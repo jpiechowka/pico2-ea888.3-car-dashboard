@@ -1,6 +1,7 @@
 //! Parsed item contracts; source fixtures exercise coverage without compiling them.
 
 use proc_macro2::Span;
+use syn::parse::{ParseStream, Parser};
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{Attribute, Expr, FnArg, ImplItem, Item, Lit, Meta, ReturnType, Signature, TraitItem};
@@ -27,11 +28,65 @@ pub struct Entry {
 ///
 /// Returns a syntax error for invalid Rust; macro expansion is not performed.
 pub fn inspect_source(source: &str) -> syn::Result<Vec<Entry>> {
-    let parsed = syn::parse_file(source)?;
+    let parsed = parse_source(source)?;
     let mut inventory = Inventory::default();
     inventory.record("file", "<file>", &parsed.attrs, Span::call_site(), None);
     inventory.visit_file(&parsed);
     Ok(inventory.entries)
+}
+
+/// Return the inventory AST for `source`, preserving comments and identifier spans.
+///
+/// Syn 2 does not parse the pinned nightly's top-level `pub impl(self) trait`.
+/// Parse that exact prefix separately. The declaration, supertraits, methods and
+/// their bodies still go through Syn. Rustc enforces the implementation boundary.
+///
+/// # Errors
+///
+/// Return a syntax error for unsupported restrictions, invalid bodies or trailing
+/// tokens. Never skip a declaration to recover from a parser error.
+fn parse_source(source: &str) -> syn::Result<syn::File> {
+    let ordinary = syn::parse_file(source);
+    if ordinary.is_ok() || !source.contains("impl") {
+        return ordinary;
+    }
+    let restricted = |input: ParseStream<'_>| {
+        let attrs = input.call(Attribute::parse_inner)?;
+        let mut items = Vec::new();
+        while !input.is_empty() {
+            let lookahead = input.fork();
+            let mut docs = lookahead.call(Attribute::parse_outer)?;
+            if lookahead.peek(syn::Token![pub])
+                && lookahead.peek2(syn::Token![impl])
+                && lookahead.peek3(syn::token::Paren)
+            {
+                let public = lookahead.parse::<syn::Token![pub]>()?;
+                let _: syn::Token![impl] = lookahead.parse()?;
+                let scope;
+                let _parens = syn::parenthesized!(scope in lookahead);
+                let _: syn::Token![self] = scope.parse()?;
+                if !scope.is_empty() || !lookahead.peek(syn::Token![trait]) {
+                    return Err(lookahead.error("expected impl(self) trait"));
+                }
+                let mut declaration: syn::ItemTrait = lookahead.parse()?;
+                declaration.vis = syn::Visibility::Public(public);
+                // Syn already collected the trait body's inner attributes.
+                // The outer contract must precede them without dropping either.
+                docs.append(&mut declaration.attrs);
+                declaration.attrs = docs;
+                syn::parse::discouraged::Speculative::advance_to(input, &lookahead);
+                items.push(Item::Trait(declaration));
+            } else {
+                items.push(input.parse()?);
+            }
+        }
+        Ok(syn::File {
+            shebang: None,
+            attrs,
+            items,
+        })
+    };
+    restricted.parse_str(source)
 }
 
 /// Ordered AST traversal state; scopes include nested block items and methods.
@@ -283,6 +338,48 @@ mod tests {
     //! Handwritten syntax fixtures detect omitted items and false documentation.
 
     use super::inspect_source;
+
+    /// Keep a restricted trait's contract, method, and adjacent item at the
+    /// original lines. Reject malformed syntax even after the restriction.
+    ///
+    /// # Errors
+    ///
+    /// Return the parser error if the valid restricted trait fails admission.
+    ///
+    /// # Panics
+    ///
+    /// Fails if the visitor loses a contract or accepts an invalid declaration.
+    #[test]
+    fn restricted_trait_retains_method_coverage() -> syn::Result<()> {
+        let items = inspect_source(
+            "//! Contract.\n/// Stable provider.\npub impl(self) trait Handle {\n//! Immutable.\nfn \
+             get(&self);\n}\nstruct Next;",
+        )?;
+        let actual: Vec<_> = items.iter().map(|item| (item.name.as_str(), item.line)).collect();
+        assert_eq!(
+            actual,
+            [("<file>", 1), ("Handle", 3), ("Handle::get", 5), ("Next", 7)],
+            "the visitor must retain the declaration, method and trailing item"
+        );
+        assert!(
+            items
+                .iter()
+                .any(|item| item.name == "Handle" && item.docs.trim() == "Stable provider.\n Immutable.")
+        );
+        assert!(
+            items
+                .iter()
+                .any(|item| item.name == "Handle::get" && !item.missing.is_empty())
+        );
+        for invalid in [
+            "pub impl(self x) trait H {}",
+            "pub impl(self) trait H { fn bad; }",
+            "pub impl(self) trait H {} fn",
+        ] {
+            assert!(inspect_source(invalid).is_err(), "unexpected recovery for {invalid}");
+        }
+        Ok(())
+    }
 
     /// Return missing-contract lists for every entry parsed from `source`.
     ///

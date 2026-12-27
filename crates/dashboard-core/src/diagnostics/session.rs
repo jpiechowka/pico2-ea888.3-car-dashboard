@@ -364,17 +364,27 @@ impl<'a> Session<'a> {
         }
     }
 
-    /// Attempt one fault transition for `id` at boot-relative `now` milliseconds.
-    /// A duplicate or earlier status leaves the current sample intact. Never
+    /// Attempt one fault transition for `id` to `quality` at boot-relative `now` milliseconds.
+    /// Valid, stale, duplicate or earlier statuses leave the current sample intact. Never
     /// retry it with a fabricated timestamp to force a transition.
+    ///
+    /// # Panics
+    ///
+    /// A changed sample requires an available acquisition sequence number.
+    /// Exhaustion panics before replacing the previous quality.
     fn publish_fault(
         &mut self,
         id: SensorId,
         quality: Quality,
         now: u64,
     ) {
+        let before = self.model.sample_sequence();
         let changed = self.model.mark_fault(id, quality, now);
-        debug_assert!(!changed || !matches!(quality, Quality::Valid | Quality::Stale));
+        debug_assert_eq!(
+            before.checked_add(u64::from(changed)),
+            Some(self.model.sample_sequence()),
+            "only a new fault publishes a new measurement sequence"
+        );
     }
 
     /// Admits monotonic `now` in milliseconds. Returns success and advances protocol time;

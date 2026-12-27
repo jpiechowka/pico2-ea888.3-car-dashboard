@@ -435,6 +435,10 @@ pub struct PresentedWidget {
 }
 impl core::fmt::Debug for DisplayReadings<'_> {
     /// Summarize the prepared epoch in `formatter` without logging vehicle samples.
+    ///
+    /// # Errors
+    ///
+    /// Return the first write failure without advancing the view or its clock.
     fn fmt(
         &self,
         formatter: &mut core::fmt::Formatter<'_>,

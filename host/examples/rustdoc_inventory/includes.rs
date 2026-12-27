@@ -26,7 +26,7 @@ pub fn resolve(sources: &BTreeMap<String, String>) -> Result<BTreeMap<String, Ve
     let mut incoming: BTreeMap<String, Vec<Owner>> = BTreeMap::new();
     let mut outgoing: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (path, source) in sources {
-        let file = syn::parse_file(source).map_err(|e| format!("{path}: {e}"))?;
+        let file = super::parse_source(source).map_err(|e| format!("{path}: {e}"))?;
         let mut visitor = Includes {
             contracts: vec![super::documentation(&file.attrs)],
             found: Vec::new(),

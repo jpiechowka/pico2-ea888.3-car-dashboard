@@ -162,6 +162,10 @@ pub struct DashboardScene<'a> {
 
 impl core::fmt::Debug for DashboardScene<'_> {
     /// Write the clock and display policy to `formatter` without exposing vehicle samples.
+    ///
+    /// # Errors
+    ///
+    /// Return the first write error. No rendering or transfer occurs.
     fn fmt(
         &self,
         formatter: &mut core::fmt::Formatter<'_>,
@@ -749,15 +753,13 @@ struct HeaderKey {
     fault: bool,
 }
 
-/// Up to eight visible widget IDs/placements, preserving gaps and layout changes.
-type Geometry = [Option<(u16, dashboard_config::Placement)>; 8];
-
 /// Metadata for pixels in one physical buffer; does not prove a completed panel transfer.
 struct CachedFrame {
     /// Last prepared header, absent until initialized/after invalidation.
     header: Option<HeaderKey>,
-    /// Last prepared visible widget identities and cell placements.
-    geometry: Geometry,
+    /// Last prepared widget IDs and cell placements. Gaps retain their slot
+    /// so a layout change cannot silently reuse the wrong cell's pixels.
+    geometry: [Option<(u16, dashboard_config::Placement)>; 8],
     /// Logical dimensions of this buffer's last prepared frame.
     panel: dashboard_config::Geometry,
     /// Last prepared key for each visible slot.
@@ -785,6 +787,10 @@ pub struct DashboardCache {
 }
 impl core::fmt::Debug for DashboardCache {
     /// Report which buffers retain prepared metadata in `formatter` without copying cell text.
+    ///
+    /// # Errors
+    ///
+    /// Return a sink error without invalidating the cached frames.
     fn fmt(
         &self,
         formatter: &mut core::fmt::Formatter<'_>,

@@ -271,12 +271,41 @@ impl IsoTpRx {
     }
 
     /// Processes `frame` for exact caller `epoch` at monotonic `now_ms` milliseconds using the
-    /// same parser, inclusive deadlines and failure effects as [`Self::on_frame`]. Returns a
-    /// small event borrowing complete bytes, or an aborting parse/deadline error. Ignored frames
-    /// never expose a prior completion. Begin/abort clear retained bytes before subsequent use.
+    /// same parser and inclusive deadlines as [`Self::on_frame`]. Returns a small event
+    /// borrowing complete bytes. Ignored frames never expose a prior completion.
+    /// Begin and abort clear retained bytes before subsequent use.
+    ///
+    /// # Errors
+    ///
+    /// Clock, timeout, malformed framing, sequence and flow-control failures
+    /// abort reassembly. Check time first, even for a different responder or epoch.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::CanFrame;
+    /// use dashboard_core::diagnostics::isotp::{IsoError, IsoTpRx, RxEventRef};
+    ///
+    /// let mut receiver = IsoTpRx::new();
+    /// let frame = CanFrame::new(0x7E8, &[1, 42])?;
+    /// assert_eq!(receiver.begin(0x7E8, 1, 0, 100), Ok(()), "admit epoch 1");
+    /// assert_eq!(
+    ///     receiver.on_frame_ref(&frame, 1, 100),
+    ///     Ok(RxEventRef::Complete(&[42])),
+    ///     "the deadline is inclusive and the PCI is removed"
+    /// );
+    /// assert_eq!(receiver.begin(0x7E8, 2, 101, 200), Ok(()), "admit epoch 2");
+    /// assert_eq!(
+    ///     receiver.on_frame_ref(&frame, 2, 201),
+    ///     Err(IsoError::Timeout),
+    ///     "a late frame cannot complete a transaction"
+    /// );
+    /// # Ok::<(), dashboard_core::diagnostics::FrameError>(())
+    /// ```
+    ///
     /// The receiver cannot be mutated while a returned completion is still used:
     ///
-    /// ```compile_fail
+    /// ```compile_fail,E0499
     /// use dashboard_core::diagnostics::{CanFrame, isotp::{IsoTpRx, RxEventRef}};
     /// let mut receiver = IsoTpRx::new();
     /// receiver.begin(0x7E8, 1, 0, 100).unwrap();

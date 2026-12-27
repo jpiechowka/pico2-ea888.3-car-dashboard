@@ -272,8 +272,50 @@ pub struct Vehicle<'a, P> {
 /// A validated construction input bound to its port, configuration and timestamp.
 /// It exposes no live-owner operations. Firmware assembles immediately; delaying
 /// assembly preserves the supplied construction timestamp rather than refreshing it.
+///
+/// # Examples
+///
+/// Assemble an observe-only owner without stepping the UART. The disconnected
+/// test port reports a transport error on any attempted I/O.
+///
+/// ```
+/// use core::ptr;
+/// use core::task::{Context, Poll};
+///
+/// use dashboard_config::{default_config, validate};
+/// use dashboard_core::diagnostics::service::{
+///     IoError, LinkState, Port, PreparedVehicle, Profile, Vehicle,
+/// };
+///
+/// # /// Disconnected port for construction only.
+/// # struct Disconnected;
+/// # impl Port for Disconnected {
+/// #     fn poll_read(&mut self, _: &mut Context<'_>, _: &mut [u8]) -> Poll<Result<usize, IoError>> {
+/// #         Poll::Ready(Err(IoError::Other))
+/// #     }
+/// #     fn poll_write(&mut self, _: &mut Context<'_>, _: &[u8]) -> Poll<Result<usize, IoError>> {
+/// #         Poll::Ready(Err(IoError::Other))
+/// #     }
+/// #     fn poll_flush(&mut self, _: &mut Context<'_>) -> Poll<Result<(), IoError>> {
+/// #         Poll::Ready(Err(IoError::Other))
+/// #     }
+/// #     fn busy(&self) -> bool { false }
+/// #     fn rx_error(&self) -> Option<IoError> { Some(IoError::Other) }
+/// #     fn discard_rx(&mut self) -> Result<(), IoError> { Err(IoError::Other) }
+/// # }
+/// let bound = validate(default_config()).is_ok_and(|config| {
+///     let prepared = Vehicle::prepare_configured(Disconnected, Profile::UNQUALIFIED, 0, &config);
+///     let vehicle = prepared.map(PreparedVehicle::assemble);
+///     vehicle.is_ok_and(|owner| {
+///         owner.link().state == LinkState::Recovering
+///             && owner.configuration().is_some_and(|doc| ptr::eq(doc, &config))
+///     })
+/// });
+/// assert!(bound, "the owner starts in recovery with the original policy");
+/// ```
+///
 /// Fields cannot be forged or rebound.
-/// ```compile_fail
+/// ```compile_fail,E0616
 /// use dashboard_core::diagnostics::service::PreparedVehicle;
 /// fn rebind<P>(prepared: &mut PreparedVehicle<'_, P>) { prepared.config = None; }
 /// ```

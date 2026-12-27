@@ -382,9 +382,13 @@ impl Alarms {
 
     /// Applies source/time-checked `inputs`, verified optional `contexts`, and
     /// monotonic `now` milliseconds to the active variant. `config` must be the
-    /// immutable configured handle; panics if absent for a configured engine.
-    /// `ignition` carries independent group observations and outer raw sequence;
-    /// legacy policy ignores it, while configured group rules qualify it separately.
+    /// immutable configured handle. Return whether this engine's published alerts
+    /// changed. `ignition` carries independent group observations and outer raw sequence.
+    /// Legacy policy ignores it, while configured group rules qualify it separately.
+    ///
+    /// # Panics
+    ///
+    /// A configured engine must have its immutable configuration handle.
     fn update_inputs(
         &mut self,
         config: Option<&ValidatedConfig>,
@@ -392,20 +396,22 @@ impl Alarms {
         contexts: &[Option<Context>; 8],
         now: u64,
         ignition: (&IgnitionSnapshot, u64),
-    ) {
+    ) -> bool {
         match self {
             Self::Legacy(e) => {
-                let updated = e.update_inputs(inputs, contexts, now);
-                debug_assert_eq!(updated, e.snapshot(), "alarm update must publish its result");
+                let before = e.snapshot();
+                before != e.update_inputs(inputs, contexts, now)
             }
             Self::Configured(e) => {
+                let before = e.snapshot();
                 e.update_inputs(
                     config.expect("configured policy has immutable handle"),
                     inputs,
                     contexts,
                     now,
                     ignition,
-                )
+                );
+                before != e.snapshot()
             }
         }
     }
@@ -902,11 +908,9 @@ impl AcquisitionState {
                 u64::from(self.freshness[i]),
             )
         });
-        let before = match &self.alarms {
-            Alarms::Legacy(e) => (e.snapshot(), RuleAlerts::DISABLED),
-            Alarms::Configured(e) => (Alerts::DISABLED, e.snapshot()),
-        };
-        self.alarms.update_inputs(
+        // The policy variant is fixed for this owner. Only the active
+        // engine can change, so avoid copying the inactive alert set.
+        if self.alarms.update_inputs(
             config,
             &Inputs {
                 metadata: &self.metadata,
@@ -916,29 +920,48 @@ impl AcquisitionState {
             &self.contexts,
             now_ms,
             (&self.ignition, self.sequence),
-        );
-        let after = match &self.alarms {
-            Alarms::Legacy(e) => (e.snapshot(), RuleAlerts::DISABLED),
-            Alarms::Configured(e) => (Alerts::DISABLED, e.snapshot()),
-        };
-        if before != after {
+        ) {
             self.publish_change();
         }
     }
 }
 
-/// Restricts configuration handles to immutable borrows and owned validated boxes.
-mod sealed {
-    /// Private marker preventing externally switchable configuration providers.
-    pub trait Sealed {}
-    impl Sealed for &dashboard_config::ValidatedConfig {}
-    #[cfg(feature = "alloc")]
-    impl Sealed for alloc::boxed::Box<dashboard_config::ValidatedConfig> {}
-}
-
-/// An immutable configuration binding; only borrowed and boxed validated documents qualify.
-pub trait ConfigurationHandle: sealed::Sealed {
+/// An immutable configuration binding to a borrowed or boxed validated document.
+///
+/// Only this module can implement the trait. A switchable provider could
+/// otherwise apply one document's alarm state to another document's readings.
+/// See the [implementation restriction](https://doc.rust-lang.org/nightly/unstable-book/language-features/impl-restriction.html).
+///
+/// # Examples
+///
+/// ```
+/// use core::ptr;
+///
+/// use dashboard_config::{default_config, validate};
+/// use dashboard_core::acquisition::ConfigurationHandle;
+///
+/// let bound = validate(default_config())
+///     .is_ok_and(|config| ptr::eq(ConfigurationHandle::configuration(&&config), &config));
+/// assert!(bound, "the handle must retain the original document");
+/// ```
+pub impl(self) trait ConfigurationHandle {
     /// Returns the same immutable validated document for this handle's lifetime.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{default_config, validate};
+    /// use dashboard_core::acquisition::ConfigurationHandle;
+    ///
+    /// let mut draft = default_config();
+    /// draft.reduced_motion = true;
+    /// let enabled = validate(draft).map(|config| {
+    ///     ConfigurationHandle::configuration(&&config)
+    ///         .config()
+    ///         .reduced_motion
+    /// });
+    /// assert_eq!(enabled, Ok(true), "read the admitted motion preference");
+    /// ```
     fn configuration(&self) -> &ValidatedConfig;
 }
 impl ConfigurationHandle for &ValidatedConfig {
@@ -953,32 +976,52 @@ impl ConfigurationHandle for alloc::boxed::Box<ValidatedConfig> {
 
 /// Measurement state and its immutable configuration have one indivisible lifetime.
 ///
+/// # Examples
+///
+/// ```
+/// use core::ptr;
+///
+/// use dashboard_config::{default_config, validate};
+/// use dashboard_core::acquisition::AcquisitionOwner;
+///
+/// let retained = validate(default_config()).is_ok_and(|config| {
+///     let mut owner = AcquisitionOwner::demo_configured(&config);
+///     owner.tick(10);
+///     owner
+///         .configuration()
+///         .is_some_and(|bound| ptr::eq(bound, &config))
+/// });
+/// assert!(retained, "advancing time cannot switch policy");
+/// ```
+///
 /// Storage cannot be named or constructed by applications.
-/// ```compile_fail
+/// ```compile_fail,E0603
 /// use dashboard_core::acquisition::AcquisitionState;
 /// ```
-/// ```compile_fail
+/// ```compile_fail,E0603
 /// use dashboard_core::alarms::RuleEngineState;
 /// ```
 /// The config getter provides only an immutable borrow.
-/// ```compile_fail
+/// ```compile_fail,E0308
 /// use dashboard_core::acquisition::AcquisitionModel;
-/// let config = dashboard_config::validate(dashboard_config::default_config()).unwrap();
-/// let mut owner = AcquisitionModel::demo_configured(&config);
-/// let _: &mut dashboard_config::ValidatedConfig = owner.configuration().unwrap();
+/// let config = dashboard_config::validate(dashboard_config::default_config())?;
+/// let owner = AcquisitionModel::demo_configured(&config);
+/// let _: Option<&mut dashboard_config::ValidatedConfig> = owner.configuration();
+/// # Ok::<(), dashboard_config::ValidationError>(())
 /// ```
-/// ```compile_fail
+/// ```compile_fail,E0616
 /// use dashboard_core::acquisition::AcquisitionModel;
 /// let mut owner = AcquisitionModel::demo();
-/// let _ = &mut owner.state;
+/// owner.state.tick(None, 0);
 /// ```
 /// Neither the configuration handle nor state can be replaced independently.
-/// ```compile_fail
+/// ```compile_fail,E0616
 /// use dashboard_core::acquisition::AcquisitionModel;
 /// let mut owner = AcquisitionModel::demo();
 /// owner.configuration = None;
 /// ```
 /// External handles cannot switch configurations behind the owner.
+/// The pinned compiler reports this restriction without a numbered error.
 /// ```compile_fail
 /// use dashboard_core::acquisition::ConfigurationHandle;
 /// struct Switching(dashboard_config::ValidatedConfig);
@@ -988,26 +1031,29 @@ impl ConfigurationHandle for alloc::boxed::Box<ValidatedConfig> {
 /// ```
 /// No operation accepts a replacement configuration.
 /// Construction phases are not application APIs.
-/// ```compile_fail
+/// ```compile_fail,E0624
 /// use dashboard_core::acquisition::AcquisitionModel;
-/// let _ = AcquisitionModel::session_base::<false>(None);
+/// let owner = AcquisitionModel::session_base::<false>(None);
+/// assert!(owner.configuration().is_none());
 /// ```
-/// ```compile_fail
+/// ```compile_fail,E0624
 /// use dashboard_core::acquisition::AcquisitionModel;
 /// let mut owner = AcquisitionModel::new();
 /// owner.initialize_for_session(0x7e8);
 /// ```
-/// ```compile_fail
+/// ```compile_fail,E0061
 /// use dashboard_core::acquisition::AcquisitionModel;
-/// let config = dashboard_config::validate(dashboard_config::default_config()).unwrap();
+/// let config = dashboard_config::validate(dashboard_config::default_config())?;
 /// let mut owner = AcquisitionModel::demo();
-/// owner.ingest_batch(&config, [0.; 8], 0);
+/// assert!(owner.ingest_batch(&config, [0.; 8], 0));
+/// # Ok::<(), dashboard_config::ValidationError>(())
 /// ```
-/// ```compile_fail
+/// ```compile_fail,E0061
 /// use dashboard_core::acquisition::AcquisitionModel;
-/// let config = dashboard_config::validate(dashboard_config::default_config()).unwrap();
+/// let config = dashboard_config::validate(dashboard_config::default_config())?;
 /// let mut owner = AcquisitionModel::demo();
 /// owner.tick(&config, 0);
+/// # Ok::<(), dashboard_config::ValidationError>(())
 /// ```
 pub struct AcquisitionOwner<C: ConfigurationHandle> {
     /// Immutable policy binding, absent only for legacy source/replay owners.
@@ -1354,6 +1400,10 @@ impl<C: ConfigurationHandle> AcquisitionOwner<C> {
             captured_ms,
         )
     }
+
+    /// Return the outer sample counter without copying the sensor histories.
+    /// Fault publication advances it once, while an ignored fault leaves it alone.
+    pub(crate) const fn sample_sequence(&self) -> u64 { self.state.sequence }
 
     /// Marks `sensor` with fault `quality` at monotonic `at_ms` milliseconds,
     /// preserving last-good statistics but clearing history/holds/context. Returns

@@ -48,7 +48,7 @@ pub struct Fixture {
     next: u64,
     /// Fixed sixty graph values, including a spike at index16.
     graph: [f32; 60],
-    /// Sticky conjunction of history-ingestion success across all runs.
+    /// Sticky history-ingestion status across setup and all runs.
     valid: bool,
 }
 impl Default for Fixture {
@@ -75,7 +75,7 @@ impl Fixture {
 
     #[inline(never)]
     /// Executes one `kind` operation against caller-owned `frame`, with optimizer
-    /// barriers. Rendering kernels mutate pixels; History performs64 ingestions and
+    /// barriers. Rendering kernels mutate pixels. History performs 64 ingestions and
     /// advances fixture state. Intended for the bounded eight-iteration suite;
     /// unbounded reuse can eventually overflow synthetic timestamp arithmetic.
     pub fn run(
@@ -88,7 +88,9 @@ impl Fixture {
             Kernel::Clear => display.clear_buffer(black_box(Rgb565::new(3, 17, 29))),
             Kernel::Clipped => {
                 let area = black_box(Rectangle::new(Point::new(-3, 221), Size::new(23, 27)));
-                let colors = (0..black_box(23_u16 * 27))
+                // Keep the reference kernel's signed 32-bit iterator. A narrower
+                // counter would change the measured work even with identical pixels.
+                let colors = (0..black_box(23_i32 * 27))
                     .map(|i| Rgb565::new((i % 32) as u8, ((i / 5) % 64) as u8, ((i / 11) % 32) as u8));
                 let Ok(()) = display.fill_contiguous(&area, colors);
             }
@@ -130,12 +132,14 @@ impl Fixture {
                     );
                     self.next += 1;
                 }
-                // Preserve the original by-value barrier and reject a history
-                // kernel that lost the latest seeded value before checksumming.
-                self.valid &= black_box(self.history.snapshot()).value().is_some();
+                // Include publication of an owned snapshot in the timed kernel.
+                // The caller verifies its contents outside the timed interval.
+                let _: SensorSnapshot = black_box(self.history.snapshot());
             }
         }
-        self.valid &= black_box(frame).len() == crate::display::framebuffer::FRAME_BYTES;
+        // Make the completed writes observable before the next iteration.
+        // This is an optimizer barrier, not a DMA or scanout fence.
+        let _: &mut FrameBuffer = black_box(frame);
     }
 
     /// Returns the current owned sensor snapshot for untimed correctness inspection.

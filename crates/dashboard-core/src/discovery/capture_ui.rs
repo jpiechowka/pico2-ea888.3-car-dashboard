@@ -7,8 +7,9 @@ pub const HOLD_MS: u64 = crate::input_model::BUTTON_HOLD_MS;
 pub const OPERATION_TIMEOUT_MS: u64 = 30_000;
 /// Milliseconds before overwrite/reset intent expires without I/O or a new storage fault.
 pub const CONFIRM_TIMEOUT_MS: u64 = 10_000;
-/// Nonzero checked-increment operation identity; exhaustion never wraps.
-pub type RequestId = u32;
+/// The UI issues nonzero operation IDs. Its private counter starts at zero
+/// and checked increment rejects exhaustion. A reply still needs a matching fence.
+pub use core::primitive::u32 as RequestId;
 
 /// User-visible admission state of both journal copies for one capture slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

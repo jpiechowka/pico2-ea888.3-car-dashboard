@@ -15,6 +15,9 @@
 #![no_std]
 // One-shot device permits and lifecycle owners must never acquire implicit copies.
 #![feature(negative_impls)]
+// Restrict configuration providers to the acquisition module. The public
+// trait remains usable as a bound without exposing a private supertrait.
+#![feature(impl_restriction)]
 
 #[cfg(feature = "alloc")]
 extern crate alloc;

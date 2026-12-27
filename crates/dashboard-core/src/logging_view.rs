@@ -25,6 +25,10 @@ pub struct LogPage {
 }
 impl core::fmt::Debug for LogPage {
     /// Report capture status to `formatter` without exposing log message contents.
+    ///
+    /// # Errors
+    ///
+    /// Return the sink error if the availability or anchor fields cannot be written.
     fn fmt(
         &self,
         formatter: &mut core::fmt::Formatter<'_>,
