@@ -22,12 +22,63 @@
 //! Fixtures are created exclusively under fresh process/counter-specific temporary directories.
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use dashboard_provenance::{verify_archive, verify_tree};
+use dashboard_provenance::{MANIFEST_LIMIT, read_manifest_bytes, verify_archive, verify_tree};
 use flate2::Compression;
 use flate2::write::GzEncoder;
+
+/// Fail the read following a valid-looking JSON prefix.
+#[derive(Debug)]
+struct ReadFault;
+
+impl Read for ReadFault {
+    /// Return a deterministic stream fault without modifying `buffer`.
+    ///
+    /// # Errors
+    ///
+    /// Every read reports that the manifest stream was interrupted permanently.
+    fn read(
+        &mut self,
+        buffer: &mut [u8],
+    ) -> io::Result<usize> {
+        Err(io::Error::other(format!(
+            "manifest read failed for {} bytes",
+            buffer.len()
+        )))
+    }
+}
+
+/// Return success when the byte budget includes its endpoint and excess input is left unread.
+///
+/// # Errors
+///
+/// Return a conversion error if this platform cannot represent the stream counter.
+///
+/// # Panics
+///
+/// Fails if admission truncates input, overreads beyond the probe byte or accepts an I/O fault.
+#[test]
+fn manifest_reader_requires_eof_and_stops_after_the_excess_byte() -> Result<(), std::num::TryFromIntError> {
+    let exact = vec![b' '; MANIFEST_LIMIT];
+    assert_eq!(read_manifest_bytes(exact.as_slice()), Ok(exact), "exact EOF");
+    let mut excess = io::repeat(b'x').take(u64::try_from(MANIFEST_LIMIT)? + 2);
+    assert_eq!(
+        read_manifest_bytes(&mut excess).as_deref(),
+        Err(&String::from("manifest size limit")),
+        "reject excess data"
+    );
+    assert_eq!(excess.limit(), 1, "read one probe byte only");
+    let partial = b"{}".as_slice().chain(ReadFault);
+    let failure = read_manifest_bytes(partial);
+    assert!(
+        failure.is_err_and(|message| message.starts_with("manifest read failed")),
+        "a syntactically valid prefix cannot mask a read failure"
+    );
+    Ok(())
+}
 
 /// Process-local suffix for disjoint concurrently executing test fixture directories.
 static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -296,7 +347,7 @@ fn pinned_release_and_overlay_inventory_cannot_be_changed_by_the_manifest() {
 fn resource_limits_fail_before_reading_unbounded_inputs() {
     let f = Fixture::new();
     f.write("a", b"x");
-    let huge = vec![b' '; dashboard_provenance::MANIFEST_LIMIT + 1];
+    let huge = vec![b' '; MANIFEST_LIMIT + 1];
     assert!(
         verify_tree(&f.0, &huge, false)
             .unwrap_err()
@@ -383,7 +434,7 @@ fn archive_paths_types_declared_sizes_and_end_blocks_are_validated_without_extra
         let mut raw = header.as_bytes().to_vec();
         raw.extend([0; 1536]);
         let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-        std::io::Write::write_all(&mut encoder, &raw).unwrap();
+        encoder.write_all(&raw).unwrap();
         let bytes = encoder.finish().unwrap();
         fs::write(&path, &bytes).unwrap();
         assert!(verify_archive(&path, "demo-1", &digest(&bytes), &m).is_err());
@@ -391,11 +442,11 @@ fn archive_paths_types_declared_sizes_and_end_blocks_are_validated_without_extra
     let bytes = archive(&path, &[("demo-1/a", b"x")], false);
     let mut decoder = flate2::read::GzDecoder::new(bytes.as_slice());
     let mut raw = Vec::new();
-    let decoded = std::io::Read::read_to_end(&mut decoder, &mut raw).unwrap();
+    let decoded = decoder.read_to_end(&mut raw).unwrap();
     assert!(decoded >= 2048, "one header, one payload block and two zero blocks");
     for bad in [raw[..1024].to_vec(), [raw.as_slice(), b"trailing"].concat()] {
         let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-        std::io::Write::write_all(&mut encoder, &bad).unwrap();
+        encoder.write_all(&bad).unwrap();
         let bytes = encoder.finish().unwrap();
         fs::write(&path, &bytes).unwrap();
         assert!(verify_archive(&path, "demo-1", &digest(&bytes), &m).is_err());
@@ -411,11 +462,13 @@ fn zero_file_data_cannot_substitute_for_tar_end_blocks() {
     let m = maps(&[("a", &data)], &[]);
     let bytes = archive(&path, &[("demo-1/a", &data)], false);
     let mut raw = Vec::new();
-    let decoded = std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(bytes.as_slice()), &mut raw).unwrap();
+    let decoded = flate2::read::GzDecoder::new(bytes.as_slice())
+        .read_to_end(&mut raw)
+        .unwrap();
     assert!(decoded >= 2560, "one header, two payload blocks and two zero blocks");
     for length in [1536, 2048] {
         let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-        std::io::Write::write_all(&mut encoder, &raw[..length]).unwrap();
+        encoder.write_all(&raw[..length]).unwrap();
         let bytes = encoder.finish().unwrap();
         fs::write(&path, &bytes).unwrap();
         assert!(

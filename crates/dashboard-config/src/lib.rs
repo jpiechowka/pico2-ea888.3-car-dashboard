@@ -13,7 +13,7 @@
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code, unused_crate_dependencies)]
 //! Bounded dashboard settings, validation, migration and startup assets.
 //!
-//! Edit a [`Config`] and pass it to [`validate`] before export. Importing an EAV1
+//! Edit a [`Config`] and pass it to [`validate()`] before export. Importing an EAV1
 //! file through [`decode`] returns a [`ValidatedConfig`] ready for publication.
 //! The `json` feature also enables JSON editing and historical schema migration.
 //!

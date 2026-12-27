@@ -231,7 +231,7 @@ fn json_decimal_rounding_cannot_turn_an_equal_graph_range_into_a_valid_one() {
 ///
 /// # Errors
 ///
-/// Propagates an unexpected encoder failure.
+/// Returns the encoder error if a reference record cannot be serialized.
 ///
 /// # Panics
 ///

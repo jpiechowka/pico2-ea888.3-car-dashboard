@@ -749,7 +749,7 @@ pub struct BlendInputs {
 }
 
 impl BlendInputs {
-    /// Copy the fields of `blend` shared by both formulas without validation or unit conversion.
+    /// Return the fields of `blend` shared by both formulas without validation or unit conversion.
     /// Use [`Fuel::ethanol_blend`] to retain its original basis.
     #[inline]
     const fn new(blend: Blend) -> Self {
@@ -763,7 +763,7 @@ impl BlendInputs {
         }
     }
 
-    /// Pair the original values with `basis` and the supplied `origin` without scaling the percentage.
+    /// Return the original values with `basis` and `origin` without scaling the percentage.
     /// For instance, a mass fraction of 5% stays 5% in an exported mass record.
     #[inline]
     #[must_use]
@@ -833,7 +833,7 @@ pub enum Fuel {
 }
 
 impl Fuel {
-    /// Select the formula specified by `blend` without validating or rounding its values.
+    /// Return the formula specified by `blend` without validating or rounding its values.
     ///
     /// # Examples
     ///
@@ -892,8 +892,7 @@ impl Fuel {
     }
 }
 
-// Both the old niche-filled enum and the new mode-specific storage fit one
-// 32-byte slot. No heap indirection is available at firmware boot.
+/// Keep both blend modes within the original 32-byte inline boot budget.
 const _: () = assert!(size_of::<Fuel>() <= 32);
 
 // Host pointer widths are not a substitute for the target's actual layout.

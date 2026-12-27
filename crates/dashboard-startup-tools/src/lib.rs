@@ -438,7 +438,7 @@ impl Debug for Converted {
     ///
     /// # Errors
     ///
-    /// Propagates an error from the output writer.
+    /// Return a write error if the sink cannot accept the complete conversion summary.
     fn fmt(
         &self,
         formatter: &mut Formatter<'_>,

@@ -300,7 +300,11 @@ impl Flavor for Compare<'_> {
         self.try_extend(&[data])
     }
 
-    /// Advance only when the entire `data` slice matches the next payload bytes.
+    /// Return success and advance only if the entire `data` slice matches.
+    ///
+    /// # Errors
+    ///
+    /// A short or different prefix returns `SerializeBufferFull` without consuming bytes.
     fn try_extend(
         &mut self,
         data: &[u8],
@@ -423,7 +427,7 @@ fn json_error(error: &serde_json::Error) -> ConfigError {
 
 /// Return an editable current-schema candidate from JSON `bytes` without semantic admission.
 ///
-/// Only [`from_json_bytes`] performs historical migration. Use [`validate`]
+/// Only [`from_json_bytes`] performs historical migration. Use [`validate()`]
 /// before publishing or exporting a repaired candidate.
 ///
 /// # Errors

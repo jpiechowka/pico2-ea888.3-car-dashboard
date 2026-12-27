@@ -172,7 +172,8 @@ fn blocks(input: &mut &[u8]) -> Result<(), ConvertError> {
     }
 }
 
-/// Consume an extension from `input` and update the optional pending `delay` in milliseconds.
+/// Consume one extension from `input`. Return success after updating `delay`
+/// in milliseconds for a graphics control block or skipping permitted metadata.
 ///
 /// Preserve an explicit zero for counting in [`gif_zero_delay_and_missing_control_are_distinct_metadata`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-startup-tools/tests/conversion.rs).
 ///

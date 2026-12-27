@@ -11,7 +11,42 @@
 #![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
 #![doc(test(attr(deny(warnings))))]
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code, unused_crate_dependencies)]
-//! Host-only configuration snapshot helper; never a device dependency.
+//! Prepare an immutable configuration snapshot for a host build.
+//!
+//! [`prepare`] validates the selection once and binds the resulting binary to a
+//! fingerprint. The caller decides when to publish the snapshot. An absent
+//! selection requests the built-in defaults. An explicit empty path is an error.
+//!
+//! # Examples
+//!
+//! Check the default binary and its fingerprint in memory, then verify that
+//! an empty selection cannot silently choose those defaults.
+//!
+//! ```rust
+//! use std::ffi::OsStr;
+//! use std::path::Path;
+//!
+//! use dashboard_config::{decode, default_config};
+//! use dashboard_config_tools::{Error, prepare, sha256_hex};
+//!
+//! let manifest = Path::new(".");
+//! let prepared = prepare(None, manifest);
+//! let verified = prepared.is_ok_and(|snapshot| {
+//!     snapshot.source().is_none()
+//!         && snapshot.sha256_hex() == sha256_hex(snapshot.bytes())
+//!         && decode(snapshot.bytes()).is_ok_and(|config| config.config() == &default_config())
+//! });
+//! assert!(
+//!     verified,
+//!     "the fingerprint and decoded defaults must match the same bytes"
+//! );
+//!
+//! let empty = prepare(Some(OsStr::new("")), manifest);
+//! assert!(
+//!     matches!(empty, Err(Error::EmptySelection)),
+//!     "reject an explicit empty path"
+//! );
+//! ```
 pub mod build_options;
 pub mod clocks;
 use std::ffi::OsStr;

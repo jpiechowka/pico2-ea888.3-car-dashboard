@@ -229,7 +229,7 @@ pub(crate) fn hash_reader(
 }
 /// Return all 32 digest `bytes` as exactly 64 lowercase hexadecimal characters.
 pub(crate) fn hex(bytes: [u8; 32]) -> String { bytes.iter().map(|b| format!("{b:02x}")).collect() }
-/// Read a checked regular file at `path` without parsing it.
+/// Return bounded bytes from a checked regular file at `path` without parsing them.
 ///
 /// # Errors
 ///

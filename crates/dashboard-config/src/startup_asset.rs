@@ -285,7 +285,11 @@ pub struct Rows<'a> {
     crc: u32,
 }
 impl core::fmt::Debug for Rows<'_> {
-    /// Report progress to `formatter`. Omit pixel bytes and propagate sink failure.
+    /// Write row and byte offsets to `formatter`, omitting pixel bytes.
+    ///
+    /// # Errors
+    ///
+    /// Return the first formatting error without advancing the row decoder.
     fn fmt(
         &self,
         formatter: &mut core::fmt::Formatter<'_>,
@@ -398,6 +402,10 @@ pub struct Validator<'a> {
 }
 impl core::fmt::Debug for Validator<'_> {
     /// Report admission progress and the first fault to `formatter`. Never format artwork bytes.
+    ///
+    /// # Errors
+    ///
+    /// Return the first sink error. The validator retains its frame and row.
     fn fmt(
         &self,
         formatter: &mut core::fmt::Formatter<'_>,

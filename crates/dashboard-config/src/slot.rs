@@ -12,13 +12,24 @@ use crate::defaults::{empty_config, fill_default_config};
 /// Place `ConfigSlot::new()` in constant static storage for firmware; a local
 /// slot still occupies a full configuration on its caller's stack.
 ///
-/// Storage is private and the slot has no unchecked or mutable accessor:
-/// ```compile_fail
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{ConfigError, ConfigSlot, default_config};
+///
+/// let mut slot = ConfigSlot::new();
+/// let boot = slot.load_at_boot(b"");
+/// assert_eq!(boot.fault, Some(ConfigError::Length), "missing header");
+/// assert_eq!(boot.config.config(), &default_config(), "complete fallback");
+/// ```
+///
+/// The unpublished storage remains private.
+/// ```compile_fail,E0616
 /// let slot = dashboard_config::ConfigSlot::new();
 /// let config = slot.storage;
 /// ```
-/// A published borrow prevents reloading until its last use:
-/// ```compile_fail
+/// A published borrow prevents reloading until its last use.
+/// ```compile_fail,E0499
 /// let mut slot = dashboard_config::ConfigSlot::new();
 /// let first = slot.load_at_boot(b"");
 /// let second = slot.load_at_boot(b"");
@@ -36,7 +47,7 @@ impl core::fmt::Debug for ConfigSlot {
     ///
     /// # Errors
     ///
-    /// Propagates formatting failures.
+    /// Return the sink error if either the structure name or fault cannot be written.
     #[inline]
     fn fmt(
         &self,

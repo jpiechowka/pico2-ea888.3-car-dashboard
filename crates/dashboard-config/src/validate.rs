@@ -470,14 +470,36 @@ impl ValidationError {
 
 /// Immutable proof that every editable field passed the shared validation.
 ///
-/// ```compile_fail
-/// let mut config = dashboard_config::validate(dashboard_config::default_config()).unwrap();
-/// config.config().boot_view = 200;
+/// # Examples
+///
+/// Change a draft and validate it again before replacing an admitted document.
+///
 /// ```
-/// ```compile_fail
+/// use dashboard_config::{ValidatedConfig, default_config, validate};
+///
+/// let admitted: ValidatedConfig = validate(default_config())?;
+/// let mut draft = admitted.config().clone();
+/// draft.boot_view = 0;
+/// assert!(validate(draft).is_err(), "view ID zero is reserved");
+/// assert_ne!(admitted.config().boot_view, 0, "the admitted view survived");
+/// # Ok::<(), dashboard_config::ValidationError>(())
+/// ```
+///
+/// Shared access cannot mutate an admitted view.
+/// ```compile_fail,E0594
+/// let config = dashboard_config::validate(dashboard_config::default_config())?;
+/// config.config().boot_view = 200;
+/// # Ok::<(), dashboard_config::ValidationError>(())
+/// ```
+/// Admission metadata cannot be constructed by a caller.
+/// ```compile_fail,E0451
 /// let config = dashboard_config::ValidatedConfig {
-///     config: dashboard_config::default_config(), stoich: f32::NAN,
+///     config: dashboard_config::default_config(),
+///     stoich: f32::NAN,
+///     cache_identity: None,
+///     cache_status: dashboard_config::CacheIdentityStatus::Untracked,
 /// };
+/// assert!(config.stoich().is_nan(), "forged ratio");
 /// ```
 #[derive(Clone, Debug)]
 pub struct ValidatedConfig {
@@ -565,6 +587,22 @@ fn text_valid(
 /// Consume candidate `config` and return immutable admission proof or its first validation error.
 /// Validation is bounded by eight views and sixty-four widget instances; quadratic ID checks
 /// use no secondary heap. Cache-key exhaustion preserves success with caching disabled.
+///
+/// # Errors
+///
+/// Return the first invalid field or inconsistent combination. No cache key
+/// is issued for a rejected draft.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{default_config, validate};
+///
+/// let mut draft = default_config();
+/// assert!(validate(draft.clone()).is_ok(), "reviewed defaults");
+/// draft.boot_view = 0;
+/// assert!(validate(draft).is_err(), "missing boot view");
+/// ```
 pub fn validate(config: Config) -> Result<ValidatedConfig, ValidationError> {
     let stoich = validate_ref(&config)?;
     let mut validated = ValidatedConfig {

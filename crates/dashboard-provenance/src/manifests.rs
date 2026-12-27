@@ -348,7 +348,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Reject a changed fixture before it could turn the mutation into a no-op.
+    /// Return an error if the object or file is missing, preventing a no-op mutation.
     fn remove_file(
         map: Option<&mut Value>,
         file: &str,
@@ -364,7 +364,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report invalid fixture JSON, missing entries or rejection of the unchanged manifest.
+    /// Return an error for invalid fixture JSON, missing entries or rejection of the unchanged manifest.
     ///
     /// # Panics
     ///

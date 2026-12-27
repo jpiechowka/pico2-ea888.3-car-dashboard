@@ -39,7 +39,7 @@ impl Debug for Fuel {
     ///
     /// # Errors
     ///
-    /// Propagates failure to write a candidate to `formatter`.
+    /// Return the write error if `formatter` rejects any part of the candidate.
     #[inline]
     fn fmt(
         &self,
@@ -125,7 +125,7 @@ impl<'de> Visitor<'de> for FuelVisitor {
         formatter.write_str("enum Fuel")
     }
 
-    /// Convert one original variant from `data` into the corresponding editable mode.
+    /// Return the editable mode for the original variant in `data`, before validation.
     ///
     /// # Errors
     ///
