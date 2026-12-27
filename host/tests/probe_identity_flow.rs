@@ -1,3 +1,16 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Real identity flow against synthetic I/O seams; no device or private capture input.
 
 #[path = "../../firmware/ble-probe/src/errors.rs"]

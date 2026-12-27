@@ -2,6 +2,10 @@
 name = "dashboard-config-tools"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
+repository = "https://github.com/jpiechowka/pico2-ea888.3-car-dashboard"
+keywords = ["dashboard", "configuration", "compiler"]
+categories = ["config", "command-line-utilities"]
 description = "Validated configuration compiler and build snapshot helper"
 
 [dependencies]
@@ -15,3 +19,6 @@ serde_json = "=1.0.154"
 [[bin]]
 name = "dashboard-config"
 path = "src/main.rs"
+
+[lints]
+workspace = true

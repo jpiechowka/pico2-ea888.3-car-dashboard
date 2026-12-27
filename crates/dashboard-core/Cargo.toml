@@ -2,6 +2,10 @@
 name = "dashboard-core"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
+repository = "https://github.com/jpiechowka/pico2-ea888.3-car-dashboard"
+keywords = ["dashboard", "graphics", "embedded"]
+categories = ["embedded", "no-std"]
 description = "Portable dashboard rendering, acquisition and ownership contracts"
 
 [features]
@@ -21,3 +25,6 @@ pin-project-lite = "=0.2.17"
 
 [dev-dependencies]
 critical-section = { version = "=1.2.0", features = ["std"] }
+
+[lints]
+workspace = true

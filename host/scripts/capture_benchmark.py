@@ -56,6 +56,7 @@ def inputs(repo: Path) -> dict[str, bytes]:
             "Cargo.lock",
             "rust-toolchain.toml",
             "build.rs",
+            "build_support.rs",
             ".cargo/config.toml",
             "memory.x",
         ]:

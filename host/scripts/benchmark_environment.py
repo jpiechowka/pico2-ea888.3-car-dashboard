@@ -1,6 +1,7 @@
 """Conservative host capture policy; never persist arbitrary config/secrets."""
 
 from collections.abc import Mapping
+import json
 import os
 from pathlib import Path
 from owned_process import run_checked
@@ -51,10 +52,21 @@ def configuration(host: str | Path) -> dict[str, str]:
             text=True,
             encoding="utf-8",
         )
+        if key == "build":
+            # Record only the checked-in lint policy. A second key could change
+            # compiler, flags, target, job count or output provenance.
+            if (
+                result.returncode
+                or result.stderr.strip()
+                or not isinstance(result.stdout, str)
+                or json.loads(result.stdout) != {"build": {"warnings": "deny"}}
+            ):
+                raise ValueError("benchmark capture requires the repository build warning policy")
+            continue
         absent = f"config value `{key}` is not set" in result.stderr
         if result.returncode == 0 or not absent:
             raise ValueError(f"benchmark capture requires default Cargo config for {key}")
-    return {key: "not set" for key in CONFIG_KEYS}
+    return {key: "warnings=deny" if key == "build" else "not set" for key in CONFIG_KEYS}
 
 
 def compiler(host: str | Path) -> tuple[str, str]:

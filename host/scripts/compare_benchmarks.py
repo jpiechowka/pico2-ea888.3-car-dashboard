@@ -19,6 +19,7 @@ RUNNERS = ("host/scripts/capture_benchmark.py", "host/scripts/benchmark_environm
 # Older captures predate the shared inventory/process helpers. Their presence/bytes still
 # participate in identity, without making historical captures unreadable.
 OPTIONAL_RUNNERS = (
+    ".cargo/config.toml",
     "host/scripts/source_inventory.py",
     "host/scripts/owned_process.py",
     "host/scripts/benchmark_records.py",

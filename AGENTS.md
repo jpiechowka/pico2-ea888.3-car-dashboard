@@ -22,6 +22,8 @@ No shortcuts. No cheating. No silent compromises. No relaxing the rules to make 
 
 Fix the code.
 
+Run `python host/scripts/verify_rust.py` at the repository root. See [policy and scope](LINT_POLICY.md).
+
 ## Start, track and deliver work
 
 - Inspect Git status, branch and applicable guidance before editing. Preserve

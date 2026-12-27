@@ -4,6 +4,7 @@ import copy
 import hashlib
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -166,6 +167,35 @@ class Comparison(unittest.TestCase):
                     (path / "metadata.json").write_text(json.dumps(bad_metadata), encoding="utf-8")
                 with self.assertRaises(ValueError):
                     load(path)
+
+    def test_capture_binds_only_the_reviewed_build_warning_policy(self) -> None:
+        def replies(build: str) -> list[subprocess.CompletedProcess[str]]:
+            return [
+                subprocess.CompletedProcess(["cargo"], 0, build, "")
+                if key == "build"
+                else subprocess.CompletedProcess(
+                    ["cargo"], 101, "", f"config value `{key}` is not set"
+                )
+                for key in environment.CONFIG_KEYS
+            ]
+
+        with patch.object(
+            environment, "run_checked", side_effect=replies('{"build":{"warnings":"deny"}}')
+        ):
+            self.assertEqual(environment.configuration(Path("."))["build"], "warnings=deny")
+        for build in (
+            "",
+            "null",
+            '{"build":{"warnings":"warn"}}',
+            '{"build":{"warnings":"deny","rustc":"private"}}',
+        ):
+            with (
+                self.subTest(build=build),
+                patch.object(environment, "run_checked", side_effect=replies(build)),
+            ):
+                with self.assertRaises(ValueError) as error:
+                    environment.configuration(Path("."))
+                self.assertNotIn("private", str(error.exception))
 
     def test_capture_rejects_hidden_compiler_overrides_without_logging_values(self) -> None:
         for key in [

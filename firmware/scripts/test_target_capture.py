@@ -518,6 +518,8 @@ pub const LEGACY_ROUNDING: bool = false;
             "Cargo.lock",
             "firmware/Cargo.lock",
             "firmware/pico2/build.rs",
+            "firmware/pico2/build_support.rs",
+            ".cargo/config.toml",
             "firmware/pico2/src/clock_profile.rs",
             "crates/dashboard-build-profiles/src/resolve.rs",
             "crates/dashboard-helper-protocol/src/options.rs",

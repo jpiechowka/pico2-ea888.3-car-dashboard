@@ -2,6 +2,10 @@
 name = "dashboard-pico2"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
+repository = "https://github.com/jpiechowka/pico2-ea888.3-car-dashboard"
+keywords = ["rp2350", "dashboard", "embedded"]
+categories = ["embedded", "no-std"]
 description = "OBD-II dashboard firmware for Raspberry Pi Pico 2 W (RP2350)"
 
 [lib]
@@ -69,3 +73,6 @@ static_cell = "2.1.1"
 dashboard-config = { path = "../../crates/dashboard-config" }
 dashboard-config-tools = { path = "../../crates/dashboard-config-tools" }
 dashboard-build-profiles = { path = "../../crates/dashboard-build-profiles" }
+
+[lints]
+workspace = true

@@ -6,7 +6,7 @@ from pathlib import Path
 def shared_inputs(repo: str | Path) -> set[Path]:
     repo = Path(repo)
     paths = set()
-    for name in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml"):
+    for name in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml"):
         path = repo / name
         if path.is_file():
             paths.add(path)

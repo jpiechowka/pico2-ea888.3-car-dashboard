@@ -1,0 +1,466 @@
+"""Regression controls for the expanded API and executable documentation guard."""
+
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+import rust_examples as guard
+from owned_process import run_bounded
+
+
+class CodeTests(unittest.TestCase):
+    def test_owner_requires_the_receiver_of_the_observed_call(self) -> None:
+        item = guard.Contract(
+            "get", "function", "src/lib.rs:20", "Reads a byte.", True, owner=("Sensor",)
+        )
+        for valid in (
+            "assert_eq!(demo::Sensor::get(), 4);",
+            "assert_eq!(demo::Sensor(4).get(), 4);",
+            "assert_eq!(demo::Sensor::Active.get(), 4);",
+            "let sensor = demo::Sensor::new(); assert_eq!(sensor.get(), 4);",
+            "# let sensor: demo::Sensor = demo::new();\nassert_eq!(sensor.get(), 4);",
+        ):
+            with self.subTest(valid=valid):
+                self.assertEqual(
+                    guard.inspect_example(item, guard.Block(valid, "rust", 1, True), "demo"), []
+                )
+        for invalid in (
+            "use demo::Other; assert_eq!(Other::default().get(),42);",
+            "use demo::Sensor; assert_eq!(demo::Other::get(), 4);",
+            "let sensor = demo::Sensor::new(); assert_eq!(demo::Other::new().get(),4);",
+            "let mut source = demo::Sensor::new(); source = demo::Other::new(); assert_eq!(source.get(),4);",
+        ):
+            with self.subTest(invalid=invalid):
+                self.assertTrue(
+                    guard.inspect_example(item, guard.Block(invalid, "rust", 1, True), "demo")
+                )
+
+    def test_reassignments_and_constant_assertions_cannot_supply_examples(self) -> None:
+        item = guard.Contract("count", "function", "src/lib.rs:8", "Count pixels.", True)
+        for invalid in (
+            "let mut total = demo::count(); total = 4; assert_eq!(total,4);",
+            "let mut total = demo::count();\n# total = 4;\nassert_eq!(total,4);",
+            "let total = demo::count();\n# let total = 4;\nassert_eq!(total,4);",
+            "let mut total = demo::count(); total += 4; assert_eq!(total,4);",
+            "assert!(demo::count() == 4 || true);",
+            "assert!(true || demo::count() == 4);",
+            "assert_eq!(demo::count() == 4 || true, true);",
+            "let total = demo::count(); assert_eq!(total+0,total);",
+            "let total = demo::count(); assert!((total) == total);",
+            "let total = demo::count(); assert!(total <= total);",
+        ):
+            with self.subTest(invalid=invalid):
+                self.assertTrue(
+                    guard.inspect_example(item, guard.Block(invalid, "", 1, True), "demo")
+                )
+        valid = "let mut total = 0; total = demo::count(); assert_eq!(total,4);"
+        self.assertEqual(guard.inspect_example(item, guard.Block(valid, "", 1, True), "demo"), [])
+        setup = "# let mut configured = false;\n# configured = true;\nassert_eq!(demo::count(), 4);"
+        self.assertEqual(guard.inspect_example(item, guard.Block(setup, "", 1, True), "demo"), [])
+
+    def test_defining_module_disambiguates_identical_methods(self) -> None:
+        item = guard.Contract(
+            "new",
+            "function",
+            "src/lib.rs:25",
+            "Construct a frame.",
+            True,
+            owner=("Sensor",),
+            module=("data",),
+        )
+        for path, accepted in (
+            ("data::Sensor::new", True),
+            ("other::Sensor::new", False),
+            ("Sensor::new", False),
+        ):
+            case = guard.Doctest(f"src/lib.rs - {path} (line 20)", "code", "rust", False, False, ())
+            with self.subTest(path=path):
+                self.assertEqual(guard.owns(item, case, "demo"), accepted)
+
+    def test_doctest_must_precede_the_right_definition_in_the_right_file(self) -> None:
+        item = guard.Contract("size", "function", "src/frame.rs:24", "Size.", True)
+        for case in (
+            "src/other.rs - size (line 9)",
+            "src/frame.rs - size (line 25)",
+            "src/frame.rs - other::size (line 9)",
+            "src/frame.rs - size (line 0)",
+        ):
+            with self.subTest(case=case):
+                self.assertFalse(
+                    guard.owns(item, guard.Doctest(case, "code", "rust", False, False, ()), "demo")
+                )
+        self.assertTrue(
+            guard.owns(
+                item,
+                guard.Doctest(r"src\frame.rs - size (line 15)", "code", "rust", False, False, ()),
+                "demo",
+            )
+        )
+
+    def test_same_named_methods_use_the_correct_generic_owner_and_export(self) -> None:
+        body = "assert_eq!(demo::Frame::new(1).0, 1);"
+        item = guard.Contract(
+            "new", "function", "src/lib.rs:10", "Create a frame.", True, owner=("Input", "Frame")
+        )
+        eligible = guard.Doctest(
+            "src/lib.rs - parts::Input<T>::new (line 4)", body, "rust", False, False, ()
+        )
+        wrong = guard.Doctest(
+            "src/lib.rs - parts::Counter::new (line 4)", body, "rust", False, False, ()
+        )
+        self.assertTrue(guard.owns(item, eligible, "demo"))
+        self.assertFalse(guard.owns(item, wrong, "demo"))
+        self.assertEqual(
+            guard.inspect_example(item, guard.Block(body, "rust", 4, True), "demo"), []
+        )
+        self.assertTrue(
+            guard.inspect_example(
+                item, guard.Block(body.replace("Frame", "Counter"), "rust", 4, True), "demo"
+            )
+        )
+
+    def test_hidden_setup_and_escaped_hash_are_compiled(self) -> None:
+        code = "# use demo::Widget;\n#\n    # let x = 1;\n##[derive(Debug)]\nstruct Visible;"
+        block = guard.Block(code, "rust", 4, True)
+        self.assertEqual(
+            block.compiled, "use demo::Widget;\n\nlet x = 1;\n#[derive(Debug)]\nstruct Visible;"
+        )
+        self.assertEqual(block.displayed, "#[derive(Debug)]\nstruct Visible;")
+
+    def test_typed_binding_uses_the_named_public_type(self) -> None:
+        bound = guard.assignment(guard.words("let sample: Result<Sample, Fault> = demo::next()"))
+        self.assertIsNotNone(bound)
+        self.assertIsNone(guard.assignment(guard.words("first >= last")))
+        self.assertIsNone(guard.assignment(guard.words("first <= last")))
+        item = guard.Contract("Sample", "struct", "src/lib.rs:10", "One sample.", True)
+        code = "let sample: demo::Sample = demo::next();\nassert_eq!(sample.size(), 3);"
+        self.assertEqual(
+            guard.inspect_example(item, guard.Block(code, "rust", 1, True), "demo"), []
+        )
+
+    def test_real_calls_and_assertions_only(self) -> None:
+        item = guard.Contract("count", "function", "src/lib.rs:10", "Count items.", True)
+        for source in (
+            "assert_eq!(demo::count(), 3);",
+            "# use demo::count;\nlet total = count();\nassert_eq!(total, 3);",
+        ):
+            self.assertEqual(
+                guard.inspect_example(item, guard.Block(source, "", 1, True), "demo"), []
+            )
+        for source in (
+            "// demo::count()\nassert_eq!(1 + 1, 2);",
+            'let _ = r#"assert_eq!(demo::count(), 3);"#;',
+            "/* /* nested */ assert!(demo::count() == 3); */",
+            "let total = demo::count();\n# assert_eq!(total, 3);",
+            "let total = demo::count();\nassert_eq!(total, total);",
+            "let total = demo::count();\nassert!(true);",
+            "let total = demo::count();\nassert_eq!(other(), 3);",
+            "let total = demo::count();\nassert!(total == total);",
+            "assert_eq!(demo::count(), demo::count());",
+            "let total = demo::count();\nlet total = 3;\nassert_eq!(total, 3);",
+            "use demo::other;\nfn count() -> i32 { 3 }\nassert_eq!(count(), 3);",
+            "# #[cfg(any())]\nassert_eq!(demo::count(), 3);",
+            "if false { assert_eq!(demo::count(), 3); }",
+            "macro_rules! assert_eq { ($a:expr, $b:expr) => {} }\nassert_eq!(demo::count(), 3);",
+            "# if false {\nassert_eq!(demo::count(), 3);\n# }",
+        ):
+            with self.subTest(source=source):
+                self.assertTrue(
+                    guard.inspect_example(item, guard.Block(source, "", 1, True), "demo")
+                )
+
+    def test_untested_fences_are_rejected(self) -> None:
+        docs = (
+            "Description.\n\n# Examples\n\n~~~rust\n# let x = 1;\nassert_eq!(demo::f(x), 2);\n~~~"
+        )
+        blocks = guard.blocks(docs)
+        self.assertEqual(len(blocks), 1)
+        self.assertTrue(blocks[0].example)
+        self.assertEqual(blocks[0].displayed, "assert_eq!(demo::f(x), 2);")
+        self.assertFalse(guard.blocks(docs.replace("# Examples", "# Details"))[0].example)
+        self.assertFalse(
+            guard.blocks(docs.replace("# Examples", "# Examples\n# Errors"))[0].example
+        )
+        with self.assertRaisesRegex(ValueError, "non-Rust"):
+            guard.blocks(docs.replace("~~~rust", "~~~text"))
+
+    def test_exact_owner_and_hidden_code_are_required(self) -> None:
+        docs = "Read the count.\n\n# Examples\n\n~~~rust\n# use demo::count;\nassert_eq!(count(), 3);\n~~~"
+        item = guard.Contract("count", "function", "src/lib.rs:10", docs, True)
+        code = "use demo::count;\nassert_eq!(count(), 3);"
+        for owner, tested, valid in (
+            ("count", code, True),
+            ("other", code, False),
+            ("count", code.replace("demo", "other"), False),
+            ("count", code.replace("3", "2"), False),
+        ):
+            case = guard.Doctest(f"src/lib.rs - {owner} (line 4)", tested, "rust", False, False, ())
+            _, matched, errors = guard.reconcile([item], [case], "demo", [])
+            with self.subTest(owner=owner, tested=tested):
+                self.assertEqual(not errors, valid)
+                self.assertEqual(bool(matched), valid)
+
+    def test_negative_does_not_replace_the_working_example(self) -> None:
+        docs = "Read a count.\n\n# Examples\n\n~~~compile_fail,E0308\ndemo::count(1);\n~~~"
+        item = guard.Contract("count", "function", "src/lib.rs:10", docs, True)
+        case = guard.Doctest(
+            "src/lib.rs - count (line 3)", "demo::count(1);", "compile_fail,E0308", True, True, ()
+        )
+        _, _, errors = guard.reconcile([item], [case], "demo", [])
+        self.assertIn("missing working # Examples", "\n".join(errors))
+
+    def test_failure_checks_are_observable(self) -> None:
+        body = "assert_eq!(demo::read(1), Some(1));"
+        for boundary, accepted in (("", False), ("\nassert_eq!(demo::read(0), None);", True)):
+            docs = f"Read a length.\n\n# Examples\n\n~~~rust\n{body}{boundary}\n~~~"
+            item = guard.Contract(
+                "read", "function", "src/lib.rs:10", docs, True, fallible="Option"
+            )
+            case = guard.Doctest(
+                "src/lib.rs - read (line 3)", body + boundary, "rust", False, False, ()
+            )
+            _, _, errors = guard.reconcile([item], [case], "demo", [])
+            self.assertEqual(not errors, accepted)
+
+
+class EvidenceTests(unittest.TestCase):
+    def test_trusted_baseline_binds_selector_symbols_assertions_and_runtime(self) -> None:
+        item = {
+            "kind": "function",
+            "name": "length",
+            "location": "src/lib.rs:22",
+            "public": True,
+            "aliases": ["frame_len"],
+            "linked_test": None,
+        }
+        case = {
+            "name": "src/lib.rs - length (line 9)",
+            "result": "executed",
+            "clippy": True,
+            "assertions": 2,
+        }
+        baseline: guard.Record = {
+            "configuration": ["--package", "docprobe", "--lib"],
+            "pin": guard.PIN,
+            "features": [],
+            "edition": "2024",
+            "errors": [],
+            "items": [item],
+            "tests": [case],
+        }
+        changed: guard.Record = {
+            **baseline,
+            "items": [{**item, "location": "src/lib.rs:24"}],
+            "tests": [{**case, "name": "src/lib.rs - length (line 11)"}],
+        }
+        self.assertEqual(guard.compare(baseline, changed), [])
+        for mutation in (
+            {"tests": [{**case, "result": "compiled"}]},
+            {"tests": [{**case, "assertions": 1}]},
+            {"tests": [{**case, "name": "src/lib.rs - count (line 9)"}]},
+            {"items": [{**item, "aliases": []}]},
+            {"items": [{**item, "module": ["other"]}]},
+            {"items": [{**item, "owner": ["DifferentType"]}]},
+        ):
+            with self.subTest(mutation=mutation):
+                self.assertTrue(guard.compare(baseline, {**baseline, **mutation}))
+        with self.assertRaisesRegex(ValueError, "features mismatch"):
+            guard.compare(baseline, {**changed, "features": ["extra"]})
+        with self.assertRaisesRegex(ValueError, "successful pinned report"):
+            guard.compare({**baseline, "errors": ["failed"]}, changed)
+
+    def test_unexpected_zero_or_duplicate_or_missing_outcome(self) -> None:
+        start: guard.Record = {"type": "suite", "event": "started", "test_count": 1}
+        running: guard.Record = {"type": "test", "event": "started", "name": "a"}
+        done: guard.Record = {"type": "test", "event": "ok", "name": "a"}
+        end: guard.Record = {
+            "type": "suite",
+            "event": "ok",
+            "passed": 1,
+            "failed": 0,
+            "ignored": 0,
+            "filtered_out": 0,
+            "measured": 0,
+        }
+        good = [start, running, done, end]
+        self.assertEqual(guard.results(["a"], good, discovery=False), {"a"})
+        for bad in (
+            [],
+            good[:-1],
+            [start, running, done, done, end],
+            [start, running, {**done, "name": "b"}, end],
+            [start, running, {**done, "event": "ignored"}, end],
+            [start, running, done, {**end, "filtered_out": 1}],
+            [start, running, done, {**end, "passed": 0}],
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                guard.results(["a"], bad, discovery=False)
+
+    def test_discovered_test_identity_and_skip_status(self) -> None:
+        start = {"type": "suite", "event": "discovery"}
+        case = {"type": "test", "event": "discovered", "name": "a", "ignore": False}
+        end = {
+            "type": "suite",
+            "event": "completed",
+            "tests": 1,
+            "benchmarks": 0,
+            "total": 1,
+            "ignored": 0,
+        }
+        self.assertEqual(guard.results(["a"], [start, case, end], discovery=True), {"a"})
+        for invalid in ({**case, "ignore": True}, {**case, "name": "b"}):
+            with self.assertRaises(ValueError):
+                guard.results(["a"], [start, invalid, end], discovery=True)
+
+    def test_private_examples_require_successful_specific_test(self) -> None:
+        body = "An empty frame returns 0 without advancing. See [`tests::empty`]."
+        self.assertEqual(guard.linked_test(body, ["tests::empty"]), "tests::empty")
+        self.assertIsNone(guard.linked_test(body, ["tests::not_empty"]))
+        self.assertIsNone(guard.linked_test(body, ["a::tests::empty", "b::tests::empty"]))
+        self.assertIsNone(guard.linked_test("See [`tests::empty`].", ["tests::empty"]))
+
+
+MANIFEST = """[package]
+name = "docprobe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "In-memory frame-length example for dashboard documentation regression tests"
+license = "MIT"
+repository = "https://github.com/jpiechowka/pico2-ea888.3-car-dashboard"
+keywords = ["rustdoc"]
+categories = ["development-tools::testing"]
+
+[workspace]
+
+[features]
+extra = []
+"""
+
+SOURCE = """//! Read the length from a two-byte frame header.
+//!
+//! # Examples
+//!
+//! ```rust
+//! # use docprobe::length;
+//! assert_eq!(length([1, 2]), 258);
+//! ```
+#![doc(test(attr(deny(warnings))))]
+
+/// Interpret the two bytes in network order.
+///
+/// # Examples
+///
+/// ```rust
+/// assert_eq!(docprobe::length([2, 1]), 513);
+/// ```
+///
+/// ```compile_fail,E0308
+/// assert_eq!(docprobe::length([1]), 1);
+/// ```
+#[must_use]
+pub const fn length(bytes: [u8; 2]) -> u16 {
+    u16::from_be_bytes(bytes)
+}
+
+#[cfg(feature = "extra")]
+mod internal {
+    /// Two bytes of a frame length in network order.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub struct Header(
+        /// Raw wire bytes, most significant byte first.
+        pub [u8; 2],
+    );
+
+    /// Describe the decoder.
+    pub trait Decode {
+        /// Read the length from a complete packet.
+        fn read(&self) -> u16;
+    }
+}
+
+#[cfg(feature = "extra")]
+pub use internal::{Decode as FrameReader, Header};
+"""
+
+
+class PinnedRustdocTests(unittest.TestCase):
+    """Run isolated controls without relying on any prebuilt project artifact."""
+
+    def test_real_doctest_formatting_execution_and_coverage(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="rustdoc-fixture-") as directory:
+            root = Path(directory)
+            (root / "src").mkdir()
+            (root / "Cargo.toml").write_text(MANIFEST, encoding="utf-8")
+            (root / "src/lib.rs").write_text(SOURCE, encoding="utf-8")
+            env = {**os.environ, "CARGO_TARGET_DIR": str(root / "target")}
+            run_bounded(
+                ["cargo", "+" + guard.PIN, "generate-lockfile", "--offline"], cwd=root, env=env
+            ).check_returncode()
+            version = run_bounded(["rustdoc", "+" + guard.PIN, "-Vv"], cwd=root, env=env)
+            version.check_returncode()
+            (host,) = [
+                line[6:]
+                for line in version.stdout.decode().splitlines()
+                if line.startswith("host: ")
+            ]
+            script = Path(guard.__file__).resolve()
+            command = [
+                sys.executable,
+                "-B",
+                str(script),
+                "--package",
+                "docprobe",
+                "--target",
+                host,
+                "--lib",
+                "--report",
+                "result.json",
+            ]
+            for title, source, flags, expected in (
+                ("control", SOURCE, [], ""),
+                (
+                    "conditional trait method",
+                    SOURCE,
+                    ["--features", "extra"],
+                    "read: missing working # Examples",
+                ),
+                (
+                    "hidden formatting",
+                    SOURCE.replace("use docprobe", "use    docprobe"),
+                    [],
+                    "Rust documentation formatting differs",
+                ),
+                ("runtime", SOURCE.replace("513", "512"), [], "assertion"),
+                ("wrong diagnostic", SOURCE.replace("E0308", "E0425"), [], "E0425"),
+                ("restored", SOURCE, ["--baseline-report", "control.json"], ""),
+            ):
+                with self.subTest(title=title):
+                    (root / "src/lib.rs").write_text(source, encoding="utf-8")
+                    result = run_bounded(
+                        [*command, *flags], cwd=root, env=env, timeout=180, on_stderr=lambda _: None
+                    )
+                    report = json.loads((root / "result.json").read_text(encoding="utf-8"))
+                    self.assertEqual(result.returncode, int(bool(expected)), result.stderr.decode())
+                    if expected:
+                        self.assertIn(expected, "\n".join(report["errors"]))
+                    else:
+                        self.assertEqual(report["errors"], [])
+                        self.assertCountEqual(
+                            [case["result"] for case in report["tests"]],
+                            ["executed", "executed", "compile_fail"],
+                        )
+                        self.assertTrue(
+                            all(case["clippy"] and case["discovered"] for case in report["tests"])
+                        )
+                        if title == "control":
+                            (root / "control.json").write_text(json.dumps(report), encoding="utf-8")
+                        else:
+                            self.assertIn("baseline_sha256", report)
+
+
+if __name__ == "__main__":
+    unittest.main()

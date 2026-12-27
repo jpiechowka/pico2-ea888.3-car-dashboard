@@ -2,6 +2,10 @@
 name = "dashboard-ble-probe"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
+repository = "https://github.com/jpiechowka/pico2-ea888.3-car-dashboard"
+keywords = ["rp2350", "bluetooth", "embedded"]
+categories = ["embedded", "no-std"]
 description = "Standalone Pico 2 W BLE discovery and manual GATT inspection"
 autolib = false
 autobins = false
@@ -57,3 +61,6 @@ embassy-time = "0.5.1"
 embassy-usb = { version = "0.6.0", default-features = false, features = ["defmt"] }
 panic-probe = { version = "1.0.0", features = ["print-defmt"] }
 static_cell = "2.1.1"
+
+[lints]
+workspace = true

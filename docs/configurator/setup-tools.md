@@ -90,7 +90,7 @@ From the repository root, install the dated pin in `rust-toolchain.toml`, then
 build the editor using the same CLI versions as CI:
 
 ```sh
-rustup toolchain install nightly-2026-10-18 --profile minimal --component rustfmt,clippy,llvm-tools-preview --target wasm32-unknown-unknown,thumbv8m.main-none-eabihf
+rustup toolchain install nightly-2026-12-27 --profile minimal --component rustfmt,clippy,llvm-tools-preview --target wasm32-unknown-unknown,thumbv8m.main-none-eabihf
 cargo install trunk --version 0.21.14 --locked
 cargo install wasm-bindgen-cli --version 0.2.129 --locked
 cd configurator

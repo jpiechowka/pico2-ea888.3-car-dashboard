@@ -1,0 +1,3 @@
+check-private-items = true
+missing-docs-in-crate-items = false
+missing-docs-allow-unused = false

@@ -2,6 +2,7 @@
 DEFMT_LOG = "debug"
 
 [build]
+warnings = "deny"
 target = "thumbv8m.main-none-eabihf"
 
 [target."thumbv8m.main-none-eabihf"]

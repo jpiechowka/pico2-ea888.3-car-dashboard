@@ -2,9 +2,17 @@
 name = "dashboard-startup-tools"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
+repository = "https://github.com/jpiechowka/pico2-ea888.3-car-dashboard"
+keywords = ["embedded", "images", "graphics"]
+categories = ["multimedia::images", "embedded"]
+description = "Bounded startup artwork conversion for the Pico 2 W dashboard"
 
 [dependencies]
 dashboard-config = { path = "../dashboard-config" }
 gif = "=0.14.2"
 png = "=0.18.1"
 serde = { version = "=1.0.229", features = ["derive"] }
+
+[lints]
+workspace = true

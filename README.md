@@ -631,9 +631,9 @@ cargo clippy --locked -p dashboard-pico2 -- -D warnings
 exclusive. The no-backend build remains available with unknown vehicle channels.
 BLE settings default to disabled and require an explicit peer address.
 All Rust workspaces pin
-`nightly-2026-10-18`, installed after `rustup update`; firmware also requests
+`nightly-2026-12-27`, installed after `rustup update`; firmware also requests
 `thumbv8m.main-none-eabihf` and `target-cpu=cortex-m33`. The root `rustfmt.toml` applies to the workspaces.
-The [dependency review](docs/dependencies/upgrade-2026-10-18.md) records current
+The [dependency review](docs/dependencies/upgrade-2026-10-18.md) records the October
 releases, compatibility constraints and reviewed local HAL corrections.
 
 Run shared correctness checks from `host/`:

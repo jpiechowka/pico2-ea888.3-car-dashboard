@@ -2,6 +2,10 @@
 name = "dashboard-build-profiles"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
+repository = "https://github.com/jpiechowka/pico2-ea888.3-car-dashboard"
+keywords = ["rp2350", "clock", "spi"]
+categories = ["embedded", "no-std"]
 description = "Pure RP2350 clock profile catalogue and checked resolver"
 
 [features]
@@ -13,3 +17,6 @@ serde = { version = "=1.0.229", default-features = false, features = ["derive"],
 
 [dev-dependencies]
 serde_json = "=1.0.154"
+
+[lints]
+workspace = true
