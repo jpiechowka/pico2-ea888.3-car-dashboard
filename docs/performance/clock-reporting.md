@@ -25,5 +25,20 @@ The software pipeline now counts completed transfers and exports coherent
 record configured clock metadata. Physical clock frequency, voltage, panel FPS
 and overclock stability still require device acceptance checks.
 
+## Clock requests in Rust
+
+Construct a catalogue selection with `ClockSelection::named(id)` or an explicit
+request with `ClockSelection::custom(clock)`. Use `profile_id()` to distinguish
+their origins. A custom request always returns `None` and requires Expert
+approval, including when its inputs match stock. The helper and build metadata
+keep their existing `named` and `custom` JSON forms.
+
+`requested()` returns the input CPU Hz, SPI ceiling in Hz and voltage. Pass the
+original selection to `resolve()` so it retains the legacy rounding rule. The
+named 290 MHz preset resolves to 290.4 MHz CPU and 48.4 MHz SPI. Rebuilding the
+same numbers as a custom request instead selects exactly 290 MHz and 72.5 MHz.
+See the [selection contract](../../crates/dashboard-build-profiles/src/selection.rs)
+and [wire and divider regressions](../../crates/dashboard-build-profiles/tests/resolver.rs).
+
 The [20 October diagnostics re-audit](../validation/diagnostics-reaudit-2026-10-20.md)
 traces these values through both firmware routes and the synthetic preview.

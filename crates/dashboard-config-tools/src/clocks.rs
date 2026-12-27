@@ -51,7 +51,7 @@ pub fn custom_clock(raw: &[Option<OsString>; 3]) -> Result<Option<ClockSelection
         1300 => Voltage::V1_30,
         _ => return Err("voltage requires 1100, 1150, 1200, 1250 or 1300 mV".into()),
     };
-    Ok(Some(ClockSelection::Custom(CustomClock {
+    Ok(Some(ClockSelection::custom(CustomClock {
         cpu_hz: numbers[0],
         spi_max_hz: numbers[1],
         voltage,
@@ -76,9 +76,8 @@ pub fn selection(
     if !selected.is_empty() && raw.iter().any(Option::is_some) {
         return Err("named profile cannot be combined with custom clock".into());
     }
-    Ok(custom_clock(raw)?.unwrap_or(ClockSelection::Named(
-        selected.first().map_or(ProfileId::Stock, |p| p.id),
-    )))
+    Ok(custom_clock(raw)?
+        .unwrap_or_else(|| ClockSelection::named(selected.first().map_or(ProfileId::Stock, |profile| profile.id))))
 }
 /// Build sidecar tying selected and resolved clocks to optimization/features.
 ///

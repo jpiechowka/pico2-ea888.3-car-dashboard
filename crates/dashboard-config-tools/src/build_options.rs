@@ -38,7 +38,7 @@ pub fn profiles_json() -> Result<Vec<u8>, String> {
         .map(|p| {
             Ok(ProfileRow {
                 profile: p,
-                clock: resolve(ClockSelection::Named(p.id)).map_err(|e| format!("{e:?}"))?,
+                clock: resolve(ClockSelection::named(p.id)).map_err(|e| format!("{e:?}"))?,
             })
         })
         .collect::<Result<_, String>>()?;
@@ -160,7 +160,7 @@ pub fn build_options(args: &[OsString]) -> Result<NormalizedBuildOptions, String
             .iter()
             .find(|p| p.aliases.contains(&profile.as_str()))
             .ok_or("unknown catalogue profile")?;
-        requested.clock = ClockSelection::Named(p.id);
+        requested.clock = ClockSelection::named(p.id);
     } else if let Some(clock) = clock {
         requested.clock = clock;
     }
@@ -241,16 +241,15 @@ fn capture(
         features.push("target-bench".into());
     }
     features.sort();
-    let custom_clock = match normalized.requested.clock {
-        ClockSelection::Custom(c) => {
-            Some(CustomEnvironment {
-                cpu_hz: c.cpu_hz.to_string(),
-                spi_hz: c.spi_max_hz.to_string(),
-                vsel_mv: crate::clocks::voltage_mv(c.voltage).to_string(),
-            })
+    let selection = normalized.requested.clock;
+    let custom_clock = selection.profile_id().is_none().then(|| {
+        let request = selection.requested();
+        CustomEnvironment {
+            cpu_hz: request.cpu_hz.to_string(),
+            spi_hz: request.spi_max_hz.to_string(),
+            vsel_mv: crate::clocks::voltage_mv(request.voltage).to_string(),
         }
-        ClockSelection::Named(_) => None,
-    };
+    });
     let optimization = normalized.requested.optimization.cargo_value().to_owned();
     let voltage_mv = crate::clocks::voltage_mv(normalized.clock.voltage);
     CaptureOptions {
@@ -327,7 +326,7 @@ pub fn capture_options(args: &[OsString]) -> Result<CaptureOptions, String> {
     let no_default = boolean(&values, "--no-default-features", false)?;
     let requested = BuildOptions {
         mode: if demo { Mode::Demo } else { Mode::Vehicle },
-        clock: custom.unwrap_or(ClockSelection::Named(selected.unwrap_or(ProfileId::Stock))),
+        clock: custom.unwrap_or_else(|| ClockSelection::named(selected.unwrap_or(ProfileId::Stock))),
         optimization: optimization(&values)?,
         simple_outline: features.remove("simple-outline") || !no_default,
         serial_display: features.remove("serial-display"),

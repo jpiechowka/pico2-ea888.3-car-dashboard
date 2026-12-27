@@ -29,7 +29,7 @@ pub enum Optimization {
     SizeZ,
 }
 /// Requested dashboard build configuration; decoding alone does not normalize or admit clocks.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BuildOptions {
     /// Synthetic or BLE acquisition route; exactly one is emitted as a feature.
@@ -56,7 +56,7 @@ impl Default for BuildOptions {
     fn default() -> Self {
         Self {
             mode: Mode::Demo,
-            clock: ClockSelection::Named(ProfileId::Stock),
+            clock: ClockSelection::named(ProfileId::Stock),
             optimization: Optimization::Speed3,
             simple_outline: true,
             serial_display: false,
@@ -132,19 +132,19 @@ impl Optimization {
 /// clocks. Custom clocks emit no named-profile feature; mode is always included. No build is launched.
 pub fn normalize(options: &BuildOptions) -> Result<NormalizedBuildOptions, Error> {
     let mut features = Vec::new();
-    match options.clock {
-        ClockSelection::Named(id) => {
-            let p = dashboard_build_profiles::catalogue()
+    match options.clock.profile_id() {
+        Some(id) => {
+            let profile = dashboard_build_profiles::catalogue()
                 .iter()
-                .find(|p| p.id == id)
+                .find(|candidate| candidate.id == id)
                 .ok_or(Error::Schema)?;
-            if p.requires_expert && !options.expert {
+            if profile.requires_expert && !options.expert {
                 return Err(Error::ExpertRequired);
             }
-            features.push(from_feature(p.feature)?);
+            features.push(from_feature(profile.feature)?);
         }
-        ClockSelection::Custom(_) if !options.expert => return Err(Error::ExpertRequired),
-        ClockSelection::Custom(_) => {}
+        None if !options.expert => return Err(Error::ExpertRequired),
+        None => {}
     }
     features.push(match options.mode {
         Mode::Demo => Feature::Demo,
@@ -164,7 +164,7 @@ pub fn normalize(options: &BuildOptions) -> Result<NormalizedBuildOptions, Error
     features.sort_by_key(|f| f.as_str());
     Ok(NormalizedBuildOptions {
         schema_version: 1,
-        requested: options.clone(),
+        requested: *options,
         clock: dashboard_build_profiles::resolve(options.clock).map_err(|_| Error::Clock)?,
         features: BoundedVec::new(features)?,
     })

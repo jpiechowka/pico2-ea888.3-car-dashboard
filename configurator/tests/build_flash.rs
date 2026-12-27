@@ -1,3 +1,16 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Build-option normalization, frozen recipes and Windows script boundary regressions.
 
 use dashboard_build_profiles::{ClockSelection, CustomClock, ProfileId, Voltage, catalogue, resolve};
@@ -21,8 +34,8 @@ fn defaults_and_all_named_profiles_use_the_shared_resolver() {
         assert_eq!(selection.normalized().is_err(), profile.requires_expert);
         selection.options.expert = true;
         let normalized = selection.normalized().unwrap();
-        assert_eq!(normalized.requested.clock, ClockSelection::Named(profile.id));
-        assert_eq!(normalized.clock, resolve(ClockSelection::Named(profile.id)).unwrap());
+        assert_eq!(normalized.requested.clock, ClockSelection::named(profile.id));
+        assert_eq!(normalized.clock, resolve(ClockSelection::named(profile.id)).unwrap());
     }
     let previous = selection.selected_key();
     assert_eq!(selection.select("$(bad)"), Err(BuildIssue::UnknownProfile));
@@ -109,7 +122,7 @@ fn overlong_browser_input_stays_invalid_until_replaced() {
 #[test]
 /// Payload-only transfer estimates use exact divisors and reject malformed clocks; no scanout/FPS evidence is produced.
 fn full_frame_estimate_uses_exact_dividers_not_truncated_spi_hz() {
-    let clock = resolve(ClockSelection::Named(ProfileId::Cpu280Spi70)).unwrap();
+    let clock = resolve(ClockSelection::named(ProfileId::Cpu280Spi70)).unwrap();
     assert_eq!(
         transfer_estimate(&clock),
         Some(TransferEstimate {
@@ -118,7 +131,7 @@ fn full_frame_estimate_uses_exact_dividers_not_truncated_spi_hz() {
             payloads_per_second_milli: 56_966,
         })
     );
-    let clock = resolve(ClockSelection::Custom(CustomClock {
+    let clock = resolve(ClockSelection::custom(CustomClock {
         cpu_hz: 280_000_000,
         spi_max_hz: 69_000_000,
         voltage: Voltage::V1_10,

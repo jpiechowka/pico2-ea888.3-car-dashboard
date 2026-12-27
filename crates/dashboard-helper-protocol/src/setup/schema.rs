@@ -201,7 +201,7 @@ enums! {
    NativeIdentity
  }
 }
-/// Exact secret spelling; deliberately no Debug/Display. Serialize only through private codec.
+/// Exact secret spelling. Debug output is redacted. Serialize only through the private codec.
 #[derive(Clone, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub struct Nonce(
@@ -212,7 +212,9 @@ impl Nonce {
     /// Return a nonce preserving exact `s`; reject anything outside the 64-byte lowercase SHA-256 grammar.
     /// Syntax validation does not establish randomness, freshness or authority.
     pub fn new(s: &str) -> Result<Self, Error> {
-        Sha256::new(s)?;
+        if !exact_hex::<64>(s) {
+            return Err(Error::Schema);
+        }
         Ok(Self(Text::new(s)?))
     }
 
@@ -269,7 +271,7 @@ pub struct SetupPeerIdentity {
 }
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-/// Private one-peer admission envelope; contains a secret nonce and intentionally has no Debug implementation.
+/// Private one-peer admission envelope containing a secret nonce. Debug output omits all fields.
 pub struct SetupLeaseEnvelope {
     /// Private schema revision; only 1 is admitted.
     pub schema_version: u16,
@@ -393,8 +395,8 @@ impl SetupStepId {
     }
 }
 /// Raw Windows exit bits plus their checked signed interpretation, shared with ordinary job stages.
-pub type SetupRawExit = RawExit;
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub use crate::RawExit as SetupRawExit;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 /// One step's evidence; validation admits pending/running records for retained cleanup-failure reports.
 pub struct SetupStepOutcome {
@@ -428,7 +430,7 @@ impl SetupStepOutcome {
         serialized_bound(self, 512)
     }
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 /// Projection of ordered step evidence into one of five public setup stages.
 pub struct SetupStageOutcome {
@@ -439,7 +441,7 @@ pub struct SetupStageOutcome {
     /// First applicable failure/cancellation/skipped cause retained by aggregation.
     pub failure: Option<SetupFailure>,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 /// Native cleanup/output observations; pure validation cannot verify process-tree or worker reality.
 pub struct SetupInternalClosure {

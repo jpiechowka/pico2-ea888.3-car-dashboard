@@ -1,3 +1,16 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Project container admission, legacy migration, artwork identity and build-script regressions.
 use dashboard_config::startup::{StartupProfile, StartupTheme};
 use dashboard_config::{default_config, validate};
@@ -392,7 +405,7 @@ fn resealed_mixed_versions_mismatch_and_noncanonical_recipes_are_rejected() {
     }
 }
 
-#[path = "../../../firmware/pico2/build.rs"]
+#[path = "../../../firmware/pico2/build_support.rs"]
 mod firmware_build;
 
 #[test]
@@ -437,15 +450,14 @@ fn direct_cargo_build_uses_prepared_default_and_explicit_splash_override() {
                 let art = artwork_in(geometry);
                 std::fs::write(dir.join("asset.easa"), art.converted()).unwrap();
                 let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-                for (key, _) in std::env::vars_os() {
-                    if key
-                        .to_str()
-                        .is_some_and(|name| name.starts_with("CARGO_FEATURE_") || name.starts_with("DASHBOARD_"))
-                    {
-                        command.env_remove(key);
-                    }
-                }
-                let output = command
+                let isolated = std::env::vars_os()
+                    .filter(|pair| {
+                        pair.0
+                            .to_str()
+                            .is_some_and(|name| name.starts_with("CARGO_FEATURE_") || name.starts_with("DASHBOARD_"))
+                    })
+                    .fold(&mut command, |child, (key, _)| child.env_remove(key));
+                let output = isolated
                     .args(["--exact", "firmware_build_child", "--nocapture"])
                     .env("EA888_TEST_STARTUP_BUILD", "1")
                     .env("CARGO_MANIFEST_DIR", env!("CARGO_MANIFEST_DIR"))

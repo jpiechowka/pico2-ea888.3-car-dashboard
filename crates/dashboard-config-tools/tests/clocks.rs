@@ -1,3 +1,16 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Build environment admission and generated clock/sidecar consistency.
 
 use std::ffi::OsString;
@@ -77,7 +90,7 @@ fn literal_generation_matches_independent_pll_and_spi_fixtures() {
         (ProfileId::Cpu300Spi75, 300000000, 75000000, (1, 125, 5, 1), (2, 1)),
     ];
     for (id, cpu, spi, (refdiv, fbdiv, post1, post2), (cps, scr)) in cases {
-        let (source, metadata) = generate(ClockSelection::Named(id), "3", vec!["demo".into()]).unwrap();
+        let (source, metadata) = generate(ClockSelection::named(id), "3", vec!["demo".into()]).unwrap();
         let r: serde_json::Value = serde_json::from_slice(&metadata).unwrap();
         assert_eq!(r["clock"]["actual_cpu_hz"], cpu);
         assert_eq!(r["clock"]["actual_spi_hz"], spi);
@@ -110,11 +123,11 @@ fn pair_conflicts_and_stock_default_identity_are_exact() {
     }
     assert_eq!(
         selection(&[], &[None, None, None]).unwrap(),
-        ClockSelection::Named(ProfileId::Stock)
+        ClockSelection::named(ProfileId::Stock)
     );
     assert_eq!(
         selection(&[rows[0].feature.into()], &[None, None, None]).unwrap(),
-        ClockSelection::Named(ProfileId::Stock)
+        ClockSelection::named(ProfileId::Stock)
     );
 }
 

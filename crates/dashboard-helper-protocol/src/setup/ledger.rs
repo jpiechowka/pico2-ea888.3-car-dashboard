@@ -1,7 +1,7 @@
 //! Finite ordered setup execution and projections; no processes or external effects are performed here.
 use super::*;
 use crate::*;
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// One admitted tuple and the only executor permitted to start it.
 pub struct SetupAssignment {
     /// Allowlisted tool/stage/command identity.

@@ -1,3 +1,16 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Snapshot identity, format migration, read bounds and CLI publication regressions.
 
 use std::ffi::OsStr;
@@ -46,7 +59,11 @@ fn cli_replaces_unicode_output_and_compiles_in_place() {
             .success()
     );
     let original = std::fs::read(&output).unwrap();
-    decode(&original).unwrap();
+    assert_eq!(
+        decode(&original).unwrap().config(),
+        &default_config(),
+        "default CLI output"
+    );
     assert!(
         std::process::Command::new(exe)
             .arg("compile")
@@ -138,6 +155,14 @@ fn build_copies_the_validated_snapshot_even_if_source_changes_after_read() {
     let selected = temp.0.join("selected.eav");
     std::fs::write(&selected, original.bytes()).unwrap();
     let prepared = prepare(Some(OsStr::new("selected.eav")), &temp.0).unwrap();
+    assert_eq!(
+        format!("{prepared:?}"),
+        format!(
+            "Prepared {{ from_file: true, encoded_bytes: {}, .. }}",
+            prepared.bytes().len()
+        ),
+        "snapshot diagnostics omit file paths and payloads"
+    );
     assert_eq!(prepared.source().unwrap(), selected);
     assert_eq!(prepared.sha256_hex(), original.sha256_hex());
     std::fs::write(&selected, b"invalid replacement").unwrap();
@@ -180,8 +205,11 @@ fn cli_roundtrip_rejects_bad_input_without_replacing_output() {
             .output()
             .unwrap()
     };
-    cli_success(run(&["default", "editable.json"]), "default JSON");
-    cli_success(run(&["compile", "editable.json", "runtime.eav"]), "compile JSON");
+    published_snapshot(run(&["default", "editable.json"]), &temp.0.join("editable.json"));
+    published_snapshot(
+        run(&["compile", "editable.json", "runtime.eav"]),
+        &temp.0.join("runtime.eav"),
+    );
     for (name, fixture) in [
         (
             "v6.json",
@@ -241,7 +269,7 @@ fn cli_roundtrip_rejects_bad_input_without_replacing_output() {
         ),
     ] {
         std::fs::write(temp.0.join(name), fixture).unwrap();
-        cli_success(run(&["inspect", name]), name);
+        let inspection = cli_success(run(&["inspect", name]), name);
         let output = run(&["compile", name, "migrated.eav"]);
         assert!(
             output.status.success(),
@@ -249,7 +277,11 @@ fn cli_roundtrip_rejects_bad_input_without_replacing_output() {
             output.status,
             String::from_utf8_lossy(&output.stderr)
         );
-        cli_success(run(&["inspect", "migrated.eav"]), name);
+        let migrated = cli_success(run(&["inspect", "migrated.eav"]), name);
+        assert_eq!(
+            inspection.stdout, migrated.stdout,
+            "migration changed the inspection for {name}"
+        );
         let expected = if name.starts_with("v6-mixed") {
             decode(include_bytes!("../../dashboard-config/tests/fixtures/v6-mixed.eav"))
                 .unwrap()
@@ -267,7 +299,11 @@ fn cli_roundtrip_rejects_bad_input_without_replacing_output() {
     }
     let bytes = std::fs::read(temp.0.join("runtime.eav")).unwrap();
     assert_eq!(decode(&bytes).unwrap().config(), &default_config());
-    cli_success(run(&["inspect", "runtime.eav"]), "inspect current binary");
+    let inspected = cli_success(run(&["inspect", "runtime.eav"]), "inspect current binary");
+    assert!(
+        String::from_utf8_lossy(&inspected.stdout).contains(&sha256_hex(&bytes)),
+        "inspection must identify the exact current binary"
+    );
     std::fs::write(temp.0.join("editable.json"), b"{\"unknown\":1}").unwrap();
     cli_failure(run(&["compile", "editable.json", "runtime.eav"]));
     assert_eq!(std::fs::read(temp.0.join("runtime.eav")).unwrap(), bytes);
@@ -333,6 +369,24 @@ fn cli_success(
     output
 }
 
+/// Verify that successful CLI `output` identifies exactly what was published at `path`.
+///
+/// # Panics
+///
+/// Panics if the command failed, the file is unreadable or the byte count or digest differs.
+fn published_snapshot(
+    output: std::process::Output,
+    path: &std::path::Path,
+) {
+    let publication = cli_success(output, "write snapshot");
+    let bytes = std::fs::read(path).unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&publication.stdout).trim_end(),
+        format!("{} bytes; SHA-256 {}", bytes.len(), sha256_hex(&bytes)),
+        "the receipt must describe the published file"
+    );
+}
+
 /// Require `output` to carry ordinary exit code 1 and a nonempty rejection diagnostic.
 fn cli_failure(output: std::process::Output) {
     assert_eq!(
@@ -384,7 +438,10 @@ fn cli_inspects_maximum_capacity_and_rejects_invalid_input_without_aborting() {
     config.ble.response_timeout_ms = BLE_RESPONSE_TIMEOUT_MAX_MS;
     let validated = validate(config.clone()).unwrap();
     std::fs::write(temp.0.join("maximum.json"), to_json(&validated).unwrap()).unwrap();
-    cli_success(run(&["compile", "maximum.json", "maximum.eav"]), "compile maximum");
+    published_snapshot(
+        run(&["compile", "maximum.json", "maximum.eav"]),
+        &temp.0.join("maximum.eav"),
+    );
     let expected = std::fs::read(temp.0.join("maximum.eav")).unwrap();
     assert_eq!(decode(&expected).unwrap().config(), &config);
     for input in ["maximum.json", "maximum.eav"] {

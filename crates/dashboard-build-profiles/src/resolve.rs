@@ -3,10 +3,26 @@
 //! All calculations are integer/rational; displayed Hz truncate fractional SPI
 //! rates. Public selections bound CPU/SPI requests before internal arithmetic.
 
-use crate::ProfileId;
-use crate::catalogue::profile;
+use core::cmp::min;
+
+use crate::{ClockSelection, ProfileId};
 
 /// Admitted core-voltage setpoints; selection does not prove overclock stability.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_build_profiles::{ProfileId, Voltage, catalogue};
+///
+/// let stock = catalogue()
+///     .iter()
+///     .find(|entry| entry.id == ProfileId::Stock);
+/// assert_eq!(
+///     stock.map(|entry| entry.voltage),
+///     Some(Voltage::V1_10),
+///     "stock setpoint"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
@@ -25,6 +41,25 @@ pub enum Voltage {
 
 impl Voltage {
     /// Return the exact integer setpoint in mV; this is not an ADC measurement.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_build_profiles::Voltage;
+    ///
+    /// assert_eq!(
+    ///     Voltage::V1_10.millivolts(),
+    ///     1100,
+    ///     "lowest selectable setpoint"
+    /// );
+    /// assert_eq!(
+    ///     Voltage::V1_30.millivolts(),
+    ///     1300,
+    ///     "highest selectable setpoint"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "use the returned millivolts when displaying the configured setpoint"]
     pub const fn millivolts(self) -> u32 {
         match self {
             Self::V1_10 => 1100,
@@ -37,6 +72,26 @@ impl Voltage {
 }
 
 /// Unresolved Expert request; constructing/deserializing it does not validate clocks.
+///
+/// # Examples
+///
+/// A custom 290 MHz request must be exact, unlike the historical named preset.
+///
+/// ```rust
+/// use dashboard_build_profiles::{ClockSelection, CustomClock, Voltage, resolve};
+///
+/// let custom = CustomClock {
+///     cpu_hz: 290_000_000,
+///     spi_max_hz: 72_500_000,
+///     voltage: Voltage::V1_30,
+/// };
+/// let result = resolve(ClockSelection::custom(custom));
+/// assert_eq!(
+///     result.map(|clock| clock.actual_cpu_hz),
+///     Ok(290_000_000),
+///     "exact custom PLL"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
@@ -49,27 +104,29 @@ pub struct CustomClock {
     pub voltage: Voltage,
 }
 
-/// Recipe input; all variants require [`resolve`] before register generation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum ClockSelection {
-    /// Use the canonical profile, including its deliberate legacy rounding rule.
-    Named(
-        /// Catalogue identity.
-        ProfileId,
-    ),
-    /// Require exact CPU synthesis from an explicitly supplied request.
-    Custom(
-        /// Unvalidated custom request.
-        CustomClock,
-    ),
-}
-
 /// PLL dividers: `12 MHz * fbdiv / refdiv / postdiv1 / postdiv2`.
 ///
 /// Fields are public for transport. Only values produced by [`resolve`] carry
 /// its validation; deserialization alone does not validate VCO or divider limits.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_build_profiles::{ClockSelection, Pll, ProfileId, resolve};
+///
+/// let expected = Pll {
+///     refdiv: 1,
+///     fbdiv: 125,
+///     postdiv1: 5,
+///     postdiv2: 2,
+/// };
+/// let stock = resolve(ClockSelection::named(ProfileId::Stock));
+/// assert_eq!(
+///     stock.map(|clock| clock.pll),
+///     Ok(expected),
+///     "12 MHz to 150 MHz"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
@@ -85,6 +142,26 @@ pub struct Pll {
 }
 
 /// One SPI divider result with an integer request that reproduces it.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_build_profiles::{ClockSelection, ProfileId, SpiRate, resolve};
+///
+/// let stock = resolve(ClockSelection::named(ProfileId::Stock));
+/// let expected = SpiRate {
+///     request_hz: 37_500_000,
+///     actual_hz: 37_500_000,
+///     cpsdvsr: 2,
+///     scr: 1,
+/// };
+/// let lower = stock.map(|clock| clock.spi_neighbors.below_or_equal);
+/// assert_eq!(
+///     lower,
+///     Ok(Some(expected)),
+///     "a 37.5 MHz request reproduces stock"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
@@ -100,6 +177,20 @@ pub struct SpiRate {
 }
 
 /// Nearest reproducible SPI rates on each side of a requested rational rate.
+///
+/// # Examples
+///
+/// The 300 MHz profile already requests the catalogue's 75 MHz SPI ceiling.
+///
+/// ```rust
+/// use dashboard_build_profiles::{ClockSelection, ProfileId, SpiNeighbors, resolve};
+///
+/// let top = resolve(ClockSelection::named(ProfileId::Cpu300Spi75));
+/// let faster = top
+///     .map(|clock| clock.spi_neighbors)
+///     .map(|rates: SpiNeighbors| rates.above);
+/// assert_eq!(faster, Ok(None), "no faster admitted rate");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
@@ -114,6 +205,16 @@ pub struct SpiNeighbors {
 ///
 /// Successful [`resolve`] validates this value. Public fields and deserialization
 /// do not preserve that guarantee for values assembled by another caller.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_build_profiles::{ClockSelection, ProfileId, ResolvedClock, resolve};
+///
+/// let timing = resolve(ClockSelection::named(ProfileId::Timing150Spi15));
+/// let registers = timing.map(|clock: ResolvedClock| (clock.cpsdvsr, clock.scr));
+/// assert_eq!(registers, Ok((2, 4)), "the timing reference divides by ten");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
@@ -141,6 +242,23 @@ pub struct ResolvedClock {
 }
 
 /// Resolution failure; no hardware or externally visible state has been changed.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_build_profiles::{ClockError, ClockSelection, CustomClock, Voltage, resolve};
+///
+/// let request = ClockSelection::custom(CustomClock {
+///     cpu_hz: 132_000_000,
+///     spi_max_hz: 66_000_001,
+///     voltage: Voltage::V1_10,
+/// });
+/// assert_eq!(
+///     resolve(request),
+///     Err(ClockError::SpiAbovePeripheralLimit),
+///     "one Hz above half"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
@@ -174,19 +292,47 @@ const VCO_MAX_HZ: u64 = 1_600_000_000;
 /// the HAL's ceiling-divisor algorithm. The maximum SPI request is checked against
 /// the actual peripheral clock, not its label. Pure and allocation-free; success
 /// establishes representability, not voltage, panel timing or electrical safety.
+///
+/// # Errors
+///
+/// Returns [`ClockError`] for an out-of-range request, an inexact PLL, an SPI cap
+/// above half the peripheral frequency or an unrepresentable register calculation.
+/// Correct the request before building. No clock or voltage register is written.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_build_profiles::{ClockError, ClockSelection, CustomClock, Voltage, resolve};
+///
+/// let request = CustomClock {
+///     cpu_hz: 140_000_000,
+///     spi_max_hz: 23_333_333,
+///     voltage: Voltage::V1_10,
+/// };
+/// let rate = resolve(ClockSelection::custom(request)).map(|clock| clock.actual_spi_hz);
+/// assert_eq!(
+///     rate,
+///     Ok(17_500_000),
+///     "a fractional excess requires the next divisor"
+/// );
+/// let invalid = CustomClock {
+///     cpu_hz: 140_000_001,
+///     ..request
+/// };
+/// assert_eq!(
+///     resolve(ClockSelection::custom(invalid)),
+///     Err(ClockError::NoExactPll),
+///     "no rounding"
+/// );
+/// ```
+#[inline]
 pub fn resolve(selection: ClockSelection) -> Result<ResolvedClock, ClockError> {
-    let (cpu_hz, spi_max_hz, voltage, legacy_rounding) = match selection {
-        ClockSelection::Named(id) => {
-            let selected = profile(id);
-            (
-                selected.requested_cpu_hz,
-                selected.requested_spi_hz,
-                selected.voltage,
-                id == ProfileId::Legacy290Spi72,
-            )
-        }
-        ClockSelection::Custom(custom) => (custom.cpu_hz, custom.spi_max_hz, custom.voltage, false),
-    };
+    let CustomClock {
+        cpu_hz,
+        spi_max_hz,
+        voltage,
+    } = selection.requested();
+    let legacy_rounding = selection.profile_id() == Some(ProfileId::Legacy290Spi72);
     if !(12_000_000..=300_000_000).contains(&cpu_hz) {
         return Err(ClockError::CpuOutOfRange);
     }
@@ -208,14 +354,16 @@ pub fn resolve(selection: ClockSelection) -> Result<ResolvedClock, ClockError> {
     if !legacy_rounding && actual_cpu_hz != cpu_hz {
         return Err(ClockError::NoExactPll);
     }
-    if spi_max_hz > actual_cpu_hz / 2 {
+    if spi_max_hz > actual_cpu_hz >> 1_u32 {
         return Err(ClockError::SpiAbovePeripheralLimit);
     }
     let (cpsdvsr, scr) = spi_dividers(actual_cpu_hz, spi_max_hz)?;
     let denominator = u32::from(cpsdvsr)
         .checked_mul(u32::from(scr) + 1)
         .ok_or(ClockError::ArithmeticOverflow)?;
-    let actual_spi_hz = actual_cpu_hz / denominator;
+    let actual_spi_hz = actual_cpu_hz
+        .checked_div(denominator)
+        .ok_or(ClockError::InvalidDivider)?;
     let spi_neighbors = spi_neighbors(actual_cpu_hz, spi_max_hz)?;
     Ok(ResolvedClock {
         requested_cpu_hz: cpu_hz,
@@ -235,25 +383,36 @@ pub fn resolve(selection: ClockSelection) -> Result<ResolvedClock, ClockError> {
 ///
 /// Search order is reference divisor 1 then 2, descending feedback and descending
 /// post-dividers. Checked products avoid a truncated quotient appearing exact.
+/// A custom 290 MHz request uses reference divisor 2 and feedback 145.
+/// See [`exact_custom_290_uses_second_reference_divider_without_legacy_observation`][test].
+///
+/// # Errors
+///
+/// Rejects an impossible exact output, invalid reference divider or overflow.
+/// Select another whole-Hz request before retrying.
+///
+/// [test]: https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-build-profiles/tests/resolver.rs
 fn exact_pll(cpu_hz: u32) -> Result<Pll, ClockError> {
-    for refdiv in [1u8, 2] {
-        let reference_hz = XOSC_HZ / u64::from(refdiv);
+    for refdiv in [1_u8, 2] {
+        let reference_hz = XOSC_HZ
+            .checked_div(u64::from(refdiv))
+            .ok_or(ClockError::InvalidDivider)?;
         if !(5_000_000..=800_000_000).contains(&reference_hz) {
             continue;
         }
-        for fbdiv in (16u16..=320).rev() {
+        for fbdiv in (16_u16..=320).rev() {
             let vco_hz = reference_hz
                 .checked_mul(u64::from(fbdiv))
                 .ok_or(ClockError::ArithmeticOverflow)?;
             if !(VCO_MIN_HZ..=VCO_MAX_HZ).contains(&vco_hz) {
                 continue;
             }
-            for postdiv1 in (1u8..=7).rev() {
-                for postdiv2 in (1u8..=postdiv1).rev() {
+            for postdiv1 in (1_u8..=7).rev() {
+                for postdiv2 in (1_u8..=postdiv1).rev() {
                     let output_product = u64::from(cpu_hz)
                         .checked_mul(u64::from(refdiv))
-                        .and_then(|v| v.checked_mul(u64::from(postdiv1)))
-                        .and_then(|v| v.checked_mul(u64::from(postdiv2)))
+                        .and_then(|product| product.checked_mul(u64::from(postdiv1)))
+                        .and_then(|product| product.checked_mul(u64::from(postdiv2)))
                         .ok_or(ClockError::ArithmeticOverflow)?;
                     let oscillator_product = XOSC_HZ
                         .checked_mul(u64::from(fbdiv))
@@ -277,6 +436,15 @@ fn exact_pll(cpu_hz: u32) -> Result<Pll, ClockError> {
 ///
 /// Restricts reference divisors to the resolver's 1/2 search domain. Checked
 /// arithmetic/conversion failures return `ArithmeticOverflow`; never programs a PLL.
+/// The legacy tuple (1, 121, 5, 1) produces 290.4 MHz.
+/// See [`named_profiles_match_independent_clock_table`][test].
+///
+/// # Errors
+///
+/// Returns `InvalidDivider` for invalid fields, VCO or fractional Hz and
+/// `ArithmeticOverflow` if a product or result does not fit. Discard that tuple.
+///
+/// [test]: https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-build-profiles/tests/resolver.rs
 fn pll_output(pll: Pll) -> Result<u32, ClockError> {
     if !(1..=2).contains(&pll.refdiv)
         || !(16..=320).contains(&pll.fbdiv)
@@ -285,7 +453,9 @@ fn pll_output(pll: Pll) -> Result<u32, ClockError> {
     {
         return Err(ClockError::InvalidDivider);
     }
-    let reference_hz = XOSC_HZ / u64::from(pll.refdiv);
+    let reference_hz = XOSC_HZ
+        .checked_div(u64::from(pll.refdiv))
+        .ok_or(ClockError::InvalidDivider)?;
     if reference_hz < 5_000_000 {
         return Err(ClockError::InvalidDivider);
     }
@@ -298,23 +468,31 @@ fn pll_output(pll: Pll) -> Result<u32, ClockError> {
     let divisor = u64::from(pll.postdiv1)
         .checked_mul(u64::from(pll.postdiv2))
         .ok_or(ClockError::ArithmeticOverflow)?;
-    if vco_hz % divisor != 0 {
+    if !vco_hz.is_multiple_of(divisor) {
         return Err(ClockError::InvalidDivider);
     }
-    u32::try_from(vco_hz / divisor).map_err(|_| ClockError::ArithmeticOverflow)
+    let output_hz = vco_hz.checked_div(divisor).ok_or(ClockError::InvalidDivider)?;
+    u32::try_from(output_hz).map_err(|_out_of_range| ClockError::ArithmeticOverflow)
 }
 
 /// Return the ceiling of `numerator` divided by `denominator`; a zero denominator is invalid.
 ///
-/// Quotient-plus-remainder avoids overflow from the common add-before-divide formula.
-fn ceil_div(
+/// A zero denominator is rejected even when the numerator is also zero.
+/// See [`ceiling_rejects_zero_and_rounds_the_largest_ratio`][test].
+///
+/// # Errors
+///
+/// Rejects a zero denominator with `InvalidDivider` before division.
+///
+/// [test]: https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-build-profiles/src/resolve.rs
+const fn ceil_div(
     numerator: u64,
     denominator: u64,
 ) -> Result<u64, ClockError> {
     if denominator == 0 {
         return Err(ClockError::InvalidDivider);
     }
-    Ok(numerator / denominator + u64::from(!numerator.is_multiple_of(denominator)))
+    Ok(numerator.div_ceil(denominator))
 }
 
 /// Return `(CPSDVSR, SCR)` for `clk_peri_hz` and maximum `requested_hz`, both Hz.
@@ -322,6 +500,15 @@ fn ceil_div(
 /// Mirrors vendored Embassy `calc_prescs`: round ratios upward so the rational
 /// output never exceeds the request. Reject zero clocks/requests, exhausted
 /// register range or overflow instead of truncating a divisor into a register.
+/// At 280 MHz and a 69 MHz cap the registers are (2, 2).
+/// See [`spi_ceil_quantization_and_reproducible_neighbors`][test].
+///
+/// # Errors
+///
+/// Zero or invalid divisors, excessive division and arithmetic overflow reject
+/// the request. Increase an unachievably low SPI limit before retrying.
+///
+/// [test]: https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-build-profiles/tests/resolver.rs
 fn spi_dividers(
     clk_peri_hz: u32,
     requested_hz: u32,
@@ -354,13 +541,23 @@ fn spi_dividers(
     {
         return Err(ClockError::InvalidDivider);
     }
+    let scr = postdiv.checked_sub(1).ok_or(ClockError::InvalidDivider)?;
     Ok((
-        u8::try_from(prescaler).map_err(|_| ClockError::InvalidDivider)?,
-        u8::try_from(postdiv - 1).map_err(|_| ClockError::InvalidDivider)?,
+        u8::try_from(prescaler).map_err(|_prescaler_too_large| ClockError::InvalidDivider)?,
+        u8::try_from(scr).map_err(|_scr_too_large| ClockError::InvalidDivider)?,
     ))
 }
 
 /// Return checked `CPSDVSR * (SCR + 1)` for `rate`; callers supply validated fields.
+///
+/// Registers (2, 2) divide the source by six, even for fractional display rates.
+/// See [`a_fractional_rate_above_request_stays_above_even_when_display_floor_matches`][test].
+///
+/// # Errors
+///
+/// An overflowing product returns `ArithmeticOverflow` and aborts comparison.
+///
+/// [test]: https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-build-profiles/tests/resolver.rs
 fn rate_denominator(rate: SpiRate) -> Result<u64, ClockError> {
     u64::from(rate.cpsdvsr)
         .checked_mul(u64::from(rate.scr) + 1)
@@ -371,6 +568,14 @@ fn rate_denominator(rate: SpiRate) -> Result<u64, ClockError> {
 ///
 /// Cross-products preserve fractional ordering; displayed integer Hz can be equal.
 /// Callers supply admitted divider rates; checked multiplication can return overflow.
+/// With 140 MHz, divisor six is faster than eight even under a 23,333,333 Hz cap.
+/// See [`a_fractional_rate_above_request_stays_above_even_when_display_floor_matches`][test].
+///
+/// # Errors
+///
+/// An overflowing cross-product returns `ArithmeticOverflow` instead of a ranking.
+///
+/// [test]: https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-build-profiles/tests/resolver.rs
 fn rate_is_faster(
     cpu_hz: u32,
     left: SpiRate,
@@ -391,6 +596,15 @@ fn rate_is_faster(
 /// Each witness is fed back through the HAL-matching selector before acceptance;
 /// comparisons use rational rates, never the floored display Hz. Propagates
 /// arithmetic/divider errors; absence on either side is represented by `None`.
+/// At 280 MHz, a 69 MHz cap lies between the rates for divisors six and four.
+/// See [`spi_ceil_quantization_and_reproducible_neighbors`][test].
+///
+/// # Errors
+///
+/// Returns a divider or arithmetic error if a candidate cannot be evaluated.
+/// The caller must discard the entire incomplete pair.
+///
+/// [test]: https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-build-profiles/tests/resolver.rs
 fn spi_neighbors(
     cpu_hz: u32,
     requested_hz: u32,
@@ -399,11 +613,11 @@ fn spi_neighbors(
         below_or_equal: None,
         above: None,
     };
-    let maximum_request = core::cmp::min(75_000_000, cpu_hz / 2);
+    let maximum_request = min(75_000_000, cpu_hz >> 1_u32);
     // Under the public 1 MHz minimum and 300 MHz CPU maximum, Embassy always
     // chooses CPSDVSR=2. Enumerate its possible SCR values, retaining only
     // those reproducible by an allowed integer request.
-    for postdiv in 1u16..=256 {
+    for postdiv in 1_u16..=256 {
         let denominator = u64::from(postdiv)
             .checked_mul(2)
             .ok_or(ClockError::ArithmeticOverflow)?;
@@ -411,14 +625,17 @@ fn spi_neighbors(
         if witness > u64::from(maximum_request) {
             continue;
         }
-        let request_hz = u32::try_from(witness).map_err(|_| ClockError::ArithmeticOverflow)?;
+        let request_hz = u32::try_from(witness).map_err(|_out_of_range| ClockError::ArithmeticOverflow)?;
         let (cpsdvsr, scr) = spi_dividers(cpu_hz, request_hz)?;
         if cpsdvsr != 2 || u16::from(scr) + 1 != postdiv {
             continue;
         }
+        let floor_hz = u64::from(cpu_hz)
+            .checked_div(denominator)
+            .ok_or(ClockError::InvalidDivider)?;
         let rate = SpiRate {
             request_hz,
-            actual_hz: u32::try_from(u64::from(cpu_hz) / denominator).map_err(|_| ClockError::ArithmeticOverflow)?,
+            actual_hz: u32::try_from(floor_hz).map_err(|_out_of_range| ClockError::ArithmeticOverflow)?,
             cpsdvsr,
             scr,
         };
@@ -445,4 +662,41 @@ fn spi_neighbors(
         }
     }
     Ok(neighbors)
+}
+
+/// Boundary cases below the public request limits exercise the register arithmetic.
+#[cfg(test)]
+mod tests {
+    use super::{ClockError, ceil_div, spi_dividers};
+
+    /// Reject a zero divisor before division and round the largest odd numerator upward.
+    ///
+    /// # Panics
+    ///
+    /// Panics if zero is accepted or rounding overflows an intermediate sum.
+    #[test]
+    fn ceiling_rejects_zero_and_rounds_the_largest_ratio() {
+        assert_eq!(ceil_div(0, 0), Err(ClockError::InvalidDivider), "zero denominator");
+        assert_eq!(ceil_div(u64::MAX, 1), Ok(u64::MAX), "largest exact quotient");
+        assert_eq!(
+            ceil_div(u64::MAX, 2),
+            Ok(1_u64 << 63_u32),
+            "round up without adding to the input"
+        );
+    }
+
+    /// A 2307 Hz cap selects divisor 254 times 256; reducing the cap by one Hz fails.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the register boundary differs from the vendored Embassy divider.
+    #[test]
+    fn last_serial_divisor_precedes_unrepresentable_rate() {
+        assert_eq!(spi_dividers(150_000_000, 2307), Ok((254, 255)), "slowest legal divider");
+        assert_eq!(
+            spi_dividers(150_000_000, 2306),
+            Err(ClockError::SpiTooLow),
+            "one Hz too low"
+        );
+    }
 }

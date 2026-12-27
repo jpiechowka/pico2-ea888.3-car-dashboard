@@ -22,7 +22,7 @@ pub enum DeviceCapacityState {
     /// The user confirmed the manufacturer's 4 MiB board specification.
     UserConfirmed,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 /// Capacity claim carried with its source; cross-field admission is enforced by its enclosing message.
 pub struct DeviceCapacity {

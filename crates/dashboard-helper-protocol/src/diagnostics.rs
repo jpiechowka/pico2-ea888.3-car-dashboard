@@ -190,7 +190,7 @@ impl Wire for Response {
     }
 }
 /// Both sides enforce ten admitted records per rolling second. Backward time never resets capacity.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct RateGate {
     /// At most ten admitted monotonic timestamps, oldest first; denied attempts do not enter the window.
     times: std::collections::VecDeque<u64>,
@@ -205,15 +205,13 @@ impl RateGate {
         &mut self,
         now: u64,
     ) -> bool {
-        let now = now.max(self.last);
-        self.last = now;
-        while self.times.front().is_some_and(|t| now.saturating_sub(*t) >= 1000) {
-            self.times.pop_front();
-        }
+        let current = now.max(self.last);
+        self.last = current;
+        self.times.retain(|recorded| current.saturating_sub(*recorded) < 1000);
         if self.times.len() >= 10 {
             return false;
         }
-        self.times.push_back(now);
+        self.times.push_back(current);
         true
     }
 }

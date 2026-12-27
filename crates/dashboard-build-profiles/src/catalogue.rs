@@ -6,6 +6,21 @@ use crate::Voltage;
 ///
 /// Serde uses snake-case variant names; frequency labels describe requests, not
 /// a substitute for [`crate::resolve()`]'s actual rates.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_build_profiles::{ProfileId, catalogue};
+///
+/// let reference = catalogue()
+///     .iter()
+///     .find(|entry| entry.id == ProfileId::Timing150Spi15);
+/// assert_eq!(
+///     reference.map(|entry| entry.requested_spi_hz),
+///     Some(15_000_000),
+///     "timing cap"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
@@ -29,6 +44,17 @@ pub enum ProfileId {
 }
 
 /// UI evidence category; Expert gating is separately encoded in [`Profile`].
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_build_profiles::{ProfileKind, catalogue};
+///
+/// let candidates = catalogue()
+///     .iter()
+///     .filter(|entry| entry.kind == ProfileKind::Candidate);
+/// assert_eq!(candidates.count(), 2, "the 132 and 140 MHz candidates");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
@@ -48,6 +74,21 @@ pub enum ProfileKind {
 }
 
 /// Owner-reported observation of one setup, not population or margin evidence.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_build_profiles::{ProfileId, UserObservation, catalogue};
+///
+/// let failed = catalogue()
+///     .iter()
+///     .find(|entry| entry.observation == Some(UserObservation::Failed));
+/// assert_eq!(
+///     failed.map(|entry| entry.id),
+///     Some(ProfileId::Legacy290Spi72),
+///     "legacy observation"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
@@ -62,6 +103,22 @@ pub enum UserObservation {
 ///
 /// Build/UI adapters must call [`crate::resolve()`] before reporting actual clocks;
 /// this metadata neither programs registers nor authorizes an Expert selection.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_build_profiles::{Profile, catalogue};
+///
+/// let profiles: &[Profile] = catalogue();
+/// let expert = profiles
+///     .iter()
+///     .find(|entry| entry.aliases.contains(&"280-70"));
+/// assert_eq!(
+///     expert.map(|entry| entry.requires_expert),
+///     Some(true),
+///     "explicit Expert selection"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Profile {
@@ -206,18 +263,40 @@ const PROFILES: [Profile; 8] = [
 ];
 
 /// Return all eight profiles in stable UI order, without allocating or resolving.
-pub fn catalogue() -> &'static [Profile] { &PROFILES }
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_build_profiles::{ProfileId, catalogue};
+///
+/// let first = catalogue().first().map(|entry| entry.id);
+/// assert_eq!(
+///     first,
+///     Some(ProfileId::Stock),
+///     "the first UI choice is stock"
+/// );
+/// ```
+#[inline]
+#[must_use = "read the returned profiles to inspect the available clock requests"]
+pub const fn catalogue() -> &'static [Profile] { &PROFILES }
 
-/// Return the canonical entry for `id`; the exhaustive mapping admits every ID.
-pub(crate) fn profile(id: ProfileId) -> &'static Profile {
-    &PROFILES[match id {
-        ProfileId::Stock => 0,
-        ProfileId::Cpu132Spi66 => 1,
-        ProfileId::Cpu140Spi70 => 2,
-        ProfileId::Timing150Spi15 => 3,
-        ProfileId::Cpu250Spi62 => 4,
-        ProfileId::Cpu280Spi70 => 5,
-        ProfileId::Legacy290Spi72 => 6,
-        ProfileId::Cpu300Spi75 => 7,
-    }]
+impl ProfileId {
+    /// Return the canonical entry for this ID in constant time.
+    ///
+    /// Stock keeps its 62.5 MHz request even though the divider yields 37.5 MHz.
+    /// See [`named_profiles_match_independent_clock_table`][test].
+    ///
+    /// [test]: https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-build-profiles/tests/resolver.rs
+    pub(super) const fn profile(self) -> &'static Profile {
+        match self {
+            Self::Stock => &PROFILES[0],
+            Self::Cpu132Spi66 => &PROFILES[1],
+            Self::Cpu140Spi70 => &PROFILES[2],
+            Self::Timing150Spi15 => &PROFILES[3],
+            Self::Cpu250Spi62 => &PROFILES[4],
+            Self::Cpu280Spi70 => &PROFILES[5],
+            Self::Legacy290Spi72 => &PROFILES[6],
+            Self::Cpu300Spi75 => &PROFILES[7],
+        }
+    }
 }

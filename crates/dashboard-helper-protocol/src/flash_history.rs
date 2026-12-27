@@ -82,7 +82,7 @@ impl Wire for FlashAttemptSummary {
         {
             return Err(Error::Schema);
         }
-        crate::serialized_bound(self, Self::MAX_BYTES)
+        serialized_bound(self, Self::MAX_BYTES)
     }
 }
 /// At most sixteen historical flash attempts recovered from bounded local journals.
@@ -106,6 +106,6 @@ impl Wire for FlashHistory {
         for attempt in self.attempts.iter() {
             attempt.validate()?;
         }
-        crate::serialized_bound(self, Self::MAX_BYTES)
+        serialized_bound(self, Self::MAX_BYTES)
     }
 }

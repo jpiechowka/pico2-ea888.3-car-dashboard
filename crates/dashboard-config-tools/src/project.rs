@@ -87,7 +87,7 @@ pub enum GifBackground {
     Transparent,
 }
 /// Sprite-grid parameters; recipe validation bounds count and total duration.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Sheet {
     /// Positive column count; columns times rows must not exceed 300.
@@ -200,8 +200,9 @@ impl LegacyRecipeV1 {
         })
     }
 }
-/// Immutable backing identity. Browser ownership/pins retain this Arc, not source bytes.
-#[derive(Debug, PartialEq, Eq)]
+/// Immutable backing identity. The browser tracks the registered `Arc` allocation.
+/// Copying this digest and length does not create a pin or retain source bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OriginalReference {
     /// Original byte identity; lookup key is its lowercase hex encoding.
     sha256: [u8; 32],

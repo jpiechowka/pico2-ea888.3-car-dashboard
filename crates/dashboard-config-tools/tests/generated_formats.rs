@@ -1,3 +1,16 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Seeded project mutation and maximum-capacity codec regressions; no hardware or source-image decoding.
 #[path = "../../../test-support/generated.rs"]
 mod generated;
@@ -59,7 +72,12 @@ fn seeded_project_descriptor_and_nested_profile_mutations() {
                 );
                 assert!(project.profile().valid());
                 let dashboard = dashboard_config::decode(project.dashboard_bytes()).unwrap();
-                validate(dashboard.config().clone()).unwrap();
+                let revalidated = validate(dashboard.config().clone()).unwrap();
+                assert_eq!(
+                    revalidated.config(),
+                    dashboard.config(),
+                    "revalidation changed a decoded configuration for seed={SEED:x} case={case}"
+                );
             }
             Err(_) => rejected += 1,
         }

@@ -40,8 +40,7 @@ impl Wire for BuildRequest {
         {
             return Err(Error::Schema);
         }
-        normalize(&self.options)?;
-        Ok(())
+        normalize(&self.options).map(|_| ())
     }
 }
 /// Explicit physical board contract accepted by this protocol revision.
@@ -99,11 +98,13 @@ impl Wire for FlashRequest {
     /// Return success if expected options normalize and consent names the same device.
     /// Artifact identity, consent freshness and actual hardware selection are native checks.
     fn validate(&self) -> Result<(), Error> {
-        normalize(&self.expected_options)?;
-        if self.board_acknowledgement.device_id != self.device_id {
-            return Err(Error::Schema);
-        }
-        Ok(())
+        normalize(&self.expected_options).and_then(|_| {
+            if self.board_acknowledgement.device_id == self.device_id {
+                Ok(())
+            } else {
+                Err(Error::Schema)
+            }
+        })
     }
 }
 /// Explicit deletion request for a nonempty, unique list of at most sixteen build attempts.
@@ -216,10 +217,7 @@ impl Wire for ProjectBuildRequest {
     const MAX_BYTES: usize = REQUEST_BYTES;
 
     /// Return success when options normalize; project existence/digest/session binding is checked natively.
-    fn validate(&self) -> Result<(), Error> {
-        normalize(&self.options)?;
-        Ok(())
-    }
+    fn validate(&self) -> Result<(), Error> { normalize(&self.options).map(|_| ()) }
 }
 
 /// Maximum UF2 container length: 8,160 fixed 512-byte blocks, including per-block framing.

@@ -1,3 +1,16 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Pure setup transcript/ledger tests; fixtures do not create processes, pipes or install tools.
 use dashboard_helper_protocol::setup::*;
 use dashboard_helper_protocol::*;
@@ -136,6 +149,81 @@ fn envelope() -> SetupLeaseEnvelope {
         owner: peer(),
         expected_peer_image_sha256: hash(),
         nonce: Nonce::new(&"e".repeat(64)).unwrap(),
+    }
+}
+
+/// Private setup data stays out of diagnostic formatting across all owning containers.
+#[cfg(test)]
+mod redaction {
+    use core::fmt::Debug;
+
+    use dashboard_helper_protocol::Error;
+    use dashboard_helper_protocol::setup::{
+        DelegationShape,
+        Nonce,
+        SetupLeaseMessage,
+        SetupLeasePeer,
+        SetupLeasePeers,
+    };
+
+    use super::{envelope, frame, peer};
+
+    /// Exercise a nonce-bearing acknowledgement and a retained live peer without opening a pipe.
+    ///
+    /// # Panics
+    ///
+    /// Panics if either formatter emits any payload data or a valid fixture peer cannot register.
+    #[test]
+    fn private_setup_formatting_exposes_no_fields() {
+        let admission = envelope();
+        let message = SetupLeaseMessage::HelloAck {
+            nonce: admission.nonce.clone(),
+        };
+        let record = frame(2, message.clone());
+        let active = SetupLeasePeer::new(admission.clone(), peer(), 0);
+        let mut peers = SetupLeasePeers::new(DelegationShape::Cold);
+        assert_eq!(
+            peers.register(admission.clone(), peer(), 0),
+            Ok(()),
+            "admit the retained peer"
+        );
+        let hidden_peer = active.as_ref().map(|value| {
+            format!("{value:?}") == "SetupLeasePeer(<redacted>)"
+                && format!("{value:#?}") == "SetupLeasePeer(<redacted>)"
+        });
+        assert_eq!(hidden_peer, Ok(true), "live peer diagnostics included private fields");
+        let values: [(&dyn Debug, &str); 5] = [
+            (&admission.nonce, "Nonce(<redacted>)"),
+            (&admission, "SetupLeaseEnvelope(<redacted>)"),
+            (&message, "SetupLeaseMessage(<redacted>)"),
+            (&record, "SetupLeaseFrame(<redacted>)"),
+            (&peers, "SetupLeasePeers(<redacted>)"),
+        ];
+        for (private, marker) in values {
+            let ordinary = format!("{private:?}") == marker;
+            let pretty = format!("{private:#?}") == marker;
+            assert!(ordinary, "ordinary diagnostics included private fields");
+            assert!(pretty, "alternate diagnostics included private fields");
+        }
+    }
+
+    /// Preserve the nonce width and lowercase alphabet while sharing the digest grammar.
+    ///
+    /// # Panics
+    ///
+    /// Panics on acceptance of an invalid spelling or mutation of valid input.
+    #[test]
+    fn nonce_requires_exactly_sixty_four_lowercase_hex_digits() {
+        for invalid in ["a".repeat(63), "b".repeat(65), "A".repeat(64), "g".repeat(64)] {
+            assert_eq!(Nonce::new(&invalid), Err(Error::Schema), "invalid private spelling");
+        }
+        let valid = "09abcdef".repeat(8);
+        let parsed = Nonce::new(&valid);
+        assert_eq!(
+            parsed.as_ref().map(Nonce::expose_for_redactor),
+            Ok(valid.as_str()),
+            "unchanged spelling"
+        );
     }
 }
 /// Return a slot0 frame with sequence `n` and typed `body`, bound to the fixture attempt/context.

@@ -1,3 +1,16 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code, unused_crate_dependencies)]
 //! Host-only configuration snapshot helper; never a device dependency.
 pub mod build_options;
 pub mod clocks;
@@ -97,8 +110,11 @@ pub fn read_bounded(
         return Err(Error::Path);
     }
     let mut bytes = Vec::new();
-    file.take((limit as u64).saturating_add(1)).read_to_end(&mut bytes)?;
-    if bytes.len() > limit {
+    let read_limit = u64::try_from(limit)
+        .map_err(|_limit_too_large| Error::TooLarge)?
+        .saturating_add(1);
+    let consumed = file.take(read_limit).read_to_end(&mut bytes)?;
+    if consumed > limit {
         return Err(Error::TooLarge);
     }
     Ok(bytes)
@@ -136,6 +152,24 @@ pub struct Prepared {
     bytes: Vec<u8>,
     /// Lowercase SHA-256 of exactly `bytes`, not the original legacy input file.
     fingerprint: String,
+}
+
+impl core::fmt::Debug for Prepared {
+    /// Return the result of writing a summary to `f` without paths, data or fingerprints.
+    ///
+    /// # Errors
+    ///
+    /// Propagates failure to write the source kind or encoded length.
+    #[inline]
+    fn fmt(
+        &self,
+        f: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        f.debug_struct("Prepared")
+            .field("from_file", &self.source.is_some())
+            .field("encoded_bytes", &self.bytes.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Prepared {

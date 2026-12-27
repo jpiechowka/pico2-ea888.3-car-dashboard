@@ -1,5 +1,17 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Wire bounds, exact integer identity, clock normalization and explicit board-consent regressions.
-use dashboard_build_profiles::{ClockSelection, ProfileId};
 use dashboard_helper_protocol::*;
 
 #[test]
@@ -22,23 +34,72 @@ fn normalized_defaults_and_false_features_are_exact() {
     );
 }
 
-#[test]
-/// Legacy overclock requires Expert and retains requested/actual disagreement; conservative timing does not.
-fn expert_and_legacy_admission_preserve_requested_identity() {
-    let mut options = BuildOptions {
-        clock: ClockSelection::Named(ProfileId::Legacy290Spi72),
-        ..Default::default()
-    };
-    assert!(normalize(&options).is_err());
-    options.expert = true;
-    let n = normalize(&options).unwrap();
-    assert_eq!(
-        (n.clock.requested_cpu_hz, n.clock.actual_cpu_hz, n.clock.actual_spi_hz),
-        (290_000_000, 290_400_000, 48_400_000)
-    );
-    options.clock = ClockSelection::Named(ProfileId::Timing150Spi15);
-    options.expert = false;
-    assert!(normalize(&options).is_ok());
+/// Checks that serialization keeps the policy attached to the request's original source.
+#[cfg(test)]
+mod clock_origins {
+    use dashboard_build_profiles::{ClockSelection, ProfileId};
+    use dashboard_helper_protocol::{BuildOptions, Error, NormalizedBuildOptions, decode, encode, normalize};
+
+    /// Legacy overclock requires Expert and retains its requested and actual rates.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the legacy preset loses its gate or rounding, or if the timing reference needs Expert.
+    #[test]
+    fn expert_and_legacy_admission_preserve_requested_identity() {
+        let mut options = BuildOptions {
+            clock: ClockSelection::named(ProfileId::Legacy290Spi72),
+            ..BuildOptions::default()
+        };
+        assert_eq!(normalize(&options), Err(Error::ExpertRequired), "legacy needs Expert");
+        options.expert = true;
+        let applied = normalize(&options).map(|build| build.clock);
+        assert_eq!(
+            applied.map(|clock| (clock.requested_cpu_hz, clock.actual_cpu_hz, clock.actual_spi_hz)),
+            Ok((290_000_000, 290_400_000, 48_400_000)),
+            "named legacy keeps its original PLL"
+        );
+        options.clock = ClockSelection::named(ProfileId::Timing150Spi15);
+        options.expert = false;
+        assert_eq!(
+            normalize(&options).map(|build| build.clock.actual_spi_hz),
+            Ok(15_000_000),
+            "the timing reference does not require Expert"
+        );
+    }
+
+    /// Equal numeric inputs must never grant the stock profile's implicit admission.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a custom request loses its gate, changes origin or acquires a named feature.
+    #[test]
+    fn explicit_stock_numbers_remain_custom_after_round_trip() {
+        let stock = ClockSelection::named(ProfileId::Stock);
+        let mut options = BuildOptions {
+            clock: ClockSelection::custom(stock.requested()),
+            ..BuildOptions::default()
+        };
+        assert_eq!(
+            normalize(&options),
+            Err(Error::ExpertRequired),
+            "all custom inputs need Expert"
+        );
+        options.expert = true;
+        let decoded = normalize(&options)
+            .and_then(|build| encode(&build))
+            .and_then(|bytes| decode::<NormalizedBuildOptions>(&bytes));
+        assert_eq!(
+            decoded.as_ref().map(|build| build.requested.clock),
+            Ok(options.clock),
+            "the helper must preserve explicit selection"
+        );
+        assert_eq!(
+            decoded.as_ref().map(NormalizedBuildOptions::feature_names),
+            Ok(vec!["demo", "frame-trace", "simple-outline", "te-trace"]),
+            "custom options must not add the stock feature"
+        );
+    }
 }
 
 #[test]

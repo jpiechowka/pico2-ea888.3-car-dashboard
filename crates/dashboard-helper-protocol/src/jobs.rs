@@ -318,7 +318,7 @@ pub struct Event {
     /// Optional setup tool; forbidden on non-setup stages.
     pub tool: Option<ToolId>,
     /// Exact setup step, when known; must agree with `stage` and `tool`.
-    pub setup_step: Option<crate::setup::SetupStepId>,
+    pub setup_step: Option<setup::SetupStepId>,
 }
 impl Wire for Event {
     /// Entire event JSON cap, including text escaping and envelope fields.
@@ -447,7 +447,7 @@ pub struct JobSummary {
     /// Clock/counter anomalies retained for interpretation of reported numbers.
     pub anomalies: Anomalies,
     /// Exact currently running setup step; forbidden outside active setup jobs.
-    pub active_setup_step: Option<crate::setup::SetupStepId>,
+    pub active_setup_step: Option<setup::SetupStepId>,
 }
 impl Wire for JobSummary {
     /// Complete job-summary JSON cap in bytes.

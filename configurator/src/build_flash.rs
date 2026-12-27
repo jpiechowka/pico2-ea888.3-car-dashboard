@@ -109,7 +109,7 @@ impl BuildSelection {
                 .iter()
                 .find(|p| p.feature == key)
                 .ok_or(BuildIssue::UnknownProfile)?;
-            self.options.clock = ClockSelection::Named(profile.id);
+            self.options.clock = ClockSelection::named(profile.id);
             self.custom = false;
         }
         Ok(())
@@ -122,17 +122,17 @@ impl BuildSelection {
         }
         dashboard_build_profiles::catalogue()
             .iter()
-            .find(|p| self.options.clock == ClockSelection::Named(p.id))
-            .map_or("", |p| p.feature)
+            .find(|profile| self.options.clock.profile_id() == Some(profile.id))
+            .map_or("", |profile| profile.feature)
     }
 
     /// Returns shared resolved build options, parsing raw Hz only in custom mode.
     /// Reports text/integer, Expert, clock or option failures without mutation.
     /// Successful resolution proves representability, not electrical qualification.
     pub fn normalized(&self) -> Result<NormalizedBuildOptions, BuildIssue> {
-        let mut options = self.options.clone();
+        let mut options = self.options;
         if self.custom {
-            options.clock = ClockSelection::Custom(CustomClock {
+            options.clock = ClockSelection::custom(CustomClock {
                 cpu_hz: self.cpu.number("CPU frequency")?,
                 spi_max_hz: self.spi.number("SPI frequency")?,
                 voltage: self.voltage,
@@ -367,8 +367,8 @@ impl BuildRecipe {
             opts.full_frame,
             opts.expert,
         );
-        match opts.clock {
-            ClockSelection::Named(id) => {
+        match opts.clock.profile_id() {
+            Some(id) => {
                 let alias = dashboard_build_profiles::catalogue()
                     .iter()
                     .find(|p| p.id == id)
@@ -376,7 +376,8 @@ impl BuildRecipe {
                     .aliases[0];
                 writeln!(arguments, "    Profile = '{alias}'").unwrap();
             }
-            ClockSelection::Custom(clock) => {
+            None => {
+                let clock = opts.clock.requested();
                 writeln!(
                     arguments,
                     "    CpuHz = '{}'\n    SpiHz = '{}'\n    VselMv = '{}'",
@@ -407,10 +408,10 @@ pub fn selected_profile(selection: &BuildSelection) -> Option<&'static dashboard
     if selection.custom {
         return None;
     }
-    let ClockSelection::Named(id) = selection.options.clock else {
-        return None;
-    };
-    dashboard_build_profiles::catalogue().iter().find(|p| p.id == id)
+    let id = selection.options.clock.profile_id()?;
+    dashboard_build_profiles::catalogue()
+        .iter()
+        .find(|profile| profile.id == id)
 }
 
 /// Returns the catalogue profile for `id`; panics only if the closed ID/catalogue invariant drifts.

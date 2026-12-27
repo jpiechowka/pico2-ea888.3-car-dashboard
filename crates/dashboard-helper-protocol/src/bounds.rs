@@ -76,14 +76,14 @@ impl<'de, const N: usize> Deserialize<'de> for Text<N> {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         /// Visitor carrying the compile-time UTF-8 byte limit.
         struct V<const N: usize>;
-        impl<'de, const N: usize> Visitor<'de> for V<N> {
+        impl<const N: usize> Visitor<'_> for V<N> {
             /// Validated owned text produced on success.
             type Value = Text<N>;
 
             /// Describe the byte limit to `f`; return the formatter's result.
             fn expecting(
                 &self,
-                f: &mut fmt::Formatter,
+                f: &mut fmt::Formatter<'_>,
             ) -> fmt::Result {
                 write!(f, "at most {N} UTF-8 bytes")
             }
@@ -144,7 +144,7 @@ impl<'de, T: Deserialize<'de>, const N: usize> Deserialize<'de> for BoundedVec<T
             /// Describe the element count to `f`; return the formatter's result.
             fn expecting(
                 &self,
-                f: &mut fmt::Formatter,
+                f: &mut fmt::Formatter<'_>,
             ) -> fmt::Result {
                 write!(f, "at most {N} entries")
             }
@@ -172,6 +172,17 @@ impl<'de, T: Deserialize<'de>, const N: usize> Deserialize<'de> for BoundedVec<T
     }
 }
 
+/// Return whether `text` contains exactly `N` lowercase hexadecimal bytes.
+///
+/// Private setup nonces share the syntax of a 64-digit hash without becoming
+/// ordinary, printable digest values.
+pub(crate) fn exact_hex<const N: usize>(text: &str) -> bool {
+    text.len() == N
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
 /// Define a role-specific exact-width lowercase hexadecimal identifier and its strict decoder.
 /// `$name` is the Rust type, `$n` the ASCII byte count, and `$doc` its identity/authority contract.
 macro_rules! hex_id {
@@ -188,11 +199,7 @@ macro_rules! hex_id {
             /// Validation establishes syntax only, not existence, randomness, or authorization.
             pub fn new(s: impl Into<String>) -> Result<Self, Error> {
                 let s = s.into();
-                if s.len() != $n
-                    || !s
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-                {
+                if !exact_hex::<$n>(&s) {
                     return Err(Error::Schema);
                 }
                 Ok(Self(s))
