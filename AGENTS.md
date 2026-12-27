@@ -4,6 +4,24 @@ This file records the owner's lasting requirements. Current user instructions
 take precedence. Keep this guide aligned with the implementation; detailed
 contracts and dated evidence belong in the linked documentation.
 
+## Standing rule for every change — no shortcuts or lint bypasses
+
+These rules apply to every future task, contributor and agent across all first-party code, tests, examples, benchmarks, build scripts, tools, generators and documentation. Read this section and `LINT_POLICY.md` when present before editing and after context compaction.
+
+- Fix root causes and check for the same defect elsewhere. Preserve intended behavior, safety, performance and test coverage. Add a regression test for each reproducible bug.
+- Keep the pinned nightly toolchain and the full `clippy::all`, `clippy::pedantic`, `clippy::nursery` and `clippy::cargo` groups at `deny` or stronger. Preserve every enabled restriction, rustc, rustdoc and native Cargo lint, warnings-as-errors, formatting checks and tested documentation examples.
+- Never remove, weaken or bypass these rules, even temporarily to get a green build. No lint downgrades, raised thresholds, hidden exclusions, skipped targets, weaker assertions, fake uses, dummy code, discarded errors, unsafe shortcuts or CI bypasses. Never rewrite a baseline to conceal a regression.
+- Never use `#[allow]`, `#![allow]` or equivalent suppressions in attributes, flags or configuration. No exceptions for rustc, rustdoc or native Cargo.
+- Only a conclusively proven Clippy false positive may use one narrowly scoped `#[expect(clippy::exact_lint, reason = "...")]` for one diagnostic. Reproduce it unsuppressed, prove the claim false and obtain independent verification with a reproducer or equivalent evidence. Require all three checks and absolute confidence. If uncertain, fix the code or leave the check failing.
+- Require an adjacent comment explaining why the finding is false, a specific `reason` and a matching record in `LINT_POLICY.md` with evidence, reviewer and removal condition. Revalidate each exception in CI. Reject stale, broader or undocumented exceptions.
+- Run the repository verification command on the final tree. Report failures, skipped checks and blockers honestly. Never claim completion while required checks remain failing or unverified.
+
+These requirements remain mandatory regardless of task complexity, implementation effort, existing technical debt, compile times, number of findings or the size of the required refactoring.
+
+No shortcuts. No cheating. No silent compromises. No relaxing the rules to make checks pass.
+
+Fix the code.
+
 ## Start, track and deliver work
 
 - Inspect Git status, branch and applicable guidance before editing. Preserve
