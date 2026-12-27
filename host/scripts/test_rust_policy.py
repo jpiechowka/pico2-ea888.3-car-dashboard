@@ -115,6 +115,16 @@ class Controls(unittest.TestCase):
                 "Cargo warnings",
             )
 
+    def test_profiles_and_harnesses_are_protected_outside_metadata(self) -> None:
+        with candidate() as root:
+            for name, old, new in (
+                ("firmware/Cargo.toml", "opt-level = 3", "opt-level = 1"),
+                ("host/Cargo.toml", "harness = false", "harness = true"),
+                ("host/Cargo.toml", "bench = false", "bench = false\ntest = false"),
+            ):
+                with self.subTest(manifest=name, key=old):
+                    self.mutate(root, name, old, new, "Cargo profile, package or harness")
+
     def test_trusted_checker_is_independent_of_candidate_hashes(self) -> None:
         with candidate() as root:
 

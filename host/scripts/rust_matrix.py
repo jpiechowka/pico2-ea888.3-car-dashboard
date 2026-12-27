@@ -62,6 +62,87 @@ GENERATORS = {
     "firmware/ble-probe/build.rs": "probe_identity.rs",
 }
 
+# Windows libtest counts by source. Paths and minima come from c1a546d5
+# plus the reviewed regressions, never from the candidate's own test output.
+# Workspace feature unification enables JSON. Standalone default builds
+# legitimately have five empty JSON-only suites, checked again with JSON.
+ROOT_SUITES = {
+    "dashboard-build-profiles": {"lib": 2, "resolver": 14},
+    "dashboard-config": {
+        "lib": 5,
+        "advanced_config": 13,
+        "ble": 3,
+        "boot": 1,
+        "codec": 8,
+        "codec_stack": 2,
+        "collect_validation": 10,
+        "colours": 5,
+        "contracts": 9,
+        "control_config": 6,
+        "controls": 7,
+        "gauges": 4,
+        "generated_formats": 4,
+        "ignition_widget": 13,
+        "legacy_v6": 3,
+        "orientation": 7,
+        "slot": 9,
+        "startup_asset": 9,
+        "startup_profile": 8,
+        "v4_capacity": 2,
+        "validation": 9,
+    },
+    "dashboard-config-tools": {
+        "lib": 0,
+        "main": 2,
+        "clocks": 3,
+        "generated_formats": 2,
+        "profiles": 9,
+        "project": 15,
+        "snapshot": 10,
+    },
+    "dashboard-core": {
+        "lib": 159,
+        "canyonero": 26,
+        "diagnostic_labels": 3,
+        "discovery": 22,
+        "discovery_evidence": 4,
+        "discovery_failures": 12,
+        "discovery_identity": 9,
+        "discovery_render": 9,
+        "history_timing": 3,
+        "ignition": 11,
+        "ignition_warnings": 12,
+        "probe_metrics": 6,
+        "startup": 13,
+    },
+    "dashboard-helper-protocol": {"lib": 0, "diagnostics": 3, "setup": 12, "wire": 10},
+    "dashboard-provenance": {"lib": 4, "main": 0, "cli": 1, "verification": 13},
+    "dashboard-startup-tools": {"lib": 1, "conversion": 17, "generated_formats": 1, "gif_lzw": 1},
+}
+CONFIG_WITHOUT_JSON = {
+    "lib": 3,
+    "advanced_config": 0,
+    "ble": 2,
+    "boot": 1,
+    "codec": 6,
+    "codec_stack": 2,
+    "collect_validation": 10,
+    "colours": 6,
+    "contracts": 5,
+    "control_config": 3,
+    "controls": 6,
+    "gauges": 0,
+    "generated_formats": 3,
+    "ignition_widget": 0,
+    "legacy_v6": 0,
+    "orientation": 4,
+    "slot": 9,
+    "startup_asset": 8,
+    "startup_profile": 8,
+    "v4_capacity": 0,
+    "validation": 9,
+}
+
 
 @dataclass(frozen=True)
 class Target:
@@ -742,6 +823,32 @@ def rustdoc_extern(stdout: bytes, manifest: Path) -> tuple[str, ...]:
     return ("--extern", libraries[0], *sorted(dependencies))
 
 
+def check_suites(
+    job: Job, programs: Mapping[str, Path], runs: list[str], results: list[dict[str, int]]
+) -> list[str]:
+    """Bind each Windows root test minimum to its executable in actual launch order."""
+    if job.cwd != "." or job.target != "x86_64-pc-windows-msvc":
+        return []
+    if len(runs) != len(results) or len(set(runs)) != len(runs):
+        return ["ambiguous test execution order"]
+    launched = dict(zip(runs, results, strict=True))
+    problems = []
+    for package, suites in ROOT_SUITES.items():
+        if job.package not in {"workspace", package}:
+            continue
+        if package == job.package == "dashboard-config" and job.variant == "default":
+            suites = CONFIG_WITHOUT_JSON
+        for name, minimum in suites.items():
+            folder = "src" if name in {"lib", "main"} else "tests"
+            source = f"crates/{package}/{folder}/{name}.rs"
+            program = programs.get(source)
+            if program is None or program.name not in launched:
+                problems.append(f"missing reviewed suite {source}")
+            elif launched[program.name]["passed"] < minimum:
+                problems.append(f"{source}: fewer than {minimum} tests passed")
+    return problems
+
+
 def evaluate(job: Job, result: Capture) -> Evidence:
     """Reconcile Cargo artifacts by source and inspect diagnostics even on exit 0."""
     from script_values import object_fields, string_value
@@ -874,6 +981,7 @@ def evaluate(job: Job, result: Capture) -> Evidence:
                     problems.append(f"missing unique test invocation for {source}")
             if len(tests) != len(set(job.expected) - CRITERION):
                 problems.append("test suite count does not match Cargo selection")
+            problems.extend(check_suites(job, test_programs, runs, tests))
             named = len(re.findall(r"(?m)^test .+ \.\.\. ok\r?$", stdout))
             if named != sum(row["passed"] for row in tests):
                 problems.append("named tests do not match suite totals")

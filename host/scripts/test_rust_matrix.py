@@ -335,6 +335,25 @@ class Results(unittest.TestCase):
                 matrix.evaluate(doctest, matrix.Capture(0, output + invalid, b"")).problems
             )
 
+    def test_a_passing_suite_cannot_replace_another_suites_missing_tests(self) -> None:
+        job = replace(CHECK, action="test", package="dashboard-build-profiles")
+        programs = {
+            "crates/dashboard-build-profiles/src/lib.rs": Path("lib.exe"),
+            "crates/dashboard-build-profiles/tests/resolver.rs": Path("resolve.exe"),
+        }
+        runs = ["resolve.exe", "lib.exe"]
+        counts = [{"passed": 14}, {"passed": 2}]
+        self.assertEqual(matrix.check_suites(job, programs, runs, counts), [])
+        self.assertIn("resolver.rs", matrix.check_suites(job, programs, runs[::-1], counts)[0])
+        self.assertTrue(matrix.check_suites(job, programs, runs, counts[:1]))
+        self.assertTrue(matrix.check_suites(job, programs, runs * 2, counts * 2))
+        self.assertTrue(matrix.check_suites(job, {}, [], []))
+        self.assertEqual(
+            set(matrix.ROOT_SUITES["dashboard-config"]), set(matrix.CONFIG_WITHOUT_JSON)
+        )
+        self.assertEqual(sum(matrix.CONFIG_WITHOUT_JSON.values()), 85)
+        self.assertEqual(sum(matrix.ROOT_SUITES["dashboard-config"].values()), 137)
+
     def test_artifacts_alone_do_not_prove_execution(self) -> None:
         job = replace(CHECK, action="test", expected=(LIB.path, TEST.path))
 

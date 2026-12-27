@@ -26,6 +26,9 @@ MIGRATION_BASE = "c1a546d5de90587d35e45785bd261b241568a4eb"
 RULES_HASH = "df6a3a1f196b3084e993423524f0d176f0b5e757c1f9f8e5d8c028675a08f102"
 REGISTRY_HASH = "ee48951ab8d6983bb67eb86991264b2c57db35e90eb9066f64a074c88d59f9dd"
 TARGET_HASH = "f189395f4ccc856a174f20d139564a9a12c7170ce733602f2dd96c1ec094298b"
+# Cargo metadata omits custom harness selection and profile overrides.
+# Bind those inputs independently of the resolved target/feature graph.
+MANIFEST_HASH = "711b99424f49e322f6f30c22c26c7a936c485cb055885175c45852a2c1b77d22"
 FROZEN = {
     "firmware/.cargo/config.toml": "4ea8a4f4f9287a94768e00d1d0da58d329322bf3741acaa9660c773d0dedf776",
     "rustfmt.toml": "9ac522f266c714dc5d2d8a1b8f977fe6b46c4d4ace8bc5ef50853fe58bc72df7",
@@ -236,6 +239,15 @@ def policy(root: Path) -> None:
     for path in inventory["members"]:
         if tomllib.loads(read(root, path)).get("lints") != {"workspace": True}:
             raise ValueError(f"{path}: missing workspace inheritance")
+    sections = {"profile", "package", "lib", "bin", "example", "bench", "test"}
+    plans = {
+        name: {
+            key: value for key, value in tomllib.loads(read(root, name)).items() if key in sections
+        }
+        for name in {*inventory["members"], *inventory["workspaces"]}
+    }
+    if sha(json.dumps(plans, sort_keys=True)) != MANIFEST_HASH:
+        raise ValueError("unreviewed Cargo profile, package or harness selection")
     for path, levels in inventory["roots"].items():
         source = read(root, path)
         prefix = header(levels, registry, path == FIXTURE)

@@ -12,6 +12,54 @@ from owned_process import run_bounded
 
 
 class CodeTests(unittest.TestCase):
+    def test_unnumbered_provider_failure_requires_both_real_sites(self) -> None:
+        case = guard.Doctest(
+            "src/acquisition.rs - acquisition::AcquisitionOwner (line 12)",
+            "use dashboard_core::acquisition::ConfigurationHandle;\n"
+            "impl ConfigurationHandle for Switching {\n}",
+            "compile_fail",
+            True,
+            False,
+            (),
+        )
+        error = json.dumps(
+            {
+                "level": "error",
+                "message": "trait cannot be implemented outside `dashboard_core`",
+                "spans": [
+                    {
+                        "is_primary": True,
+                        "text": [{"text": "impl ConfigurationHandle for Switching {"}],
+                    }
+                ],
+                "children": [
+                    {
+                        "level": "note",
+                        "message": "trait restricted here",
+                        "spans": [
+                            {
+                                "is_primary": True,
+                                "text": [{"text": "pub impl(self) trait ConfigurationHandle {"}],
+                            }
+                        ],
+                    }
+                ],
+            }
+        )
+        guard.verify_negative(case, error)
+        for invalid in (
+            error.replace("Switching", "Other"),
+            error.replace("impl(self)", "impl(crate)"),
+            error.replace("trait restricted here", "other note"),
+            error.replace("dashboard_core", "elsewhere"),
+            error.replace("true", "false"),
+            error + "\n" + error,
+            "",
+        ):
+            with self.assertRaisesRegex(ValueError, "expected|unexpected"):
+                guard.verify_negative(case, invalid)
+        self.assertFalse(guard.restricted_provider(case.name.replace("Owner", "State"), case.code))
+
     def test_owner_requires_the_receiver_of_the_observed_call(self) -> None:
         item = guard.Contract(
             "get", "function", "src/lib.rs:20", "Reads a byte.", True, owner=("Sensor",)

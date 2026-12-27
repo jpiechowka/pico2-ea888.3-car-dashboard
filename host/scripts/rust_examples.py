@@ -618,6 +618,74 @@ class Doctest:
     returns_result: bool = False
 
 
+def restricted_provider(name: str, code: str) -> bool:
+    """Identify the single unnumbered provider restriction by source, owner and impl."""
+    location = name.replace("\\", "/")
+    return (
+        re.fullmatch(
+            r"(?:.*[/])?src/acquisition\.rs - acquisition::AcquisitionOwner(?:<[^>]+>)? \(line \d+\)",
+            location,
+        )
+        is not None
+        and "use dashboard_core::acquisition::ConfigurationHandle;" in code.splitlines()
+        and "impl ConfigurationHandle for Switching {" in code.splitlines()
+    )
+
+
+def verify_negative(case: Doctest, stderr: str) -> None:
+    """Require the documented errors, excluding only rustc's final abort summary."""
+    required = sorted(set(re.findall(r"\bE\d{4}\b", case.info)))
+    actual: list[str] = []
+    for line in stderr.splitlines():
+        diagnostic = object_fields(json.loads(line), "invalid compiler diagnostic")
+        if diagnostic.get("level") not in {"error", "warning"}:
+            continue
+        code = diagnostic.get("code")
+        message = string_value(diagnostic["message"], "missing diagnostic message")
+        if code is not None:
+            reason = object_fields(code, "invalid diagnostic code")
+            actual.append(string_value(reason["code"], "invalid error number"))
+        elif not diagnostic.get("spans") and re.fullmatch(
+            r"aborting due to \d+ previous errors?", message
+        ):
+            continue
+        elif (
+            not required
+            and restricted_provider(case.name, case.code)
+            and diagnostic["level"] == "error"
+            and message == "trait cannot be implemented outside `dashboard_core`"
+            and primary_line(diagnostic) == "impl ConfigurationHandle for Switching {"
+            and any(
+                child.get("level") == "note"
+                and child.get("message") == "trait restricted here"
+                and primary_line(child) == "pub impl(self) trait ConfigurationHandle {"
+                for child in array_items(diagnostic["children"], "missing restriction note")
+                if isinstance(child, dict)
+            )
+        ):
+            # The pinned compiler has no E-number for impl(self). Both the
+            # attempted implementation and the real declaration must match.
+            actual.append("restricted provider")
+        else:
+            raise ValueError(f"{case.name}: unexpected compiler diagnostic {message}")
+    if not required and restricted_provider(case.name, case.code):
+        required = ["restricted provider"]
+    if not required or sorted(actual) != required:
+        raise ValueError(f"{case.name}: expected {required}, got {actual}")
+
+
+def primary_line(diagnostic: Record) -> str:
+    """Require a single unambiguous primary source line for an unnumbered error."""
+    lines: list[str] = []
+    for raw in array_items(diagnostic["spans"], "missing spans"):
+        span = object_fields(raw, "invalid diagnostic span")
+        if span["is_primary"] is True:
+            for entry in array_items(span["text"], "missing source text"):
+                text = object_fields(entry, "invalid source text")
+                lines.append(string_value(text["text"], "missing source line").strip())
+    return lines[0] if len(lines) == 1 else ""
+
+
 def discover(data: Record, edition: str) -> list[Doctest]:
     """Reject skipped, malformed, silently permissive and unqualified negative tests."""
     if data["format_version"] != 2:
@@ -642,7 +710,11 @@ def discover(data: Record, edition: str) -> list[Doctest]:
             issues.append("ignored, unknown or unsupported doctest mode")
         if attrs["edition"] not in (None, edition):
             issues.append("doctest edition differs from the selected crate")
-        if attrs["compile_fail"] and not attrs["error_codes"]:
+        if (
+            attrs["compile_fail"]
+            and not attrs["error_codes"]
+            and not restricted_provider(name, code)
+        ):
             issues.append("compile_fail needs a specific diagnostic code")
         generated = object_fields(test["doctest_code"], "rustdoc could not extract a valid doctest")
         wrapper = generated.get("wrapper")
@@ -1103,17 +1175,7 @@ def strict_snippets(
                 env=env,
             )
             if case.negative:
-                required = set(re.findall(r"\bE\d{4}\b", case.info))
-                actual: set[str] = set()
-                for line in err.splitlines():
-                    diagnostic = object_fields(json.loads(line), "invalid compiler diagnostic")
-                    if diagnostic.get("level") == "error" and diagnostic.get("code") is not None:
-                        reason = object_fields(diagnostic["code"], "missing diagnostic code")
-                        actual.add(string_value(reason["code"], "invalid diagnostic code"))
-                if not required or actual != required:
-                    raise ValueError(
-                        f"{case.name}: expected {sorted(required)}, got {sorted(actual)}"
-                    )
+                verify_negative(case, err)
             checked.add(case.name)
     return checked
 
