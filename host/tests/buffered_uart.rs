@@ -20,7 +20,9 @@ use core::task::{Context, Poll, Waker};
 use std::sync::Arc;
 use std::task::Wake;
 
-use embassy_hal_internal::atomic_ring_buffer::RingBuffer;
+/// Shared lifetime guard for the measured ring and these software checks.
+#[path = "../benches/uart_fixture/mod.rs"]
+mod uart_fixture;
 use embassy_sync::waitqueue::AtomicWaker;
 
 /// Count of explicit task wakes for register-before-rearm ordering checks.
@@ -31,21 +33,23 @@ struct WakeCount(
 );
 impl Wake for WakeCount {
     /// Consumes this `self` reference and records one notification.
-    fn wake(self: Arc<Self>) { self.0.fetch_add(1, Ordering::SeqCst); }
+    fn wake(self: Arc<Self>) {
+        assert_ne!(
+            self.0.fetch_add(1, Ordering::SeqCst),
+            usize::MAX,
+            "wake counter overflow"
+        );
+    }
 
     /// Records one notification while retaining the borrowed `self` reference.
-    fn wake_by_ref(self: &Arc<Self>) { self.0.fetch_add(1, Ordering::SeqCst); }
+    fn wake_by_ref(self: &Arc<Self>) {
+        assert_ne!(
+            self.0.fetch_add(1, Ordering::SeqCst),
+            usize::MAX,
+            "wake counter overflow"
+        );
+    }
 }
-/// Returns a ring backed by mutable `bytes`, without encoding that storage lifetime in its type.
-/// Tests must keep `bytes` alive and exclusively reserved until ring/reader/writer use ends,
-/// and create only one reader and writer. All callers provide nonempty storage.
-fn ring(bytes: &mut [u8]) -> RingBuffer {
-    let ring = RingBuffer::new();
-    // Each test keeps storage alive and one reader/writer until the scope ends.
-    unsafe { ring.init(bytes.as_mut_ptr(), bytes.len()) };
-    ring
-}
-
 /// Repeated same-core claims coexist; wrong/invalid core claims panic before mutating ownership.
 #[test]
 fn irq_claim_allows_same_core_halves_and_rejects_other_cores_without_mutation() {
@@ -75,9 +79,9 @@ fn irq_claim_allows_same_core_halves_and_rejects_other_cores_without_mutation() 
 #[test]
 fn rx_pending_registers_before_rearming_and_no_wakeup_is_lost() {
     let mut bytes = [0; 16];
-    let ring = ring(&mut bytes);
-    let mut reader = unsafe { ring.reader() };
-    let mut writer = unsafe { ring.writer() };
+    let mut fixture = uart_fixture::Fixture::new(&mut bytes);
+    let (ring, mut reader, mut writer) = fixture.split();
+    assert!(ring.is_empty(), "fresh fixture");
     let errors = AtomicU8::new(0);
     let waker = AtomicWaker::new();
     let count = Arc::new(WakeCount::default());
@@ -102,22 +106,24 @@ fn every_fault_position_and_ring_wrap_blocks_prefix_and_post_fault_bytes_until_r
     for offset in 0..32 {
         for fault_at in 0..=12 {
             let mut bytes = [0; 32];
-            let ring = ring(&mut bytes);
-            let mut reader = unsafe { ring.reader() };
-            let mut writer = unsafe { ring.writer() };
+            let mut fixture = uart_fixture::Fixture::new(&mut bytes);
+            let (ring, mut reader, mut writer) = fixture.split();
+            assert!(ring.is_empty(), "fresh fixture");
             for _ in 0..offset {
                 assert!(writer.push_one(0));
             }
             reader.pop_done(offset);
             let errors = AtomicU8::new(0);
             let mut at = 0;
+            let mut committed = 0;
             while errors.load(Ordering::Acquire) == 0 {
-                io::fill_rx(&mut writer, &errors, 32, || {
+                committed += io::fill_rx(&mut writer, &errors, 32, || {
                     let result = if at == fault_at { Err(8) } else { Ok(at as u8) };
                     at += 1;
                     Some(result)
                 });
             }
+            assert_eq!(committed, fault_at, "only bytes preceding the fault are committed");
             assert_eq!(at, fault_at + 1);
             assert_eq!(
                 io::fill_rx(&mut writer, &errors, 32, || panic!("must not consume after fault")),
@@ -150,9 +156,9 @@ fn every_fault_position_and_ring_wrap_blocks_prefix_and_post_fault_bytes_until_r
 #[test]
 fn fault_during_rearm_discards_the_returned_chunk_and_remains_sticky() {
     let mut bytes = [0; 8];
-    let ring = ring(&mut bytes);
-    let mut reader = unsafe { ring.reader() };
-    let mut writer = unsafe { ring.writer() };
+    let mut fixture = uart_fixture::Fixture::new(&mut bytes);
+    let (ring, mut reader, mut writer) = fixture.split();
+    assert!(ring.is_empty(), "fresh fixture");
     assert!(writer.push_one(1));
     let errors = AtomicU8::new(0);
     let mut out = [0; 8];
@@ -172,9 +178,9 @@ fn fault_during_rearm_discards_the_returned_chunk_and_remains_sticky() {
 #[test]
 fn full_tx_ring_and_pending_flush_pend_after_registering_the_waker() {
     let mut bytes = [0; 8];
-    let ring = ring(&mut bytes);
-    let mut reader = unsafe { ring.reader() };
-    let mut writer = unsafe { ring.writer() };
+    let mut fixture = uart_fixture::Fixture::new(&mut bytes);
+    let (ring, mut reader, mut writer) = fixture.split();
+    assert!(ring.is_empty(), "fresh fixture");
     for byte in 0..8 {
         assert!(writer.push_one(byte));
     }
@@ -192,14 +198,14 @@ fn full_tx_ring_and_pending_flush_pend_after_registering_the_waker() {
     assert_eq!(count.0.load(Ordering::SeqCst), 1);
     assert_eq!(io::poll_write(&mut writer, &waker, &cx, &[9], || {}), Poll::Ready(1));
     assert_eq!(
-        io::poll_flush(&ring, &waker, &cx, || {
+        io::poll_flush(ring, &waker, &cx, || {
             reader.pop_done(1);
             waker.wake();
         }),
         Poll::Pending
     );
     assert_eq!(count.0.load(Ordering::SeqCst), 2);
-    assert_eq!(io::poll_flush(&ring, &waker, &cx, || panic!()), Poll::Ready(()));
+    assert_eq!(io::poll_flush(ring, &waker, &cx, || panic!()), Poll::Ready(()));
 }
 
 /// All tested ring offsets/capacities preserve byte order and respect FIFO acceptance plus the IRQ work budget.
@@ -209,9 +215,9 @@ fn tx_drain_crosses_every_ring_wrap_and_honors_fifo_capacity_and_work_budget() {
         for offset in 0..capacity {
             for fifo in [0, 1, 4, 32, 64] {
                 let mut bytes = vec![0; capacity];
-                let ring = ring(&mut bytes);
-                let mut reader = unsafe { ring.reader() };
-                let mut writer = unsafe { ring.writer() };
+                let mut fixture = uart_fixture::Fixture::new(&mut bytes);
+                let (ring, mut reader, mut writer) = fixture.split();
+                assert!(ring.is_empty(), "fresh fixture");
                 for _ in 0..offset {
                     assert!(writer.push_one(0));
                 }
@@ -231,10 +237,11 @@ fn tx_drain_crosses_every_ring_wrap_and_honors_fifo_capacity_and_work_budget() {
                 assert_eq!(count, expected);
                 assert_eq!(got, (0..expected as u8).collect::<Vec<_>>());
                 assert_eq!(ring.available(), capacity - expected);
-                io::drain_tx(&mut reader, capacity, |byte| {
+                let drained = io::drain_tx(&mut reader, capacity, |byte| {
                     got.push(byte);
                     true
                 });
+                assert_eq!(drained, capacity - expected, "drain remaining bytes");
                 assert_eq!(got, (0..capacity as u8).collect::<Vec<_>>());
                 assert!(ring.is_empty());
             }
@@ -246,9 +253,9 @@ fn tx_drain_crosses_every_ring_wrap_and_honors_fifo_capacity_and_work_budget() {
 #[test]
 fn oversized_consume_cannot_corrupt_the_ring_indices() {
     let mut bytes = [0; 8];
-    let ring = ring(&mut bytes);
-    let mut reader = unsafe { ring.reader() };
-    let mut writer = unsafe { ring.writer() };
+    let mut fixture = uart_fixture::Fixture::new(&mut bytes);
+    let (ring, mut reader, mut writer) = fixture.split();
+    assert!(ring.is_empty(), "fresh fixture");
     assert!(writer.push_one(42));
     for amount in [2, 8, usize::MAX] {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| io::consume_rx(&mut reader, amount)));
@@ -267,16 +274,17 @@ fn concurrent_rx_publication_preserves_order_and_stops_at_the_fault() {
     /// Number of bytes produced before injecting the terminal RX error.
     const TOTAL: usize = 100_000;
     let mut bytes = [0; 31];
-    let ring = ring(&mut bytes);
-    let mut reader = unsafe { ring.reader() };
-    let mut writer = unsafe { ring.writer() };
+    let mut fixture = uart_fixture::Fixture::new(&mut bytes);
+    let (ring, mut reader, mut writer) = fixture.split();
+    assert!(ring.is_empty(), "fresh fixture");
     let errors = AtomicU8::new(0);
     let stop = AtomicBool::new(false);
     std::thread::scope(|scope| {
         let producer = scope.spawn(|| {
             let mut sequence = 0;
             while !stop.load(Ordering::Acquire) && errors.load(Ordering::Acquire) == 0 {
-                io::fill_rx(&mut writer, &errors, 32, || {
+                let start = sequence;
+                let written = io::fill_rx(&mut writer, &errors, 32, || {
                     if sequence == TOTAL {
                         return Some(Err(8));
                     }
@@ -284,6 +292,7 @@ fn concurrent_rx_publication_preserves_order_and_stops_at_the_fault() {
                     sequence += 1;
                     Some(Ok(byte))
                 });
+                assert_eq!(written, sequence - start, "publish exactly the produced bytes");
                 std::thread::yield_now();
             }
             sequence

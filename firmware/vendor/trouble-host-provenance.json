@@ -61,8 +61,8 @@
   },
   "modified": {
     "Cargo.lock": "1cf055de5eaca3bfb3d6ba5ee39fd132edff6c6bb9c4dad6d4c1e28c9ff625a7",
-    "Cargo.toml": "5bfc2220b77a1091001396f50d58d21478b61c55cf72266dcb9a5ad6df671af7",
-    "LOCAL_PATCHES.md": "5309e9b401dbfe5678c388f5b96ba3e0ee83a42bec1fdcd896ed0f42f1d79e92",
+    "Cargo.toml": "ec680d7ef7a38a07e5180736c2b28fa8581f1ff649dddf8c515242e00adce7f0",
+    "LOCAL_PATCHES.md": "8ffa433d233dcc48f1f7b9a5809be7ac36eb9f8f7f88ecee685839d551ab0346",
     "build.rs": "2d391717df038db15296146c4b4727aefa7b395092ed5938b412a0b817258bec",
     "gen_config.py": "a8c9bd0e08244f7ee9aa19b22883e92e7b6745fd292ebcecdb07d57df15aff2c",
     "rustfmt.toml": "8d3ecaf636a4420607560a59b51447634c990158192e27f627703c851eab260a",

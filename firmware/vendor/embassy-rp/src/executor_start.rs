@@ -20,7 +20,8 @@ pub(crate) fn initialize_once(
 #[cfg(test)]
 /// Publication must not admit readers while the initializer still owns uninitialized storage.
 mod tests {
-    extern crate std;
+    // The parent HAL is no_std. Only this test module links the host panic runtime.
+    extern crate std as test_std;
     use super::*;
 
     /// A reader observing the flag during initialization must not be told storage is ready.
@@ -43,7 +44,7 @@ mod tests {
         let initialized = Cell::new(0);
         initialize_once(&started, || initialized.set(1));
         assert!(
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            test_std::panic::catch_unwind(test_std::panic::AssertUnwindSafe(|| {
                 initialize_once(&started, || initialized.set(2));
             }))
             .is_err()
@@ -58,7 +59,7 @@ mod tests {
         let started = Cell::new(false);
         let storage = Cell::new(None);
         assert!(
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            test_std::panic::catch_unwind(test_std::panic::AssertUnwindSafe(|| {
                 initialize_once(&started, || {
                     storage.set(Some(42));
                     panic!("injected initialization failure");

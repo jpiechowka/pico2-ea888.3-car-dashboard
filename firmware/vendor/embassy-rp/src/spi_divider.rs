@@ -22,7 +22,8 @@ pub(crate) fn calc_prescs(
 #[cfg(test)]
 /// Regression cases for wide inputs and established valid divider selection.
 mod tests {
-    extern crate std;
+    // The parent HAL is no_std. Only this test module links the host panic runtime.
+    extern crate std as test_std;
     use super::calc_prescs;
 
     #[test]
@@ -55,7 +56,7 @@ mod tests {
     /// Unusable inputs must panic instead of yielding an illegal zero prescaler.
     fn zero_and_below_minimum_rates_are_rejected() {
         for (clock, rate) in [(0, 1), (150_000_000, 0), (150_000_000, 2306)] {
-            assert!(std::panic::catch_unwind(|| calc_prescs(clock, rate)).is_err());
+            assert!(test_std::panic::catch_unwind(|| calc_prescs(clock, rate)).is_err());
         }
     }
 }

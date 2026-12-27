@@ -4,6 +4,11 @@ Based on published trouble-host 0.8.0. ../trouble-host-provenance.json records t
 archive and every original/modified source hash. Upstream files and license
 metadata are retained; this is a local reviewed patch set.
 
+- The standalone path package declares Cargo's default lint group at deny.
+  The host and firmware resolve this same manifest from different workspaces.
+  Neither workspace supplies inherited lint settings to this vendor package.
+  See [Cargo manifest lints](https://doc.rust-lang.org/nightly/cargo/reference/lints.html#missing_lints_inheritance).
+
 - NotificationListener::next_checked reports pubsub lag. Stream users must
   invalidate their epoch and disconnect on any reported loss. The legacy next
   API remains available, but is unsuitable for a fragmented serial stream.

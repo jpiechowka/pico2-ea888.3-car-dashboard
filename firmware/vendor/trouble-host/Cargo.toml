@@ -347,3 +347,7 @@ bt-hci = { path = "../bt-hci" }
 [dependencies.futures-intrusive]
 version = "0.5.0"
 default-features = false
+
+# Independent vendor package shared by the host and the embedded workspace.
+[lints.cargo]
+default = { level = "deny", priority = -1 }

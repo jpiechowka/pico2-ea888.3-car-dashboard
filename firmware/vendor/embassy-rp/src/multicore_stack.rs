@@ -12,14 +12,15 @@ pub(crate) const fn stack_words(size: usize) -> usize {
 #[cfg(test)]
 /// Host regressions for rejected launch sizes, alignment and arithmetic overflow.
 mod tests {
-    extern crate std;
+    // The parent HAL is no_std. Only this test module links the host panic runtime.
+    extern crate std as test_std;
     use super::stack_words;
 
     #[test]
     /// Every allocation shorter than the two launch words must fail before pointer formation.
     fn rejects_short_launch_stacks() {
         for size in 0..8 {
-            assert!(std::panic::catch_unwind(|| stack_words(size)).is_err(), "size={size}");
+            assert!(test_std::panic::catch_unwind(|| stack_words(size)).is_err(), "size={size}");
         }
     }
 

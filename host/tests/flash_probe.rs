@@ -18,7 +18,7 @@ mod probe;
 
 use std::collections::VecDeque;
 
-use probe::*;
+use self::probe::*;
 
 /// One exact expected register-boundary operation in the synthetic bus transcript.
 #[derive(Debug)]

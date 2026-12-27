@@ -230,3 +230,12 @@ The lookup, atomic publication and call sequence are unchanged.
 The two local Embassy time ABI entry points keep their exported names, calling
 convention and bodies. The compiler ignores inline attributes on these exported
 symbols, so both redundant hints have been removed.
+
+## Strict Windows and embedded harnesses
+
+- The shared UART operations and QMI reader are visible only to their owners.
+  QMI polling checks required empty bits in the same idle status read. The
+  operation order, shared budget, error exit and successful CS release stay
+  identical. The scripted flash-probe tests cover the register transcript.
+- The executor, SPI and multicore test modules import the host panic runtime
+  explicitly inside the HAL's `no_std` boundary. No device build links it.
