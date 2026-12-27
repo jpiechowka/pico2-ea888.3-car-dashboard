@@ -677,6 +677,53 @@ fn registration_authority_requires_a_live_on_time_receipt() -> Result<(), Error>
     }
     Ok(())
 }
+/// Return success when closure immediately retires delegation but still permits
+/// the matching receipt. A refused child must never occupy slot one.
+///
+/// # Errors
+///
+/// Return any unexpected error preparing, registering or closing the bootstrap.
+///
+/// # Panics
+///
+/// Fails if an already closing parent admits a peer or loses its receipt barrier.
+#[test]
+fn closing_bootstrap_cannot_create_a_new_peer() -> Result<(), Error> {
+    use SetupDirection::{OwnerToPeer, PeerToOwner};
+    for disposition in [
+        SetupCloseDisposition::Cancelled,
+        SetupCloseDisposition::Failed,
+        SetupCloseDisposition::CleanupFatal,
+    ] {
+        let (mut peers, mut ledger, child) = pending_registration()?;
+        let parent = peers.peer_mut(0)?;
+        parent.accept(OwnerToPeer, &registration_ack(), 5, &mut ledger)?;
+        parent.accept(
+            PeerToOwner,
+            &frame(7, SetupLeaseMessage::Close { disposition }),
+            6,
+            &mut ledger,
+        )?;
+        assert!(!parent.closed(), "the close receipt is still outstanding");
+        assert_eq!(
+            peers.register(child.clone(), peer(), 7),
+            Err(Error::InvalidState),
+            "Close already retired delegation for {disposition:?}"
+        );
+        assert!(matches!(peers.peer_mut(1), Err(Error::NotFoundOrUnavailable)));
+        let parent = peers.peer_mut(0)?;
+        parent.accept(
+            OwnerToPeer,
+            &frame(8, SetupLeaseMessage::Closed { disposition }),
+            8,
+            &mut ledger,
+        )?;
+        assert!(parent.closed(), "the original close receipt must succeed");
+        assert_eq!(peers.register(child, peer(), 9), Err(Error::InvalidState));
+    }
+    Ok(())
+}
+
 #[test]
 /// Wrong nonce or a 15001 ms handshake retires the peer; repeated/out-of-range slots and oversized prefixes fail.
 fn invalid_nonce_or_late_handshake_retires_peer_without_success() {

@@ -51,7 +51,7 @@ formed part of the migration.
 | Baseline | Original checkout on the December pin. Native root 543 tests including doctests, JSON configuration 136, core without defaults 300, Studio 432, helper 96, host 891 per outline and benchmark smoke 152. Root and Wasm Clippy flagged oversized stack frames. Three linked utility checks rejected the new FIFO wrapper. This was a subset of the matrix. |
 | Policy | Removed 42 first-party suppression attributes outside vendor and three in locally changed driver code, covering 46 lint instances. Zero approved Clippy exceptions. The original dependency sources remain independently pinned. The first 96 strict jobs recorded 9 passes, 83 failures and 4 blocked entries. The counts include repeated compilations. |
 | Controls | 71 verifier tests passed, including profile and harness mutation, group removal, regenerated policy, wrong invocation and wrong diagnostic controls. The isolated suite recorded 36 control, mutation and restoration triples plus three restored example checks. These are isolated fixtures. A clean whole-tree control and mutations of that clean tree remain outstanding. |
-| Source contracts | The source visitor found 22 structural omissions in a late snapshot. After corrections and the lease tests it reported 24,205 items in 752 Rust files and zero structural gaps. Its 18 direct tests include a previously failing case that lost inner trait docs. This check covers syntax and required contract markers. Expanded examples, private scenarios and rendered documentation require separate checks. |
+| Source contracts | The source visitor found 22 structural omissions in a late snapshot. After corrections and the lease tests it reported 24,206 items in 752 Rust files and zero structural gaps. Its 18 direct tests include a previously failing case that lost inner trait docs. This check covers syntax and required contract markers. Expanded examples, private scenarios and rendered documentation require separate checks. |
 | Configuration | Both debug and release `cargo test --locked -p dashboard-config --features json --target x86_64-pc-windows-msvc` passed 137 native tests, 23 executable examples and 4 compile-fail cases. The new tests cover both blend bases, signed zero, malformed envelopes, immutable admission and fallback. `dashboard-config` with JSON checked on Wasm. Configuration and clock crates checked on Cortex-M33. |
 | Host tools | Provenance passed 18 native tests and one doctest. The bounded reader accepts exactly 1 MiB, stops after the first excess byte and rejects a late read error. The configuration and helper crates each gained an executable end-to-end example. Ruff lint, Ruff format and strict Mypy passed on all 188 tracked Python files. |
 | Direct comparisons | Prior-manifest comparisons retained warnings-as-errors and failed Cargo admission. Running the emitted test binaries separately gave 289 core passes per borrowed mode and 290 per allocation-enabled mode, plus 167 selected host tests per outline. Direct core rustdoc ran 11 executable and 12 negative cases in each mode. A wider host comparison had two nested preview-build failures. An isolated Edge suite and 12 Studio project tests passed. These comparisons cannot qualify a strict build. |
@@ -76,8 +76,12 @@ parent, an on-time owner receipt, a matching process, image, nonce and context,
 and an unused slot. Rejection, a wrong direction, owner loss or 15,001 ms
 elapsed prevent admission. Exactly 15,000 ms remains valid. The wire message
 and operating-system verification requirements are unchanged. The two
-affected libraries passed the Wasm check after the repair. Native helper
-protocol tests passed in debug and release, 26 tests and one doctest each.
+affected libraries passed the Wasm check after the repair. A follow-up test
+reproduced a pre-existing window between `Close` and `Closed`. The retiring
+parent admitted a child despite cancellation. Receiving `Close` now ends
+delegation immediately while preserving the original receipt. Both debug and
+release passed 27 native tests and one doctest for the protocol plus both
+Wasm library checks. No real process or pipe was created in these tests.
 
 The acquisition trait uses a [module implementation restriction](https://doc.rust-lang.org/nightly/unstable-book/language-features/impl-restriction.html).
 External replacement providers fail at their implementation line. Borrowed and

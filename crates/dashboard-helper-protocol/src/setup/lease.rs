@@ -117,7 +117,9 @@ impl SetupLeasePeer {
     /// Return accepted `(record count, framed bytes)`, including the initial envelope.
     pub fn counts(&self) -> (u16, u64) { (self.records, self.bytes) }
 
-    /// Return whether this association is permanently retired, regardless of success or failure.
+    /// Return whether the association can accept no further messages. While
+    /// awaiting a close receipt, it can still accept that receipt or rejection
+    /// but cannot authorize another peer.
     pub fn closed(&self) -> bool { self.phase == Phase::Closed }
 
     /// Set `next` on this association. Retiring before acknowledgment drops
@@ -359,8 +361,10 @@ impl SetupLeasePeers {
             | (DelegationShape::Native, 0, SetupRole::Bootstrap) => {}
             (DelegationShape::Native, 1, SetupRole::Continuation) => {
                 let parent = self.peers[0].as_ref().ok_or(Error::InvalidState)?;
+                // Close retires delegation immediately. Keep closed() false
+                // until the receipt so the original owner can finish closing.
                 if !parent.registered
-                    || parent.closed()
+                    || matches!(parent.phase, Phase::Close(_) | Phase::Closed)
                     || parent.envelope.attempt_id != envelope.attempt_id
                     || parent.envelope.action != envelope.action
                     || parent.envelope.context != envelope.context
