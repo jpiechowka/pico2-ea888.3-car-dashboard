@@ -222,3 +222,11 @@ wire and cancellation cases. The Rust [layout reference](https://doc.rust-lang.o
 and [raw slice pointer API](https://doc.rust-lang.org/std/ptr/fn.slice_from_raw_parts.html)
 explain padded object extent and raw metadata construction; the locked dependency
 source and actual Miri failure are the direct causal evidence.
+
+## Sealed bus event wait
+
+Only the non-Bluetooth runner calls the private transport wait. Its trait,
+SPI and SDIO implementations now share the two call sites' feature condition.
+Bluetooth still waits on the 1 ms timer with and without TX credit. The
+Bluetooth-only mock consequently has no transport wait. Public low-level
+bus traits and external IRQ implementations retain their existing methods.

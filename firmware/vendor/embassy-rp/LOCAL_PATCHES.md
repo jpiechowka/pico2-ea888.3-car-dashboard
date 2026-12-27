@@ -218,3 +218,15 @@ command or exclusion bypass is introduced. Portable tests exercise the actual
 admission helper, including multipage/end/overflow/flash-source boundaries; they
 do not execute flash MMIO. Linked stack/flash and exact RAM-instruction gates
 remain mandatory; source structure alone proves no resource savings.
+
+## RP2040 ROM cache lint review
+
+The local trampoline no longer suppresses `unused_unsafe`. The conversion from
+the resolved address to the declared function pointer requires the unsafe block.
+The lookup, atomic publication and call sequence are unchanged.
+
+## Exported time driver symbols
+
+The two local Embassy time ABI entry points keep their exported names, calling
+convention and bodies. The compiler ignores inline attributes on these exported
+symbols, so both redundant hints have been removed.

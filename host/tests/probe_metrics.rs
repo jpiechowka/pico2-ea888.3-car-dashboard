@@ -20,6 +20,5 @@ pub mod memory {
 }
 
 /// Production observation lock, freshness projection and completion snapshot.
-#[allow(dead_code)]
 #[path = "../../firmware/ble-probe/src/metrics.rs"]
 mod metrics;

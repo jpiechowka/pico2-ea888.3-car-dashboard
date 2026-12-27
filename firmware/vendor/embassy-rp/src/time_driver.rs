@@ -43,12 +43,10 @@ static DRIVER: TimerDriver = TimerDriver {
 
 /// Returns the global monotonic microsecond counter through the Embassy time ABI.
 #[unsafe(no_mangle)]
-#[inline]
 fn _embassy_time_now() -> u64 { <TimerDriver as Driver>::now(&DRIVER) }
 
 /// Schedules `waker` for absolute microsecond `at` through the Embassy time ABI.
 #[unsafe(no_mangle)]
-#[inline]
 fn _embassy_time_schedule_wake(
     at: u64,
     waker: &core::task::Waker,

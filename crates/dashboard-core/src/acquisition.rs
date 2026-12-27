@@ -355,7 +355,6 @@ impl PartialEq for DashboardSnapshot {
 
 // Alternatives share storage; boxing is unavailable on the MCU. Legacy is
 // retained solely for existing protocol/pixel replay fixtures.
-#[allow(clippy::large_enum_variant)]
 /// Exclusive policy variant; inline storage avoids allocation on firmware.
 enum Alarms {
     /// Historical per-channel replay/demo policy.

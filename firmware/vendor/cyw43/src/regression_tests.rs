@@ -173,11 +173,6 @@ impl SealedBus for MockBus {
 
     /// Ignores function/address word writes.
     async fn write32(&mut self, _: u32, _: u32, _: u32) {}
-
-    /// Remains pending forever; cancellation simply drops this inert wait.
-    async fn wait_for_event(&mut self) {
-        core::future::pending::<()>().await
-    }
 }
 
 /// The inert network channel remains constructible in Bluetooth-only builds.

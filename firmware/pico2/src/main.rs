@@ -6,10 +6,6 @@
 //! until watchdog recovery. Default vehicle channels remain unavailable.
 #![no_std]
 #![no_main]
-#![allow(clippy::cast_possible_truncation)]
-#![allow(clippy::cast_precision_loss)]
-#![allow(clippy::cast_possible_wrap)]
-#![allow(clippy::cast_sign_loss)]
 
 /// Once-per-boot reporting of bounded cache identity exhaustion.
 mod cache_reporting;

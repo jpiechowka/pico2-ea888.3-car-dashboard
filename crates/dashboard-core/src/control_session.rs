@@ -345,7 +345,6 @@ impl ControlSession {
     /// otherwise actions run A/B/X/Y, rotation, clicks. Invalid/future observations,
     /// reversed time or microsecond overflow cannot apply actions. Acceptance within
     /// the current millisecond bucket is allowed; reset observations remain deferred.
-    #[allow(clippy::too_many_arguments)]
     pub fn apply<M: RawMutex>(
         &mut self,
         config: &ValidatedConfig,

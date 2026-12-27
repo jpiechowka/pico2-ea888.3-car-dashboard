@@ -8,7 +8,6 @@ use super::value_style_for_color;
 use crate::ui::{BLACK, CENTERED, LABEL_FONT, LABEL_STYLE_ORANGE, LABEL_STYLE_WHITE, PINK, WHITE};
 use crate::widgets::primitives::draw_cell_background;
 
-#[allow(clippy::too_many_arguments)]
 /// Draws into `display` at bounded panel pixel `x`, `y`, width `w`, height `h`.
 /// `boost_bar` and `max_boost` are relative bar; `show_psi` selects primary units.
 /// `show_easter_egg` replaces maximum text with decorative feedback whose colors

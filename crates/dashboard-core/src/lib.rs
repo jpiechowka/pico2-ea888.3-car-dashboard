@@ -1,9 +1,5 @@
 //! One portable implementation for firmware, host verification and the web preview.
 #![no_std]
-#![allow(clippy::cast_possible_truncation)]
-#![allow(clippy::cast_precision_loss)]
-#![allow(clippy::cast_possible_wrap)]
-#![allow(clippy::cast_sign_loss)]
 
 #[cfg(feature = "alloc")]
 extern crate alloc;

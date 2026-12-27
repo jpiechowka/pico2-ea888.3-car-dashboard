@@ -8,7 +8,6 @@ use super::{SensorDisplayData, label_color_for_bg, label_style_for_text, peak_hi
 use crate::ui::{BLACK, CENTERED, LABEL_FONT, ORANGE, VALUE_FONT_MEDIUM, WHITE};
 use crate::widgets::primitives::{draw_cell_background, draw_history_graph, draw_trend_arrow, draw_value_with_outline};
 
-#[allow(clippy::too_many_arguments)]
 /// Draws voltage/extrema/history into `display` at pixel `x`, `y`, width `w` and
 /// height `h`, with `voltage`, `min_voltage`, `max_voltage` in volts and `state`
 /// providing trend/peak/history. Uses `bg_color`; `is_critical` chooses contrast

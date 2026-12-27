@@ -918,7 +918,6 @@ pub(crate) fn compact_text<D: DrawTarget<Color = Rgb565>>(
 /// clipped `display`/`interior`, using `palette`, `decorations` and `indication`.
 /// Keeps raw history/extrema, substitutes FIT! in overflowing lanes, and ignores
 /// target errors. Scene lookup expectations require matching validated bindings.
-#[allow(clippy::too_many_arguments)]
 fn draw_portrait_widget<D: DrawTarget<Color = Rgb565>>(
     display: &mut D,
     scene: &DashboardScene<'_>,

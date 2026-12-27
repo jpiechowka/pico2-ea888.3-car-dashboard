@@ -1,8 +1,6 @@
 //! Actual cross-core event forwarding: lazy ownership, FIFO backpressure and cancellation.
-#[allow(dead_code)]
 #[path = "../../firmware/ble-probe/src/bridge.rs"]
 mod bridge;
-#[allow(dead_code)]
 #[path = "../../firmware/ble-probe/src/status.rs"]
 mod status;
 

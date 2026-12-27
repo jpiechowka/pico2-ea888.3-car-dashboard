@@ -45,7 +45,6 @@ pub enum IsoError {
 #[derive(Debug, PartialEq, Eq)]
 // A response owns its bounded 256-byte storage; no allocator or live receiver
 // borrow crosses publication. Host layout and target RAM checks cover the cost.
-#[allow(clippy::large_enum_variant)]
 pub enum RxEvent {
     /// Receiver idle, different responder, or different epoch; no payload accepted.
     Ignored,

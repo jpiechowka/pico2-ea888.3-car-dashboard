@@ -7,7 +7,6 @@ use super::damage::DamagePlan;
 /// Exclusive ST7789 command/payload owner. Implementations retain byte borrows
 /// until the underlying transfer is finished. Async cancellation is unsupported
 /// by this protocol; ordinary returned errors must obey the CS rules below.
-#[allow(async_fn_in_trait)]
 pub trait PanelBus {
     /// Underlying bus failure, potentially after partial command/pixel effects.
     type Error;

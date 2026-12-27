@@ -8,7 +8,6 @@ use super::{SensorDisplayData, label_color_for_bg, label_style_for_text};
 use crate::ui::{BLACK, CENTERED, LABEL_FONT, VALUE_FONT};
 use crate::widgets::primitives::{draw_cell_background, draw_history_graph, draw_value_with_outline};
 
-#[allow(clippy::too_many_arguments)]
 /// Draws lambda-ratio `lambda` and `state` raw history into `display` at bounded
 /// panel `x`, `y`, width `w`, height `h`. `shake_offset` shifts only the value;
 /// `bg_override` selects background or defaults black. Returns that background.

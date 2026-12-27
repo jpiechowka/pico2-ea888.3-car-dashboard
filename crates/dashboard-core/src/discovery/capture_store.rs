@@ -1,5 +1,4 @@
 //! Bounded opaque capture journal. Hardware adapters own flash exclusion.
-#![allow(async_fn_in_trait)]
 
 /// Flash program-page and journal-envelope size in bytes.
 pub const PAGE_BYTES: usize = 256;

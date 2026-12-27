@@ -25,7 +25,6 @@ use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 
 /// Exact vendored UART ring functions exercised by the synthetic byte-copy workload.
-#[allow(dead_code)]
 #[path = "../../firmware/vendor/embassy-rp/src/uart/buffered_io.rs"]
 mod uart_io;
 
@@ -839,7 +838,6 @@ fn target_kernels(c: &mut Criterion) {
 }
 
 /// Frozen input behavior from 56af170, retained solely for paired host cost comparison.
-#[allow(dead_code)]
 mod input_legacy;
 
 /// Registers legacy/current event roundtrips with `c` after checking identical single motion/press results.

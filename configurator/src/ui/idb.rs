@@ -483,10 +483,6 @@ pub(super) async fn browser_cases() -> Result<(), JsValue> {
     use std::future::Future;
     /// Owned no-op wake target; Weak references detect leaked Promise waiter state.
     struct CancelWake;
-    #[allow(
-        clippy::manual_noop_waker,
-        reason = "The test needs an owning Waker to detect leaked Promise callbacks"
-    )]
     impl std::task::Wake for CancelWake {
         /// Consumes the owning wake notification without scheduling test work.
         fn wake(self: std::sync::Arc<Self>) {}

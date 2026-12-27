@@ -91,7 +91,6 @@ pub struct Response {
 }
 /// Client progress or terminal publication; storage is bounded and owned.
 #[derive(Debug, PartialEq, Eq)]
-#[allow(clippy::large_enum_variant)] // fixed response storage, no allocator
 pub enum Event {
     /// No application transition: idle, irrelevant input or accepted TX completion.
     Ignored,

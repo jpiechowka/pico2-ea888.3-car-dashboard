@@ -1,7 +1,6 @@
 //! Probe RGB qualification, fault precedence and cross-thread latch conservation.
 
 /// Production cross-core channels used to exercise real bounded report overflow.
-#[allow(dead_code)]
 #[path = "../../firmware/ble-probe/src/bridge.rs"]
 mod bridge;
 /// Production atomic status policy, independent of physical PWM/GPIO writes.

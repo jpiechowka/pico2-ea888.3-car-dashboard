@@ -89,3 +89,9 @@ the old three-byte return rejected the legal four-byte count body. Two failing
 baseline regressions cover exact typed decoding and actual controller completion,
 then zero/full-range counts and short HCI failure. Core6.2 Vol4E7.3.8 defines the
 status byte followed by two two-byte counts. No selected LE image calls this API.
+
+## BIG Create Sync lint review
+
+The local `LeBigCreateSync::new` constructor no longer suppresses
+`clippy::too_many_arguments`. Its eight parameters and the separate BIG and
+periodic synchronization handles remain unchanged.

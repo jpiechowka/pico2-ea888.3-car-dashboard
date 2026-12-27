@@ -497,7 +497,6 @@ mod layout_tests {
     /// Verifies the no-alloc readings view retains the original borrowed size/alignment.
     fn normal_readings_keep_the_original_borrowed_layout() {
         // The normal target path has exactly the original three borrowed fields.
-        #[allow(dead_code)]
         /// Original three-field representation used as the independent layout comparator.
         struct OriginalReadings<'a> {
             /// Prepared filters and frozen presentation time.

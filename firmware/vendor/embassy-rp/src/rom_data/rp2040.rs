@@ -123,7 +123,8 @@ macro_rules! declare_rom_function {
             $( $maybe_unsafe )? extern "C" fn trampoline( $($argname: $ty),* ) -> $ret {
                 let p: *const u32 = $lookup;
                 CACHE.store(p as *mut (), core::sync::atomic::Ordering::Release);
-                #[allow(unused_unsafe)]
+                // SAFETY: Each lookup must resolve the declared RP2040 ROM entry with
+                // this exact C ABI and signature. Unsafe entries retain the caller's obligations.
                 unsafe {
                     let function: $( $maybe_unsafe )? extern "C" fn( $($argname: $ty),* ) -> $ret
                         = core::mem::transmute(p);

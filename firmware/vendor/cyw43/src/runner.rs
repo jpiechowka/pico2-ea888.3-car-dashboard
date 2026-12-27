@@ -332,7 +332,7 @@ pub(crate) trait SealedBus {
     #[allow(unused)]
     /// Writes little-endian word `val` to bus function `func` and relative register `addr`.
     async fn write32(&mut self, func: u32, addr: u32, val: u32);
-    #[allow(dead_code)] // Bluetooth uses a bounded polling fallback.
+    #[cfg(not(feature = "bluetooth"))]
     /// Waits for transport wake/poll delay; this does not establish that a complete packet is available.
     async fn wait_for_event(&mut self);
 }

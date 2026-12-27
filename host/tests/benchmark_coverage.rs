@@ -1,6 +1,5 @@
 //! Acceptance gates for the exact shared benchmark fixtures, without collecting timings.
 /// Fill/scene/diagnostic/history workloads shared with Criterion benches.
-#[allow(dead_code)]
 #[path = "../benches/coverage/mod.rs"]
 mod coverage;
 

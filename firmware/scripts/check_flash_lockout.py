@@ -11,10 +11,21 @@ from elf_image import ElfImage, InspectableImage
 from validation import require
 
 
-# Complete current-body tuples independently reviewed at e6ca58f. Order is
+# Complete reviewed body tuples. Order is
 # wrapper, FIFO, JEDEC, write; each delta is the wrapper's exact tail target.
 # Tuple membership is code identity, not a claim about caller/source provenance.
 REVIEWED_TUPLES = (
+    # 2026-12-27 Speed3. The Thumb E000 wrapper branches from +0 to +4.
+    # See the instruction-by-instruction comparison in flash-persistence.md.
+    (
+        (
+            (2, "548431144999ce11132441250358e8e03153d5cd91cb82cc27a8dbdcf8e1e80d"),
+            (168, "5d9cecf39a4f172c69ff344281e9b20a22b67d1d980caf2f7b09c20e913c6bdf"),
+            (1184, "a45a5800403e13de2cafd0c6d27e232397784cf812cb81edd53327e0ee69a24e"),
+            (328, "767c70efd1162ef93b11f51b87f9f54eb8b7797de4aaf1fa7ab05c630468f5f2"),
+        ),
+        4,
+    ),
     (
         (
             (10, "deb277f063c302877b6bf7e748344c9ab01f406e86c67469c3bf53decc60ba39"),

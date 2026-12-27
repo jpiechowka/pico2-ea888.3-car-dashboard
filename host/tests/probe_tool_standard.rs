@@ -1,5 +1,4 @@
 //! Compile-time standard policy remains independent of identity code availability.
-#[allow(dead_code)]
 #[path = "../../firmware/ble-probe/src/tool.rs"]
 /// Actual utility policy declarations; no hardware or executor is instantiated.
 mod tool;

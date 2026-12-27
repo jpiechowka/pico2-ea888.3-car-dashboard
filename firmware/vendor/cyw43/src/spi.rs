@@ -430,6 +430,7 @@ where
         self.writen(func, addr, val, 4).await
     }
 
+    #[cfg(not(feature = "bluetooth"))]
     /// Delegates transport IRQ waiting, or its yield-based polling fallback.
     async fn wait_for_event(&mut self) {
         self.spi.wait_for_event().await;

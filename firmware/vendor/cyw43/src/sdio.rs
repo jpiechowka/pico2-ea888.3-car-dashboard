@@ -575,6 +575,7 @@ where
         self.cmd53_write(func, addr, &aligned_ref(&[val])).await;
     }
 
+    #[cfg(not(feature = "bluetooth"))]
     /// Delays 10 ms before runner polling; does not call the low-level IRQ/event wait.
     async fn wait_for_event(&mut self) {
         Timer::after(Duration::from_millis(10)).await;

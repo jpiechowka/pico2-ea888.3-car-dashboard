@@ -1,5 +1,4 @@
 //! Compile-time identity policy selects the distinct explicit utility.
-#[allow(dead_code)]
 #[path = "../../firmware/ble-probe/src/tool.rs"]
 /// Actual utility policy declarations; no hardware or executor is instantiated.
 mod tool;

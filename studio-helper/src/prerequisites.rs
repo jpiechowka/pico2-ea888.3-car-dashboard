@@ -57,7 +57,6 @@ fn row(
         json!({"id":id,"stage":"prerequisites","status":status,"evidence":evidence,"setup":setup,"required":required}),
     );
 }
-#[allow(clippy::too_many_arguments)]
 /// Appends exact-version result to `rows` for `id`, probing optional `path` with fixed `args` in `repo` through
 /// `process`. A trimmed stdout line must equal `expected`; absent path or probe/version failure becomes a required
 /// failure row with `setup`.

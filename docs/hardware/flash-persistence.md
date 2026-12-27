@@ -252,3 +252,32 @@ board. Still required: actual flash revision, clock/supply limits, cold-cache
 dual-core writes, active UART/display/input transitions, watchdog fault injection,
 every rollover/power-cut boundary, and reboot/update retention. Overclock modes
 are not persistence-qualified by successful builds.
+## December 27 nightly review
+
+With rustc `087137af9877bea8fb2762d1d50d3930e220acb5` and the existing
+Cortex-M33 Speed3 settings, the dashboard with both BLE traces and all three
+stock utility ELFs linked a second reviewed form of the SRAM handler.
+
+- IRQ25 still points to `0x20000001`. The two-byte Thumb wrapper at
+  `0x20000000` contains `E000`, an unconditional branch to PC+4. It preserves
+  exception LR and skips alignment padding. The former wrapper set and restored
+  a frame pointer before the branch.
+- The 168-byte helper at `0x20000004` preserves the old push of r7 and LR.
+  Offsets [2,48) equal old [4,50), omitting only the frame-pointer assignment.
+  Halfwords `E001 BF00` skip the padding and initial WFE. Offsets [52,168)
+  are identical. Both exits restore the saved pair to r7 and PC.
+- No call or literal fetch escapes SRAM in the pause loop. The status, write and
+  read words use offsets 0x50, 0x54 and 0x58 from the SIO base. CPSID precedes
+  the pause acknowledgment. Only the matching resume token reaches CPSIE,
+  the ready check, resume acknowledgment and SEV. The core0 JEDEC and write
+  bodies match the prior 1184-byte and 328-byte images exactly.
+- The reset vector, startup copy bounds and unique initialized LOAD mapping
+  were checked separately in all four artifacts. The gate accepts only a whole
+  reviewed tuple with its own wrapper displacement. Mixed-body tests preserve
+  that displacement and verify every inserted byte before expecting rejection.
+
+See the [SDK FIFO definitions](https://github.com/raspberrypi/pico-sdk/blob/master/src/rp2350/hardware_regs/include/hardware/regs/sio.h#L636-L705),
+[interrupt map](https://github.com/raspberrypi/pico-sdk/blob/master/src/rp2350/hardware_regs/include/hardware/regs/intctrl.h)
+and [Arm procedure call standard](https://github.com/ARM-software/abi-aa/blob/main/aapcs32/aapcs32.rst).
+This review covers those instruction sequences. It gives no physical timing,
+power-loss or asynchronous fault qualification.

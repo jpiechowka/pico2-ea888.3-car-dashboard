@@ -181,16 +181,26 @@ def mixed_bodies(recipient: ElfImage, donor: ElfImage, selected: int) -> None:
     # Repack the prefix: donors stay whole, nonoverlapping and SRAM/file backed.
     section = bad.named[".data"]
     data = bytearray(bad.data)
-    address = bad.functions[current[0]][0] & ~1
-    delta = (bad.functions[current[1]][0] & ~1) - address
+    wrapper = bad.functions[current[0]][0] & ~1
+    # A two-byte tail branches to +4. The older ten-byte wrapper occupies
+    # that offset itself, so the displacement must travel with the wrapper.
+    owner, symbols = (donor, other) if selected == 0 else (recipient, current)
+    delta = owner.functions[symbols[1]][0] - owner.functions[symbols[0]][0]
+    address = wrapper
     for i, body in enumerate(bodies):
         if i == 1:
-            address = section[3] + delta
+            if wrapper + delta < address:
+                raise AssertionError("mixed fixture would overlap the wrapper")
+            address = wrapper + delta
+        if not section[3] <= address < address + len(body) <= section[3] + section[5]:
+            raise AssertionError("mixed fixture outside initialized SRAM")
         offset = section[4] + address - section[3]
         data[offset : offset + len(body)] = body
         bad.functions[current[i]] = (address | 1, len(body), bad.functions[current[i]][2])
         address += len(body)
     bad.data = bytes(data)
+    if [bad.function_bytes(n) for n in current] != bodies:
+        raise AssertionError("mixed fixture corrupted an instruction body")
     if bodies == [recipient.function_bytes(n) for n in current]:
         check(bad)  # Shared identical bytes have no distinguishable provenance.
     else:

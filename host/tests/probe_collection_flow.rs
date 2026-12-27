@@ -8,22 +8,18 @@ use std::rc::Rc;
 
 use dashboard_core::ble::canyonero::{CleanupOutcome, Epoch, Event, Session, Stage, collection as protocol};
 use dashboard_core::discovery::collection::Update;
-#[allow(dead_code, unexpected_cfgs)]
 #[path = "../../firmware/ble-probe/src/bridge.rs"]
 /// Actual cancellation intent and retained request generation shared with firmware.
 mod bridge;
 #[path = "../../firmware/ble-probe/src/collection_flow.rs"]
 /// Production sequencing exercised below the hardware boundary.
 mod collection_flow;
-#[allow(dead_code)]
 #[path = "../../firmware/ble-probe/src/errors.rs"]
 /// Shared identity flow's error adapter; unrelated helpers are unused in this harness.
 mod errors;
-#[allow(dead_code)]
 #[path = "../../firmware/ble-probe/src/identity_flow.rs"]
 /// Actual deadline/clock seam; identity-specific helpers have their own flow tests.
 mod identity_flow;
-#[allow(dead_code)]
 #[path = "../../firmware/ble-probe/src/status.rs"]
 /// Bridge status dependency; no physical LED or hardware task runs in this harness.
 mod status;

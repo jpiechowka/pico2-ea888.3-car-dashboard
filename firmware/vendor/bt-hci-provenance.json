@@ -36,10 +36,10 @@
   "modified": {
     "LICENSE-APACHE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
     "LICENSE-MIT": "83d04e56c5beb631d65d6bd7b78c9350083084acc19753a3e6e1b68806a607f5",
-    "LOCAL_PATCHES.md": "62690b112e10f73366280e84dd4ab63336aab09ed549b4235ec7e62652fc0f95",
+    "LOCAL_PATCHES.md": "1fff83f9631cbed1bc6601c416dadabfafcfa396b96210d52dba2e6c03359396",
     "src/cmd.rs": "bdc7dacb7276ae9b77201157983d2d758ae4b91303da8375a3fb9e533000659f",
     "src/cmd/controller_baseband.rs": "1d25596230f132b89f40516783408c1bd44152c6b1fe259eba586fa9bd47f060",
-    "src/cmd/le.rs": "d87b23bdd0ca0dac0433cecbec40b14f82ddead1afe01a875b495f8c59aa76e0",
+    "src/cmd/le.rs": "4aba1420bd8178991f861ed84bbcb4dd083767c35803ad1a1f54c9b3bbe88f3b",
     "src/cmd/link_control.rs": "aedc5b152e90cdd64f57b3acf2d354d619c8a9dcd70553ec44dc83a764ea9f60",
     "src/controller.rs": "eeedbc357a7a2652d6bbe984372cfc20cca503182391c098a7e2930cd9b381a3",
     "src/controller/blocking.rs": "67ef767cdfeec573d22b070e5fc2670c9b5affbf22dff8ee1bf0951e335a605f",

@@ -21,7 +21,6 @@ const TEMP_VALUE_Y_LARGE: i32 = -12;
 /// Medium-font baseline offset in pixels relative to the cell's vertical center.
 const TEMP_VALUE_Y_MEDIUM: i32 = -10;
 
-#[allow(clippy::too_many_arguments)]
 /// Draws `label`, current `temp`/`max_temp` Celsius and `state` trend/peak/history/
 /// optional average into `display` at bounded pixel `x`, `y`, width `w`, height `h`.
 /// Uses `bg_color`; `is_critical` adjusts statistic contrast. Returns the background.

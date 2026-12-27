@@ -429,7 +429,6 @@ pub enum ShortcutAction {
 /// Returns shortcut intent for `key` with platform `primary`, `shift` and `alt` modifiers, or None when not admitted.
 /// Rejects `repeat`/`composing` events; `editable` effective ancestry blocks Z history shortcuts but permits primary-K
 /// palette. The adapter supplies actual IME state and performs preventDefault only for an admitted intent.
-#[allow(clippy::too_many_arguments)]
 pub fn shortcut_action(
     key: &str,
     primary: bool,

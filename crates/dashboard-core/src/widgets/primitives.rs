@@ -69,7 +69,6 @@ pub fn draw_trend_arrow<D>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 /// Draws `count` chronological samples from circular `buffer` starting at
 /// `start_idx`, wrapping within `buffer_size`, into `display` at `x`, `y`, width
 /// `w`, height `h` pixels. Invalid ring bounds are inert; nonfinite samples break
@@ -120,7 +119,6 @@ pub fn draw_mini_graph<D, F>(
 /// duration. `color_fn` receives raw values for segments and zero for the label.
 /// Width outside `5..=320`, height outside `12..=320`, or overflowing label
 /// coordinates are inert; finite bounds are validated by the point renderer.
-#[allow(clippy::too_many_arguments)]
 pub fn draw_history_graph<D, F>(
     display: &mut D,
     x: i32,
@@ -167,7 +165,6 @@ pub fn draw_history_graph<D, F>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 /// Draws `count > 0` samples fetched by `value_at` into `display` at pixel `x`,
 /// `y`, width `w`, height `h`, with a two-pixel inset. `value_at` must return
 /// finite values or `None` gaps; `color_fn` colors each segment by its endpoint's

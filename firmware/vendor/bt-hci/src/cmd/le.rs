@@ -1742,8 +1742,6 @@ cmd! {
 }
 
 impl<'a> LeBigCreateSync<'a> {
-    /// Create a new instance.
-    #[allow(clippy::too_many_arguments)]
     /// Returns a request for host BIG ID `big_sync_handle` and periodic `sync_handle`.
     /// `encryption` selects use of `broadcast_code`; `mse` limits subevents (zero means any),
     /// `big_sync_timeout` is in 10 ms units, and `num_bis` must match borrowed indices `bis`.
