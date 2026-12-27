@@ -1,4 +1,6 @@
 //! Bounded integer gauge geometry. No heap, per-frame trig or FPS-dependent state.
+use core::convert::Infallible;
+
 use dashboard_config::{AdvancedDisplay, GaugeKind, ReferenceMode, Widget};
 use embedded_graphics::mono_font::MonoTextStyle;
 use embedded_graphics::mono_font::ascii::FONT_4X6;
@@ -12,7 +14,7 @@ use crate::presentation::Unit;
 use crate::samples::SensorId;
 use crate::thresholds::BAR_TO_PSI;
 use crate::ui::{LEFT_ALIGNED, RIGHT_ALIGNED};
-use crate::widgets::value_text::draw_fitted_value;
+use crate::widgets::value_text::draw_fixed_value;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 /// Current indicator, scale and optional held peak, all expressed in the same display units.
@@ -90,7 +92,7 @@ impl Reading {
         snapshot: &DashboardSnapshot,
         value: Option<f32>,
         peak: Option<f32>,
-        unit: crate::presentation::Unit,
+        unit: Unit,
         stoich: f32,
     ) -> Self {
         let Some(channel) = widget.channel.scalar() else {
@@ -223,27 +225,26 @@ fn polar(
     let y = a.1 + (b.1 - a.1) * fraction / 1024;
     center + Point::new(x * radius / 1024, y * radius / 1024)
 }
-/// Draws from `a` to `b` on `display` in `color` with pixel `width`, discarding target errors.
-fn line<D: DrawTarget<Color = Rgb565>>(
+/// Draws from `a` to `b` on `display` in `color` with pixel `width`, using infallible pixel writes.
+fn line<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
     display: &mut D,
     a: Point,
     b: Point,
     color: Rgb565,
     width: u32,
 ) {
-    Line::new(a, b)
+    let Ok(()) = Line::new(a, b)
         .into_styled(PrimitiveStyle::with_stroke(color, width))
-        .draw(display)
-        .ok();
+        .draw(display);
 }
-/// Fills nonempty `rect` on `display` in `color`; zero dimensions are inert and target errors discarded.
-fn fill<D: DrawTarget<Color = Rgb565>>(
+/// Fills nonempty `rect` on `display` in `color`; zero dimensions are inert and pixel writes infallible.
+fn fill<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
     display: &mut D,
     rect: Rectangle,
     color: Rgb565,
 ) {
     if rect.size.width > 0 && rect.size.height > 0 {
-        display.fill_solid(&rect, color).ok();
+        let Ok(()) = display.fill_solid(&rect, color);
     }
 }
 
@@ -253,7 +254,7 @@ fn fill<D: DrawTarget<Color = Rgb565>>(
 /// and `colors` ordered value/accent/track/ticks. `psi` converts endpoint labels
 /// from bar only; it does not convert the reading's indicator scale. No decorations
 /// are supplied. See [`draw_decorated`] for admission and fallback behavior.
-pub fn draw<D: DrawTarget<Color = Rgb565>>(
+pub fn draw<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
     display: &mut D,
     kind: GaugeKind,
     bounds: Rectangle,
@@ -277,7 +278,7 @@ pub fn draw<D: DrawTarget<Color = Rgb565>>(
 }
 
 /// Immutable settings are borrowed for this synchronous draw, never retained.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Decorations<'a> {
     /// Immutable canonical bands/reference settings; borrowed only during drawing.
     pub settings: &'a AdvancedDisplay,
@@ -290,6 +291,7 @@ pub struct Decorations<'a> {
 }
 
 /// Transient palette and borrowed decorations for one synchronous draw.
+#[derive(Debug)]
 pub struct Paint<'a> {
     /// Value, current accent, background track and tick/endpoint RGB565 colors.
     pub colors: (Rgb565, Rgb565, Rgb565, Rgb565),
@@ -302,8 +304,8 @@ pub struct Paint<'a> {
 /// Invalid coordinates/small bounds draw nothing; dimensions cap at 156x198
 /// except exact width236 for portrait-wide cells. Unfittable primary text becomes
 /// `FIT!`; unavailable values hide indicators. Out-of-range markers are omitted,
-/// bands intersect the scale, and target errors are discarded without propagation.
-pub fn draw_decorated<D: DrawTarget<Color = Rgb565>>(
+/// bands intersect the scale, and the pixel target is infallible without propagation.
+pub fn draw_decorated<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
     display: &mut D,
     kind: GaugeKind,
     bounds: Rectangle,
@@ -325,7 +327,7 @@ pub fn draw_decorated<D: DrawTarget<Color = Rgb565>>(
     let graphic_width = graphic.size.width;
     let graphic_height = graphic.size.height;
     let mut display = display.clipped(&bounds);
-    draw_fitted_value(
+    draw_fixed_value(
         &mut display,
         if crate::widgets::value_text::fit_value(text, value.size, 2).is_some() {
             text
@@ -396,8 +398,11 @@ pub fn draw_decorated<D: DrawTarget<Color = Rgb565>>(
                     let a = polar(center, radius, (start + i) * 1024);
                     let b = polar(center, radius, (start + i + 1) * 1024);
                     line(&mut display, a, b, track, stroke);
-                    if !dial && level.is_some_and(|n| i * 1024 / segments < u32::from(n)) {
-                        let end = ((u32::from(level.unwrap()) * segments).min((i + 1) * 1024)).max(i * 1024);
+                    if !dial
+                        && let Some(level) = level
+                        && i * 1024 / segments < u32::from(level)
+                    {
+                        let end = ((u32::from(level) * segments).min((i + 1) * 1024)).max(i * 1024);
                         line(
                             &mut display,
                             a,
@@ -616,14 +621,13 @@ pub fn draw_decorated<D: DrawTarget<Color = Rgb565>>(
         (reading.max, bounds.top_left.x + width as i32 - 1, RIGHT_ALIGNED),
     ] {
         let label = endpoint(n * factor, width / 2 - 2);
-        Text::with_text_style(
+        let Ok(_) = Text::with_text_style(
             &label,
             Point::new(position, bounds.top_left.y + height as i32 - 2),
             MonoTextStyle::new(&FONT_4X6, ticks),
             style,
         )
-        .draw(&mut display)
-        .ok();
+        .draw(&mut display);
     }
 }
 /// Returns the RGB565 color encoded in `band` without altering its bits.
@@ -659,22 +663,21 @@ fn endpoint(
         if value.is_finite() && write!(text, "{value:.decimals$}").is_ok() {
             if text.contains('.') {
                 while text.ends_with('0') {
-                    text.pop();
+                    text.truncate(text.len().saturating_sub(1));
                 }
                 if text.ends_with('.') {
-                    text.pop();
+                    text.truncate(text.len().saturating_sub(1));
                 }
             }
             if text == "-0" {
-                text.clear();
-                text.push('0').ok();
+                text = crate::widgets::cell_text::label("0");
             }
             if text.len() as u32 * 4 <= width {
                 return text;
             }
         }
     }
-    heapless::String::try_from("--").unwrap()
+    crate::widgets::cell_text::label("--")
 }
 
 /// Exact complete-value lane used by gauge rendering and fit diagnostics.

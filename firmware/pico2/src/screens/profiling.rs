@@ -113,13 +113,14 @@ impl<'a> From<&'a ProfilingData> for DebugData<'a> {
 /// `map`; `work` excludes each cooperative yield between shared Debug lines.
 /// No producer lock survives a yield. Cancellation leaves an incomplete scene,
 /// which the caller must discard instead of submitting for display.
+/// The software surface is infallible. The flusher handles hardware errors separately.
 pub async fn draw_profiling_page<D>(
     display: &mut D,
     data: &ProfilingData,
     map: &dashboard_pico2::view_config::ControlMap,
     work: &mut crate::profiling::RenderWork,
 ) where
-    D: DrawTarget<Color = embedded_graphics::pixelcolor::Rgb565>,
+    D: DrawTarget<Color = embedded_graphics::pixelcolor::Rgb565, Error = core::convert::Infallible>,
 {
     // main cleared/checkpointed this buffer and captured all producer values.
     // Only the immutable small snapshot survives; row formatting/target borrows

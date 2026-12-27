@@ -1,6 +1,6 @@
 //! Affine framebuffer leases and generation-checked ownership transitions.
 //! The same token checks run on the device and in the host fault-injection tests.
-use core::future::{Future, poll_fn};
+use core::future::poll_fn;
 use core::pin::pin;
 
 use dashboard_config::Orientation;
@@ -80,7 +80,11 @@ pub enum LifecycleError {
     Exhausted,
 }
 
+/// There must be only one owner of each DMA lease and sequence transition.
+impl !Copy for FrameLifecycle {}
+
 /// Single-owner protocol checker; it does not move leases or perform hardware I/O.
+#[derive(Debug)]
 pub struct FrameLifecycle {
     /// Current logical owner of A and B respectively.
     states: [BufferState; 2],
@@ -371,5 +375,42 @@ mod tests {
         assert_eq!(lifecycle.begin(BufferId::A).unwrap().sequence, u64::MAX);
         assert_eq!(lifecycle.begin(BufferId::B), Err(LifecycleError::Exhausted));
         assert_eq!(lifecycle.state(BufferId::B), BufferState::Free);
+    }
+}
+
+impl core::fmt::Debug for FrameLease<'_> {
+    /// Report allocation identity without reading a DMA-owned buffer.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("FrameLease")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl core::fmt::Debug for FrameRequest<'_> {
+    /// Report request identity and address mode without inspecting pixel storage.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("FrameRequest")
+            .field("token", &self.token)
+            .field("orientation", &self.orientation)
+            .finish_non_exhaustive()
     }
 }

@@ -36,6 +36,9 @@ impl RawRecord {
     pub const fn epoch(&self) -> u64 { self.epoch }
 }
 
+/// Do not fork a partially received UART frame or its continuity epoch.
+impl !Copy for Rx12 {}
+
 /// Incremental fixed-record assembler gated by externally qualified mode transitions.
 pub struct Rx12 {
     /// Partially filled ID/data record; bytes beyond len are not current evidence.
@@ -138,5 +141,26 @@ impl Rx12 {
             data: self.bytes[4..].try_into().unwrap(),
             epoch: self.epoch,
         }))
+    }
+}
+
+impl core::fmt::Debug for Rx12 {
+    /// Report frame alignment and epoch without logging CAN bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("Rx12")
+            .field("len", &self.len)
+            .field("synchronized", &self.synchronized)
+            .field("epoch", &self.epoch)
+            .field("exhausted", &self.exhausted)
+            .finish_non_exhaustive()
     }
 }

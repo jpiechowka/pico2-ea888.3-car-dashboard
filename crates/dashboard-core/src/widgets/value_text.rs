@@ -1,4 +1,6 @@
 //! Allocation-free integer enlargement of the existing bitmap value fonts.
+use core::convert::Infallible;
+
 use embedded_graphics::mono_font::{MonoFont, MonoTextStyle};
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
@@ -8,7 +10,7 @@ use embedded_graphics::text::{Baseline, Text, TextStyleBuilder};
 use crate::ui::{LABEL_FONT, VALUE_FONT, VALUE_FONT_MEDIUM};
 use crate::widgets::primitives::{VALUE_OUTLINE_OFFSETS, draw_value_with_outline, outline_color_for_text};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 /// Complete ASCII value layout including integer enlargement and physical outline margin.
 pub struct ValueFont {
     /// Selected immutable bitmap font, borrowed from the shared fixed font catalogue.
@@ -64,14 +66,41 @@ pub fn fit_value(
 /// `color` into `display`, horizontally centered and one pixel below the lane top.
 /// Returns occupied height including outline, or zero for invalid/unfittable inputs.
 /// Coordinates must lie in `-320..=320` and dimensions at most 320 or drawing is inert.
-/// Draw errors are discarded; returned height is layout evidence, not transfer success.
-pub fn draw_fitted_value<D: DrawTarget<Color = Rgb565>>(
+/// Raster writes are infallible; returned height is layout evidence, not transfer success.
+pub fn draw_fitted_value<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
     display: &mut D,
     text: &str,
     lane: Rectangle,
     max_scale: u32,
     color: Rgb565,
 ) -> u32 {
+    let Some(value) = fitted_lane(text, lane, max_scale) else {
+        return 0;
+    };
+    paint_value(display, text, lane, value, color);
+    value.size.height
+}
+
+/// Paint `text` in `color` onto `display` when a whole value fits `lane` up to
+/// `max_scale`. Fixed lanes never use a returned height to shift the next row.
+pub(crate) fn draw_fixed_value<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
+    display: &mut D,
+    text: &str,
+    lane: Rectangle,
+    max_scale: u32,
+    color: Rgb565,
+) {
+    if let Some(value) = fitted_lane(text, lane, max_scale) {
+        paint_value(display, text, lane, value, color);
+    }
+}
+
+/// Return a complete layout for `text` in `lane` up to `max_scale`, or `None` for invalid panel bounds.
+fn fitted_lane(
+    text: &str,
+    lane: Rectangle,
+    max_scale: u32,
+) -> Option<ValueFont> {
     // A lane cannot exceed this dashboard's panel. Bound arbitrary public API
     // coordinates before Rectangle/Point arithmetic, including signed overflow.
     if lane.size.width > 320
@@ -79,11 +108,19 @@ pub fn draw_fitted_value<D: DrawTarget<Color = Rgb565>>(
         || !(-320..=320).contains(&lane.top_left.x)
         || !(-320..=320).contains(&lane.top_left.y)
     {
-        return 0;
+        return None;
     }
-    let Some(value) = fit_value(text, lane.size, max_scale) else {
-        return 0;
-    };
+    fit_value(text, lane.size, max_scale)
+}
+
+/// Paint the pre-fitted `value` layout for `text` inside `lane` on `display` using `color`.
+fn paint_value<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
+    display: &mut D,
+    text: &str,
+    lane: Rectangle,
+    value: ValueFont,
+    color: Rgb565,
+) {
     let position = lane.top_left + Point::new(((lane.size.width - value.size.width) / 2 + 1) as i32, 1);
     let source = Size::new((value.size.width - 2) / value.scale, value.font.character_size.height);
     let style = TextStyleBuilder::new().baseline(Baseline::Top).build();
@@ -92,7 +129,7 @@ pub fn draw_fitted_value<D: DrawTarget<Color = Rgb565>>(
         // lane. Keep the existing widget/panel clipping, without adding another
         // per-pixel adapter to the compact hot path.
         draw_value_with_outline(display, text, position, value.font, color, style);
-        return value.size.height;
+        return;
     }
     let mut display = display.clipped(&lane);
     for &(x, y) in VALUE_OUTLINE_OFFSETS {
@@ -102,14 +139,13 @@ pub fn draw_fitted_value<D: DrawTarget<Color = Rgb565>>(
             scale: value.scale,
             source,
         };
-        Text::with_text_style(
+        let Ok(_) = Text::with_text_style(
             text,
             Point::zero(),
             MonoTextStyle::new(value.font, outline_color_for_text(color)),
             style,
         )
-        .draw(&mut target)
-        .ok();
+        .draw(&mut target);
     }
     let mut target = Enlarged {
         display: &mut display,
@@ -117,10 +153,8 @@ pub fn draw_fitted_value<D: DrawTarget<Color = Rgb565>>(
         scale: value.scale,
         source,
     };
-    Text::with_text_style(text, Point::zero(), MonoTextStyle::new(value.font, color), style)
-        .draw(&mut target)
-        .ok();
-    value.size.height
+    let Ok(_) =
+        Text::with_text_style(text, Point::zero(), MonoTextStyle::new(value.font, color), style).draw(&mut target);
 }
 
 /// Synchronous glyph-pixel adapter coalescing same-color horizontal runs into scaled rectangles.

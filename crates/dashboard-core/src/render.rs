@@ -221,3 +221,23 @@ impl Default for RenderState {
     /// Returns initial invalid redraw state, as new.
     fn default() -> Self { Self::new() }
 }
+
+impl core::fmt::Debug for RenderState {
+    /// Show initial repaint and clear state without walking widget caches.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("RenderState")
+            .field("first_frame", &self.first_frame)
+            .field("display_cleared", &self.display_cleared)
+            .field("prev_popup_kind", &self.prev_popup_kind)
+            .finish_non_exhaustive()
+    }
+}

@@ -7,27 +7,28 @@ use super::damage::DamagePlan;
 /// Exclusive ST7789 command/payload owner. Implementations retain byte borrows
 /// until the underlying transfer is finished. Async cancellation is unsupported
 /// by this protocol; ordinary returned errors must obey the CS rules below.
+/// Futures borrow the owner until completion and need not be Send. Keep them on the owning executor.
 pub trait PanelBus {
     /// Underlying bus failure, potentially after partial command/pixel effects.
     type Error;
     /// Sends `command` with DC low and `parameters` with DC high. Returns success
     /// or a transport error; leaves CS high on either normal return.
-    async fn command(
+    fn command(
         &mut self,
         command: u8,
         parameters: &[u8],
-    ) -> Result<(), Self::Error>;
+    ) -> impl Future<Output = Result<(), Self::Error>>;
     /// Sends RAMWR and returns success with CS low/data mode ready for payloads,
     /// or a transport error with CS high.
-    async fn begin_pixels(&mut self) -> Result<(), Self::Error>;
+    fn begin_pixels(&mut self) -> impl Future<Output = Result<(), Self::Error>>;
     /// Writes wire-order RGB565 `bytes`, preserving CS. Invokes `on_started`, if
     /// present, after first polling the actual payload future. Returns the bus
     /// result; an error may follow partial pixels. Completion does not imply scanout.
-    async fn pixels<F: FnOnce()>(
+    fn pixels<F: FnOnce()>(
         &mut self,
         bytes: &[u8],
         on_started: Option<F>,
-    ) -> Result<(), Self::Error>;
+    ) -> impl Future<Output = Result<(), Self::Error>>;
     /// Releases CS after every successful begin, including a returned payload
     /// error. The caller must already have awaited the payload before invoking it.
     fn end_pixels(&mut self);
@@ -74,8 +75,12 @@ pub const fn madctl(orientation: Orientation) -> u8 {
     }
 }
 
+/// One bus owner tracks the actual panel mode and last completed transfer.
+impl !Copy for PanelState {}
+
 /// Owned by the flusher. Register state and successfully completed pixels are
 /// separate: a payload failure can leave MADCTL programmed but content unknown.
+#[derive(Debug)]
 pub struct PanelState {
     /// Last known successful MADCTL mode; `None` after a failed mode command.
     programmed: Option<Orientation>,

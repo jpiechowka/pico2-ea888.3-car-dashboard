@@ -34,7 +34,7 @@ pub struct Region {
 /// Geometry tag outside the representable native coordinate range.
 const PORTRAIT_BIT: u16 = 1 << 15;
 /// Compile-time channel/future storage-budget constraint.
-const _: () = assert!(core::mem::size_of::<Region>() == 6);
+const _: () = assert!(size_of::<Region>() == 6);
 /// Encoding assumes the landscape short axis fits in a byte.
 const _: () = assert!(Geometry::Landscape.width() == 320 && Geometry::Landscape.height() == 240);
 /// Encoding assumes portrait is the exact transposition of the native axes.
@@ -311,8 +311,12 @@ pub enum GenerationError {
     WrongBase,
 }
 
+/// Only one panel history may authorize a partial update against the completed base.
+impl !Copy for PanelHistory {}
+
 /// Pixel generations are independent of buffer availability. A free lease is
 /// only a panel reference while its exact completed generation is unchanged.
+#[derive(Debug)]
 pub struct PanelHistory {
     /// Latest render identity assigned to each buffer, even if later discarded.
     buffers: [Option<FrameToken>; 2],

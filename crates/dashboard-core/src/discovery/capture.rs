@@ -8,7 +8,7 @@ use crate::health::reset::{BootEvidence, ResetRecord, ResetStage};
 mod collection_codec;
 /// Stable bounded identity metadata extension; legacy schemas omit it.
 mod identity_codec;
-pub use collection_codec::TerminalRef;
+pub use self::collection_codec::TerminalRef;
 
 /// Capture producer's supported clock-profile label; rates are retained separately.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -360,7 +360,10 @@ impl Decoder {
         output: &mut [u8],
     ) -> Result<usize, CaptureError> {
         let n = encode_bytes(probe, build, captured_at_ms, output)?;
-        self.decode(&output[..n])?;
+        let view = self.decode(output.get(..n).ok_or(CaptureError::BufferTooSmall)?)?;
+        if view.metadata().captured_at_ms != captured_at_ms {
+            return Err(CaptureError::InvalidState);
+        }
         Ok(n)
     }
 }
@@ -995,8 +998,8 @@ fn write_metadata(
 /// Explicitly clears fields absent in legacy schemas. Errors leave partial `m` and reader
 /// progress; complete temporal/relationship validation occurs before any view is returned.
 #[inline(always)]
-fn read_metadata<'a>(
-    r: &mut Reader<'a>,
+fn read_metadata(
+    r: &mut Reader<'_>,
     m: &mut CaptureMetadata,
     version: u16,
 ) -> Result<(), CaptureError> {
@@ -1355,7 +1358,10 @@ pub fn encoded_size(
         pos: 0,
         measuring: true,
     };
-    write_body(&mut w, probe, build, captured_at_ms, false)?;
+    let metadata_len = write_body(&mut w, probe, build, captured_at_ms, false)?;
+    if metadata_len > w.pos.saturating_sub(HEADER) {
+        return Err(CaptureError::InvalidState);
+    }
     Ok(w.pos)
 }
 
@@ -1662,8 +1668,9 @@ fn relationships(view: &CaptureView<'_>) -> Result<(), CaptureError> {
                 }
                 for body in bodies(view, 3).take(usize::from(prior)) {
                     let mut body = body?;
-                    body.u16()?;
-                    body.u16()?;
+                    // Skip the service and characteristic handles. Their links
+                    // were validated above. Descriptor handles are globally unique.
+                    body.bytes = body.bytes.get(4..).ok_or(CaptureError::Truncated)?;
                     valid &= body.u16()? != d.handle;
                 }
                 valid
@@ -1684,7 +1691,8 @@ fn relationships(view: &CaptureView<'_>) -> Result<(), CaptureError> {
                 }
                 for body in bodies(view, 4).take(usize::from(prior)) {
                     let mut body = body?;
-                    body.u16()?;
+                    // Ignore the parent service while matching the value handle.
+                    body.bytes = body.bytes.get(2..).ok_or(CaptureError::Truncated)?;
                     valid &= body.u16()? != v.handle;
                 }
                 valid
@@ -1831,9 +1839,11 @@ pub fn check_header(
     if total != payload_length || total < HEADER {
         return Err(CaptureError::Truncated);
     }
-    r.take(8)?;
-    let header_crc = r.u32()?;
-    if crc32(&prefix[..20]) != header_crc {
+    // The record count, metadata length and body checksum are covered by
+    // this CRC but only interpreted when the full payload is available.
+    let (header, suffix) = prefix.split_at_checked(20).ok_or(CaptureError::Truncated)?;
+    let header_crc = Reader { bytes: suffix }.u32()?;
+    if crc32(header) != header_crc {
         return Err(CaptureError::Integrity);
     }
     Ok(())
@@ -1899,7 +1909,9 @@ fn decode_into<'a>(
                 return Err(CaptureError::InvalidData);
             }
         }
-        read_record(&mut r)?;
+        // Validate the entire record here. The immutable iterator later reads
+        // the same bytes without retaining borrowed values in decoder storage.
+        read_record(&mut r).map(|_validated| ())?;
     }
     if !r.bytes.is_empty() {
         return Err(CaptureError::Trailing);
@@ -2093,5 +2105,41 @@ mod borrowed_lookup_tests {
         assert_eq!(admitted(&p), Ok(()));
         p.inspection.values.push(value).unwrap();
         assert_eq!(admitted(&p), Err(CaptureError::Relationships));
+    }
+}
+
+impl core::fmt::Debug for Decoder {
+    /// Report scratch capacity without exposing metadata left by a failed decode.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("Decoder")
+            .field("storage_bytes", &size_of::<CaptureMetadata>())
+            .finish_non_exhaustive()
+    }
+}
+
+impl core::fmt::Debug for Records<'_> {
+    /// Report the unread byte count, never captured values or identifiers.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("Records")
+            .field("bytes_len", &self.bytes.len())
+            .finish_non_exhaustive()
     }
 }

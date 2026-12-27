@@ -36,6 +36,7 @@ impl PopupText {
 }
 
 /// Named-view identity retained when leaving Dashboard; configuration defines ordering.
+#[derive(Debug, Clone, Copy)]
 pub struct ViewSelection {
     /// Configured view ID, not its position in the view list.
     id: u8,
@@ -214,7 +215,7 @@ impl WarningLabel {
 }
 
 /// Time-driven warning cursor with bounded catch-up and activation interruption.
-#[derive(Default)]
+#[derive(Default, Debug)]
 pub struct WarningPager {
     /// Retained first rule index of rotation page, absent after pause/empty set.
     cursor: Option<u8>,
@@ -494,3 +495,6 @@ fn page_end(
     }
     end
 }
+
+/// The current displayed episode and completion token cannot be replayed.
+impl !Copy for WarningPager {}

@@ -74,7 +74,7 @@ impl Brightness {
 }
 
 /// Feedback and consumed-effect flags from a page-specific encoder batch.
-#[derive(Default)]
+#[derive(Copy, Clone, Default, Debug)]
 pub struct EncoderEffect {
     /// Last feedback in the batch, or None when no applicable action changed state.
     pub popup: Option<Popup>,
@@ -85,7 +85,7 @@ pub struct EncoderEffect {
 }
 
 /// Dashboard shutdown gates; Debug legacy off uses only Feedback expiry.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OffPhase {
     /// Waiting for feedback presentation and its required dwell.
     Feedback,
@@ -99,7 +99,7 @@ enum OffPhase {
 }
 
 /// Deferred shutdown identity; replacing feedback invalidates all its frame tokens.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct PendingOff {
     /// Exact timestamped popup whose expiry may advance shutdown.
     popup: Popup,
@@ -112,6 +112,7 @@ struct PendingOff {
 }
 
 /// Core0 brightness policy with separate requested state and physically applicable PWM compare.
+#[derive(Debug)]
 pub struct Backlight {
     /// Requested brightness, which can already be Off while compare is still illuminated.
     current: Brightness,
@@ -365,3 +366,6 @@ impl Backlight {
         }
     }
 }
+
+/// Copying a pending Off barrier could accept an obsolete presentation token.
+impl !Copy for Backlight {}

@@ -782,9 +782,9 @@ impl<'a> RuleEngine<'a> {
 
 // Measured traced ARM candidate passes unchanged memory and named stack gates.
 /// Upper bound preserving reviewed owner storage/headroom across pointer widths.
-const _: () = assert!(core::mem::size_of::<RuleEngine<'_>>() <= 4376);
+const _: () = assert!(size_of::<RuleEngine<'_>>() <= 4376);
 /// Upper bound on coherent publication copied through shared transport.
-const _: () = assert!(core::mem::size_of::<RuleAlerts>() <= 680);
+const _: () = assert!(size_of::<RuleAlerts>() <= 680);
 
 #[cfg(test)]
 /// Constant-construction and terminal warning-identity regression fixtures.
@@ -893,5 +893,23 @@ mod tests {
         let mut seen = crate::cache_diagnostics::CacheExhaustionSeen::new();
         assert_eq!(seen.observe(engine.exhaustion_status()).causes().count(), 1);
         assert_eq!(seen.observe(engine.exhaustion_status()).causes().count(), 0);
+    }
+}
+
+impl core::fmt::Debug for RuleEngine<'_> {
+    /// Show whether rules are enabled without printing configuration or episodes.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("RuleEngine")
+            .field("state_enabled", &self.state.enabled())
+            .finish_non_exhaustive()
     }
 }

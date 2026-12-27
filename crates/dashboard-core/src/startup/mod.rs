@@ -39,7 +39,9 @@ pub fn draw_custom_in(
     }
     let mut rows = asset.frame_at(elapsed, looping, reduced).rows();
     for row in frame.chunks_exact_mut(usize::from(geometry.width()) * 2) {
-        rows.next(row)?;
+        if !rows.next(row)? {
+            return Err(dashboard_config::startup_asset::AssetError::Pixels);
+        }
     }
     Ok(())
 }

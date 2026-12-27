@@ -34,7 +34,7 @@ impl MotionPolicy {
 }
 
 /// One RGB565 trajectory, interpolated from a fixed origin to avoid per-frame quantization drift.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Transition {
     /// Quantized color at the most recent target change.
     from: Rgb565,
@@ -56,14 +56,13 @@ impl Transition {
     };
 
     /// Evaluates at `now_ms` from the fixed origin, clamping elapsed to0..=300ms.
-    /// Returns whether quantized output changed; RGB channels round once with widened
+    /// Updates the quantized output. RGB channels round once with widened
     /// arithmetic. Caller normally rejects time reversal before reaching this helper.
     fn advance(
         &mut self,
         now_ms: u64,
-    ) -> bool {
-        let before = self.current;
-        if before != self.target {
+    ) {
+        if self.current != self.target {
             let elapsed = now_ms
                 .saturating_sub(self.started_ms)
                 .min(u64::from(COLOR_TRANSITION_DURATION_MS)) as u32;
@@ -81,11 +80,11 @@ impl Transition {
                 channel(self.from.b(), self.target.b()),
             );
         }
-        before != self.current
     }
 }
 
 /// Eight bounded decorative fades driven by elapsed time, never rendered frame count.
+#[derive(Clone, Copy, Debug)]
 pub struct ColorTransition {
     /// Independent cell trajectories in visible-slot order.
     cells: [Transition; CELL_COUNT],
@@ -187,7 +186,9 @@ impl ColorTransition {
         }
         let mut changed = 0;
         for (index, cell) in self.cells.iter_mut().enumerate() {
-            if cell.advance(now_ms) {
+            let previous = cell.current;
+            cell.advance(now_ms);
+            if cell.current != previous {
                 changed |= 1 << index;
             }
         }

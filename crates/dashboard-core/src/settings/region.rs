@@ -4,7 +4,7 @@ use super::{PAGE_SIZE, SECTOR_SIZE, STORAGE_SIZE};
 pub const BASE: u32 = 0x1FE000;
 
 /// Checked nonempty physical half-open range wholly inside the settings reservation.
-#[derive(Debug)]
+#[derive(Copy, Clone, Debug)]
 pub struct Range {
     /// Inclusive physical byte offset, at least [`BASE`].
     start: u32,

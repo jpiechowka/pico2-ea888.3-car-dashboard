@@ -1,7 +1,6 @@
 //! Bounded observations; the lock covers timer reads and value updates, never
 //! future polling, rendering or awaited peripheral transactions.
 use core::cell::RefCell;
-use core::future::Future;
 
 use dashboard_core::discovery::{MemoryUse, ProbeDiagnostics};
 use dashboard_core::stack_samples::StackSamples;
@@ -58,21 +57,15 @@ static OBSERVATIONS: Mutex<CriticalSectionRawMutex, RefCell<Observations>> = Mut
 
 /// Initializes telemetry on core0 before task polling. `core1_bottom` and
 /// `core1_bytes` describe the actual stack allocation; invalid/overflowing bounds
-/// remain unavailable. Static RAM and core0 bounds come from linker symbols.
+/// remain unavailable. `core0_bounds` carries the linked bottom and initial top.
 pub fn init(
+    core0_bounds: (u32, u32),
     core1_bottom: u32,
     core1_bytes: u32,
 ) {
     // Core0 invokes this after HAL init and before either executor starts work.
     let ram = MemoryStats::collect();
-    unsafe extern "C" {
-        /// End of linked static main-SRAM allocations.
-        static __sheap: u8;
-        /// Linker-selected initial core0 stack top.
-        static _stack_start: u8;
-    }
-    let bottom = core::ptr::addr_of!(__sheap) as u32;
-    let top = core::ptr::addr_of!(_stack_start) as u32;
+    let (bottom, top) = core0_bounds;
     OBSERVATIONS.lock(|cell| {
         let mut data = cell.borrow_mut();
         data.values.ram = Some(MemoryUse {

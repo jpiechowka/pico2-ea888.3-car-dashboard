@@ -56,6 +56,7 @@ pub fn checked_utilization(
 }
 
 /// A rejected segment invalidates the complete window, never becoming idle.
+#[derive(Debug)]
 pub struct CycleWindow(
     /// Checked cycle sum, or unavailable after any invalid/overflowing segment.
     Option<u64>,
@@ -107,3 +108,6 @@ pub fn utilization(
     }
     (u64::from(cycles_used) * 1000 / expected).min(1000) as u32
 }
+
+/// One reversed clock invalidates the entire running total.
+impl !Copy for CycleWindow {}

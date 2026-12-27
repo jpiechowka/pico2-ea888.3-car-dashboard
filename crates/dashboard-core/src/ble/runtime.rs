@@ -62,6 +62,7 @@ pub const fn radio_bus_hz(cpu_hz: u32) -> Option<u32> {
 }
 
 /// Observe completed radio bus boundaries, never a timer-only heartbeat.
+#[derive(Debug)]
 pub struct Liveness {
     /// Last observed completed radio-boundary counter; wrapping is detected by inequality.
     previous: u32,
@@ -208,3 +209,6 @@ mod tests {
         assert!(!live.observe(3, 800, true));
     }
 }
+
+/// A radio deadline and its last observation belong to one monitor.
+impl !Copy for Liveness {}

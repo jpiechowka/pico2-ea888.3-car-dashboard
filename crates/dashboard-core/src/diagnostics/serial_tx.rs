@@ -276,3 +276,23 @@ impl<T: Copy> Pump<T> {
         Ok(())
     }
 }
+
+impl<T> core::fmt::Debug for Pump<T> {
+    /// Show whether a write is pending or quarantined without borrowing queued bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("Pump")
+            .field("transfer_is_some", &self.transfer.is_some())
+            .field("last_ms", &self.last_ms)
+            .field("quarantined", &self.quarantined)
+            .finish_non_exhaustive()
+    }
+}

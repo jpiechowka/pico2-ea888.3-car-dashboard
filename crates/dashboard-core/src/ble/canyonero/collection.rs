@@ -103,6 +103,9 @@ pub struct Token {
     serial: u16,
 }
 
+/// A duplicate command permit could issue the same confirmed ECU request twice.
+impl !Copy for Request {}
+
 /// Affine exact request; no public constructor or arbitrary payload input exists.
 #[derive(Debug)]
 pub struct Request {
@@ -1351,5 +1354,26 @@ mod tests {
             Err(Error::Diagnostic)
         );
         assert!(session.next_request(EPOCH, 10, true).is_err());
+    }
+}
+
+impl core::fmt::Debug for Session {
+    /// Report session progress without exposing transport data or device identities.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("Session")
+            .field("last_ms", &self.last_ms)
+            .field("serial", &self.serial)
+            .field("fault_is_some", &self.fault.is_some())
+            .field("response_bytes", &self.response_bytes)
+            .finish_non_exhaustive()
     }
 }

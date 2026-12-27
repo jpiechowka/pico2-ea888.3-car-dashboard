@@ -136,3 +136,24 @@ impl TeObservations {
         now_us.checked_sub(self.latest()?)
     }
 }
+
+impl core::fmt::Debug for TeObservations {
+    /// Report retained edge count and losses without copying the timestamp ring.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("TeObservations")
+            .field("len", &self.len)
+            .field("overwritten", &self.overwritten)
+            .field("rejected", &self.rejected)
+            .field("gaps", &self.gaps)
+            .finish_non_exhaustive()
+    }
+}

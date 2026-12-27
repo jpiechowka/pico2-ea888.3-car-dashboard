@@ -14,11 +14,11 @@ pub(super) struct NonFinite;
 
 impl FiniteOptional {
     /// Absent measurement, distinct from every finite value including both zeros.
-    pub const NONE: Self = Self { bits: 0x7FC0_0000 };
+    pub(super) const NONE: Self = Self { bits: 0x7FC0_0000 };
 
     /// Returns lossless storage for optional `value`, preserving finite bits and absence.
     /// Returns `NonFinite` for either infinity or any NaN, without producing a replacement value.
-    pub fn try_from_option(value: Option<f32>) -> Result<Self, NonFinite> {
+    pub(super) fn try_from_option(value: Option<f32>) -> Result<Self, NonFinite> {
         match value {
             None => Ok(Self::NONE),
             Some(value) if value.is_finite() => Ok(Self { bits: value.to_bits() }),
@@ -27,7 +27,7 @@ impl FiniteOptional {
     }
 
     /// Returns the original finite bits as a value, or `None` for absence.
-    pub fn get(self) -> Option<f32> {
+    pub(super) fn get(self) -> Option<f32> {
         if self.bits == Self::NONE.bits {
             None
         } else {

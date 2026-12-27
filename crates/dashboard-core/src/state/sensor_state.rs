@@ -37,7 +37,7 @@ const TREND_SAMPLE_PERIOD_MS: u64 = 200;
 const TREND_WINDOW_MS: u64 = 2_000;
 
 /// Which extension of lifetime extrema triggers the legacy highlight.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum PeakMode {
     /// No new-peak highlights, while numeric extrema still update.
     None,
@@ -378,7 +378,8 @@ impl SensorState {
         &mut self,
         now_ms: u64,
     ) {
-        self.graph.advance(now_ms);
+        let visited = self.graph.advance(now_ms);
+        debug_assert!(visited <= super::history::BUCKETS, "expired more than one full graph");
         if self.last_tick_ms.is_some_and(|last| now_ms < last) {
             return;
         }
@@ -515,4 +516,24 @@ fn sample_due(
 impl Default for SensorState {
     /// Returns empty state with the default trend threshold and graph duration.
     fn default() -> Self { Self::new() }
+}
+
+impl core::fmt::Debug for SensorState {
+    /// Report sample timing and occupancy without exposing stored measurements.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("SensorState")
+            .field("last_sample_ms", &self.last_sample_ms)
+            .field("last_tick_ms", &self.last_tick_ms)
+            .field("history_count", &self.history_count)
+            .finish_non_exhaustive()
+    }
 }

@@ -56,6 +56,9 @@ impl Fault {
 /// The separate hardware watchdog remains armed for two seconds throughout.
 pub const MAINTENANCE_MS: u64 = 1000;
 
+/// A duplicated permit could independently complete or resume flash maintenance.
+impl !Copy for MaintenanceTicket {}
+
 /// Affine permit, returned only to the single monitor that issued it.
 /// Neither copying a permit nor reconstructing it from a generation is allowed.
 #[derive(Debug)]
@@ -74,6 +77,7 @@ impl MaintenanceTicket {
 }
 
 /// Monitor-owned counterpart of its outstanding affine maintenance permit.
+#[derive(Debug)]
 struct Maintenance {
     /// Expected returned permit identity.
     generation: u64,
@@ -82,6 +86,7 @@ struct Maintenance {
 }
 
 /// Single-owner watchdog eligibility model with bounded maintenance exemption and sticky failure.
+#[derive(Debug)]
 pub struct ProgressMonitor {
     /// Previous ordinary progress snapshot; frozen while maintenance is active.
     previous: Progress,

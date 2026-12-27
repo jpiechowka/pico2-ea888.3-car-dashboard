@@ -13,7 +13,7 @@ use crate::render::FpsMode;
 use crate::view_state::ViewSelection;
 
 /// Bounded effects for hardware/producer adapters after one shared control transaction.
-#[derive(Default, Debug)]
+#[derive(Copy, Clone, Default, Debug)]
 pub struct ControlEffects {
     /// Effective page differs from transaction entry; self-navigation is a no-op.
     pub page_changed: bool,
@@ -67,6 +67,7 @@ fn aggregate(
 }
 
 /// Render-owner controls shared by firmware and simulator; adapters own reset/ack correlation and I/O.
+#[derive(Debug)]
 pub struct ControlSession {
     /// Current Dashboard/Debug/Logs page.
     page: Page,

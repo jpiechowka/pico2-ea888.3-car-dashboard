@@ -112,10 +112,21 @@ impl Unit {
     }
 }
 
-/// Fail closed rather than displaying a truncated number or partial assumption.
-/// Replaces `out` with `prefix`, finite `value` at min(`decimals`,3) fractional
-/// digits and `suffix`. Any nonfinite value or16-byte capacity failure replaces the
-/// entire output with `--`; callers must not interpret that sentinel as numeric zero.
+/// Write `prefix`, finite `value` and `suffix` to `out` with at most three
+/// fractional digits, clamping `decimals` to that limit. A nonfinite value or
+/// a result exceeding 16 bytes replaces the entire reading with `--`.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::presentation::number;
+///
+/// let mut lane = heapless::String::new();
+/// number(&mut lane, "AVG ", 12.5, 1, "V");
+/// assert_eq!(lane.as_str(), "AVG 12.5V");
+/// number(&mut lane, "MIN ", f32::MIN, 1, "V");
+/// assert_eq!(lane.as_str(), "--");
+/// ```
 pub fn number(
     out: &mut heapless::String<16>,
     prefix: &str,
@@ -126,8 +137,7 @@ pub fn number(
     use core::fmt::Write;
     out.clear();
     if !value.is_finite() || write!(out, "{prefix}{value:.decimals$}{suffix}", decimals = decimals.min(3)).is_err() {
-        out.clear();
-        let _ = out.push_str("--");
+        *out = crate::widgets::cell_text::label("--");
     }
 }
 
@@ -180,7 +190,7 @@ pub fn smoothing_alpha(
 
 /// One canonical-unit exponential display filter; raw statistics/warnings never use it.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct SmoothState {
     /// Last filter preparation time in monotonic milliseconds.
     last_ms: u64,
@@ -236,7 +246,7 @@ impl SmoothState {
 }
 
 /// Eight visible cells only. No history, snapshot or configuration copies.
-#[derive(Clone)]
+#[derive(Clone, Copy, Debug)]
 pub struct PresentationState {
     /// Eight visible widget-slot filters, never64 per-configuration copies.
     cells: [SmoothState; 8],
@@ -423,6 +433,19 @@ pub struct PresentedWidget {
     /// Distinct supported secondary pressure unit, or None.
     pub secondary: Option<Unit>,
 }
+impl core::fmt::Debug for DisplayReadings<'_> {
+    /// Summarize the prepared epoch in `formatter` without logging vehicle samples.
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("DisplayReadings")
+            .field("view", &self.state.view)
+            .field("now_ms", &self.state.now_ms)
+            .finish_non_exhaustive()
+    }
+}
 impl DisplayReadings<'_> {
     /// Read-only candidate drawing may use qualified channel observations,
     /// but its widget indices cannot address an accepted owner's rules/peaks.
@@ -491,10 +514,10 @@ impl DisplayReadings<'_> {
 #[cfg(all(test, not(feature = "alloc")))]
 /// Target-layout regression for the optional candidate-preview field.
 mod layout_tests {
-    use super::*;
+    use super::{DashboardSnapshot, DisplayReadings, Layout, PresentationState};
 
     #[test]
-    /// Verifies the no-alloc readings view retains the original borrowed size/alignment.
+    /// Verifies the no-alloc readings view keeps its borrowed size, alignment and field offsets.
     fn normal_readings_keep_the_original_borrowed_layout() {
         // The normal target path has exactly the original three borrowed fields.
         /// Original three-field representation used as the independent layout comparator.
@@ -506,13 +529,19 @@ mod layout_tests {
             /// Canonical snapshot borrow.
             snapshot: &'a DashboardSnapshot,
         }
+        assert_eq!(size_of::<DisplayReadings<'_>>(), size_of::<OriginalReadings<'_>>());
+        assert_eq!(align_of::<DisplayReadings<'_>>(), align_of::<OriginalReadings<'_>>());
         assert_eq!(
-            core::mem::size_of::<DisplayReadings<'_>>(),
-            core::mem::size_of::<OriginalReadings<'_>>()
+            core::mem::offset_of!(DisplayReadings<'_>, state),
+            core::mem::offset_of!(OriginalReadings<'_>, state)
         );
         assert_eq!(
-            core::mem::align_of::<DisplayReadings<'_>>(),
-            core::mem::align_of::<OriginalReadings<'_>>()
+            core::mem::offset_of!(DisplayReadings<'_>, layout),
+            core::mem::offset_of!(OriginalReadings<'_>, layout)
+        );
+        assert_eq!(
+            core::mem::offset_of!(DisplayReadings<'_>, snapshot),
+            core::mem::offset_of!(OriginalReadings<'_>, snapshot)
         );
     }
 }

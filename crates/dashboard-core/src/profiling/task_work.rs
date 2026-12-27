@@ -1,10 +1,10 @@
 //! Elapsed application poll time; suspended futures do not contribute work.
-use core::future::Future;
+
 use core::pin::Pin;
 use core::task::{Context, Poll};
 
 /// Single-core accumulator of disjoint poll wall times, with >=1-second windows.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, Debug)]
 pub struct WorkWindow {
     /// Start of current accumulation window; absent before first valid poll.
     start_us: Option<u64>,

@@ -40,19 +40,19 @@ pub(crate) struct PeakHolds {
 }
 impl PeakHolds {
     /// Empty holds with no valid deadlines or measurements.
-    pub const EMPTY: Self = Self {
+    pub(super) const EMPTY: Self = Self {
         until_ms: [0; MAX_WIDGETS],
         snapshot: PeakSnapshot::EMPTY,
     };
 
     /// Returns a copy of current held values without advancing expiry.
-    pub const fn snapshot(&self) -> PeakSnapshot { self.snapshot }
+    pub(super) const fn snapshot(&self) -> PeakSnapshot { self.snapshot }
 
     /// Invalidates all holds; old values/deadlines remain inaccessible behind the mask.
-    pub fn clear(&mut self) { self.snapshot.valid = 0; }
+    pub(super) fn clear(&mut self) { self.snapshot.valid = 0; }
 
     /// Invalidates all widgets in immutable `config` that use canonical `channel`.
-    pub fn clear_channel(
+    pub(super) fn clear_channel(
         &mut self,
         config: &ValidatedConfig,
         channel: SensorId,
@@ -69,7 +69,7 @@ impl PeakHolds {
     /// strictly better extrema and restarts their saturating deadline; equality
     /// does not extend a live hold. Caller validates value/time/source and binds
     /// the same configuration for the entire owner's lifetime.
-    pub fn sample(
+    pub(super) fn sample(
         &mut self,
         config: &ValidatedConfig,
         channel: SensorId,
@@ -99,7 +99,7 @@ impl PeakHolds {
     /// Clears holds at/after their deadline at monotonic `now` milliseconds or
     /// when their channel's `fresh` entry is false, using immutable `config`.
     /// Returns whether validity changed; does not fabricate a replacement peak.
-    pub fn expire(
+    pub(super) fn expire(
         &mut self,
         config: &ValidatedConfig,
         fresh: [bool; 8],
@@ -115,6 +115,6 @@ impl PeakHolds {
     }
 }
 /// Fixed acquisition-side memory budget for 64 widget values and deadlines.
-const _: () = assert!(core::mem::size_of::<PeakHolds>() == 776);
+const _: () = assert!(size_of::<PeakHolds>() == 776);
 /// Fixed publication size prevents per-widget hold state from growing silently.
-const _: () = assert!(core::mem::size_of::<PeakSnapshot>() == 264);
+const _: () = assert!(size_of::<PeakSnapshot>() == 264);

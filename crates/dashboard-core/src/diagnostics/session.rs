@@ -360,8 +360,21 @@ impl<'a> Session<'a> {
         now: u64,
     ) {
         for id in SensorId::ALL {
-            self.model.mark_fault(id, quality, now);
+            self.publish_fault(id, quality, now);
         }
+    }
+
+    /// Attempt one fault transition for `id` at boot-relative `now` milliseconds.
+    /// A duplicate or earlier status leaves the current sample intact. Never
+    /// retry it with a fabricated timestamp to force a transition.
+    fn publish_fault(
+        &mut self,
+        id: SensorId,
+        quality: Quality,
+        now: u64,
+    ) {
+        let changed = self.model.mark_fault(id, quality, now);
+        debug_assert!(!changed || !matches!(quality, Quality::Valid | Quality::Stale));
     }
 
     /// Admits monotonic `now` in milliseconds. Returns success and advances protocol time;
@@ -479,8 +492,16 @@ impl<'a> Session<'a> {
             self.client.response_id() - 8,
             self.client.response_id(),
         ) {
-            SourceResolution::Obd { pid, period_ms, .. } if pid == PIDS[index] => Some(u64::from(period_ms)),
-            _ => None,
+            SourceResolution::Obd {
+                pid,
+                period_ms,
+                freshness_ms: _,
+            } => (PIDS.get(index) == Some(&pid)).then(|| u64::from(period_ms)),
+            SourceResolution::Disabled
+            | SourceResolution::Unavailable {
+                definition: _,
+                reason: _,
+            } => None,
         }
     }
 
@@ -506,7 +527,11 @@ impl<'a> Session<'a> {
         self.clock(now)?;
         let result = self.client.tick(now);
         let event = self.client_result(result, now)?;
-        self.event(event, now);
+        // Deadlines may retire a transaction, but tick has no TX owner.
+        // Reject a future client change that would otherwise drop an unsent permit.
+        if self.event(event, now).is_some() {
+            return self.client_result(Err(ClientError::WireFault), now);
+        }
         if self.client.requires_new_epoch() {
             return Err(SessionError::Client(ClientError::WireFault));
         }
@@ -619,8 +644,11 @@ impl<'a> Session<'a> {
             .and_then(|sent| now.checked_sub(sent));
         self.channels[index].finish(outcome, reply_ms);
         self.counters.finish(outcome, reply_ms);
-        if let Some(ms) = reply_ms {
-            self.reply_ms[index].record(ms);
+        if let Some(ms) = reply_ms
+            && !self.reply_ms[index].record(ms)
+        {
+            // Timing saturation must not abort scheduling or discard a good sample.
+            debug_assert!(self.reply_ms[index].summary().rejected > 0);
         }
         let period = self.period(index).unwrap_or(PERIODS_MS[index]);
         let configured = self.configuration().is_some();
@@ -631,7 +659,7 @@ impl<'a> Session<'a> {
             slot.due = now.saturating_add(if configured { backoff.max(period) } else { backoff });
             self.next_query = now.saturating_add(FAILURE_QUIET_MS);
             if let Some((_, id)) = CHANNELS.iter().find(|(known, _)| *known == pid) {
-                self.model.mark_fault(*id, quality, now);
+                self.publish_fault(*id, quality, now);
             }
         } else {
             slot.failures = 0;
@@ -681,7 +709,7 @@ impl<'a> Session<'a> {
                         if valid {
                             for (pid, id) in CHANNELS {
                                 if self.capabilities.supported(pid) == Support::Unsupported {
-                                    self.model.mark_fault(id, Quality::Unsupported, now);
+                                    self.publish_fault(id, Quality::Unsupported, now);
                                 }
                             }
                         }
@@ -721,5 +749,26 @@ impl<'a> Session<'a> {
             }
         }
         None
+    }
+}
+
+impl core::fmt::Debug for Session<'_> {
+    /// Report session progress without exposing transport data or device identities.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("Session")
+            .field("cursor", &self.cursor)
+            .field("next_query", &self.next_query)
+            .field("last_ms", &self.last_ms)
+            .field("counters", &self.counters)
+            .finish_non_exhaustive()
     }
 }

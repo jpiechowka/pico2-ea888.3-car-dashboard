@@ -261,7 +261,7 @@ pub struct LedDuty {
 }
 
 /// One animation epoch follows completed normal/warning selection, never repaint cadence.
-#[derive(Default)]
+#[derive(Default, Debug)]
 pub struct LedController {
     /// Millisecond start of the current normal/warning selection's animation.
     epoch: u64,
@@ -364,3 +364,25 @@ impl LedController {
         self.duty
     }
 }
+
+impl core::fmt::Debug for PresentedLed {
+    /// Report presentation progress without mutating pending frame ownership.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("PresentedLed")
+            .field("pending_is_some", &self.pending.is_some())
+            .field("last_submitted", &self.last_submitted)
+            .finish_non_exhaustive()
+    }
+}
+
+/// One owner commits each output epoch and pattern phase.
+impl !Copy for LedController {}

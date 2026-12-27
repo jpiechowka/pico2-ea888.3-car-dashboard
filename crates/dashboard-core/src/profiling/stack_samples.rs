@@ -1,5 +1,6 @@
 //! Minimum observed SP only. Unobserved deeper call frames are not measured.
 /// Maximum observed usage of one downward-growing reserved stack range.
+#[derive(Debug)]
 pub struct StackSamples {
     /// Lowest accepted SP address, inclusive.
     bottom: u32,
@@ -41,3 +42,6 @@ impl StackSamples {
         Some(self.observed_used)
     }
 }
+
+/// Separate copies would lose the maximum observed use for this core.
+impl !Copy for StackSamples {}

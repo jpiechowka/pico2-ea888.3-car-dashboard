@@ -75,6 +75,9 @@ pub struct FrameHeader {
     /// CRC-32/ISO-HDLC of following payload, zero for empty payload.
     pub payload_crc: u32,
 }
+/// A partial USB command belongs to one session and must never be replayed.
+impl !Copy for RequestParser {}
+
 /// Incremental command-line parser that drains overflow through LF before resynchronizing.
 pub struct RequestParser {
     /// Bounded current line prefix; stale tail bytes are never parsed.
@@ -303,7 +306,7 @@ impl FrameHeader {
             return Err(WireError::Integrity);
         }
         if self.kind == FrameKind::ListEntry && self.status == FrameStatus::Ok {
-            parse_list_payload(bytes)?;
+            return parse_list_payload(bytes).map(|(_length, _crc)| ());
         }
         Ok(())
     }
@@ -316,23 +319,51 @@ pub fn list_payload(
     length: u32,
     payload_crc: u32,
 ) -> Result<[u8; 8], WireError> {
-    if length == 0 || length > PAYLOAD_MAX as u32 {
-        return Err(WireError::Length);
-    }
+    validate_list_length(length)?;
     let mut bytes = [0; 8];
     bytes[..4].copy_from_slice(&length.to_le_bytes());
     bytes[4..].copy_from_slice(&payload_crc.to_le_bytes());
     Ok(bytes)
 }
+/// Admit a nonempty capture `length` in bytes before either encoding or decoding a directory entry.
+///
+/// # Errors
+///
+/// Returns [`WireError::Length`] outside the flash payload bound.
+fn validate_list_length(length: u32) -> Result<(), WireError> {
+    if length == 0 || usize::try_from(length).map_or(true, |len| len > PAYLOAD_MAX) {
+        return Err(WireError::Length);
+    }
+    Ok(())
+}
 /// Returns `(capture_length, capture_crc)` from exact eight-byte `bytes`, decoding
 /// little-endian fields and rejecting lengths outside 1..=8192. Returns Length for
 /// wrong descriptor size or bounds; outer frame CRC is verified separately.
 pub fn parse_list_payload(bytes: &[u8]) -> Result<(u32, u32), WireError> {
-    if bytes.len() != 8 {
+    let ([length, crc], []) = bytes.as_chunks::<4>() else {
         return Err(WireError::Length);
-    }
-    let length = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-    let crc = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
-    list_payload(length, crc)?;
+    };
+    let length = u32::from_le_bytes(*length);
+    let crc = u32::from_le_bytes(*crc);
+    validate_list_length(length)?;
     Ok((length, crc))
+}
+
+impl core::fmt::Debug for RequestParser {
+    /// Expose retained USB length and overflow status without the command prefix.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("RequestParser")
+            .field("len", &self.len)
+            .field("overflow", &self.overflow)
+            .finish_non_exhaustive()
+    }
 }

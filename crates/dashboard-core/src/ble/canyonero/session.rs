@@ -210,6 +210,9 @@ pub enum Rejected {
     Faulted,
 }
 
+/// The INFO write permit must be consumed exactly once per operation epoch.
+impl !Copy for InfoRequest {}
+
 /// Affine outbound permit; only the four-byte INFO primitive can be constructed.
 /// Owners must submit its bytes once in one SDU; extracting bytes is not I/O.
 #[derive(Debug)]
@@ -639,5 +642,25 @@ impl Session {
         };
         self.stage = Stage::Finished;
         Ok(self.stage)
+    }
+}
+
+impl core::fmt::Debug for Session {
+    /// Report session progress without exposing transport data or device identities.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("Session")
+            .field("stage", &self.stage)
+            .field("last_ms", &self.last_ms)
+            .field("request_taken", &self.request_taken)
+            .finish_non_exhaustive()
     }
 }

@@ -1,8 +1,85 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Complete project, original backing, orientation repair and validated-asset integration contracts.
 
 use dashboard_configurator::config::default_config;
 use dashboard_configurator::config::startup::{StartupProfile, StartupTheme};
 use dashboard_configurator::editor::*;
+
+#[cfg(test)]
+mod device_panel {
+    //! Accepted settings shared by the startup timing card and indicator fieldsets.
+    use dashboard_configurator::config::{LedPatternKind, LedSettings};
+
+    use super::{Arc, Edit, Editor, EditorError, StartupNumber, StartupProfile, StartupTheme, backed_artwork};
+
+    /// Discarding invalid timing and undoing a normal LED edit preserve the same artwork allocation.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the fixture cannot be admitted or any edit changes unrelated project state.
+    #[test]
+    fn indicator_undo_keeps_custom_startup() {
+        let mut editor = Editor::default();
+        assert_eq!(
+            editor.startup_profile(),
+            StartupProfile::DEFAULT,
+            "initial timing and theme"
+        );
+        assert_eq!(
+            editor.preview().config().led,
+            LedSettings::DEFAULT,
+            "initial indicator settings"
+        );
+
+        let artwork = backed_artwork("retained");
+        let installation = editor.set_artwork_if_current(editor.stamp(), Arc::clone(&artwork));
+        assert_eq!(installation, Ok(editor.revision()), "artwork installation");
+        let profile = editor.startup_profile();
+        assert_eq!(profile.theme, StartupTheme::Custom, "the custom theme must be active");
+        let timing = editor.set_startup_number(editor.stamp(), StartupNumber::SplashMilliseconds, "10001");
+        assert_eq!(timing, Ok(editor.revision()), "retain out-of-range timing for repair");
+        assert_eq!(editor.undo(), Err(EditorError::StartupPending), "draft must block undo");
+        let discarded = editor.discard_startup_timing(editor.stamp());
+        assert_eq!(
+            discarded,
+            Ok(editor.revision()),
+            "discard timing without a history entry"
+        );
+
+        let mut indicator = LedSettings::DEFAULT;
+        indicator.normal.kind = LedPatternKind::Off;
+        let edited = editor.apply(Edit::SetLed(indicator));
+        assert_eq!(edited, Ok(editor.revision()), "admit the normal pattern independently");
+        assert_eq!(editor.preview().config().led, indicator, "retain all warning settings");
+        let restored = editor.undo();
+        assert_eq!(restored, Ok(editor.revision()), "undo only the indicator edit");
+        assert_eq!(
+            editor.preview().config().led,
+            LedSettings::DEFAULT,
+            "restore both patterns"
+        );
+        assert_eq!(editor.startup_profile(), profile, "retain the original custom profile");
+        assert!(
+            editor
+                .startup_artwork()
+                .is_some_and(|current| Arc::ptr_eq(current, &artwork)),
+            "history must retain the exact artwork and original reference"
+        );
+    }
+}
+
 #[test]
 /// Startup edits advance project stamp/history while preserving acquisition config identity; pending JSON denies
 /// mutation.

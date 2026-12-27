@@ -31,7 +31,7 @@ impl HistoryData {
 
 /// Immutable chronological view. Empty buckets have explicit absence; bounds
 /// scan only valid points. Early uptime has no invented negative timestamps.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct HistoryView<'a> {
     /// Immutable circular data; this view does not own a sampling clock.
     data: &'a HistoryData,
@@ -85,6 +85,7 @@ impl<'a> HistoryView<'a> {
 
 /// Single-owner canonical bucket accumulator; late events may update retained
 /// buckets without reversing the presentation clock. Caller owns sample ordering.
+#[derive(Debug)]
 pub struct History {
     /// Copyable graph contents and configured duration.
     data: HistoryData,
@@ -202,7 +203,8 @@ impl History {
         at_ms: u64,
     ) -> Option<u64> {
         if self.last_ms.is_none_or(|last| at_ms >= last) {
-            self.advance(at_ms);
+            let visited = self.advance(at_ms);
+            debug_assert!(visited <= BUCKETS, "time jumps must stay bounded");
             return Some(self.data.newest);
         }
         let ordinal = self.ordinal(at_ms);

@@ -1,4 +1,6 @@
 //! Legacy lambda cell with an explicitly assumed 14.7 gasoline-equivalent AFR reference.
+use core::convert::Infallible;
+
 use embedded_graphics::mono_font::MonoTextStyle;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
@@ -10,9 +12,9 @@ use crate::widgets::primitives::{draw_cell_background, draw_history_graph, draw_
 
 /// Draws lambda-ratio `lambda` and `state` raw history into `display` at bounded
 /// panel `x`, `y`, width `w`, height `h`. `shake_offset` shifts only the value;
-/// `bg_override` selects background or defaults black. Returns that background.
+/// `bg_override` selects background or defaults black.
 /// Caller supplies qualified values, `w >= 16`, fitting legacy-cell geometry and
-/// clipping; arbitrary geometry can overflow and target errors are discarded.
+/// clipping; arbitrary geometry can overflow and the pixel target is infallible.
 pub fn draw_lambda_cell<D>(
     display: &mut D,
     x: u32,
@@ -23,9 +25,8 @@ pub fn draw_lambda_cell<D>(
     state: &SensorDisplayData<'_>,
     shake_offset: i32,
     bg_override: Option<Rgb565>,
-) -> Rgb565
-where
-    D: DrawTarget<Color = Rgb565>,
+) where
+    D: DrawTarget<Color = Rgb565, Error = Infallible>,
 {
     let bg_color = bg_override.unwrap_or(BLACK);
     let text = crate::widgets::cell_text::lambda(lambda);
@@ -39,9 +40,8 @@ where
     let center_y = (y + h / 2) as i32;
     let value_x = center_x + shake_offset;
 
-    Text::with_text_style("LAMBDA", Point::new(center_x, y as i32 + 14), label_style, CENTERED)
-        .draw(display)
-        .ok();
+    let Ok(_) =
+        Text::with_text_style("LAMBDA", Point::new(center_x, y as i32 + 14), label_style, CENTERED).draw(display);
 
     draw_value_with_outline(
         display,
@@ -52,9 +52,8 @@ where
         CENTERED,
     );
 
-    Text::with_text_style(&text[1], Point::new(center_x, center_y + 5), label_style, CENTERED)
-        .draw(display)
-        .ok();
+    let Ok(_) =
+        Text::with_text_style(&text[1], Point::new(center_x, center_y + 5), label_style, CENTERED).draw(display);
 
     let graph_y = center_y + 14;
     let graph_h = 16u32;
@@ -74,14 +73,11 @@ where
     );
 
     let status_style = MonoTextStyle::new(LABEL_FONT, text_color);
-    Text::with_text_style(
+    let Ok(_) = Text::with_text_style(
         &text[2],
         Point::new(center_x, (y + h) as i32 - 8),
         status_style,
         CENTERED,
     )
-    .draw(display)
-    .ok();
-
-    bg_color
+    .draw(display);
 }

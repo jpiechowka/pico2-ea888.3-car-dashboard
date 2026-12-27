@@ -72,8 +72,11 @@ const SENSOR_BASE: [SensorState; SENSOR_COUNT] = [
     SensorState::with_trend_threshold(0.1),
 ];
 
+/// A copied pending reset could be issued or acknowledged twice.
+impl !Copy for ResetRequests {}
+
 /// UI-side reset identity tracking; only the newest request can acknowledge success.
-#[derive(Default)]
+#[derive(Default, Debug)]
 pub struct ResetRequests {
     /// Greatest issued nonzero reset request ID; zero before first request.
     requested: u64,
@@ -228,8 +231,8 @@ impl DashboardSnapshot {
         index: RuleIndex,
         now: u64,
     ) -> Option<f32> {
-        self.value_at(self.rule_alerts.channel(index)?, now)?;
-        self.peaks.value(index)
+        self.value_at(self.rule_alerts.channel(index)?, now)
+            .and_then(|_current| self.peaks.value(index))
     }
 
     /// Returns raw held extrema/presence; callers separately apply channel freshness.
@@ -273,7 +276,7 @@ impl DashboardSnapshot {
         id: SensorId,
         now_ms: u64,
     ) -> bool {
-        self.alerts.status_at(self, id, now_ms) == crate::alarms::Status::Active
+        self.alerts.status_at(self, id, now_ms) == Status::Active
     }
 
     /// Returns effective quality for channel `id` at monotonic `now_ms`
@@ -392,7 +395,8 @@ impl Alarms {
     ) {
         match self {
             Self::Legacy(e) => {
-                e.update_inputs(inputs, contexts, now);
+                let updated = e.update_inputs(inputs, contexts, now);
+                debug_assert_eq!(updated, e.snapshot(), "alarm update must publish its result");
             }
             Self::Configured(e) => {
                 e.update_inputs(
@@ -1110,8 +1114,16 @@ impl<'cfg> AcquisitionModel<'cfg> {
         SensorId::ALL.map(|id| {
             ecu.checked_sub(8).and_then(|request| {
                 match resolve_source(config, id.channel(), request, ecu) {
-                    SourceResolution::Obd { pid, .. } => Some(Source::Obd { ecu, pid }),
-                    _ => None,
+                    SourceResolution::Obd {
+                        pid,
+                        period_ms: _,
+                        freshness_ms: _,
+                    } => Some(Source::Obd { ecu, pid }),
+                    SourceResolution::Disabled
+                    | SourceResolution::Unavailable {
+                        definition: _,
+                        reason: _,
+                    } => None,
                 }
             })
         })
@@ -1225,11 +1237,11 @@ impl<C: ConfigurationHandle> AcquisitionOwner<C> {
                     .is_none_or(|at| captured_ms > at)
                 && captured_ms >= self.state.ignition.status_at_ms(cylinder)
             {
-                self.state
-                    .ignition
-                    .sequence(cylinder)
-                    .checked_add(1)
-                    .expect("cylinder sequence exhausted");
+                assert_ne!(
+                    self.state.ignition.sequence(cylinder),
+                    u64::MAX,
+                    "cylinder sequence exhausted"
+                );
                 accepted |= 1 << cylinder.index();
             }
         }
@@ -1244,13 +1256,14 @@ impl<C: ConfigurationHandle> AcquisitionOwner<C> {
         self.state.prepare_ignition(captured_ms, None);
         for cylinder in Cylinder::ALL {
             if accepted & (1 << cylinder.index()) != 0 {
-                self.state.ignition.accept(IgnitionSample {
+                let valid = self.state.ignition.accept(IgnitionSample {
                     cylinder,
                     degrees: values[cylinder.index()],
                     received_at_ms: captured_ms,
                     sequence: self.state.ignition.sequence(cylinder) + 1,
                     source: Source::Demo,
                 });
+                debug_assert!(valid, "the admitted mask contains only checked degrees");
             }
         }
         self.state.sequence = next;
@@ -1855,5 +1868,25 @@ mod ignition_sequence_tests {
             displayed.ignition.value_at(Cylinder::Four, DataMode::Demo, 1),
             Some(-4.0)
         );
+    }
+}
+
+impl<C: ConfigurationHandle> core::fmt::Debug for AcquisitionOwner<C> {
+    /// Report acquisition progress without formatting configuration or raw samples.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("AcquisitionOwner")
+            .field("state_mode", &self.state.mode)
+            .field("state_sequence", &self.state.sequence)
+            .field("state_reset_generation", &self.state.reset_generation)
+            .finish_non_exhaustive()
     }
 }

@@ -29,14 +29,14 @@ pub mod names;
 mod scan_diagnostics;
 /// Physical display/work/memory observations kept separate from saved evidence.
 mod telemetry;
-pub use advertisement::*;
-pub use catalog::*;
-pub use failure::*;
-pub use faults::*;
-pub use inspection::*;
-pub use model::*;
-pub use scan_diagnostics::*;
-pub use telemetry::*;
+pub use self::advertisement::*;
+pub use self::catalog::*;
+pub use self::failure::*;
+pub use self::faults::*;
+pub use self::inspection::*;
+pub use self::model::*;
+pub use self::scan_diagnostics::*;
+pub use self::telemetry::*;
 /// Shared live, saved-capture and slot screens.
 mod render;
 pub use render::{page_count, render, render_saved, render_slots, saved_page_count};

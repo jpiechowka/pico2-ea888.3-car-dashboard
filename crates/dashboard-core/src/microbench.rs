@@ -179,6 +179,7 @@ pub fn with_running_timer<P: TimerPort, R>(
 }
 
 /// Fail-closed suite admission: at most 32 operations within one second, one active batch at a time.
+#[derive(Debug)]
 pub struct Budget {
     /// Suite origin in monotonic microseconds.
     origin: u64,
@@ -259,3 +260,6 @@ impl Budget {
         result
     }
 }
+
+/// Copying the active budget would allow the same run to spend it twice.
+impl !Copy for Budget {}

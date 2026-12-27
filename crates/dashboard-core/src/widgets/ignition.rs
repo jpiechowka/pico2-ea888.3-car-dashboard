@@ -42,38 +42,51 @@ pub fn text(
                 _ => Err(core::fmt::Error),
             };
             if formatted.is_err() {
-                out.clear();
-                out.push_str("INVALID").ok();
+                *out = super::cell_text::label("INVALID");
             }
         } else {
-            out.push_str(quality.label()).ok();
+            *out = super::cell_text::label(quality.label());
         }
         // Distinct unavailable states/provenance still invalidate a retained
         // frame even when a future formatting policy gives them the same text.
-        result[4]
-            .push(match quality {
+        append_key(
+            &mut result[4],
+            match quality {
                 Quality::Unknown => 'U',
                 Quality::Valid => 'V',
                 Quality::Stale => 'S',
                 Quality::Unsupported => 'N',
                 Quality::TransportError => 'T',
                 Quality::InvalidPayload => 'I',
-            })
-            .ok();
-        result[5]
-            .push(match snapshot.ignition.source(cylinder) {
+            },
+        );
+        append_key(
+            &mut result[5],
+            match snapshot.ignition.source(cylinder) {
                 IgnitionSource::Unknown => 'U',
                 IgnitionSource::Demo => 'D',
-            })
-            .ok();
+            },
+        );
     }
-    result[5]
-        .push(match snapshot.mode {
+    append_key(
+        &mut result[5],
+        match snapshot.mode {
             DataMode::Demo => 'D',
             DataMode::Vehicle => 'V',
-        })
-        .ok();
+        },
+    );
     result
+}
+
+/// Append one ASCII `tag` to the retained comparison `key`. Current source and
+/// quality tags occupy at most five bytes. An oversized future key is invalid.
+fn append_key(
+    key: &mut heapless::String<16>,
+    tag: char,
+) {
+    if key.push(tag).is_err() {
+        *key = super::cell_text::label("INVALID");
+    }
 }
 
 /// Returns effective `cylinder` quality at monotonic `now_ms` in `snapshot`.
@@ -310,8 +323,7 @@ fn draw_line<D: DrawTarget<Color = Rgb565>>(
     for character in text.chars() {
         let mut bytes = [0; 4];
         let character = if character == '−' { '-' } else { character };
-        Text::new(character.encode_utf8(&mut bytes), position, style).draw(&mut display)?;
-        position.x += font.character_size.width as i32;
+        position = Text::new(character.encode_utf8(&mut bytes), position, style).draw(&mut display)?;
     }
     Ok(())
 }
@@ -581,7 +593,7 @@ mod tests {
             .unwrap();
             let mut expected = MockDisplay::<BinaryColor>::new();
             let normalized: heapless::String<16> = value.chars().map(|c| if c == '−' { '-' } else { c }).collect();
-            Text::with_baseline(
+            let advance = Text::with_baseline(
                 &normalized,
                 Point::zero(),
                 MonoTextStyle::new(expected_font, BinaryColor::On),
@@ -590,6 +602,11 @@ mod tests {
             .draw(&mut expected)
             .unwrap();
             let width = normalized.chars().count() as u32 * expected_font.character_size.width;
+            assert_eq!(
+                u32::try_from(advance.x),
+                Ok(width),
+                "fixed-font advance must match measured width"
+            );
             let height = expected_font.character_size.height;
             assert!(
                 (0..=size.height - height).any(|y| {

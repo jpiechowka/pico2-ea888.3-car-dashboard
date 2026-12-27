@@ -723,3 +723,24 @@ mod tests {
         assert_eq!(ui.pending(), None);
     }
 }
+
+impl core::fmt::Debug for CaptureUi {
+    /// Report navigation and pending state without disclosing stored peer labels.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("CaptureUi")
+            .field("selected", &self.selected)
+            .field("page", &self.page)
+            .field("pages", &self.pages)
+            .field("pending_is_some", &self.pending.is_some())
+            .finish_non_exhaustive()
+    }
+}

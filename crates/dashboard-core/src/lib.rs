@@ -1,5 +1,20 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code, unused_crate_dependencies)]
 //! One portable implementation for firmware, host verification and the web preview.
 #![no_std]
+// One-shot device permits and lifecycle owners must never acquire implicit copies.
+#![feature(negative_impls)]
 
 #[cfg(feature = "alloc")]
 extern crate alloc;
@@ -13,7 +28,7 @@ pub mod config;
 pub mod peak_hold;
 pub mod presentation;
 pub mod warning_state;
-pub use sensor_state::GraphCacheIdentity;
+pub use self::sensor_state::GraphCacheIdentity;
 pub mod configured_scene;
 pub mod control_session;
 pub mod controls;
@@ -42,9 +57,10 @@ pub mod vehicle_status;
 pub mod view_state;
 pub mod widgets;
 
-pub use config::sensors as thresholds;
 pub use dashboard_config as view_config;
-pub use widgets::primitives;
+
+pub use self::config::sensors as thresholds;
+pub use self::widgets::primitives;
 
 /// Instrumented CPU work/cycles and observed stack diagnostic models.
 mod profiling {
@@ -70,8 +86,8 @@ pub mod ui {
     pub mod animations;
     pub mod colors;
     pub mod styles;
-    pub use colors::*;
-    pub use styles::*;
+    pub use self::colors::*;
+    pub use self::styles::*;
 }
 
 pub use profiling::{cpu_math, cycle_segments, diagnostic_values, stack_samples, task_work};

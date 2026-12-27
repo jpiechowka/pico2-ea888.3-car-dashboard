@@ -18,7 +18,7 @@ pub fn fresh(
 
 /// Copy under one cross-core lock. Stack is a lifetime observed maximum;
 /// work refers only to the timestamped window and must expire independently.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct WorkObservation {
     /// End/publication timestamp of the instrumented window, or unavailable.
     pub at_us: Option<u64>,
@@ -49,7 +49,7 @@ impl WorkObservation {
 
 /// One completed UI iteration. Publish this value only after waits/maintenance
 /// decisions so a discarded render cannot replace just the cycle numerator.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct FrameWorkObservation {
     /// Shared timestamp and instrumented fraction for this completed iteration.
     work: WorkObservation,

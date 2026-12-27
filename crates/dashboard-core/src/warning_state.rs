@@ -90,8 +90,11 @@ impl WarningFeedback {
         }
     }
 }
+/// Acknowledgments belong to one monotonically advancing request sequence.
+impl !Copy for WarningRequests {}
+
 /// Caller retains exactly one request until its result arrives; retries reuse its bytes.
-#[derive(Default)]
+#[derive(Default, Debug)]
 pub struct WarningRequests {
     /// Last issued request identity; never decreases or wraps.
     last_id: u64,
@@ -240,7 +243,7 @@ impl WarningEligibility {
     }
 }
 /// Keeps the cross-owner command payload at its four-u64 footprint.
-const _: () = assert!(core::mem::size_of::<WarningCommand>() == 32);
+const _: () = assert!(size_of::<WarningCommand>() == 32);
 
 #[cfg(test)]
 /// Request identity exhaustion and sole-owner regressions.

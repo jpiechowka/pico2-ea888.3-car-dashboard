@@ -508,3 +508,24 @@ impl Inspection {
         }
     }
 }
+
+impl core::fmt::Debug for Inspection {
+    /// Report GATT counts and cleanup without exposing UUIDs or device data.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("Inspection")
+            .field("services_len", &self.services.len())
+            .field("characteristics_len", &self.characteristics.len())
+            .field("descriptors_len", &self.descriptors.len())
+            .field("cleanup_complete", &self.cleanup_complete)
+            .finish_non_exhaustive()
+    }
+}

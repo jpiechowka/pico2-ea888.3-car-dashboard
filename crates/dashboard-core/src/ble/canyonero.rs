@@ -6,7 +6,7 @@
 //! admission policy, not measured adapter limits. Device adapters own all I/O.
 
 mod session;
-pub use session::*;
+pub use self::session::*;
 
 /// Compiled ECU read identifiers and raw reply admission; never live measurements.
 pub mod reads;
@@ -349,5 +349,26 @@ mod completion_tests {
             assert!(!decoder.has_identity());
             assert!(decoder.identity().is_none());
         }
+    }
+}
+
+impl core::fmt::Debug for FrameDecoder {
+    /// Show partial-frame bounds and error status without printing identity strings.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("FrameDecoder")
+            .field("len", &self.len)
+            .field("observed", &self.observed)
+            .field("complete", &self.complete)
+            .field("error", &self.error)
+            .finish_non_exhaustive()
     }
 }

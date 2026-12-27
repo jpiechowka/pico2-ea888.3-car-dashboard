@@ -264,6 +264,29 @@ fn TimingInput(
         ui.run(|e|e.set_startup_number(e.stamp(),field,&text));
     }/></label>}
 }
+/// Build the timing card once for `ui` using the existing draft and profile signals.
+///
+/// Return a type-erased view so composing the rest of the panel does not copy
+/// both timing fields and all their callbacks into every enclosing builder.
+fn timing_card(ui: Ui) -> AnyView {
+    let state = ui.startup;
+    view! {
+        <section class="startup-card"><h3>"Playback and timing"</h3><div class="startup-grid"><label>"Animation"<select disabled=move ||ui.snapshot_blocked() aria-label="Startup animation" prop:value=move ||state.profile.get().theme.wire_tag().to_string() on:change=move |e|{if let Ok(n)=event_target_value(&e).parse::<u8>() && let Some(theme)=StartupTheme::from_wire_tag(n) {state.edit(ui, |p|p.theme=theme);}}>{StartupTheme::ALL.into_iter().map(|t|view!{<option value=t.wire_tag().to_string()>{t.label()}</option>}).collect_view()}<Show when=move ||ui.editor.with(|e|e.startup_artwork().is_some())><option value="5">"Custom artwork"</option></Show></select></label>
+        <label>"System check"<select aria-label="Startup system check" prop:value=move ||(state.profile.get().status as u8).to_string() on:change=move |e|{let value=match event_target_value(&e).as_str(){"0"=>StartupStatus::Off,"2"=>StartupStatus::Detailed,_=>StartupStatus::Brief};state.edit(ui, |p|p.status=value);}>
+            <option value="0">"Off"</option><option value="1">"Brief"</option><option value="2">"Detailed"</option>
+        </select></label>
+        </div><p class="hint">"Shows completed checks and the current OBD state. Configured sources do not prove ECU support or a connection."</p>
+        <div class="startup-grid"><TimingInput ui=ui field=StartupNumber::StatusMilliseconds label="Status duration (ms)"/><TimingInput ui=ui field=StartupNumber::SplashMilliseconds label="Splash duration (ms)"/></div>
+        <p class="hint">"Status: 0–2000 ms. Splash: 0–10000 ms; 0 skips the animation independently of the system check."</p>
+        <Show when=move ||ui.editor.with(Editor::has_startup_draft)>
+            <p role="status">{move ||ui.editor.with(Editor::startup_draft_label).unwrap_or_default()}</p>
+            <div class="startup-actions"><button disabled=move ||!ui.editor.with(Editor::startup_draft_valid) on:click=move |_|{ui.run(|e|e.apply_startup_timing(e.stamp()));}>"Apply timing"</button><button on:click=move |_|{ui.run(|e|e.discard_startup_timing(e.stamp()));}>"Discard timing"</button></div>
+            <p class="hint">"Preview keeps the last accepted settings. Apply or discard timing before saving, exporting, building or changing other project settings."</p>
+        </Show>
+        </section>
+    }.into_any()
+}
+
 /// Returns `ui`'s startup profile/artwork editor, transactional timing controls and
 /// preview/replay actions. Imports require exact 16-byte EASP metadata and current import
 /// authority; conversions retain originals before publication. Geometry mismatch stays
@@ -280,19 +303,8 @@ pub fn Panel(
         <details class="workspace-group startup-panel" id="studio-startup" open><summary>"Startup"</summary><div class="startup-body">
             <p class="hint startup-intro">"A brief system check, your animation, then the dashboard. Acquisition keeps running throughout."</p>
             <orientation::Picker ui scope=orientation::Scope::Status/><orientation::Picker ui scope=orientation::Scope::Splash/>
-            <section class="startup-card"><h3>"Playback and timing"</h3><div class="startup-grid"><label>"Animation"<select disabled=move ||ui.snapshot_blocked() aria-label="Startup animation" prop:value=move ||state.profile.get().theme.wire_tag().to_string() on:change=move |e|{if let Ok(n)=event_target_value(&e).parse::<u8>() && let Some(theme)=StartupTheme::from_wire_tag(n) {state.edit(ui, |p|p.theme=theme);}}>{StartupTheme::ALL.into_iter().map(|t|view!{<option value=t.wire_tag().to_string()>{t.label()}</option>}).collect_view()}<Show when=move ||ui.editor.with(|e|e.startup_artwork().is_some())><option value="5">"Custom artwork"</option></Show></select></label>
-            <label>"System check"<select aria-label="Startup system check" prop:value=move ||(state.profile.get().status as u8).to_string() on:change=move |e|{let value=match event_target_value(&e).as_str(){"0"=>StartupStatus::Off,"2"=>StartupStatus::Detailed,_=>StartupStatus::Brief};state.edit(ui, |p|p.status=value);}>
-                <option value="0">"Off"</option><option value="1">"Brief"</option><option value="2">"Detailed"</option>
-            </select></label>
-            </div><p class="hint">"Shows completed checks and the current OBD state. Configured sources do not prove ECU support or a connection."</p>
-            <div class="startup-grid"><TimingInput ui=ui field=StartupNumber::StatusMilliseconds label="Status duration (ms)"/><TimingInput ui=ui field=StartupNumber::SplashMilliseconds label="Splash duration (ms)"/></div>
-            <p class="hint">"Status: 0–2000 ms. Splash: 0–10000 ms; 0 skips the animation independently of the system check."</p>
-            <Show when=move ||ui.editor.with(Editor::has_startup_draft)>
-                <p role="status">{move ||ui.editor.with(Editor::startup_draft_label).unwrap_or_default()}</p>
-                <div class="startup-actions"><button disabled=move ||!ui.editor.with(Editor::startup_draft_valid) on:click=move |_|{ui.run(|e|e.apply_startup_timing(e.stamp()));}>"Apply timing"</button><button on:click=move |_|{ui.run(|e|e.discard_startup_timing(e.stamp()));}>"Discard timing"</button></div>
-                <p class="hint">"Preview keeps the last accepted settings. Apply or discard timing before saving, exporting, building or changing other project settings."</p>
-            </Show>
-            </section><section class="startup-card"><h3>"During startup"</h3><div class="startup-behavior"><div><label class="startup-toggle"><input type="checkbox" prop:checked=move ||state.profile.get().loop_animation on:change=move |e|state.edit(ui, |p|p.loop_animation=event_target_checked(&e))/>{" Loop animation"}</label>
+            {timing_card(ui)}
+            <section class="startup-card"><h3>"During startup"</h3><div class="startup-behavior"><div><label class="startup-toggle"><input type="checkbox" prop:checked=move ||state.profile.get().loop_animation on:change=move |e|state.edit(ui, |p|p.loop_animation=event_target_checked(&e))/>{" Loop animation"}</label>
             <p class="hint">"With looping off, the animation plays once and holds its last frame until the splash duration ends."</p>
             </div><div><label class="startup-toggle"><input type="checkbox" prop:checked=move ||state.profile.get().interrupt_on_attention on:change=move |e|state.edit(ui, |p|p.interrupt_on_attention=event_target_checked(&e))/>{" Show dashboard immediately for attention warnings"}</label>
             <p class="hint">"By default warnings wait for the dashboard. Faults and protected Y recovery always exit startup; a fresh tap or rotation skips it without also activating its usual action."</p>

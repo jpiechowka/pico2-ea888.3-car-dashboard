@@ -1,5 +1,7 @@
 //! Centered native-panel overlays. Drawing never starts feedback timers or acknowledges presentation.
-//! Callers supply native 320x240/240x320 targets and bounded labels; target errors are discarded.
+//! Callers supply native 320x240/240x320 targets and bounded labels; the pixel target is infallible.
+use core::convert::Infallible;
+
 use embedded_graphics::mono_font::MonoTextStyle;
 use embedded_graphics::mono_font::ascii::FONT_10X20;
 use embedded_graphics::pixelcolor::Rgb565;
@@ -88,51 +90,42 @@ const CRITICAL_BG_SIZE: Size = Size::new(CRITICAL_POPUP_WIDTH, CRITICAL_POPUP_HE
 /// establish the producer's reset result. Drawing itself does not reset statistics.
 pub fn draw_reset_popup<D>(display: &mut D)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb565, Error = Infallible>,
 {
     let size = display.bounding_box().size;
     let offset = Point::new(size.width as i32 / 2 - CENTER_X, size.height as i32 / 2 - CENTER_Y);
-    Rectangle::new(RESET_BORDER_POS + offset, RESET_BORDER_SIZE)
+    let Ok(()) = Rectangle::new(RESET_BORDER_POS + offset, RESET_BORDER_SIZE)
         .into_styled(WHITE_FILL)
-        .draw(display)
-        .ok();
+        .draw(display);
 
-    Rectangle::new(RESET_BG_POS + offset, RESET_BG_SIZE)
+    let Ok(()) = Rectangle::new(RESET_BG_POS + offset, RESET_BG_SIZE)
         .into_styled(RED_FILL)
-        .draw(display)
-        .ok();
+        .draw(display);
 
-    Text::with_text_style("MIN/AVG/MAX", RESET_TEXT1_POS + offset, TITLE_STYLE_WHITE, CENTERED)
-        .draw(display)
-        .ok();
-    Text::with_text_style("RESET", RESET_TEXT2_POS + offset, TITLE_STYLE_WHITE, CENTERED)
-        .draw(display)
-        .ok();
+    let Ok(_) =
+        Text::with_text_style("MIN/AVG/MAX", RESET_TEXT1_POS + offset, TITLE_STYLE_WHITE, CENTERED).draw(display);
+    let Ok(_) = Text::with_text_style("RESET", RESET_TEXT2_POS + offset, TITLE_STYLE_WHITE, CENTERED).draw(display);
 }
 
 /// Draws bounded single-line `label` in a centered 140x50 interior on `display`.
 /// Caller supplies text fitting the 10x20 font; this compatibility helper does not truncate it.
-fn draw_compact_popup<D: DrawTarget<Color = Rgb565>>(
+fn draw_compact_popup<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
     display: &mut D,
     label: &str,
 ) {
     let size = display.bounding_box().size;
     let offset = Point::new(size.width as i32 / 2 - CENTER_X, size.height as i32 / 2 - CENTER_Y);
-    Rectangle::new(FPS_BORDER_POS + offset, FPS_BORDER_SIZE)
+    let Ok(()) = Rectangle::new(FPS_BORDER_POS + offset, FPS_BORDER_SIZE)
         .into_styled(WHITE_FILL)
-        .draw(display)
-        .ok();
-    Rectangle::new(FPS_BG_POS + offset, FPS_BG_SIZE)
+        .draw(display);
+    let Ok(()) = Rectangle::new(FPS_BG_POS + offset, FPS_BG_SIZE)
         .into_styled(RED_FILL)
-        .draw(display)
-        .ok();
-    Text::with_text_style(label, FPS_TEXT_POS + offset, TITLE_STYLE_WHITE, CENTERED)
-        .draw(display)
-        .ok();
+        .draw(display);
+    let Ok(_) = Text::with_text_style(label, FPS_TEXT_POS + offset, TITLE_STYLE_WHITE, CENTERED).draw(display);
 }
 
 /// Draws the selected `fps_mode` label into `display` without changing measurement or mode state.
-pub fn draw_fps_toggle_popup<D: DrawTarget<Color = Rgb565>>(
+pub fn draw_fps_toggle_popup<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
     display: &mut D,
     fps_mode: FpsMode,
 ) {
@@ -140,7 +133,7 @@ pub fn draw_fps_toggle_popup<D: DrawTarget<Color = Rgb565>>(
 }
 
 /// Draws BOOST PSI when `show_psi`, otherwise BOOST BAR, into `display`; no conversion state is mutated.
-pub fn draw_boost_unit_popup<D: DrawTarget<Color = Rgb565>>(
+pub fn draw_boost_unit_popup<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
     display: &mut D,
     show_psi: bool,
 ) {
@@ -154,7 +147,7 @@ pub fn draw_critical_popup<D>(
     sensor: crate::samples::SensorId,
     blink_on: bool,
 ) where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb565, Error = Infallible>,
 {
     let size = display.bounding_box().size;
     let offset = Point::new(size.width as i32 / 2 - CENTER_X, size.height as i32 / 2 - CENTER_Y);
@@ -166,26 +159,20 @@ pub fn draw_critical_popup<D>(
 
     let border_style = if blink_on { WHITE_FILL } else { RED_FILL };
 
-    Rectangle::new(CRITICAL_BORDER_POS + offset, CRITICAL_BORDER_SIZE)
+    let Ok(()) = Rectangle::new(CRITICAL_BORDER_POS + offset, CRITICAL_BORDER_SIZE)
         .into_styled(border_style)
-        .draw(display)
-        .ok();
+        .draw(display);
 
-    Rectangle::new(CRITICAL_BG_POS + offset, CRITICAL_BG_SIZE)
+    let Ok(()) = Rectangle::new(CRITICAL_BG_POS + offset, CRITICAL_BG_SIZE)
         .into_styled(bg_style)
-        .draw(display)
-        .ok();
+        .draw(display);
 
-    Text::with_text_style("WARNING", CRITICAL_TEXT1_POS + offset, text_style, CENTERED)
-        .draw(display)
-        .ok();
-    Text::with_text_style(sensor.label(), CRITICAL_TEXT2_POS + offset, text_style, CENTERED)
-        .draw(display)
-        .ok();
+    let Ok(_) = Text::with_text_style("WARNING", CRITICAL_TEXT1_POS + offset, text_style, CENTERED).draw(display);
+    let Ok(_) = Text::with_text_style(sensor.label(), CRITICAL_TEXT2_POS + offset, text_style, CENTERED).draw(display);
 }
 
 /// Draws requested `brightness` feedback into `display`; no PWM or completed-popup timer is changed.
-pub fn draw_brightness_popup<D: DrawTarget<Color = Rgb565>>(
+pub fn draw_brightness_popup<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
     display: &mut D,
     brightness: crate::backlight::Brightness,
 ) {
@@ -194,29 +181,25 @@ pub fn draw_brightness_popup<D: DrawTarget<Color = Rgb565>>(
 
 /// Draws validated, fitting view `name` into a centered 210x50 interior on `display`.
 /// Caller owns selection and label admission; this helper does not truncate arbitrary text.
-pub fn draw_view_popup<D: DrawTarget<Color = Rgb565>>(
+pub fn draw_view_popup<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
     display: &mut D,
     name: &str,
 ) {
     let size = display.bounding_box().size;
     let offset = Point::new(size.width as i32 / 2 - CENTER_X, size.height as i32 / 2 - CENTER_Y);
-    Rectangle::new(
+    let Ok(()) = Rectangle::new(
         Point::new(CENTER_X + offset.x - 108, CENTER_Y + offset.y - 28),
         Size::new(216, 56),
     )
     .into_styled(WHITE_FILL)
-    .draw(display)
-    .ok();
-    Rectangle::new(
+    .draw(display);
+    let Ok(()) = Rectangle::new(
         Point::new(CENTER_X + offset.x - 105, CENTER_Y + offset.y - 25),
         Size::new(210, 50),
     )
     .into_styled(RED_FILL)
-    .draw(display)
-    .ok();
-    Text::with_text_style(name, FPS_TEXT_POS + offset, TITLE_STYLE_WHITE, CENTERED)
-        .draw(display)
-        .ok();
+    .draw(display);
+    let Ok(_) = Text::with_text_style(name, FPS_TEXT_POS + offset, TITLE_STYLE_WHITE, CENTERED).draw(display);
 }
 
 /// Draws immutable warning `page` into `display`, clipping all text/status/page
@@ -224,7 +207,7 @@ pub fn draw_view_popup<D: DrawTarget<Color = Rgb565>>(
 /// phase; caller retains episode identity until matching transfer completion.
 /// Dedicated cylinder pages generate at most four 31-byte ASCII lines in 6x10
 /// font from one stored message; drawing does not create live measurement evidence.
-pub fn draw_warning_page<D: DrawTarget<Color = Rgb565>>(
+pub fn draw_warning_page<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
     display: &mut D,
     page: crate::view_state::WarningPage,
 ) {
@@ -236,28 +219,26 @@ pub fn draw_warning_page<D: DrawTarget<Color = Rgb565>>(
     let (fg, bg) = if page.blink { (fg, bg) } else { (bg, fg) };
     let background = PrimitiveStyle::with_fill(bg);
     let border = PrimitiveStyle::with_fill(fg);
-    let text = MonoTextStyle::new(&embedded_graphics::mono_font::ascii::FONT_10X20, fg);
+    let text = MonoTextStyle::new(&FONT_10X20, fg);
     let outer = Rectangle::new(
         Point::new(CENTER_X + offset.x - 108, CENTER_Y + offset.y - 68),
         Size::new(216, 136),
     );
     let mut display = display.clipped(&outer);
-    outer.into_styled(border).draw(&mut display).ok();
-    Rectangle::new(
+    let Ok(()) = outer.into_styled(border).draw(&mut display);
+    let Ok(()) = Rectangle::new(
         Point::new(CENTER_X + offset.x - 105, CENTER_Y + offset.y - 65),
         Size::new(210, 130),
     )
     .into_styled(background)
-    .draw(&mut display)
-    .ok();
-    Text::with_text_style(
+    .draw(&mut display);
+    let Ok(_) = Text::with_text_style(
         "WARNING",
         Point::new(CENTER_X + offset.x, CENTER_Y + offset.y - 40),
         text,
         CENTERED,
     )
-    .draw(&mut display)
-    .ok();
+    .draw(&mut display);
     if page.cylinder_mask() != 0 {
         let compact = MonoTextStyle::new(&embedded_graphics::mono_font::ascii::FONT_6X10, fg);
         let mut row = 0;
@@ -268,54 +249,51 @@ pub fn draw_warning_page<D: DrawTarget<Color = Rgb565>>(
             let mut line: heapless::String<31> = heapless::String::new();
             write!(line, "Cylinder {} {}", cylinder.index() + 1, page.lines()[0].as_str())
                 .expect("11-byte prefix plus20-byte admitted message");
-            Text::with_text_style(
+            let Ok(_) = Text::with_text_style(
                 &line,
                 Point::new(CENTER_X + offset.x, CENTER_Y + offset.y - 18 + row * 18),
                 compact,
                 CENTERED,
             )
-            .draw(&mut display)
-            .ok();
+            .draw(&mut display);
             row += 1;
         }
-        Text::with_text_style(
+        let Ok(_) = Text::with_text_style(
             page.status(0),
             Point::new(CENTER_X + offset.x, CENTER_Y + offset.y + 48),
             MonoTextStyle::new(&embedded_graphics::mono_font::ascii::FONT_4X6, fg),
             CENTERED,
         )
-        .draw(&mut display)
-        .ok();
+        .draw(&mut display);
     } else {
         for (row, line) in page.lines().iter().enumerate() {
-            Text::with_text_style(
+            let Ok(_) = Text::with_text_style(
                 line.as_str(),
                 Point::new(CENTER_X + offset.x, CENTER_Y + offset.y - 24 + row as i32 * 28),
                 text,
                 CENTERED,
             )
-            .draw(&mut display)
-            .ok();
+            .draw(&mut display);
             let small = MonoTextStyle::new(crate::ui::LABEL_FONT, fg);
-            Text::with_text_style(
+            let Ok(_) = Text::with_text_style(
                 page.status(row),
                 Point::new(CENTER_X + offset.x, CENTER_Y + offset.y - 13 + row as i32 * 28),
                 small,
                 CENTERED,
             )
-            .draw(&mut display)
-            .ok();
+            .draw(&mut display);
         }
     }
     let mut page_text: heapless::String<8> = heapless::String::new();
-    write!(page_text, "{}/{}", page.number, page.total).ok();
-    let small = MonoTextStyle::new(crate::ui::LABEL_FONT, text.text_color.unwrap());
-    Text::with_text_style(
+    if write!(page_text, "{}/{}", page.number, page.total).is_err() {
+        page_text = crate::widgets::cell_text::label("--");
+    }
+    let small = MonoTextStyle::new(crate::ui::LABEL_FONT, fg);
+    let Ok(_) = Text::with_text_style(
         &page_text,
         Point::new(CENTER_X + offset.x, CENTER_Y + offset.y + 59),
         small,
         CENTERED,
     )
-    .draw(&mut display)
-    .ok();
+    .draw(&mut display);
 }

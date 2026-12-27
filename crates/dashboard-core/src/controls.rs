@@ -108,7 +108,7 @@ impl ControlBatch {
 }
 
 /// One key's raw/debounced state and one-shot gesture arming.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, Debug)]
 struct ButtonState {
     /// Accepted pressed level after50ms candidate stability.
     stable: bool,
@@ -125,7 +125,7 @@ struct ButtonState {
 }
 
 /// Four-key sampled gesture owner; screen changes preserve release debounce while cancelling old presses.
-#[derive(Default)]
+#[derive(Default, Debug)]
 pub struct ControlGestures {
     /// Fixed A/B/X/Y state, with no dynamic input allocation.
     buttons: [ButtonState; 4],
@@ -324,3 +324,6 @@ impl ControlGestures {
         batch
     }
 }
+
+/// Gesture arming must not be replayed from a copied button state.
+impl !Copy for ControlGestures {}

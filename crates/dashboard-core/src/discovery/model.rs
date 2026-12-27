@@ -677,3 +677,24 @@ impl Probe {
         }
     }
 }
+
+impl core::fmt::Debug for Probe {
+    /// Report the selected tool and radio status without logging peer identity.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("Probe")
+            .field("identity_mode", &self.identity_mode)
+            .field("collection_enabled", &self.collection_enabled)
+            .field("phase", &self.phase)
+            .field("error", &self.error)
+            .finish_non_exhaustive()
+    }
+}

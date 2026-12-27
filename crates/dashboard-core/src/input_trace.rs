@@ -132,6 +132,7 @@ impl InputCounters {
     };
 }
 /// Render-owner trace accumulator; issuance is checked and pending metadata transfers only once.
+#[derive(Debug)]
 pub struct InputTracker {
     /// Last issued nonzero consumption identity; MAX prevents further admission.
     sequence: u64,
@@ -281,3 +282,6 @@ mod tests {
         assert_eq!(observation.events, u32::MAX);
     }
 }
+
+/// Pending input observations have one consumer and one sequence issuer.
+impl !Copy for InputTracker {}

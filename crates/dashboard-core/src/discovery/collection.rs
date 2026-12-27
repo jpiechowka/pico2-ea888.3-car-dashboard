@@ -1155,3 +1155,40 @@ mod tests {
         assert!(e.row(id).valid(&e.summary));
     }
 }
+
+impl core::fmt::Debug for Storage {
+    /// Only the activation flag is public evidence while storage may be vacant.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("Storage")
+            .field("active", &self.active)
+            .finish_non_exhaustive()
+    }
+}
+
+impl core::fmt::Debug for Evidence {
+    /// Show accepted row and terminal lengths without dumping captured payload bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("Evidence")
+            .field("rows_len", &self.rows.len())
+            .field("terminal_len", &self.terminal_len)
+            .finish_non_exhaustive()
+    }
+}

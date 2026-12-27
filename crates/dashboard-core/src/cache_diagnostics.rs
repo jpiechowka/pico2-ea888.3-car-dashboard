@@ -75,7 +75,7 @@ impl CacheExhaustionStatus {
 }
 
 /// Reporter-local deduplication; a dropped report is still seen and is not retried.
-#[derive(Default)]
+#[derive(Default, Debug)]
 pub struct CacheExhaustionSeen(
     /// Union of causes already observed by this reporter.
     u16,
@@ -114,6 +114,9 @@ impl core::fmt::Display for CacheExhaustionCause {
 }
 
 /// Snapshot footprint invariant for cause metadata.
-const _: () = assert!(core::mem::size_of::<CacheExhaustionStatus>() == 2);
+const _: () = assert!(size_of::<CacheExhaustionStatus>() == 2);
 /// Reporter footprint invariant for deduplication state.
-const _: () = assert!(core::mem::size_of::<CacheExhaustionSeen>() == 2);
+const _: () = assert!(size_of::<CacheExhaustionSeen>() == 2);
+
+/// A single consumer reports each permanent cache loss only once.
+impl !Copy for CacheExhaustionSeen {}

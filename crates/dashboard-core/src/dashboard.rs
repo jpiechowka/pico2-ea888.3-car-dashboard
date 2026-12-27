@@ -1,4 +1,6 @@
 //! Hardware-independent dashboard scene used by the device and replay tests.
+use core::convert::Infallible;
+
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 
@@ -110,9 +112,9 @@ impl Overlay {
         }
     }
 
-    /// Draws this captured popup into native-panel `display`, discarding target
-    /// errors. Does not acknowledge warning visibility, start timers or alter hardware state.
-    pub fn draw<D: DrawTarget<Color = Rgb565>>(
+    /// Draws this captured popup into an infallible software surface `display`.
+    /// Does not acknowledge warning visibility, start timers or alter hardware state.
+    pub fn draw<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
         self,
         display: &mut D,
     ) {
@@ -158,6 +160,20 @@ pub struct DashboardScene<'a> {
     pub overlay: Option<Overlay>,
 }
 
+impl core::fmt::Debug for DashboardScene<'_> {
+    /// Write the clock and display policy to `formatter` without exposing vehicle samples.
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("DashboardScene")
+            .field("now_ms", &self.now_ms)
+            .field("blink_on", &self.blink_on)
+            .field("boost_psi", &self.boost_psi)
+            .finish_non_exhaustive()
+    }
+}
 impl DashboardScene<'_> {
     /// Returns visible warning marker/stale/blink state for configured slot `cell`.
     /// Uses prepared eligibility when supplied, otherwise raw snapshot rules at the
@@ -192,7 +208,7 @@ impl DashboardScene<'_> {
         let layout = self.layout.as_ref()?;
         let widget = layout.widget(cell)?;
         let Some(channel) = widget.channel.scalar() else {
-            return Some(crate::widgets::ignition::text(widget, self.measurements, self.now_ms));
+            return Some(ignition::text(widget, self.measurements, self.now_ms));
         };
         let current = match self.readings {
             Some(readings) => readings.widget(cell)?.value,
@@ -217,7 +233,7 @@ impl DashboardScene<'_> {
     pub fn gauge_reading(
         &self,
         cell: usize,
-    ) -> Option<crate::widgets::gauge::Reading> {
+    ) -> Option<gauge::Reading> {
         let layout = self.layout.as_ref()?;
         let widget = layout.widget(cell)?;
         let channel = widget.channel.scalar()?;
@@ -234,7 +250,7 @@ impl DashboardScene<'_> {
                 )
             }
         };
-        Some(crate::widgets::gauge::Reading::presented(
+        Some(gauge::Reading::presented(
             widget,
             self.measurements,
             value,
@@ -260,9 +276,9 @@ impl DashboardScene<'_> {
         CELL_SENSORS.get(cell).copied()
     }
 
-    /// Draws this scene's configured or legacy header into `display`, discarding
-    /// target errors. Caller uses the same native geometry as the frame's layout.
-    pub fn draw_header<D: DrawTarget<Color = Rgb565>>(
+    /// Draws this scene's configured or legacy header into the software surface
+    /// `display`. Caller uses the same native geometry as the frame's layout.
+    pub fn draw_header<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
         &self,
         display: &mut D,
     ) {
@@ -282,9 +298,9 @@ impl DashboardScene<'_> {
 
     /// Clears and draws visible slot `cell` into `display`, clipped to its own
     /// configured/legacy bounds; invalid slots are inert. Unqualified values show
-    /// explicit unavailable text, not zero. Target errors are discarded and no
+    /// explicit unavailable text, not zero. Raster writes are infallible and no
     /// warning/history/smoothing state is mutated during drawing.
-    pub fn draw_cell<D: DrawTarget<Color = Rgb565>>(
+    pub fn draw_cell<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
         &self,
         display: &mut D,
         cell: usize,
@@ -307,11 +323,11 @@ impl DashboardScene<'_> {
             );
             let mut target = display.clipped(&bounds);
             let key = self.cell_key(cell).expect("visible fallback cell");
-            target.clear(key.background).ok();
+            let Ok(()) = target.clear(key.background);
             let mut text = key.text;
             if key.quality != Quality::Valid {
-                text[0].push_str("--").ok();
-                text[5].push_str(key.quality.label()).ok();
+                text[0] = cell_text::label("--");
+                text[5] = cell_text::label(key.quality.label());
             }
             let graph = cell != 0 && key.quality == Quality::Valid;
             let lanes = configured_scene::portrait_content_layout(
@@ -327,20 +343,19 @@ impl DashboardScene<'_> {
                 &embedded_graphics::mono_font::ascii::FONT_4X6,
                 crate::ui::WHITE,
             );
-            embedded_graphics::text::Text::with_text_style(
+            let Ok(_) = embedded_graphics::text::Text::with_text_style(
                 SensorId::ALL[sensor].label(),
                 Point::new(bounds.center().x, top + 7),
                 style,
                 crate::ui::CENTERED,
             )
-            .draw(&mut target)
-            .ok();
-            crate::widgets::value_text::draw_fitted_value(&mut target, &text[0], lanes.text[0], 2, crate::ui::WHITE);
+            .draw(&mut target);
+            value_text::draw_fixed_value(&mut target, &text[0], lanes.text[0], 2, crate::ui::WHITE);
             for i in 1..6 {
                 configured_scene::compact_text(&mut target, &text[i], lanes.text[i], crate::ui::WHITE);
             }
             if let Some(rising) = key.trend {
-                crate::widgets::primitives::draw_trend_arrow(
+                primitives::draw_trend_arrow(
                     &mut target,
                     bounds.top_left.x + 110,
                     lanes.text[0].top_left.y + 4,
@@ -350,7 +365,7 @@ impl DashboardScene<'_> {
             }
             if graph {
                 let history = self.measurements.sensors[sensor].history();
-                crate::widgets::primitives::draw_history_graph(
+                primitives::draw_history_graph(
                     &mut target,
                     lanes.graph.top_left.x,
                     lanes.graph.top_left.y,
@@ -375,7 +390,7 @@ impl DashboardScene<'_> {
             Size::new(COL_WIDTH - 2, ROW_HEIGHT - 2),
         );
         let mut clipped = display.clipped(&bounds);
-        clipped.clear(BLACK).ok();
+        let Ok(()) = clipped.clear(BLACK);
         let display = &mut clipped;
         let quality = self.quality(cell);
         if quality != Quality::Valid {
@@ -442,9 +457,9 @@ impl DashboardScene<'_> {
         }
     }
 
-    /// Draws the effective captured overlay into `display` when present, discarding
-    /// errors; completion and acknowledgment remain the adapter's responsibility.
-    pub fn draw_overlay<D: DrawTarget<Color = Rgb565>>(
+    /// Draws the effective captured overlay into `display` when present.
+    /// Completion and acknowledgment remain the adapter's responsibility.
+    pub fn draw_overlay<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
         &self,
         display: &mut D,
     ) {
@@ -470,13 +485,13 @@ impl DashboardScene<'_> {
     }
 
     /// Clears all `display` pixels and draws header, eight bounded slots, legacy
-    /// dividers if applicable and overlay in that order. Errors are discarded;
+    /// dividers if applicable and overlay in that order. Raster writes are infallible;
     /// caller retains framebuffer ownership through physical transfer completion.
-    pub fn draw_full<D: DrawTarget<Color = Rgb565>>(
+    pub fn draw_full<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
         &self,
         display: &mut D,
     ) {
-        display.clear(BLACK).ok();
+        let Ok(()) = display.clear(BLACK);
         self.draw_header(display);
         for cell in 0..8 {
             self.draw_cell(display, cell);
@@ -489,8 +504,8 @@ impl DashboardScene<'_> {
 }
 
 /// Draws sensor `label`, missing value and `quality` text into already clipped
-/// `display` at bounded legacy-cell pixel `x`, `y`; discards target errors.
-fn draw_unavailable<D: DrawTarget<Color = Rgb565>>(
+/// `display` at bounded legacy-cell pixel `x`, `y`.
+fn draw_unavailable<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
     display: &mut D,
     x: u32,
     y: u32,
@@ -501,25 +516,22 @@ fn draw_unavailable<D: DrawTarget<Color = Rgb565>>(
 
     use crate::ui::{CENTERED, LABEL_STYLE_WHITE, VALUE_STYLE_WHITE};
     let center = x as i32 + COL_WIDTH as i32 / 2;
-    Text::with_text_style(label, Point::new(center, y as i32 + 14), LABEL_STYLE_WHITE, CENTERED)
-        .draw(display)
-        .ok();
-    Text::with_text_style(
+    let Ok(_) =
+        Text::with_text_style(label, Point::new(center, y as i32 + 14), LABEL_STYLE_WHITE, CENTERED).draw(display);
+    let Ok(_) = Text::with_text_style(
         "--",
         Point::new(center, y as i32 + ROW_HEIGHT as i32 / 2),
         VALUE_STYLE_WHITE,
         CENTERED,
     )
-    .draw(display)
-    .ok();
-    Text::with_text_style(
+    .draw(display);
+    let Ok(_) = Text::with_text_style(
         quality.label(),
         Point::new(center, (y + ROW_HEIGHT) as i32 - 10),
         LABEL_STYLE_WHITE,
         CENTERED,
     )
-    .draw(display)
-    .ok();
+    .draw(display);
 }
 
 /// Returns borrowed raw history/average and time-qualified trend/recent-peak state
@@ -559,7 +571,7 @@ struct CellKey {
     /// Producer-issued raw graph identity when graph pixels are visible and tracking is available.
     graph: Option<crate::GraphCacheIdentity>,
     /// Numeric scale plus quantized nonnumeric indicator/held-peak dependencies.
-    gauge: Option<crate::widgets::gauge::RasterKey>,
+    gauge: Option<gauge::RasterKey>,
 }
 impl DashboardScene<'_> {
     /// Returns effective quality for slot `cell`; unknown slots are Unknown and
@@ -771,6 +783,18 @@ pub struct DashboardCache {
     /// Per-buffer state indexed by physical slot0/1.
     frames: [CachedFrame; 2],
 }
+impl core::fmt::Debug for DashboardCache {
+    /// Report which buffers retain prepared metadata in `formatter` without copying cell text.
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("DashboardCache")
+            .field("prepared", &self.frames.each_ref().map(|frame| frame.header.is_some()))
+            .finish_non_exhaustive()
+    }
+}
 impl Default for DashboardCache {
     /// Returns two invalid cache entries requiring full initial paints.
     fn default() -> Self { Self::new() }
@@ -880,10 +904,10 @@ impl DashboardCache {
     }
 
     /// Prepares and executes this `scene` on `display` for physical `buffer`, using
-    /// target geometry. Returns executed redraw metadata; target errors are discarded,
-    /// so callers with fallible targets must invalidate after any externally detected failure.
-    /// This synchronous paint does not submit/complete a transfer.
-    pub fn draw<D: DrawTarget<Color = Rgb565>>(
+    /// target geometry. Returns the executed redraw metadata. This synchronous
+    /// paint requires an infallible software surface. The adapter owns transfer
+    /// and must invalidate the cache after an external failure.
+    pub fn draw<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
         &mut self,
         display: &mut D,
         buffer: usize,
@@ -923,14 +947,14 @@ impl Redraw {
     };
 
     /// Applies requested clear/header work to `display` for the same immutable
-    /// `scene` used during preparation. Caller draws masked cells next; errors are discarded.
-    pub fn begin<D: DrawTarget<Color = Rgb565>>(
+    /// `scene` used during preparation. Caller draws masked cells next.
+    pub fn begin<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
         &self,
         display: &mut D,
         scene: &DashboardScene<'_>,
     ) {
         if self.clear {
-            display.clear(BLACK).ok();
+            let Ok(()) = display.clear(BLACK);
         }
         if self.header {
             scene.draw_header(display);
@@ -938,9 +962,9 @@ impl Redraw {
     }
 
     /// Restores legacy dividers after a clear and draws requested overlay on
-    /// `display` for prepared `scene`, after all masked cells. Errors are discarded;
+    /// `display` for prepared `scene`, after all masked cells. Raster writes are infallible;
     /// this finishes raster work only, without transfer/scanout acknowledgment.
-    pub fn finish<D: DrawTarget<Color = Rgb565>>(
+    pub fn finish<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
         &self,
         display: &mut D,
         scene: &DashboardScene<'_>,

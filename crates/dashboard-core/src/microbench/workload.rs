@@ -59,8 +59,9 @@ impl Fixture {
     /// Returns sixty seeded sensor steps and fixed graph data; setup is outside timed work.
     pub fn new() -> Self {
         let mut history = SensorState::new();
+        let mut valid = true;
         for step in 0..60 {
-            history.ingest((step % 19) as f32 - 9.0, step * 5000, PeakMode::Maximum);
+            valid &= history.ingest((step % 19) as f32 - 9.0, step * 5000, PeakMode::Maximum);
         }
         let mut graph = core::array::from_fn(|i| (i % 11) as f32 * 0.25);
         graph[16] = 8.0;
@@ -68,7 +69,7 @@ impl Fixture {
             history,
             next: 60,
             graph,
-            valid: true,
+            valid,
         }
     }
 
@@ -87,9 +88,9 @@ impl Fixture {
             Kernel::Clear => display.clear_buffer(black_box(Rgb565::new(3, 17, 29))),
             Kernel::Clipped => {
                 let area = black_box(Rectangle::new(Point::new(-3, 221), Size::new(23, 27)));
-                let colors = (0..black_box(23 * 27))
+                let colors = (0..black_box(23_u16 * 27))
                     .map(|i| Rgb565::new((i % 32) as u8, ((i / 5) % 64) as u8, ((i / 11) % 32) as u8));
-                let _ = display.fill_contiguous(&area, colors);
+                let Ok(()) = display.fill_contiguous(&area, colors);
             }
             Kernel::GraphWidget => {
                 draw_mini_graph(
@@ -129,10 +130,12 @@ impl Fixture {
                     );
                     self.next += 1;
                 }
-                black_box(self.history.snapshot());
+                // Preserve the original by-value barrier and reject a history
+                // kernel that lost the latest seeded value before checksumming.
+                self.valid &= black_box(self.history.snapshot()).value().is_some();
             }
         }
-        black_box(frame);
+        self.valid &= black_box(frame).len() == crate::display::framebuffer::FRAME_BYTES;
     }
 
     /// Returns the current owned sensor snapshot for untimed correctness inspection.
@@ -195,5 +198,24 @@ impl Fixture {
             }
         }
         Ok(hash)
+    }
+}
+
+impl core::fmt::Debug for Fixture {
+    /// Report progress and seed validity without traversing the timed data.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("Fixture")
+            .field("next", &self.next)
+            .field("valid", &self.valid)
+            .finish_non_exhaustive()
     }
 }

@@ -271,6 +271,7 @@ pub struct FrameRate {
 }
 
 /// Rate from completed HAL writes, with elapsed-time weighting across windows.
+#[derive(Debug)]
 pub struct CompletionRate {
     /// Construction timestamp in monotonic microseconds.
     origin_us: u64,
@@ -358,3 +359,25 @@ impl CompletionRate {
         Ok(Some(rate))
     }
 }
+
+impl<const N: usize> core::fmt::Debug for TraceRing<N> {
+    /// Report occupancy and losses without walking the trace records.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("TraceRing")
+            .field("len", &self.len)
+            .field("overwritten", &self.overwritten)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A completed frame is counted once in a single measurement timeline.
+impl !Copy for CompletionRate {}

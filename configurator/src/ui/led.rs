@@ -14,7 +14,9 @@ fn change(
 }
 
 /// Returns `ui`'s pattern controls; `warning` selects warning rather than normal state.
-/// Inactive timing stays stored/bounded and becomes repairable while a draft is invalid.
+///
+/// Inactive timing remains bounded and repairable. Erasing this static fieldset
+/// keeps two sets of nested field builders out of the parent panel's Wasm frame.
 #[component]
 fn Pattern(
     /// Shared accepted/candidate LED policy and guarded editing authority.
@@ -44,7 +46,7 @@ fn Pattern(
             <TextField ui field=RawField::Led{warning,field:LedField::Period} label=if warning{"Warning LED period (ms)"}else{"Normal LED period (ms)"} hint="200–10000; retained and bounded for every pattern" disabled=Signal::derive(move ||!ui.invalid() && (matches!(pattern().kind,LedPatternKind::Off|LedPatternKind::Solid) || (warning && pattern().kind==LedPatternKind::Blink && ui.editor.with(|e|e.editing_config().led.sync_warning_blink))))/>
             <TextField ui field=RawField::Led{warning,field:LedField::OnPercent} label=if warning{"Warning LED on-time (%)"}else{"Normal LED on-time (%)"} hint="10–90; independent Blink only. Inactive values stay stored and bounded." disabled=Signal::derive(move ||!ui.invalid() && (pattern().kind!=LedPatternKind::Blink || (warning && ui.editor.with(|e|e.editing_config().led.sync_warning_blink))))/>
         </fieldset>
-    }
+    }.into_any()
 }
 
 /// Returns LED policy controls in `ui`, using shared validation and retained invalid

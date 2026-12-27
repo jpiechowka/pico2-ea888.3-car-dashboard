@@ -266,3 +266,39 @@ impl DrawTarget for St7789Renderer<'_> {
         Ok(())
     }
 }
+
+impl core::fmt::Debug for FrameBuffer {
+    /// Report capacity without walking 153,600 bytes or exposing screen contents.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("FrameBuffer")
+            .field("capacity_bytes", &FRAME_BYTES)
+            .finish_non_exhaustive()
+    }
+}
+
+impl core::fmt::Debug for St7789Renderer<'_> {
+    /// Expose logical geometry without borrowing or copying frame contents.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("St7789Renderer")
+            .field("geometry", &self.geometry)
+            .finish_non_exhaustive()
+    }
+}

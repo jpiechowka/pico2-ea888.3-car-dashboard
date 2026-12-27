@@ -1,5 +1,6 @@
 //! Bounded diagnostic drawing shared by firmware and synthetic previews.
 //! Callers capture measurements before drawing; this module owns no producer.
+use core::convert::Infallible;
 use core::fmt::{self, Write};
 
 use dashboard_config::{ControlMap, ControlPage};
@@ -16,7 +17,7 @@ use crate::ui::{BLACK, GREEN, LABEL_FONT, WHITE, YELLOW};
 
 /// None is unavailable, not a measured zero. CPU frequencies are exact Hz
 /// from configuration/register-derived metadata, not physical measurements.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct DebugData<'a> {
     /// Captured reset classification label, not a proven root cause.
     pub reset_cause: Option<&'a str>,
@@ -238,6 +239,7 @@ impl DebugLine {
 }
 
 /// Borrowed immutable capture and controls for synchronous/resumable diagnostic drawing.
+#[derive(Debug)]
 pub struct DebugPage<'a> {
     /// Already captured values; rendering acquires no producer/measurement locks.
     data: &'a DebugData<'a>,
@@ -255,20 +257,19 @@ impl<'a> DebugPage<'a> {
     }
 
     /// Host/browser convenience; firmware uses draw_line and cooperative yields.
-    /// Clears native geometry on `display` then draws all32 rows. Target errors are
-    /// discarded; no measurement acquisition or physical transfer occurs here.
-    pub fn draw<D: DrawTarget<Color = Rgb565>>(
+    /// Clears native geometry on `display` then draws all 32 rows.
+    /// No measurement acquisition or physical transfer occurs here.
+    pub fn draw<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
         &self,
         display: &mut D,
     ) {
         let geometry = crate::configured_scene::target_geometry(display);
-        display
+        let Ok(()) = display
             .clipped(&Rectangle::new(
                 Point::zero(),
                 Size::new(u32::from(geometry.width()), u32::from(geometry.height())),
             ))
-            .clear(BLACK)
-            .ok();
+            .clear(BLACK);
         for line in DebugLine::ALL {
             self.draw_line(display, line);
         }
@@ -277,8 +278,8 @@ impl<'a> DebugPage<'a> {
     /// Clears and draws one `line` on `display`, clipping to its reserved row.
     /// Exact240x320 uses compact portrait rows; other geometry uses landscape lanes.
     /// Invalid work/rate/buffer/memory observations remain unavailable; long labels
-    /// are bounded UTF-8 prefixes with controls replaced by `?`. Target errors are discarded.
-    pub fn draw_line<D: DrawTarget<Color = Rgb565>>(
+    /// are bounded UTF-8 prefixes with controls replaced by `?`. Raster writes are infallible.
+    pub fn draw_line<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
         &self,
         display: &mut D,
         line: DebugLine,
@@ -304,12 +305,12 @@ impl<'a> DebugPage<'a> {
         };
         match line {
             TimingHeader => {
-                let _ = text.write_str("SOFTWARE TIMING");
+                text.append(format_args!("{}", "SOFTWARE TIMING"));
             }
             DoneFps => fps(&mut text, "Done FPS", data.current_fps),
             AverageFps => fps(&mut text, "Avg. FPS", data.average_fps),
             CompletedFrames => {
-                let _ = write!(text, "Frame: {}", Available(data.frame_count));
+                text.append(format_args!("Frame: {}", Available(data.frame_count)));
             }
             RenderTime => duration(&mut text, "Render", data.trace.map(|t| t.render_us()), "us"),
             TransferTime => duration(&mut text, "Flush*", data.trace.map(|t| t.transfer_observed_us()), "us"),
@@ -323,102 +324,105 @@ impl<'a> DebugPage<'a> {
                 )
             }
             BuffersHeader => {
-                let _ = text.write_str("BUFFERS");
+                text.append(format_args!("{}", "BUFFERS"));
             }
             Swaps => {
-                let _ = write!(text, "Swaps: {}", Available(data.buffer_swaps));
+                text.append(format_args!("Swaps: {}", Available(data.buffer_swaps)));
             }
             Waits => {
-                let _ = write!(text, "Waits: {}", Available(data.buffer_waits));
+                text.append(format_args!("Waits: {}", Available(data.buffer_waits)));
             }
             RenderBuffer => buffer(&mut text, "Render: ", data.render_buffer_idx),
             FlushBuffer => buffer(&mut text, "Flush:  ", data.flush_buffer_idx),
             Core0Header => {
-                let _ = text.write_str("CORE 0");
+                text.append(format_args!("{}", "CORE 0"));
             }
             Core0Utilization => util(&mut text, "UI work", data.cpu0_util_percent),
             FrameCycles => {
-                let _ = write!(text, "Cycles: {}K", Available(data.frame_cycles.map(|v| v / 1000)));
+                text.append(format_args!(
+                    "Cycles: {}K",
+                    Available(data.frame_cycles.map(|v| v / 1000))
+                ));
             }
             Core0Stack => {
                 let (used, total) = memory_pair(data.core0_stack_used_kb, data.core0_stack_total_kb);
-                let _ = write!(text, "SP now: {}K/{}K", Available(used), Available(total));
+                text.append(format_args!("SP now: {}K/{}K", Available(used), Available(total)));
             }
             Core1Header => {
-                let _ = text.write_str("CORE 1");
+                text.append(format_args!("{}", "CORE 1"));
             }
             Core1Utilization => util(&mut text, "Acq work", data.cpu1_util_percent),
             Core1Stack => {
                 let (used, total) = memory_pair(data.core1_stack_used_kb, data.core1_stack_total_kb);
-                let _ = write!(text, "SP seen: {}K/{}K", Available(used), Available(total));
+                text.append(format_args!("SP seen: {}K/{}K", Available(used), Available(total)));
             }
             SystemHeader => {
-                let _ = text.write_str("SYSTEM");
+                text.append(format_args!("{}", "SYSTEM"));
             }
             CpuClock => {
-                let _ = write!(
-                    text,
+                text.append(format_args!(
                     "CPU:{}/{}M",
                     Available(data.configured_cpu_hz.map(Mhz)),
                     Available(data.requested_cpu_hz.map(Mhz))
-                );
+                ));
             }
             VregSetting => {
-                let _ = write!(
-                    text,
+                text.append(format_args!(
                     "Vset:{}/{}mV",
                     Available(data.vreg_setting_mv),
                     Available(data.requested_voltage_mv)
-                );
+                ));
             }
             SpiClock => {
-                let _ = write!(
-                    text,
+                text.append(format_args!(
                     "SPI:{}/{}M",
                     Available(data.configured_spi_hz.map(SpiMhz)),
                     Available(data.requested_spi_hz.map(SpiMhz))
-                );
+                ));
             }
             Ram => {
                 let (used, total) = memory_pair(data.static_ram_kb, data.ram_total_kb);
-                let _ = write!(text, "Static: {}K/{}K", Available(used), Available(total));
+                text.append(format_args!("Static: {}K/{}K", Available(used), Available(total)));
             }
             Framebuffers => {
-                let _ = write!(
-                    text,
+                text.append(format_args!(
                     "FB: {}x{}K",
                     Available(data.framebuffer_count),
                     Available(data.framebuffer_bytes.map(|v| v / 1024))
-                );
+                ));
             }
             BrightnessSettings => {
                 if let Some(brightness) = data.brightness {
-                    let _ = write!(text, "{}", brightness.label());
+                    text.append(format_args!("{}", brightness.label()));
                 } else {
-                    let _ = text.write_str("BL: --");
+                    text.append(format_args!("{}", "BL: --"));
                 }
-                let _ = write!(text, " {}", data.settings_status.unwrap_or("--"));
+                text.append(format_args!(" {}", data.settings_status.unwrap_or("--")));
             }
             ResetCause => {
-                let _ = write!(text, "Reset: {}", data.reset_cause.unwrap_or("--"));
+                text.append(format_args!("Reset: {}", data.reset_cause.unwrap_or("--")));
             }
             SourceStatus => {
-                let _ = text.write_str(data.source_status.unwrap_or("SOURCE:--"));
+                text.append(format_args!("{}", data.source_status.unwrap_or("SOURCE:--")));
             }
             ConfigFault => {
-                let _ = text.write_str(match data.config_fault {
-                    Some(true) => data.config_fault_label.unwrap_or("CONFIG!"),
-                    Some(false) => "",
-                    None => "CONFIG:--",
-                });
+                text.append(format_args!(
+                    "{}",
+                    match data.config_fault {
+                        Some(true) => data.config_fault_label.unwrap_or("CONFIG!"),
+                        Some(false) => "",
+                        None => "CONFIG:--",
+                    }
+                ));
             }
             TransferNote => {
-                let _ = text.write_str("*HAL return, not scanout");
+                text.append(format_args!("{}", "*HAL return, not scanout"));
             }
             ControlsHint => {
-                let _ = text.write_str(
+                text.append(format_args!(
+                    "{}",
                     crate::controls::navigation_hint(self.map, ControlPage::Debug, ControlPage::Logs).as_str(),
-                );
+                ));
             }
         }
         if portrait {
@@ -432,8 +436,8 @@ impl<'a> DebugPage<'a> {
 /// Also used for the separate Logs hint row; coordinates remain absolute.
 /// Clears a10-pixel row on `display` and draws `text` in `color` at bounded panel
 /// `x`, baseline `y`, clipped to `width` pixels. Caller supplies sanitized/fitting
-/// text and representable coordinates; target errors are discarded.
-pub(crate) fn draw_row<D: DrawTarget<Color = Rgb565>>(
+/// text and representable coordinates; the pixel target is infallible.
+pub(crate) fn draw_row<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
     display: &mut D,
     x: i32,
     y: i32,
@@ -443,10 +447,8 @@ pub(crate) fn draw_row<D: DrawTarget<Color = Rgb565>>(
 ) {
     let bounds = Rectangle::new(Point::new(x, y - 7), Size::new(width, 10));
     let mut row = display.clipped(&bounds);
-    row.clear(BLACK).ok();
-    Text::new(text, Point::new(x, y), MonoTextStyle::new(LABEL_FONT, color))
-        .draw(&mut row)
-        .ok();
+    let Ok(()) = row.clear(BLACK);
+    let Ok(_) = Text::new(text, Point::new(x, y), MonoTextStyle::new(LABEL_FONT, color)).draw(&mut row);
 }
 
 /// Formats a bounded sanitized prefix without scanning the rest of a long label.
@@ -457,6 +459,18 @@ struct LineText {
     remaining: usize,
 }
 impl LineText {
+    /// Append `arguments` to this sanitized line. A formatter failure blanks
+    /// the row and prevents a following suffix from masquerading as a value.
+    fn append(
+        &mut self,
+        arguments: fmt::Arguments<'_>,
+    ) {
+        if self.write_fmt(arguments).is_err() {
+            self.value.clear();
+            self.remaining = 0;
+        }
+    }
+
     /// Returns an empty bounded formatter allowing at most `glyphs` Unicode scalars and64bytes.
     fn new(glyphs: usize) -> Self {
         Self {
@@ -548,7 +562,7 @@ fn fps(
     label: &str,
     value: Option<f32>,
 ) {
-    let _ = write!(text, "{label}: {}", crate::diagnostic_values::rate_text(value));
+    text.append(format_args!("{label}: {}", crate::diagnostic_values::rate_text(value)));
 }
 /// Appends `label`, optional nonnegative `value` and caller unit suffix `unit`
 /// to `text`; missing observations show `--` without a fabricated duration.
@@ -558,9 +572,9 @@ fn duration(
     value: Option<u64>,
     unit: &str,
 ) {
-    let _ = match value {
-        Some(v) => write!(text, "{label}: {v} {unit}"),
-        None => write!(text, "{label}: --"),
+    match value {
+        Some(v) => text.append(format_args!("{label}: {v} {unit}")),
+        None => text.append(format_args!("{label}: --")),
     };
 }
 /// Appends `label` and slot `value` to `text`, rendering only indices0/1 as buffers and all others as unavailable.
@@ -569,9 +583,9 @@ fn buffer(
     label: &str,
     value: Option<usize>,
 ) {
-    let _ = match value.filter(|&index| index < 2) {
-        Some(v) => write!(text, "{label}buf{v}"),
-        None => write!(text, "{label}--"),
+    match value.filter(|&index| index < 2) {
+        Some(v) => text.append(format_args!("{label}buf{v}")),
+        None => text.append(format_args!("{label}--")),
     };
 }
 
@@ -594,13 +608,13 @@ fn util(
     label: &str,
     value: Option<u32>,
 ) {
-    let _ = write!(text, "{label}: {}", crate::diagnostic_values::work_text(value));
+    text.append(format_args!("{label}: {}", crate::diagnostic_values::work_text(value)));
 }
 
 /// Clears a seven-pixel row on `display`, then draws `text` in `color` with4x6
 /// glyphs at bounded panel `x`, baseline `y`, clipped to `width` pixels. Caller
-/// supplies sanitized text/representable coordinates; target errors are discarded.
-pub(crate) fn draw_compact_row<D: DrawTarget<Color = Rgb565>>(
+/// supplies sanitized text/representable coordinates; the pixel target is infallible.
+pub(crate) fn draw_compact_row<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
     display: &mut D,
     x: i32,
     y: i32,
@@ -610,12 +624,11 @@ pub(crate) fn draw_compact_row<D: DrawTarget<Color = Rgb565>>(
 ) {
     let bounds = Rectangle::new(Point::new(x, y - 5), Size::new(width, 7));
     let mut row = display.clipped(&bounds);
-    row.clear(BLACK).ok();
-    Text::new(
+    let Ok(()) = row.clear(BLACK);
+    let Ok(_) = Text::new(
         text,
         Point::new(x, y),
         MonoTextStyle::new(&embedded_graphics::mono_font::ascii::FONT_4X6, color),
     )
-    .draw(&mut row)
-    .ok();
+    .draw(&mut row);
 }

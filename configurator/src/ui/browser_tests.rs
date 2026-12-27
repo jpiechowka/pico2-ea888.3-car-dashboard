@@ -142,6 +142,8 @@ async fn run(ui: Ui) -> Result<(), JsValue> {
     check(!ui.canvas_current(), "failed pixels published interactive targets")?;
     progress("RUN DOM repair").await;
     dom_cases(ui).await?;
+    progress("RUN persistent panels and startup draft").await;
+    persistent_panel_cases(ui).await?;
     progress("RUN BLE DOM and protocol fixtures").await;
     super::ble_browser_tests::run(ui).await?;
     progress("RUN occupancy geometry").await;
@@ -441,6 +443,100 @@ async fn dom_cases(ui: Ui) -> Result<(), JsValue> {
             "startup picker mapped a wire tag to the wrong theme",
         )?;
     }
+    Ok(())
+}
+
+/// Exercise the mounted `ui` through a tab cycle with invalid startup timing, then edit one LED.
+///
+/// The same input and canvas must stay mounted. Neither tab changes nor a draft
+/// may replace the accepted project. Undo restores the original indicator settings.
+///
+/// # Errors
+///
+/// Returns a DOM or assertion error if an element is absent, a control loses
+/// its binding or the editor publishes an invalid value.
+async fn persistent_panel_cases(ui: Ui) -> Result<(), JsValue> {
+    use web_sys::{Event, HtmlElement, HtmlInputElement, HtmlSelectElement};
+
+    let document = web_sys::window()
+        .and_then(|window| window.document())
+        .ok_or_else(|| JsValue::from_str("Studio document missing"))?;
+    let element = |selector: &str| {
+        document
+            .query_selector(selector)?
+            .ok_or_else(|| JsValue::from_str(selector))
+    };
+    let active = ui.workspace.with_untracked(WorkspaceState::active);
+    let canvas = element("#studio-preview-dock canvas")?;
+    let timing = "input[aria-label='Splash duration (ms)']";
+    let input = element(timing)?.dyn_into::<HtmlInputElement>()?;
+    let original = input.value();
+    let profile = ui.editor.with_untracked(Editor::startup_profile);
+    let key = ui.editor.with_untracked(Editor::accepted_config_key);
+    input.set_value("10001");
+    input.dispatch_event(&Event::new("input")?)?;
+    tick().await;
+    for workspace in Workspace::ALL {
+        element(&format!("#studio-tab-{}", workspace.id()))?
+            .dyn_into::<HtmlElement>()?
+            .click();
+        tick().await;
+        check(
+            ui.workspace.with_untracked(WorkspaceState::active) == workspace
+                && !element(&format!("#studio-panel-{}", workspace.id()))?.has_attribute("hidden"),
+            "workspace did not follow its tab",
+        )?;
+        check(
+            element(timing)?.is_same_node(Some(input.as_ref()))
+                && input.value() == "10001"
+                && element("#studio-preview-dock canvas")?.is_same_node(Some(canvas.as_ref())),
+            "workspace navigation replaced the timing input or preview",
+        )?;
+    }
+    workspaces::activate(ui, Workspace::Device);
+    check(
+        ui.snapshot_blocked()
+            && ui.editor.with_untracked(Editor::accepted_config_key) == key
+            && ui.editor.with_untracked(Editor::startup_profile) == profile,
+        "invalid timing changed accepted settings or enabled export",
+    )?;
+    check(
+        ui.run(|editor| editor.discard_startup_timing(editor.stamp())),
+        "discard failed",
+    )?;
+    tick().await;
+    check(
+        input.value() == original && !ui.snapshot_blocked(),
+        "discard did not restore timing",
+    )?;
+
+    let normal = element("select[aria-label='Normal LED pattern']")?.dyn_into::<HtmlSelectElement>()?;
+    let warning = element("select[aria-label='Warning LED pattern']")?.dyn_into::<HtmlSelectElement>()?;
+    let initial_warning = warning.value();
+    let initial_normal = normal.value();
+    let current = || ui.editor.with_untracked(|editor| editor.preview().config().led);
+    let initial_led = current();
+    let (label, kind) = if initial_led.normal.kind == LedPatternKind::Off {
+        ("Solid", LedPatternKind::Solid)
+    } else {
+        ("Off", LedPatternKind::Off)
+    };
+    normal.set_value(label);
+    normal.dispatch_event(&Event::new("change")?)?;
+    tick().await;
+    let mut expected = initial_led;
+    expected.normal.kind = kind;
+    check(
+        current() == expected && warning.value() == initial_warning,
+        "LED controls lost independent bindings",
+    )?;
+    check(ui.run(Editor::undo), "indicator undo failed")?;
+    tick().await;
+    check(
+        current() == initial_led && normal.value() == initial_normal,
+        "indicator undo lost its binding",
+    )?;
+    workspaces::activate(ui, active);
     Ok(())
 }
 

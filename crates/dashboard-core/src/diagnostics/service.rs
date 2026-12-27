@@ -774,8 +774,7 @@ impl<'a, P: Port> Vehicle<'a, P> {
         };
         self.rx_partial_since = None;
         self.raw_records = self.raw_records.saturating_add(1);
-        if self.raw.is_full() {
-            self.raw.pop_front();
+        if self.raw.is_full() && self.raw.pop_front().is_some() {
             self.raw_overwrites = self.raw_overwrites.saturating_add(1);
         }
         self.raw
@@ -821,7 +820,8 @@ impl<'a, P: Port> Vehicle<'a, P> {
     ) {
         self.step_inputs(cx, now);
         if let Some(command) = command {
-            self.apply_warning_command(command, now);
+            let result = self.apply_warning_command(command, now);
+            debug_assert_eq!(result.accepted & result.rejected, 0, "overlapping rule outcomes");
         }
         self.session.tick_measurements(now);
     }
@@ -993,5 +993,44 @@ mod tests {
                 Some(Fault::Session(SessionError::Client(error)))
             );
         }
+    }
+}
+
+impl<P> core::fmt::Debug for Vehicle<'_, P> {
+    /// Report transport counts without touching the port or dumping raw replies.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("Vehicle")
+            .field("raw_records", &self.raw_records)
+            .field("raw_overwrites", &self.raw_overwrites)
+            .field("faults", &self.faults)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<P> core::fmt::Debug for PreparedVehicle<'_, P> {
+    /// Expose the preparation timestamp and binding status without port access.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("PreparedVehicle")
+            .field("now", &self.now)
+            .field("config_is_some", &self.config.is_some())
+            .finish_non_exhaustive()
     }
 }

@@ -1,4 +1,6 @@
-//! Shared synchronous drawing; target errors are discarded and transfer ownership remains external.
+//! Shared synchronous drawing; the pixel target is infallible and transfer ownership remains external.
+use core::convert::Infallible;
+
 use embedded_graphics::mono_font::{MonoFont, MonoTextStyle};
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
@@ -16,15 +18,14 @@ pub fn draw_cell_background<D>(
     h: u32,
     bg_color: Rgb565,
 ) where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb565, Error = Infallible>,
 {
     if w < 4 || h < 4 {
         return;
     }
-    Rectangle::new(Point::new(x as i32 + 2, y as i32 + 2), Size::new(w - 4, h - 4))
+    let Ok(()) = Rectangle::new(Point::new(x as i32 + 2, y as i32 + 2), Size::new(w - 4, h - 4))
         .into_styled(PrimitiveStyle::with_fill(bg_color))
-        .draw(display)
-        .ok();
+        .draw(display);
 }
 
 /// Draws a one-pixel `color` arrow on `display` centered at bounded pixel `x`, `y`.
@@ -37,35 +38,29 @@ pub fn draw_trend_arrow<D>(
     rising: bool,
     color: Rgb565,
 ) where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb565, Error = Infallible>,
 {
     let arrow_style = PrimitiveStyle::with_stroke(color, 1);
     if rising {
-        Line::new(Point::new(x, y + 4), Point::new(x, y - 4))
+        let Ok(()) = Line::new(Point::new(x, y + 4), Point::new(x, y - 4))
             .into_styled(arrow_style)
-            .draw(display)
-            .ok();
-        Line::new(Point::new(x - 3, y - 1), Point::new(x, y - 4))
+            .draw(display);
+        let Ok(()) = Line::new(Point::new(x - 3, y - 1), Point::new(x, y - 4))
             .into_styled(arrow_style)
-            .draw(display)
-            .ok();
-        Line::new(Point::new(x + 3, y - 1), Point::new(x, y - 4))
+            .draw(display);
+        let Ok(()) = Line::new(Point::new(x + 3, y - 1), Point::new(x, y - 4))
             .into_styled(arrow_style)
-            .draw(display)
-            .ok();
+            .draw(display);
     } else {
-        Line::new(Point::new(x, y - 4), Point::new(x, y + 4))
+        let Ok(()) = Line::new(Point::new(x, y - 4), Point::new(x, y + 4))
             .into_styled(arrow_style)
-            .draw(display)
-            .ok();
-        Line::new(Point::new(x - 3, y + 1), Point::new(x, y + 4))
+            .draw(display);
+        let Ok(()) = Line::new(Point::new(x - 3, y + 1), Point::new(x, y + 4))
             .into_styled(arrow_style)
-            .draw(display)
-            .ok();
-        Line::new(Point::new(x + 3, y + 1), Point::new(x, y + 4))
+            .draw(display);
+        let Ok(()) = Line::new(Point::new(x + 3, y + 1), Point::new(x, y + 4))
             .into_styled(arrow_style)
-            .draw(display)
-            .ok();
+            .draw(display);
     }
 }
 
@@ -89,7 +84,7 @@ pub fn draw_mini_graph<D, F>(
     data_max: f32,
     color_fn: F,
 ) where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb565, Error = Infallible>,
     F: Fn(f32) -> Rgb565,
 {
     if count == 0 || buffer_size == 0 || buffer_size > buffer.len() || count > buffer_size || start_idx >= buffer_size {
@@ -129,7 +124,7 @@ pub fn draw_history_graph<D, F>(
     bounds: Option<(f32, f32)>,
     color_fn: F,
 ) where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb565, Error = Infallible>,
     F: Fn(f32) -> Rgb565,
 {
     use core::fmt::Write;
@@ -140,15 +135,16 @@ pub fn draw_history_graph<D, F>(
         return;
     };
     let mut label = heapless::String::<8>::new();
-    write!(label, "{}s", history.duration_seconds()).ok();
-    Text::with_text_style(
+    if write!(label, "{}s", history.duration_seconds()).is_err() {
+        label = crate::widgets::cell_text::label("--");
+    }
+    let Ok(_) = Text::with_text_style(
         &label,
         Point::new(label_x, label_y),
         MonoTextStyle::new(&embedded_graphics::mono_font::ascii::FONT_4X6, color_fn(0.0)),
         crate::ui::CENTERED,
     )
-    .draw(display)
-    .ok();
+    .draw(display);
     if let Some((min, max)) = bounds {
         draw_graph_points(
             display,
@@ -183,7 +179,7 @@ fn draw_graph_points<D, F, V>(
     value_at: V,
     color_fn: F,
 ) where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb565, Error = Infallible>,
     F: Fn(f32) -> Rgb565,
     V: Fn(usize) -> Option<f32>,
 {
@@ -246,9 +242,9 @@ fn draw_graph_points<D, F, V>(
         let line_style = PrimitiveStyle::with_stroke(line_color, 1);
 
         if let Some(previous) = previous {
-            Line::new(previous, point).into_styled(line_style).draw(display).ok();
+            let Ok(()) = Line::new(previous, point).into_styled(line_style).draw(display);
         } else {
-            Pixel(point, line_color).draw(display).ok();
+            let Ok(()) = Pixel(point, line_color).draw(display);
         }
         previous = Some(point);
     }
@@ -280,7 +276,7 @@ pub fn draw_value_with_outline<D>(
     text_color: Rgb565,
     text_style: TextStyle,
 ) where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb565, Error = Infallible>,
 {
     let outline_color = outline_color_for_text(text_color);
     let outline_char_style = MonoTextStyle::new(font, outline_color);
@@ -288,12 +284,8 @@ pub fn draw_value_with_outline<D>(
 
     for &(dx, dy) in VALUE_OUTLINE_OFFSETS {
         let offset_pos = Point::new(position.x + dx, position.y + dy);
-        Text::with_text_style(text, offset_pos, outline_char_style, text_style)
-            .draw(display)
-            .ok();
+        let Ok(_) = Text::with_text_style(text, offset_pos, outline_char_style, text_style).draw(display);
     }
 
-    Text::with_text_style(text, position, main_char_style, text_style)
-        .draw(display)
-        .ok();
+    let Ok(_) = Text::with_text_style(text, position, main_char_style, text_style).draw(display);
 }

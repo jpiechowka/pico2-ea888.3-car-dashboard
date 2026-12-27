@@ -1,4 +1,6 @@
 //! Legacy temperature cell with optional canonical average and raw history.
+use core::convert::Infallible;
+
 use embedded_graphics::mono_font::MonoTextStyle;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
@@ -23,9 +25,9 @@ const TEMP_VALUE_Y_MEDIUM: i32 = -10;
 
 /// Draws `label`, current `temp`/`max_temp` Celsius and `state` trend/peak/history/
 /// optional average into `display` at bounded pixel `x`, `y`, width `w`, height `h`.
-/// Uses `bg_color`; `is_critical` adjusts statistic contrast. Returns the background.
+/// Uses `bg_color`; `is_critical` adjusts statistic contrast.
 /// Caller supplies qualified finite data, a short fitting label, `w >= 16`, legacy
-/// cell geometry and clipping; extreme coordinates can overflow. Draw errors are discarded.
+/// cell geometry and clipping; extreme coordinates can overflow. Raster writes are infallible.
 pub fn draw_temp_cell<D>(
     display: &mut D,
     x: u32,
@@ -38,9 +40,8 @@ pub fn draw_temp_cell<D>(
     state: &SensorDisplayData<'_>,
     bg_color: Rgb565,
     is_critical: bool,
-) -> Rgb565
-where
-    D: DrawTarget<Color = Rgb565>,
+) where
+    D: DrawTarget<Color = Rgb565, Error = Infallible>,
 {
     draw_cell_background(display, x, y, w, h, bg_color);
 
@@ -54,9 +55,7 @@ where
 
     let label_x = center_x;
 
-    Text::with_text_style(label, Point::new(label_x, y as i32 + 14), label_style, CENTERED)
-        .draw(display)
-        .ok();
+    let Ok(_) = Text::with_text_style(label, Point::new(label_x, y as i32 + 14), label_style, CENTERED).draw(display);
 
     if let Some(rising) = state.trend {
         let arrow_x = label_x + (label.len() as i32 * 3) + 8;
@@ -110,15 +109,12 @@ where
     let max_style = avg_style;
 
     if state.average.is_some() {
-        Text::with_text_style(&text[1], Point::new(center_x, (y + h) as i32 - 22), avg_style, CENTERED)
-            .draw(display)
-            .ok();
+        let Ok(_) = Text::with_text_style(&text[1], Point::new(center_x, (y + h) as i32 - 22), avg_style, CENTERED)
+            .draw(display);
     }
 
     let max_pos = Point::new(center_x, (y + h) as i32 - 6);
     let max_text = Text::with_text_style(&text[2], max_pos, max_style, CENTERED);
 
-    max_text.draw(display).ok();
-
-    bg_color
+    let Ok(_) = max_text.draw(display);
 }

@@ -1,4 +1,6 @@
 //! Legacy voltage cell; caller provides clipping and already qualified statistics.
+use core::convert::Infallible;
+
 use embedded_graphics::mono_font::MonoTextStyle;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
@@ -11,9 +13,9 @@ use crate::widgets::primitives::{draw_cell_background, draw_history_graph, draw_
 /// Draws voltage/extrema/history into `display` at pixel `x`, `y`, width `w` and
 /// height `h`, with `voltage`, `min_voltage`, `max_voltage` in volts and `state`
 /// providing trend/peak/history. Uses `bg_color`; `is_critical` chooses contrast
-/// for extrema text. Returns the background used. Caller supplies bounded panel
+/// for extrema text. Caller supplies bounded panel
 /// coordinates, `w >= 16`, adequate legacy-cell height and a clipped target;
-/// arbitrary geometry can overflow arithmetic. Target errors are discarded.
+/// arbitrary geometry can overflow arithmetic. Raster writes are infallible.
 pub fn draw_batt_cell<D>(
     display: &mut D,
     x: u32,
@@ -26,9 +28,8 @@ pub fn draw_batt_cell<D>(
     state: &SensorDisplayData<'_>,
     bg_color: Rgb565,
     is_critical: bool,
-) -> Rgb565
-where
-    D: DrawTarget<Color = Rgb565>,
+) where
+    D: DrawTarget<Color = Rgb565, Error = Infallible>,
 {
     let text = crate::widgets::cell_text::battery(voltage, min_voltage, max_voltage);
     draw_cell_background(display, x, y, w, h, bg_color);
@@ -41,9 +42,8 @@ where
     let center_y = (y + h / 2) as i32;
     let value_x = center_x;
 
-    Text::with_text_style("ECU V", Point::new(center_x, y as i32 + 14), label_style, CENTERED)
-        .draw(display)
-        .ok();
+    let Ok(_) =
+        Text::with_text_style("ECU V", Point::new(center_x, y as i32 + 14), label_style, CENTERED).draw(display);
 
     if let Some(rising) = state.trend {
         draw_trend_arrow(display, center_x + 20, y as i32 + 10, rising, base_text);
@@ -86,23 +86,19 @@ where
     };
     let minmax_style = MonoTextStyle::new(LABEL_FONT, minmax_color);
 
-    Text::with_text_style(
+    let Ok(_) = Text::with_text_style(
         &text[1],
         Point::new(center_x, (y + h) as i32 - 18),
         minmax_style,
         CENTERED,
     )
-    .draw(display)
-    .ok();
+    .draw(display);
 
-    Text::with_text_style(
+    let Ok(_) = Text::with_text_style(
         &text[2],
         Point::new(center_x, (y + h) as i32 - 8),
         minmax_style,
         CENTERED,
     )
-    .draw(display)
-    .ok();
-
-    bg_color
+    .draw(display);
 }

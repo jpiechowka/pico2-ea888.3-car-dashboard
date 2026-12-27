@@ -70,7 +70,7 @@ pub struct Command {
     pub bytes: &'static [u8],
 }
 /// Fixed, non-provisioning handshake order.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Step {
     /// Escape from data mode with +++.
     Enter,
@@ -99,7 +99,7 @@ impl Step {
     }
 }
 /// Detailed handshake state with one outstanding command and bounded byte matching.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Phase {
     /// Initial/recovery guard interval, not evidence of frame alignment.
     Quiet {
@@ -134,7 +134,11 @@ enum Phase {
         Error,
     ),
 }
+/// Forking the handshake could duplicate a command or reuse a serial ticket.
+impl !Copy for Bootstrap {}
+
 /// Bounded banner matcher; the owner supplies clock, I/O completion and recovery guarantees.
+#[derive(Debug)]
 pub struct Bootstrap {
     /// Current quiet/command/reply/terminal state.
     phase: Phase,

@@ -1,4 +1,6 @@
 //! Native landscape/portrait headers and default-grid divider geometry.
+use core::convert::Infallible;
+
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{Line, PrimitiveStyle, Rectangle};
@@ -43,22 +45,22 @@ const HEADER_FILL_STYLE: PrimitiveStyle<Rgb565> = PrimitiveStyle::with_fill(RED)
 
 /// Draws the synthetic Demo header into `display` using `fps_mode`, instantaneous
 /// `fps_instant` and window-average `fps_average` completed transfers/second.
-/// Invalid rates become unavailable labels; target errors are discarded.
+/// Invalid rates become unavailable labels; the pixel target is infallible.
 pub fn draw_header<D>(
     display: &mut D,
     fps_mode: FpsMode,
     fps_instant: f32,
     fps_average: f32,
 ) where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb565, Error = Infallible>,
 {
     draw_mode_header(display, DataMode::Demo, fps_mode, fps_instant, fps_average);
 }
 
 /// Draws `mode` into `display` with an empty Demo status label, selecting FPS text
 /// via `fps_mode`, `fps_instant` and `fps_average` transfers/second. This compatibility
-/// route does not derive vehicle status; target errors are discarded.
-pub fn draw_mode_header<D: DrawTarget<Color = Rgb565>>(
+/// route does not derive vehicle status; the pixel target is infallible.
+pub fn draw_mode_header<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
     display: &mut D,
     mode: DataMode,
     fps_mode: FpsMode,
@@ -71,8 +73,8 @@ pub fn draw_mode_header<D: DrawTarget<Color = Rgb565>>(
 /// Clears/draws the 26-pixel header into native-geometry `display` with source
 /// `mode`, already classified `status` and `fps_mode` applied to `fps_instant`/
 /// `fps_average` completed transfers/second. Exact 240x320 uses compact portrait
-/// rows; other targets use landscape coordinates. Errors are discarded; rates do not prove scanout.
-pub fn draw_status_header<D: DrawTarget<Color = Rgb565>>(
+/// rows; other targets use landscape coordinates. Raster writes are infallible; rates do not prove scanout.
+pub fn draw_status_header<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
     display: &mut D,
     mode: DataMode,
     status: VehicleStatus,
@@ -81,93 +83,76 @@ pub fn draw_status_header<D: DrawTarget<Color = Rgb565>>(
     fps_average: f32,
 ) {
     if crate::configured_scene::target_geometry(display) == dashboard_config::Geometry::Portrait {
-        display
-            .fill_solid(&Rectangle::new(Point::zero(), Size::new(240, 26)), RED)
-            .ok();
+        let Ok(()) = display.fill_solid(&Rectangle::new(Point::zero(), Size::new(240, 26)), RED);
         let tiny = embedded_graphics::mono_font::MonoTextStyle::new(
             &embedded_graphics::mono_font::ascii::FONT_4X6,
             crate::ui::WHITE,
         );
-        Text::new(status.label(), Point::new(4, 7), tiny).draw(display).ok();
-        Text::with_text_style(
+        let Ok(_) = Text::new(status.label(), Point::new(4, 7), tiny).draw(display);
+        let Ok(_) = Text::with_text_style(
             &format_fps(fps_mode, fps_instant, fps_average),
             Point::new(235, 7),
             tiny,
             RIGHT_ALIGNED,
         )
-        .draw(display)
-        .ok();
-        Text::with_text_style(
+        .draw(display);
+        let Ok(_) = Text::with_text_style(
             if mode == DataMode::Demo { "DEMO" } else { "VEHICLE" },
             Point::new(120, 22),
             LABEL_STYLE_WHITE,
             CENTERED,
         )
-        .draw(display)
-        .ok();
+        .draw(display);
         return;
     }
-    Rectangle::new(HEADER_RECT_POS, HEADER_RECT_SIZE)
+    let Ok(()) = Rectangle::new(HEADER_RECT_POS, HEADER_RECT_SIZE)
         .into_styled(HEADER_FILL_STYLE)
-        .draw(display)
-        .ok();
+        .draw(display);
 
     let title = match mode {
         DataMode::Vehicle => "VEHICLE",
         DataMode::Demo => "DEMO",
     };
-    Text::with_text_style(title, HEADER_TITLE_POS, TITLE_STYLE_WHITE, CENTERED)
-        .draw(display)
-        .ok();
-    Text::with_text_style(status.label(), Point::new(4, 17), LABEL_STYLE_WHITE, LEFT_ALIGNED)
-        .draw(display)
-        .ok();
+    let Ok(_) = Text::with_text_style(title, HEADER_TITLE_POS, TITLE_STYLE_WHITE, CENTERED).draw(display);
+    let Ok(_) = Text::with_text_style(status.label(), Point::new(4, 17), LABEL_STYLE_WHITE, LEFT_ALIGNED).draw(display);
 
     if fps_mode.is_visible() {
         let fps_str = format_fps(fps_mode, fps_instant, fps_average);
-        Text::with_text_style(&fps_str, HEADER_FPS_POS, LABEL_STYLE_WHITE, RIGHT_ALIGNED)
-            .draw(display)
-            .ok();
+        let Ok(_) = Text::with_text_style(&fps_str, HEADER_FPS_POS, LABEL_STYLE_WHITE, RIGHT_ALIGNED).draw(display);
     }
 }
 
 /// Draws default-grid divider lines into `display`: 2x4 for exact 240x320, otherwise
 /// landscape 4x2. Does not clear cells or account for merged configured widgets;
-/// target errors are discarded.
+/// the pixel target is infallible.
 pub fn draw_dividers<D>(display: &mut D)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb565, Error = Infallible>,
 {
     if crate::configured_scene::target_geometry(display) == dashboard_config::Geometry::Portrait {
-        Line::new(Point::new(120, 26), Point::new(120, 319))
+        let Ok(()) = Line::new(Point::new(120, 26), Point::new(120, 319))
             .into_styled(DIVIDER_STYLE)
-            .draw(display)
-            .ok();
+            .draw(display);
         for y in [99, 173, 246] {
-            Line::new(Point::new(0, y), Point::new(239, y))
+            let Ok(()) = Line::new(Point::new(0, y), Point::new(239, y))
                 .into_styled(DIVIDER_STYLE)
-                .draw(display)
-                .ok();
+                .draw(display);
         }
         return;
     }
-    Line::new(DIV_V1_START, DIV_V1_END)
+    let Ok(()) = Line::new(DIV_V1_START, DIV_V1_END)
         .into_styled(DIVIDER_STYLE)
-        .draw(display)
-        .ok();
+        .draw(display);
 
-    Line::new(DIV_V2_START, DIV_V2_END)
+    let Ok(()) = Line::new(DIV_V2_START, DIV_V2_END)
         .into_styled(DIVIDER_STYLE)
-        .draw(display)
-        .ok();
+        .draw(display);
 
-    Line::new(DIV_V3_START, DIV_V3_END)
+    let Ok(()) = Line::new(DIV_V3_START, DIV_V3_END)
         .into_styled(DIVIDER_STYLE)
-        .draw(display)
-        .ok();
+        .draw(display);
 
-    Line::new(DIV_H_START, DIV_H_END)
+    let Ok(()) = Line::new(DIV_H_START, DIV_H_END)
         .into_styled(DIVIDER_STYLE)
-        .draw(display)
-        .ok();
+        .draw(display);
 }

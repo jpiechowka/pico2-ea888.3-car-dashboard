@@ -1,4 +1,6 @@
 //! Bounded view geometry and one widget renderer for device and browser.
+use core::convert::Infallible;
+
 use dashboard_config::{Channel, Fuel, GraphRange, ValidatedConfig, Widget, WidgetColors};
 use embedded_graphics::mono_font::{MonoFont, MonoTextStyle};
 use embedded_graphics::pixelcolor::Rgb565;
@@ -61,7 +63,7 @@ impl WidgetWarning {
     /// Returns the badge from `eligibility`; `valid` gates live blinking and
     /// `blink_on` selects its already computed phase. Unavailable latched data
     /// never becomes a qualified cleared condition here.
-    pub fn new(
+    pub(crate) fn new(
         eligibility: crate::warning_state::WarningEligibility,
         valid: bool,
         blink_on: bool,
@@ -99,7 +101,7 @@ impl WidgetWarning {
 
 /// Validated lookup table for one view. No configuration copy or repeated
 /// 64-widget search is needed while drawing its eight visible slots.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Layout<'a> {
     /// Immutable validated owner of all indices and display policy.
     configuration: &'a ValidatedConfig,
@@ -233,8 +235,8 @@ pub fn widget_text_with_value(
     let mut text = core::array::from_fn(|_| heapless::String::new());
     let id = SensorId::from_channel(channel);
     let Some(value) = current else {
-        text[0].push_str("--").ok();
-        text[5].push_str(snapshot.quality(id, now).label()).ok();
+        text[0] = crate::widgets::cell_text::label("--");
+        text[5] = crate::widgets::cell_text::label(snapshot.quality(id, now).label());
         return text;
     };
     let state = snapshot.sensor(id);
@@ -248,7 +250,7 @@ pub fn widget_text_with_value(
     format_value(&mut text[0], value, unit, stoich, decimals, prefix, suffix);
     if unit == Unit::Afr && !(0.01..=999.99).contains(&unit.value(value, stoich)) {
         text[0].clear();
-        text[0].push_str("AFR --").ok();
+        text[0] = crate::widgets::cell_text::label("AFR --");
     }
     if widget.capabilities().secondary {
         if let Some(secondary) = Unit::secondary(widget.advanced.secondary, unit) {
@@ -258,7 +260,7 @@ pub fn widget_text_with_value(
             if (0.01..=999.99).contains(&Unit::Afr.value(value, stoich)) {
                 format_value(&mut text[1], value, Unit::Afr, stoich, 2, "AFR ", "");
             } else {
-                text[1].push_str("AFR --").ok();
+                text[1] = crate::widgets::cell_text::label("AFR --");
             }
         }
     }
@@ -266,7 +268,9 @@ pub fn widget_text_with_value(
         match fuel {
             Fuel::EquivalentGasoline => number(&mut text[5], "EQ ", stoich, 2, ""),
             Fuel::Stoichiometric { .. } => number(&mut text[5], "S ", stoich, 2, ""),
-            Fuel::EthanolBlend(blend) => number(&mut text[5], "E", blend.percent, 2, " EST"),
+            Fuel::MassBlend { inputs: blend, .. } | Fuel::VolumeBlend { inputs: blend, .. } => {
+                number(&mut text[5], "E", blend.percent, 2, " EST")
+            }
         }
     }
     if widget.shows_average()
@@ -297,9 +301,8 @@ pub fn fitted_font(
 }
 
 /// Paints the 26-pixel header into `display` using coherent `scene` telemetry
-/// and `layout` identity/fault state. Geometry follows the target; draw errors
-/// are discarded and can leave partial pixels.
-pub(crate) fn draw_header<D: DrawTarget<Color = Rgb565>>(
+/// and `layout` identity/fault state. Geometry follows the software surface.
+pub(crate) fn draw_header<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
     display: &mut D,
     scene: &DashboardScene<'_>,
     layout: &Layout<'_>,
@@ -308,10 +311,9 @@ pub(crate) fn draw_header<D: DrawTarget<Color = Rgb565>>(
         draw_portrait_header(display, scene, layout);
         return;
     }
-    Rectangle::new(Point::zero(), Size::new(320, 26))
+    let Ok(()) = Rectangle::new(Point::zero(), Size::new(320, 26))
         .into_styled(PrimitiveStyle::with_fill(RED))
-        .draw(display)
-        .ok();
+        .draw(display);
     let status = if scene.measurements.mode == DataMode::Demo {
         "DEMO"
     } else {
@@ -321,38 +323,34 @@ pub(crate) fn draw_header<D: DrawTarget<Color = Rgb565>>(
     let bounds = Rectangle::new(Point::new(4, 0), Size::new(58, 26));
     // The fallback fault must not hide the synthetic-data or transport status.
     // Two short lines fit the status lane without displacing the view or FPS.
-    Text::with_text_style(
+    let Ok(_) = Text::with_text_style(
         status,
         Point::new(4, if layout.fault { 10 } else { 17 }),
         small,
         LEFT_ALIGNED,
     )
-    .draw(&mut display.clipped(&bounds))
-    .ok();
+    .draw(&mut display.clipped(&bounds));
     if layout.fault {
-        Text::with_text_style("CONFIG!", Point::new(4, 22), small, LEFT_ALIGNED)
-            .draw(&mut display.clipped(&bounds))
-            .ok();
+        let Ok(_) = Text::with_text_style("CONFIG!", Point::new(4, 22), small, LEFT_ALIGNED)
+            .draw(&mut display.clipped(&bounds));
     }
     let bounds = Rectangle::new(Point::new(64, 0), Size::new(168, 26));
-    Text::with_text_style(
+    let Ok(_) = Text::with_text_style(
         layout.name(),
         Point::new(148, 19),
         crate::ui::TITLE_STYLE_WHITE,
         CENTERED,
     )
-    .draw(&mut display.clipped(&bounds))
-    .ok();
+    .draw(&mut display.clipped(&bounds));
     let bounds = Rectangle::new(Point::new(236, 0), Size::new(80, 26));
     let fps = crate::render::format_fps(scene.fps_mode, scene.fps_instant, scene.fps_average);
-    Text::with_text_style(&fps, Point::new(315, 17), small, RIGHT_ALIGNED)
-        .draw(&mut display.clipped(&bounds))
-        .ok();
+    let Ok(_) =
+        Text::with_text_style(&fps, Point::new(315, 17), small, RIGHT_ALIGNED).draw(&mut display.clipped(&bounds));
 }
 
 /// Paints view-local `slot` from matching `layout` and `scene` into clipped
-/// `display` bounds; absent slots do nothing. Drawing errors are discarded.
-pub(crate) fn draw_widget<D: DrawTarget<Color = Rgb565>>(
+/// `display` bounds. Absent slots do nothing.
+pub(crate) fn draw_widget<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
     display: &mut D,
     scene: &DashboardScene<'_>,
     slot: usize,
@@ -369,9 +367,9 @@ pub(crate) fn draw_widget<D: DrawTarget<Color = Rgb565>>(
 /// remain visible under the caller's explicit INVALID watermark.
 /// Paints `slot` from coherent `scene` into `display` using `colors` and up to
 /// three `band_colors`; missing replacement colours retain validated colours.
-/// No layout/slot does nothing. Drawing errors are discarded; numeric settings
-/// and labels must remain those of the validated scene.
-pub fn draw_diagnostic_widget<D: DrawTarget<Color = Rgb565>>(
+/// Missing layout or slot leaves the surface unchanged. Numeric settings and
+/// labels must remain those of the validated scene.
+pub fn draw_diagnostic_widget<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
     display: &mut D,
     scene: &DashboardScene<'_>,
     slot: usize,
@@ -403,9 +401,9 @@ pub(crate) fn panel_color(color: dashboard_config::Color) -> Rgb565 {
 
 /// Paints `slot` from coherent `layout`/`scene` into `display`, using `palette`
 /// and optional colour-only `diagnostic_advanced` decorations. Clips all widget
-/// writes; missing placement/slot does nothing and target errors are discarded.
+/// writes; missing placement/slot does nothing and the pixel target is infallible.
 /// Scene lookup expectations require the same validated widget binding.
-fn draw_widget_palette<D: DrawTarget<Color = Rgb565>>(
+fn draw_widget_palette<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
     display: &mut D,
     scene: &DashboardScene<'_>,
     slot: usize,
@@ -426,11 +424,10 @@ fn draw_widget_palette<D: DrawTarget<Color = Rgb565>>(
         Size::new(u32::from(rect.width), u32::from(rect.height)),
     );
     let mut clipped = display.clipped(&outer);
-    clipped.clear(panel_color(palette.background)).ok();
-    outer
+    let Ok(()) = clipped.clear(panel_color(palette.background));
+    let Ok(()) = outer
         .into_styled(PrimitiveStyle::with_stroke(panel_color(palette.border), 1))
-        .draw(&mut clipped)
-        .ok();
+        .draw(&mut clipped);
     let interior = Rectangle::new(outer.top_left + Point::new(2, 2), outer.size - Size::new(4, 4));
     let mut display = clipped.clipped(&interior);
     let Some(channel) = widget.channel.scalar() else {
@@ -441,9 +438,10 @@ fn draw_widget_palette<D: DrawTarget<Color = Rgb565>>(
                 palette.background = palette.warning.background;
                 palette.label = palette.warning.foreground;
                 palette.value = palette.warning.foreground;
-                display.clear(panel_color(palette.background)).ok();
+                let Ok(()) = display.clear(panel_color(palette.background));
             }
-            crate::widgets::ignition::draw(&mut display, interior, &widget.label, palette, &text, &indication).ok();
+            let Ok(()) =
+                crate::widgets::ignition::draw(&mut display, interior, &widget.label, palette, &text, &indication);
         }
         return;
     };
@@ -461,7 +459,7 @@ fn draw_widget_palette<D: DrawTarget<Color = Rgb565>>(
     // The outer clear already covers the inset. Only a different warning
     // background requires another fill; the one-pixel border cannot reach it.
     if background != panel_color(palette.background) {
-        display.clear(background).ok();
+        let Ok(()) = display.clear(background);
     }
     if geometry == dashboard_config::Geometry::Portrait {
         draw_portrait_widget(
@@ -480,39 +478,32 @@ fn draw_widget_palette<D: DrawTarget<Color = Rgb565>>(
     let style = MonoTextStyle::new(LABEL_FONT, foreground(palette.label));
     let center = i32::from(rect.x + rect.width / 2);
     let mut y = i32::from(rect.y) + 3;
-    Text::with_text_style(&widget.label, Point::new(center, y + 8), style, CENTERED)
-        .draw(&mut display)
-        .ok();
+    let Ok(_) = Text::with_text_style(&widget.label, Point::new(center, y + 8), style, CENTERED).draw(&mut display);
     y += 12;
     if indication.marker != WarningMarker::None {
         // Fixed compact lanes fit every span independently of style, statistics
         // and availability. The badge keeps its warning palette in both phases.
         let height = if indication.unavailable { 16 } else { 8 };
-        display
-            .fill_solid(
-                &Rectangle::new(
-                    Point::new(interior.top_left.x, y),
-                    Size::new(interior.size.width, height),
-                ),
-                panel_color(palette.warning.background),
-            )
-            .ok();
+        let Ok(()) = display.fill_solid(
+            &Rectangle::new(
+                Point::new(interior.top_left.x, y),
+                Size::new(interior.size.width, height),
+            ),
+            panel_color(palette.warning.background),
+        );
         let style = MonoTextStyle::new(
             &embedded_graphics::mono_font::ascii::FONT_4X6,
             panel_color(palette.warning.foreground),
         );
-        Text::with_text_style(indication.marker.label(), Point::new(center, y + 6), style, CENTERED)
-            .draw(&mut display)
-            .ok();
+        let Ok(_) = Text::with_text_style(indication.marker.label(), Point::new(center, y + 6), style, CENTERED)
+            .draw(&mut display);
         if indication.unavailable {
             let label = if quality == Quality::Stale {
                 "DATA STALE"
             } else {
                 "UNAVAILABLE"
             };
-            Text::with_text_style(label, Point::new(center, y + 14), style, CENTERED)
-                .draw(&mut display)
-                .ok();
+            let Ok(_) = Text::with_text_style(label, Point::new(center, y + 14), style, CENTERED).draw(&mut display);
         }
         y += height as i32;
     }
@@ -526,7 +517,7 @@ fn draw_widget_palette<D: DrawTarget<Color = Rgb565>>(
     let mut text = scene.configured_text(slot).expect("validated visible widget");
     if !valid {
         text[5].clear();
-        text[5].push_str(quality.label()).ok();
+        text[5] = crate::widgets::cell_text::label(quality.label());
     }
     let rows = text[1..].iter().filter(|s| !s.is_empty()).count() as i32;
     let bottom = i32::from(rect.y + rect.height) - 3;
@@ -602,34 +593,28 @@ fn draw_widget_palette<D: DrawTarget<Color = Rgb565>>(
         } else {
             "ZERO REF"
         };
-        Text::with_text_style(label, Point::new(center, y + 6), legend_style, CENTERED)
-            .draw(&mut display)
-            .ok();
+        let Ok(_) = Text::with_text_style(label, Point::new(center, y + 6), legend_style, CENTERED).draw(&mut display);
         y += 8;
     }
     if band_rows != 0 {
         for band in decorations.bands() {
-            display
-                .fill_solid(
-                    &Rectangle::new(Point::new(center - 18, y + 1), Size::new(5, 5)),
-                    panel_color(band.color),
-                )
-                .ok();
-            Text::with_text_style(band.label(), Point::new(center - 9, y + 6), legend_style, LEFT_ALIGNED)
-                .draw(&mut display)
-                .ok();
+            let Ok(()) = display.fill_solid(
+                &Rectangle::new(Point::new(center - 18, y + 1), Size::new(5, 5)),
+                panel_color(band.color),
+            );
+            let Ok(_) = Text::with_text_style(band.label(), Point::new(center - 9, y + 6), legend_style, LEFT_ALIGNED)
+                .draw(&mut display);
             y += 8;
         }
     }
     if !text[1].is_empty() {
-        Text::with_text_style(
+        let Ok(_) = Text::with_text_style(
             &text[1],
             Point::new(center, y + 8),
             footer_style(&text[1], interior.size.width, foreground(palette.secondary)),
             CENTERED,
         )
-        .draw(&mut display)
-        .ok();
+        .draw(&mut display);
         y += 10;
     }
     let footer_rows = text[2..].iter().filter(|s| !s.is_empty()).count() as i32;
@@ -660,14 +645,13 @@ fn draw_widget_palette<D: DrawTarget<Color = Rgb565>>(
             4 => palette.maximum,
             _ => palette.secondary,
         });
-        Text::with_text_style(
+        let Ok(_) = Text::with_text_style(
             row,
             Point::new(center, y + 8),
             footer_style(row, interior.size.width, row_color),
             CENTERED,
         )
-        .draw(&mut display)
-        .ok();
+        .draw(&mut display);
         y += 10;
     }
 }
@@ -698,35 +682,32 @@ pub fn target_geometry<D: Dimensions>(display: &D) -> dashboard_config::Geometry
 
 /// Paints the fixed 240x26 header in `display` from `scene` telemetry and
 /// `layout` name/fault status; assumes portrait bounds and discards draw errors.
-fn draw_portrait_header<D: DrawTarget<Color = Rgb565>>(
+fn draw_portrait_header<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
     display: &mut D,
     scene: &DashboardScene<'_>,
     layout: &Layout<'_>,
 ) {
     let area = Rectangle::new(Point::zero(), Size::new(240, 26));
-    display.fill_solid(&area, RED).ok();
+    let Ok(()) = display.fill_solid(&area, RED);
     let tiny = MonoTextStyle::new(&embedded_graphics::mono_font::ascii::FONT_4X6, WHITE);
     let status = if scene.measurements.mode == DataMode::Demo {
         "DEMO"
     } else {
         scene.status.label()
     };
-    Text::new(status, Point::new(4, 7), tiny).draw(display).ok();
+    let Ok(_) = Text::new(status, Point::new(4, 7), tiny).draw(display);
     if layout.fault {
-        Text::new("CONFIG!", Point::new(68, 7), tiny).draw(display).ok();
+        let Ok(_) = Text::new("CONFIG!", Point::new(68, 7), tiny).draw(display);
     }
     let fps = crate::render::format_fps(scene.fps_mode, scene.fps_instant, scene.fps_average);
-    Text::with_text_style(&fps, Point::new(235, 7), tiny, RIGHT_ALIGNED)
-        .draw(display)
-        .ok();
-    Text::with_text_style(
+    let Ok(_) = Text::with_text_style(&fps, Point::new(235, 7), tiny, RIGHT_ALIGNED).draw(display);
+    let Ok(_) = Text::with_text_style(
         layout.name(),
         Point::new(120, 22),
         MonoTextStyle::new(LABEL_FONT, WHITE),
         CENTERED,
     )
-    .draw(display)
-    .ok();
+    .draw(display);
 }
 
 /// Measured portrait content budget. Each text index has an independent lane;
@@ -889,8 +870,8 @@ pub fn portrait_content_layout(
 
 /// Paints ASCII `text` centered in `lane` on `display` using `color` and 4x6
 /// glyphs; empty text/zero height does nothing and width overflow becomes `FIT!`.
-/// Does not create a clip itself; callers supply one. Draw errors are discarded.
-pub(crate) fn compact_text<D: DrawTarget<Color = Rgb565>>(
+/// Does not create a clip itself; callers supply one. Raster writes are infallible.
+pub(crate) fn compact_text<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
     display: &mut D,
     text: &str,
     lane: Rectangle,
@@ -904,21 +885,20 @@ pub(crate) fn compact_text<D: DrawTarget<Color = Rgb565>>(
     } else {
         "FIT!"
     };
-    Text::with_text_style(
+    let Ok(_) = Text::with_text_style(
         text,
         Point::new(lane.center().x, lane.top_left.y + 5),
         MonoTextStyle::new(&embedded_graphics::mono_font::ascii::FONT_4X6, color),
         CENTERED,
     )
-    .draw(display)
-    .ok();
+    .draw(display);
 }
 
 /// Paints coherent view `slot`, `widget`, `layout` and `scene` into the already
 /// clipped `display`/`interior`, using `palette`, `decorations` and `indication`.
-/// Keeps raw history/extrema, substitutes FIT! in overflowing lanes, and ignores
-/// target errors. Scene lookup expectations require matching validated bindings.
-fn draw_portrait_widget<D: DrawTarget<Color = Rgb565>>(
+/// Keeps raw history and extrema, and substitutes FIT! in overflowing lanes.
+/// Scene lookup expectations require matching validated bindings.
+fn draw_portrait_widget<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
     display: &mut D,
     scene: &DashboardScene<'_>,
     slot: usize,
@@ -944,7 +924,7 @@ fn draw_portrait_widget<D: DrawTarget<Color = Rgb565>>(
     let mut text = scene.configured_text(slot).expect("validated visible widget");
     if !valid {
         text[5].clear();
-        text[5].push_str(scene.quality(slot).label()).ok();
+        text[5] = crate::widgets::cell_text::label(scene.quality(slot).label());
     }
     let warning_rows = if indication.marker == WarningMarker::None {
         0
@@ -978,7 +958,7 @@ fn draw_portrait_widget<D: DrawTarget<Color = Rgb565>>(
             interior.top_left + Point::new(0, 7),
             Size::new(interior.size.width, warning_rows * 7),
         );
-        display.fill_solid(&lane, panel_color(palette.warning.background)).ok();
+        let Ok(()) = display.fill_solid(&lane, panel_color(palette.warning.background));
         compact_text(
             display,
             indication.marker.label(),
@@ -1004,7 +984,7 @@ fn draw_portrait_widget<D: DrawTarget<Color = Rgb565>>(
         "FIT!"
     };
     if widget.gauge.kind.is_numeric() {
-        draw_fitted_value(display, primary, lanes.text[0], 3, foreground(palette.value));
+        crate::widgets::value_text::draw_fixed_value(display, primary, lanes.text[0], 3, foreground(palette.value));
     } else {
         crate::widgets::gauge::draw_decorated(
             display,

@@ -5,8 +5,9 @@ use crate::samples::{DataMode, SampleMeta, SensorId, Source};
 
 /// Per-widget immutable policy binding, episode memory and acknowledgment fencing.
 mod configured;
-pub(crate) use configured::RuleEngineState;
 pub use configured::{RuleAlerts, RuleEngine, RuleIndex};
+
+pub(crate) use self::configured::RuleEngineState;
 
 /// Compact, already source/quality/time-checked view; no history copy for policy evaluation.
 pub(crate) struct Inputs<'a> {
@@ -817,5 +818,24 @@ mod construction_tests {
                 );
             }
         }
+    }
+}
+
+impl core::fmt::Debug for AlarmEngine {
+    /// Show policy activation and the monotonic evaluation boundary.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("AlarmEngine")
+            .field("enabled", &self.enabled)
+            .field("last_ms", &self.last_ms)
+            .finish_non_exhaustive()
     }
 }

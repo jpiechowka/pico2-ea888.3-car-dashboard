@@ -17,6 +17,7 @@ pub const VISIBLE_LINES: usize = 12;
 
 /// A tiny observer of the already-owned snapshot, never another acquisition owner.
 /// Baseline capture is quiet. Effective freshness includes elapsed-time staleness.
+#[derive(Debug)]
 pub struct QualityTransitions {
     /// Last observed effective quality in SensorId order, including elapsed-time expiry.
     previous: [crate::samples::Quality; 8],
@@ -296,14 +297,23 @@ impl LogBuffer {
             return window;
         };
         let visible = self.count.min(VISIBLE_LINES);
-        let oldest = self.bounds().unwrap().0;
+        let Some((oldest, _newest)) = self.bounds() else {
+            return window;
+        };
         let first = end - (visible as u64 - 1);
         let start = (self.head + LOG_ENTRIES - self.count) % LOG_ENTRIES;
         for index in 0..visible {
             let offset = (first - oldest) as usize + index;
-            let _ = window
+            // The same VISIBLE_LINES bounds both the loop and the destination.
+            // A capacity mismatch must never publish an apparently complete window.
+            if window
                 .entries
-                .push(self.entries[(start + offset) % LOG_ENTRIES].clone());
+                .push(self.entries[(start + offset) % LOG_ENTRIES].clone())
+                .is_err()
+            {
+                window.entries.clear();
+                break;
+            }
         }
         window
     }
@@ -471,5 +481,65 @@ mod tests {
         assert_eq!(window.entries[0].entry.message.as_str(), "last");
         assert_eq!(store.counters().exhausted, 1);
         assert_eq!(store.fault().unwrap().timestamp_ms, 2);
+    }
+}
+
+/// Each source transition is logged by one observer.
+impl !Copy for QualityTransitions {}
+
+impl fmt::Debug for Window {
+    /// Show window bounds without formatting any message text.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        formatter
+            .debug_struct("Window")
+            .field("entries_len", &self.entries.len())
+            .field("newest", &self.newest)
+            .field("overwritten", &self.overwritten)
+            .finish_non_exhaustive()
+    }
+}
+
+impl fmt::Debug for LogBuffer {
+    /// Report retention and append position without copying user log messages.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        formatter
+            .debug_struct("LogBuffer")
+            .field("count", &self.count)
+            .field("sequence", &self.sequence)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<M: RawMutex> fmt::Debug for LogStore<M> {
+    /// Read only relaxed loss counters, never lock history or format fault messages.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        formatter
+            .debug_struct("LogStore")
+            .field("counters", &self.counters())
+            .finish_non_exhaustive()
     }
 }

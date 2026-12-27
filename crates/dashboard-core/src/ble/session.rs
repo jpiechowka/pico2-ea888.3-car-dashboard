@@ -1200,3 +1200,24 @@ mod tests {
         }
     }
 }
+
+impl core::fmt::Debug for Session {
+    /// Report session progress without exposing transport data or device identities.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("Session")
+            .field("connected", &self.connected)
+            .field("initialized", &self.initialized)
+            .field("sequence", &self.sequence)
+            .field("last_ms", &self.last_ms)
+            .finish_non_exhaustive()
+    }
+}

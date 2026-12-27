@@ -19,32 +19,33 @@ pub const SLOT_COUNT: u8 = 4;
 /// Implementations must serialize journal access for the entire public operation.
 /// Each mutation performs exactly one sector erase or page program; hardware owns
 /// its bounded maintenance ticket, XIP exclusion and cancellation safety.
+/// Futures borrow the owner until completion and need not be Send. Keep them on the owning executor.
 pub trait Storage {
     /// Adapter-specific read/erase/program error, retained unchanged inside [`Error::Storage`].
     type Error;
     /// Reads physical byte `offset` into all of `bytes`, returning `Ok(())` on success.
     /// Journal requests are at most one page and within the reservation. An error may
     /// leave a partially modified destination; `self` owns adapter serialization and XIP safety.
-    async fn read(
+    fn read(
         &mut self,
         offset: u32,
         bytes: &mut [u8],
-    ) -> Result<(), Self::Error>;
+    ) -> impl Future<Output = Result<(), Self::Error>>;
     /// Erases one sector at sector-aligned physical `offset`, returning `Ok(())` when
     /// the adapter finishes. The journal reads back erase state separately. Errors or
     /// cancellation may leave a partial erase; `self` must retain safe hardware ownership.
-    async fn erase_sector(
+    fn erase_sector(
         &mut self,
         offset: u32,
-    ) -> Result<(), Self::Error>;
+    ) -> impl Future<Output = Result<(), Self::Error>>;
     /// Programs the complete `bytes` page at page-aligned physical `offset`, returning
     /// `Ok(())` after adapter completion. Caller erases first and verifies separately.
     /// Errors/cancellation can leave partial programming; `self` owns exclusion and cleanup.
-    async fn program_page(
+    fn program_page(
         &mut self,
         offset: u32,
         bytes: &[u8; PAGE_BYTES],
-    ) -> Result<(), Self::Error>;
+    ) -> impl Future<Output = Result<(), Self::Error>>;
 }
 
 /// Journal envelope identity; supplied metadata must be reverified before addressing flash.

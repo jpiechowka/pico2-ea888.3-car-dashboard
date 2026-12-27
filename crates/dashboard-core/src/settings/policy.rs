@@ -51,6 +51,9 @@ pub enum PolicyError {
     StaleTicket,
 }
 
+/// One owner commits the frozen settings generation and returns this ticket once.
+impl !Copy for SaveTicket {}
+
 /// Move-only immutable desired-state snapshot; return to the issuing policy exactly once.
 #[derive(Debug)]
 pub struct SaveTicket {
@@ -63,6 +66,9 @@ impl SaveTicket {
     /// Returns `self`'s immutable settings snapshot for the journal transaction.
     pub const fn settings(&self) -> Settings { self.settings }
 }
+
+/// Do not duplicate the active journal ticket issuer or its retry deadlines.
+impl !Copy for Policy {}
 
 /// Single-owner bounded coalescing/retry state; does not perform flash operations itself.
 pub struct Policy {
@@ -258,5 +264,26 @@ mod tests {
         policy.next_id = u64::MAX;
         assert_eq!(policy.begin(62000).err(), Some(PolicyError::Exhausted));
         assert_eq!(policy.status(), Status::Disabled);
+    }
+}
+
+impl core::fmt::Debug for Policy {
+    /// Report pending save state without exposing either settings snapshot.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("Policy")
+            .field("enabled", &self.enabled)
+            .field("attempts", &self.attempts)
+            .field("uncertain", &self.uncertain)
+            .field("in_flight_is_some", &self.in_flight.is_some())
+            .finish_non_exhaustive()
     }
 }

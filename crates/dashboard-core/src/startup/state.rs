@@ -30,6 +30,7 @@ pub enum Exit {
 }
 
 /// At most one identity waits for its first completed phase frame. No buffer owner.
+#[derive(Debug)]
 pub struct Startup {
     /// Current presentation phase; Dashboard is terminal for normal advance calls.
     phase: Phase,
@@ -268,3 +269,6 @@ impl Startup {
         }
     }
 }
+
+/// A startup frame and its completion belong to a single timeline.
+impl !Copy for Startup {}

@@ -602,3 +602,23 @@ mod tests {
         assert_eq!(histogram.quantile(99), Some(Bounds { lower: 0, upper: 0 }));
     }
 }
+
+impl<const N: usize> core::fmt::Debug for Histogram<N> {
+    /// Show acceptance and overflow counts without reconstructing the compressed bins.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("Histogram")
+            .field("count", &self.count)
+            .field("overflow", &self.overflow)
+            .field("rejected", &self.rejected)
+            .finish_non_exhaustive()
+    }
+}

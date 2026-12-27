@@ -219,6 +219,7 @@ pub fn scroll_after(
 }
 
 /// Sampled-level debounce with no boot/reconnect press event and no clock-regression effects.
+#[derive(Debug)]
 pub struct DebouncedButton {
     /// Last accepted pressed level; None before the initial sample.
     stable: Option<bool>,
@@ -307,6 +308,7 @@ pub struct ButtonEdges {
 
 /// Stable press/release with a deferred short action and a two-second hold.
 /// Initial held/reconnected buttons are suppressed until a new accepted press.
+#[derive(Debug)]
 pub struct DeferredButton {
     /// Shared50ms press/release debounce and monotonic sample guard.
     button: DebouncedButton,
@@ -372,3 +374,21 @@ impl DeferredButton {
         }
     }
 }
+
+impl core::fmt::Debug for EncoderEvents {
+    /// Keep mailbox contents opaque so formatting never enters an IRQ critical section.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter.debug_struct("EncoderEvents").finish_non_exhaustive()
+    }
+}
+
+/// Copying an armed transition could publish a second button event.
+impl !Copy for DebouncedButton {}

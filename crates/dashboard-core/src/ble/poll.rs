@@ -62,6 +62,7 @@ pub struct Latency {
 }
 
 /// Fixed-capacity round-robin due-channel scheduler with at most one active transaction.
+#[derive(Debug)]
 pub struct Scheduler<const N: usize> {
     /// Nonzero session identity shared by all tickets this instance issues.
     epoch: u64,

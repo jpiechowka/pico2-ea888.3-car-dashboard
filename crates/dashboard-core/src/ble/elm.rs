@@ -197,3 +197,22 @@ mod tests {
         assert_eq!(frame(&line), Err(Error::Overflow));
     }
 }
+
+impl core::fmt::Debug for Parser {
+    /// Expose retained length and poison state without the adapter reply.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("Parser")
+            .field("line_len", &self.line.len())
+            .field("failed", &self.failed)
+            .finish_non_exhaustive()
+    }
+}

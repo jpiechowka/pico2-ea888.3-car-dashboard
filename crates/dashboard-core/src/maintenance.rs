@@ -86,6 +86,7 @@ impl Error {
 }
 
 /// Current request phase and its bounded acknowledgment/timing state.
+#[derive(Debug)]
 struct Active {
     /// Immutable request paired with the active Park/Resume phase.
     command: Command,
@@ -101,6 +102,7 @@ struct Active {
 }
 /// Short mutex-protected state operations for a single maintenance initiator.
 /// This checks declarations/acknowledgments, not physical peripheral quiescence.
+#[derive(Debug)]
 pub struct Gate {
     /// Greatest admitted supervisor generation, retained after completion.
     last_generation: u64,
@@ -184,8 +186,8 @@ impl Gate {
             return false;
         }
         active.seen |= owner.bit();
-        if !success {
-            active.error.get_or_insert(Error::Owner);
+        if !success && active.error.is_none() {
+            active.error = Some(Error::Owner);
         }
         true
     }

@@ -284,6 +284,6 @@ pub(crate) fn valid_degrees(degrees: f32) -> bool {
 }
 
 /// Preserves the agreed single-observation layout on host, Wasm and ARM.
-const _: () = assert!(core::mem::size_of::<CylinderObservation>() == 32);
+const _: () = assert!(size_of::<CylinderObservation>() == 32);
 /// Preserves the complete publication/owner allocation budget for all four cylinders.
-const _: () = assert!(core::mem::size_of::<IgnitionSnapshot>() == 128);
+const _: () = assert!(size_of::<IgnitionSnapshot>() == 128);

@@ -519,3 +519,23 @@ impl Client {
         }
     }
 }
+
+impl core::fmt::Debug for Client {
+    /// Show active request generation and transport health without exposing data.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("Client")
+            .field("generation", &self.generation)
+            .field("wire_fault", &self.wire_fault)
+            .field("active_is_some", &self.active.is_some())
+            .finish_non_exhaustive()
+    }
+}

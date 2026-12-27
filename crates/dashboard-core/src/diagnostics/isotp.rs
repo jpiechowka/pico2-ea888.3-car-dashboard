@@ -502,3 +502,23 @@ mod tests {
         assert_eq!(rx.on_frame_ref(&frame(&[1, 5]), 5, 90), Ok(RxEventRef::Complete(&[5])));
     }
 }
+
+impl core::fmt::Debug for IsoTpRx {
+    /// Report reassembly timing, length and sequence without exposing data bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("IsoTpRx")
+            .field("last_ms", &self.last_ms)
+            .field("total", &self.total)
+            .field("next_sequence", &self.next_sequence)
+            .finish_non_exhaustive()
+    }
+}

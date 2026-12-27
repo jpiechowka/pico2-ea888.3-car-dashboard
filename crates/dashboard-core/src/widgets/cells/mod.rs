@@ -8,13 +8,13 @@ mod lambda;
 /// Temperature, optional average and extrema drawing.
 mod temp;
 
-pub use battery::draw_batt_cell;
-pub use boost::draw_boost_cell;
 use embedded_graphics::mono_font::MonoTextStyle;
 use embedded_graphics::pixelcolor::Rgb565;
-pub use lambda::draw_lambda_cell;
-pub use temp::{draw_temp_cell, temp_uses_medium_font};
 
+pub use self::battery::draw_batt_cell;
+pub use self::boost::draw_boost_cell;
+pub use self::lambda::draw_lambda_cell;
+pub use self::temp::{draw_temp_cell, temp_uses_medium_font};
 use crate::ui::{
     BLACK,
     LABEL_STYLE_BLACK,
@@ -27,6 +27,7 @@ use crate::ui::{
 };
 
 /// Borrowed acquisition statistics for a synchronous legacy cell draw.
+#[derive(Debug)]
 pub struct SensorDisplayData<'a> {
     /// `Some(true)` rising, `Some(false)` falling, `None` no eligible trend arrow.
     pub trend: Option<bool>,
@@ -39,7 +40,7 @@ pub struct SensorDisplayData<'a> {
 }
 
 /// Returns black/white foreground selected by shared RGB565 luma for `bg_color`.
-pub fn label_color_for_bg(bg_color: Rgb565) -> Rgb565 { crate::ui::colors::readable_foreground(bg_color) }
+fn label_color_for_bg(bg_color: Rgb565) -> Rgb565 { crate::ui::colors::readable_foreground(bg_color) }
 
 #[inline]
 /// Returns yellow for white `base_text`, otherwise black, to mark a recent peak.

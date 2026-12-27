@@ -17,10 +17,10 @@ pub const LEFT_ALIGNED: TextStyle = TextStyleBuilder::new().alignment(Alignment:
 pub const RIGHT_ALIGNED: TextStyle = TextStyleBuilder::new().alignment(Alignment::Right).build();
 
 /// Six-by-ten-pixel ASCII label font.
-pub const LABEL_FONT: &MonoFont = &FONT_6X10;
+pub const LABEL_FONT: &MonoFont<'static> = &FONT_6X10;
 
 /// ProFont24-point value font; point name is not a pixel-width promise.
-pub const VALUE_FONT: &MonoFont = &PROFONT_24_POINT;
+pub const VALUE_FONT: &MonoFont<'static> = &PROFONT_24_POINT;
 
 /// Transparent6x10 ASCII labels with white foreground.
 pub const LABEL_STYLE_WHITE: MonoTextStyle<'static, Rgb565> = MonoTextStyle::new(&FONT_6X10, WHITE);
@@ -41,4 +41,4 @@ pub const VALUE_STYLE_WHITE: MonoTextStyle<'static, Rgb565> = MonoTextStyle::new
 pub const VALUE_STYLE_BLACK: MonoTextStyle<'static, Rgb565> = MonoTextStyle::new(&PROFONT_24_POINT, BLACK);
 
 /// ProFont18-point alternate value font for tighter layouts.
-pub const VALUE_FONT_MEDIUM: &MonoFont = &PROFONT_18_POINT;
+pub const VALUE_FONT_MEDIUM: &MonoFont<'static> = &PROFONT_18_POINT;

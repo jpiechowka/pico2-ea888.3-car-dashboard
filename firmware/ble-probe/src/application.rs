@@ -117,7 +117,11 @@ pub async fn run(spawner: Spawner) {
             &mut *core::ptr::addr_of_mut!(BLE_PROBE_CORE1_STACK),
         )
     };
-    metrics::init(stack.mem.as_ptr() as u32, stack.mem.len() as u32);
+    metrics::init(
+        dashboard_pico2::memory::core0_stack_bounds(),
+        stack.mem.as_ptr().addr() as u32,
+        stack.mem.len() as u32,
+    );
     assert!(bridge::FREE.try_send(frame0).is_ok());
     assert!(bridge::FREE.try_send(frame1).is_ok());
     assert!(bridge::BOOT.try_send(boot).is_ok());

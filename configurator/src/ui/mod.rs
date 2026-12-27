@@ -838,83 +838,10 @@ pub fn Studio() -> impl IntoView {
             on:pointerup=move |e| stage::drag_end(ui,e) on:pointercancel=move |e| {stage::cancel_event(ui,e);simulation::cancel(ui);}
             on:lostpointercapture=move |e| {stage::cancel_event(ui,e);simulation::cancel(ui);}
             on:keydown=move |e| { if e.key() == "Escape" { stage::cancel(ui); widget_menu::close(ui, true); } }>
-            <header class="masthead">
-                <a class="brand" href="./" aria-label="EA888 View Studio"><b>"EA"<span>"888"</span></b><div>"VIEW STUDIO"<small>"PICO 2 W / DNUC"</small></div></a>
-                <div class="device-spec"><span class="dot"></span>{move ||format!("{} × {}",ui.pixel_geometry.get().width(),ui.pixel_geometry.get().height())}<span>{move ||format!("{} × {} GRID",ui.pixel_geometry.get().columns(),ui.pixel_geometry.get().rows())}</span></div>
-                <div class="header-actions">
-                    <command_palette::CommandPalette ui/>
-                    <button title="Undo accepted edit" disabled=move || ui.editor.with(|e| Command::Undo.availability(e, e.stamp()).is_some()) on:click=move |_| { command_palette::execute_current(ui, Command::Undo); }>"↶ Undo"</button>
-                    <button title="Redo accepted edit" disabled=move || ui.editor.with(|e| Command::Redo.availability(e, e.stamp()).is_some()) on:click=move |_| { command_palette::execute_current(ui, Command::Redo); }>"↷ Redo"</button>
-                    <button class="primary" disabled=move || ui.snapshot_blocked() on:click=move |_| project_io::export(ui,dashboard_config_tools::project::ExportMode::Complete)>"Export project"<span>"↗"</span></button>
-                </div>
-            </header>
+            {masthead(ui)}
             <workspaces::WorkspaceTabs ui/>
             <fields::DiagnosticFocus ui/>
-            <div class="workspace-layout" data-workspace=move ||ui.workspace.with(|s|s.active().id())>
-                <section class="workspace-panel views-panel" id="studio-panel-views" role="tabpanel" aria-labelledby="studio-tab-views" tabindex="0" hidden=move ||ui.workspace.with(|s|s.active()!=Workspace::Views)>
-                    <Library ui/>
-                    <main class="view-settings">
-                        <div class="section-heading"><div><p class="eyebrow">"YOUR DASHBOARD"</p><h1>"Build your view."</h1></div><span class="chip">{move ||ui.editor.with(|e|format!("{} / 8 views",e.preview().config().views.len()))}</span></div>
-                        <Views ui/>
-                    <div class="draft-alert" hidden=move || !ui.invalid() role="alert">
-                        <strong>"INVALID PREVIEW · inspection only"</strong>
-                        <p>{move || ui.editor.with(|e| e.draft_error().map(error_text).unwrap_or_default())}</p>
-                        <p>"Rejected labels, styles and sizes are shown, including overlaps. Outside-grid positions project to the nearest valid position. Invalid numbers use safe bounds; source and fuel use the last valid settings. Parsed widget and band colours are shown even when unreadable. Edited warning colours show a sample popup. Live warning simulation is suspended. Unsupported glyphs appear as ? and long text is clipped. Exact rejected inputs and fallbacks are listed below."</p>
-                        <p>{move ||if ui.layout_locked(){"Repair highlighted values or change the affected option, reference mode, band or control binding. Unrelated raw text stays visible; saving and export unlock only when every error is resolved. Discard returns to the accepted configuration."}else{"Repair fields or options, drag, resize or remove widgets. Right-click an overlap to select a covered widget. Save and export unlock once every error is resolved."}}</p>
-                        <ul class="draft-details">{move ||ui.editor.with(|e|e.diagnostic().map(|draft|draft.descriptions(e.preview()).into_iter().map(|line|view!{<li>{line}</li>}).collect_view()))}</ul>
-                        <button on:click=move |_| { ui.run(Editor::discard_raw); }>"Discard invalid edits"</button>
-                    </div>
-                    </main>
-                </section>
-                <section class="workspace-panel settings-panel" id="studio-panel-device" role="tabpanel" aria-labelledby="studio-tab-device" tabindex="0" hidden=move ||ui.workspace.with(|s|s.active()!=Workspace::Device)>
-                    <Group ui group=GroupId::Bindings><orientation::Picker ui scope=orientation::Scope::Device/><controls::DeviceControls ui/></Group>
-                    <Group ui group=GroupId::Ble><ble::BlePanel ui/></Group>
-                    <Group ui group=GroupId::Indicator><led::LedPanel ui/></Group>
-                    <startup::Panel ui/>
-                    <div class="resource-navigation"><p>"Review configuration resources in Diagnostics and firmware artifacts in Build & Flash."</p><button on:click=move |_|workspaces::activate(ui,Workspace::BuildFlash)>"Open Build & Flash"</button></div>
-                </section>
-                <section class="workspace-panel settings-panel" id="studio-panel-data-warnings" role="tabpanel" aria-labelledby="studio-tab-data-warnings" tabindex="0" hidden=move ||ui.workspace.with(|s|s.active()!=Workspace::DataWarnings)>
-                    <h1>"Data & warnings"</h1>
-                    <Group ui group=GroupId::Channels><workspaces::ChannelHistory ui/></Group>
-                    <Group ui group=GroupId::Sources><SourceSettings ui/></Group>
-                    <Group ui group=GroupId::Fuel><FuelSettings ui/></Group>
-                    <Group ui group=GroupId::CombinedWarnings><WarningSettingsPanel ui/><workspaces::RuleSummary ui/></Group>
-                </section>
-                <section class="workspace-panel settings-panel" id="studio-panel-diagnostics" role="tabpanel" aria-labelledby="studio-tab-diagnostics" tabindex="0" hidden=move ||ui.workspace.with(|s|s.active()!=Workspace::Diagnostics)>
-                    <h1>"Diagnostics"</h1>
-                    <event_log::EventLog ui/>
-                    <Group ui group=GroupId::Simulation><controls::SimulationControls ui/><ble::BleSimulationPanel ui/></Group>
-                    <Group ui group=GroupId::Files><io::Files ui/></Group>
-                    <Group ui group=GroupId::Measurements><resources::Resources ui/></Group>
-                </section>
-                <section class="workspace-panel settings-panel" id="studio-panel-ecu-reference" role="tabpanel" aria-labelledby="studio-tab-ecu-reference" tabindex="0" hidden=move ||ui.workspace.with(|s|s.active()!=Workspace::EcuReference)><ecu_reference::ReferenceWorkspace ui/></section>
-                <section class="workspace-panel settings-panel" id="studio-panel-build-flash" role="tabpanel" aria-labelledby="studio-tab-build-flash" tabindex="0" hidden=move ||ui.workspace.with(|s|s.active()!=Workspace::BuildFlash)><build_flash::BuildFlash ui/></section>
-                <section class="preview-dock" id="studio-preview-dock" aria-label="Persistent display preview">
-                    <workspaces::InspectionDetail ui/>
-                    <div class="preview-mode"><button id="studio-mode-appearance" class:active=move ||ui.dock.mode.get()==PreviewMode::Appearance on:click=move |_|{stage::cancel(ui);simulation::cancel(ui);ui.dock.mode.set(PreviewMode::Appearance);}>"Appearance"</button><button id="studio-mode-simulation" class:active=move ||ui.dock.mode.get()==PreviewMode::Simulation on:click=move |_|{stage::cancel(ui);simulation::cancel(ui);ui.dock.mode.set(PreviewMode::Simulation);workspaces::open(ui,Workspace::Diagnostics,GroupId::Simulation);}>"Simulation"</button></div>
-                    <div hidden=move ||ui.dock.mode.get()!=PreviewMode::Appearance>
-                    <div class="preview-toolbar"><span><i class="status-light"></i>"SYNTHETIC PREVIEW"</span><div>
-                        <button class:active=move || ui.psi.get() on:click=move |_| {ui.input_started();ui.psi.update(|v| *v = !*v);}>{move || if ui.psi.get() { "PSI / bar" } else { "bar / PSI" }}</button>
-                        <button class:active=move || ui.warnings.get() on:click=move |_| {ui.input_started();ui.warnings.update(|v| *v = !*v);}>"Warnings"</button>
-                        <button class:active=move ||ui.playing.get() on:click=move |_|ui.playing.update(|v|*v = !*v)>{move ||if ui.playing.get(){"Pause"}else{"Play"}}</button>
-                        <button title="Advance synthetic demo values by one second" disabled=move ||ui.playing.get() on:click=move |_| {ui.input_started();ui.sample_ms.update(|t| *t=t.saturating_add(1000));}>"Next sample →"</button>
-                    </div></div>
-                    <label class="preview-samples">"Test values"
-                        <select aria-label="Preview test values" on:change=move |event|{
-                            use dashboard_configurator::preview::SampleSet;
-                            ui.input_started();
-                            ui.sample_set.set(match event_target_value(&event).as_str(){"minimum"=>SampleSet::Minimum,"maximum"=>SampleSet::Maximum,"width"=>SampleSet::WidthStress,"zero"=>SampleSet::Zero,_=>SampleSet::Demo});
-                        }>
-                            <option value="demo">"Animated demo"</option><option value="minimum">"Channel minima"</option><option value="maximum">"Channel maxima"</option><option value="width">"Extreme digit widths"</option><option value="zero">"Zero / unavailable AFR"</option>
-                        </select><span>"Synthetic only · not operating limits"</span>
-                    </label>
-                    </div>
-                    <startup::Playback ui/>
-                    <stage::Canvas ui/>
-                    <div class="canvas-caption"><span>{move ||if ui.dock.mode.get()==PreviewMode::Appearance && ui.workspace.with(|s|s.active()==Workspace::Views){"Drag to place · right-click for actions · arrows to move · Esc to cancel"}else{"Synthetic device display · controls in Diagnostics"}}</span><span>{move ||if ui.dock.mode.get()==PreviewMode::Appearance{format!("Appearance preview render {:.1} ms",ui.render_ms.get())}else{"Synthetic frame · no physical timing measurement".into()}}</span></div>
-                </section>
-                <Inspector ui/>
-            </div>
+            {workspace_layout(ui)}
             <footer class="statusbar"><div><span class="dot" class:error=move || ui.inspection_active()></span><span>{move || ui.save_label()}</span><span>{move ||json_editor::label(ui)}</span>
                 <button disabled=move || ui.snapshot_blocked() on:click=move |_| io::save(ui,true)>"Save here"</button></div>
                 <span>{move || match ui.resource_report() {
@@ -926,6 +853,149 @@ pub fn Studio() -> impl IntoView {
             <widget_menu::Popup ui/>
         </div>
     }
+}
+
+/// Return `ui`'s project actions, command palette and live display dimensions.
+fn masthead(ui: Ui) -> AnyView {
+    view! {
+        <header class="masthead">
+            <a class="brand" href="./" aria-label="EA888 View Studio"><b>"EA"<span>"888"</span></b><div>"VIEW STUDIO"<small>"PICO 2 W / DNUC"</small></div></a>
+            <div class="device-spec"><span class="dot"></span>{move ||format!("{} × {}",ui.pixel_geometry.get().width(),ui.pixel_geometry.get().height())}<span>{move ||format!("{} × {} GRID",ui.pixel_geometry.get().columns(),ui.pixel_geometry.get().rows())}</span></div>
+            <div class="header-actions">
+                <command_palette::CommandPalette ui/>
+                <button title="Undo accepted edit" disabled=move || ui.editor.with(|e| Command::Undo.availability(e, e.stamp()).is_some()) on:click=move |_| { command_palette::execute_current(ui, Command::Undo); }>"↶ Undo"</button>
+                <button title="Redo accepted edit" disabled=move || ui.editor.with(|e| Command::Redo.availability(e, e.stamp()).is_some()) on:click=move |_| { command_palette::execute_current(ui, Command::Redo); }>"↷ Redo"</button>
+                <button class="primary" disabled=move || ui.snapshot_blocked() on:click=move |_| project_io::export(ui,dashboard_config_tools::project::ExportMode::Complete)>"Export project"<span>"↗"</span></button>
+            </div>
+        </header>
+    }.into_any()
+}
+
+/// Return all workspaces for `ui` with a shared inspector and a single preview dock.
+///
+/// These are eager children of the same mount. Leptos carries each concrete
+/// view's nested callbacks by value. Erasing each completed section keeps
+/// that aggregate out of the parent Wasm frame without remounting hidden tabs.
+/// The browser suite's [`persistent_panel_cases`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/ui/browser_tests.rs)
+/// checks that the same canvas and invalid startup input survive a tab cycle.
+fn workspace_layout(ui: Ui) -> AnyView {
+    view! {
+        <div class="workspace-layout" data-workspace=move ||ui.workspace.with(|s|s.active().id())>
+            {views_panel(ui)}
+            {device_panel(ui)}
+            {data_panel(ui)}
+            {diagnostics_panel(ui)}
+            {ecu_panel(ui)}
+            {build_panel(ui)}
+            {preview_dock(ui)}
+            <Inspector ui/>
+        </div>
+    }
+    .into_any()
+}
+
+/// Return the views panel, including `ui`'s candidate repair controls and widget library.
+fn views_panel(ui: Ui) -> AnyView {
+    view! {
+        <section class="workspace-panel views-panel" id="studio-panel-views" role="tabpanel" aria-labelledby="studio-tab-views" tabindex="0" hidden=move ||ui.workspace.with(|s|s.active()!=Workspace::Views)>
+            <Library ui/>
+            <main class="view-settings">
+                <div class="section-heading"><div><p class="eyebrow">"YOUR DASHBOARD"</p><h1>"Build your view."</h1></div><span class="chip">{move ||ui.editor.with(|e|format!("{} / 8 views",e.preview().config().views.len()))}</span></div>
+                <Views ui/>
+            <div class="draft-alert" hidden=move || !ui.invalid() role="alert">
+                <strong>"INVALID PREVIEW · inspection only"</strong>
+                <p>{move || ui.editor.with(|e| e.draft_error().map(error_text).unwrap_or_default())}</p>
+                <p>"Rejected labels, styles and sizes are shown, including overlaps. Outside-grid positions project to the nearest valid position. Invalid numbers use safe bounds; source and fuel use the last valid settings. Parsed widget and band colours are shown even when unreadable. Edited warning colours show a sample popup. Live warning simulation is suspended. Unsupported glyphs appear as ? and long text is clipped. Exact rejected inputs and fallbacks are listed below."</p>
+                <p>{move ||if ui.layout_locked(){"Repair highlighted values or change the affected option, reference mode, band or control binding. Unrelated raw text stays visible; saving and export unlock only when every error is resolved. Discard returns to the accepted configuration."}else{"Repair fields or options, drag, resize or remove widgets. Right-click an overlap to select a covered widget. Save and export unlock once every error is resolved."}}</p>
+                <ul class="draft-details">{move ||ui.editor.with(|e|e.diagnostic().map(|draft|draft.descriptions(e.preview()).into_iter().map(|line|view!{<li>{line}</li>}).collect_view()))}</ul>
+                <button on:click=move |_| { ui.run(Editor::discard_raw); }>"Discard invalid edits"</button>
+            </div>
+            </main>
+        </section>
+    }.into_any()
+}
+
+/// Return `ui`'s persistent device, indicator and startup settings without recreating editor state.
+fn device_panel(ui: Ui) -> AnyView {
+    view! {
+        <section class="workspace-panel settings-panel" id="studio-panel-device" role="tabpanel" aria-labelledby="studio-tab-device" tabindex="0" hidden=move ||ui.workspace.with(|s|s.active()!=Workspace::Device)>
+            <Group ui group=GroupId::Bindings><orientation::Picker ui scope=orientation::Scope::Device/><controls::DeviceControls ui/></Group>
+            <Group ui group=GroupId::Ble><ble::BlePanel ui/></Group>
+            <Group ui group=GroupId::Indicator><led::LedPanel ui/></Group>
+            <startup::Panel ui/>
+            <div class="resource-navigation"><p>"Review configuration resources in Diagnostics and firmware artifacts in Build & Flash."</p><button on:click=move |_|workspaces::activate(ui,Workspace::BuildFlash)>"Open Build & Flash"</button></div>
+        </section>
+    }.into_any()
+}
+
+/// Return `ui`'s data and warning panels with the existing group preference owners.
+fn data_panel(ui: Ui) -> AnyView {
+    view! {
+        <section class="workspace-panel settings-panel" id="studio-panel-data-warnings" role="tabpanel" aria-labelledby="studio-tab-data-warnings" tabindex="0" hidden=move ||ui.workspace.with(|s|s.active()!=Workspace::DataWarnings)>
+            <h1>"Data & warnings"</h1>
+            <Group ui group=GroupId::Channels><workspaces::ChannelHistory ui/></Group>
+            <Group ui group=GroupId::Sources><SourceSettings ui/></Group>
+            <Group ui group=GroupId::Fuel><FuelSettings ui/></Group>
+            <Group ui group=GroupId::CombinedWarnings><WarningSettingsPanel ui/><workspaces::RuleSummary ui/></Group>
+        </section>
+    }.into_any()
+}
+
+/// Return `ui`'s diagnostics and simulation controls, retaining real file and measurement handlers.
+fn diagnostics_panel(ui: Ui) -> AnyView {
+    view! {
+        <section class="workspace-panel settings-panel" id="studio-panel-diagnostics" role="tabpanel" aria-labelledby="studio-tab-diagnostics" tabindex="0" hidden=move ||ui.workspace.with(|s|s.active()!=Workspace::Diagnostics)>
+            <h1>"Diagnostics"</h1>
+            <event_log::EventLog ui/>
+            <Group ui group=GroupId::Simulation><controls::SimulationControls ui/><ble::BleSimulationPanel ui/></Group>
+            <Group ui group=GroupId::Files><io::Files ui/></Group>
+            <Group ui group=GroupId::Measurements><resources::Resources ui/></Group>
+        </section>
+    }.into_any()
+}
+
+/// Return the offline reference panel for `ui` without changing the persistent preview.
+fn ecu_panel(ui: Ui) -> AnyView {
+    view! {
+        <section class="workspace-panel settings-panel" id="studio-panel-ecu-reference" role="tabpanel" aria-labelledby="studio-tab-ecu-reference" tabindex="0" hidden=move ||ui.workspace.with(|s|s.active()!=Workspace::EcuReference)><ecu_reference::ReferenceWorkspace ui/></section>
+    }.into_any()
+}
+
+/// Return `ui`'s Build & Flash panel. Mounting it does not start a build or device operation.
+fn build_panel(ui: Ui) -> AnyView {
+    view! {
+        <section class="workspace-panel settings-panel" id="studio-panel-build-flash" role="tabpanel" aria-labelledby="studio-tab-build-flash" tabindex="0" hidden=move ||ui.workspace.with(|s|s.active()!=Workspace::BuildFlash)><build_flash::BuildFlash ui/></section>
+    }.into_any()
+}
+
+/// Return `ui`'s single persistent preview, sharing its canvas and playback controls across workspaces.
+fn preview_dock(ui: Ui) -> AnyView {
+    view! {
+        <section class="preview-dock" id="studio-preview-dock" aria-label="Persistent display preview">
+            <workspaces::InspectionDetail ui/>
+            <div class="preview-mode"><button id="studio-mode-appearance" class:active=move ||ui.dock.mode.get()==PreviewMode::Appearance on:click=move |_|{stage::cancel(ui);simulation::cancel(ui);ui.dock.mode.set(PreviewMode::Appearance);}>"Appearance"</button><button id="studio-mode-simulation" class:active=move ||ui.dock.mode.get()==PreviewMode::Simulation on:click=move |_|{stage::cancel(ui);simulation::cancel(ui);ui.dock.mode.set(PreviewMode::Simulation);workspaces::open(ui,Workspace::Diagnostics,GroupId::Simulation);}>"Simulation"</button></div>
+            <div hidden=move ||ui.dock.mode.get()!=PreviewMode::Appearance>
+            <div class="preview-toolbar"><span><i class="status-light"></i>"SYNTHETIC PREVIEW"</span><div>
+                <button class:active=move || ui.psi.get() on:click=move |_| {ui.input_started();ui.psi.update(|v| *v = !*v);}>{move || if ui.psi.get() { "PSI / bar" } else { "bar / PSI" }}</button>
+                <button class:active=move || ui.warnings.get() on:click=move |_| {ui.input_started();ui.warnings.update(|v| *v = !*v);}>"Warnings"</button>
+                <button class:active=move ||ui.playing.get() on:click=move |_|ui.playing.update(|v|*v = !*v)>{move ||if ui.playing.get(){"Pause"}else{"Play"}}</button>
+                <button title="Advance synthetic demo values by one second" disabled=move ||ui.playing.get() on:click=move |_| {ui.input_started();ui.sample_ms.update(|t| *t=t.saturating_add(1000));}>"Next sample →"</button>
+            </div></div>
+            <label class="preview-samples">"Test values"
+                <select aria-label="Preview test values" on:change=move |event|{
+                    use dashboard_configurator::preview::SampleSet;
+                    ui.input_started();
+                    ui.sample_set.set(match event_target_value(&event).as_str(){"minimum"=>SampleSet::Minimum,"maximum"=>SampleSet::Maximum,"width"=>SampleSet::WidthStress,"zero"=>SampleSet::Zero,_=>SampleSet::Demo});
+                }>
+                    <option value="demo">"Animated demo"</option><option value="minimum">"Channel minima"</option><option value="maximum">"Channel maxima"</option><option value="width">"Extreme digit widths"</option><option value="zero">"Zero / unavailable AFR"</option>
+                </select><span>"Synthetic only · not operating limits"</span>
+            </label>
+            </div>
+            <startup::Playback ui/>
+            <stage::Canvas ui/>
+            <div class="canvas-caption"><span>{move ||if ui.dock.mode.get()==PreviewMode::Appearance && ui.workspace.with(|s|s.active()==Workspace::Views){"Drag to place · right-click for actions · arrows to move · Esc to cancel"}else{"Synthetic device display · controls in Diagnostics"}}</span><span>{move ||if ui.dock.mode.get()==PreviewMode::Appearance{format!("Appearance preview render {:.1} ms",ui.render_ms.get())}else{"Synthetic frame · no physical timing measurement".into()}}</span></div>
+        </section>
+    }.into_any()
 }
 
 /// Returns accepted view navigation and inspected-view fields for `ui`; selection,

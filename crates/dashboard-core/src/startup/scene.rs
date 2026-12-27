@@ -25,6 +25,7 @@ const RED: Rgb565 = Rgb565::new(29, 7, 5);
 
 #[derive(Clone, Copy)]
 /// Caller-owned initialization facts displayed without initiating acquisition or I/O.
+#[derive(Debug)]
 pub struct StartupFacts {
     /// Already classified acquisition/adapter state; demo is explicitly labeled synthetic.
     pub vehicle: VehicleStatus,
@@ -125,14 +126,13 @@ fn text(
 ) {
     if portrait(d) && value == "TAP TO SKIP  /  HOLD Y TO RECOVER" {
         for (label, baseline) in [("TAP TO SKIP", 284), ("HOLD Y TO RECOVER", 298)] {
-            Text::with_alignment(
+            let Ok(_cursor) = Text::with_alignment(
                 label,
                 Point::new(120, baseline),
                 MonoTextStyle::new(&FONT_6X10, color),
                 Alignment::Center,
             )
-            .draw(d)
-            .ok();
+            .draw(d);
         }
         return;
     }

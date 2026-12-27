@@ -208,3 +208,21 @@ mod address_tests {
         }
     }
 }
+
+impl core::fmt::Debug for AdFields<'_> {
+    /// Only the remaining byte count is printed, never untrusted advertising data.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("AdFields")
+            .field("remaining_len", &self.remaining.len())
+            .finish_non_exhaustive()
+    }
+}

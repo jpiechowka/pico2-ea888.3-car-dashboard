@@ -13,6 +13,7 @@ pub enum CycleError {
 }
 /// Checked cycle-segment accumulator; caller must independently bound wall time
 /// to exclude a complete counter wrap and establish counter availability.
+#[derive(Debug)]
 pub struct CycleSegments {
     /// Raw wrapping counter at segment start, or `None` during excluded suspension.
     start: Option<u32>,
@@ -71,3 +72,6 @@ impl CycleSegments {
         Ok(())
     }
 }
+
+/// Duplicating an active segment would count its cycles twice.
+impl !Copy for CycleSegments {}

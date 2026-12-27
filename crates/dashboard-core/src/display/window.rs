@@ -256,3 +256,24 @@ mod tests {
         assert_eq!(window.sequence, u64::MAX);
     }
 }
+
+impl core::fmt::Debug for FrameWindow {
+    /// Show completed frame counters and timing without traversing all metrics.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("FrameWindow")
+            .field("sequence", &self.sequence)
+            .field("frames", &self.frames)
+            .field("last_us", &self.last_us)
+            .field("rejected", &self.rejected)
+            .finish_non_exhaustive()
+    }
+}

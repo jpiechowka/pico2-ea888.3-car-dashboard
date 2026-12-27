@@ -13,7 +13,7 @@ pub struct PacketObservation {
     pub kind: ReportKind,
 }
 /// Latest admitted packet pair and retained name for one exact address/type identity.
-#[derive(Clone, Debug)]
+#[derive(Copy, Clone, Debug)]
 pub struct Device {
     /// Address and address type; both participate in catalogue equality.
     pub peer: Peer,
@@ -215,5 +215,23 @@ impl Catalog {
             device.advertisement = report.data;
             device.advertisement_meta = metadata;
         }
+    }
+}
+
+impl core::fmt::Debug for Catalog {
+    /// Report catalogue saturation without logging addresses or advertised names.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("Catalog")
+            .field("overflow_reports", &self.overflow_reports)
+            .finish_non_exhaustive()
     }
 }
