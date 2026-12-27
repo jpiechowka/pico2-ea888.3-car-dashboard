@@ -517,9 +517,17 @@ fn all_private_control_variants_and_step_tuples_fit_real_serializer() {
          bytes per peer"
     );
 }
-#[test]
-/// Native delegation binds the prepared image, distinct nonce, inherited context/action and nonreusable slot.
-fn native_second_peer_binds_prepared_image_nonce_context_and_action() {
+/// Return a bootstrap waiting for registration acknowledgment, its ledger and
+/// the matching continuation envelope. Message five was accepted at 4 ms.
+///
+/// # Errors
+///
+/// Return any admission error before a pending registration is established.
+///
+/// # Panics
+///
+/// The fixture requires two ordered native setup steps and valid test identities.
+fn pending_registration() -> Result<(SetupLeasePeers, SetupLedger, SetupLeaseEnvelope), Error> {
     let steps = setup_steps();
     let plan = SetupPlan::new(
         vec![
@@ -533,14 +541,13 @@ fn native_second_peer_binds_prepared_image_nonce_context_and_action() {
             },
         ],
         DelegationShape::Native,
-    )
-    .unwrap();
+    )?;
     let mut ledger = SetupLedger::new(plan);
     let mut peers = SetupLeasePeers::new(DelegationShape::Native);
     let mut e = envelope();
     e.role = SetupRole::Bootstrap;
-    peers.register(e.clone(), peer(), 0).unwrap();
-    let second_nonce = Nonce::new(&"c".repeat(64)).unwrap();
+    peers.register(e.clone(), peer(), 0)?;
+    let second_nonce = Nonce::new(&"c".repeat(64))?;
     for (i, (direction, body)) in [
         (
             SetupDirection::PeerToOwner,
@@ -568,34 +575,107 @@ fn native_second_peer_binds_prepared_image_nonce_context_and_action() {
             SetupDirection::PeerToOwner,
             SetupLeaseMessage::RegisterContinuation { peer: peer() },
         ),
-        (
-            SetupDirection::OwnerToPeer,
-            SetupLeaseMessage::ContinuationRegistered { peer_slot: 1 },
-        ),
     ]
     .into_iter()
     .enumerate()
     {
+        let at = u16::try_from(i).map_err(|_| Error::Bounds)?;
+        let number = at.checked_add(1).ok_or(Error::Bounds)?;
         peers
-            .peer_mut(0)
-            .unwrap()
-            .accept(direction, &frame(i as u16 + 1, body), i as u64, &mut ledger)
-            .unwrap();
+            .peer_mut(0)?
+            .accept(direction, &frame(number, body), u64::from(at), &mut ledger)?;
     }
     let mut child = envelope();
     child.peer_slot = 1;
     child.nonce = second_nonce;
+    Ok((peers, ledger, child))
+}
+
+/// Return message six with an owner acknowledgment for the continuation slot.
+fn registration_ack() -> SetupLeaseFrame { frame(6, SetupLeaseMessage::ContinuationRegistered { peer_slot: 1 }) }
+
+#[test]
+/// Native delegation binds the prepared image, distinct nonce, inherited context/action and nonreusable slot.
+fn native_second_peer_binds_prepared_image_nonce_context_and_action() {
+    let (mut peers, mut ledger, child) = pending_registration().unwrap();
+    assert_eq!(
+        peers.register(child.clone(), peer(), 4),
+        Err(Error::InvalidState),
+        "the proposed identity alone grants no authority"
+    );
+    assert_eq!(
+        peers
+            .peer_mut(0)
+            .unwrap()
+            .accept(SetupDirection::OwnerToPeer, &registration_ack(), 5, &mut ledger),
+        Ok(()),
+        "the original pending registration remains intact"
+    );
     let mut bad = child.clone();
     bad.action = SetupAction::MissingRequired;
     assert!(peers.register(bad, peer(), 7).is_err());
     let mut bad = child.clone();
-    bad.nonce = e.nonce;
+    bad.nonce = envelope().nonce;
     assert!(peers.register(bad, peer(), 7).is_err());
     let mut bad = child.clone();
     bad.context.source_sha256 = Sha256::new("b".repeat(64)).unwrap();
     assert!(peers.register(bad, peer(), 7).is_err());
+    let mut reused_pid = peer();
+    reused_pid.creation_filetime_100ns = 1;
+    assert_eq!(peers.register(child.clone(), reused_pid, 7), Err(Error::InvalidState));
     peers.register(child.clone(), peer(), 7).unwrap();
     assert!(peers.register(child, peer(), 7).is_err());
+}
+
+/// Return success only when each terminal transition prevents child admission.
+///
+/// # Errors
+///
+/// Return unexpected bootstrap fixture or ledger errors.
+///
+/// # Panics
+///
+/// A lost owner, rejected request, wrong direction or expired acknowledgment
+/// must not leave the proposed child executable. Exactly 15 seconds is valid.
+#[test]
+fn registration_authority_requires_a_live_on_time_receipt() -> Result<(), Error> {
+    use SetupDirection::{OwnerToPeer, PeerToOwner};
+    let (mut peers, mut ledger, child) = pending_registration()?;
+    peers
+        .peer_mut(0)?
+        .accept(OwnerToPeer, &registration_ack(), 15_004, &mut ledger)?;
+    peers.register(child, peer(), 15_004)?;
+    for (direction, message, at, expected) in [
+        (OwnerToPeer, registration_ack(), 15_005, Err(Error::InvalidState)),
+        (PeerToOwner, registration_ack(), 5, Err(Error::InvalidState)),
+        (
+            OwnerToPeer,
+            frame(
+                6,
+                SetupLeaseMessage::Rejected {
+                    failure: SetupFailure::Cancelled,
+                },
+            ),
+            5,
+            Ok(()),
+        ),
+    ] {
+        let (mut peers, mut ledger, child) = pending_registration()?;
+        let parent = peers.peer_mut(0)?;
+        assert_eq!(parent.accept(direction, &message, at, &mut ledger), expected);
+        assert!(parent.closed(), "the bootstrap must retire");
+        assert_eq!(peers.register(child, peer(), at), Err(Error::InvalidState));
+    }
+    for acknowledged in [false, true] {
+        let (mut peers, mut ledger, child) = pending_registration()?;
+        let parent = peers.peer_mut(0)?;
+        if acknowledged {
+            parent.accept(OwnerToPeer, &registration_ack(), 5, &mut ledger)?;
+        }
+        parent.owner_lost(&mut ledger);
+        assert_eq!(peers.register(child, peer(), 6), Err(Error::InvalidState));
+    }
+    Ok(())
 }
 #[test]
 /// Wrong nonce or a 15001 ms handshake retires the peer; repeated/out-of-range slots and oversized prefixes fail.

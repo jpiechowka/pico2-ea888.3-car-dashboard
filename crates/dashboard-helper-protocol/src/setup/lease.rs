@@ -38,11 +38,8 @@ enum Phase {
         /// Bound continuation image digest.
         Sha256,
     ),
-    /// Waiting for owner registration acknowledgement.
-    Register(
-        /// Prepared continuation process/image identity.
-        SetupPeerIdentity,
-    ),
+    /// Waiting for the owner's acknowledgment of the exact pending peer.
+    Register,
     /// Waiting for owner result receipt.
     Result(
         /// Announced result-byte digest.
@@ -83,7 +80,8 @@ pub struct SetupLeasePeer {
     delegated_image: Option<Sha256>,
     /// Distinct prepared continuation capability, retained for its admission envelope.
     delegated_nonce: Option<Nonce>,
-    /// Registered continuation identity, matched when the second association is created.
+    /// Proposed continuation identity during Register, retained on acknowledgment.
+    /// Only a live parent with `registered` set may authorize the second peer.
     delegated_peer: Option<SetupPeerIdentity>,
 }
 impl SetupLeasePeer {
@@ -122,6 +120,19 @@ impl SetupLeasePeer {
     /// Return whether this association is permanently retired, regardless of success or failure.
     pub fn closed(&self) -> bool { self.phase == Phase::Closed }
 
+    /// Set `next` on this association. Retiring before acknowledgment drops
+    /// the pending identity, including on timeout, rejection and owner loss.
+    /// A registered identity remains as evidence but closed peers grant no authority.
+    fn transition(
+        &mut self,
+        next: Phase,
+    ) {
+        if next == Phase::Closed && !self.registered {
+            self.delegated_peer = None;
+        }
+        self.phase = next;
+    }
+
     /// Return the fixed ledger executor corresponding to the validated envelope slot.
     fn executor(&self) -> SetupExecutor {
         if self.envelope.peer_slot == 0 {
@@ -150,7 +161,7 @@ impl SetupLeasePeer {
                 Ok(())
             }
             Err(e) => {
-                self.phase = Phase::Closed;
+                self.transition(Phase::Closed);
                 ledger.stop(SetupFailure::InvalidState);
                 Err(e)
             }
@@ -162,7 +173,7 @@ impl SetupLeasePeer {
         &mut self,
         ledger: &mut SetupLedger,
     ) {
-        self.phase = Phase::Closed;
+        self.transition(Phase::Closed);
         ledger.stop(SetupFailure::OwnerLost);
     }
 
@@ -260,11 +271,16 @@ impl SetupLeasePeer {
             (Phase::Idle, PeerToOwner, RegisterContinuation { peer })
                 if self.prepared && !self.registered && self.delegated_image.as_ref() == Some(&peer.image_sha256) =>
             {
-                Phase::Register(peer.clone())
-            }
-            (Phase::Register(peer), OwnerToPeer, ContinuationRegistered { peer_slot: 1 }) => {
-                self.registered = true;
+                // Reserve the identity once. The old Register payload made
+                // the Wasm phase reserve space for a 48-byte variant even
+                // before registration. A proposal alone grants no authority.
                 self.delegated_peer = Some(peer.clone());
+                Phase::Register
+            }
+            (Phase::Register, OwnerToPeer, ContinuationRegistered { peer_slot: 1 })
+                if self.delegated_peer.is_some() && !self.registered =>
+            {
+                self.registered = true;
                 Phase::Idle
             }
             (Phase::Idle, PeerToOwner, ResultReady { result_sha256, .. })
@@ -300,7 +316,7 @@ impl SetupLeasePeer {
             }
             _ => return Err(Error::InvalidState),
         };
-        self.phase = next;
+        self.transition(next);
         self.pending_since = now_ms;
         self.records += 1;
         self.bytes += size;
