@@ -1,3 +1,16 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! In-place boot decoding parity, atomic publication and complete default restoration.
 use dashboard_config::*;
 
@@ -134,13 +147,13 @@ fn assert_same(
 fn current_corpus_matches_owned_decode_and_every_truncated_prefix() {
     let mut slot = ConfigSlot::new();
     let mut blend = customized();
-    blend.fuel = Fuel::EthanolBlend(Blend {
+    blend.fuel = Fuel::ethanol_blend(Blend {
         percent: 35.0,
         ..Blend::illustrative()
     });
     for c in [default_config(), customized(), blend, maximum()] {
         let bytes = raw(&c);
-        validate(c).unwrap();
+        assert!(validate(c).is_ok(), "admissible c rejected");
         assert_same(&mut slot, &bytes);
         for cut in 0..bytes.len() {
             assert_same(&mut slot, &bytes[..cut]);
@@ -287,22 +300,16 @@ fn slot_always_rejects_legacy_envelopes_and_current_envelope_legacy_payloads() {
 #[test]
 /// Republication allocates a new cache identity; clones preserve identity and serialized bytes remain equal.
 fn publications_have_distinct_runtime_identity_but_equal_wire_content() {
-    let mut slot = dashboard_config::ConfigSlot::new();
+    let mut slot = ConfigSlot::new();
     let first = slot.load_at_boot(b"").config.clone();
     let second = &slot.load_at_boot(b"").config;
     assert_eq!(first, *second);
-    assert_eq!(
-        first.cache_identity_status(),
-        dashboard_config::CacheIdentityStatus::Tracked
-    );
+    assert_eq!(first.cache_identity_status(), CacheIdentityStatus::Tracked);
     assert_ne!(first.cache_identity(), second.cache_identity());
     assert_eq!(first.cache_identity(), first.clone().cache_identity());
     let mut a = [0; 16384];
     let mut b = [0; 16384];
-    assert_eq!(
-        dashboard_config::encode(&first, &mut a).unwrap(),
-        dashboard_config::encode(second, &mut b).unwrap()
-    );
+    assert_eq!(encode(&first, &mut a).unwrap(), encode(second, &mut b).unwrap());
 }
 
 #[test]

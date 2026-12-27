@@ -337,16 +337,57 @@ pub fn definition(id: DefinitionId) -> Definition {
     }
 }
 
-/// Bounded source-selection outcome; runtime must separately admit transport/deployment/sample quality.
+/// Result of resolving one catalogue selection against a deployment route.
+///
+/// The selected definition identifies which source a diagnostic describes
+/// even if several candidates fail for the same reason. Only [`Self::Obd`]
+/// carries a schedule. It still requires separate transport, deployment and
+/// sample-quality checks.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{
+///     Channel,
+///     DefinitionId,
+///     Poll,
+///     SourceResolution,
+///     UnavailableReason,
+///     default_config,
+///     resolve_source,
+///     validate,
+/// };
+///
+/// let mut draft = default_config();
+/// let channel = Channel::Egt;
+/// let source = draft
+///     .sources
+///     .get_mut(channel.index())
+///     .ok_or("missing EGT slot")?;
+/// source.poll = Poll::EveryMs(1_000);
+/// let config = validate(draft).map_err(|_issue| "invalid settings")?;
+/// let result = resolve_source(&config, channel, 0x7E0, 0x7E8);
+/// assert_eq!(
+///     result,
+///     SourceResolution::Unavailable {
+///         definition: DefinitionId::UnresolvedEgt,
+///         reason: UnavailableReason::MissingRoute,
+///     },
+///     "enabling a period does not supply a route"
+/// );
+/// # Ok::<(), &'static str>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SourceResolution {
     /// Polling is off or the definition is disabled.
     Disabled,
     /// Selected polling cannot resolve to a supported generic OBD request.
-    Unavailable(
+    Unavailable {
+        /// Selected catalogue entry, including when a route check failed first.
+        definition: DefinitionId,
         /// First routing/documentary blocker encountered during resolution.
-        UnavailableReason,
-    ),
+        reason: UnavailableReason,
+    },
     /// Describes selection only. The live transport must additionally enforce
     /// deployment qualification, capability discovery and sample quality.
     Obd {
@@ -359,53 +400,93 @@ pub enum SourceResolution {
     },
 }
 
-/// Resolve `channel` from validated `config` against active CAN IDs `request` and `response`.
-/// Returns disabled before checking routes; unknown/mismatched explicit routes precede
-/// documentary blockers. Only the four generic temperature/voltage definitions resolve to OBD.
-/// Deployment-profile routes inherit the supplied route without qualifying it; callers must
-/// validate actual transport authority/capability before sending any bytes.
+/// Resolve `channel` in validated `config` against the active 11-bit CAN IDs `request` and `response`.
+///
+/// Returns disabled before checking routes. An unknown or mismatched route
+/// takes precedence over a documentary blocker. A deployment-profile route
+/// inherits the supplied IDs. Resolution neither qualifies them nor sends bytes.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{
+///     Channel,
+///     SourceResolution,
+///     ValidationError,
+///     default_config,
+///     resolve_source,
+///     validate,
+/// };
+///
+/// let config = validate(default_config())?;
+/// assert_eq!(
+///     resolve_source(&config, Channel::Water, 0x7E0, 0x7E8),
+///     SourceResolution::Obd {
+///         pid: 0x05,
+///         period_ms: 1_000,
+///         freshness_ms: 3_000
+///     },
+///     "the default coolant schedule uses the generic coolant PID"
+/// );
+/// assert_eq!(
+///     resolve_source(&config, Channel::Egt, 0x7E0, 0x7E8),
+///     SourceResolution::Disabled,
+///     "the unresolved exhaust sensor defaults to polling off"
+/// );
+/// # Ok::<(), ValidationError>(())
+/// ```
+#[inline]
+#[must_use = "only an eligible OBD schedule can participate in transport admission"]
 pub fn resolve_source(
     config: &ValidatedConfig,
     channel: Channel,
     request: u16,
     response: u16,
 ) -> SourceResolution {
-    let source = config.config().sources[channel.index()];
+    let Some(source) = config.config().sources.get(channel.index()) else {
+        return SourceResolution::Disabled;
+    };
     let Poll::EveryMs(period_ms) = source.poll else {
         return SourceResolution::Disabled;
     };
     if source.definition == DefinitionId::Disabled {
         return SourceResolution::Disabled;
     }
-    match source.route {
-        Route::Unknown => return SourceResolution::Unavailable(UnavailableReason::MissingRoute),
-        Route::Physical11 {
-            request: req,
-            response: resp,
-        } if req != request || resp != response => {
-            return SourceResolution::Unavailable(UnavailableReason::RouteNotAvailable);
+    // Several selections share a blocker. Keep the exact key in this transient
+    // result so a diagnostic can recover its catalogue record without looking
+    // up mutable editor state. Neither the wire schema nor polling eligibility changes.
+    let blocked = |reason| {
+        SourceResolution::Unavailable {
+            definition: source.definition,
+            reason,
         }
-        _ => {}
-    }
-    let definition = definition(source.definition);
-    if let Some(reason) = definition.unavailable {
-        return SourceResolution::Unavailable(reason);
-    }
-    match source.definition {
-        DefinitionId::ObdCoolant05
-        | DefinitionId::ObdIntake0f
-        | DefinitionId::ObdOil5c
-        | DefinitionId::ObdVoltage42 => {
-            if let Access::Obd01 { pid } = source.access {
-                SourceResolution::Obd {
-                    pid,
-                    period_ms,
-                    freshness_ms: source.freshness_ms,
-                }
-            } else {
-                SourceResolution::Unavailable(UnavailableReason::CandidateDecoder)
+    };
+    match source.route {
+        Route::Unknown => return blocked(UnavailableReason::MissingRoute),
+        Route::Physical11 {
+            request: selected_request,
+            response: selected_response,
+        } => {
+            if selected_request != request || selected_response != response {
+                return blocked(UnavailableReason::RouteNotAvailable);
             }
         }
-        _ => SourceResolution::Unavailable(UnavailableReason::CandidateDecoder),
+        Route::DeploymentProfile => {}
+    }
+    if let Some(reason) = definition(source.definition).unavailable {
+        return blocked(reason);
+    }
+    if matches!(
+        source.definition,
+        DefinitionId::ObdCoolant05 | DefinitionId::ObdIntake0f | DefinitionId::ObdOil5c | DefinitionId::ObdVoltage42
+    ) && let Access::Obd01 { pid } = source.access
+    {
+        SourceResolution::Obd {
+            pid,
+            period_ms,
+            freshness_ms: source.freshness_ms,
+        }
+    } else {
+        blocked(UnavailableReason::CandidateDecoder)
     }
 }

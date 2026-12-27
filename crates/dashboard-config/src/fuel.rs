@@ -3,7 +3,6 @@
 //! calculation neither measures fuel nor compensates densities for temperature.
 use core::ops::ControlFlow;
 
-use crate::validate::in_range;
 use crate::*;
 
 /// Validate `fuel`, reporting each independent error through `emit` until it breaks.
@@ -28,7 +27,7 @@ pub(crate) fn visit_stoichiometry(
     let ratio = match fuel {
         Fuel::EquivalentGasoline => 14.7,
         Fuel::Stoichiometric { ratio } => ratio,
-        Fuel::EthanolBlend(blend) => {
+        Fuel::MassBlend { inputs: blend, origin } | Fuel::VolumeBlend { inputs: blend, origin } => {
             bounded!(blend.percent, 0.0, 100.0, Field::FuelPercent);
             bounded!(blend.gasoline_stoich, 5.0, 25.0, Field::FuelGasolineRatio);
             bounded!(blend.ethanol_stoich, 5.0, 25.0, Field::FuelEthanolRatio);
@@ -44,7 +43,7 @@ pub(crate) fn visit_stoichiometry(
             match blend.density_reference {
                 DensityReference::CommonCelsius(value) => bounded!(value, -30.0, 60.0, Field::FuelReference),
                 DensityReference::UnknownAssumed
-                    if blend.basis == BlendBasis::Volume && blend.composition_origin == CompositionOrigin::Measured =>
+                    if matches!(fuel, Fuel::VolumeBlend { .. }) && origin == CompositionOrigin::Measured =>
                 {
                     valid = false;
                     emit(ValidationError::new(ErrorCode::FuelBasis, Field::FuelReference))?;
@@ -55,12 +54,11 @@ pub(crate) fn visit_stoichiometry(
                 return ControlFlow::Continue(None);
             }
             let fraction = blend.percent / 100.0;
-            let mass_fraction = match blend.basis {
-                BlendBasis::Mass => fraction,
-                BlendBasis::Volume => {
-                    let ethanol = fraction * blend.ethanol_density;
-                    ethanol / ((1.0 - fraction) * blend.gasoline_density + ethanol)
-                }
+            let mass_fraction = if matches!(fuel, Fuel::VolumeBlend { .. }) {
+                let ethanol = fraction * blend.ethanol_density;
+                ethanol / ((1.0 - fraction) * blend.gasoline_density + ethanol)
+            } else {
+                fraction
             };
             (1.0 - mass_fraction) * blend.gasoline_stoich + mass_fraction * blend.ethanol_stoich
         }

@@ -1,3 +1,16 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Shared landscape/portrait geometry, mounting inheritance and migration contracts.
 #[cfg(feature = "json")]
 #[test]
@@ -12,7 +25,7 @@ fn current_json_accepts_a_complete_portrait_grid() {
         widget["placement"]["row"] = (cell / 2).into();
     }
     let json = serde_json::to_vec(&value).unwrap();
-    let parsed = dashboard_config::from_json_bytes(&json).expect("valid 2x4 portrait configuration");
+    let parsed = from_json_bytes(&json).expect("valid 2x4 portrait configuration");
     assert_eq!(parsed.config().widgets[7].placement.row, 3);
 }
 use dashboard_config::*;

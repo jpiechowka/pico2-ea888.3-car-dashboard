@@ -1,3 +1,16 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Gauge range, palette and frozen v1 migration contracts.
 #![cfg(feature = "json")]
 use dashboard_config::*;
@@ -57,7 +70,7 @@ fn ranges_are_bounded_and_expand_only_from_finite_accepted_extrema() {
 #[test]
 /// All 65536 two-byte RGB565 values roundtrip hex; malformed lengths, syntax and Unicode reject.
 fn colours_roundtrip_all_panel_values_without_widening_ram() {
-    assert_eq!(core::mem::size_of::<Color>(), 2);
+    assert_eq!(size_of::<Color>(), 2);
     for code in 0..=u16::MAX {
         let color = Color(code);
         assert_eq!(Color::parse(&color.hex()), Some(color));

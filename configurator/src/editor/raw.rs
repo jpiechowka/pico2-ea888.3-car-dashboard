@@ -65,10 +65,22 @@ pub(super) fn check_raw_target(
                 (FuelField::Ratio, Fuel::Stoichiometric { .. }) => {}
                 (
                     FuelField::ReferenceCelsius,
-                    Fuel::EthanolBlend(Blend {
-                        density_reference: DensityReference::CommonCelsius(_),
+                    Fuel::MassBlend {
+                        inputs:
+                            BlendInputs {
+                                density_reference: DensityReference::CommonCelsius(_),
+                                ..
+                            },
                         ..
-                    }),
+                    }
+                    | Fuel::VolumeBlend {
+                        inputs:
+                            BlendInputs {
+                                density_reference: DensityReference::CommonCelsius(_),
+                                ..
+                            },
+                        ..
+                    },
                 ) => {}
                 (
                     FuelField::Percent
@@ -76,7 +88,7 @@ pub(super) fn check_raw_target(
                     | FuelField::EthanolRatio
                     | FuelField::GasolineDensity
                     | FuelField::EthanolDensity,
-                    Fuel::EthanolBlend(_),
+                    Fuel::MassBlend { .. } | Fuel::VolumeBlend { .. },
                 ) => {}
                 _ => return Err(EditorError::FieldUnavailable),
             }
@@ -206,7 +218,7 @@ pub(crate) fn apply_raw(
         RawField::Fuel(field) => {
             match &mut config.fuel {
                 Fuel::Stoichiometric { ratio } if field == FuelField::Ratio => *ratio = number()?,
-                Fuel::EthanolBlend(blend) => {
+                Fuel::MassBlend { inputs: blend, .. } | Fuel::VolumeBlend { inputs: blend, .. } => {
                     match field {
                         FuelField::Percent => blend.percent = number()?,
                         FuelField::GasolineRatio => blend.gasoline_stoich = number()?,

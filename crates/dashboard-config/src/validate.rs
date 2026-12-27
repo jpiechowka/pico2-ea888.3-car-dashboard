@@ -6,7 +6,7 @@ use crate::*;
 
 #[path = "slot.rs"]
 mod slot;
-pub use slot::ConfigSlot;
+pub use self::slot::ConfigSlot;
 
 /// Stable validation category; [`Field`] and candidate coordinates supply the precise context.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -494,7 +494,7 @@ pub struct ValidatedConfig {
 // Config storage plus runtime proof metadata; whole-image checks run separately.
 #[cfg(target_pointer_width = "32")]
 /// Target storage ceiling for model plus admission/cache metadata; not whole-image headroom.
-const _: () = assert!(core::mem::size_of::<ValidatedConfig>() <= 14_608);
+const _: () = assert!(size_of::<ValidatedConfig>() <= 14_608);
 
 impl PartialEq for ValidatedConfig {
     /// Return semantic equality with `other`, ignoring runtime cache-key/status differences.
@@ -514,13 +514,13 @@ impl ValidatedConfig {
     pub const fn cache_identity_status(&self) -> CacheIdentityStatus { self.cache_status }
 
     /// Attempt fresh global issuance after admission; exhaustion preserves valid configuration.
-    fn publish_identity(&mut self) { self.publish_issued(crate::cache_identity::issue()); }
+    fn publish_identity(&mut self) { self.publish_issued(cache_identity::issue()); }
 
     /// Apply `issued` atomically under exclusive borrow; error clears the key and marks exhaustion.
     /// Existing configuration and stoichiometry remain unchanged.
     fn publish_issued(
         &mut self,
-        issued: Result<ConfigCacheIdentity, crate::cache_identity::IssueError>,
+        issued: Result<ConfigCacheIdentity, cache_identity::IssueError>,
     ) {
         match issued {
             Ok(identity) => {
@@ -650,7 +650,7 @@ pub fn visit_validation(
             issue!(error(ErrorCode::Bounds, field));
         }
     }
-    crate::controls::visit_controls(&config.controls, |cause| {
+    visit_controls(&config.controls, |cause| {
         let code = match cause {
             ControlError::HoldDuration => ErrorCode::Bounds,
             ControlError::UnreachableScreen { .. } | ControlError::MissingViewNavigation => ErrorCode::Reference,
@@ -996,7 +996,7 @@ pub fn visit_validation(
             issue!(at(ErrorCode::Bounds, Field::SourceFreshness));
         }
     }
-    let stoich = crate::fuel::visit_stoichiometry(config.fuel, |error| {
+    let stoich = fuel::visit_stoichiometry(config.fuel, |error| {
         valid = false;
         emit(ValidationIssue {
             error,
@@ -1019,16 +1019,16 @@ mod cache_tests {
         let mut first = None;
         let result = visit_validation(&config, |issue| {
             first = Some(issue.error);
-            core::ops::ControlFlow::Break(())
+            ControlFlow::Break(())
         });
-        assert_eq!(result, core::ops::ControlFlow::Break(()));
+        assert_eq!(result, ControlFlow::Break(()));
         assert_eq!(first, validate_ref(&config).err());
         assert_eq!(first.unwrap().field, Field::Placement);
     }
     #[test]
     /// Exhaustion disables exact caching without changing valid model semantics or clone state.
     fn actual_issuance_failure_preserves_validation_and_semantic_equality() {
-        let issuer = crate::cache_identity::Issuer::with_next_for_test(u32::MAX - 1);
+        let issuer = cache_identity::Issuer::with_next_for_test(u32::MAX - 1);
         let mut config = validate(default_config()).unwrap();
         let original = config.clone();
         config.publish_issued(issuer.issue());

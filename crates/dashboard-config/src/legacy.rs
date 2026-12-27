@@ -208,7 +208,7 @@ impl LegacyConfigV2 {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 /// Frozen historical graph-scale discriminants; mapping is exact and never clamps endpoints.
-pub enum OldGraphRange {
+pub(super) enum OldGraphRange {
     /// Automatic historical trace range.
     Auto,
     /// Explicit canonical historical range.
@@ -223,7 +223,7 @@ pub enum OldGraphRange {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 /// Frozen numeric/history fields; migration separately derives advanced readout from the AFR flag.
-pub struct OldDisplayOptions {
+pub(super) struct OldDisplayOptions {
     /// Requested fractional digits; current admission enforces 0..=3.
     pub decimals: u8,
     /// Retained history-trace visibility flag.
@@ -242,7 +242,7 @@ pub struct OldDisplayOptions {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 /// Frozen data-mode eligibility; migration preserves the restriction exactly.
-pub enum OldApplicability {
+pub(super) enum OldApplicability {
     /// Synthetic operation only.
     DemoOnly,
     /// Both modes, still subject to live qualification.
@@ -251,7 +251,7 @@ pub enum OldApplicability {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 /// Frozen non-window warning predicates.
-pub enum OldLimitMode {
+pub(super) enum OldLimitMode {
     /// High threshold with lower clearing threshold.
     High,
     /// Low threshold with higher clearing threshold.
@@ -263,7 +263,7 @@ pub enum OldLimitMode {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 /// Frozen rule without window, latch, priority or snooze fields.
-pub struct OldWarningSettings {
+pub(super) struct OldWarningSettings {
     /// Historical warning participation flag; dormant fields still undergo current validation.
     pub enabled: bool,
     /// Historical allowed data modes; migration never promotes demo-only warnings to vehicle mode.
@@ -286,7 +286,7 @@ pub struct OldWarningSettings {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 /// Frozen warning view scope.
-pub enum OldWarningScope {
+pub(super) enum OldWarningScope {
     /// Include eligible rules across all views.
     AllViews,
     /// Include selected-view rules only.
@@ -294,7 +294,7 @@ pub enum OldWarningScope {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 /// Frozen popup page layout.
-pub enum OldWarningMode {
+pub(super) enum OldWarningMode {
     /// One warning per page.
     CycleOne,
     /// Up to three warnings per page.
@@ -303,7 +303,7 @@ pub enum OldWarningMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 /// Frozen popup selection/timing fields.
-pub struct OldWarningPresentation {
+pub(super) struct OldWarningPresentation {
     /// Historical all-view/current-view warning selection.
     pub scope: OldWarningScope,
     /// Historical warning predicate or presentation layout, mapped by exact enum variant.
@@ -434,7 +434,7 @@ impl OldWarningPresentation {
 }
 #[derive(Deserialize, Serialize)]
 /// Frozen historical gauge discriminants; order is binary-format compatibility data.
-pub enum OldGaugeKind {
+pub(super) enum OldGaugeKind {
     /// Numeric/history layout.
     Numeric,
     /// Circular arc.
@@ -451,7 +451,7 @@ pub enum OldGaugeKind {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 /// Frozen gauge shape/range; numeric values are retained verbatim during migration.
-pub struct OldGauge {
+pub(super) struct OldGauge {
     /// Historical gauge presentation family.
     pub kind: OldGaugeKind,
     /// Historical lower canonical display endpoint; validation remains deferred.

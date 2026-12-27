@@ -1,3 +1,16 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Advanced-option migration, bounds, dormant-state and canonical-wire regressions.
 #![cfg(feature = "json")]
 use dashboard_config::*;
@@ -289,7 +302,7 @@ fn window_hysteresis_and_acknowledgment_are_independent_of_enabled() {
         w.clear = clear;
         w.advanced.trigger_high = th;
         w.advanced.clear_high = ch;
-        validate(c.clone()).unwrap();
+        assert!(validate(c.clone()).is_ok(), "admissible c rejected");
         for enabled in [false, true] {
             let mut bad = c.clone();
             bad.widgets[0].warning.enabled = enabled;
@@ -310,7 +323,7 @@ fn window_hysteresis_and_acknowledgment_are_independent_of_enabled() {
         c.controls.screens[0].encoder_click = ControlAction::AcknowledgeWarnings;
         error(c.clone(), Field::WarningAcknowledge, ErrorCode::Reference);
         c.controls.screens[0].buttons[0].tap = ControlAction::AcknowledgeWarnings;
-        validate(c).unwrap();
+        assert!(validate(c).is_ok(), "admissible c rejected");
     }
 }
 
@@ -367,7 +380,7 @@ fn inactive_reference_is_retained_but_manual_activation_is_validated() {
         let mut c = default_config();
         c.widgets[1].advanced.reference = -5.0;
         c.widgets[1].advanced.reference_mode = mode;
-        validate(c.clone()).unwrap();
+        assert!(validate(c.clone()).is_ok(), "admissible c rejected");
         c.widgets[1].advanced.reference_mode = ReferenceMode::Manual;
         error(c, Field::Reference, ErrorCode::Bounds);
     }

@@ -102,4 +102,4 @@ impl Default for BleSettings {
     fn default() -> Self { Self::DEFAULT }
 }
 /// Fixed settings storage size, independent of the persistent bond-store layout.
-const _: () = assert!(core::mem::size_of::<BleSettings>() == 16);
+const _: () = assert!(size_of::<BleSettings>() == 16);

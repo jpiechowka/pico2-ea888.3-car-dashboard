@@ -1,3 +1,16 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Multi-error traversal, causal suppression and stable JSON-location contracts.
 use core::ops::ControlFlow;
 
@@ -109,7 +122,7 @@ fn nested_helpers_collect_independent_fields_and_skip_derived_fuel_math() {
     config.controls.screens[0].buttons[3].hold = ControlAction::NextScreen;
     config.widgets[0].colors.label = config.widgets[0].colors.background;
     config.widgets[0].colors.value = config.widgets[0].colors.background;
-    config.fuel = Fuel::EthanolBlend(Blend {
+    config.fuel = Fuel::ethanol_blend(Blend {
         percent: f32::NAN,
         gasoline_stoich: 0.0,
         ethanol_stoich: 0.0,

@@ -1,3 +1,16 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Configured widget text/layout and retained framebuffer parity against independent glyph, geometry and full-render
 //! oracles.
 
@@ -333,7 +346,7 @@ fn blend_percentage_is_explicit_and_afr_only_changes_repaint_both_buffers() {
     model.ingest_batch([1.0, 90.0, 95.0, 80.0, 30.0, 750.0, 13.8, 0.8002], 0);
     for percent in [0.0, 5.5, 100.0] {
         let mut config = default_config();
-        config.fuel = Fuel::EthanolBlend(Blend {
+        config.fuel = Fuel::ethanol_blend(Blend {
             percent,
             ..Blend::illustrative()
         });

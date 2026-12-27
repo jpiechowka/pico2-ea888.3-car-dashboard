@@ -23,9 +23,9 @@ pub(crate) struct LegacyWidget {
     /// Raw-sample warning rule, independent of presentation smoothing.
     pub warning: WarningSettings,
     /// Gauge shape and canonical range; not an engine operating-limit recommendation.
-    pub gauge: crate::Gauge,
+    pub gauge: Gauge,
     /// Per-role RGB565 colors with required pairwise contrast.
-    pub colors: crate::WidgetColors,
+    pub colors: WidgetColors,
     /// Readout units, timing, peak/reference and bounded gauge-band presentation.
     pub advanced: LegacyAdvancedDisplay,
 }

@@ -30,6 +30,25 @@ pub struct ConfigSlot {
     storage: BootConfig,
 }
 
+impl core::fmt::Debug for ConfigSlot {
+    /// Report the last boot fault to `formatter`. Keep unpublished settings private
+    /// even if decoding stopped halfway through a record.
+    ///
+    /// # Errors
+    ///
+    /// Propagates formatting failures.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("ConfigSlot")
+            .field("fault", &self.storage.fault)
+            .finish_non_exhaustive()
+    }
+}
+
 impl ConfigSlot {
     /// Return initialized unpublished storage suitable for a firmware `static` initializer.
     /// The placeholder is intentionally invalid and has no public accessor until admission.
@@ -82,4 +101,4 @@ impl Default for ConfigSlot {
 // Config plus proof/fault metadata; whole-image RAM/stack checks run separately.
 #[cfg(target_pointer_width = "32")]
 /// Target slot storage ceiling; stack placement and whole-image headroom need separate checks.
-const _: () = assert!(core::mem::size_of::<ConfigSlot>() <= 14_620);
+const _: () = assert!(size_of::<ConfigSlot>() <= 14_620);

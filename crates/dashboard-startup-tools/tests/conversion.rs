@@ -1,3 +1,16 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Pixel-exact conversion, timing, disposal and malformed-input regression cases.
 use dashboard_config::Geometry;
 use dashboard_config::startup_asset::Asset;
@@ -51,7 +64,7 @@ fn png_alpha_matte_and_determinism() {
     let asset = Asset::parse(&converted.asset).unwrap();
     assert_eq!(asset.frame_count(), 1);
     let mut row = [0; 640];
-    asset.frame(0).unwrap().rows().next(&mut row).unwrap();
+    assert!(asset.frame(0).unwrap().rows().next(&mut row).unwrap(), "first PNG row");
     assert_eq!(&row[..2], &[0x80, 0x0F]);
 }
 #[test]
@@ -199,10 +212,16 @@ fn gif_disposal_previous_background_and_reserved_controls() {
     .unwrap();
     let asset = Asset::parse(&converted.asset).unwrap();
     let mut row = [0; 640];
-    asset.frame_at(200, false, false).rows().next(&mut row).unwrap();
+    assert!(
+        asset.frame_at(200, false, false).rows().next(&mut row).unwrap(),
+        "restored previous GIF row"
+    );
     assert_eq!(&row[..2], &[0xF8, 0]);
     assert_eq!(&row[638..], &[0, 0x1F]);
-    asset.frame_at(300, false, false).rows().next(&mut row).unwrap();
+    assert!(
+        asset.frame_at(300, false, false).rows().next(&mut row).unwrap(),
+        "restored GIF background"
+    );
     assert_eq!(&row[..2], &[0x07, 0xE0]);
     assert_eq!(&row[638..], &[0xF8, 0]);
     let gce = source.windows(3).position(|b| b == [0x21, 0xF9, 4]).unwrap();
@@ -462,7 +481,7 @@ fn options_boundaries_and_source_specific_grid_admission() {
             Options {
                 trim_start_ms: start,
                 trim_end_ms: end,
-                ..valid.clone()
+                ..valid
             }
             .validate(),
             Err(ConvertError::Options)
@@ -519,8 +538,117 @@ fn gif_zero_delay_and_missing_control_are_distinct_metadata() {
     assert_eq!(zero.asset, expected.asset);
     assert_eq!((zero.source_duration_ms, zero.zero_delay_frames), (200, 1));
     let mut absent = original;
-    absent.drain(control..control + 8);
+    let removed = absent.drain(control..control + 8).count();
+    assert_eq!(removed, 8, "remove exactly one graphic control block");
     let absent = convert(&absent, &options).unwrap();
     assert_eq!(absent.asset, expected.asset);
     assert_eq!((absent.source_duration_ms, absent.zero_delay_frames), (200, 0));
+}
+
+/// Check dimension, truncation and palette errors before the image decoder can run.
+///
+/// # Panics
+///
+/// Panics if a limit is enforced in the wrong order or an invalid palette is admitted.
+#[test]
+fn malformed_gif_extents_stop_before_decoding() {
+    let options = Options {
+        kind: SourceKind::Gif,
+        ..Options::default()
+    };
+    for (width, height, expected) in [
+        (0_u16, 1_u16, ConvertError::Dimensions),
+        (4097, 1, ConvertError::Dimensions),
+        (4096, 257, ConvertError::Dimensions),
+        (4096, 256, ConvertError::Malformed),
+    ] {
+        let mut source = b"GIF89a".to_vec();
+        source.extend_from_slice(&width.to_le_bytes());
+        source.extend_from_slice(&height.to_le_bytes());
+        // A 256-entry global table is one byte short, with no compressed data.
+        source.extend_from_slice(&[0x87, 0, 0]);
+        source.extend_from_slice(&[0; 767]);
+        assert_eq!(
+            convert(&source, &options).err(),
+            Some(expected),
+            "canvas {width} x {height}"
+        );
+    }
+}
+
+/// Keep diagnostic output independent of artwork length and pixel values.
+///
+/// # Panics
+///
+/// Panics if the fixture does not convert or the summary exposes the byte array.
+#[test]
+fn debug_summary_omits_artwork_bytes() {
+    let options = Options {
+        kind: SourceKind::Gif,
+        ..Options::default()
+    };
+    let converted = convert(&gif_image(), &options).unwrap();
+    let summary = format!("{converted:?}");
+    assert!(summary.len() < 256, "diagnostics must remain bounded");
+    assert!(
+        summary.contains(&format!("asset_bytes: {}", converted.asset.len())),
+        "report the serialized length"
+    );
+    assert!(!summary.contains("asset: ["), "omit the image payload");
+}
+
+/// Verify that a default worker recipe selects a landscape still with black letterboxes.
+///
+/// # Panics
+///
+/// Panics if the default format changes or a malformed source loses its category message.
+#[test]
+fn default_options_and_error_messages() {
+    let options = Options::default();
+    assert_eq!(options.geometry, Geometry::Landscape, "default orientation");
+    assert_eq!(options.kind, SourceKind::Png, "default source format");
+    assert_eq!(options.fit, Fit::Contain, "preserve aspect ratio");
+    assert_eq!(options.matte_rgb, [0; 3], "letterboxes start black");
+    assert_eq!(options.sample_fps, 20, "default sample rate");
+    assert_eq!((options.trim_start_ms, options.trim_end_ms), (0, 10_000), "source clip");
+    let error = convert(b"truncated", &options).err();
+    assert_eq!(
+        error.map(|cause| cause.to_string()),
+        Some("Malformed, truncated or trailing image data".to_owned()),
+        "malformed sources retain a diagnosis without original bytes"
+    );
+}
+
+/// An application loop and comment sub-blocks do not change playback timing.
+///
+/// # Panics
+///
+/// Panics if either supported loop tag changes a one-pixel image or truncation reaches LZW.
+#[test]
+fn gif_comments_and_loop_extensions_preserve_frames() {
+    let options = Options {
+        kind: SourceKind::Gif,
+        ..Options::default()
+    };
+    let header = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff";
+    let image = b",\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
+    for application in [b"NETSCAPE2.0", b"ANIMEXTS1.0"] {
+        let mut bytes = header.to_vec();
+        bytes.extend_from_slice(b"!\xff\x0b");
+        bytes.extend_from_slice(application);
+        bytes.extend_from_slice(b"\x03\x01\xff\xff\0!\xfe\x03one\x03two\0");
+        bytes.extend_from_slice(image);
+        assert_eq!(
+            convert(&bytes, &options).map(|result| (result.source_frames, result.source_duration_ms)),
+            Ok((1, 100)),
+            "loop and comments must not extend the timeline"
+        );
+    }
+    let mut truncated = header.to_vec();
+    truncated.extend_from_slice(b"!\xfe\xffshort");
+    assert_eq!(
+        convert(&truncated, &options).err(),
+        Some(ConvertError::Malformed),
+        "truncated comment"
+    );
 }

@@ -107,7 +107,7 @@ impl LegacyConfigV3 {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 /// Frozen variant indices; acknowledgment actions did not exist in version three.
-pub enum LegacyControlAction {
+pub(super) enum LegacyControlAction {
     /// No action.
     None,
     /// Advance the screen cycle.
@@ -148,7 +148,7 @@ pub enum LegacyControlAction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 /// Frozen tap/hold pair, converted by variant without substituting default actions.
-pub struct LegacyButtonBinding {
+pub(super) struct LegacyButtonBinding {
     /// Historical short-press action.
     pub tap: LegacyControlAction,
     /// Historical hold action; current reserved-Y validation still applies.
@@ -157,7 +157,7 @@ pub struct LegacyButtonBinding {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 /// Frozen bindings for one screen; physical button ordering is unchanged.
-pub struct LegacyScreenBindings {
+pub(super) struct LegacyScreenBindings {
     /// A/B/X/Y physical button order, preserved during conversion.
     pub buttons: [LegacyButtonBinding; 4],
     /// Historical rotation action, retained with later compatibility validation.
@@ -168,7 +168,7 @@ pub struct LegacyScreenBindings {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 /// Frozen control policy; migration preserves timing and delegates reachability admission.
-pub struct LegacyControlMap {
+pub(super) struct LegacyControlMap {
     /// Historical remappable hold threshold in milliseconds; reserved recovery remains independent.
     pub hold_ms: u16,
     /// Dashboard/Debug/Logs binding order, preserved during conversion.
@@ -236,12 +236,14 @@ mod tests {
         ] {
             let (c, rest) = postcard::take_from_bytes::<LegacyConfigV3>(&bytes[12..]).unwrap();
             assert!(rest.is_empty());
-            crate::codec::compare_canonical(&c, &bytes[12..]).unwrap();
+            compare_canonical(&c, &bytes[12..]).unwrap();
             assert_eq!(c.widgets.len(), expected_widgets);
             if let Some(json) = json {
                 assert_eq!(serde_json::to_string_pretty(&c).unwrap(), json.trim_end());
             }
-            c.upgrade().unwrap();
+            let upgraded = c.upgrade().unwrap();
+            assert_eq!(upgraded.config().widgets.len(), expected_widgets);
+            assert_eq!(upgraded.config().version, VERSION);
         }
     }
 }

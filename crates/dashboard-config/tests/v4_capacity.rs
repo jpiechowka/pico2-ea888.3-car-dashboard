@@ -1,3 +1,16 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Conservative configuration wire/JSON/RAM capacity checks; legacy filename retained.
 #![cfg(feature = "json")]
 use dashboard_config::*;
@@ -28,7 +41,7 @@ fn bound_config(span: Span) -> Config {
     c.led.on_debug = true;
     c.led.on_logs = true;
     c.led.backlight_off = true;
-    c.fuel = Fuel::EthanolBlend(Blend {
+    c.fuel = Fuel::ethanol_blend(Blend {
         percent: 100.0,
         density_reference: DensityReference::CommonCelsius(60.0),
         gasoline_stoich: 25.0,
@@ -307,7 +320,7 @@ fn conservative_wire_and_json_count_covers_float_escape_and_varint_choices() {
     println!("conservative EAV bound={bound}");
     assert!(bound <= 14_937);
     assert!(bound <= MAX_FILE_BYTES);
-    assert_eq!(core::mem::size_of::<Band>(), 16);
-    assert_eq!(core::mem::size_of::<AdvancedDisplay>(), 64);
-    assert_eq!(core::mem::size_of::<AdvancedWarning>(), 12);
+    assert_eq!(size_of::<Band>(), 16);
+    assert_eq!(size_of::<AdvancedDisplay>(), 64);
+    assert_eq!(size_of::<AdvancedWarning>(), 12);
 }

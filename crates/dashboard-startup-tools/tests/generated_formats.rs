@@ -1,3 +1,16 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Seeded source/asset corruption checks with deterministic reproduction and guarded row decoding.
 #[path = "../../../test-support/generated.rs"]
 mod generated;
@@ -95,7 +108,10 @@ fn seeded_source_and_resealed_asset_mutations_preserve_decode_contracts() {
             let converted = convert(&original, &options).unwrap();
             let asset = Asset::parse(&converted.asset).unwrap();
             let mut row = vec![0; usize::from(geometry.width()) * 2];
-            asset.frame(0).unwrap().rows().next(&mut row).unwrap();
+            assert!(
+                asset.frame(0).unwrap().rows().next(&mut row).unwrap(),
+                "required first red row"
+            );
             assert!(row.as_chunks::<2>().0.iter().all(|pixel| *pixel == [0xF8, 0]));
             for case in 0..count {
                 let _case = generated::Case::new("format", u64::from(SEED), case);

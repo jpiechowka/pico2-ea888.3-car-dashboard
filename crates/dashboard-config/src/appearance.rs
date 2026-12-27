@@ -184,52 +184,136 @@ impl Gauge {
     }
 }
 
-/// Native panel colour, two bytes in RAM. Human-readable files use `#RRGGBB`;
-/// RGB888 input is quantized once and exports the actual represented colour.
+/// Native panel colour, two bytes in RAM.
+///
+/// Human-readable files use `#RRGGBB`. Export expands the quantized RGB565 value.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::Color;
+///
+/// assert_eq!(
+///     Color(0x07E0).rgb888(),
+///     [0, 255, 0],
+///     "six green bits are set"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Color(
     /// Packed red:5/green:6/blue:5 bits; byte transmission order belongs to the display driver.
     pub u16,
 );
 impl Color {
-    /// Return RGB565 by truncating low bits of eight-bit `r`, `g`, `b` channels.
-    /// All inputs are accepted; this performs quantization, not gamma conversion.
+    /// Return RGB565 by truncating the low bits of eight-bit `red`, `green` and `blue`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::Color;
+    ///
+    /// assert_eq!(
+    ///     Color::rgb(255, 3, 7).0,
+    ///     0xF800,
+    ///     "low green and blue bits are discarded"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "Use the quantized panel colour."]
     pub const fn rgb(
-        r: u8,
-        g: u8,
-        b: u8,
+        red: u8,
+        green: u8,
+        blue: u8,
     ) -> Self {
-        Self(((r as u16 >> 3) << 11) | ((g as u16 >> 2) << 5) | (b as u16 >> 3))
+        let high = (red & 0xF8) | (green >> 5);
+        let low = ((green & 0x1C) << 3) | (blue >> 3);
+        Self(u16::from_be_bytes([high, low]))
     }
 
     /// Return represented `[red, green, blue]` bytes using high-bit replication.
     /// Original RGB888 input low bits cannot be recovered after quantization.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::Color;
+    ///
+    /// assert_eq!(
+    ///     Color(0xFFFF).rgb888(),
+    ///     [255; 3],
+    ///     "full-scale white stays white"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "Use the expanded channels for display or export."]
     pub const fn rgb888(self) -> [u8; 3] {
-        let r = ((self.0 >> 11) & 31) as u8;
-        let g = ((self.0 >> 5) & 63) as u8;
-        let b = (self.0 & 31) as u8;
-        [(r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2)]
+        let [high, low] = self.0.to_be_bytes();
+        let green = ((high & 7) << 3) | (low >> 5);
+        let blue = low & 31;
+        [
+            (high & 0xF8) | (high >> 5),
+            (green << 2) | (green >> 4),
+            (blue << 3) | (blue >> 2),
+        ]
     }
 
     /// Parse exact `#RRGGBB` from `text`, case-insensitive hex, and return quantized color.
     /// Missing prefix, wrong length or nonhex characters return `None`; no whitespace is trimmed.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::Color;
+    ///
+    /// assert_eq!(Color::parse("#0000ff"), Some(Color(31)), "lowercase blue");
+    /// assert_eq!(Color::parse("#+12345"), None, "a sign is not a hex digit");
+    /// ```
+    #[inline]
+    #[must_use = "Check that the colour is a valid six-digit hex value."]
     pub fn parse(text: &str) -> Option<Self> {
         let digits = text.strip_prefix('#')?;
         if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
         }
-        let raw = u32::from_str_radix(digits, 16).ok()?;
-        Some(Self::rgb((raw >> 16) as u8, (raw >> 8) as u8, raw as u8))
+        let Ok(raw) = u32::from_str_radix(digits, 16) else {
+            return None;
+        };
+        let [0, red, green, blue] = raw.to_be_bytes() else {
+            return None;
+        };
+        Some(Self::rgb(red, green, blue))
     }
 
     /// Return uppercase `#RRGGBB` for the represented color, not the pre-quantization input.
-    /// Seven-byte output fits its fixed-capacity string without allocation.
+    ///
+    /// Exactly seven ASCII characters fit the seven-byte string. Each input byte
+    /// contributes two hexadecimal digits, including leading zeroes.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::Color;
+    ///
+    /// assert_eq!(
+    ///     Color(0xF81F).hex().as_str(),
+    ///     "#FF00FF",
+    ///     "red and blue yield magenta"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "Use the colour string in human-readable settings."]
     pub fn hex(self) -> heapless::String<7> {
-        use core::fmt::Write;
-        let [r, g, b] = self.rgb888();
-        let mut text = heapless::String::new();
-        write!(text, "#{r:02X}{g:02X}{b:02X}").ok();
-        text
+        let digits = self.rgb888().into_iter().flat_map(|byte| [byte >> 4, byte & 15]);
+        core::iter::once('#')
+            .chain(digits.map(|nibble| {
+                // Both inputs to this mapping are masked to 0..=15.
+                char::from(if nibble < 10 {
+                    b'0'.wrapping_add(nibble)
+                } else {
+                    (b'A' - 10).wrapping_add(nibble)
+                })
+            }))
+            .collect()
     }
 }
 impl Serialize for Color {

@@ -920,10 +920,19 @@ impl Registry {
                         FieldKey::FuelTemperature => {
                             matches!(
                                 c.fuel,
-                                Fuel::EthanolBlend(Blend {
-                                    density_reference: DensityReference::CommonCelsius(_),
+                                Fuel::MassBlend {
+                                    inputs: BlendInputs {
+                                        density_reference: DensityReference::CommonCelsius(_),
+                                        ..
+                                    },
                                     ..
-                                })
+                                } | Fuel::VolumeBlend {
+                                    inputs: BlendInputs {
+                                        density_reference: DensityReference::CommonCelsius(_),
+                                        ..
+                                    },
+                                    ..
+                                }
                             )
                         }
                         FieldKey::FuelPercent
@@ -933,7 +942,9 @@ impl Registry {
                         | FieldKey::FuelGasolineRatio
                         | FieldKey::FuelEthanolRatio
                         | FieldKey::FuelGasolineDensity
-                        | FieldKey::FuelEthanolDensity => matches!(c.fuel, Fuel::EthanolBlend(_)),
+                        | FieldKey::FuelEthanolDensity => {
+                            matches!(c.fuel, Fuel::MassBlend { .. } | Fuel::VolumeBlend { .. })
+                        }
                         _ => true,
                     };
                     if active {

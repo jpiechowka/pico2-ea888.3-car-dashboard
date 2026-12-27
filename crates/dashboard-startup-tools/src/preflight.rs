@@ -1,204 +1,347 @@
-//! Structural, checksum and cumulative-work admission before allocating decoded frames.
-//! Image decompression remains the decoder's job; these parsers do not prove valid pixel data.
-use crate::{ConvertError as E, *};
-/// Return the admitted PNG dimensions from bounded `b` (at most `MAX_SOURCE_BYTES` at callers).
-/// Require one first IHDR, CRC-correct chunks (at most 65,536), no APNG controls and an empty
-/// IEND at exact EOF. IDAT ordering, color/compression semantics and pixels are checked later.
-/// Malformed framing/CRC returns `Malformed`; APNG returns `Unsupported`; size errors propagate.
-pub fn png(b: &[u8]) -> Result<(u32, u32), E> {
-    if b.get(..8) != Some(b"\x89PNG\r\n\x1a\n") {
-        return Err(E::Malformed);
-    }
-    let mut at = 8;
-    let mut size = None;
-    let mut chunks = 0;
-    loop {
-        let header = b.get(at..at + 8).ok_or(E::Malformed)?;
-        let len = u32::from_be_bytes(header[..4].try_into().unwrap()) as usize;
-        let end = at
-            .checked_add(12)
-            .and_then(|n| n.checked_add(len))
-            .filter(|n| *n <= b.len())
-            .ok_or(E::Malformed)?;
-        let kind = &header[4..];
-        let payload = &b[at + 8..end - 4];
-        if dashboard_config::startup_asset::crc32(&b[at + 4..end - 4])
-            != u32::from_be_bytes(b[end - 4..end].try_into().unwrap())
-        {
-            return Err(E::Malformed);
-        }
-        chunks += 1;
-        if chunks > 65536 {
-            return Err(E::Malformed);
-        }
-        if at == 8 {
-            if kind != b"IHDR" || len != 13 {
-                return Err(E::Malformed);
-            }
-            let w = u32::from_be_bytes(payload[..4].try_into().unwrap());
-            let h = u32::from_be_bytes(payload[4..8].try_into().unwrap());
-            dimensions(w, h)?;
-            size = Some((w, h));
-        } else if kind == b"IHDR" {
-            return Err(E::Malformed);
-        }
-        if [b"acTL", b"fcTL", b"fdAT"].contains(&kind.try_into().unwrap()) {
-            return Err(E::Unsupported);
-        }
-        if kind == b"IEND" {
-            if len != 0 || end != b.len() {
-                return Err(E::Malformed);
-            }
-            return size.ok_or(E::Malformed);
-        }
-        at = end;
-    }
+//! Validate image framing, dimensions, checksums and cumulative work before decoding.
+//!
+//! The decoder still checks compressed pixels. A failed parse publishes no partial metadata.
+
+use dashboard_config::startup_asset::crc32;
+
+use crate::{ConvertError, MAX_DECODED_PIXELS, MAX_PIXELS, MAX_SIDE, MAX_SOURCE_FRAMES, MAX_SOURCE_MS};
+
+/// Source extent and the pixel count used for allocation or cumulative GIF admission.
+pub(super) struct Dimensions {
+    /// Nonzero image width in pixels, at most `MAX_SIDE`.
+    pub(super) width: u32,
+    /// Nonzero image height in pixels, at most `MAX_SIDE`.
+    pub(super) height: u32,
+    /// Checked product of both sides, at most `MAX_PIXELS`.
+    pub(super) pixels: usize,
 }
-/// Preflight facts for a complete GIF stream; durations correspond one-to-one with image blocks.
-pub struct GifInfo {
-    /// Validated logical-canvas width in pixels.
-    pub width: u32,
-    /// Validated logical-canvas height in pixels.
-    pub height: u32,
-    /// Source image delays in milliseconds; missing/zero delays normalize to 100 ms.
-    pub durations: Vec<u32>,
+
+/// Return the admitted `width` and `height` in pixels and their product.
+///
+/// The 4096 by 256 boundary and the next row are exercised by
+/// [`malformed_gif_extents_stop_before_decoding`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-startup-tools/tests/conversion.rs).
+///
+/// # Errors
+///
+/// Rejects empty, oversized or unrepresentable source dimensions before allocation.
+fn dimensions(
+    width: u32,
+    height: u32,
+) -> Result<Dimensions, ConvertError> {
+    if !(1..=MAX_SIDE).contains(&width) || !(1..=MAX_SIDE).contains(&height) {
+        return Err(ConvertError::Dimensions);
+    }
+    let pixels = width
+        .checked_mul(height)
+        .and_then(|area| usize::try_from(area).ok())
+        .filter(|area| *area <= MAX_PIXELS)
+        .ok_or(ConvertError::Dimensions)?;
+    Ok(Dimensions { width, height, pixels })
+}
+
+/// Consume the next `N` bytes of `input` as one fixed-size field.
+///
+/// A partial GIF descriptor fails in [`truncation_trailing_crc_and_limits`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-startup-tools/tests/conversion.rs).
+///
+/// # Errors
+///
+/// Truncation returns `Malformed` without advancing the remaining slice.
+fn read<const N: usize>(input: &mut &[u8]) -> Result<[u8; N], ConvertError> {
+    let (field, rest) = input.split_first_chunk().ok_or(ConvertError::Malformed)?;
+    *input = rest;
+    Ok(*field)
+}
+
+/// Consume a variable-sized prefix of `length` bytes from `input`.
+///
+/// A 255-byte comment with only five bytes available fails in
+/// [`gif_comments_and_loop_extensions_preserve_frames`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-startup-tools/tests/conversion.rs).
+///
+/// # Errors
+///
+/// Truncation returns `Malformed` without advancing the remaining slice.
+fn skip(
+    input: &mut &[u8],
+    length: usize,
+) -> Result<(), ConvertError> {
+    *input = input.get(length..).ok_or(ConvertError::Malformed)?;
+    Ok(())
+}
+
+/// Read one PNG chunk from `input` and return its four-byte name and payload.
+///
+/// A length of `u32::MAX` fails without allocation in
+/// [`png_chunk_limit_includes_header_and_trailer`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-startup-tools/src/preflight.rs).
+///
+/// # Errors
+///
+/// Invalid lengths, truncation or a checksum mismatch return `Malformed`. An
+/// error after reading the length can leave the cursor inside the rejected chunk.
+fn chunk<'source>(input: &mut &'source [u8]) -> Result<([u8; 4], &'source [u8]), ConvertError> {
+    let length = usize::try_from(u32::from_be_bytes(read(input)?)).map_err(|_overflow| ConvertError::Malformed)?;
+    let checked = length.checked_add(4).ok_or(ConvertError::Malformed)?;
+    let (body, rest) = input.split_at_checked(checked).ok_or(ConvertError::Malformed)?;
+    *input = rest;
+    if u32::from_be_bytes(read(input)?) != crc32(body) {
+        return Err(ConvertError::Malformed);
+    }
+    let (kind, payload) = body.split_first_chunk().ok_or(ConvertError::Malformed)?;
+    Ok((*kind, payload))
+}
+
+/// Return the checked PNG canvas in `source`, bounded by the caller's source byte limit.
+///
+/// A final trailer can consume the last chunk slot, as verified by
+/// [`png_chunk_limit_includes_header_and_trailer`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-startup-tools/src/preflight.rs).
+///
+/// # Errors
+///
+/// Requires the signature, a single leading IHDR, at most 65,536 CRC-correct chunks,
+/// and an empty final IEND. Rejects APNG controls and oversized dimensions.
+pub(super) fn png(source: &[u8]) -> Result<Dimensions, ConvertError> {
+    let mut input = source
+        .strip_prefix(b"\x89PNG\r\n\x1a\n")
+        .ok_or(ConvertError::Malformed)?;
+    let (kind, mut header) = chunk(&mut input)?;
+    if kind != *b"IHDR" || header.len() != 13 {
+        return Err(ConvertError::Malformed);
+    }
+    let width = u32::from_be_bytes(read(&mut header)?);
+    let height = u32::from_be_bytes(read(&mut header)?);
+    let canvas = dimensions(width, height)?;
+    // The leading IHDR already consumed one slot.
+    for _ in 1..65_536 {
+        let (name, payload) = chunk(&mut input)?;
+        match &name {
+            b"IHDR" => return Err(ConvertError::Malformed),
+            b"acTL" | b"fcTL" | b"fdAT" => return Err(ConvertError::Unsupported),
+            b"IEND" if payload.is_empty() && input.is_empty() => return Ok(canvas),
+            b"IEND" => return Err(ConvertError::Malformed),
+            _ => {}
+        }
+    }
+    Err(ConvertError::Malformed)
+}
+
+/// Properties of a complete GIF stream. Each delay corresponds to one image block.
+pub(super) struct GifInfo {
+    /// Validated logical screen size and allocation area.
+    pub(super) canvas: Dimensions,
+    /// Image delays in milliseconds. Missing and zero delays normalize to 100 ms.
+    pub(super) durations: Vec<u32>,
     /// Checked sum of normalized delays, at most 60,000 ms.
-    pub total: u32,
-    /// Count of explicit zero-delay graphic controls, excluding absent controls.
-    pub zero: u16,
+    pub(super) total: u32,
+    /// Explicit zero-delay controls, excluding absent controls.
+    pub(super) zero: u16,
 }
-/// Borrow the next `n` bytes from `b`, advancing `at` only on success.
-/// Return `Malformed` on cursor addition overflow or missing bytes; the cursor remains unchanged.
-fn take<'a>(
-    b: &'a [u8],
-    at: &mut usize,
-    n: usize,
-) -> Result<&'a [u8], E> {
-    let end = at.checked_add(n).filter(|e| *e <= b.len()).ok_or(E::Malformed)?;
-    let out = &b[*at..end];
-    *at = end;
-    Ok(out)
+
+/// Consume the GIF color table described by `flags` at the start of `input`, if present.
+///
+/// A 256-entry palette cannot fit in 767 bytes, as checked by
+/// [`malformed_gif_extents_stop_before_decoding`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-startup-tools/tests/conversion.rs).
+///
+/// # Errors
+///
+/// A truncated global or local palette returns `Malformed`.
+fn palette(
+    input: &mut &[u8],
+    flags: u8,
+) -> Result<(), ConvertError> {
+    if flags & 0x80 != 0 {
+        // RGB triples, two through 256 entries selected by the low three bits.
+        skip(input, 6_usize << (flags & 7))?;
+    }
+    Ok(())
 }
-/// Skip GIF length-prefixed sub-blocks in `b` through their zero terminator, advancing `at`.
-/// Return `Malformed` for truncation; already consumed blocks remain consumed on failure.
-fn blocks(
-    b: &[u8],
-    at: &mut usize,
-) -> Result<(), E> {
+
+/// Consume GIF data sub-blocks in `input` through the first zero-length block.
+///
+/// Two comment blocks end before the image descriptor in
+/// [`gif_comments_and_loop_extensions_preserve_frames`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-startup-tools/tests/conversion.rs).
+///
+/// # Errors
+///
+/// Truncation returns `Malformed`. Earlier sub-blocks remain consumed.
+fn blocks(input: &mut &[u8]) -> Result<(), ConvertError> {
     loop {
-        let n = usize::from(take(b, at, 1)?[0]);
-        if n == 0 {
+        let [length] = read(input)?;
+        if length == 0 {
             return Ok(());
         }
-        take(b, at, n)?;
+        skip(input, usize::from(length))?;
     }
 }
-/// Return bounded GIF87a/89a structure/timeline facts for compressed `b`.
-/// Require nonempty images, in-canvas rectangles, valid control framing, supported disposal,
-/// bounded frames/area/time and exact trailer EOF. Comments and the two recognized loop
-/// extensions are admitted; loop counts do not control startup playback. Duplicate/dangling
-/// graphic controls fail. LZW bytes and palette indices are validated only by the later decoder.
-/// Errors distinguish malformed framing, unsupported controls and resource/timeline bounds.
-pub fn gif(b: &[u8]) -> Result<GifInfo, E> {
-    if b.len() < 13 || (&b[..6] != b"GIF87a" && &b[..6] != b"GIF89a") {
-        return Err(E::Malformed);
+
+/// Consume an extension from `input` and update the optional pending `delay` in milliseconds.
+///
+/// Preserve an explicit zero for counting in [`gif_zero_delay_and_missing_control_are_distinct_metadata`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-startup-tools/tests/conversion.rs).
+///
+/// # Errors
+///
+/// Rejects duplicate controls, reserved bits and truncation. Unsupported user-input,
+/// disposal and application controls fail explicitly. A failure can consume part of the block.
+fn extension(
+    input: &mut &[u8],
+    delay: &mut Option<u32>,
+) -> Result<(), ConvertError> {
+    match read(input)? {
+        [0xF9] => {
+            if delay.is_some() {
+                return Err(ConvertError::Malformed);
+            }
+            let [4, flags, lo, hi, _, 0] = read(input)? else {
+                return Err(ConvertError::Malformed);
+            };
+            if flags & 0xE0 != 0 {
+                return Err(ConvertError::Malformed);
+            }
+            if (flags >> 2) & 7 > 3 || flags & 2 != 0 {
+                return Err(ConvertError::Unsupported);
+            }
+            *delay = Some(u32::from(u16::from_le_bytes([lo, hi])) * 10);
+            Ok(())
+        }
+        [0xFE] => blocks(input),
+        [0xFF] => {
+            let [length] = read(input)?;
+            let (app, rest) = input
+                .split_at_checked(usize::from(length))
+                .ok_or(ConvertError::Malformed)?;
+            *input = rest;
+            if app != b"NETSCAPE2.0" && app != b"ANIMEXTS1.0" {
+                return Err(ConvertError::Unsupported);
+            }
+            let [3, 1, _, _, 0] = read(input)? else {
+                return Err(ConvertError::Malformed);
+            };
+            Ok(())
+        }
+        _ => Err(ConvertError::Unsupported),
     }
-    let width = u32::from(u16::from_le_bytes([b[6], b[7]]));
-    let height = u32::from(u16::from_le_bytes([b[8], b[9]]));
-    dimensions(width, height)?;
-    let mut at = 13;
-    if b[10] & 128 != 0 {
-        take(b, &mut at, 3 * (1_usize << ((b[10] & 7) + 1)))?;
+}
+
+/// Return the canvas and bounded timeline of the GIF87a or GIF89a stream in `source`.
+///
+/// A zero delay and an omitted control each yield 100 ms in
+/// [`gif_zero_delay_and_missing_control_are_distinct_metadata`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-startup-tools/tests/conversion.rs).
+///
+/// # Errors
+///
+/// Rejects invalid control blocks, dangling controls, empty timelines, out-of-bounds
+/// rectangles, excessive frame counts, decoded area or duration, and bytes after the trailer.
+/// The decoder separately verifies LZW data and palette indices.
+pub(super) fn gif(mut source: &[u8]) -> Result<GifInfo, ConvertError> {
+    if !matches!(&read(&mut source)?, b"GIF87a" | b"GIF89a") {
+        return Err(ConvertError::Malformed);
     }
+    let [x0, x1, y0, y1, flags, _, _] = read(&mut source)?;
+    let width = u32::from(u16::from_le_bytes([x0, x1]));
+    let height = u32::from(u16::from_le_bytes([y0, y1]));
+    let canvas = dimensions(width, height)?;
+    palette(&mut source, flags)?;
     let mut durations = Vec::new();
     let mut total = 0_u32;
     let mut area = 0_usize;
-    let mut delay = 100;
-    let mut zero = 0;
-    let mut gce = false;
+    let mut delay = None;
+    let mut zero = 0_u16;
     loop {
-        match take(b, &mut at, 1)?[0] {
-            0x3B => {
-                if at != b.len() || durations.is_empty() || gce {
-                    return Err(E::Malformed);
-                }
+        match read(&mut source)? {
+            [0x3B] if source.is_empty() && !durations.is_empty() && delay.is_none() => {
                 return Ok(GifInfo {
-                    width,
-                    height,
+                    canvas,
                     durations,
                     total,
                     zero,
                 });
             }
-            0x21 => {
-                match take(b, &mut at, 1)?[0] {
-                    0xF9 => {
-                        if gce {
-                            return Err(E::Malformed);
-                        }
-                        let g = take(b, &mut at, 6)?;
-                        if g[0] != 4 || g[5] != 0 || g[1] & 0xE0 != 0 {
-                            return Err(E::Malformed);
-                        }
-                        if (g[1] >> 2) & 7 > 3 || g[1] & 2 != 0 {
-                            return Err(E::Unsupported);
-                        }
-                        delay = u32::from(u16::from_le_bytes([g[2], g[3]])) * 10;
-                        if delay == 0 {
-                            delay = 100;
-                            zero += 1;
-                        }
-                        gce = true;
-                    }
-                    0xFE => blocks(b, &mut at)?,
-                    0xFF => {
-                        let n = usize::from(take(b, &mut at, 1)?[0]);
-                        let app = take(b, &mut at, n)?;
-                        if app != b"NETSCAPE2.0" && app != b"ANIMEXTS1.0" {
-                            return Err(E::Unsupported);
-                        }
-                        let loopdata = take(b, &mut at, 5)?;
-                        if loopdata[0] != 3 || loopdata[1] != 1 || loopdata[4] != 0 {
-                            return Err(E::Malformed);
-                        }
-                    }
-                    _ => return Err(E::Unsupported),
-                }
-            }
-            0x2C => {
-                let f = take(b, &mut at, 9)?;
-                let x = u32::from(u16::from_le_bytes([f[0], f[1]]));
-                let y = u32::from(u16::from_le_bytes([f[2], f[3]]));
-                let w = u32::from(u16::from_le_bytes([f[4], f[5]]));
-                let h = u32::from(u16::from_le_bytes([f[6], f[7]]));
-                dimensions(w, h)?;
-                if x + w > width || y + h > height || f[8] & 0x18 != 0 {
-                    return Err(E::Malformed);
+            [0x21] => extension(&mut source, &mut delay)?,
+            [0x2C] => {
+                let [left0, left1, top0, top1, w0, w1, h0, h1, local] = read(&mut source)?;
+                let left = u32::from(u16::from_le_bytes([left0, left1]));
+                let top = u32::from(u16::from_le_bytes([top0, top1]));
+                let frame = dimensions(
+                    u32::from(u16::from_le_bytes([w0, w1])),
+                    u32::from(u16::from_le_bytes([h0, h1])),
+                )?;
+                if left + frame.width > width || top + frame.height > height || local & 0x18 != 0 {
+                    return Err(ConvertError::Malformed);
                 }
                 area = area
-                    .checked_add((w * h) as usize)
-                    .filter(|n| *n <= MAX_DECODED_PIXELS)
-                    .ok_or(E::Frames)?;
+                    .checked_add(frame.pixels)
+                    .filter(|sum| *sum <= MAX_DECODED_PIXELS)
+                    .ok_or(ConvertError::Frames)?;
                 if durations.len() >= MAX_SOURCE_FRAMES {
-                    return Err(E::Frames);
+                    return Err(ConvertError::Frames);
                 }
+                let millis = match delay.take() {
+                    Some(0) => {
+                        zero = zero.checked_add(1).ok_or(ConvertError::Frames)?;
+                        100
+                    }
+                    Some(value) => value,
+                    None => 100,
+                };
                 total = total
-                    .checked_add(delay)
-                    .filter(|t| *t <= MAX_SOURCE_MS)
-                    .ok_or(E::Timeline)?;
-                durations.push(delay);
-                delay = 100;
-                gce = false;
-                if f[8] & 128 != 0 {
-                    take(b, &mut at, 3 * (1_usize << ((f[8] & 7) + 1)))?;
-                }
-                let code = take(b, &mut at, 1)?[0];
-                if !(2..=8).contains(&code) {
-                    return Err(E::Malformed);
-                }
-                blocks(b, &mut at)?;
+                    .checked_add(millis)
+                    .filter(|sum| *sum <= MAX_SOURCE_MS)
+                    .ok_or(ConvertError::Timeline)?;
+                durations.push(millis);
+                palette(&mut source, local)?;
+                let [2..=8] = read(&mut source)? else {
+                    return Err(ConvertError::Malformed);
+                };
+                blocks(&mut source)?;
             }
-            _ => return Err(E::Malformed),
+            _ => return Err(ConvertError::Malformed),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Isolate admission limits from decoder-specific image-data requirements.
+    use dashboard_config::startup_asset::crc32;
+
+    use super::{ConvertError, png};
+
+    /// Validate the PNG chunk quota including IHDR and IEND before any decoding.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the final allowed chunk is rejected, the next is accepted,
+    /// or oversized lengths and APNG controls are misclassified.
+    #[test]
+    fn png_chunk_limit_includes_header_and_trailer() {
+        let mut source = b"\x89PNG\r\n\x1a\n\0\0\0\x0d".to_vec();
+        let header = b"IHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0";
+        source.extend_from_slice(header);
+        source.extend_from_slice(&crc32(header).to_be_bytes());
+        let mut unsupported = source.clone();
+        unsupported.extend_from_slice(b"\0\0\0\0acTL");
+        unsupported.extend_from_slice(&crc32(b"acTL").to_be_bytes());
+        assert_eq!(png(&unsupported).err(), Some(ConvertError::Unsupported), "animated PNG");
+        let mut overflow = source.clone();
+        overflow.extend_from_slice(&u32::MAX.to_be_bytes());
+        assert_eq!(
+            png(&overflow).err(),
+            Some(ConvertError::Malformed),
+            "oversized chunk length"
+        );
+
+        // A structurally admitted container still needs image data to decode.
+        let ancillary = b"\0\0\0\0teSt";
+        let checksum = crc32(b"teSt").to_be_bytes();
+        for _ in 0..65_534 {
+            source.extend_from_slice(ancillary);
+            source.extend_from_slice(&checksum);
+        }
+        let trailer = b"\0\0\0\0IEND\xaeB\x60\x82";
+        let mut last_legal = source.clone();
+        last_legal.extend_from_slice(trailer);
+        assert_eq!(png(&last_legal).map(|canvas| canvas.pixels), Ok(1), "65,536 chunks");
+        source.extend_from_slice(ancillary);
+        source.extend_from_slice(&checksum);
+        source.extend_from_slice(trailer);
+        assert_eq!(png(&source).err(), Some(ConvertError::Malformed), "65,537 chunks");
     }
 }

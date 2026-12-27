@@ -1,3 +1,16 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Explicit BLE peer identity, inactive timing admission and disabled legacy migration.
 use dashboard_config::*;
 
@@ -65,6 +78,9 @@ fn frozen_v5_migrates_without_enabling_radio() {
     assert_eq!(a.config().version, VERSION);
     assert_eq!(a, validate(default_config()).unwrap());
     let mut json = serde_json::to_value(a.config()).unwrap();
-    json.as_object_mut().unwrap().remove("ble");
+    assert!(
+        json.as_object_mut().unwrap().remove("ble").is_some(),
+        "missing fixture property"
+    );
     assert!(from_json_bytes(&serde_json::to_vec(&json).unwrap()).is_err());
 }

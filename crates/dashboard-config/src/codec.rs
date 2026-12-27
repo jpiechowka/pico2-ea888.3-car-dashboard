@@ -1,12 +1,66 @@
-//! Bounded EAV1 envelope, canonical Postcard payloads and host-only JSON migration.
-//! CRC detects accidental corruption, not authenticity. Runtime admission still validates every field.
-//! Postcard format: <https://postcard.jamesmunns.com/wire-format>.
-use crate::*;
+//! Bounded EAV1 configuration files with canonical Postcard payloads.
+//!
+//! The envelope checksum detects accidental damage. Callers must still validate
+//! every field and establish file provenance separately. See the [Postcard wire format](https://postcard.jamesmunns.com/wire-format).
 
-/// Envelope bytes: magic(4), little-endian schema(2), payload length(2), CRC32(4).
+#[cfg(feature = "json")]
+use alloc::string::String;
+
+use postcard::ser_flavors::Flavor;
+use postcard::{Deserializer, Error as PostcardError};
+use serde::Serialize;
+use serde::de::{DeserializeOwned, DeserializeSeed};
+
+#[cfg(feature = "json")]
+use crate::MAX_JSON_BYTES;
+use crate::decode_in_place::ConfigSeed;
+#[cfg(feature = "json")]
+use crate::legacy::{LegacyConfig, LegacyConfigV2};
+#[cfg(feature = "json")]
+use crate::legacy_v3::LegacyConfigV3;
+#[cfg(feature = "json")]
+use crate::legacy_v4::LegacyConfigV4;
+#[cfg(feature = "json")]
+use crate::legacy_v5::LegacyConfigV5;
+#[cfg(feature = "json")]
+use crate::legacy_v6::LegacyConfigV6;
+use crate::validate::validate_ref;
+use crate::{Config, MAX_FILE_BYTES, VERSION, ValidatedConfig, ValidationError, validate};
+
+/// Header length in bytes, including magic, little-endian schema and length, and CRC-32.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{ConfigError, HEADER_BYTES, decode};
+///
+/// let truncated = [0_u8; HEADER_BYTES - 1];
+/// assert_eq!(
+///     decode(&truncated),
+///     Err(ConfigError::Length),
+///     "a partial header must fail first"
+/// );
+/// ```
 pub const HEADER_BYTES: usize = 12;
 
-/// Configuration admission/export failure; no variant authorizes publishing a partial candidate.
+/// A failed import or export never publishes a partially admitted configuration.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{ConfigError, HEADER_BYTES, decode};
+///
+/// assert_eq!(
+///     decode(&[]),
+///     Err(ConfigError::Length),
+///     "empty input has no header"
+/// );
+/// assert_eq!(
+///     decode(&[0_u8; HEADER_BYTES]),
+///     Err(ConfigError::Header),
+///     "invalid EAV signature"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConfigError {
     /// Wrong four-byte EAV1 magic.
@@ -28,200 +82,233 @@ pub enum ConfigError {
     ),
     /// JSON parser/serializer diagnostic without retaining raw private content.
     Json {
-        /// Parser line coordinate; follows serde_json's diagnostic conventions.
+        /// Parser line coordinate; follows `serde_json`'s diagnostic conventions.
         line: usize,
         /// Parser column coordinate; can be zero where no character coordinate is available.
         column: usize,
     },
 }
 
-/// Return CRC-32/ISO-HDLC over `bytes`; reflected polynomial, all-one initial/final XOR.
-/// Empty input returns zero. This checksum is not a cryptographic integrity/authenticity proof.
+/// Return the CRC-32/ISO-HDLC checksum of `bytes` using reflected input and output.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::crc32;
+///
+/// assert_eq!(crc32(b"123456789"), 0xCBF4_3926, "standard check value");
+/// assert_eq!(
+///     crc32(b""),
+///     0,
+///     "initial and final inversion cancel on empty input"
+/// );
+/// ```
+#[must_use = "compare or store the checksum to check for accidental damage"]
+#[inline]
 pub fn crc32(bytes: &[u8]) -> u32 { crc_parts(&[bytes]) }
 
-/// Return CRC over concatenated `parts` without allocating or inserting separators.
+/// Return the CRC over concatenated `parts` without allocating or inserting separators.
+///
+/// Empty input returns zero. See [`crc_known_answers_and_independently_built_golden_v7`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/codec.rs).
 fn crc_parts(parts: &[&[u8]]) -> u32 {
     let mut crc = u32::MAX;
     for bytes in parts {
         for &byte in *bytes {
             crc ^= u32::from(byte);
-            for _ in 0..8 {
-                crc = (crc >> 1) ^ (0xEDB88320 & 0_u32.wrapping_sub(crc & 1));
+            for _ in 0..u8::BITS {
+                crc = (crc >> 1_u32) ^ (0xEDB8_8320 & 0_u32.wrapping_sub(crc & 1));
             }
         }
     }
     crc ^ u32::MAX
 }
 
-/// Decode bounded EAV1 `bytes`, require canonical payload bytes and return admitted configuration.
-/// Without `json`, only current schema is accepted; host `json` builds additionally migrate v1..v6.
-/// Errors retain no public partial model. This owned route may require full model stack storage;
-/// firmware uses [`crate::ConfigSlot`] for in-place boot admission.
+/// Return one fully validated dashboard from at most [`MAX_FILE_BYTES`] EAV1 `bytes`.
+///
+/// The `json` feature accepts frozen v1 through v6 payloads and migrates them to the
+/// current schema. Other builds accept only the current schema. This route owns
+/// the decoded model on the stack. Firmware uses [`crate::ConfigSlot`] for in-place boot admission.
+///
+/// # Errors
+///
+/// Returns [`ConfigError`] for a bad envelope, noncanonical payload, failed migration
+/// or invalid model. No partial model escapes on error.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{ConfigError, MAX_FILE_BYTES, decode, default_config, encode, validate};
+///
+/// let model = validate(default_config()).map_err(ConfigError::Validation)?;
+/// let mut storage = [0_u8; MAX_FILE_BYTES];
+/// let admitted = decode(encode(&model, &mut storage)?)?;
+/// assert_eq!(admitted, model, "encoding preserves every admitted setting");
+/// assert_eq!(
+///     decode(b"EAV1"),
+///     Err(ConfigError::Length),
+///     "magic alone is incomplete"
+/// );
+/// # Ok::<(), ConfigError>(())
+/// ```
+#[inline]
 pub fn decode(bytes: &[u8]) -> Result<ValidatedConfig, ConfigError> {
     let (version, payload) = inspect_envelope(bytes, cfg!(feature = "json"))?;
-    decode_payload(version, payload)
+    match version {
+        #[cfg(feature = "json")]
+        1 => decode_payload(payload, LegacyConfig::upgrade),
+        #[cfg(feature = "json")]
+        2 => decode_payload(payload, LegacyConfigV2::upgrade),
+        #[cfg(feature = "json")]
+        3 => decode_payload(payload, LegacyConfigV3::upgrade),
+        #[cfg(feature = "json")]
+        4 => decode_payload(payload, LegacyConfigV4::upgrade),
+        #[cfg(feature = "json")]
+        5 => decode_payload(payload, LegacyConfigV5::upgrade),
+        #[cfg(feature = "json")]
+        6 => decode_payload(payload, LegacyConfigV6::upgrade),
+        VERSION => decode_payload(payload, |config| validate(config).map_err(ConfigError::Validation)),
+        _ => Err(ConfigError::Version),
+    }
 }
 
-/// Inspect `bytes`, returning `(schema, borrowed_payload)` after magic/length/CRC checks.
-/// `allow_legacy` admits v1..v6 in addition to current schema. Errors precede payload decoding;
-/// the CRC covers bytes 0..8 and the payload, excluding the stored checksum itself.
-pub(crate) fn inspect_envelope(
+/// Check EAV1 `bytes` and return the schema and borrowed payload.
+///
+/// `allow_legacy` additionally admits v1 through v6. The CRC skips the stored checksum.
+/// A wrong signature fails before the CRC, as tested by
+/// [`envelope_fields_have_distinct_failure_paths_and_size_bound`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/codec.rs).
+///
+/// # Errors
+///
+/// Rejects a missing or oversized header and payload, unknown magic or schema,
+/// mismatched declared length or incorrect checksum, in that order.
+fn inspect_envelope(
     bytes: &[u8],
     allow_legacy: bool,
 ) -> Result<(u16, &[u8]), ConfigError> {
-    if bytes.len() < HEADER_BYTES || bytes.len() > MAX_FILE_BYTES {
+    if bytes.len() > MAX_FILE_BYTES {
         return Err(ConfigError::Length);
     }
-    if &bytes[..4] != b"EAV1" {
+    let (prefix, rest) = bytes.split_first_chunk::<8>().ok_or(ConfigError::Length)?;
+    let (checksum, payload) = rest.split_first_chunk::<4>().ok_or(ConfigError::Length)?;
+    let [magic @ .., version_lo, version_hi, length_lo, length_hi] = *prefix;
+    if magic != *b"EAV1" {
         return Err(ConfigError::Header);
     }
-    let version = u16::from_le_bytes([bytes[4], bytes[5]]);
+    let version = u16::from_le_bytes([version_lo, version_hi]);
     if version != VERSION && !(allow_legacy && matches!(version, 1..=6)) {
         return Err(ConfigError::Version);
     }
-    let len = usize::from(u16::from_le_bytes([bytes[6], bytes[7]]));
-    if len != bytes.len() - HEADER_BYTES {
+    let length = usize::from(u16::from_le_bytes([length_lo, length_hi]));
+    if length != payload.len() {
         return Err(ConfigError::Length);
     }
-    let checksum = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
-    if checksum != crc_parts(&[&bytes[..8], &bytes[HEADER_BYTES..]]) {
+    if u32::from_le_bytes(*checksum) != crc_parts(&[prefix, payload]) {
         return Err(ConfigError::Checksum);
     }
-    Ok((version, &bytes[HEADER_BYTES..]))
+    Ok((version, payload))
 }
 
-/// Decode `payload` using envelope `_version` and return a validated current model or error.
-/// Caller must have admitted envelope/version first. Requires full consumption and canonical
-/// reserialization before migration/validation; host-only historical types stay isolated by branch.
-fn decode_payload(
-    _version: u16,
+/// Decode one schema's `payload` and return the validated result of `admit`.
+///
+/// Each schema has its own frame, so the dispatcher never reserves all seven
+/// owned models. Only the original wire type can establish canonical bytes.
+/// A 64-widget v6 document migrates on the bounded worker in
+/// [`owned_decode_fits_one_schema_stack`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/codec_stack.rs).
+///
+/// # Errors
+///
+/// Rejects malformed, trailing or noncanonical bytes as [`ConfigError::Payload`]
+/// before calling `admit`. Otherwise propagates its migration or validation error.
+#[inline(never)]
+fn decode_payload<Model, Admit>(
     payload: &[u8],
-) -> Result<ValidatedConfig, ConfigError> {
-    #[cfg(feature = "json")]
-    if matches!(_version, 1..=6) {
-        if _version == 6 {
-            let (config, rest) = postcard::take_from_bytes::<crate::legacy_v6::LegacyConfigV6>(payload)
-                .map_err(|_| ConfigError::Payload)?;
-            if !rest.is_empty() {
-                return Err(ConfigError::Payload);
-            }
-            compare_canonical(&config, payload)?;
-            return config.upgrade();
-        }
-        if _version == 5 {
-            let (config, rest) = postcard::take_from_bytes::<crate::legacy_v5::LegacyConfigV5>(payload)
-                .map_err(|_| ConfigError::Payload)?;
-            if !rest.is_empty() {
-                return Err(ConfigError::Payload);
-            }
-            compare_canonical(&config, payload)?;
-            return config.upgrade();
-        }
-        if _version == 4 {
-            let (config, rest) = postcard::take_from_bytes::<crate::legacy_v4::LegacyConfigV4>(payload)
-                .map_err(|_| ConfigError::Payload)?;
-            if !rest.is_empty() {
-                return Err(ConfigError::Payload);
-            }
-            compare_canonical(&config, payload)?;
-            return config.upgrade();
-        }
-        if _version == 3 {
-            let (config, rest) = postcard::take_from_bytes::<crate::legacy_v3::LegacyConfigV3>(payload)
-                .map_err(|_| ConfigError::Payload)?;
-            if !rest.is_empty() {
-                return Err(ConfigError::Payload);
-            }
-            compare_canonical(&config, payload)?;
-            return config.upgrade();
-        }
-        if _version == 2 {
-            let (config, rest) = postcard::take_from_bytes::<crate::legacy::LegacyConfigV2>(payload)
-                .map_err(|_| ConfigError::Payload)?;
-            if !rest.is_empty() {
-                return Err(ConfigError::Payload);
-            }
-            compare_canonical(&config, payload)?;
-            return config.upgrade();
-        }
-        let (config, rest) =
-            postcard::take_from_bytes::<crate::legacy::LegacyConfig>(payload).map_err(|_| ConfigError::Payload)?;
-        if !rest.is_empty() {
-            return Err(ConfigError::Payload);
-        }
-        compare_canonical(&config, payload)?;
-        return config.upgrade();
-    }
-    let (config, remainder) = postcard::take_from_bytes::<Config>(payload).map_err(|_| ConfigError::Payload)?;
+    admit: Admit,
+) -> Result<ValidatedConfig, ConfigError>
+where
+    Model: DeserializeOwned + Serialize,
+    Admit: FnOnce(Model) -> Result<ValidatedConfig, ConfigError>,
+{
+    let Ok((config, remainder)) = postcard::take_from_bytes::<Model>(payload) else {
+        return Err(ConfigError::Payload);
+    };
     if !remainder.is_empty() {
         return Err(ConfigError::Payload);
     }
-    // Postcard usize lengths accept a wider varint on a 64-bit host than on
-    // Pico/Wasm. Require the canonical representation on every platform. This
-    // streaming comparison adds no payload-sized temporary or allocation.
     compare_canonical(&config, payload)?;
-    validate(config).map_err(ConfigError::Validation)
+    admit(config)
 }
 
-/// Return success only if serializing `config` exactly reproduces `payload`.
-/// Streaming comparison rejects alternate/overlong varints, mismatches and trailing bytes
-/// without a payload-sized temporary; any serializer/comparison failure maps to `Payload`.
-pub(crate) fn compare_canonical<T: serde::Serialize>(
-    config: &T,
+/// Require `config` to serialize to exactly `payload` without allocating a second buffer.
+///
+/// A 64-bit host can accept wider Postcard lengths than the 32-bit device or Wasm.
+/// The streaming comparison rejects overlong forms in
+/// [`canonical_bytes_precede_semantic_admission`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/codec_stack.rs).
+///
+/// # Errors
+///
+/// Returns [`ConfigError::Payload`] for any different byte, length or serialization failure.
+pub(super) fn compare_canonical<Model>(
+    config: &Model,
     payload: &[u8],
-) -> Result<(), ConfigError> {
-    postcard::serialize_with_flavor(config, Compare { remaining: payload }).map_err(|_| ConfigError::Payload)
+) -> Result<(), ConfigError>
+where
+    Model: Serialize,
+{
+    postcard::serialize_with_flavor(config, Compare { remaining: payload }).map_err(|_mismatch| ConfigError::Payload)
 }
 
-/// Decode current EAV1 `bytes` directly into private candidate `config` and return stoichiometry.
-/// Envelope errors leave storage intact; later errors may leave partially replaced fields.
-/// Caller must discard/refill on every error and publish only after success. No cache key is issued.
-pub(crate) fn decode_current_into(
+/// Decode current EAV1 `bytes` into private candidate `config` and return its stoichiometric ratio.
+///
+/// This issues no cache key. Discard or refill the candidate on every failure.
+/// A valid legacy envelope leaves storage untouched in
+/// [`slot_always_rejects_legacy_envelopes_and_current_envelope_legacy_payloads`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/slot.rs).
+///
+/// # Errors
+///
+/// Envelope rejection precedes mutation. A malformed, noncanonical or semantically
+/// invalid payload may leave partially replaced fields and is never published.
+pub(super) fn decode_current_into(
     bytes: &[u8],
     config: &mut Config,
 ) -> Result<f32, ConfigError> {
-    use serde::de::DeserializeSeed;
     let (_, payload) = inspect_envelope(bytes, false)?;
-    let mut deserializer = postcard::Deserializer::from_bytes(payload);
-    crate::decode_in_place::ConfigSeed(config)
-        .deserialize(&mut deserializer)
-        .map_err(|_| ConfigError::Payload)?;
-    let remainder = deserializer.finalize().map_err(|_| ConfigError::Payload)?;
+    let mut deserializer = Deserializer::from_bytes(payload);
+    DeserializeSeed::deserialize(ConfigSeed(config), &mut deserializer).map_err(|_invalid| ConfigError::Payload)?;
+    let remainder = deserializer.finalize().map_err(|_trailing| ConfigError::Payload)?;
     if !remainder.is_empty() {
         return Err(ConfigError::Payload);
     }
     compare_canonical(config, payload)?;
-    crate::validate::validate_ref(config).map_err(ConfigError::Validation)
+    validate_ref(config).map_err(ConfigError::Validation)
 }
 
 /// Serialization sink comparing one canonical byte stream to a borrowed payload suffix.
-struct Compare<'a> {
-    /// Bytes not yet matched; successful finalization requires an empty suffix.
-    remaining: &'a [u8],
+struct Compare<'payload> {
+    /// Bytes not yet matched. Successful finalization requires an empty suffix.
+    remaining: &'payload [u8],
 }
 
-impl postcard::ser_flavors::Flavor for Compare<'_> {
+impl Flavor for Compare<'_> {
     /// Successful comparison has no output buffer or allocated value.
     type Output = ();
 
-    /// Compare `byte` with the next payload byte; returns error without consuming on mismatch.
+    /// Compare `data` with the next payload byte, returning an error without advancing on mismatch.
     fn try_push(
         &mut self,
-        byte: u8,
+        data: u8,
     ) -> postcard::Result<()> {
-        self.try_extend(&[byte])
+        self.try_extend(&[data])
     }
 
-    /// Compare `bytes` against the next suffix; returns `SerializeBufferFull` for mismatch/short input.
-    /// Only a complete match advances the borrowed suffix.
+    /// Advance only when the entire `data` slice matches the next payload bytes.
     fn try_extend(
         &mut self,
-        bytes: &[u8],
+        data: &[u8],
     ) -> postcard::Result<()> {
-        if self.remaining.get(..bytes.len()) != Some(bytes) {
-            return Err(postcard::Error::SerializeBufferFull);
-        }
-        self.remaining = &self.remaining[bytes.len()..];
+        self.remaining = self
+            .remaining
+            .strip_prefix(data)
+            .ok_or(PostcardError::SerializeBufferFull)?;
         Ok(())
     }
 
@@ -230,130 +317,250 @@ impl postcard::ser_flavors::Flavor for Compare<'_> {
         if self.remaining.is_empty() {
             Ok(())
         } else {
-            Err(postcard::Error::SerializeBufferFull)
+            Err(PostcardError::SerializeBufferFull)
         }
     }
 }
 
-/// Serialize admitted `config` into `out` and return the complete borrowed EAV1 byte slice.
-/// Capacity is capped at [`MAX_FILE_BYTES`]. On error the destination may have been
-/// partially modified; no valid slice is returned. Bytes beyond the returned prefix are untouched.
-pub fn encode<'a>(
+/// Write admitted `config` into `out` and return its complete EAV1 prefix.
+///
+/// Capacity is capped at [`MAX_FILE_BYTES`]. A successful write leaves any
+/// bytes beyond the returned prefix untouched.
+///
+/// # Errors
+///
+/// Returns [`ConfigError::Output`] for insufficient space, failed serialization or an
+/// unrepresentable payload length. Discard the destination on failure because
+/// Postcard may already have written some payload bytes.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{
+///     ConfigError,
+///     HEADER_BYTES,
+///     MAX_FILE_BYTES,
+///     default_config,
+///     encode,
+///     validate,
+/// };
+///
+/// let model = validate(default_config()).map_err(ConfigError::Validation)?;
+/// let mut storage = [0_u8; MAX_FILE_BYTES];
+/// let file = encode(&model, &mut storage)?;
+/// assert!(
+///     file.starts_with(b"EAV1"),
+///     "the envelope begins with its format signature"
+/// );
+/// let mut short = [0_u8; HEADER_BYTES];
+/// assert_eq!(
+///     encode(&model, &mut short),
+///     Err(ConfigError::Output),
+///     "no room for payload"
+/// );
+/// # Ok::<(), ConfigError>(())
+/// ```
+#[inline]
+pub fn encode<'output>(
     config: &ValidatedConfig,
-    out: &'a mut [u8],
-) -> Result<&'a [u8], ConfigError> {
+    out: &'output mut [u8],
+) -> Result<&'output [u8], ConfigError> {
     let capacity = out.len().min(MAX_FILE_BYTES);
-    if capacity < HEADER_BYTES {
-        return Err(ConfigError::Output);
-    }
-    let payload_len = postcard::to_slice(config.config(), &mut out[HEADER_BYTES..capacity])
-        .map_err(|_| ConfigError::Output)?
-        .len();
-    let len = u16::try_from(payload_len).map_err(|_| ConfigError::Output)?;
-    out[..4].copy_from_slice(b"EAV1");
-    out[4..6].copy_from_slice(&VERSION.to_le_bytes());
-    out[6..8].copy_from_slice(&len.to_le_bytes());
-    let end = HEADER_BYTES + payload_len;
-    let checksum = crc_parts(&[&out[..8], &out[HEADER_BYTES..end]]);
-    out[8..12].copy_from_slice(&checksum.to_le_bytes());
-    Ok(&out[..end])
+    let bounded = out.get_mut(..capacity).ok_or(ConfigError::Output)?;
+    let (magic, metadata) = bounded.split_first_chunk_mut::<4>().ok_or(ConfigError::Output)?;
+    let (schema, length_and_body) = metadata.split_first_chunk_mut::<2>().ok_or(ConfigError::Output)?;
+    let (length, checked_body) = length_and_body
+        .split_first_chunk_mut::<2>()
+        .ok_or(ConfigError::Output)?;
+    let (checksum, destination) = checked_body.split_first_chunk_mut::<4>().ok_or(ConfigError::Output)?;
+    let payload = postcard::to_slice(config.config(), destination).map_err(|_encoding| ConfigError::Output)?;
+    let payload_len = u16::try_from(payload.len()).map_err(|_overflow| ConfigError::Output)?;
+    *magic = *b"EAV1";
+    *schema = VERSION.to_le_bytes();
+    *length = payload_len.to_le_bytes();
+    *checksum = crc_parts(&[magic, schema, length, payload]).to_le_bytes();
+    let end = HEADER_BYTES.checked_add(payload.len()).ok_or(ConfigError::Output)?;
+    out.get(..end).ok_or(ConfigError::Output)
 }
 
-/// Parse bounded current-schema JSON `bytes` and return an editable, possibly invalid candidate.
-/// Preserves unknown/duplicate property checks and serde's default recursion bound;
-/// errors identify length, version or JSON coordinates. No validation proof is issued.
-/// Frozen legacy migration remains exclusively in [`from_json_bytes`].
+/// Return the required schema in bounded JSON `bytes` without building a widget model.
+///
+/// A duplicate version is rejected during preflight. Unknown fields are left
+/// for the selected schema to check against the original input. See
+/// [`json_nested_unknown_duplicate_enum_and_collection_overflow_are_rejected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/codec.rs).
+///
+/// # Errors
+///
+/// Returns [`ConfigError::Length`] for oversized input or parser coordinates
+/// for malformed JSON, including missing or duplicate version fields.
 #[cfg(feature = "json")]
-pub fn parse_current_json_candidate(bytes: &[u8]) -> Result<Config, ConfigError> {
+fn json_version(bytes: &[u8]) -> Result<u16, ConfigError> {
+    /// Minimal selector for the full parser that receives the same unmodified bytes.
+    #[derive(serde::Deserialize)]
+    struct Schema {
+        /// Required schema version, independent of the order of object properties.
+        version: u16,
+    }
+
     if bytes.len() > MAX_JSON_BYTES {
         return Err(ConfigError::Length);
     }
-    let json_error = |e: serde_json::Error| {
-        ConfigError::Json {
-            line: e.line(),
-            column: e.column(),
-        }
-    };
-    // A small direct serde preflight classifies legacy files even when their
-    // shape lacks current fields. The full Config parse below still sees the
-    // original bytes, including every duplicate and unknown property.
-    /// Small schema-only preflight; full parse still receives the original unmodified bytes.
-    #[derive(serde::Deserialize)]
-    struct Version {
-        /// Required numeric schema version; duplicate occurrences are rejected by serde.
-        version: u16,
+    let schema = serde_json::from_slice::<Schema>(bytes).map_err(|error| json_error(&error))?;
+    Ok(schema.version)
+}
+
+/// Convert `error` to public line and column coordinates without retaining input text.
+///
+/// A syntax error returns [`ConfigError::Json`] as in
+/// [`json_nested_unknown_duplicate_enum_and_collection_overflow_are_rejected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/codec.rs).
+#[cfg(feature = "json")]
+fn json_error(error: &serde_json::Error) -> ConfigError {
+    ConfigError::Json {
+        line: error.line(),
+        column: error.column(),
     }
-    let version: Version = serde_json::from_slice(bytes).map_err(json_error)?;
-    if version.version != VERSION {
+}
+
+/// Return an editable current-schema candidate from JSON `bytes` without semantic admission.
+///
+/// Only [`from_json_bytes`] performs historical migration. Use [`validate`]
+/// before publishing or exporting a repaired candidate.
+///
+/// # Errors
+///
+/// Rejects input larger than [`MAX_JSON_BYTES`], unsupported versions and malformed
+/// or unknown fields. Invalid settings that fit the schema remain editable.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{
+///     ConfigError,
+///     default_config,
+///     parse_current_json_candidate,
+///     to_json,
+///     validate,
+/// };
+///
+/// let model = validate(default_config()).map_err(ConfigError::Validation)?;
+/// let text = to_json(&model)?;
+/// let draft = parse_current_json_candidate(text.as_bytes())?;
+/// assert_eq!(&draft, model.config(), "editable settings survive export");
+/// assert_eq!(
+///     parse_current_json_candidate(br#"{"version":1}"#),
+///     Err(ConfigError::Version),
+///     "legacy input needs migration"
+/// );
+/// # Ok::<(), ConfigError>(())
+/// ```
+#[cfg(feature = "json")]
+#[inline]
+pub fn parse_current_json_candidate(bytes: &[u8]) -> Result<Config, ConfigError> {
+    if json_version(bytes)? != VERSION {
         return Err(ConfigError::Version);
     }
-    serde_json::from_slice(bytes).map_err(json_error)
+    serde_json::from_slice(bytes).map_err(|error| json_error(&error))
 }
 
+/// Return one validated dashboard from JSON `bytes`, migrating versions 1 through 6.
+///
+/// The schema preflight chooses a closed wire type. The full parser receives
+/// the original input and still rejects unknown and duplicate fields.
+///
+/// # Errors
+///
+/// Rejects input larger than [`MAX_JSON_BYTES`], unsupported versions, malformed
+/// fields, failed migrations and semantically invalid settings.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{ConfigError, default_config, from_json_bytes, to_json, validate};
+///
+/// let model = validate(default_config()).map_err(ConfigError::Validation)?;
+/// let imported = from_json_bytes(to_json(&model)?.as_bytes())?;
+/// assert_eq!(imported, model, "reimport retains all settings");
+/// assert_eq!(
+///     from_json_bytes(br#"{"version":0}"#),
+///     Err(ConfigError::Version),
+///     "schema zero is reserved"
+/// );
+/// # Ok::<(), ConfigError>(())
+/// ```
 #[cfg(feature = "json")]
-/// Parse bounded JSON `bytes`, migrate supported v1..v6 shapes and return admitted current configuration.
-/// Unsupported versions, syntax/shape/capacity errors and semantic failures remain distinct.
-/// Separate non-inlined frames avoid simultaneous historical-model stack temporaries.
+#[inline]
 pub fn from_json_bytes(bytes: &[u8]) -> Result<ValidatedConfig, ConfigError> {
-    if bytes.len() > MAX_JSON_BYTES {
-        return Err(ConfigError::Length);
-    }
-    let json_error = |e: serde_json::Error| {
-        ConfigError::Json {
-            line: e.line(),
-            column: e.column(),
-        }
-    };
-    /// Minimal version preflight; full historical/current decoding repeats all original-field checks.
-    #[derive(serde::Deserialize)]
-    struct Version {
-        /// Requested schema version selecting one closed migration path.
-        version: u16,
-    }
-    let version: Version = serde_json::from_slice(bytes).map_err(json_error)?;
-    // Keep mutually exclusive owned migration documents in separate frames.
-    // In unoptimized Windows builds, constructing every historical type here
-    // reserves their temporaries simultaneously and can overflow main's stack.
-    match version.version {
-        1 => read_json(bytes, crate::legacy::LegacyConfig::upgrade),
-        2 => read_json(bytes, crate::legacy::LegacyConfigV2::upgrade),
-        3 => read_json(bytes, crate::legacy_v3::LegacyConfigV3::upgrade),
-        4 => read_json(bytes, crate::legacy_v4::LegacyConfigV4::upgrade),
-        5 => read_json(bytes, crate::legacy_v5::LegacyConfigV5::upgrade),
-        6 => read_json(bytes, crate::legacy_v6::LegacyConfigV6::upgrade),
+    match json_version(bytes)? {
+        1 => read_json(bytes, LegacyConfig::upgrade),
+        2 => read_json(bytes, LegacyConfigV2::upgrade),
+        3 => read_json(bytes, LegacyConfigV3::upgrade),
+        4 => read_json(bytes, LegacyConfigV4::upgrade),
+        5 => read_json(bytes, LegacyConfigV5::upgrade),
+        6 => read_json(bytes, LegacyConfigV6::upgrade),
         VERSION => read_json(bytes, |config| validate(config).map_err(ConfigError::Validation)),
         _ => Err(ConfigError::Version),
     }
 }
 
+/// Deserialize bounded `bytes` into the selected type and return the result of `upgrade`.
+///
+/// One frame per model avoids reserving every schema's temporaries on the
+/// Windows stack. A v1 object with only a version still fails in
+/// [`json_nested_unknown_duplicate_enum_and_collection_overflow_are_rejected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/codec.rs).
+///
+/// # Errors
+///
+/// JSON errors retain coordinates. Migration and validation errors propagate.
 #[cfg(feature = "json")]
 #[inline(never)]
-/// Deserialize already length-bounded `bytes` into `T`, pass ownership to `upgrade` and return its result.
-/// JSON errors retain coordinates; migration/validation errors propagate without a partial publication.
-fn read_json<T: serde::de::DeserializeOwned>(
+fn read_json<Model, Upgrade>(
     bytes: &[u8],
-    upgrade: impl FnOnce(T) -> Result<ValidatedConfig, ConfigError>,
-) -> Result<ValidatedConfig, ConfigError> {
-    let config = serde_json::from_slice(bytes).map_err(|e| {
-        ConfigError::Json {
-            line: e.line(),
-            column: e.column(),
-        }
-    })?;
+    upgrade: Upgrade,
+) -> Result<ValidatedConfig, ConfigError>
+where
+    Model: DeserializeOwned,
+    Upgrade: FnOnce(Model) -> Result<ValidatedConfig, ConfigError>,
+{
+    let config = serde_json::from_slice(bytes).map_err(|error| json_error(&error))?;
     upgrade(config)
 }
 
+/// Return compact current-schema JSON for admitted `config`.
+///
+/// The owned string is allocated before checking the output length. Admission
+/// excludes nonfinite numbers that `serde_json` would otherwise encode as null.
+///
+/// # Errors
+///
+/// Returns [`ConfigError::Json`] on serialization failure or [`ConfigError::Length`]
+/// when the encoded document exceeds [`MAX_JSON_BYTES`].
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{ConfigError, default_config, from_json_bytes, to_json, validate};
+///
+/// let model = validate(default_config()).map_err(ConfigError::Validation)?;
+/// let mut text = to_json(&model)?;
+/// assert_eq!(
+///     from_json_bytes(text.as_bytes())?,
+///     model,
+///     "the export is complete"
+/// );
+/// text.push('!');
+/// assert!(
+///     matches!(
+///         from_json_bytes(text.as_bytes()),
+///         Err(ConfigError::Json { .. })
+///     ),
+///     "trailing input must be rejected"
+/// );
+/// # Ok::<(), ConfigError>(())
+/// ```
 #[cfg(feature = "json")]
-/// Return compact current-schema JSON for admitted `config`, or serialization/length failure.
-/// Allocation occurs before the output-length check; validated finite floats prevent JSON null coercion.
-pub fn to_json(config: &ValidatedConfig) -> Result<alloc::string::String, ConfigError> {
-    // The wrapper prevents serde_json's NaN/Infinity -> null serialization.
-    let text = serde_json::to_string(config.config()).map_err(|e| {
-        ConfigError::Json {
-            line: e.line(),
-            column: e.column(),
-        }
-    })?;
+#[inline]
+pub fn to_json(config: &ValidatedConfig) -> Result<String, ConfigError> {
+    let text = serde_json::to_string(config.config()).map_err(|error| json_error(&error))?;
     if text.len() > MAX_JSON_BYTES {
         return Err(ConfigError::Length);
     }

@@ -1,3 +1,16 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Shared binary/JSON, geometry and fuel admission contracts.
 use dashboard_config::*;
 
@@ -84,11 +97,11 @@ fn all_spans_empty_view_and_maximum_document_are_valid() {
                 height
             }
         );
-        validate(config).unwrap();
+        assert!(validate(config).is_ok(), "admissible config rejected");
     }
     let mut empty = default_config();
     empty.widgets.clear();
-    validate(empty).unwrap();
+    assert!(validate(empty).is_ok(), "admissible empty rejected");
     let mut maximum = default_config();
     let template = maximum.widgets.clone();
     for view in 2..=8 {
@@ -119,14 +132,14 @@ fn all_spans_empty_view_and_maximum_document_are_valid() {
 fn fuel_mass_volume_and_endpoints_match_independent_values() {
     for (percent, expected) in [(0.0, 14.7), (5.0, 14.395964), (10.0, 14.094058), (100.0, 9.0)] {
         let mut config = default_config();
-        config.fuel = Fuel::EthanolBlend(Blend {
+        config.fuel = Fuel::ethanol_blend(Blend {
             percent,
             ..Blend::illustrative()
         });
         assert!((validate(config).unwrap().stoich() - expected).abs() < 0.00001);
     }
     let mut config = default_config();
-    config.fuel = Fuel::EthanolBlend(Blend {
+    config.fuel = Fuel::ethanol_blend(Blend {
         percent: 5.0,
         basis: BlendBasis::Mass,
         ..Blend::illustrative()
@@ -159,7 +172,7 @@ fn strict_json_is_shared_and_never_discards_fields() {
 /// Decimal midpoint cases round directly to stored f32 bits, preserving signed zero through binary export.
 fn json_decimal_fields_round_directly_to_the_stored_f32() {
     let mut config = default_config();
-    config.fuel = Fuel::EthanolBlend(Blend {
+    config.fuel = Fuel::ethanol_blend(Blend {
         percent: 0.0,
         ..Blend::illustrative()
     });
@@ -178,13 +191,13 @@ fn json_decimal_fields_round_directly_to_the_stored_f32() {
     ] {
         let json = template.replacen("\"percent\":0.0", &format!("\"percent\":{text}"), 1);
         let accepted = from_json_bytes(json.as_bytes()).unwrap();
-        let Fuel::EthanolBlend(blend) = accepted.config().fuel else {
+        let Fuel::VolumeBlend { inputs: blend, .. } = accepted.config().fuel else {
             unreachable!()
         };
         assert_eq!(blend.percent.to_bits(), expected_bits, "JSON decimal {text}");
         let mut output = [0; MAX_FILE_BYTES];
         let decoded = decode(encode(&accepted, &mut output).unwrap()).unwrap();
-        let Fuel::EthanolBlend(blend) = decoded.config().fuel else {
+        let Fuel::VolumeBlend { inputs: blend, .. } = decoded.config().fuel else {
             unreachable!()
         };
         assert_eq!(blend.percent.to_bits(), expected_bits, "device payload for {text}");
@@ -211,4 +224,115 @@ fn json_decimal_rounding_cannot_turn_an_equal_graph_range_into_a_valid_one() {
             ..
         }))
     ));
+}
+
+/// Original scalar tags and both blend bases must round-trip with the old
+/// Postcard field order, including negative zero and optional temperature.
+///
+/// # Errors
+///
+/// Propagates an unexpected encoder failure.
+///
+/// # Panics
+///
+/// Fails on any lost mode, changed bytes, accepted truncation or changed diagnostic label.
+#[test]
+fn fuel_wire_contract() -> Result<(), postcard::Error> {
+    let mass = Blend {
+        percent: -0.0,
+        basis: BlendBasis::Mass,
+        ..Blend::illustrative()
+    };
+    let volume = Blend {
+        percent: 5.0,
+        composition_origin: CompositionOrigin::Measured,
+        density_reference: DensityReference::CommonCelsius(20.0),
+        ..Blend::illustrative()
+    };
+    let cases: [(Fuel, &[u8]); 4] = [
+        (Fuel::EquivalentGasoline, &[0]),
+        (Fuel::Stoichiometric { ratio: 12.5 }, &[1, 0, 0, 0x48, 0x41]),
+        (
+            Fuel::ethanol_blend(mass),
+            &[
+                2, 0, 0, 0, 0x80, 0, 0, 0, 0x33, 0x33, 0x6B, 0x41, 0, 0, 0x10, 0x41, 8, 0xAC, 0x3C, 0x3F, 0xE7, 0xFB,
+                0x49, 0x3F,
+            ],
+        ),
+        (
+            Fuel::ethanol_blend(volume),
+            &[
+                2, 0, 0, 0xA0, 0x40, 1, 1, 1, 0, 0, 0xA0, 0x41, 0x33, 0x33, 0x6B, 0x41, 0, 0, 0x10, 0x41, 8, 0xAC,
+                0x3C, 0x3F, 0xE7, 0xFB, 0x49, 0x3F,
+            ],
+        ),
+    ];
+    for (fuel, bytes) in cases {
+        let (roundtrip, remaining) = postcard::take_from_bytes::<Fuel>(bytes)?;
+        assert_eq!(roundtrip, fuel, "decoded fuel mode or inputs changed");
+        assert!(remaining.is_empty(), "decoder missed a field");
+        let mut storage = [0; 32];
+        assert_eq!(postcard::to_slice(&roundtrip, &mut storage)?, bytes, "wire drift");
+        for end in 0..bytes.len() {
+            if let Some(prefix) = bytes.get(..end) {
+                assert!(
+                    postcard::from_bytes::<Fuel>(prefix).is_err(),
+                    "accepted {end} bytes for {fuel:?}"
+                );
+            }
+        }
+        if let Some(blend) = fuel.blend() {
+            assert_eq!(
+                format!("{fuel:?}"),
+                format!("EthanolBlend({blend:?})"),
+                "diagnostic drift"
+            );
+        }
+    }
+    assert!(postcard::from_bytes::<Fuel>(&[3]).is_err(), "internal ordinal leaked");
+    Ok(())
+}
+
+/// Both percentage formulas are stored with the same JSON tag and explicit basis.
+///
+/// # Errors
+///
+/// Returns unexpected JSON errors while checking valid records.
+///
+/// # Panics
+///
+/// Fails if the old externally tagged schema or strict rejection behavior changes.
+#[cfg(feature = "json")]
+#[test]
+fn fuel_json_contract() -> Result<(), serde_json::Error> {
+    for basis in [BlendBasis::Mass, BlendBasis::Volume] {
+        let source = Blend {
+            basis,
+            percent: -0.0,
+            ..Blend::illustrative()
+        };
+        let expected = format!("{{\"EthanolBlend\":{}}}", serde_json::to_string(&source)?);
+        let fuel = serde_json::from_str::<Fuel>(&expected)?;
+        assert_eq!(fuel.blend(), Some(source), "lost basis or fields");
+        assert_eq!(
+            serde_json::to_string(&fuel)?,
+            expected,
+            "changed signed zero or field order"
+        );
+        assert!(serde_json::from_str::<Fuel>(&expected.replace("EthanolBlend", "MassBlend")).is_err());
+    }
+    for text in [r#""EquivalentGasoline""#, r#"{"Stoichiometric":{"ratio":12.5}}"#] {
+        assert_eq!(serde_json::to_string(&serde_json::from_str::<Fuel>(text)?)?, text);
+    }
+    for text in [
+        r#"{"Stoichiometric":{"ratio":12.5,"ratio":14.7}}"#,
+        r#"{"Stoichiometric":{"ratio":12.5,"extra":false}}"#,
+        r#"{"Stoichiometric":{}}"#,
+        r#"{"EthanolBlend":{"basis":"Mass"}}"#,
+        r#"{"VolumeBlend":{}}"#,
+        r#"{"EquivalentGasoline":1}"#,
+    ] {
+        assert!(serde_json::from_str::<Fuel>(text).is_err(), "accepted {text}");
+    }
+    Ok(())
 }

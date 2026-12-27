@@ -1,3 +1,16 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Immutable schema-six inputs exercise complete field preservation across host migration.
 #![cfg(feature = "json")]
 
@@ -137,7 +150,7 @@ fn capacity_schema_six_retains_rich_small_and_large_widgets() {
             config.controls.screens[0].buttons[0].tap,
             ControlAction::AcknowledgeWarnings
         );
-        assert!(matches!(config.fuel, Fuel::EthanolBlend(_)));
+        assert!(config.fuel.blend().is_some());
         for widget in &config.widgets {
             assert_eq!(widget.placement.span, span);
             assert_eq!(widget.label.len(), label_bytes);

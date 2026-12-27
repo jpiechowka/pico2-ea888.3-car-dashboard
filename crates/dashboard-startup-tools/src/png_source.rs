@@ -1,18 +1,35 @@
 //! Static PNG decoding, RGBA normalization and row-major sprite extraction.
+use std::io::Cursor;
+
 use crate::encode::Output;
-use crate::{ConvertError as E, *};
+use crate::preflight::Dimensions;
+use crate::{
+    ConvertError as E,
+    Converted,
+    MAX_PIXELS,
+    MAX_SOURCE_FRAMES,
+    MAX_SOURCE_MS,
+    Options,
+    SourceKind,
+    preflight,
+};
 /// Decode bounded `source` after PNG preflight using already validated `o`; return native asset facts.
+///
 /// Expand palette/low-bit samples and strip 16-bit channels to eight bits; ignore text/ICC data.
 /// The decoder has an 8 MiB allocation budget in addition to caller-owned RGBA/output buffers.
 /// A static PNG lasts 1000 ms; sprites require exact grid division and bounded count/duration.
-/// Errors discard every temporary/output buffer. Caller must enforce source bytes/options first.
-pub fn convert(
+/// A half-alpha red pixel over blue becomes `0x800F` in [`png_alpha_matte_and_determinism`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-startup-tools/tests/conversion.rs).
+///
+/// # Errors
+///
+/// Grid, framing, decoder and output errors discard all temporary buffers.
+/// The caller checks source bytes and recipe limits first.
+pub(super) fn convert(
     source: &[u8],
     o: &Options,
 ) -> Result<Converted, E> {
-    let (width, height) = preflight::png(source)?;
-    let mut decoder =
-        png::Decoder::new_with_limits(std::io::Cursor::new(source), png::Limits { bytes: 8 * 1024 * 1024 });
+    let Dimensions { width, height, pixels } = preflight::png(source)?;
+    let mut decoder = png::Decoder::new_with_limits(Cursor::new(source), png::Limits { bytes: 8 * 1024 * 1024 });
     decoder.set_ignore_text_chunk(true);
     decoder.set_ignore_iccp_chunk(true);
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
@@ -34,8 +51,11 @@ pub fn convert(
         png::ColorType::GrayscaleAlpha => 2,
         _ => return Err(E::Decode),
     };
-    let pixels = dimensions(width, height)?;
-    if info.bit_depth != png::BitDepth::Eight || info.buffer_size() != pixels * channels {
+    if info.width != width
+        || info.height != height
+        || info.bit_depth != png::BitDepth::Eight
+        || info.buffer_size() != pixels * channels
+    {
         return Err(E::Decode);
     }
     let mut rgba = vec![0; pixels * 4];
@@ -48,7 +68,7 @@ pub fn convert(
             2 => dst.copy_from_slice(&[src[0], src[0], src[0], src[1]]),
             3 => dst.copy_from_slice(&[src[0], src[1], src[2], 255]),
             4 => dst.copy_from_slice(src),
-            _ => unreachable!(),
+            _ => return Err(E::Decode),
         }
     }
     drop(decoded);
@@ -58,8 +78,8 @@ pub fn convert(
         if sheet.columns == 0
             || sheet.rows == 0
             || sheet.frame_ms == 0
-            || width % u32::from(sheet.columns) != 0
-            || height % u32::from(sheet.rows) != 0
+            || !width.is_multiple_of(u32::from(sheet.columns))
+            || !height.is_multiple_of(u32::from(sheet.rows))
         {
             return Err(E::Options);
         }

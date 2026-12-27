@@ -531,8 +531,8 @@ impl<'de> Deserialize<'de> for crate::WarningSettings {
     }
 }
 /// Exact inline band storage contract.
-const _: () = assert!(core::mem::size_of::<Band>() == 16);
+const _: () = assert!(size_of::<Band>() == 16);
 /// Exact display-extension storage contract.
-const _: () = assert!(core::mem::size_of::<AdvancedDisplay>() == 64);
+const _: () = assert!(size_of::<AdvancedDisplay>() == 64);
 /// Exact warning-extension storage contract.
-const _: () = assert!(core::mem::size_of::<AdvancedWarning>() == 12);
+const _: () = assert!(size_of::<AdvancedWarning>() == 12);

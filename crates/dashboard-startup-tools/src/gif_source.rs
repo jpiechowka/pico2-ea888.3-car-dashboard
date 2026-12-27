@@ -1,13 +1,22 @@
 //! GIF indexed decoding and full-canvas compositing before bounded output sampling.
+use core::num::NonZeroU64;
+use std::io::Cursor;
+
 use crate::encode::Output;
-use crate::{ConvertError as E, *};
+use crate::{ConvertError as E, Converted, GifBackground, MAX_PIXELS, Options, preflight};
 /// Decode bounded `source` using validated `o`; return validated asset and full-source metadata.
+///
 /// Preflight limits images/rectangles/time; decoder checks LZW end codes and canvas containment.
 /// Its one-MiB indexed-frame limit excludes RGBA canvas, Previous-disposal backup and output.
 /// Local palettes override global; transparent indices preserve canvas pixels. Emit before
 /// disposal, then restore the chosen background or saved rectangle. All source images are
-/// decoded even outside the clip. Grid, decode, palette and output errors discard partial work.
-pub fn convert(
+/// decoded even outside the clip. Previous disposal restores the original red pixel in
+/// [`gif_disposal_previous_background_and_reserved_controls`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-startup-tools/tests/conversion.rs).
+///
+/// # Errors
+///
+/// Grid, admission, decoder, palette and output failures discard partial work.
+pub(super) fn convert(
     source: &[u8],
     o: &Options,
 ) -> Result<Converted, E> {
@@ -17,12 +26,11 @@ pub fn convert(
     let info = preflight::gif(source)?;
     let mut settings = gif::DecodeOptions::new();
     settings.set_color_output(gif::ColorOutput::Indexed);
-    settings.set_memory_limit(gif::MemoryLimit::Bytes((MAX_PIXELS as u64).try_into().unwrap()));
+    let bytes = u64::try_from(MAX_PIXELS).map_err(|_overflow| E::Dimensions)?;
+    settings.set_memory_limit(gif::MemoryLimit::Bytes(NonZeroU64::new(bytes).ok_or(E::Dimensions)?));
     settings.check_frame_consistency(true);
     settings.check_lzw_end_code(true);
-    let mut reader = settings
-        .read_info(std::io::Cursor::new(source))
-        .map_err(|_| E::Decode)?;
+    let mut reader = settings.read_info(Cursor::new(source)).map_err(|_invalid| E::Decode)?;
     let global = reader.global_palette().map(<[u8]>::to_vec);
     let background = match o.gif_background {
         GifBackground::Transparent => [0; 4],
@@ -36,9 +44,9 @@ pub fn convert(
             }
         }
     };
-    let w = info.width as usize;
-    let h = info.height as usize;
-    let mut canvas = vec![0; w * h * 4];
+    let w = usize::try_from(info.canvas.width).map_err(|_overflow| E::Dimensions)?;
+    let h = usize::try_from(info.canvas.height).map_err(|_overflow| E::Dimensions)?;
+    let mut canvas = vec![0; info.canvas.pixels * 4];
     for pixel in canvas.as_chunks_mut::<4>().0.iter_mut() {
         pixel.copy_from_slice(&background);
     }
@@ -109,9 +117,9 @@ pub fn convert(
     let asset = output.finish()?;
     Ok(Converted {
         asset,
-        source_width: info.width,
-        source_height: info.height,
-        source_frames: info.durations.len() as u16,
+        source_width: info.canvas.width,
+        source_height: info.canvas.height,
+        source_frames: u16::try_from(info.durations.len()).map_err(|_overflow| E::Frames)?,
         source_duration_ms: info.total,
         zero_delay_frames: info.zero,
         timing_changed: info.durations.iter().any(|d| *d != 1000 / u32::from(o.sample_fps)),

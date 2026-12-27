@@ -1,3 +1,16 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Group-widget wire admission, precise repair and preserved scalar contracts.
 #![cfg(feature = "json")]
 use dashboard_config::*;
@@ -119,15 +132,15 @@ fn group_config(
 fn factory_geometry_modes_and_scalar_wire_identity() {
     println!(
         "Widget={} AdvancedDisplay={} Config={} BootConfig={}",
-        core::mem::size_of::<Widget>(),
-        core::mem::size_of::<AdvancedDisplay>(),
-        core::mem::size_of::<Config>(),
-        core::mem::size_of::<BootConfig>()
+        size_of::<Widget>(),
+        size_of::<AdvancedDisplay>(),
+        size_of::<Config>(),
+        size_of::<BootConfig>()
     );
     assert_eq!(Channel::ALL.len(), 8);
     assert_eq!(WidgetChannel::ALL.len(), 9);
-    assert_eq!(core::mem::size_of::<WidgetChannel>(), core::mem::size_of::<Channel>());
-    assert_eq!(core::mem::size_of::<AdvancedDisplay>(), 64);
+    assert_eq!(size_of::<WidgetChannel>(), size_of::<Channel>());
+    assert_eq!(size_of::<AdvancedDisplay>(), 64);
     for (index, channel) in Channel::ALL.into_iter().enumerate() {
         let selector = WidgetChannel::from(channel);
         assert_eq!(selector.scalar(), Some(channel));
@@ -215,21 +228,26 @@ fn dormant_group_fields_are_preserved_and_bounded() {
         admitted
     );
     /// Candidate mutation paired with its expected repair field.
-    type Mutation = (fn(&mut Widget), Field);
+    struct Mutation(
+        /// Change applied before validation.
+        fn(&mut Widget),
+        /// Expected validation cause or field.
+        Field,
+    );
     let mutations: &[Mutation] = &[
-        (|w| w.display.decimals = 4, Field::Decimals),
-        (|w| w.gauge.min = -327.69, Field::GaugeRange),
-        (|w| w.gauge.max = 327.68, Field::GaugeRange),
-        (|w| w.gauge.max = w.gauge.min, Field::GaugeRange),
-        (|w| w.advanced.reference = f32::NAN, Field::Reference),
-        (|w| w.advanced.reference = 327.68, Field::Reference),
-        (|w| w.advanced.reference = -327.69, Field::Reference),
-        (|w| w.advanced.peak_hold_ms = 99, Field::PeakHold),
-        (
+        Mutation(|w| w.display.decimals = 4, Field::Decimals),
+        Mutation(|w| w.gauge.min = -327.69, Field::GaugeRange),
+        Mutation(|w| w.gauge.max = 327.68, Field::GaugeRange),
+        Mutation(|w| w.gauge.max = w.gauge.min, Field::GaugeRange),
+        Mutation(|w| w.advanced.reference = f32::NAN, Field::Reference),
+        Mutation(|w| w.advanced.reference = 327.68, Field::Reference),
+        Mutation(|w| w.advanced.reference = -327.69, Field::Reference),
+        Mutation(|w| w.advanced.peak_hold_ms = 99, Field::PeakHold),
+        Mutation(
             |w| w.display.graph_range = GraphRange::Fixed { min: 1.0, max: 1.0 },
             Field::GraphRange,
         ),
-        (
+        Mutation(
             |w| {
                 w.display.graph_range = GraphRange::Fixed {
                     min: f32::NEG_INFINITY,
@@ -238,19 +256,19 @@ fn dormant_group_fields_are_preserved_and_bounded() {
             },
             Field::GraphRange,
         ),
-        (|w| w.warning.trigger = f32::INFINITY, Field::WarningTrigger),
-        (
+        Mutation(|w| w.warning.trigger = f32::INFINITY, Field::WarningTrigger),
+        Mutation(
             |w| {
                 w.warning.trigger = -10.0;
                 w.warning.clear = -20.0;
             },
             Field::WarningClear,
         ),
-        (|w| w.warning.on_ms = 0, Field::WarningOn),
-        (|w| w.warning.off_ms = 0, Field::WarningOff),
-        (|w| w.warning.min_load_percent = 101.0, Field::WarningLoad),
+        Mutation(|w| w.warning.on_ms = 0, Field::WarningOn),
+        Mutation(|w| w.warning.off_ms = 0, Field::WarningOff),
+        Mutation(|w| w.warning.min_load_percent = 101.0, Field::WarningLoad),
     ];
-    for (mutate, field) in mutations {
+    for Mutation(mutate, field) in mutations {
         let mut candidate = config.clone();
         mutate(&mut candidate.widgets[0]);
         let error = validate(candidate).unwrap_err();
@@ -370,7 +388,7 @@ fn group_shape_and_binary_consumption_fail_closed() {
     assert_eq!(decode(&trailing), Err(ConfigError::Payload));
     assert_eq!(slot.load_at_boot(&trailing).fault, Some(ConfigError::Payload));
     assert_eq!(slot.load_at_boot(&trailing).config, validate(default_config()).unwrap());
-    payload.pop();
+    assert_eq!(payload.pop(), Some(0), "undo exactly the trailing byte");
     payload[0] = 6;
     assert_eq!(decode(&envelope(6, &payload)), Err(ConfigError::Payload));
     assert_eq!(slot.load_at_boot(&original).config, config);
@@ -426,34 +444,41 @@ fn shared_group_warnings_accept_zero_hysteresis_and_both_presentations() {
 fn shared_warning_bounds_and_repair_locations_are_explicit() {
     let baseline = group_config(Span::OneByOne, Orientation::Landscape);
     /// One stored edit, its expected field and exact candidate JSON repair suffix.
-    type WarningMutation = (fn(&mut Widget), Field, &'static str);
+    struct WarningMutation(
+        /// Change applied before validation.
+        fn(&mut Widget),
+        /// Expected validation cause or field.
+        Field,
+        /// Expected error code or repair location.
+        &'static str,
+    );
     let mutations: &[WarningMutation] = &[
-        (
+        WarningMutation(
             |w| w.warning.mode = LimitMode::High,
             Field::WarningMode,
             "/warning/mode",
         ),
-        (
+        WarningMutation(
             |w| w.warning.applicability = Applicability::VehicleAndDemo,
             Field::WarningApplicability,
             "/warning/applicability",
         ),
-        (
+        WarningMutation(
             |w| w.warning.min_load_percent = 1.0,
             Field::WarningLoad,
             "/warning/min_load_percent",
         ),
-        (|w| w.warning.trigger = 0.01, Field::WarningTrigger, "/warning/trigger"),
-        (
+        WarningMutation(|w| w.warning.trigger = 0.01, Field::WarningTrigger, "/warning/trigger"),
+        WarningMutation(
             |w| w.warning.trigger = -327.69,
             Field::WarningTrigger,
             "/warning/trigger",
         ),
-        (|w| w.warning.clear = 0.01, Field::WarningClear, "/warning/clear"),
-        (|w| w.warning.clear = -1.0, Field::WarningClear, "/warning/clear"),
+        WarningMutation(|w| w.warning.clear = 0.01, Field::WarningClear, "/warning/clear"),
+        WarningMutation(|w| w.warning.clear = -1.0, Field::WarningClear, "/warning/clear"),
     ];
     for enabled in [false, true] {
-        for (mutate, field, path) in mutations {
+        for WarningMutation(mutate, field, path) in mutations {
             let mut config = baseline.clone();
             config.widgets[0].warning.enabled = enabled;
             mutate(&mut config.widgets[0]);
@@ -473,7 +498,7 @@ fn shared_warning_bounds_and_repair_locations_are_explicit() {
         let mut config = baseline.clone();
         config.widgets[0].warning.trigger = trigger;
         config.widgets[0].warning.clear = clear;
-        validate(config).unwrap();
+        assert!(validate(config).is_ok(), "admissible config rejected");
     }
     let mut scalar = default_config();
     scalar.widgets.truncate(1);
@@ -521,10 +546,13 @@ fn ignition_warning_selector_has_a_closed_current_wire_contract() {
         Err(ConfigError::Json { .. })
     ));
     let mut missing = original;
-    missing["widgets"][0]["advanced"]
-        .as_object_mut()
-        .unwrap()
-        .remove("ignition_warning");
+    assert!(
+        missing["widgets"][0]["advanced"]
+            .as_object_mut()
+            .and_then(|object| object.remove("ignition_warning"))
+            .is_some(),
+        "missing ignition warning fixture"
+    );
     assert!(matches!(
         from_json_bytes(&serde_json::to_vec(&missing).unwrap()),
         Err(ConfigError::Json { .. })
@@ -631,7 +659,7 @@ fn group_warning_acknowledgment_requires_reachable_onboard_binding() {
                     assert_eq!(error.widget, Some(1));
                     assert_eq!(error.channel, None);
                 } else {
-                    validate(candidate).unwrap();
+                    assert!(validate(candidate).is_ok(), "admissible candidate rejected");
                 }
             }
             for hold in [false, true] {
@@ -642,7 +670,7 @@ fn group_warning_acknowledgment_requires_reachable_onboard_binding() {
                 } else {
                     button.tap = ControlAction::AcknowledgeWarnings;
                 }
-                validate(candidate).unwrap();
+                assert!(validate(candidate).is_ok(), "admissible candidate rejected");
             }
         }
     }

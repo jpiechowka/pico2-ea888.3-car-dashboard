@@ -1,3 +1,16 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Default fixture, exhaustive bounds, catalogue qualification and fuel validation.
 use dashboard_config::*;
 
@@ -114,7 +127,7 @@ fn ids_labels_messages_and_field_locations_are_explicit() {
     widget.placement.span = Span::TwoByTwo;
     widget.label = "123456789012345678901234".try_into().unwrap();
     widget.warning.message = "12345678901234567890".try_into().unwrap();
-    validate(config.clone()).unwrap();
+    assert!(validate(config.clone()).is_ok(), "admissible config rejected");
     check(config, Field::Label, |c| c.widgets[0].placement.span = Span::OneByOne);
 }
 
@@ -171,7 +184,7 @@ fn thresholds_domains_and_timing_bounds_apply_even_to_disabled_rules() {
         for value in [1, 30_000] {
             config.widgets[0].warning.on_ms = value;
             config.widgets[0].warning.off_ms = value;
-            validate(config.clone()).unwrap();
+            assert!(validate(config.clone()).is_ok(), "admissible config rejected");
         }
         if channel == Channel::Lambda {
             config.widgets[0].warning.trigger = 2.0;
@@ -180,14 +193,14 @@ fn thresholds_domains_and_timing_bounds_apply_even_to_disabled_rules() {
             config.widgets[0].warning.mode = LimitMode::High;
             config.widgets[0].warning.trigger = max;
             config.widgets[0].warning.clear = min;
-            validate(config.clone()).unwrap();
+            assert!(validate(config.clone()).is_ok(), "admissible config rejected");
             config.widgets[0].warning.mode = LimitMode::Low;
             config.widgets[0].warning.trigger = min;
             config.widgets[0].warning.clear = max;
         }
         for load in [0.0, 100.0] {
             config.widgets[0].warning.min_load_percent = load;
-            validate(config.clone()).unwrap();
+            assert!(validate(config.clone()).is_ok(), "admissible config rejected");
         }
     }
     for interval in [0, 499, 10_001, u16::MAX] {
@@ -196,7 +209,7 @@ fn thresholds_domains_and_timing_bounds_apply_even_to_disabled_rules() {
     for interval in [500, 10_000] {
         let mut config = default_config();
         config.warnings.page_ms = interval;
-        validate(config).unwrap();
+        assert!(validate(config).is_ok(), "admissible config rejected");
     }
 }
 
@@ -243,59 +256,153 @@ fn every_definition_is_channel_bound_and_metadata_cannot_be_forged() {
     }
 }
 
-#[test]
-/// Disabled/unqualified definitions and unavailable routes never resolve to live OBD work.
-fn source_resolver_never_turns_catalogue_candidates_into_live_queries() {
-    for id in DEFINITIONS {
-        let def = definition(id);
-        let channel = def.channel.unwrap_or(Channel::Boost);
-        let mut config = default_config();
-        config.sources[channel.index()] = def.source(channel);
-        assert_eq!(
-            resolve_source(&validate(config.clone()).unwrap(), channel, 0x7E0, 0x7E8),
-            if def.unavailable.is_none() && id != DefinitionId::Disabled {
-                let Access::Obd01 { pid } = def.access else {
-                    panic!("implemented source needs OBD request");
-                };
+#[cfg(test)]
+mod source_resolution {
+    //! A configured polling period never grants live diagnostic authority.
+    use dashboard_config::{
+        Access,
+        Channel,
+        ChannelSource,
+        DEFINITIONS,
+        DefinitionId,
+        Poll,
+        Route,
+        SourceResolution,
+        UnavailableReason,
+        ValidationError,
+        default_config,
+        definition,
+        minimum_period,
+        resolve_source,
+        validate,
+    };
+
+    /// Resolve `selection` in `channel` against the fixed physical pair 7E0 and 7E8.
+    ///
+    /// Returns `None` for a missing slot. Otherwise retains any model validation error.
+    fn resolve(
+        channel: Channel,
+        selection: ChannelSource,
+    ) -> Option<Result<SourceResolution, ValidationError>> {
+        let mut candidate = default_config();
+        *candidate.sources.get_mut(channel.index())? = selection;
+        Some(validate(candidate).map(|model| resolve_source(&model, channel, 0x7E0, 0x7E8)))
+    }
+
+    /// Two blocked lambda definitions share a channel and reason but refer to different PIDs.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the retained diagnostic cannot recover the selected PID after the model is dropped.
+    #[test]
+    fn unavailable_selection_retains_the_exact_lambda_candidate() {
+        for (id, pid) in [(DefinitionId::ObdLambda24, 0x24), (DefinitionId::ObdLambda34, 0x34)] {
+            let mut selected = definition(id).source(Channel::Lambda);
+            selected.poll = Poll::EveryMs(500);
+            let result = resolve(Channel::Lambda, selected);
+            assert!(
+                matches!(
+                    result,
+                    Some(Ok(SourceResolution::Unavailable {
+                        definition: key,
+                        reason: UnavailableReason::ScalingUnresolved,
+                    })) if definition(key).access == (Access::Obd01 { pid })
+                ),
+                "a scaling diagnostic must identify its own lambda PID"
+            );
+        }
+    }
+
+    /// Check every definition against an independent list of the four eligible service 01 PIDs.
+    ///
+    /// # Panics
+    ///
+    /// Panics if disabled polling, route precedence, schedule timing or diagnostic identity changes.
+    #[test]
+    fn source_resolver_never_turns_catalogue_candidates_into_live_queries() {
+        let approved = [
+            (DefinitionId::ObdCoolant05, 0x05_u8),
+            (DefinitionId::ObdIntake0f, 0x0F_u8),
+            (DefinitionId::ObdOil5c, 0x5C_u8),
+            (DefinitionId::ObdVoltage42, 0x42_u8),
+        ];
+        for id in DEFINITIONS {
+            let entry = definition(id);
+            let channel = entry.channel.unwrap_or(Channel::Boost);
+            let mut selected = entry.source(channel);
+            let pid = approved
+                .into_iter()
+                .find_map(|(key, value)| (key == id).then_some(value));
+            let default = pid.map_or(SourceResolution::Disabled, |value| {
                 SourceResolution::Obd {
-                    pid,
+                    pid: value,
                     period_ms: minimum_period(channel),
                     freshness_ms: channel.freshness_cap(),
                 }
-            } else {
-                SourceResolution::Disabled
+            });
+            assert_eq!(
+                resolve(channel, selected),
+                Some(Ok(default)),
+                "wrong default for {}",
+                entry.name
+            );
+            selected.poll = Poll::Off;
+            selected.route = Route::Unknown;
+            assert_eq!(
+                resolve(channel, selected),
+                Some(Ok(SourceResolution::Disabled)),
+                "disabled polling must precede missing route for {}",
+                entry.name
+            );
+            if id == DefinitionId::Disabled {
+                continue;
             }
-        );
-        if id == DefinitionId::Disabled {
-            continue;
+
+            selected.poll = Poll::EveryMs(10_000);
+            let blocked = |reason| SourceResolution::Unavailable { definition: id, reason };
+            let expected = if let Some(value) = pid {
+                assert_eq!(entry.access, Access::Obd01 { pid: value }, "incorrect catalogue PID");
+                assert_eq!(entry.unavailable, None, "approved source has a documentary blocker");
+                Some(SourceResolution::Obd {
+                    pid: value,
+                    period_ms: 10_000,
+                    freshness_ms: channel.freshness_cap(),
+                })
+            } else {
+                entry.unavailable.map(blocked)
+            };
+            for route in [
+                Route::DeploymentProfile,
+                Route::Physical11 {
+                    request: 0x7E0,
+                    response: 0x7E8,
+                },
+            ] {
+                selected.route = route;
+                assert_eq!(
+                    resolve(channel, selected),
+                    expected.map(Ok),
+                    "wrong eligibility for {}",
+                    entry.name
+                );
+            }
+            selected.route = Route::Unknown;
+            assert_eq!(
+                resolve(channel, selected),
+                Some(Ok(blocked(UnavailableReason::MissingRoute))),
+                "missing route must identify the blocked selection {}",
+                entry.name
+            );
+            for (request, response) in [(0x700, 0x7E8), (0x7E0, 0x708), (0x700, 0x708)] {
+                selected.route = Route::Physical11 { request, response };
+                assert_eq!(
+                    resolve(channel, selected),
+                    Some(Ok(blocked(UnavailableReason::RouteNotAvailable))),
+                    "a mismatch in either ID must block {}",
+                    entry.name
+                );
+            }
         }
-        config.sources[channel.index()].poll = Poll::EveryMs(10_000);
-        config.sources[channel.index()].route = Route::DeploymentProfile;
-        let result = resolve_source(&validate(config.clone()).unwrap(), channel, 0x7E0, 0x7E8);
-        if let Some(reason) = def.unavailable {
-            assert_eq!(result, SourceResolution::Unavailable(reason));
-        }
-        config.sources[channel.index()].route = Route::Unknown;
-        assert_eq!(
-            resolve_source(&validate(config.clone()).unwrap(), channel, 0x7E0, 0x7E8),
-            SourceResolution::Unavailable(UnavailableReason::MissingRoute)
-        );
-        config.sources[channel.index()].route = Route::Physical11 {
-            request: 0x700,
-            response: 0x708,
-        };
-        assert_eq!(
-            resolve_source(&validate(config.clone()).unwrap(), channel, 0x7E0, 0x7E8),
-            SourceResolution::Unavailable(UnavailableReason::RouteNotAvailable)
-        );
-        config.sources[channel.index()].route = Route::Physical11 {
-            request: 0x7E0,
-            response: 0x7E8,
-        };
-        assert_eq!(
-            resolve_source(&validate(config).unwrap(), channel, 0x7E0, 0x7E8),
-            result
-        );
     }
 }
 
@@ -339,7 +446,7 @@ fn polling_freshness_and_routes_cannot_relax_reviewed_limits() {
             let mut config = default_config();
             config.sources[channel.index()].poll = Poll::EveryMs(period);
             config.sources[channel.index()].freshness_ms = 1;
-            validate(config).unwrap();
+            assert!(validate(config).is_ok(), "admissible config rejected");
         }
         let mut config = default_config();
         config.sources[channel.index()] = definition(DefinitionId::Disabled).source(channel);
@@ -361,7 +468,7 @@ fn fuel_rejects_invalid_inputs_and_decreases_monotonically_by_either_basis() {
         let mut previous = 25.0;
         for tenths in 0..=1000 {
             let mut config = default_config();
-            config.fuel = Fuel::EthanolBlend(Blend {
+            config.fuel = Fuel::ethanol_blend(Blend {
                 percent: tenths as f32 / 10.0,
                 basis,
                 ..Blend::illustrative()
@@ -372,45 +479,50 @@ fn fuel_rejects_invalid_inputs_and_decreases_monotonically_by_either_basis() {
         }
     }
     /// Expected failing field and mutation applied to an otherwise valid illustrative blend.
-    type InvalidBlend = (Field, fn(&mut Blend));
+    struct InvalidBlend(
+        /// Expected field for an otherwise valid composition.
+        Field,
+        /// Mutation to apply before admission.
+        fn(&mut Blend),
+    );
     let invalid: &[InvalidBlend] = &[
-        (Field::FuelPercent, |b| b.percent = -0.001),
-        (Field::FuelPercent, |b| b.percent = 100.001),
-        (Field::FuelPercent, |b| b.percent = f32::NAN),
-        (Field::FuelGasolineRatio, |b| b.gasoline_stoich = 0.0),
-        (Field::FuelEthanolRatio, |b| b.ethanol_stoich = f32::INFINITY),
-        (Field::FuelGasolineRatio, |b| b.gasoline_stoich = b.ethanol_stoich),
-        (Field::FuelGasolineDensity, |b| b.gasoline_density = 0.0),
-        (Field::FuelEthanolDensity, |b| b.ethanol_density = -1.0),
-        (Field::FuelGasolineDensity, |b| b.gasoline_density = 1.201),
-        (Field::FuelEthanolDensity, |b| b.ethanol_density = f32::NAN),
-        (Field::FuelReference, |b| {
+        InvalidBlend(Field::FuelPercent, |b| b.percent = -0.001),
+        InvalidBlend(Field::FuelPercent, |b| b.percent = 100.001),
+        InvalidBlend(Field::FuelPercent, |b| b.percent = f32::NAN),
+        InvalidBlend(Field::FuelGasolineRatio, |b| b.gasoline_stoich = 0.0),
+        InvalidBlend(Field::FuelEthanolRatio, |b| b.ethanol_stoich = f32::INFINITY),
+        InvalidBlend(Field::FuelGasolineRatio, |b| b.gasoline_stoich = b.ethanol_stoich),
+        InvalidBlend(Field::FuelGasolineDensity, |b| b.gasoline_density = 0.0),
+        InvalidBlend(Field::FuelEthanolDensity, |b| b.ethanol_density = -1.0),
+        InvalidBlend(Field::FuelGasolineDensity, |b| b.gasoline_density = 1.201),
+        InvalidBlend(Field::FuelEthanolDensity, |b| b.ethanol_density = f32::NAN),
+        InvalidBlend(Field::FuelReference, |b| {
             b.composition_origin = CompositionOrigin::Measured
         }),
-        (Field::FuelReference, |b| {
+        InvalidBlend(Field::FuelReference, |b| {
             b.density_reference = DensityReference::CommonCelsius(f32::INFINITY)
         }),
-        (Field::FuelReference, |b| {
+        InvalidBlend(Field::FuelReference, |b| {
             b.density_reference = DensityReference::CommonCelsius(-30.01)
         }),
-        (Field::FuelReference, |b| {
+        InvalidBlend(Field::FuelReference, |b| {
             b.density_reference = DensityReference::CommonCelsius(60.01)
         }),
     ];
-    for &(field, mutate) in invalid {
+    for &InvalidBlend(field, mutate) in invalid {
         check(default_config(), field, |c| {
             let mut blend = Blend::illustrative();
             mutate(&mut blend);
-            c.fuel = Fuel::EthanolBlend(blend);
+            c.fuel = Fuel::ethanol_blend(blend);
         });
     }
     for value in [-30.0, 60.0] {
         let mut config = default_config();
-        config.fuel = Fuel::EthanolBlend(Blend {
+        config.fuel = Fuel::ethanol_blend(Blend {
             composition_origin: CompositionOrigin::Measured,
             density_reference: DensityReference::CommonCelsius(value),
             ..Blend::illustrative()
         });
-        validate(config).unwrap();
+        assert!(validate(config).is_ok(), "admissible config rejected");
     }
 }

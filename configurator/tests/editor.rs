@@ -1,3 +1,16 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Editor transaction, repair, identity, migration and serialization regressions.
 
 use dashboard_configurator::config::*;
@@ -371,15 +384,15 @@ fn review_fuel_raw_fields_keep_their_variant_and_commit_complete_repairs_once() 
             "14.5",
         ),
         (
-            Fuel::EthanolBlend(Blend::illustrative()),
+            Fuel::ethanol_blend(Blend::illustrative()),
             FuelField::Percent,
             Fuel::Stoichiometric { ratio: 14.7 },
             "10",
         ),
         (
-            Fuel::EthanolBlend(common),
+            Fuel::ethanol_blend(common),
             FuelField::ReferenceCelsius,
-            Fuel::EthanolBlend(unknown),
+            Fuel::ethanol_blend(unknown),
             "21",
         ),
     ] {
@@ -1808,13 +1821,13 @@ fn every_display_option_fuel_variant_warning_mode_and_span_round_trips() {
             1 => Fuel::Stoichiometric { ratio: 14.0 },
             2 => {
                 blend.basis = BlendBasis::Mass;
-                Fuel::EthanolBlend(blend)
+                Fuel::ethanol_blend(blend)
             }
-            3 => Fuel::EthanolBlend(blend),
+            3 => Fuel::ethanol_blend(blend),
             _ => {
                 blend.composition_origin = CompositionOrigin::Measured;
                 blend.density_reference = DensityReference::CommonCelsius(20.0);
-                Fuel::EthanolBlend(blend)
+                Fuel::ethanol_blend(blend)
             }
         };
         editor.apply(Edit::SetFuel(fuel)).unwrap();
@@ -1902,7 +1915,7 @@ fn all_raw_inspector_targets_apply_to_the_correct_field() {
     assert_eq!((widget.warning.on_ms, widget.warning.off_ms), (1500, 900));
     let mut blend = Blend::illustrative();
     blend.density_reference = DensityReference::CommonCelsius(20.0);
-    editor.apply(Edit::SetFuel(Fuel::EthanolBlend(blend))).unwrap();
+    editor.apply(Edit::SetFuel(Fuel::ethanol_blend(blend))).unwrap();
     for (field, text) in [
         (FuelField::Percent, "30"),
         (FuelField::GasolineRatio, "14.1"),
@@ -1916,7 +1929,7 @@ fn all_raw_inspector_targets_apply_to_the_correct_field() {
             .unwrap();
         assert!(!editor.has_invalid_draft(), "{field:?}");
     }
-    let Fuel::EthanolBlend(blend) = editor.preview().config().fuel else {
+    let Fuel::VolumeBlend { inputs: blend, .. } = editor.preview().config().fuel else {
         panic!("blend lost");
     };
     assert_eq!(
@@ -2088,9 +2101,9 @@ fn storage_adapter_can_check_a_prepared_write_before_touching_storage() {
 /// change.
 fn importing_signed_zero_preserves_its_canonical_payload_instead_of_treating_it_as_a_noop() {
     let mut config = default_config();
-    config.fuel = Fuel::EthanolBlend(Blend::illustrative());
+    config.fuel = Fuel::ethanol_blend(Blend::illustrative());
     let mut editor = Editor::new(config.clone()).unwrap();
-    let Fuel::EthanolBlend(blend) = &mut config.fuel else {
+    let Fuel::VolumeBlend { inputs: blend, .. } = &mut config.fuel else {
         unreachable!()
     };
     blend.percent = -0.0;
@@ -2099,7 +2112,7 @@ fn importing_signed_zero_preserves_its_canonical_payload_instead_of_treating_it_
     let bytes = encode(&validated, &mut buffer).unwrap();
     let request = editor.begin_import().unwrap();
     editor.complete_import(request, ImportFormat::Binary, bytes).unwrap();
-    let Fuel::EthanolBlend(blend) = editor.preview().config().fuel else {
+    let Fuel::VolumeBlend { inputs: blend, .. } = editor.preview().config().fuel else {
         unreachable!()
     };
     assert_eq!(blend.percent.to_bits(), (-0.0_f32).to_bits());
@@ -2111,7 +2124,7 @@ fn importing_signed_zero_preserves_its_canonical_payload_instead_of_treating_it_
 /// saved-state paths.
 fn decimal_raw_json_and_saved_inputs_preserve_the_same_device_value() {
     let mut config = default_config();
-    config.fuel = Fuel::EthanolBlend(Blend {
+    config.fuel = Fuel::ethanol_blend(Blend {
         percent: 0.0,
         ..Blend::illustrative()
     });
@@ -2134,7 +2147,7 @@ fn decimal_raw_json_and_saved_inputs_preserve_the_same_device_value() {
             .set_raw(typed.field_token(), RawField::Fuel(FuelField::Percent), text.into())
             .unwrap();
         assert!(!typed.has_invalid_draft());
-        let Fuel::EthanolBlend(blend) = typed.preview().config().fuel else {
+        let Fuel::VolumeBlend { inputs: blend, .. } = typed.preview().config().fuel else {
             unreachable!()
         };
         assert_eq!(blend.percent.to_bits(), expected_bits, "raw decimal {text}");

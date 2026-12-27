@@ -354,7 +354,7 @@ pub fn raw_value(
             RawField::Fuel(field) => {
                 match c.fuel {
                     Fuel::Stoichiometric { ratio } => ratio.to_string(),
-                    Fuel::EthanolBlend(b) => {
+                    Fuel::MassBlend { inputs: b, .. } | Fuel::VolumeBlend { inputs: b, .. } => {
                         match field {
                             FuelField::Percent => b.percent.to_string(),
                             FuelField::GasolineRatio => b.gasoline_stoich.to_string(),

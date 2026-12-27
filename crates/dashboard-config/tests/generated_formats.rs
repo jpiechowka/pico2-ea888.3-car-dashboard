@@ -1,3 +1,16 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Deterministic mutation corpus for format/boot equivalence; seeds are retained in failure diagnostics.
 #[path = "../../../test-support/generated.rs"]
 /// Shared panic-time corpus identity reporting; does not alter generated cases.
@@ -48,7 +61,7 @@ fn seeded_resealed_eav_mutations_agree_with_boot_publication() {
             input[at] ^= 1 << (next(&mut rng) % 8);
             seal(&mut input);
         }
-        slot.load_at_boot(&original);
+        assert_eq!(slot.load_at_boot(&original).fault, None, "control load case={case}");
         let owned = decode(&input);
         let published = slot.load_at_boot(&input);
         match owned {
@@ -57,7 +70,7 @@ fn seeded_resealed_eav_mutations_agree_with_boot_publication() {
                 assert_eq!(published.fault, None, "seed={SEED:x} case={case}");
                 assert_eq!(published.config, valid, "seed={SEED:x} case={case}");
                 assert_eq!(encode(&valid, &mut buffer).unwrap(), input);
-                validate(valid.config().clone()).unwrap();
+                assert_eq!(validate(valid.config().clone()), Ok(valid));
             }
             Err(error) => {
                 rejected += 1;

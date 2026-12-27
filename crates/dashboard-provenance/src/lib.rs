@@ -1,3 +1,23 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(
+    clippy::big_endian_bytes,
+    clippy::float_arithmetic,
+    clippy::little_endian_bytes,
+    clippy::print_stderr,
+    clippy::print_stdout,
+    unused_crate_dependencies
+)]
 //! Host-only, bounded source-tree and gzip/tar provenance verification; no extraction or execution.
 //!
 //! Reviewed manifests define byte identity, not software correctness or publisher authentication.
@@ -8,13 +28,14 @@ mod archive;
 mod manifests;
 use std::collections::BTreeMap;
 use std::fs::{self, File, Metadata};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Read, Seek};
 use std::path::Path;
 
-pub use archive::verify_archive;
-pub use manifests::{check_hal, check_radio};
 use serde::{Deserialize, Deserializer};
 use sha2_const_stable::Sha256;
+
+pub use self::archive::verify_archive;
+pub use self::manifests::{check_hal, check_radio};
 
 /// Maximum JSON manifest bytes, enforced before deserialization.
 pub const MANIFEST_LIMIT: usize = 1024 * 1024;
@@ -28,9 +49,6 @@ pub const ENTRY_LIMIT: usize = 10_000;
 const DEPTH_LIMIT: usize = 64;
 /// Maximum canonical relative path length in UTF-8 bytes.
 const PATH_LIMIT: usize = 4096;
-/// Verification result with a diagnostic string on failure; strings are not a versioned error protocol.
-pub type Result<T> = std::result::Result<T, String>;
-
 /// Duplicate-rejecting map of validated slash-separated relative paths to lowercase SHA256 digests.
 #[derive(Debug, Default, Deserialize)]
 #[serde(transparent)]
@@ -41,7 +59,7 @@ pub(crate) struct Hashes(
 );
 /// Deserialize `de` into at most ENTRY_LIMIT unique canonical path/digest pairs.
 /// Return the deserializer's error for bad paths/hashes, duplicate keys or excessive entries.
-fn unique_hashes<'de, D: Deserializer<'de>>(de: D) -> std::result::Result<BTreeMap<String, String>, D::Error> {
+fn unique_hashes<'de, D: Deserializer<'de>>(de: D) -> Result<BTreeMap<String, String>, D::Error> {
     /// Map visitor that validates before insertion so duplicate JSON keys cannot overwrite evidence.
     struct Visitor;
     impl<'de> serde::de::Visitor<'de> for Visitor {
@@ -61,7 +79,7 @@ fn unique_hashes<'de, D: Deserializer<'de>>(de: D) -> std::result::Result<BTreeM
         fn visit_map<A: serde::de::MapAccess<'de>>(
             self,
             mut map: A,
-        ) -> std::result::Result<Self::Value, A::Error> {
+        ) -> Result<Self::Value, A::Error> {
             let mut result = BTreeMap::new();
             while let Some((path, hash)) = map.next_entry::<String, String>()? {
                 canonical(&path).map_err(serde::de::Error::custom)?;
@@ -86,7 +104,7 @@ pub(crate) struct Maps {
 }
 /// Deserialize bounded JSON `bytes` as `T`; return size/serde errors without filesystem access.
 /// Individual schemas enforce their own unknown-field, duplicate-key and semantic constraints.
-pub(crate) fn parse<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+pub(crate) fn parse<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
     if bytes.len() > MANIFEST_LIMIT {
         return Err("manifest size limit".into());
     }
@@ -95,7 +113,7 @@ pub(crate) fn parse<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
 /// Return success for a nonempty relative slash-separated `path` of at most 4096 bytes.
 /// Reject empty/dot/dot-dot components, backslash, colon and NUL. This checks lexical syntax,
 /// not filesystem case equivalence, Windows reserved names or containment against concurrent edits.
-pub(crate) fn canonical(path: &str) -> Result<()> {
+pub(crate) fn canonical(path: &str) -> Result<(), String> {
     if path.is_empty()
         || path.len() > PATH_LIMIT
         || path.contains(['\\', ':', '\0'])
@@ -108,7 +126,7 @@ pub(crate) fn canonical(path: &str) -> Result<()> {
     Ok(())
 }
 /// Return success only when `hash` is exactly 64 lowercase ASCII hexadecimal SHA256 characters.
-pub(crate) fn valid_hash(hash: &str) -> Result<()> {
+pub(crate) fn valid_hash(hash: &str) -> Result<(), String> {
     if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
         return Err("invalid SHA256".into());
     }
@@ -116,7 +134,7 @@ pub(crate) fn valid_hash(hash: &str) -> Result<()> {
 }
 /// Return an error for symlink `metadata` or any Windows reparse-point attribute.
 /// Hard-link multiplicity requires the later open-file checks and is not established here.
-fn reject_link(metadata: &Metadata) -> Result<()> {
+fn reject_link(metadata: &Metadata) -> Result<(), String> {
     if metadata.file_type().is_symlink() {
         return Err("symlink rejected".into());
     }
@@ -132,7 +150,7 @@ fn reject_link(metadata: &Metadata) -> Result<()> {
 /// Inspect `path` and every lexical ancestor without first normalizing away linked components.
 /// Relative paths resolve against current_dir; missing/unreadable components or links return an error.
 /// Successful inspection is a point-in-time observation, not a lock against path replacement.
-pub(crate) fn checked_path(path: &Path) -> Result<()> {
+pub(crate) fn checked_path(path: &Path) -> Result<(), String> {
     // Inspect lexical ancestors before any normalization can erase a linked component.
     let absolute = if path.is_absolute() {
         path.to_path_buf()
@@ -149,7 +167,7 @@ pub(crate) fn checked_path(path: &Path) -> Result<()> {
 /// link count but does not compare a pre-open file ID. Callers must keep the tree unchanged while
 /// verifying; concurrent replacement/writes are not made impossible by these checks.
 /// Return contextual filesystem/identity errors; maximum admitted size is FILE_LIMIT.
-pub(crate) fn open_regular(path: &Path) -> Result<File> {
+pub(crate) fn open_regular(path: &Path) -> Result<File, String> {
     checked_path(path)?;
     let before = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     if !before.is_file() {
@@ -174,10 +192,11 @@ pub(crate) fn open_regular(path: &Path) -> Result<File> {
 
         use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
         let mut information = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
-        // File owns a valid open handle; the OS initializes the complete structure on success.
+        // SAFETY: File owns the live handle and information points to aligned, writable output storage.
         if unsafe { GetFileInformationByHandle(file.as_raw_handle(), information.as_mut_ptr()) } == 0 {
             return Err(format!("file identity: {}", std::io::Error::last_os_error()));
         }
+        // SAFETY: The successful handle query initialized the entire output record.
         if unsafe { information.assume_init() }.nNumberOfLinks != 1 {
             return Err("hardlink rejected".into());
         }
@@ -191,7 +210,7 @@ pub(crate) fn open_regular(path: &Path) -> Result<File> {
 pub(crate) fn hash_reader(
     reader: &mut impl Read,
     limit: u64,
-) -> Result<(String, u64)> {
+) -> Result<(String, u64), String> {
     let mut hash = Sha256::new();
     let mut total = 0u64;
     let mut buffer = [0u8; 8192];
@@ -210,15 +229,53 @@ pub(crate) fn hash_reader(
 }
 /// Return all 32 digest `bytes` as exactly 64 lowercase hexadecimal characters.
 pub(crate) fn hex(bytes: [u8; 32]) -> String { bytes.iter().map(|b| format!("{b:02x}")).collect() }
-/// Open checked regular `path` and return at most MANIFEST_LIMIT bytes; probe one extra byte to
-/// distinguish an exact-size input from excess data. Return path/read/size errors without parsing.
-pub(crate) fn read_manifest(path: &Path) -> Result<Vec<u8>> {
-    let file = open_regular(path)?;
+/// Read a checked regular file at `path` without parsing it.
+///
+/// # Errors
+///
+/// Rejects invalid filesystem identities, failed reads and oversized inputs.
+pub(crate) fn read_manifest(path: &Path) -> Result<Vec<u8>, String> { read_manifest_bytes(open_regular(path)?) }
+
+/// Read up to [`MANIFEST_LIMIT`] bytes from `input`, probing one extra byte for excess.
+///
+/// # Errors
+///
+/// Returns a diagnostic for an unrepresentable bound, a read failure or excess input.
+/// The reader can have advanced through the extra byte. Discard the partial input on failure.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_provenance::read_manifest_bytes;
+///
+/// let bytes = b"{}";
+/// assert_eq!(
+///     read_manifest_bytes(bytes.as_slice()),
+///     Ok(bytes.to_vec()),
+///     "preserve JSON bytes"
+/// );
+/// let excess = std::io::repeat(0);
+/// let result = read_manifest_bytes(excess);
+/// assert!(
+///     result.is_err(),
+///     "unbounded input must stop at the size limit"
+/// );
+/// ```
+#[inline]
+pub fn read_manifest_bytes<Input>(input: Input) -> Result<Vec<u8>, String>
+where
+    Input: Read,
+{
     let mut bytes = Vec::new();
-    file.take(MANIFEST_LIMIT as u64 + 1)
+    let probe_limit = u64::try_from(MANIFEST_LIMIT)
+        .map_err(|overflow| overflow.to_string())?
+        .checked_add(1)
+        .ok_or("manifest limit is not representable")?;
+    let count = input
+        .take(probe_limit)
         .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    if bytes.len() > MANIFEST_LIMIT {
+        .map_err(|error| error.to_string())?;
+    if count > MANIFEST_LIMIT {
         return Err("manifest size limit".into());
     }
     Ok(bytes)
@@ -233,7 +290,7 @@ pub fn verify_tree(
     root: &Path,
     json: &[u8],
     ignore_target: bool,
-) -> Result<()> {
+) -> Result<(), String> {
     let maps: Maps = parse(json)?;
     tree(root, &maps.original, &maps.modified, ignore_target)
 }
@@ -246,7 +303,7 @@ pub(crate) fn tree(
     original: &Hashes,
     modified: &Hashes,
     ignore_target: bool,
-) -> Result<()> {
+) -> Result<(), String> {
     checked_path(root)?;
     if !root.is_dir() || original.0.is_empty() {
         return Err("vendor root or empty original map".into());
@@ -281,7 +338,7 @@ pub(crate) fn tree(
             let key = relative
                 .components()
                 .map(|part| part.as_os_str().to_str().ok_or("non-UTF8 source path"))
-                .collect::<std::result::Result<Vec<_>, _>>()?
+                .collect::<Result<Vec<_>, _>>()?
                 .join("/");
             canonical(&key)?;
             if ignore_target && key == "target" {
@@ -323,12 +380,12 @@ pub(crate) fn tree(
 pub(crate) fn checked_archive(
     path: &Path,
     expected: &str,
-) -> Result<File> {
+) -> Result<File, String> {
     valid_hash(expected)?;
     let mut file = open_regular(path)?;
     if hash_reader(&mut file, FILE_LIMIT)?.0 != expected {
         return Err("archive checksum mismatch".into());
     }
-    file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+    file.rewind().map_err(|error| error.to_string())?;
     Ok(file)
 }

@@ -25,19 +25,19 @@ pub(crate) struct LegacyConfigV6 {
     /// Explicit fuel assumption, retained without inventing measured composition.
     pub fuel: Fuel,
     /// Retained popup foreground/background colors; current contrast rules still apply.
-    pub warning_colors: crate::WarningColors,
+    pub warning_colors: WarningColors,
     /// Retained control map; current screen/recovery/reachability rules are revalidated.
-    pub controls: crate::ControlMap,
+    pub controls: ControlMap,
     /// Per-channel history seconds, retained in stable channel order.
     pub history_seconds: [u16; 8],
     /// Retained animation-reduction policy.
     pub reduced_motion: bool,
     /// Retained dashboard RGB policy; unrelated to standalone probe status.
-    pub led: crate::LedSettings,
+    pub led: LedSettings,
     /// Retained default panel mounting direction.
-    pub orientation: crate::Orientation,
+    pub orientation: Orientation,
     /// Retained bounded BLE settings; migration never enables traffic.
-    pub ble: crate::BleSettings,
+    pub ble: BleSettings,
 }
 
 impl LegacyConfigV6 {

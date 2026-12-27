@@ -1,3 +1,16 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(unsafe_code)]
 //! Default/maximal bounded configuration admission and codec workloads, including late semantic fallback.
 use std::hint::black_box;
 
@@ -103,7 +116,7 @@ pub fn maximum() -> Config {
         };
         source.poll = Poll::EveryMs(10_000);
     }
-    config.fuel = Fuel::EthanolBlend(Blend {
+    config.fuel = Fuel::ethanol_blend(Blend {
         percent: 5.0,
         ..Blend::illustrative()
     });

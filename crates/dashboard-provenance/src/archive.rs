@@ -7,7 +7,7 @@ use std::path::Path;
 
 use flate2::bufread::GzDecoder;
 
-use crate::{ENTRY_LIMIT, FILE_LIMIT, Maps, Result, TOTAL_LIMIT, canonical, checked_archive, hash_reader, parse};
+use crate::{ENTRY_LIMIT, FILE_LIMIT, Maps, TOTAL_LIMIT, canonical, checked_archive, hash_reader, parse};
 
 /// Verify gzip/tar `path` against compressed `expected_hash` and original-file map in bounded `json`.
 /// `prefix` must be one canonical root component. Overlay hashes are parsed but do not replace
@@ -21,7 +21,7 @@ pub fn verify_archive(
     prefix: &str,
     expected_hash: &str,
     json: &[u8],
-) -> Result<()> {
+) -> Result<(), String> {
     canonical(prefix)?;
     if prefix.contains('/') {
         return Err("archive prefix".into());

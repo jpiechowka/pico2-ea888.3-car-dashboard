@@ -343,11 +343,16 @@ impl Placement {
         self,
         geometry: crate::Geometry,
     ) -> Option<u8> {
-        self.rect_in(geometry)?;
-        let mut cells = 0;
-        for row in self.row..self.row + self.span.rows() {
-            for column in self.column..self.column + self.span.columns() {
-                cells |= 1 << (row * geometry.columns() + column);
+        let last_row = self.row.checked_add(self.span.rows())?;
+        let last_column = self.column.checked_add(self.span.columns())?;
+        if last_row > geometry.rows() || last_column > geometry.columns() {
+            return None;
+        }
+        let mut cells = 0_u8;
+        for row in self.row..last_row {
+            for column in self.column..last_column {
+                let index = row.checked_mul(geometry.columns())?.checked_add(column)?;
+                cells |= 1_u8.checked_shl(u32::from(index))?;
             }
         }
         Some(cells)
@@ -698,9 +703,111 @@ impl Blend {
     }
 }
 
-/// Assumption used to derive equivalent AFR from lambda; never a measured/commanded AFR target.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// Numeric inputs common to mass and volume ethanol percentages.
+///
+/// The enclosing [`Fuel`] variant supplies basis and provenance. Use [`Blend`] when editing
+/// the complete record, including that choice. Densities are validated for
+/// both modes even though only volume conversion uses them.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{BlendBasis, BlendInputs, CompositionOrigin, DensityReference, Fuel};
+///
+/// let inputs = BlendInputs {
+///     percent: 5.0,
+///     density_reference: DensityReference::UnknownAssumed,
+///     gasoline_stoich: 14.7,
+///     ethanol_stoich: 9.0,
+///     gasoline_density: 0.737,
+///     ethanol_density: 0.789,
+/// };
+/// let fuel = Fuel::MassBlend {
+///     origin: CompositionOrigin::Assumed,
+///     inputs,
+/// };
+/// assert_eq!(
+///     fuel.blend().map(|record| record.basis),
+///     Some(BlendBasis::Mass),
+///     "formula selects mass"
+/// );
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BlendInputs {
+    /// Ethanol percentage in the enclosing variant's basis, finite 0..=100 after validation.
+    pub percent: f32,
+    /// Common temperature declaration for the two densities.
+    pub density_reference: DensityReference,
+    /// Gasoline air/fuel mass ratio, 5..=25 and greater than ethanol's ratio after admission.
+    pub gasoline_stoich: f32,
+    /// Ethanol air/fuel mass ratio, 5..=25 after admission.
+    pub ethanol_stoich: f32,
+    /// Gasoline density in kg/L, 0.5..=1.2 after admission.
+    pub gasoline_density: f32,
+    /// Ethanol density in kg/L, 0.5..=1.2 after admission.
+    pub ethanol_density: f32,
+}
+
+impl BlendInputs {
+    /// Copy the fields of `blend` shared by both formulas without validation or unit conversion.
+    /// Use [`Fuel::ethanol_blend`] to retain its original basis.
+    #[inline]
+    const fn new(blend: Blend) -> Self {
+        Self {
+            percent: blend.percent,
+            density_reference: blend.density_reference,
+            gasoline_stoich: blend.gasoline_stoich,
+            ethanol_stoich: blend.ethanol_stoich,
+            gasoline_density: blend.gasoline_density,
+            ethanol_density: blend.ethanol_density,
+        }
+    }
+
+    /// Pair the original values with `basis` and the supplied `origin` without scaling the percentage.
+    /// For instance, a mass fraction of 5% stays 5% in an exported mass record.
+    #[inline]
+    #[must_use]
+    pub(super) const fn with_basis(
+        self,
+        basis: BlendBasis,
+        origin: CompositionOrigin,
+    ) -> Blend {
+        Blend {
+            percent: self.percent,
+            basis,
+            composition_origin: origin,
+            density_reference: self.density_reference,
+            gasoline_stoich: self.gasoline_stoich,
+            ethanol_stoich: self.ethanol_stoich,
+            gasoline_density: self.gasoline_density,
+            ethanol_density: self.ethanol_density,
+        }
+    }
+}
+
+/// Assumption used to derive equivalent AFR from lambda. Never a measured or commanded AFR target.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{Blend, BlendBasis, Fuel, default_config, validate};
+///
+/// let mut draft = default_config();
+/// draft.fuel = Fuel::ethanol_blend(Blend {
+///     percent: 100.0,
+///     basis: BlendBasis::Mass,
+///     ..Blend::illustrative()
+/// });
+/// let ratio = validate(draft).map(|config| config.stoich().to_bits());
+/// assert_eq!(ratio, Ok(9.0_f32.to_bits()), "pure ethanol endpoint");
+/// ```
+// Mass and volume require different calculations and reference checks. Make
+// that decision explicit in the tag instead of embedding a second discriminator
+// in the large variant. Keep the one-byte origin next to the mode tag so
+// the shared numeric payload fits 28 bytes even with a temperature.
+// Never persist these Rust ordinals. The fuel_wire codec keeps the V1-V7
+// JSON tags and Postcard index 2 plus the original basis field.
+#[derive(Clone, Copy, PartialEq)]
 pub enum Fuel {
     /// Conventional 14.7 air/fuel mass-ratio display equivalence.
     EquivalentGasoline,
@@ -709,19 +816,92 @@ pub enum Fuel {
         /// Finite air/fuel mass ratio in 5..=25.
         ratio: f32,
     },
-    /// Calculate a mass-weighted ratio from the declared composition and densities.
-    EthanolBlend(
-        /// Bounded two-component model validated before arithmetic.
-        Blend,
-    ),
+    /// Use the ethanol mass percentage directly.
+    MassBlend {
+        /// Assumed or user-declared measured mass percentage.
+        origin: CompositionOrigin,
+        /// Mass inputs awaiting validation.
+        inputs: BlendInputs,
+    },
+    /// Convert a volume percentage using both component densities.
+    VolumeBlend {
+        /// Measured volume requires a shared reference temperature.
+        origin: CompositionOrigin,
+        /// Volume inputs awaiting validation.
+        inputs: BlendInputs,
+    },
 }
+
+impl Fuel {
+    /// Select the formula specified by `blend` without validating or rounding its values.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{Blend, BlendBasis, Fuel};
+    ///
+    /// let fuel = Fuel::ethanol_blend(Blend {
+    ///     basis: BlendBasis::Mass,
+    ///     ..Blend::illustrative()
+    /// });
+    /// assert!(matches!(fuel, Fuel::MassBlend { .. }), "mass is explicit");
+    /// ```
+    #[inline]
+    #[must_use]
+    pub const fn ethanol_blend(blend: Blend) -> Self {
+        match blend.basis {
+            BlendBasis::Mass => {
+                Self::MassBlend {
+                    origin: blend.composition_origin,
+                    inputs: BlendInputs::new(blend),
+                }
+            }
+            BlendBasis::Volume => {
+                Self::VolumeBlend {
+                    origin: blend.composition_origin,
+                    inputs: BlendInputs::new(blend),
+                }
+            }
+        }
+    }
+
+    /// Return the complete editable blend, or `None` for equivalent and explicit ratios.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{Blend, Fuel};
+    ///
+    /// let original = Blend::illustrative();
+    /// let restored = Fuel::ethanol_blend(original).blend();
+    /// assert_eq!(restored, Some(original), "basis and densities survive");
+    /// assert_eq!(
+    ///     Fuel::EquivalentGasoline.blend(),
+    ///     None,
+    ///     "no composition was declared"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use]
+    pub const fn blend(self) -> Option<Blend> {
+        match self {
+            Self::EquivalentGasoline | Self::Stoichiometric { .. } => None,
+            Self::MassBlend { origin, inputs } => Some(inputs.with_basis(BlendBasis::Mass, origin)),
+            Self::VolumeBlend { origin, inputs } => Some(inputs.with_basis(BlendBasis::Volume, origin)),
+        }
+    }
+}
+
+// Both the old niche-filled enum and the new mode-specific storage fit one
+// 32-byte slot. No heap indirection is available at firmware boot.
+const _: () = assert!(size_of::<Fuel>() <= 32);
 
 // Host pointer widths are not a substitute for the target's actual layout.
 // v6 adds the 16-byte BLE selection. Whole-image RAM/stack gates remain separate.
 #[cfg(target_pointer_width = "32")]
 /// 32-bit schema storage ceiling; does not establish whole-image RAM or stack headroom.
-const _: () = assert!(core::mem::size_of::<Config>() <= 14_596);
+const _: () = assert!(size_of::<Config>() <= 14_596);
 
 #[cfg(target_pointer_width = "32")]
 /// Preserve the pre-group widget storage ceiling; sixty-four instances share configuration storage.
-const _: () = assert!(core::mem::size_of::<Widget>() <= 220);
+const _: () = assert!(size_of::<Widget>() <= 220);

@@ -368,9 +368,9 @@ pub fn FuelSettings(
 ) -> impl IntoView {
     view! {
         <div class="settings-content"><div class="settings-copy"><h3>"Lambda, in your fuel's language."</h3><p>"AFR = lambda × stoichiometric ratio. E5 means up to 5% ethanol, not a measured tank composition."</p><p>"An ethanol blend remains an estimate. Declare the inputs and their basis; the Pico resolves the ratio once at boot."</p><div class="ratio-readout"><small>"RESOLVED STOICHIOMETRY"</small><b>{move || ui.editor.with(|e|format!("{:.4} : 1",e.preview().stoich()))}</b></div></div><div class="settings-form">
-            <Choice ui repair_invalid_draft=true label="AFR scale" value=Signal::derive(move ||ui.editor.with(|e|match e.editing_config().fuel{Fuel::EquivalentGasoline=>"eq",Fuel::Stoichiometric{..}=>"ratio",Fuel::EthanolBlend(_)=>"blend"}.to_string())) options=choices(&[("eq","Gasoline-equivalent 14.7"),("ratio","Explicit stoichiometric ratio"),("blend","Ethanol blend estimate")]) on_change=Callback::new(move |(token,value):(FieldToken,String)|ui.typed(token,Edit::SetFuel(match value.as_str(){"ratio"=>Fuel::Stoichiometric{ratio:14.7},"blend"=>Fuel::EthanolBlend(Blend::illustrative()),_=>Fuel::EquivalentGasoline})))/>
+            <Choice ui repair_invalid_draft=true label="AFR scale" value=Signal::derive(move ||ui.editor.with(|e|match e.editing_config().fuel{Fuel::EquivalentGasoline=>"eq",Fuel::Stoichiometric{..}=>"ratio",Fuel::MassBlend { .. } | Fuel::VolumeBlend { .. }=>"blend"}.to_string())) options=choices(&[("eq","Gasoline-equivalent 14.7"),("ratio","Explicit stoichiometric ratio"),("blend","Ethanol blend estimate")]) on_change=Callback::new(move |(token,value):(FieldToken,String)|ui.typed(token,Edit::SetFuel(match value.as_str(){"ratio"=>Fuel::Stoichiometric{ratio:14.7},"blend"=>Fuel::ethanol_blend(Blend::illustrative()),_=>Fuel::EquivalentGasoline})))/>
             <Show when=move ||ui.editor.with(|e|matches!(e.editing_config().fuel,Fuel::Stoichiometric{..}))><TextField ui field=RawField::Fuel(FuelField::Ratio) label="Stoichiometric ratio" hint="5–25"/></Show>
-            <Show when=move ||ui.editor.with(|e|matches!(e.editing_config().fuel,Fuel::EthanolBlend(_)))><BlendSettings ui/></Show>
+            <Show when=move ||ui.editor.with(|e|matches!(e.editing_config().fuel,Fuel::MassBlend { .. } | Fuel::VolumeBlend { .. }))><BlendSettings ui/></Show>
         </div></div>
     }
 }
@@ -378,12 +378,8 @@ pub fn FuelSettings(
 /// Returns the candidate ethanol blend in `ui`, or illustrative defaults when the
 /// current fuel mode has no blend; this does not infer measured composition.
 fn blend(ui: Ui) -> Blend {
-    ui.editor.with(|e| {
-        match e.editing_config().fuel {
-            Fuel::EthanolBlend(b) => b,
-            _ => Blend::illustrative(),
-        }
-    })
+    ui.editor
+        .with(|e| e.editing_config().fuel.blend().unwrap_or_else(Blend::illustrative))
 }
 /// Applies `f` once to the candidate/default blend in `ui`, then submits the complete
 /// fuel edit under `token`; stale or invalid edits follow normal editor rejection.
@@ -394,7 +390,7 @@ fn edit_blend(
 ) {
     let mut b = blend(ui);
     f(&mut b);
-    ui.typed(token, Edit::SetFuel(Fuel::EthanolBlend(b)));
+    ui.typed(token, Edit::SetFuel(Fuel::ethanol_blend(b)));
 }
 
 /// Returns composition, basis, density and ratio fields for `ui`; all numeric

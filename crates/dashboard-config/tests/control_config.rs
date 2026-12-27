@@ -1,3 +1,16 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Configuration-level control admission and frozen historical migration.
 use dashboard_config::*;
 #[test]
@@ -48,17 +61,24 @@ fn firmware_rejects_both_historical_versions() {
 /// Control failures retain their original gesture/reachability cause and shared error category.
 fn shared_validation_preserves_control_cause_and_category() {
     /// Mutator, precise control failure and shared validation category for one independent scenario.
-    type Case = (fn(&mut ControlMap), ControlError, ErrorCode);
+    struct Case(
+        /// Change applied before validation.
+        fn(&mut ControlMap),
+        /// Expected validation cause or field.
+        ControlError,
+        /// Expected error code or repair location.
+        ErrorCode,
+    );
     let cases: &[Case] = &[
-        (|m| m.hold_ms = 399, ControlError::HoldDuration, ErrorCode::Bounds),
-        (
+        Case(|m| m.hold_ms = 399, ControlError::HoldDuration, ErrorCode::Bounds),
+        Case(
             |m| m.screens[1].buttons[3].hold = ControlAction::Dashboard,
             ControlError::ReservedRecovery {
                 page: ControlPage::Debug,
             },
             ErrorCode::Incompatible,
         ),
-        (
+        Case(
             |m| m.screens[2].buttons[0].tap = ControlAction::CycleFps,
             ControlError::IncompatibleButton {
                 page: ControlPage::Logs,
@@ -67,7 +87,7 @@ fn shared_validation_preserves_control_cause_and_category() {
             },
             ErrorCode::Incompatible,
         ),
-        (
+        Case(
             |m| m.screens[0].buttons[3].tap = ControlAction::None,
             ControlError::UnreachableScreen {
                 page: ControlPage::Debug,
@@ -75,7 +95,7 @@ fn shared_validation_preserves_control_cause_and_category() {
             ErrorCode::Reference,
         ),
     ];
-    for (mutate, cause, code) in cases {
+    for Case(mutate, cause, code) in cases {
         let mut c = default_config();
         mutate(&mut c.controls);
         let e = validate(c).unwrap_err();
@@ -99,7 +119,10 @@ fn custom_current_controls_roundtrip_and_strict_import() {
     let value: serde_json::Value = serde_json::from_str(&json).unwrap();
     for mutate in [
         |v: &mut serde_json::Value| {
-            v.as_object_mut().unwrap().remove("controls");
+            assert!(
+                v.as_object_mut().unwrap().remove("controls").is_some(),
+                "missing fixture property"
+            );
         },
         |v: &mut serde_json::Value| {
             v["controls"]["extra"] = true.into();
@@ -205,16 +228,28 @@ fn v2_import_preserves_custom_widget_values_and_colours() {
         "orientation",
         "ble",
     ] {
-        upgraded.as_object_mut().unwrap().remove(key);
+        assert!(
+            upgraded.as_object_mut().unwrap().remove(key).is_some(),
+            "missing fixture property"
+        );
     }
     for view in upgraded["views"].as_array_mut().unwrap() {
         assert!(view["orientation"].is_null());
-        view.as_object_mut().unwrap().remove("orientation");
+        assert!(
+            view.as_object_mut().unwrap().remove("orientation").is_some(),
+            "missing fixture property"
+        );
     }
     for widget in upgraded["widgets"].as_array_mut().unwrap() {
-        widget.as_object_mut().unwrap().remove("advanced");
+        assert!(
+            widget.as_object_mut().unwrap().remove("advanced").is_some(),
+            "missing fixture property"
+        );
         for key in ["trigger_high", "clear_high", "snooze_s", "priority", "latch"] {
-            widget["warning"].as_object_mut().unwrap().remove(key);
+            assert!(
+                widget["warning"].as_object_mut().unwrap().remove(key).is_some(),
+                "missing fixture property"
+            );
         }
     }
     upgraded["version"] = 2.into();

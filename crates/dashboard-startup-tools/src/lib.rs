@@ -1,3 +1,16 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code, unused_crate_dependencies)]
 //! Host/browser-worker conversion to validated, native-orientation RGB565 startup assets.
 //!
 //! Source limits precede decoding; output is at most 512 KiB. Decoders, RGBA canvas,
@@ -7,10 +20,37 @@
 //! PNG/GIF color samples are treated as sRGB-like bytes without ICC/gamma conversion.
 //! See the [PNG specification](https://www.w3.org/TR/png-3/) and
 //! [GIF89a specification](https://www.w3.org/Graphics/GIF/spec-gif89a.txt).
+//!
+//! # Examples
+//!
+//! A single black GIF pixel becomes one validated native frame. Missing delay
+//! metadata gives the frame a 100 ms lifetime.
+//!
+//! ```
+//! use dashboard_config::startup_asset::Asset;
+//! use dashboard_startup_tools::{Options, SourceKind, convert};
+//!
+//! let pixel =
+//!     b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
+//! let options = Options {
+//!     kind: SourceKind::Gif,
+//!     ..Options::default()
+//! };
+//! let timing = convert(pixel, &options).map(|output| {
+//!     Asset::parse(&output.asset).map(|asset| (asset.frame_count(), asset.cycle_ms()))
+//! });
+//! assert_eq!(
+//!     timing,
+//!     Ok(Ok((1, 100))),
+//!     "coalesced image with default GIF delay"
+//! );
+//! ```
 mod encode;
 mod gif_source;
 mod png_source;
 mod preflight;
+use core::fmt::{self, Debug, Formatter};
+
 use serde::{Deserialize, Serialize};
 /// Maximum compressed input bytes, checked before source parsing or decoder creation.
 pub const MAX_SOURCE_BYTES: usize = 8 * 1024 * 1024;
@@ -27,6 +67,24 @@ pub const MAX_SOURCE_MS: u32 = 60_000;
 /// Recipe provenance identifier; changing conversion semantics requires deliberate versioning.
 pub const CONVERTER: &str = "dashboard-startup-tools/2";
 /// Explicit parser/animation choice; the converter does not infer format from a filename.
+///
+/// # Examples
+///
+/// A sprite sheet requires a grid even before the PNG is opened.
+///
+/// ```
+/// use dashboard_startup_tools::{ConvertError, Options, SourceKind};
+///
+/// let recipe = Options {
+///     kind: SourceKind::SpriteSheet,
+///     ..Options::default()
+/// };
+/// assert_eq!(
+///     recipe.validate(),
+///     Err(ConvertError::Options),
+///     "missing sprite grid"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SourceKind {
     /// One static PNG treated as a 1000 ms source; APNG is rejected.
@@ -37,6 +95,34 @@ pub enum SourceKind {
     SpriteSheet,
 }
 /// Integer nearest-neighbor mapping into the selected native display geometry.
+///
+/// # Examples
+///
+/// A square black source leaves white side bands when contained on a landscape
+/// screen. Stretching the same pixel covers the whole screen.
+///
+/// ```
+/// use dashboard_startup_tools::{Fit, Options, SourceKind, convert};
+///
+/// let pixel =
+///     b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
+/// let contain = Options {
+///     kind: SourceKind::Gif,
+///     fit: Fit::Contain,
+///     matte_rgb: [255; 3],
+///     ..Options::default()
+/// };
+/// let stretch = Options {
+///     fit: Fit::Stretch,
+///     ..contain
+/// };
+/// let padded = convert(pixel, &contain);
+/// let filled = convert(pixel, &stretch);
+/// assert!(
+///     matches!((padded, filled), (Ok(bars), Ok(full)) if bars.asset != full.asset),
+///     "only Contain retains the side bands"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Fit {
     /// Preserve aspect ratio, center the image and fill uncovered pixels with the matte.
@@ -47,6 +133,33 @@ pub enum Fit {
     Stretch,
 }
 /// GIF initial-canvas and Background-disposal policy; transparency is flattened later.
+///
+/// # Examples
+///
+/// This transparent pixel leaves a red logical background intact. Choosing
+/// transparency exposes the black matte instead.
+///
+/// ```
+/// use dashboard_startup_tools::{GifBackground, Options, SourceKind, convert};
+///
+/// let pixel = b"GIF89a\x01\0\x01\0\x80\0\0\xff\0\0\0\0\0!\xf9\x04\x01\0\0\0\0\
+///               ,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
+/// let logical = Options {
+///     kind: SourceKind::Gif,
+///     gif_background: GifBackground::Logical,
+///     ..Options::default()
+/// };
+/// let transparent = Options {
+///     gif_background: GifBackground::Transparent,
+///     ..logical
+/// };
+/// let red = convert(pixel, &logical);
+/// let black = convert(pixel, &transparent);
+/// assert!(
+///     matches!((red, black), (Ok(canvas), Ok(matte)) if canvas.asset != matte.asset),
+///     "background policy changes the sampled color"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GifBackground {
     /// Use the global palette's background color; without a global palette use transparent.
@@ -55,6 +168,28 @@ pub enum GifBackground {
     Transparent,
 }
 /// Sprite grid recipe; validation also requires exact division of the decoded PNG dimensions.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_startup_tools::{Options, Sheet, SourceKind};
+///
+/// let grid = Sheet {
+///     columns: 4,
+///     rows: 2,
+///     frame_ms: 100,
+/// };
+/// let recipe = Options {
+///     kind: SourceKind::SpriteSheet,
+///     sheet: Some(grid),
+///     ..Options::default()
+/// };
+/// assert_eq!(
+///     recipe.validate(),
+///     Ok(()),
+///     "the eight 100 ms cells form a valid recipe"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Sheet {
@@ -66,7 +201,24 @@ pub struct Sheet {
     pub frame_ms: u16,
 }
 /// Serializable conversion recipe, not an admission token; call [`Options::validate`] or [`convert`].
-#[derive(Clone, Debug, Serialize, Deserialize)]
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_startup_tools::Options;
+///
+/// let clip = Options {
+///     trim_start_ms: 50_000,
+///     trim_end_ms: 60_000,
+///     ..Options::default()
+/// };
+/// assert_eq!(
+///     clip.validate(),
+///     Ok(()),
+///     "the final ten seconds are selectable"
+/// );
+/// ```
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Options {
     /// Output dimensions/stride; both geometries contain exactly 76,800 pixels.
@@ -91,14 +243,39 @@ pub struct Options {
 }
 impl Options {
     /// Return `Ok(())` for source-independent rate/trim bounds and required nonzero sprite grid.
+    ///
     /// Does not inspect image dimensions, grid divisibility, source duration, output size,
     /// or reject an extraneous grid on PNG/GIF; [`convert`] performs those checks.
-    /// Returns [`ConvertError::Options`] without modifying the recipe.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConvertError::Options`] without modifying the recipe if a rate,
+    /// trim interval or required grid dimension is out of bounds.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_startup_tools::{ConvertError, Options};
+    ///
+    /// let recipe = Options::default();
+    /// assert_eq!(recipe.validate(), Ok(()), "the default rate is valid");
+    /// let stopped = Options {
+    ///     sample_fps: 0,
+    ///     ..recipe
+    /// };
+    /// assert_eq!(
+    ///     stopped.validate(),
+    ///     Err(ConvertError::Options),
+    ///     "a zero rate cannot advance"
+    /// );
+    /// ```
+    #[inline]
     pub fn validate(&self) -> Result<(), ConvertError> {
-        if self.sample_fps == 0
-            || self.sample_fps > 20
-            || self.trim_end_ms <= self.trim_start_ms
-            || self.trim_end_ms - self.trim_start_ms > 10000
+        if !(1..=20).contains(&self.sample_fps)
+            || self
+                .trim_end_ms
+                .checked_sub(self.trim_start_ms)
+                .is_none_or(|duration| !(1..=10_000).contains(&duration))
             || self.trim_end_ms > MAX_SOURCE_MS
         {
             return Err(ConvertError::Options);
@@ -115,7 +292,9 @@ impl Options {
 }
 impl Default for Options {
     /// Return landscape static-PNG contain/black settings at 20 Hz, requested clip 0..10,000 ms,
-    /// no grid and logical GIF background; a still PNG clamps to its 1000 ms source duration.
+    /// no grid and logical GIF background. A still PNG clamps to its 1000 ms source duration.
+    ///
+    /// [`default_options_and_error_messages`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-startup-tools/tests/conversion.rs) checks the initial recipe.
     fn default() -> Self {
         Self {
             geometry: dashboard_config::Geometry::Landscape,
@@ -124,13 +303,27 @@ impl Default for Options {
             matte_rgb: [0; 3],
             sample_fps: 20,
             trim_start_ms: 0,
-            trim_end_ms: 10000,
+            trim_end_ms: 10_000,
             sheet: None,
             gif_background: GifBackground::Logical,
         }
     }
 }
 /// Conversion admission/decoding failure; no variant carries a partially usable asset.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_startup_tools::{ConvertError, Options, convert};
+///
+/// assert!(
+///     matches!(
+///         convert(b"not a PNG", &Options::default()),
+///         Err(ConvertError::Malformed)
+///     ),
+///     "invalid signatures fail before decompression"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConvertError {
     /// Compressed source exceeds 8 MiB.
@@ -156,13 +349,18 @@ pub enum ConvertError {
     /// Generated output failed the shared native asset validator.
     Asset,
 }
-impl core::fmt::Display for ConvertError {
+impl fmt::Display for ConvertError {
     /// Write a stable category explanation to `f`; return its formatting error if the sink fails.
     /// Messages omit source bytes and distinguish admission failure from successful conversion.
+    ///
+    /// # Errors
+    ///
+    /// Propagates an output failure. A truncated signature gives the stable diagnosis tested in
+    /// [`default_options_and_error_messages`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-startup-tools/tests/conversion.rs).
     fn fmt(
         &self,
-        f: &mut core::fmt::Formatter<'_>,
-    ) -> core::fmt::Result {
+        f: &mut Formatter<'_>,
+    ) -> fmt::Result {
         f.write_str(match self {
             Self::SourceLimit => "Source exceeds 8 MiB",
             Self::Dimensions => "Image exceeds 4096 per side or 1048576 pixels",
@@ -180,6 +378,39 @@ impl core::fmt::Display for ConvertError {
 }
 impl std::error::Error for ConvertError {}
 /// Validated output and bounded source facts; original bytes and options are retained by callers.
+///
+/// # Examples
+///
+/// A short clip keeps the original duration while exposing the clamped end separately.
+/// The single source image has an implicit 100 ms delay, twice the default sample interval.
+///
+/// ```
+/// use dashboard_startup_tools::{Converted, Options, SourceKind, convert};
+///
+/// let pixel =
+///     b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
+/// let clip = Options {
+///     kind: SourceKind::Gif,
+///     trim_end_ms: 40,
+///     ..Options::default()
+/// };
+/// assert!(
+///     matches!(
+///         convert(pixel, &clip),
+///         Ok(Converted {
+///             asset,
+///             source_width: 1,
+///             source_height: 1,
+///             source_frames: 1,
+///             source_duration_ms: 100,
+///             zero_delay_frames: 0,
+///             timing_changed: true,
+///             trim_end_ms: 40,
+///         }) if !asset.is_empty()
+///     ),
+///     "full source and selected interval in ms"
+/// );
+/// ```
 pub struct Converted {
     /// Complete current-version startup asset, including checksums and native pixel stride.
     pub asset: Vec<u8>,
@@ -200,11 +431,64 @@ pub struct Converted {
     /// The output's relative duration can include minimum-frame padding.
     pub trim_end_ms: u32,
 }
+impl Debug for Converted {
+    /// Write source metadata and encoded byte count to `formatter`. Omit the artwork payload.
+    ///
+    /// A two-frame conversion stays under 256 diagnostic bytes in [`debug_summary_omits_artwork_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-startup-tools/tests/conversion.rs).
+    ///
+    /// # Errors
+    ///
+    /// Propagates an error from the output writer.
+    fn fmt(
+        &self,
+        formatter: &mut Formatter<'_>,
+    ) -> fmt::Result {
+        formatter
+            .debug_struct("Converted")
+            .field("asset_bytes", &self.asset.len())
+            .field("source_width", &self.source_width)
+            .field("source_height", &self.source_height)
+            .field("source_frames", &self.source_frames)
+            .field("source_duration_ms", &self.source_duration_ms)
+            .field("zero_delay_frames", &self.zero_delay_frames)
+            .field("timing_changed", &self.timing_changed)
+            .field("trim_end_ms", &self.trim_end_ms)
+            .finish()
+    }
+}
 /// Convert compressed `source` under `options`; return a validated asset plus source metadata.
-/// Reject oversized input before parsing; malformed/unsupported sources and resource/option
-/// failures return [`ConvertError`] with no output. Allocation failure follows the allocator's
-/// failure policy. This synchronous function has no cancellation/deadline hook and performs
+///
+/// Allocation failure follows the allocator's failure policy.
+/// This synchronous function has no cancellation/deadline hook and performs
 /// no file, device or editor mutation; worker/process ownership belongs to the caller.
+///
+/// # Errors
+///
+/// Rejects oversized input before parsing. Malformed or unsupported sources, invalid
+/// options and conversion limits return [`ConvertError`] without a partial asset.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_startup_tools::{ConvertError, Options, SourceKind, convert};
+///
+/// let pixel =
+///     b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
+/// let gif = Options {
+///     kind: SourceKind::Gif,
+///     ..Options::default()
+/// };
+/// let count = convert(pixel, &gif).map(|image| image.source_frames);
+/// assert_eq!(count, Ok(1), "one image descriptor");
+/// assert!(
+///     matches!(
+///         convert(pixel, &Options::default()),
+///         Err(ConvertError::Malformed)
+///     ),
+///     "the PNG decoder rejects a GIF signature"
+/// );
+/// ```
+#[inline]
 pub fn convert(
     source: &[u8],
     options: &Options,
@@ -217,19 +501,4 @@ pub fn convert(
         SourceKind::Gif => gif_source::convert(source, options),
         SourceKind::Png | SourceKind::SpriteSheet => png_source::convert(source, options),
     }
-}
-/// Return checked pixel area for nonzero `w`/`h` within per-side and area limits.
-/// Inputs are source pixels; overflow or either violated bound returns `Dimensions`.
-fn dimensions(
-    w: u32,
-    h: u32,
-) -> Result<usize, ConvertError> {
-    if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE {
-        return Err(ConvertError::Dimensions);
-    }
-    let pixels = (w as usize)
-        .checked_mul(h as usize)
-        .filter(|n| *n <= MAX_PIXELS)
-        .ok_or(ConvertError::Dimensions)?;
-    Ok(pixels)
 }

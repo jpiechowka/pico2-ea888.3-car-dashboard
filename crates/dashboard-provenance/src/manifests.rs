@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::{Hashes, Result, parse, read_manifest, tree, verify_archive};
+use crate::{Hashes, parse, read_manifest, tree, verify_archive};
 /// Exact crates.io embassy-rp release admitted by this verifier.
 const HAL_VERSION: &str = "0.10.0";
 /// SHA256 of the immutable upstream HAL crate archive, independent of local overlays.
@@ -182,7 +182,7 @@ struct BluetoothUpdate {
 }
 /// Return success only when `firmware` matches pinned origins, extraction metadata and exact inventories.
 /// This validates the manifest, not file bytes; check_radio subsequently hashes the actual tree.
-fn validate_firmware_manifest(firmware: &Firmware) -> Result<()> {
+fn validate_firmware_manifest(firmware: &Firmware) -> Result<(), String> {
     let update = &firmware.bluetooth_update;
     if firmware.repository != "https://github.com/embassy-rs/embassy"
         || firmware.revision != COMMIT
@@ -233,7 +233,7 @@ fn source_url(
 pub fn check_hal(
     root: &Path,
     archive: Option<&Path>,
-) -> Result<String> {
+) -> Result<String, String> {
     let manifest: Hal = parse(&read_manifest(&root.join("embassy-rp-provenance.json"))?)?;
     if manifest.name != "embassy-rp"
         || manifest.version != HAL_VERSION
@@ -298,7 +298,7 @@ pub fn check_hal(
 /// Verify pinned cyw43/trouble-host/bt-hci and firmware/NVRAM/license trees under vendor `root`.
 /// Return a combined success summary only after all checks pass; errors discard partial summaries.
 /// Archive digests are manifest trust anchors, not downloads; tree hashes prove current bytes only.
-pub fn check_radio(root: &Path) -> Result<String> {
+pub fn check_radio(root: &Path) -> Result<String, String> {
     let mut output = String::new();
     for (name, version, hash) in [
         (
@@ -340,17 +340,42 @@ pub fn check_radio(root: &Path) -> Result<String> {
 #[cfg(test)]
 /// Pinning regressions for source-header extraction identity and permitted firmware overlays.
 mod tests {
-    use super::*;
+    use serde_json::{Value, from_str, from_value};
+
+    use super::validate_firmware_manifest;
+
+    /// Delete one required `file` from the given JSON `map` for the negative test.
+    ///
+    /// # Errors
+    ///
+    /// Reject a changed fixture before it could turn the mutation into a no-op.
+    fn remove_file(
+        map: Option<&mut Value>,
+        file: &str,
+    ) -> Result<(), String> {
+        map.and_then(Value::as_object_mut)
+            .and_then(|files| files.remove(file))
+            .map(drop)
+            .ok_or_else(|| format!("fixture does not contain {file}"))
+    }
 
     #[test]
     /// Exact baseline metadata passes; altered origins, digest/length or inventory entries fail.
-    fn firmware_update_binds_exact_origin_extraction_and_overlay() {
-        let baseline: serde_json::Value = serde_json::from_str(include_str!(concat!(
+    ///
+    /// # Errors
+    ///
+    /// Report invalid fixture JSON, missing entries or rejection of the unchanged manifest.
+    ///
+    /// # Panics
+    ///
+    /// Fails if any altered but structurally valid manifest passes admission.
+    fn firmware_update_binds_exact_origin_extraction_and_overlay() -> Result<(), String> {
+        let baseline: Value = from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../firmware/vendor/cyw43-firmware-provenance.json"
         )))
-        .unwrap();
-        validate_firmware_manifest(&serde_json::from_value(baseline.clone()).unwrap()).unwrap();
+        .map_err(|error| error.to_string())?;
+        validate_firmware_manifest(&from_value(baseline.clone()).map_err(|error| error.to_string())?)?;
         for field in [
             "repository",
             "revision",
@@ -362,7 +387,7 @@ mod tests {
             let mut changed = baseline.clone();
             changed["bluetooth_update"][field] = "other".into();
             assert!(
-                validate_firmware_manifest(&serde_json::from_value(changed).unwrap()).is_err(),
+                validate_firmware_manifest(&from_value(changed).map_err(|error| error.to_string())?).is_err(),
                 "{field}"
             );
         }
@@ -370,7 +395,7 @@ mod tests {
             let mut changed = baseline.clone();
             changed[field] = "other".into();
             assert!(
-                validate_firmware_manifest(&serde_json::from_value(changed).unwrap()).is_err(),
+                validate_firmware_manifest(&from_value(changed).map_err(|error| error.to_string())?).is_err(),
                 "{field}"
             );
         }
@@ -378,20 +403,17 @@ mod tests {
             let mut changed = baseline.clone();
             match fault {
                 0 => changed["modified"]["43439A0_btfw.bin"] = "0".repeat(64).into(),
-                1 => {
-                    changed["modified"].as_object_mut().unwrap().remove("README.md");
-                }
+                1 => remove_file(changed.get_mut("modified"), "README.md")?,
                 2 => changed["modified"]["nvram_rp2040.bin"] = "0".repeat(64).into(),
                 3 => changed["bluetooth_update"]["bytes"] = 6164.into(),
-                4 => {
-                    changed["files"].as_object_mut().unwrap().remove("43439A0.bin");
-                }
+                4 => remove_file(changed.get_mut("files"), "43439A0.bin")?,
                 _ => changed["files"]["43439A0_btfw.bin"] = "0".repeat(64).into(),
             }
             assert!(
-                validate_firmware_manifest(&serde_json::from_value(changed).unwrap()).is_err(),
+                validate_firmware_manifest(&from_value(changed).map_err(|error| error.to_string())?).is_err(),
                 "{fault}"
             );
         }
+        Ok(())
     }
 }

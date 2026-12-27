@@ -1,3 +1,23 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![cfg_attr(doc, feature(rustdoc_missing_doc_code_examples))]
+#![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
+#![doc(test(attr(deny(warnings))))]
+#![deny(
+    clippy::big_endian_bytes,
+    clippy::float_arithmetic,
+    clippy::little_endian_bytes,
+    clippy::print_stderr,
+    clippy::print_stdout,
+    unsafe_code
+)]
 //! Byte-identity, archive framing, filesystem alias and resource-admission regressions.
 //! Fixtures are created exclusively under fresh process/counter-specific temporary directories.
 use std::collections::BTreeMap;
@@ -223,10 +243,19 @@ fn archive_checks_original_not_overlay_and_rejects_duplicates_foreign_roots_link
 
 #[test]
 /// Current repository HAL/radio manifests must match their complete physical source trees.
-fn reviewed_repository_manifests_and_complete_trees_are_accepted() {
+///
+/// # Errors
+///
+/// Return the verifier diagnostic on source drift, unavailable input or failed admission.
+///
+/// # Panics
+///
+/// Fail if verification omits the archive disposition or HCI provenance.
+fn reviewed_repository_manifests_and_complete_trees_are_accepted() -> Result<(), String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../firmware/vendor");
-    dashboard_provenance::check_hal(&root, None).unwrap();
-    dashboard_provenance::check_radio(&root).unwrap();
+    assert!(dashboard_provenance::check_hal(&root, None)?.ends_with("archive=not supplied"));
+    assert!(dashboard_provenance::check_radio(&root)?.contains("bt-hci 0.10.1"));
+    Ok(())
 }
 #[test]
 /// Manifest edits cannot change compiled-in release identity or remove required overlay paths.
@@ -246,10 +275,14 @@ fn pinned_release_and_overlay_inventory_cannot_be_changed_by_the_manifest() {
     }
     let f = Fixture::new();
     let mut changed = baseline;
-    changed["patched_files_sha256"]
-        .as_object_mut()
-        .unwrap()
-        .remove("src/flash.rs");
+    assert!(
+        changed
+            .get_mut("patched_files_sha256")
+            .and_then(serde_json::Value::as_object_mut)
+            .and_then(|entries| entries.remove("src/flash.rs"))
+            .is_some(),
+        "the negative control must remove the actual flash patch"
+    );
     f.write("embassy-rp-provenance.json", &serde_json::to_vec(&changed).unwrap());
     assert!(
         dashboard_provenance::check_hal(&f.0, None)
@@ -358,7 +391,8 @@ fn archive_paths_types_declared_sizes_and_end_blocks_are_validated_without_extra
     let bytes = archive(&path, &[("demo-1/a", b"x")], false);
     let mut decoder = flate2::read::GzDecoder::new(bytes.as_slice());
     let mut raw = Vec::new();
-    std::io::Read::read_to_end(&mut decoder, &mut raw).unwrap();
+    let decoded = std::io::Read::read_to_end(&mut decoder, &mut raw).unwrap();
+    assert!(decoded >= 2048, "one header, one payload block and two zero blocks");
     for bad in [raw[..1024].to_vec(), [raw.as_slice(), b"trailing"].concat()] {
         let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
         std::io::Write::write_all(&mut encoder, &bad).unwrap();
@@ -377,7 +411,8 @@ fn zero_file_data_cannot_substitute_for_tar_end_blocks() {
     let m = maps(&[("a", &data)], &[]);
     let bytes = archive(&path, &[("demo-1/a", &data)], false);
     let mut raw = Vec::new();
-    std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(bytes.as_slice()), &mut raw).unwrap();
+    let decoded = std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(bytes.as_slice()), &mut raw).unwrap();
+    assert!(decoded >= 2560, "one header, two payload blocks and two zero blocks");
     for length in [1536, 2048] {
         let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
         std::io::Write::write_all(&mut encoder, &raw[..length]).unwrap();
@@ -411,7 +446,7 @@ fn hci_radio_identity_and_tree_are_mandatory() {
             }
         }
     }
-    dashboard_provenance::check_radio(&fixture.0).unwrap();
+    assert!(dashboard_provenance::check_radio(&fixture.0).is_ok_and(|summary| summary.contains("bt-hci 0.10.1")));
     let path = fixture.0.join("bt-hci-provenance.json");
     let original = fs::read(&path).unwrap();
     let mut manifest: serde_json::Value = serde_json::from_slice(&original).unwrap();

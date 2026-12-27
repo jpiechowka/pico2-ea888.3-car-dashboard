@@ -284,6 +284,19 @@ pub struct Rows<'a> {
     /// Uncomplemented CRC of encoded bytes consumed so far.
     crc: u32,
 }
+impl core::fmt::Debug for Rows<'_> {
+    /// Report progress to `formatter`. Omit pixel bytes and propagate sink failure.
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("Rows")
+            .field("row", &self.row)
+            .field("offset", &self.offset)
+            .finish_non_exhaustive()
+    }
+}
 impl Rows<'_> {
     /// Return rows already consumed, from zero through the frame height.
     pub fn row(&self) -> usize { usize::from(self.row) }
@@ -382,6 +395,21 @@ pub struct Validator<'a> {
     done: bool,
     /// First step failure, retained permanently so retries cannot bypass rejection.
     failure: Option<AssetError>,
+}
+impl core::fmt::Debug for Validator<'_> {
+    /// Report admission progress and the first fault to `formatter`. Never format artwork bytes.
+    fn fmt(
+        &self,
+        formatter: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        formatter
+            .debug_struct("Validator")
+            .field("frame", &self.frame)
+            .field("row", &self.row)
+            .field("done", &self.done)
+            .field("failure", &self.failure)
+            .finish_non_exhaustive()
+    }
 }
 impl<'a> Validator<'a> {
     /// Check `bytes` header/table synchronously and return an incomplete incremental validator.
