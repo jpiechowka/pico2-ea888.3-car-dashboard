@@ -22,7 +22,26 @@ shared by all consumers. See the current v7 contract below, [schema v2](schema-v
   preserve synthetic examples without enabling vehicle warnings.
 - Fuel conversion distinguishes equivalent gasoline, a supplied stoichiometric
   ratio, and an explicit mass/component-volume blend estimate. E5 never silently
-  becomes an assumed5% measurement.
+  becomes an assumed 5% measurement.
+
+### Rust construction and wire compatibility
+
+Use `Fuel::ethanol_blend(blend)` to select `MassBlend` or `VolumeBlend` and
+`fuel.blend()` to restore the complete editable record. The latter returns
+`None` for equivalent gasoline and a supplied stoichiometric ratio. Construction
+preserves the input, including signed zero. Validation still checks the ratio,
+percentage, density and temperature assumptions before publication.
+The [wire codec](../../crates/dashboard-config/src/fuel_wire.rs) keeps the
+externally tagged `EthanolBlend` JSON record, Postcard index 2 and explicit
+basis in the original field order. Never persist an in-memory discriminant.
+The v7 envelope and legacy v1–v6 import rules remain unchanged.
+
+`SourceResolution::Unavailable { definition, reason }` carries the selected
+catalogue ID alongside the first route or qualification failure. It is transient
+diagnostic data. Only an eligible `Obd` result can supply a polling schedule.
+Existing capability, deployment and freshness checks still apply.
+
+### File bounds
 
 Binary files are limited to16KiB including the12-byte CRC envelope. Editable
 JSON is limited to128KiB. Unknown/duplicate JSON fields, extra documents,

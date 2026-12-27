@@ -618,6 +618,22 @@ remaining hardware checks from software results.
 
 ## Firmware build and validation
 
+**The strict nightly migration is still failing.** Use the [verification report](docs/validation/strict-nightly-2026-12-27.md)
+to distinguish isolated test results from a release build. Do not prepare a flash
+from this branch while the checks are red.
+
+Run `python host/scripts/verify_rust.py` from the repository root with Python
+3.11+, Git, rustup and the native build prerequisites. The complete local gate
+targets Windows x64 with MSVC. Install the additional targets with
+`rustup target add thumbv8m.main-none-eabihf thumbv6m-none-eabi wasm32-unknown-unknown`
+and `rustup component add llvm-tools-preview` on the repository pin. ARMv6-M
+is a separate ABI fixture. Only the Pico 2 W is a supported board.
+
+The [lint policy](LINT_POLICY.md) covers all five workspaces, including build scripts,
+examples, tests and benchmarks. The verifier retains the command plan, diagnostics,
+test counts and exit codes under `target/rust-verification-*`. A failed prerequisite
+leaves later jobs unverified. The commands below are focused development checks.
+
 Run firmware commands from `firmware/`:
 
 ```text

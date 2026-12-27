@@ -1,0 +1,139 @@
+# Strict Rust migration and verification record
+
+**Acceptance is blocked.** This is an offline development branch based on
+`c1a546d5de90587d35e45785bd261b241568a4eb`. Do not use its build output
+for a flash. No hardware runs, adapter operations, ECU commands or slot writes
+formed part of the migration.
+
+## Reproduce the checks
+
+1. Follow the [root setup](../../README.md#firmware-build-and-validation)
+   on a native Windows x64 MSVC host. Run `python host/scripts/verify_rust.py`
+   from the root. The [standing rules](../../AGENTS.md) were committed first,
+   in `440152b0`. The [policy](../../LINT_POLICY.md) and
+   [inventory](rust-lint-inventory.json) define the required levels, incompatibilities,
+   pinned registries, aliases, conditional scopes and additional denies.
+2. The pin is `nightly-2026-12-27`, rustc and rustdoc 1.103.0-nightly
+   (`087137af9877bea8fb2762d1d50d3930e220acb5`), Cargo
+   `02e765c49a633093da82bc47b357e958fe0e7137`, Clippy 0.1.103,
+   rustfmt 1.13.0-nightly and LLVM 23.1.8. The verifier compares tool identities
+   in each workspace and reconciles compiler, Clippy and rustdoc listings for
+   two editions across five host and cross targets. Native Cargo rules are
+   bound to the reviewed Cargo commit. The inventory covers 258 rustc,
+   842 Clippy, 14 rustdoc and 16 native Cargo entries, including one internal
+   Cargo test rule. No dependency lockfile changed.
+3. `python host/scripts/rust_matrix.py plan` enumerates 49,516 commands
+   over 240 Cargo targets. The separate ARMv6-M ABI fixture has its own check.
+   Inspect `plan.json` for exact target, feature, profile and working
+   directory. The five graphs have separate output pools. The firmware
+   uses `thumbv8m.main-none-eabihf` with `-C target-cpu=cortex-m33`.
+   The probe and dashboard have distinct BLE dependency graphs.
+4. The full command writes `verification.json`, a source digest, lists,
+   probe receipts, `prerequisites/results.jsonl`, compressed diagnostics
+   and raw streams under a fresh `target/rust-verification-*`. A compiler
+   failure can hide errors in consumers. Any failed prerequisite leaves
+   49,485 other jobs unverified. Shards and individual commands help diagnose
+   failures but cannot establish full acceptance.
+5. The CI job compares the critical guard sources with the preceding revision
+   before executing Python, with the original migration parent as bootstrap.
+   The guard checks inheritance, compiler gates, formatting, Cargo profiles,
+   harness settings, target and feature metadata, policy digests and generated
+   Rust. Windows root test counts are bound to executable paths in launch order.
+   The standalone configuration defaults exclude five JSON-only suites.
+   JSON, also enabled by workspace feature unification, exercises those suites.
+   Other workspace test histories still need equally detailed reconciliation.
+   An external required check is needed to protect against workflow removal.
+
+## Evidence and changes
+
+| Area | Observed result and scope |
+| --- | --- |
+| Baseline | Original checkout on the December pin. Native root 543 tests including doctests, JSON configuration 136, core without defaults 300, Studio 432, helper 96, host 891 per outline and benchmark smoke 152. Root and Wasm Clippy flagged oversized stack frames. Three linked utility checks rejected the new FIFO wrapper. This was a subset of the matrix. |
+| Policy | Removed 42 first-party suppression attributes outside vendor and three in locally changed driver code, covering 46 lint instances. Zero approved Clippy exceptions. The original dependency sources remain independently pinned. The first 96 strict jobs recorded 9 passes, 83 failures and 4 blocked entries. The counts include repeated compilations. |
+| Controls | 71 verifier tests passed, including profile and harness mutation, group removal, regenerated policy, wrong invocation and wrong diagnostic controls. The isolated suite recorded 36 control, mutation and restoration triples plus three restored example checks. These are isolated fixtures. A clean whole-tree control and mutations of that clean tree remain outstanding. |
+| Source contracts | The source visitor found 22 structural omissions in a late snapshot. After corrections it reported 24,202 items in 752 Rust files and zero structural gaps. Its 18 direct tests include a previously failing case that lost inner trait docs. This check covers syntax and required contract markers. Expanded examples, private scenarios and rendered documentation require separate checks. |
+| Configuration | Both debug and release `cargo test --locked -p dashboard-config --features json --target x86_64-pc-windows-msvc` passed 137 native tests, 23 executable examples and 4 compile-fail cases. The new tests cover both blend bases, signed zero, malformed envelopes, immutable admission and fallback. `dashboard-config` with JSON checked on Wasm. Configuration and clock crates checked on Cortex-M33. |
+| Host tools | Provenance passed 18 native tests and one doctest. The bounded reader accepts exactly 1 MiB, stops after the first excess byte and rejects a late read error. The configuration and helper crates each gained an executable end-to-end example. Ruff lint, Ruff format and strict Mypy passed on all 188 tracked Python files. |
+| Direct comparisons | Prior-manifest comparisons retained warnings-as-errors and failed Cargo admission. Running the emitted test binaries separately gave 289 core passes per borrowed mode and 290 per allocation-enabled mode, plus 167 selected host tests per outline. Direct core rustdoc ran 11 executable and 12 negative cases in each mode. A wider host comparison had two nested preview-build failures. An isolated Edge suite and 12 Studio project tests passed. These comparisons cannot qualify a strict build. |
+
+The [clock request](../performance/clock-reporting.md) stores named provenance
+separately from supplied values. A custom recipe identical to stock still needs
+Expert approval. [Fuel construction and source resolution](../configurator/configuration-format.md#rust-construction-and-wire-compatibility)
+changed Rust syntax. The clock request, fuel and resolved source use 12, 32 and
+6 bytes respectively on the checked layouts. Existing [Serde tags](https://serde.rs/enum-representations.html)
+and [Postcard field order](https://postcard.jamesmunns.com/wire-format) are
+explicitly preserved. The V6 capacity records matched the original 28-byte
+blend at offsets 13,919 and 3,887. External Rust callers must also update the
+[host provenance result type](../../crates/dashboard-provenance/README.md).
+Synchronous cache painting requires an infallible surface. The old battery,
+lambda and temperature drawing helpers return unit. Ignition still propagates
+the first rendering failure.
+
+The acquisition trait uses a [module implementation restriction](https://doc.rust-lang.org/nightly/unstable-book/language-features/impl-restriction.html).
+External replacement providers fail at their implementation line. Borrowed and
+boxed owners retain the same admitted document. Seven move-only types rejected
+a second use in separate consumer checks. Only the active alarm engine is
+compared across an update. A fault that changes quality advances the sample
+sequence once. The ignition overflow test checks the actual panic and unchanged
+state. Probe tests check selection, revision, request identity, prompt state,
+packet completion, stale tokens, segmented replies and sticky failure state.
+These changes do not authorize any additional traffic.
+
+## Memory and performance limits
+
+- A 512 KiB host worker reproduced the old configuration decoder overflow on
+  Windows. Separate schema-specific frames reduced the largest observed x64
+  debug frame in the comparison from 574,896 to 64,080 bytes. Dispatch grew
+  from 184 to 232 bytes. These are individual frames, not transitive peaks.
+  The production worker budget and device storage limits were retained.
+- The original Wasm Clippy estimates were 738,736, 519,123 and 3,882,324 bytes
+  in LED, startup and editor code. The partitioned editor passed the isolated
+  Wasm comparison. A matched render check passed 131 tests on each side.
+  The old battery lane rendered a truncated prefix for an extreme negative
+  value. Its new regression checks a complete unavailable marker and intact
+  neighboring values. Both outline comparisons checked the four kernel outputs.
+  No final matched Criterion pair or device timing result is available.
+- Original December release static RAM and remaining main RAM in bytes were
+  457,616/66,672 for the traced BLE dashboard, 411,400/112,888 for discovery,
+  412,160/112,128 for identity and 413,048/111,240 for collection. The
+  [memory contract](../performance/memory-layout.md) still uses two 153,600-byte
+  framebuffers and preserves the existing stack reserves. These figures apply
+  only to the initial comparison ELFs.
+- The reviewed Thumb wrapper branches from SRAM to the FIFO routine at +4.
+  Its 2-byte wrapper, 168-byte helper, 1,184-byte JEDEC routine and 328-byte
+  writer must match as a complete tuple. The comparison checked reset copying,
+  vector placement, branch destinations, interrupt masking and pause/resume
+  acknowledgments. Mixed-body tests now use the donor displacement so unrelated
+  overlap cannot explain rejection. See [RP2350 DS-4](https://pip-assets.raspberrypi.com/categories/1214-rp2350/documents/RP-008373-DS-4-rp2350-datasheet.pdf),
+  [Arm calling convention](https://github.com/ARM-software/abi-aa/blob/main/aapcs32/aapcs32.rst)
+  and [Pico flash API](https://www.raspberrypi.com/documentation/pico-sdk/hardware.html#hardware_flash).
+  No final firmware ELF or UF2 has passed the new full gate.
+
+## Remaining failures
+
+Run `cargo check --locked -p dashboard-core --all-targets --all-features --target x86_64-pc-windows-msvc --keep-going`
+for the current first compiler blockers. The all-feature library and library
+tests report the same 15 sites, down from 376 library diagnostics during migration.
+
+- Seven type aliases remain, including the borrowed and boxed owners and
+  bounded transport and rendering types. The [checked alias feature](https://doc.rust-lang.org/nightly/unstable-book/language-features/checked-type-aliases.html)
+  itself triggers `incomplete_features` on this pin with warnings denied.
+  Replacing a public alias with a distinct type requires a source compatibility
+  review. The strict run contains no compiler-internal opt-out.
+- Eight [variant size differences](https://doc.rust-lang.org/nightly/nightly-rustc/rustc_lint/types/static.VARIANT_SIZE_DIFFERENCES.html)
+  remain in alarm storage, overlays, two borrowed replies, owned diagnostic and
+  ISO-TP events, copy classification and storage completion. The largest
+  reported variant is the 4,368-byte inline configured alarm state. Any redesign
+  must preserve lifetime, capacity, allocation and cancellation contracts.
+- Workspace Clippy and both rustdoc surfaces still fail. The first integrated
+  check reported 1,289 missing code examples per surface. Do not sum repeated
+  passes as distinct defects. Many findings concern arithmetic, indexing,
+  result handling and private contracts. No blanket exception is approved.
+  The duplicate dependency review also remains open. For example, the locked
+  PNG and compression graph resolves `miniz_oxide` 0.8.9 and 0.9.1. The
+  firmware includes distinct embedded HAL and I/O generations. No incompatible
+  version was forced and no duplicate was allowlisted.
+- Completion requires resolving the remaining diagnostics without weakening
+  policy, rerunning the complete matrix and independent final diff review,
+  checking matched performance and linked images, and obtaining successful CI.
+  Hardware qualification remains separate.

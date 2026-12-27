@@ -3,7 +3,7 @@
 Run from `configurator/`:
 
 ```powershell
-cargo +nightly-2026-10-18 bench --locked --bench artwork_readiness
+cargo bench --locked --bench artwork_readiness
 ```
 
 This measures accepted-editor readiness and save-status queries, excluding admission,
@@ -25,7 +25,7 @@ constructor validate the result before measurement. Expected converted SHA256:
 ## Custom startup preview
 
 ```powershell
-cargo +nightly-2026-10-18 bench --locked --bench artwork_readiness -- --preview
+cargo bench --locked --bench artwork_readiness -- --preview
 ```
 
 This mode renders 128 frames per batch, cycling the four 100 ms sample positions.

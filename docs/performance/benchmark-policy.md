@@ -20,7 +20,10 @@ GitHub runners run correctness and benchmark smoke checks, with no timing gate.
 
 Capture policy 2 rejects direct compiler overrides (`RUSTC`), compiler wrappers,
 target, profile and rustflags environment overrides, and effective Cargo
-configuration overrides. `RUSTUP_TOOLCHAIN` is an allowed rustup selector: its
+configuration overrides. The repository's only accepted host build setting
+is `build.warnings = "deny"`. The root `.cargo/config.toml` is bound into the
+comparison. Do not compare older captures lacking that policy as a matched pair.
+`RUSTUP_TOOLCHAIN` is an allowed rustup selector. Its
 value is recorded and must match between captures. Cargo uses the exact resolved
 rustup compiler recorded by path and `-Vv`; the wrapper pins `RUSTC` internally
 after rejecting caller overrides. The dated toolchain,

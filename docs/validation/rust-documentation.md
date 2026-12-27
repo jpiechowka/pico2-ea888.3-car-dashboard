@@ -5,6 +5,10 @@ including private functions, fields, variants, constants, tests, build scripts
 and reviewed vendor overlays. Keep prose short and state the actual bounds,
 units, ownership, errors, partial effects and state transitions.
 
+Run `python host/scripts/verify_rust.py` at the repository root for the
+[strict policy](../../LINT_POLICY.md). See the [migration report](strict-nightly-2026-12-27.md)
+for outstanding checks. Individual commands below help diagnose a failure.
+
 ## Writing contracts
 
 - Describe each named input and the returned value, including `None`, sentinels,
@@ -75,6 +79,10 @@ and impl containers inherit item contracts. Out-of-line modules are checked in
 their source files. Macros are not expanded by this tool; generator templates,
 computed doc attributes and generated APIs also require semantic and rendered
 review. The parser is pinned to `syn` 2.0.119, independently of the Rust compiler.
+For a top-level `pub impl(self) trait` declaration, the inventory parses the
+restriction separately, then visits the original declaration, outer and inner
+attributes, methods and following items. Both inventory and include resolution
+use this parser. Rustc enforces the restriction.
 
 The locked external `trouble-host-macros` 0.6.0 dependency drops some input docs
 and emits undocumented handles/accessors for its service/server test fixtures.
@@ -84,6 +92,20 @@ Do not edit Cargo's registry cache or vendor a new dependency just to change the
 test-only generated pages. Repository-owned generators remain fully in scope.
 
 ## Rendered documentation and executable examples
+
+Document public items with an executable `# Examples` section. Show a real
+call and observable outcome, including a failure or boundary for fallible APIs.
+For private behavior, explain the scenario and link to the test that ran it.
+The [example checker](../../host/scripts/rust_examples.py) matches the selected
+rustdoc items, exact expanded snippets, imports, features and test receipts.
+It checks de-hidden formatting and invokes the Clippy driver on the original
+code. Review generated pages and semantics independently.
+
+Pair negative examples with a working example and name the expected Rust error.
+The pinned compiler emits no error number for a foreign `ConfigurationHandle`
+implementation. That case requires the exact rejection, primary implementation
+line and note pointing to the restricted trait. A different failure cannot
+satisfy the check. A target-only compile does not prove execution on hardware.
 
 From the repository root in PowerShell, with the pinned toolchain:
 

@@ -3,6 +3,12 @@
 Host-only Rust admission for the reviewed HAL, radio source overlays and radio
 firmware blobs. It is outside the firmware dependency graph.
 
+The Rust API uses `Result<T, String>` directly. External callers using the former
+one-parameter `dashboard_provenance::Result<T>` alias must update their annotations.
+`read_manifest_bytes` requires EOF within 1 MiB and probes at most one extra byte.
+A valid JSON prefix followed by an I/O failure still fails admission. The CLI
+continues to report failure through its exit status.
+
 From the repository root:
 
 ```text

@@ -6,6 +6,14 @@ remain evidence for their exact earlier artifacts.
 
 ## Current linker conventions
 
+The dashboard and BLE utilities take core0's bounds from the same Pico
+[memory adapter](../../firmware/pico2/src/profiling/memory.rs). It takes the
+addresses of `__sheap` and `_stack_start` without dereferencing either symbol.
+The probe receives those bounds at initialization so host tests can exercise
+missing and invalid samples without manufacturing hardware symbols. The image
+checker still verifies placement separately. Instantaneous stack-pointer depth
+cannot establish the maximum depth reached between samples.
+
 Both active ARM maps align `_stext` to the actual `.text` section alignment,
 including over-aligned sections. The scratch regions use upstream RP2350 names
 `SRAM8` and `SRAM9`, at `0x20080000` and `0x20081000`, each 4096 bytes.
