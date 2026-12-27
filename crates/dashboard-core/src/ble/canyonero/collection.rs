@@ -813,6 +813,11 @@ mod tests {
         operation: 1,
         maintenance: 0,
     };
+    /// A positive F186 read with value one admits subsequent identity reads.
+    const DEFAULT_SESSION: Event = Event::ReadComplete {
+        id: ReadId::ActiveSession,
+        status: ReadStatus::Positive,
+    };
     /// Detects queued pre-CTS/pre-next-read traffic advancing authority or losing its raw prefix.
     #[test]
     fn queued_receive_before_a_ready_permit_is_terminal_and_retained() {
@@ -820,9 +825,17 @@ mod tests {
             let mut session = if flow_control { identity_read() } else { configured() };
             assert!(!session.ready_for_request());
             if flow_control {
-                receive_can(&mut session, &[0x10, 10, 0x62, 0xF1, 0x9E, 1, 2, 3]).unwrap();
+                assert_eq!(
+                    receive_can(&mut session, &[0x10, 10, 0x62, 0xF1, 0x9E, 1, 2, 3]),
+                    Ok(Event::FlowControlNeeded),
+                    "a matching first frame must request CTS"
+                );
             } else {
-                receive_can(&mut session, &[4, 0x62, 0xF1, 0x86, 1]).unwrap();
+                assert_eq!(
+                    receive_can(&mut session, &[4, 0x62, 0xF1, 0x86, 1]),
+                    Ok(DEFAULT_SESSION),
+                    "confirm the default session before issuing the next read"
+                );
             }
             assert!(session.ready_for_request());
             let bytes = [0x1F, 0xB2, 0, 11, 0x2A, 0, 0, 7, 0xE8, 0, 0x21, 4, 5, 6, 7];
@@ -849,11 +862,24 @@ mod tests {
     fn cts_timeout_preserves_last_received_envelope_and_declared_length() {
         for after_block in [false, true] {
             let mut session = identity_read();
-            receive_can(&mut session, &[0x10, 67, 0x62, 0xF1, 0x9E, 1, 2, 3]).unwrap();
+            assert_eq!(
+                receive_can(&mut session, &[0x10, 67, 0x62, 0xF1, 0x9E, 1, 2, 3]),
+                Ok(Event::FlowControlNeeded),
+                "a matching first frame must request CTS"
+            );
             if after_block {
                 send(&mut session, &[0x1F, 0x33, 0, 9, 0x2A, 0x30, 4, 5, 0, 0, 0, 0, 0]);
                 for sequence in 1..=4 {
-                    receive_can(&mut session, &[0x20 | sequence, 4, 5, 6, 7, 8, 9, 10]).unwrap();
+                    let expected_event = if sequence == 4 {
+                        Event::FlowControlNeeded
+                    } else {
+                        Event::Pending
+                    };
+                    assert_eq!(
+                        receive_can(&mut session, &[0x20 | sequence, 4, 5, 6, 7, 8, 9, 10]),
+                        Ok(expected_event),
+                        "CTS follows the fourth consecutive frame, received {sequence}"
+                    );
                 }
             }
             let expected = if after_block {
@@ -950,15 +976,17 @@ mod tests {
     /// Returns a real session awaiting the first identity read after exact default-session admission.
     fn identity_read() -> Session {
         let mut session = configured();
-        session
-            .receive(
+        assert_eq!(
+            session.receive(
                 EPOCH,
                 10,
                 &[
                     0x1F, 0xB2, 0, 14, 0x2A, 0, 0, 7, 0xE8, 0, 4, 0x62, 0xF1, 0x86, 1, 0, 0, 0,
                 ],
-            )
-            .unwrap();
+            ),
+            Ok(DEFAULT_SESSION),
+            "padded F186 reply must confirm the default session"
+        );
         send(&mut session, &[0x1F, 0x33, 0, 9, 0x2A, 3, 0x22, 0xF1, 0x9E, 0, 0, 0, 0]);
         session
     }
@@ -1012,7 +1040,11 @@ mod tests {
     #[test]
     fn entire_negative_collection_has_exact_closed_outbound_trace() {
         let mut session = configured();
-        receive_can(&mut session, &[4, 0x62, 0xF1, 0x86, 1]).unwrap();
+        assert_eq!(
+            receive_can(&mut session, &[4, 0x62, 0xF1, 0x86, 1]),
+            Ok(DEFAULT_SESSION),
+            "confirm the default session before issuing the next read"
+        );
         let dids: [u16; 27] = [
             0xF19E, 0xF1A2, 0xF187, 0xF189, 0xF191, 0xF1A3, 0xF197, 0xF1AD, 0x39C0, 0x13CA, 0x202F, 0x11CD, 0x1001,
             0x14A6, 0x10C0, 0x2006, 0x200A, 0x200B, 0x200C, 0x200D, 0x2029, 0x202A, 0x2065, 0x293E, 0x293F, 0x29BF,
@@ -1066,7 +1098,11 @@ mod tests {
             // Declared-long envelopes may wait for more bytes, but cannot issue a permit.
             let result = session.receive(EPOCH, 10, &bytes);
             if result == Ok(Event::Pending) {
-                session.tick(EPOCH, 2010).unwrap_err();
+                assert_eq!(
+                    session.tick(EPOCH, 2010),
+                    Err(Error::Timeout),
+                    "incomplete envelope at offset {offset}"
+                );
             } else {
                 assert!(result.is_err(), "offset {offset}");
             }
@@ -1210,7 +1246,11 @@ mod tests {
         let wrong = Epoch { operation: 2, ..EPOCH };
         assert_eq!(session.receive(wrong, u64::MAX, &[0]), Err(Error::Stale));
         assert_eq!(session.fault(), None);
-        receive_can(&mut session, &[4, 0x62, 0xF1, 0x86, 1]).unwrap();
+        assert_eq!(
+            receive_can(&mut session, &[4, 0x62, 0xF1, 0x86, 1]),
+            Ok(DEFAULT_SESSION),
+            "confirm the default session before issuing the next read"
+        );
     }
 
     /// Detects suffix acceptance, loss of fragmented raw evidence, deadline equality or clock wrap.
@@ -1267,7 +1307,11 @@ mod tests {
         let token = request.token();
         session.mark_attempt(token, 10).unwrap();
         session.sent(token, 10).unwrap();
-        session.receive(EPOCH, 10, &[0x1F, 0x92, 0, 2, 0, 0]).unwrap();
+        assert_eq!(
+            session.receive(EPOCH, 10, &[0x1F, 0x92, 0, 2, 0, 0]),
+            Ok(Event::Voltage(0)),
+            "zero millivolts must remain an explicit reading"
+        );
         let second = session.next_request(EPOCH, 10, true).unwrap().unwrap();
         assert_eq!(session.sent(token, u64::MAX), Err(Error::Stale));
         assert_eq!(session.fault(), None);
@@ -1287,13 +1331,21 @@ mod tests {
             [4, 0x62, 0xF1, 0x9E, 1, 0, 0, 0],
         ] {
             let mut session = identity_read();
-            receive_can(&mut session, &[0x10, 10, 0x62, 0xF1, 0x9E, 1, 2, 3]).unwrap();
+            assert_eq!(
+                receive_can(&mut session, &[0x10, 10, 0x62, 0xF1, 0x9E, 1, 2, 3]),
+                Ok(Event::FlowControlNeeded),
+                "a matching first frame must request CTS"
+            );
             send(&mut session, &[0x1F, 0x33, 0, 9, 0x2A, 0x30, 4, 5, 0, 0, 0, 0, 0]);
             assert_eq!(receive_can(&mut session, &invalid), Err(Error::Diagnostic));
             assert!(session.next_request(EPOCH, 10, true).is_err());
         }
         let mut session = identity_read();
-        receive_can(&mut session, &[0x10, 10, 0x62, 0xF1, 0x9E, 1, 2, 3]).unwrap();
+        assert_eq!(
+            receive_can(&mut session, &[0x10, 10, 0x62, 0xF1, 0x9E, 1, 2, 3]),
+            Ok(Event::FlowControlNeeded),
+            "a matching first frame must request CTS"
+        );
         let request = session.next_request(EPOCH, 10, true).unwrap().unwrap();
         session.mark_attempt(request.token(), 10).unwrap();
         assert_eq!(session.cancel(EPOCH, 10), Err(Error::Cancelled));
@@ -1308,14 +1360,26 @@ mod tests {
         let mut session = Session::new();
         session.start(EPOCH, 10, true).unwrap();
         send(&mut session, &[0x1F, 0x12, 0, 0]);
-        session.receive(EPOCH, 10, &[0x1F, 0x92, 0, 2, 0, 0]).unwrap();
+        assert_eq!(
+            session.receive(EPOCH, 10, &[0x1F, 0x92, 0, 2, 0, 0]),
+            Ok(Event::Voltage(0)),
+            "zero millivolts must remain an explicit reading"
+        );
         send(&mut session, &[0x1F, 0x30, 0, 6, 0, 0, 7, 0xA1, 0x20, 0]);
-        session.receive(EPOCH, 10, &[0x1F, 0xB0, 0, 1, 0]).unwrap();
+        assert_eq!(
+            session.receive(EPOCH, 10, &[0x1F, 0xB0, 0, 1, 0]),
+            Ok(Event::Opened(0)),
+            "a fresh zero handle is valid"
+        );
         send(
             &mut session,
             &[0x1F, 0x34, 0, 15, 0, 0, 0, 7, 0xE0, 0, 0, 0, 7, 0xE8, 0, 0, 7, 0xFF, 0],
         );
-        session.receive(EPOCH, 10, &[0x1F, 0x80, 0, 0]).unwrap();
+        assert_eq!(
+            session.receive(EPOCH, 10, &[0x1F, 0x80, 0, 0]),
+            Ok(Event::Configured),
+            "configuration must finish before the first read"
+        );
         send(&mut session, &[0x1F, 0x33, 0, 9, 0, 3, 0x22, 0xF1, 0x86, 0, 0, 0, 0]);
         assert_eq!(
             session.receive(

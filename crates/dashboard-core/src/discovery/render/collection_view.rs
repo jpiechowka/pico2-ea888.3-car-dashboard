@@ -129,8 +129,7 @@ pub(super) fn terminal(
 /// Frozen Debug-equivalent output coverage for all collection-only labels and numeric payloads.
 mod tests {
     use super::*;
-    use crate::ble::canyonero::CleanupOutcome;
-    use crate::ble::canyonero::collection::{Error, EvidenceKind, SendState, Submission};
+    use crate::ble::canyonero::collection::Submission;
     use crate::ble::canyonero::reads::ReadId;
     extern crate std;
 

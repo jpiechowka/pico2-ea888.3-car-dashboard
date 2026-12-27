@@ -426,7 +426,23 @@ mod tests {
         let old = first.next(0).unwrap().unwrap();
         first.stop();
         let mut second = Scheduler::new(2, cadences, 0, 0).unwrap();
-        second.next(0).unwrap().unwrap();
+        let current = second.next(0).unwrap().unwrap();
+        assert_eq!(
+            current,
+            Ticket { epoch: 2, ..old },
+            "only the owner epoch should differ"
+        );
         assert_eq!(second.complete(old, 10, true), Err(Error::Token));
+        assert_eq!(
+            second.last_success_ms(0),
+            None,
+            "stale completion cannot publish success"
+        );
+        assert_eq!(
+            second.complete(current, 10, true),
+            Ok(()),
+            "current ticket stays active"
+        );
+        assert_eq!(second.last_success_ms(0), Some(10), "record the valid completion time");
     }
 }

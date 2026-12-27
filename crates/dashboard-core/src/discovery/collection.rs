@@ -977,7 +977,7 @@ mod tests {
                 );
             }
         }
-        assert!(core::mem::size_of::<RowRef<'_>>() <= 48);
+        assert!(size_of::<RowRef<'_>>() <= 48);
     }
 
     /// Prospective validation must use the incoming time without modifying the retained summary.

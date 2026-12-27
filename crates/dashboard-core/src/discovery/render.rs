@@ -1801,7 +1801,7 @@ mod tests {
         );
     }
 
-    /// Confirmation copy and maximal evidence retain all numbers within the50-character lane.
+    /// Confirmation sends no radio request and maximal evidence keeps each number within the 50-character lane.
     #[test]
     fn collection_rows_and_confirmation_are_bounded_and_explicit() {
         use crate::ble::canyonero::collection::{Command, ReadStatus, SendState, Submission};
@@ -1810,7 +1810,9 @@ mod tests {
         p.collection_enabled = true;
         p.identity_mode = true;
         p.phase = RadioPhase::Scanning;
-        p.input(Input::Collect, 0);
+        assert_eq!(p.input(Input::Collect, 0), None);
+        assert_eq!(p.screen, Screen::CollectionConfirm);
+        assert_eq!(p.request, Request::INITIAL);
         let mut rows = std::vec::Vec::<std::string::String>::new();
         confirmation_lines(&p, &mut EvidenceLines::new(Some(&mut |s| rows.push(s.into()))));
         assert!(rows.iter().any(|s| s.contains("active CAN traffic")));
@@ -1862,7 +1864,7 @@ mod tests {
     fn identity_details_preserve_configured_candidate_and_partial_failure() {
         let mut p = probe();
         p.identity_mode = true;
-        p.input(Input::Click, 0).unwrap();
+        begin_inspection(&mut p);
         p.phase = RadioPhase::Paused;
         let mut evidence = identity::Evidence::new(0);
         evidence.fault = Some(crate::ble::canyonero::Fault {
@@ -1883,20 +1885,21 @@ mod tests {
         assert!(control_hints(&p, 0)[0].contains("INFO"));
         assert_eq!(p.request.revision, 2);
     }
-    /// Checks all printable ASCII glyphs in three fonts against Text's reference rasterizer.
+    /// Checks cursor advance and reference pixels for every printable ASCII glyph in three fonts.
     #[test]
     fn single_line_glyph_rendering_matches_text_layout_for_all_printable_ascii() {
         use embedded_graphics::mock_display::MockDisplay;
         use embedded_graphics::text::Text;
-        for font in [&FONT_6X10, &FONT_7X13, &FONT_9X15] {
+        for (font, next_x) in [(&FONT_6X10, 10), (&FONT_7X13, 11), (&FONT_9X15, 13)] {
             for byte in 32..=126 {
                 let mut value = String::<1>::new();
                 value.push(char::from(byte)).unwrap();
                 let mut expected = MockDisplay::new();
                 let mut actual = MockDisplay::new();
-                Text::with_baseline(&value, Point::new(4, 7), MonoTextStyle::new(font, WHITE), Baseline::Top)
-                    .draw(&mut expected)
-                    .unwrap();
+                let cursor =
+                    Text::with_baseline(&value, Point::new(4, 7), MonoTextStyle::new(font, WHITE), Baseline::Top)
+                        .draw(&mut expected);
+                assert_eq!(cursor, Ok(Point::new(next_x, 7)), "ASCII {byte}");
                 font_text(&mut actual, Point::new(4, 7), &value, WHITE, font).unwrap();
                 assert_eq!(actual, expected, "ASCII {byte}");
             }
@@ -2053,7 +2056,7 @@ mod tests {
     #[test]
     fn old_advertisement_does_not_label_retained_gatt_as_stale() {
         let mut p = probe();
-        p.input(Input::Click, 0).unwrap();
+        begin_inspection(&mut p);
         p.phase = RadioPhase::Paused;
         let hints = control_hints(&p, 30_001);
         assert!(hints[0].contains("Advert old"));
@@ -2064,7 +2067,7 @@ mod tests {
     #[test]
     fn link_stages_descriptor_and_exact_read_evidence_are_retained_in_lines() {
         let mut p = probe();
-        p.input(Input::Click, 0).unwrap();
+        begin_inspection(&mut p);
         p.inspection.link = Some(LinkInfo {
             connected_at_ms: 123,
             connect_elapsed_ms: 456,
@@ -2112,7 +2115,7 @@ mod tests {
     #[test]
     fn saved_lines_preserve_extreme_numbers_raw_values_and_capture_provenance() {
         let mut p = probe();
-        p.input(Input::Click, 0).unwrap();
+        begin_inspection(&mut p);
         p.inspection
             .services
             .push(Service {
@@ -2359,6 +2362,26 @@ mod tests {
         p.malformed_reports = u32::MAX;
         assert_eq!(status_copy(&p), "Error:None");
     }
+    /// Clicks the only peer in a fresh `probe` at boot time, before any radio acknowledgment.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the click fails to request inspection of the advertised public address at revision two
+    /// or if the details screen does not open while scanning stops.
+    fn begin_inspection(probe: &mut Probe) {
+        let expected = Request {
+            revision: 2,
+            action: Action::Inspect(Peer {
+                address: [0; 6],
+                random: false,
+            }),
+        };
+        assert_eq!(probe.input(Input::Click, 0), Some(expected));
+        assert_eq!(probe.request, expected);
+        assert_eq!(probe.screen, Screen::Details);
+        assert_eq!(probe.phase, RadioPhase::Stopping);
+    }
+
     /// Returns one public-address peer with flags, negative TX power, manufacturer and standard-service AD fields.
     fn probe() -> Probe {
         let mut p = Probe::new();
@@ -2514,7 +2537,7 @@ mod tests {
     #[test]
     fn incomplete_or_malformed_inspection_never_claims_enumeration_ended() {
         let mut p = probe();
-        p.input(Input::Click, 0).unwrap();
+        begin_inspection(&mut p);
         p.phase = RadioPhase::Paused;
         p.inspection.complete = true;
         assert!(lines(&p).iter().any(|l| l == "Enumeration ended"));
@@ -2530,7 +2553,7 @@ mod tests {
     #[test]
     fn all_detail_lines_fit_without_losing_value_bytes() {
         let mut p = probe();
-        p.input(Input::Click, 0).unwrap();
+        begin_inspection(&mut p);
         p.inspection
             .values
             .push(InfoValue {
@@ -2552,7 +2575,7 @@ mod tests {
     #[test]
     fn every_failure_label_and_maximum_evidence_field_is_visible_and_fits() {
         let mut p = probe();
-        p.input(Input::Click, 0).unwrap();
+        begin_inspection(&mut p);
         for stage in [
             FailureStage::Connect,
             FailureStage::Mtu,
@@ -2649,7 +2672,14 @@ mod tests {
                 at_ms: 1,
             }),
         };
-        p.input(Input::Details, 2).unwrap();
+        assert_eq!(
+            p.input(Input::Details, 2),
+            Some(Request {
+                revision: 2,
+                action: Action::Scan(false),
+            })
+        );
+        assert_eq!(p.screen, Screen::Details);
         p.phase = RadioPhase::Paused;
         let hints = control_hints(&p, 2);
         assert!(hints[0].contains("pages") && !hints[0].contains("Click"));
@@ -2665,7 +2695,14 @@ mod tests {
         assert!(l.iter().all(|s| s.is_ascii() && s.len() * 6 <= 300));
         let pages = page_count(&p);
         assert_eq!(pages, l.len().div_ceil(10));
-        p.input(Input::Back, 2);
+        assert_eq!(
+            p.input(Input::Back, 2),
+            Some(Request {
+                revision: 3,
+                action: Action::Scan(true),
+            })
+        );
+        assert_eq!(p.screen, Screen::List);
         assert!(control_hints(&p, 2)[1].contains("X: Scan diagnostics"));
         p.scan_diagnostics.last.as_mut().unwrap().declared_data_len = None;
         assert!(

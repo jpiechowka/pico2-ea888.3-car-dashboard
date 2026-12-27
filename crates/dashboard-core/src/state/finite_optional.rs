@@ -64,7 +64,7 @@ mod tests {
     /// Detects loss of absence, finite endpoints, subnormals, either zero, or the four-byte storage bound.
     #[test]
     fn compact_storage_preserves_absence_and_finite_boundary_bits() {
-        assert_eq!(core::mem::size_of::<FiniteOptional>(), 4);
+        assert_eq!(size_of::<FiniteOptional>(), 4);
         assert_eq!(FiniteOptional::NONE.get(), None);
         assert_eq!(FiniteOptional::try_from_option(None).unwrap().get(), None);
         for bits in [

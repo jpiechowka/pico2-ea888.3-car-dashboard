@@ -2008,20 +2008,28 @@ mod borrowed_lookup_tests {
         }
     }
 
-    /// Returns a synthetic pending inspection with one DIS service and readable characteristic, at 11ms.
+    /// Returns a synthetic inspection started at 11 ms with one DIS service and a readable characteristic.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the click fails to select the advertised peer at revision two, the start time differs,
+    /// or the fixed service and characteristic cannot be decoded and stored.
     fn probe() -> Probe {
         let mut p = Probe::new();
-        p.catalog.observe(Advertisement::new(
-            Peer {
-                address: [1; 6],
-                random: false,
-            },
-            ReportKind::Connectable,
-            -50,
-            &[],
-            10,
-        ));
-        p.input(Input::Click, 11).unwrap();
+        let peer = Peer {
+            address: [1; 6],
+            random: false,
+        };
+        p.catalog
+            .observe(Advertisement::new(peer, ReportKind::Connectable, -50, &[], 10));
+        assert_eq!(
+            p.input(Input::Click, 11),
+            Some(Request {
+                revision: 2,
+                action: Action::Inspect(peer),
+            })
+        );
+        assert_eq!(p.inspection.started_at_ms, Some(11));
         p.inspection
             .services
             .push(Service {

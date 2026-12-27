@@ -315,7 +315,7 @@ impl FrameDecoder {
 #[cfg(test)]
 /// Cached completion must agree with borrowed identity admission after every mutation.
 mod completion_tests {
-    use super::FrameDecoder;
+    use super::{DecodeError, DecodeStatus, FrameDecoder};
 
     /// Prefixes, all byte mutations, EOF and sticky suffix failures retain identical admission.
     #[test]
@@ -328,24 +328,47 @@ mod completion_tests {
                 let mut decoder = FrameDecoder::new();
                 assert!(!decoder.has_identity());
                 for chunk in bytes.chunks(1) {
-                    let _ = decoder.push(chunk);
+                    let progress = decoder.push(chunk);
+                    assert_eq!(
+                        progress == Ok(DecodeStatus::Complete),
+                        decoder.has_identity(),
+                        "completion status at mutated byte {offset}"
+                    );
                     assert_eq!(decoder.has_identity(), decoder.identity().is_some());
                 }
-                let _ = decoder.finish();
+                let finished = decoder.finish();
+                assert_eq!(
+                    finished == Ok(DecodeStatus::Complete),
+                    decoder.has_identity(),
+                    "EOF status at mutated byte {offset}"
+                );
                 assert_eq!(decoder.has_identity(), decoder.identity().is_some());
-                let _ = decoder.push(b"suffix");
+                let failure = finished.and(Err(DecodeError::TrailingData));
+                assert_eq!(
+                    decoder.push(b"suffix"),
+                    failure,
+                    "suffix must revoke success or preserve the first fault"
+                );
                 assert!(!decoder.has_identity());
                 assert!(decoder.identity().is_none());
-                let _ = decoder.push(&valid);
+                assert_eq!(
+                    decoder.push(&valid),
+                    failure,
+                    "fresh bytes must not clear a sticky fault"
+                );
                 assert!(!decoder.has_identity());
                 assert!(decoder.identity().is_none());
             }
         }
         for end in 0..valid.len() {
             let mut decoder = FrameDecoder::new();
-            decoder.push(&valid[..end]).unwrap();
+            assert_eq!(
+                decoder.push(&valid[..end]),
+                Ok(DecodeStatus::NeedMore),
+                "proper prefix of {end} bytes"
+            );
             assert!(!decoder.has_identity());
-            assert!(decoder.finish().is_err());
+            assert_eq!(decoder.finish(), Err(DecodeError::Truncated), "EOF after {end} bytes");
             assert!(!decoder.has_identity());
             assert!(decoder.identity().is_none());
         }

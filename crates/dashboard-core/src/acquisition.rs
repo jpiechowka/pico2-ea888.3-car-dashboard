@@ -1612,7 +1612,7 @@ mod cache_tests {
     #[test]
     fn publication_exhaustion_disables_deduplication_without_freezing_state() {
         let mut model = AcquisitionModel::demo();
-        model.ingest_batch([1.0; 8], 0);
+        assert!(model.ingest_batch([1.0; 8], 0), "seed the raw measurement");
         model.tick(2_000);
         model.state.publication = u64::MAX - 1;
         model.state.publish_change();
@@ -1625,10 +1625,10 @@ mod cache_tests {
         assert_eq!(exhausted.sequence, displayed.sequence);
         assert!(displayed.accept(exhausted));
         assert!(displayed.accept(exhausted)); // Explicit conservative fallback.
-        model.ingest_batch([2.0; 8], 6_001);
+        assert!(model.ingest_batch([2.0; 8], 6_001), "samples survive exhaustion");
         assert!(displayed.accept(model.snapshot()));
         assert_eq!(displayed.sensors[1].maximum(), Some(2.0));
-        model.reset_statistics(1);
+        assert!(model.reset_statistics(1), "reset still advances");
         assert!(displayed.accept(model.snapshot()));
         assert_eq!(displayed.reset_generation, 1);
         assert_eq!(displayed.publication_identity(), None);
@@ -1658,9 +1658,9 @@ mod cache_tests {
         let rule = RuleIndex::new(0).unwrap();
         for (at, expected) in [(0, Status::Pending), (250, Status::Pending), (500, Status::Active)] {
             let values = [2.0, 90.0, 95.0, 80.0, 30.0, 700.0, 13.8, 1.0];
-            borrowed.ingest_batch(values, at);
-            owned.ingest_batch(values, at);
-            replacement.ingest_batch(values, at);
+            assert!(borrowed.ingest_batch(values, at), "borrowed admission at {at}");
+            assert!(owned.ingest_batch(values, at), "boxed admission at {at}");
+            assert!(replacement.ingest_batch(values, at), "replacement admission at {at}");
             assert_eq!(owned.snapshot(), borrowed.snapshot());
             assert_eq!(owned.snapshot().rule_status_at(rule, at), expected);
             assert_eq!(replacement.snapshot().rule_status_at(rule, at), Status::Normal);
@@ -1692,8 +1692,8 @@ mod cache_tests {
         assert_eq!(issuer.issue(), Err(()));
         let exhausted = CacheExhaustionStatus::from_cause(CacheExhaustionCause::AcquisitionIssuer);
         assert_eq!(model.snapshot().cache_exhaustion_status(), exhausted);
-        model.reset_statistics(1);
-        model.ingest_batch([f32::NAN; 8], 0);
+        assert!(model.reset_statistics(1), "first reset must be accepted");
+        assert!(!model.ingest_batch([f32::NAN; 8], 0), "reject an all-invalid batch");
         assert_eq!(model.snapshot().cache_exhaustion_status(), exhausted);
         assert_eq!(
             DashboardSnapshot::EMPTY.cache_exhaustion_status(),
@@ -1706,7 +1706,7 @@ mod cache_tests {
     #[test]
     fn exhausted_revision_publishes_without_sample_and_never_freezes_either_buffer() {
         let mut model = AcquisitionModel::demo();
-        model.ingest_batch([1.0, 90.0, 95.0, 80.0, 30.0, 750.0, 13.8, 1.0], 0);
+        assert!(model.ingest_batch([1.0, 90.0, 95.0, 80.0, 30.0, 750.0, 13.8, 1.0], 0));
         model.state.sensors[1].force_revision_for_test(u32::MAX - 1);
         model.state.sensors[1].reset_graph();
         let before = model.snapshot();
@@ -1725,10 +1725,10 @@ mod cache_tests {
         let mut frames = [Box::new(FrameBuffer::new()), Box::new(FrameBuffer::new())];
         let mut full = Box::new(FrameBuffer::new());
         for step in 1..5 {
-            model.ingest_batch(
+            assert!(model.ingest_batch(
                 [1.0, 90.0 + step as f32 * 2.0, 95.0, 80.0, 30.0, 750.0, 13.8, 1.0],
                 step * 2000,
-            );
+            ));
             let snapshot = model.snapshot();
             assert_eq!(snapshot.sensors[1].graph_cache_identity(), None);
             // Sink has already dropped the one report. Drawing is independent.
@@ -1749,11 +1749,12 @@ mod cache_tests {
             };
             scene.draw_full(&mut St7789Renderer::new(&mut full));
             for (buffer, frame) in frames.iter_mut().enumerate() {
-                cache.draw(&mut St7789Renderer::new(frame), buffer, &scene);
+                let redraw = cache.draw(&mut St7789Renderer::new(frame), buffer, &scene);
+                assert_ne!(redraw.cells & (1 << 4), 0, "redraw the untracked oil cell");
                 assert!(frame.as_ref() == full.as_ref());
             }
         }
-        model.reset_statistics(1);
+        assert!(model.reset_statistics(1), "keep the diagnostic through reset");
         assert_eq!(
             model.snapshot().cache_exhaustion_status(),
             failed.cache_exhaustion_status()
@@ -1793,7 +1794,7 @@ mod warning_tests {
         let mut m = AcquisitionModel::demo_configured(&c);
         m.state.origin = None;
         for at in [0, 100] {
-            m.ingest_batch([3., 90., 95., 80., 30., 700., 13.8, 1.], at);
+            assert!(m.ingest_batch([3., 90., 95., 80., 30., 700., 13.8, 1.], at));
         }
         assert_eq!(m.snapshot().warning_run_id(), None);
         assert_eq!(
@@ -1823,8 +1824,8 @@ mod warning_tests {
         let mut owned = OwnedAcquisitionModel::demo_configured(alloc::boxed::Box::new(config()));
         for at in [0, 100] {
             let values = [3., 90., 95., 80., 30., 700., 13.8, 1.];
-            borrowed.ingest_batch(values, at);
-            owned.ingest_batch(values, at);
+            assert!(borrowed.ingest_batch(values, at), "borrowed admission at {at}");
+            assert!(owned.ingest_batch(values, at), "boxed admission at {at}");
         }
         let b = borrowed.snapshot();
         let o = owned.snapshot();
@@ -1865,15 +1866,17 @@ mod ignition_sequence_tests {
     fn all_cylinder_mutations_preflight_outer_sequence() {
         for operation in 0..4 {
             let mut owner = AcquisitionModel::demo();
-            owner.ingest_ignition_demo([-1.0; 4], 100);
+            assert!(owner.ingest_ignition_demo([-1.0; 4], 100), "seed all cylinders");
             owner.state.sequence = u64::MAX;
             let before = owner.snapshot();
             let before_time = owner.state.last_ms;
-            assert!(
-                catch_unwind(AssertUnwindSafe(|| {
-                    match operation {
-                        0 => {
-                            let _ = owner.ingest_ignition(
+            // Return any normal outcome to the outer test. An assertion
+            // inside catch_unwind could impersonate the expected panic.
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                match operation {
+                    0 => {
+                        owner
+                            .ingest_ignition(
                                 IgnitionSample {
                                     cylinder: Cylinder::One,
                                     degrees: f32::NAN,
@@ -1882,21 +1885,26 @@ mod ignition_sequence_tests {
                                     source: Source::Demo,
                                 },
                                 101,
-                            );
-                        }
-                        1 => {
-                            owner.ingest_ignition_demo([-2.0; 4], 101);
-                        }
-                        2 => {
-                            owner.mark_ignition_fault(Cylinder::Four, Quality::TransportError, 101);
-                        }
-                        _ => {
-                            owner.tick(99);
-                        }
+                            )
+                            .is_ok()
                     }
-                }))
-                .is_err()
-            );
+                    1 => owner.ingest_ignition_demo([-2.0; 4], 101),
+                    2 => owner.mark_ignition_fault(Cylinder::Four, Quality::TransportError, 101),
+                    _ => {
+                        owner.tick(99);
+                        owner.snapshot().sequence != before.sequence
+                    }
+                }
+            }));
+            let Err(cause) = result else {
+                panic!("sequence exhaustion must reject operation {operation}");
+            };
+            let message = cause.downcast_ref::<&str>().copied().or_else(|| {
+                cause
+                    .downcast_ref::<std::string::String>()
+                    .map(std::string::String::as_str)
+            });
+            assert_eq!(message, Some("measurement sequence exhausted"), "operation {operation}");
             assert_eq!(owner.snapshot(), before);
             assert_eq!(owner.snapshot().publication_identity(), before.publication_identity());
             assert_eq!(owner.state.last_ms, before_time);
@@ -1909,10 +1917,10 @@ mod ignition_sequence_tests {
     fn exhausted_publication_identity_does_not_freeze_cylinders() {
         let mut owner = AcquisitionModel::demo();
         owner.state.publication = u64::MAX;
-        owner.ingest_ignition_demo([0.0, -1.0, -2.0, -3.0], 0);
+        assert!(owner.ingest_ignition_demo([0.0, -1.0, -2.0, -3.0], 0));
         let mut displayed = owner.snapshot();
         assert_eq!(displayed.publication_identity(), None);
-        owner.ingest_ignition_demo([0.0, -1.0, -2.0, -4.0], 1);
+        assert!(owner.ingest_ignition_demo([0.0, -1.0, -2.0, -4.0], 1));
         assert!(displayed.accept(owner.snapshot()));
         assert_eq!(
             displayed.ignition.value_at(Cylinder::Four, DataMode::Demo, 1),

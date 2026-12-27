@@ -243,7 +243,7 @@ fn scalar(
 mod tests {
     extern crate std;
     use super::*;
-    use crate::ble::canyonero::{CleanupOutcome, DecodeError, Fault, Stage, TransportDomain, TransportFault};
+    use crate::ble::canyonero::{Fault, TransportFault};
 
     /// Fault payloads remain explicit and bounded, including exact remote bytes and unavailable transport codes.
     #[test]

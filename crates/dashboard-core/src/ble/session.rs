@@ -771,15 +771,19 @@ mod tests {
         (session, sequence)
     }
     /// Starts synthetic PID05 in initialized `session` at 1 ms and acknowledges TX at
-    /// 2 ms; returns its transmission after asserting exact raw request bytes.
+    /// 2 ms. Checks the encoded frame and the identity still awaiting a reply.
     /// Panics if fixture admission/encoding or acknowledgment fails.
-    fn coolant(session: &mut Session) -> Transmission {
+    fn coolant(session: &mut Session) {
         let tx = session
             .begin(Command::Read(QualifiedRead::synthetic_obd(5).unwrap()), 1, 500)
             .unwrap();
         assert_eq!(tx.bytes.as_slice(), b"0201050000000000\r");
         session.sent(tx.token, 2).unwrap();
-        tx
+        assert_eq!(
+            session.active.as_ref().map(|active| (active.token, active.sent)),
+            Some((tx.token, true)),
+            "acknowledged request must remain active until the prompt"
+        );
     }
 
     #[test]
@@ -933,7 +937,11 @@ mod tests {
         assert!(matches!(done.response, Response::Diagnostic(_)));
         let (mut session, seq) = initialized();
         coolant(&mut session);
-        session.notify(1, seq + 1, b"7E8 4 03 7F 01 78\r", 400).unwrap();
+        assert_eq!(
+            session.notify(1, seq + 1, b"7E8 4 03 7F 01 78\r", 400),
+            Ok(None),
+            "pending reply must wait for a prompt"
+        );
         assert_eq!(
             session.notify(1, seq + 2, b"7E8 4 03 41 05 82\r>", 501),
             Err(Error::Timeout)
@@ -941,18 +949,44 @@ mod tests {
     }
 
     #[test]
-    /// Returns unit after checking stale TX tokens/notification epochs cannot advance
-    /// a new transaction's clock or corrupt it; panics if its valid reply cannot complete.
-    fn old_tx_tokens_and_notification_epochs_cannot_mutate_new_request() {
+    /// Checks that stale TX tokens and notification epochs cannot advance a new request's clock.
+    ///
+    /// # Errors
+    /// Returns a protocol error if either valid transaction fails or a prompt leaves it incomplete.
+    ///
+    /// # Panics
+    /// Panics if fixture setup fails, stale work is accepted or a completion loses its identity or payload.
+    fn old_tx_tokens_and_notification_epochs_cannot_mutate_new_request() -> Result<(), Error> {
         let (mut session, seq) = initialized();
-        let first = coolant(&mut session);
-        assert_eq!(session.begin(Command::Identity, 3, 500).unwrap_err(), Error::Busy);
-        session.notify(1, seq + 1, b"7E8 4 03 41 05 82\r>", 10).unwrap();
-        let next = session.begin(Command::Identity, 11, 500).unwrap();
+        coolant(&mut session);
+        let original = session.active.as_ref().map(|active| active.token);
+        assert!(
+            matches!(session.begin(Command::Identity, 3, 500), Err(Error::Busy)),
+            "coolant request is still active"
+        );
+        let first = session
+            .notify(1, seq + 1, b"7E8 4 03 41 05 82\r>", 10)?
+            .ok_or(Error::Reply)?;
+        assert_eq!(
+            Some(first.token),
+            original,
+            "completion must identify the coolant request"
+        );
+        assert!(
+            matches!(first.response, Response::Diagnostic(data) if data.as_slice() == [0x41, 5, 0x82]),
+            "expected the synthetic PID05 reply"
+        );
+        let next = session.begin(Command::Identity, 11, 500)?;
         assert_eq!(session.sent(first.token, 900), Err(Error::Token));
         assert_eq!(session.notify(2, 1, b"bad", 900), Err(Error::Epoch));
-        session.sent(next.token, 12).unwrap();
-        assert!(session.notify(1, seq + 2, b"ELM327 v2.3\r>", 13).unwrap().is_some());
+        session.sent(next.token, 12)?;
+        let identity = session.notify(1, seq + 2, b"ELM327 v2.3\r>", 13)?.ok_or(Error::Reply)?;
+        assert_eq!(identity.token, next.token, "identity reply belongs to the new request");
+        assert!(
+            matches!(identity.response, Response::Identity(line) if line.as_slice() == b"ELM327 v2.3"),
+            "expected the adapter identity"
+        );
+        Ok(())
     }
 
     #[test]
@@ -984,7 +1018,11 @@ mod tests {
         for split in 0..reply.len() {
             let (mut session, seq) = initialized();
             coolant(&mut session);
-            session.notify(1, seq + 1, &reply[..split], 3).unwrap();
+            assert_eq!(
+                session.notify(1, seq + 1, &reply[..split], 3),
+                Ok(None),
+                "prefix of {split} bytes lacks the prompt"
+            );
             assert_eq!(
                 session.notify(1, seq + 3, &reply[split..], 4),
                 Err(Error::NotificationLoss)
@@ -1006,7 +1044,11 @@ mod tests {
         let (mut session, seq) = initialized();
         coolant(&mut session);
         for i in 1..=4 {
-            session.notify(1, seq + i, &[b'\r'; 244], 10).unwrap();
+            assert_eq!(
+                session.notify(1, seq + i, &[b'\r'; 244], 10),
+                Ok(None),
+                "blank lines in notification {i} must not complete a request"
+            );
         }
         assert_eq!(session.notify(1, seq + 5, &[b'\r'; 49], 10), Err(Error::Overflow));
     }
@@ -1155,7 +1197,8 @@ mod tests {
         );
         let mut session = Session::new(Mode::AdapterOnly);
         session.connect(1, 0).unwrap();
-        session.begin(Command::Identity, 0, 100).unwrap();
+        let tx = session.begin(Command::Identity, 0, 100).unwrap();
+        assert_eq!(tx.bytes.as_slice(), b"ATI\r", "identity TX is awaiting acknowledgment");
         assert_eq!(session.notify(1, 1, b"ELM327 v2.3\r>", 1), Err(Error::Unexpected));
     }
 
@@ -1168,7 +1211,15 @@ mod tests {
         session.sequence = u64::MAX - 1;
         let tx = session.begin(Command::Identity, 0, 100).unwrap();
         session.sent(tx.token, 0).unwrap();
-        session.notify(1, u64::MAX, b"ELM327 v2.3\r>", 1).unwrap();
+        let reply = session.notify(1, u64::MAX, b"ELM327 v2.3\r>", 1);
+        assert!(
+            matches!(
+                reply,
+                Ok(Some(Completion { token, response: Response::Identity(line), .. }))
+                    if token == tx.token && line.as_slice() == b"ELM327 v2.3"
+            ),
+            "the last sequence must still deliver its complete identity"
+        );
         assert_eq!(session.begin(Command::Identity, 2, 100).unwrap_err(), Error::Exhausted);
     }
 

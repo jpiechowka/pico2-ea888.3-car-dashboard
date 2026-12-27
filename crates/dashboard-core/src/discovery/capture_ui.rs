@@ -718,7 +718,9 @@ mod tests {
             save: SaveAvailability::Ready,
             revision: 1,
         };
-        ui.input(Input::XDown, 0, context);
+        assert_eq!(ui.input(Input::XDown, 0, context), None);
+        assert_eq!(ui.screen(), Screen::Live);
+        assert_eq!(ui.pending(), None);
         assert_eq!(ui.tick(HOLD_MS), None);
         assert_eq!(ui.screen(), Screen::Error(UiError::Exhausted));
         assert_eq!(ui.pending(), None);

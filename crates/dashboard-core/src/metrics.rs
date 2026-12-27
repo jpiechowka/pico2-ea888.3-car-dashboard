@@ -281,7 +281,9 @@ mod tests {
             original.count = original.count.checked_add(count).unwrap();
             if count != 0 {
                 let value = bounds(slot).lower;
-                original.min.get_or_insert(value);
+                if original.min.is_none() {
+                    original.min = Some(value);
+                }
                 original.max = Some(value);
             }
             packed.low[slot] = count as u16;
@@ -453,19 +455,19 @@ mod tests {
     mod dense {
         use super::{Bounds, Distribution};
         /// Reference histogram with one full-width counter per ordinary bin.
-        pub struct Histogram<const N: usize> {
+        pub(super) struct Histogram<const N: usize> {
             /// Ordinary counts, exposed only for test seeding.
-            pub bins: [u32; N],
+            pub(super) bins: [u32; N],
             /// Accepted samples, including overflow.
-            pub count: u32,
+            pub(super) count: u32,
             /// Samples outside the first `N` bins.
-            pub overflow: u32,
+            pub(super) overflow: u32,
             /// Saturating rejected count after sample exhaustion.
-            pub rejected: u32,
+            pub(super) rejected: u32,
             /// Exact minimum or `None` when empty.
-            pub min: Option<u64>,
+            pub(super) min: Option<u64>,
             /// Exact maximum or `None` when empty.
-            pub max: Option<u64>,
+            pub(super) max: Option<u64>,
         }
 
         /// Returns the independently computed full-range bucket `0..=975` for `value`.
@@ -502,7 +504,7 @@ mod tests {
         }
         impl<const N: usize> Histogram<N> {
             /// Returns empty reference state; panics unless `N` is a multiple of 16 in `32..=976`.
-            pub const fn new() -> Self {
+            pub(super) const fn new() -> Self {
                 assert!(N >= 32 && N <= 976 && N.is_multiple_of(16));
                 Self {
                     bins: [0; N],
@@ -516,7 +518,7 @@ mod tests {
 
             /// Records `value` and its exact extrema. Returns `true` when accepted,
             /// including overflow; returns `false` at count exhaustion and only increments rejections.
-            pub fn record(
+            pub(super) fn record(
                 &mut self,
                 value: u64,
             ) -> bool {
@@ -538,7 +540,7 @@ mod tests {
 
             /// Returns the dense nearest-rank bin for `percentile` in `1..=100`;
             /// invalid percentiles or empty state return `None`. Overflow extends to `u64::MAX`.
-            pub fn quantile(
+            pub(super) fn quantile(
                 &self,
                 percentile: u8,
             ) -> Option<Bounds> {
@@ -560,7 +562,7 @@ mod tests {
             }
 
             /// Returns counts, exact extrema and three independently scanned quantiles.
-            pub fn summary(&self) -> Distribution {
+            pub(super) fn summary(&self) -> Distribution {
                 Distribution {
                     samples: self.count,
                     overflow: self.overflow,
@@ -574,7 +576,7 @@ mod tests {
             }
 
             /// Resets all reference bins, counters and extrema to empty admission state.
-            pub fn clear(&mut self) {
+            pub(super) fn clear(&mut self) {
                 self.bins.fill(0);
                 self.count = 0;
                 self.overflow = 0;
