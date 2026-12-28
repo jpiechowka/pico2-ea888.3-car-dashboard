@@ -357,7 +357,7 @@ pub fn device_name(device: &Device) -> Option<NameRef<'_>> {
 /// #         address: [1; 6],
 /// #         random: false,
 /// #     };
-/// #     probe.catalog.observe(Advertisement::new(
+/// #     probe.state_mut().catalog.observe(Advertisement::new(
 /// #         peer,
 /// #         ReportKind::Connectable,
 /// #         -50,
@@ -393,9 +393,9 @@ pub fn capture_name<'evidence>(view: &'evidence CaptureView<'_>) -> Option<NameR
         packets.into_iter().find_map(|(packet, origin)| {
             packet_name(
                 packet.bytes(),
-                packet.truncated,
+                packet.truncated(),
                 origin,
-                packet.observation.map(|meta| meta.at_ms),
+                packet.observation().map(|meta| meta.at_ms),
                 kind,
             )
         })
@@ -493,7 +493,7 @@ impl SavedIdentity {
     /// #     address: [1; 6],
     /// #     random: false,
     /// # };
-    /// # probe.catalog.observe(Advertisement::new(
+    /// # probe.state_mut().catalog.observe(Advertisement::new(
     /// #     peer,
     /// #     ReportKind::Connectable,
     /// #     -50,

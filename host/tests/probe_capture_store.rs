@@ -636,7 +636,7 @@ use dashboard_core::discovery::{capture_ui as ui, *};
 /// failure panics.
 fn evidence() -> Vec<u8> {
     let mut p = Probe::new();
-    p.catalog.observe(Advertisement::new(
+    p.state_mut().catalog.observe(Advertisement::new(
         Peer {
             address: [1; 6],
             random: false,

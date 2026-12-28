@@ -31,14 +31,15 @@ fn build() -> BuildIdentity {
 /// Inspection is marked complete/cleaned at 50ms with synthetic link/radio metadata; fixture admission failures panic.
 fn probe() -> Probe {
     let mut p = Probe::new();
-    p.radio_bus_hz = Some(2_500_000);
+    p.state_mut().radio_bus_hz = Some(2_500_000);
     let peer = Peer {
         address: [1, 2, 3, 4, 5, 6],
         random: false,
     };
-    p.catalog
+    p.state_mut()
+        .catalog
         .observe(Advertisement::new(peer, ReportKind::Connectable, -50, &[2, 1, 6], 10));
-    p.catalog.observe(Advertisement::new(
+    p.state_mut().catalog.observe(Advertisement::new(
         peer,
         ReportKind::ScanResponse,
         -48,
@@ -49,25 +50,27 @@ fn probe() -> Probe {
         p.input(Input::Click, 25).map(|request| request.action),
         Some(Action::Inspect(_))
     ));
-    p.inspection.accept(InspectionItem::Service(Service {
+    p.state_mut().inspection.accept(InspectionItem::Service(Service {
         start: 1,
         end: 20,
         uuid: Uuid::from_wire(&[0x0A, 0x18]).unwrap(),
     }));
-    p.inspection.accept(InspectionItem::Characteristic(Characteristic {
-        service_start: 1,
-        declaration: 2,
-        handle: 3,
-        properties: 2,
-        uuid: Uuid::from_wire(&[0x29, 0x2A]).unwrap(),
-    }));
-    p.inspection.accept(InspectionItem::Descriptor(Descriptor {
+    p.state_mut()
+        .inspection
+        .accept(InspectionItem::Characteristic(Characteristic {
+            service_start: 1,
+            declaration: 2,
+            handle: 3,
+            properties: 2,
+            uuid: Uuid::from_wire(&[0x29, 0x2A]).unwrap(),
+        }));
+    p.state_mut().inspection.accept(InspectionItem::Descriptor(Descriptor {
         service_start: 1,
         characteristic_handle: 3,
         handle: 4,
         uuid: Uuid::from_wire(&[1, 0x29]).unwrap(),
     }));
-    p.inspection.accept(InspectionItem::Value(InfoValue {
+    p.state_mut().inspection.accept(InspectionItem::Value(InfoValue {
         service_start: 1,
         handle: 3,
         uuid: 0x2A29,
@@ -76,7 +79,7 @@ fn probe() -> Probe {
         failure: None,
         elapsed_ms: 12,
     }));
-    p.inspection.link = Some(LinkInfo {
+    p.state_mut().inspection.link = Some(LinkInfo {
         connected_at_ms: 28,
         connect_elapsed_ms: 3,
         interval_us: 30_000,
@@ -84,11 +87,11 @@ fn probe() -> Probe {
         supervision_timeout_us: 4_000_000,
         att_mtu: Some(247),
     });
-    p.inspection.ended_at_ms = Some(50);
-    p.inspection.cleanup_complete = true;
-    p.inspection.stages = [true; 4];
-    p.inspection.complete = true;
-    p.phase = RadioPhase::Paused;
+    p.state_mut().inspection.ended_at_ms = Some(50);
+    p.state_mut().inspection.cleanup_complete = true;
+    p.state_mut().inspection.stages = [true; 4];
+    p.state_mut().inspection.complete = true;
+    p.state_mut().phase = RadioPhase::Paused;
     p
 }
 
@@ -99,8 +102,8 @@ fn rejected_evidence_round_trips_and_legacy_decode_clears_it() {
     let legacy = hex(include_str!("fixtures/ble-capture-v1-failure.hex").trim());
     let mut decoder = Decoder::new();
     let mut p = probe();
-    p.inspection.complete = false;
-    p.error = ProbeError::Discovery;
+    p.state_mut().inspection.complete = false;
+    p.state_mut().error = ProbeError::Discovery;
     let mut failure = InspectionFailure::new(FailureStage::Characteristics, FailureReason::DeclarationLength);
     failure.range = Some((1, 20));
     failure.last_accepted = Some((2, 3));
@@ -109,7 +112,7 @@ fn rejected_evidence_round_trips_and_legacy_decode_clears_it() {
         let bytes = vec![0xAB; length];
         let rejected = RejectedDeclaration::from_wire(7, &bytes);
         failure.rejected = Some(rejected);
-        p.failure = Some(failure);
+        p.state_mut().failure = Some(failure);
         let mut output = [0; 8192];
         let size = encode(&p, build(), 60, &mut output).unwrap();
         let view = decoder.decode(&output[..size]).unwrap();
@@ -143,12 +146,12 @@ fn rejected_evidence_export_preserves_raw_fields_and_actual_schema() {
     assert_eq!(old["schema"], 1);
     assert!(old["inspection"]["failure"]["rejected"].is_null());
     let mut p = probe();
-    p.inspection.complete = false;
-    p.error = ProbeError::Discovery;
+    p.state_mut().inspection.complete = false;
+    p.state_mut().error = ProbeError::Discovery;
     let mut f = InspectionFailure::new(FailureStage::Characteristics, FailureReason::DeclarationOrder);
     f.range = Some((1, 20));
     f.rejected = Some(RejectedDeclaration::from_wire(20, &[2, 21, 0, 0x25, 0x2A]));
-    p.failure = Some(f);
+    p.state_mut().failure = Some(f);
     let mut bytes = [0; 8192];
     let len = encode(&p, build(), 60, &mut bytes).unwrap();
     let json = decode_json(&bytes[..len]).unwrap();
@@ -160,10 +163,10 @@ fn rejected_evidence_export_preserves_raw_fields_and_actual_schema() {
     assert_eq!(rejected["prefix_truncated"], false);
     assert!(text_report(&json).contains("inspection.failure.rejected.raw_prefix_hex: \"021500252a\""));
     // CRC-valid evidence still needs an appropriate failure context.
-    p.failure.as_mut().unwrap().stage = FailureStage::Mtu;
+    p.state_mut().failure.as_mut().unwrap().stage = FailureStage::Mtu;
     assert_eq!(encode(&p, build(), 60, &mut bytes), Err(CaptureError::InvalidState));
-    p.failure.as_mut().unwrap().stage = FailureStage::Characteristics;
-    p.failure.as_mut().unwrap().range = None;
+    p.state_mut().failure.as_mut().unwrap().stage = FailureStage::Characteristics;
+    p.state_mut().failure.as_mut().unwrap().range = None;
     assert_eq!(encode(&p, build(), 60, &mut bytes), Err(CaptureError::InvalidState));
 }
 
@@ -176,8 +179,8 @@ fn selected_peer_capture_retains_raw_records_build_and_separate_packet_times() {
     let size = encode(&p, build(), 60, &mut output).unwrap();
     let view = decode(&output[..size]).unwrap();
     assert_eq!(view.metadata().build, build());
-    assert_eq!(view.metadata().advertisement.observation.unwrap().at_ms, 10);
-    assert_eq!(view.metadata().response.observation.unwrap().at_ms, 20);
+    assert_eq!(view.metadata().advertisement.observation().unwrap().at_ms, 10);
+    assert_eq!(view.metadata().response.observation().unwrap().at_ms, 20);
     assert_eq!(view.metadata().link.unwrap().att_mtu, Some(247));
     assert_eq!(view.counts(), [1, 1, 1, 1]);
     let records: Vec<_> = view.records().collect();
@@ -205,7 +208,7 @@ fn rejects_every_truncated_prefix_integrity_damage_trailing_and_invalid_live_rel
         assert!(decode(&damaged[..size]).is_err(), "byte {at}");
     }
     assert!(decode(&output[..size + 1]).is_err());
-    p.inspection.characteristics[0].handle = 25;
+    p.state_mut().inspection.characteristics[0].handle = 25;
     assert_eq!(encode(&p, build(), 60, &mut output), Err(CaptureError::Relationships));
 }
 
@@ -283,8 +286,8 @@ fn crc_valid_malformed_enums_counts_and_relations_are_rejected() {
 #[test]
 fn standard_failed_reads_and_invalid_raw_length_remain_explicit() {
     let mut p = probe();
-    p.inspection.characteristics[0].uuid = Uuid::from_wire(&[0x23, 0x2A]).unwrap();
-    p.inspection.values[0].uuid = 0x2A23;
+    p.state_mut().inspection.characteristics[0].uuid = Uuid::from_wire(&[0x23, 0x2A]).unwrap();
+    p.state_mut().inspection.values[0].uuid = 0x2A23;
     let mut output = [0; 8192];
     let size = encode(&p, build(), 60, &mut output).unwrap();
     let view = decode(&output[..size]).unwrap();
@@ -293,9 +296,9 @@ fn standard_failed_reads_and_invalid_raw_length_remain_explicit() {
     };
     assert!(!v.length_valid());
     assert_eq!(v.bytes, &[0, 255, b'X']);
-    p.inspection.values[0].result = ReadResult::Protected;
-    p.inspection.values[0].failure = Some(FailureReason::Att(0x0F));
-    p.inspection.values[0].value = Payload::empty();
+    p.state_mut().inspection.values[0].result = ReadResult::Protected;
+    p.state_mut().inspection.values[0].failure = Some(FailureReason::Att(0x0F));
+    p.state_mut().inspection.values[0].value = Payload::empty();
     let size = encode(&p, build(), 60, &mut output).unwrap();
     let view = decode(&output[..size]).unwrap();
     let Record::Value(v) = view.records().last().unwrap() else {
@@ -304,7 +307,7 @@ fn standard_failed_reads_and_invalid_raw_length_remain_explicit() {
     assert_eq!(v.result, ReadResult::Protected);
     assert_eq!(v.failure, Some(FailureReason::Att(0x0F)));
     assert_eq!(v.elapsed_ms, 12);
-    p.inspection.values[0].failure = None;
+    p.state_mut().inspection.values[0].failure = None;
     assert!(encode(&p, build(), 60, &mut output).is_err());
 }
 
@@ -322,7 +325,7 @@ fn invalid_live_relationships_and_small_buffers_never_silently_drop_evidence() {
         Err(CaptureError::BufferTooSmall)
     );
     let mut p = probe();
-    p.inspection.descriptors[0].characteristic_handle = 19;
+    p.state_mut().inspection.descriptors[0].characteristic_handle = 19;
     assert_eq!(encode(&p, build(), 60, &mut output), Err(CaptureError::Relationships));
     // A forged saved inventory must pass the same descriptor boundary as live
     // events. The first descriptor occupies handle 4, immediately after value 3.
@@ -339,7 +342,7 @@ fn invalid_live_relationships_and_small_buffers_never_silently_drop_evidence() {
             },
         };
         assert_eq!(
-            candidate.inspection.characteristics.push(row),
+            candidate.state_mut().inspection.characteristics.push(row),
             Ok(()),
             "room for second characteristic"
         );
@@ -355,14 +358,14 @@ fn invalid_live_relationships_and_small_buffers_never_silently_drop_evidence() {
         }
     }
     let mut p = probe();
-    p.inspection.values[0].handle = 4;
+    p.state_mut().inspection.values[0].handle = 4;
     assert_eq!(encode(&p, build(), 60, &mut output), Err(CaptureError::Relationships));
     let mut p = probe();
-    let s = p.inspection.services[0];
-    p.inspection.services.push(s).unwrap();
+    let s = p.state().inspection.services[0];
+    p.state_mut().inspection.services.push(s).unwrap();
     assert_eq!(encode(&p, build(), 60, &mut output), Err(CaptureError::Relationships));
     let mut p = probe();
-    p.request.action = Action::Scan(false);
+    p.state_mut().request.action = Action::Scan(false);
     assert_eq!(encode(&p, build(), 60, &mut output), Err(CaptureError::InvalidState));
 }
 
@@ -370,16 +373,17 @@ fn invalid_live_relationships_and_small_buffers_never_silently_drop_evidence() {
 /// one FFF1 service; only capture admission is exercised, never radio traffic.
 fn vendor_probe() -> Probe {
     let mut p = probe();
-    p.identity_mode = true;
-    p.inspection.services[0].uuid = Uuid::from_wire(&0xFFF1u16.to_le_bytes()).unwrap();
-    p.inspection.services[0].end = 50;
-    p.inspection.characteristics.clear();
-    p.inspection.descriptors.clear();
-    p.inspection.values.clear();
+    p.state_mut().identity_mode = true;
+    p.state_mut().inspection.services[0].uuid = Uuid::from_wire(&0xFFF1u16.to_le_bytes()).unwrap();
+    p.state_mut().inspection.services[0].end = 50;
+    p.state_mut().inspection.characteristics.clear();
+    p.state_mut().inspection.descriptors.clear();
+    p.state_mut().inspection.values.clear();
     let mut evidence = identity::Evidence::new(25);
     for (index, uuid) in identity::VENDOR_UUIDS.into_iter().enumerate() {
         let handle = 3 + index as u16 * 3;
-        p.inspection
+        p.state_mut()
+            .inspection
             .characteristics
             .push(Characteristic {
                 service_start: 1,
@@ -389,7 +393,7 @@ fn vendor_probe() -> Probe {
                 uuid: Uuid::from_wire(&uuid.to_le_bytes()).unwrap(),
             })
             .unwrap();
-        evidence.vendor_values[index] = Some(InfoValue {
+        evidence.metadata_mut().vendor_values[index] = Some(InfoValue {
             service_start: 1,
             handle,
             uuid,
@@ -399,7 +403,7 @@ fn vendor_probe() -> Probe {
             elapsed_ms: 1,
         });
     }
-    p.inspection.identity = Some(evidence);
+    p.state_mut().inspection.identity = Some(evidence);
     p
 }
 
@@ -412,81 +416,112 @@ fn vendor_capture_relationships_preserve_scope_and_inventory_admission() {
         let expected = match case {
             0 => None,
             1 => {
-                p.inspection.services[0].uuid = Uuid::from_wire(&0x180Au16.to_le_bytes()).unwrap();
+                p.state_mut().inspection.services[0].uuid = Uuid::from_wire(&0x180Au16.to_le_bytes()).unwrap();
                 Some(CaptureError::Relationships)
             }
             2..=4 => {
-                let mut service = p.inspection.services[0];
+                let mut service = p.state().inspection.services[0];
                 service.start = 51;
                 service.end = 100;
                 if case != 2 {
                     service.uuid = Uuid::from_wire(&0x180Au16.to_le_bytes()).unwrap();
                 }
-                p.inspection.services.push(service).unwrap();
-                let mut c = p.inspection.characteristics[0];
+                p.state_mut().inspection.services.push(service).unwrap();
+                let mut c = p.state().inspection.characteristics[0];
                 c.service_start = if case == 3 { 1 } else { 51 };
                 c.declaration = if case == 3 { 20 } else { 52 };
                 c.handle = c.declaration + 1;
-                p.inspection.characteristics.push(c).unwrap();
+                p.state_mut().inspection.characteristics.push(c).unwrap();
                 (case != 4).then_some(CaptureError::Relationships)
             }
             5 => {
-                p.inspection.characteristics[0].properties = 0;
+                p.state_mut().inspection.characteristics[0].properties = 0;
                 Some(CaptureError::Relationships)
             }
             6 => {
-                p.inspection.identity.as_mut().unwrap().vendor_values[0]
+                p.state_mut()
+                    .inspection
+                    .identity
+                    .as_mut()
+                    .unwrap()
+                    .metadata_mut()
+                    .vendor_values[0]
                     .as_mut()
                     .unwrap()
                     .handle = 4;
                 Some(CaptureError::Relationships)
             }
             7 => {
-                p.inspection.identity.as_mut().unwrap().vendor_values[0]
+                p.state_mut()
+                    .inspection
+                    .identity
+                    .as_mut()
+                    .unwrap()
+                    .metadata_mut()
+                    .vendor_values[0]
                     .as_mut()
                     .unwrap()
                     .service_start = 2;
                 Some(CaptureError::Relationships)
             }
             8 => {
-                p.inspection.complete = false;
-                p.inspection.stages[3] = false;
+                p.state_mut().inspection.complete = false;
+                p.state_mut().inspection.stages[3] = false;
                 Some(CaptureError::Relationships)
             }
             9 => {
-                p.inspection.services[0].end = 10;
+                p.state_mut().inspection.services[0].end = 10;
                 Some(CaptureError::Relationships)
             }
             10 => {
-                p.inspection.characteristics[1].handle = p.inspection.characteristics[0].handle;
+                p.state_mut().inspection.characteristics[1].handle = p.state().inspection.characteristics[0].handle;
                 Some(CaptureError::Relationships)
             }
             11 => {
-                p.inspection.identity.as_mut().unwrap().vendor_values[0] = None;
-                p.inspection.characteristics[0].properties = 0;
+                p.state_mut()
+                    .inspection
+                    .identity
+                    .as_mut()
+                    .unwrap()
+                    .metadata_mut()
+                    .vendor_values[0] = None;
+                p.state_mut().inspection.characteristics[0].properties = 0;
                 None
             }
             12 => {
-                p.inspection.identity.as_mut().unwrap().vendor_values.fill(None);
-                p.inspection.services[0].uuid = Uuid::from_wire(&0x180Au16.to_le_bytes()).unwrap();
-                p.inspection.complete = false;
-                p.inspection.stages[3] = false;
+                p.state_mut()
+                    .inspection
+                    .identity
+                    .as_mut()
+                    .unwrap()
+                    .metadata_mut()
+                    .vendor_values
+                    .fill(None);
+                p.state_mut().inspection.services[0].uuid = Uuid::from_wire(&0x180Au16.to_le_bytes()).unwrap();
+                p.state_mut().inspection.complete = false;
+                p.state_mut().inspection.stages[3] = false;
                 None
             }
             13 => {
                 let mut wide = [
                     0xFB, 0x34, 0x9B, 0x5F, 0x80, 0, 0, 0x80, 0, 0x10, 0, 0, 0xF1, 0xFF, 0, 0,
                 ];
-                p.inspection.services[0].uuid = Uuid::from_wire(&wide).unwrap();
-                for c in &mut p.inspection.characteristics {
+                p.state_mut().inspection.services[0].uuid = Uuid::from_wire(&wide).unwrap();
+                for c in &mut p.state_mut().inspection.characteristics {
                     wide[12..14].copy_from_slice(&c.uuid.short().unwrap().to_le_bytes());
                     c.uuid = Uuid::from_wire(&wide).unwrap();
                 }
                 None
             }
             14 => {
-                p.inspection.identity.as_mut().unwrap().updated_at_ms = 61;
-                p.inspection.characteristics[0].properties = 0;
+                p.state_mut()
+                    .inspection
+                    .identity
+                    .as_mut()
+                    .unwrap()
+                    .metadata_mut()
+                    .updated_at_ms = 61;
+                p.state_mut().inspection.characteristics[0].properties = 0;
                 Some(CaptureError::InvalidState)
             }
             _ => unreachable!(),
@@ -497,8 +532,13 @@ fn vendor_capture_relationships_preserve_scope_and_inventory_admission() {
         if let Ok(size) = result {
             let view = decode(&output[..size]).unwrap();
             let saved = view.metadata().identity.as_ref().unwrap();
-            let original = p.inspection.identity.as_ref().unwrap();
-            for (saved, original) in saved.vendor_values.iter().zip(&original.vendor_values) {
+            let original = p.state().inspection.identity.as_ref().unwrap();
+            for (saved, original) in saved
+                .metadata()
+                .vendor_values
+                .iter()
+                .zip(&original.metadata().vendor_values)
+            {
                 assert_eq!(saved.is_some(), original.is_some());
                 if let (Some(saved), Some(original)) = (saved, original) {
                     assert_eq!(
@@ -519,18 +559,18 @@ fn all_model_capacities_fit_with_full_width_uuids_and_values() {
     let mut p = probe();
     // Learn the longest retained GAP name through the real admission/end path
     // before replacing the inventory with maximum-width synthetic records.
-    p.inspection.services[0].uuid = Uuid::from_wire(&[0, 0x18]).unwrap();
-    p.inspection.characteristics[0].uuid = Uuid::from_wire(&[0, 0x2A]).unwrap();
-    p.inspection.values[0].uuid = 0x2A00;
-    p.inspection.values[0].value = Payload::new(&[b'N'; 64]);
+    p.state_mut().inspection.services[0].uuid = Uuid::from_wire(&[0, 0x18]).unwrap();
+    p.state_mut().inspection.characteristics[0].uuid = Uuid::from_wire(&[0, 0x2A]).unwrap();
+    p.state_mut().inspection.values[0].uuid = 0x2A00;
+    p.state_mut().inspection.values[0].value = Payload::new(&[b'N'; 64]);
     p.event(Event::InspectionEnd {
-        revision: p.request.revision,
+        revision: p.state().request.revision,
         at_ms: 50,
         cleanup_complete: true,
         disconnect_reason: Some(0x16),
     });
     assert_eq!(p.selected_device().unwrap().cached_name.unwrap().data.len, 64);
-    p.boot = Some(BootEvidence {
+    p.state_mut().boot = Some(BootEvidence {
         raw_reason: 1,
         boot_type: Some(0),
         previous: Some(ResetRecord {
@@ -538,10 +578,10 @@ fn all_model_capacities_fit_with_full_width_uuids_and_values() {
             elapsed_ms: u32::MAX,
         }),
     });
-    p.inspection.services.clear();
-    p.inspection.characteristics.clear();
-    p.inspection.descriptors.clear();
-    p.inspection.values.clear();
+    p.state_mut().inspection.services.clear();
+    p.state_mut().inspection.characteristics.clear();
+    p.state_mut().inspection.descriptors.clear();
+    p.state_mut().inspection.values.clear();
     let wide = |short: u16| {
         let mut b = [0xFB, 0x34, 0x9B, 0x5F, 0x80, 0, 0, 0x80, 0, 0x10, 0, 0, 0, 0, 0, 0];
         b[12..14].copy_from_slice(&short.to_le_bytes());
@@ -549,7 +589,8 @@ fn all_model_capacities_fit_with_full_width_uuids_and_values() {
     };
     for index in 0..24 {
         let start = 1 + index * 100;
-        p.inspection
+        p.state_mut()
+            .inspection
             .services
             .push(Service {
                 start,
@@ -562,7 +603,8 @@ fn all_model_capacities_fit_with_full_width_uuids_and_values() {
         let start = 1 + (index / 3) * 100;
         let declaration = start + 1 + (index % 3) * 10;
         let handle = declaration + 1;
-        p.inspection
+        p.state_mut()
+            .inspection
             .characteristics
             .push(Characteristic {
                 service_start: start,
@@ -573,7 +615,8 @@ fn all_model_capacities_fit_with_full_width_uuids_and_values() {
             })
             .unwrap();
         for offset in [1, 2] {
-            p.inspection
+            p.state_mut()
+                .inspection
                 .descriptors
                 .push(Descriptor {
                     service_start: start,
@@ -584,7 +627,8 @@ fn all_model_capacities_fit_with_full_width_uuids_and_values() {
                 .unwrap();
         }
         if index < 16 {
-            p.inspection
+            p.state_mut()
+                .inspection
                 .values
                 .push(InfoValue {
                     service_start: start,
@@ -616,10 +660,10 @@ fn all_model_capacities_fit_with_full_width_uuids_and_values() {
     assert!(decode(&bytes).is_err());
     // Maximum retained records must still leave room for the longest failure
     // prefix. This synthetic combination measures the bounded storage envelope.
-    p.inspection.complete = false;
-    p.error = ProbeError::Discovery;
+    p.state_mut().inspection.complete = false;
+    p.state_mut().error = ProbeError::Discovery;
     let rejected = RejectedDeclaration::from_wire(0xFFFF, &[0xFF; 253]);
-    p.failure = Some(InspectionFailure {
+    p.state_mut().failure = Some(InspectionFailure {
         stage: FailureStage::Characteristics,
         reason: FailureReason::DeclarationLength,
         range: Some((1, 0xFFFF)),
@@ -633,7 +677,7 @@ fn all_model_capacities_fit_with_full_width_uuids_and_values() {
     assert_eq!(view.counts(), [24, 64, 128, 16]);
     assert_eq!(view.metadata().failure.unwrap().rejected, Some(rejected));
     assert_eq!(view.metadata().cached_name.unwrap().data.as_slice(), &[b'N'; 64]);
-    assert_eq!(view.metadata().boot, p.boot);
+    assert_eq!(view.metadata().boot, p.state().boot);
 }
 /// Ending the decoded view releases its input borrow; failed/reused decoding cannot retain the previous peer, response
 /// or GATT rows.
@@ -651,7 +695,7 @@ fn reusable_decoder_releases_buffer_and_replaces_all_prior_evidence() {
     bytes[0] ^= 1;
     assert!(decoder.decode(&bytes[..size]).is_err());
     let mut passive = Probe::new();
-    passive.catalog.observe(Advertisement::new(
+    passive.state_mut().catalog.observe(Advertisement::new(
         Peer {
             address: [9; 6],
             random: true,
@@ -670,7 +714,7 @@ fn reusable_decoder_releases_buffer_and_replaces_all_prior_evidence() {
     assert_eq!(view.metadata().peer.address, [9; 6]);
     assert_eq!(view.metadata().advertisement.bytes(), &[2, 1, 4]);
     assert!(view.metadata().response.bytes().is_empty());
-    assert!(view.metadata().response.observation.is_none());
+    assert!(view.metadata().response.observation().is_none());
     assert!(view.metadata().link.is_none());
     assert!(view.metadata().failure.is_none());
     assert_eq!(view.counts(), [0; 4]);
@@ -684,13 +728,14 @@ fn frozen_v2_and_v1_do_not_inherit_new_fault_evidence() {
     let old1 = hex(include_str!("fixtures/ble-capture-v1-failure.hex").trim());
     let mut decoder = Decoder::new();
     let mut p = probe();
-    p.fault_latch = FaultLatch::from_parts(Fault::Encoder.bit() | Fault::Scan.bit(), Fault::Encoder as u8).unwrap();
+    p.state_mut().fault_latch =
+        FaultLatch::from_parts(Fault::Encoder.bit() | Fault::Scan.bit(), Fault::Encoder as u8).unwrap();
     let mut output = [0; 8192];
     let n = encode(&p, build(), 60, &mut output).unwrap();
     for _ in 0..3 {
         let view = decoder.decode(&output[..n]).unwrap();
         assert_eq!(view.metadata().schema_version, 5);
-        assert_eq!(view.metadata().fault_latch, Some(p.fault_latch));
+        assert_eq!(view.metadata().fault_latch, Some(p.state().fault_latch));
         assert_eq!(view.metadata().radio_bus_hz, Some(2_500_000));
         for (bytes, version) in [(&old2, 2), (&old1, 1)] {
             let view = decoder.decode(bytes).unwrap();
@@ -738,10 +783,10 @@ fn crc_valid_fault_metadata_rejects_unknown_bits_bad_first_and_invalid_bus() {
 fn radio_configuration_unknown_is_distinct_from_invalid_zero() {
     let mut p = probe();
     let mut bytes = [0; 8192];
-    p.radio_bus_hz = None;
+    p.state_mut().radio_bus_hz = None;
     let n = encode(&p, build(), 60, &mut bytes).unwrap();
     assert_eq!(decode(&bytes[..n]).unwrap().metadata().radio_bus_hz, None);
-    p.radio_bus_hz = Some(0);
+    p.state_mut().radio_bus_hz = Some(0);
     assert_eq!(encode(&p, build(), 60, &mut bytes), Err(CaptureError::InvalidData));
 }
 
@@ -750,7 +795,7 @@ fn radio_configuration_unknown_is_distinct_from_invalid_zero() {
 #[test]
 fn v4_cached_name_and_reset_record_roundtrip_and_legacy_reuse() {
     let mut p = probe();
-    p.boot = Some(BootEvidence {
+    p.state_mut().boot = Some(BootEvidence {
         raw_reason: 1,
         boot_type: Some(0),
         previous: Some(ResetRecord {
@@ -763,7 +808,7 @@ fn v4_cached_name_and_reset_record_roundtrip_and_legacy_reuse() {
     let mut decoder = Decoder::new();
     let view = decoder.decode(&output[..n]).unwrap();
     assert_eq!(view.metadata().schema_version, 5);
-    assert_eq!(view.metadata().boot, p.boot);
+    assert_eq!(view.metadata().boot, p.state().boot);
     assert_eq!(view.metadata().cached_name.unwrap().data.as_slice(), b"NGM");
     let old = hex(include_str!("fixtures/ble-capture-v3-watchdog.hex").trim());
     let view = decoder.decode(&old).unwrap();
@@ -787,7 +832,7 @@ fn v4_cached_name_and_reset_record_roundtrip_and_legacy_reuse() {
 #[test]
 fn v4_metadata_rejects_corrupt_names_timestamps_flags_and_reset_stages_with_valid_crc() {
     let mut p = probe();
-    p.boot = Some(BootEvidence {
+    p.state_mut().boot = Some(BootEvidence {
         raw_reason: 1,
         boot_type: None,
         previous: Some(ResetRecord {
@@ -823,7 +868,7 @@ fn v4_metadata_rejects_corrupt_names_timestamps_flags_and_reset_stages_with_vali
         broken[at] = byte;
         fix_crc(&mut broken);
         assert!(decode(&broken).is_err(), "offset {at}, byte {byte}");
-        assert_eq!(decoder.decode(&output[..n]).unwrap().metadata().boot, p.boot);
+        assert_eq!(decoder.decode(&output[..n]).unwrap().metadata().boot, p.state().boot);
         // Several cuts occur after cached-name insertion. Failed partial
         // metadata must remain unpublished and cannot leak into the next load.
         assert!(decoder.decode(&broken).is_err(), "reused offset {at}");
@@ -832,7 +877,7 @@ fn v4_metadata_rejects_corrupt_names_timestamps_flags_and_reset_stages_with_vali
         assert!(view.metadata().boot.is_none());
         let view = decoder.decode(&output[..n]).unwrap();
         assert_eq!(view.metadata().cached_name.unwrap().data.as_slice(), b"NGM");
-        assert_eq!(view.metadata().boot, p.boot);
+        assert_eq!(view.metadata().boot, p.state().boot);
     }
     for at in [0u64, 61, u64::MAX] {
         let mut broken = output[..n].to_vec();

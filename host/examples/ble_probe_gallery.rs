@@ -119,23 +119,23 @@ fn identity_update(
     p: &mut Probe,
     update: identity::Update,
 ) {
-    let malformed = p.inspection.malformed;
+    let malformed = p.state().inspection.malformed;
     p.event(Event::Item {
-        revision: p.request.revision,
+        revision: p.state().request.revision,
         item: InspectionItem::Identity(update),
     });
-    assert_eq!(p.inspection.malformed, malformed);
+    assert_eq!(p.state().inspection.malformed, malformed);
 }
 
 /// Returns a synthetic explicitly inspected peer with fresh readable vendor declarations.
 /// `diagnostics` is fabricated display telemetry; all four inventory stages are complete.
 fn identity_probe(diagnostics: ProbeDiagnostics) -> Probe {
     let mut p = Probe::new();
-    p.identity_mode = true;
-    p.diagnostics = diagnostics;
-    p.encoder_connected = true;
-    p.radio_bus_hz = Some(2_500_000);
-    p.catalog.observe(Advertisement::new(
+    p.state_mut().identity_mode = true;
+    p.state_mut().diagnostics = diagnostics;
+    p.state_mut().encoder_connected = true;
+    p.state_mut().radio_bus_hz = Some(2_500_000);
+    p.state_mut().catalog.observe(Advertisement::new(
         Peer {
             address: [0xC0, 0, 0, 0, 0, 0x99],
             random: true,
@@ -149,23 +149,25 @@ fn identity_probe(diagnostics: ProbeDiagnostics) -> Probe {
         p.input(Input::Click, 12_000).map(|request| request.action),
         Some(Action::Inspect(_))
     ));
-    p.phase = RadioPhase::Paused;
-    p.inspection.accept(InspectionItem::Service(Service {
+    p.state_mut().phase = RadioPhase::Paused;
+    p.state_mut().inspection.accept(InspectionItem::Service(Service {
         start: 1,
         end: 30,
         uuid: Uuid::from_wire(&[0xF1, 0xFF]).unwrap(),
     }));
     for (index, uuid) in identity::VENDOR_UUIDS.into_iter().enumerate() {
-        p.inspection.accept(InspectionItem::Characteristic(Characteristic {
-            service_start: 1,
-            declaration: 2 + index as u16 * 3,
-            handle: 3 + index as u16 * 3,
-            properties: 2,
-            uuid: Uuid::from_wire(&uuid.to_le_bytes()).unwrap(),
-        }));
+        p.state_mut()
+            .inspection
+            .accept(InspectionItem::Characteristic(Characteristic {
+                service_start: 1,
+                declaration: 2 + index as u16 * 3,
+                handle: 3 + index as u16 * 3,
+                properties: 2,
+                uuid: Uuid::from_wire(&uuid.to_le_bytes()).unwrap(),
+            }));
     }
-    p.inspection.stages = [true; 4];
-    p.inspection.link = Some(LinkInfo {
+    p.state_mut().inspection.stages = [true; 4];
+    p.state_mut().inspection.link = Some(LinkInfo {
         connected_at_ms: 12_005,
         connect_elapsed_ms: 5,
         interval_us: 30_000,
@@ -247,15 +249,15 @@ fn identity_end(p: &mut Probe) {
             cleanup: dashboard_core::ble::canyonero::CleanupOutcome::Clean,
         },
     );
-    let success = p.inspection.identity.as_ref().unwrap().successful();
-    p.inspection.ended_at_ms = Some(12_100);
-    p.inspection.cleanup_complete = true;
-    p.inspection.disconnect_reason = Some(0x16);
-    p.inspection.complete = success;
-    p.failure_context.disconnect_reason = Some(0x16);
+    let success = p.state().inspection.identity.as_ref().unwrap().successful();
+    p.state_mut().inspection.ended_at_ms = Some(12_100);
+    p.state_mut().inspection.cleanup_complete = true;
+    p.state_mut().inspection.disconnect_reason = Some(0x16);
+    p.state_mut().inspection.complete = success;
+    p.state_mut().failure_context.disconnect_reason = Some(0x16);
     if !success {
-        p.error = ProbeError::Transport;
-        p.fault_latch = FaultLatch::single(Fault::Probe);
+        p.state_mut().error = ProbeError::Transport;
+        p.state_mut().fault_latch = FaultLatch::single(Fault::Probe);
     }
 }
 
@@ -268,7 +270,7 @@ fn identity_pages(
     at_ms: u64,
 ) {
     for page in 0..page_count(p) {
-        p.page = page;
+        p.state_mut().page = page;
         save(dir, &format!("ngm-{name}-live-{page:02}-synthetic"), p);
     }
     let mut bytes = [0; 8192];
@@ -289,7 +291,14 @@ fn identity_pages(
     let view = decoded.view();
     for page in 0..saved_page_count(&view) {
         let mut frame = AlignedFrame::boxed();
-        render_saved(&mut St7789Renderer::new(&mut frame.0), &view, 0, page, p.diagnostics).unwrap();
+        render_saved(
+            &mut St7789Renderer::new(&mut frame.0),
+            &view,
+            0,
+            page,
+            p.state().diagnostics,
+        )
+        .unwrap();
         save_frame(dir, &format!("ngm-{name}-saved-{page:02}-synthetic"), &frame);
     }
 }
@@ -309,7 +318,7 @@ fn save_identity_scenes(
     raw.extend_from_slice(body);
     identity_reply(&mut p, &raw);
     identity_end(&mut p);
-    assert!(p.inspection.identity.as_ref().unwrap().successful());
+    assert!(p.state().inspection.identity.as_ref().unwrap().successful());
     identity_pages(dir, "success", &mut p, 12_200);
 
     let mut p = identity_probe(diagnostics);
@@ -349,7 +358,14 @@ fn save_identity_scenes(
         },
     );
     identity_end(&mut p);
-    let v = p.inspection.identity.as_mut().unwrap().vendor_values[1]
+    let v = p
+        .state_mut()
+        .inspection
+        .identity
+        .as_mut()
+        .unwrap()
+        .metadata_mut()
+        .vendor_values[1]
         .as_mut()
         .unwrap();
     v.value = Payload::new(&[0xFF; 64]);
@@ -370,17 +386,17 @@ fn save_identity_scenes(
     assert_eq!(raw.len(), 245);
     identity_reply(&mut p, &raw);
     identity_end(&mut p);
-    assert!(p.inspection.identity.as_ref().unwrap().successful());
+    assert!(p.state().inspection.identity.as_ref().unwrap().successful());
     identity_pages(dir, "max-fields", &mut p, 12_200);
 
     // Saturated counters/times exercise display widths, never imply a possible-duration device run.
-    let e = p.inspection.identity.as_mut().unwrap();
-    e.observed_bytes = u64::MAX;
-    e.sdu_count = u32::MAX;
-    e.max_sdu_bytes = u16::MAX;
-    e.updated_at_ms = u64::MAX;
-    e.ended_at_ms = Some(u64::MAX);
-    e.fault = Some(IdentityFault {
+    let e = p.state_mut().inspection.identity.as_mut().unwrap();
+    e.metadata_mut().observed_bytes = u64::MAX;
+    e.metadata_mut().sdu_count = u32::MAX;
+    e.metadata_mut().max_sdu_bytes = u16::MAX;
+    e.metadata_mut().updated_at_ms = u64::MAX;
+    e.metadata_mut().ended_at_ms = Some(u64::MAX);
+    e.metadata_mut().fault = Some(IdentityFault {
         stage: Stage::AwaitingInfo,
         at_ms: u64::MAX,
         reason: Reason::Transport(TransportFault {
@@ -389,13 +405,13 @@ fn save_identity_scenes(
             partial_send: true,
         }),
     });
-    for v in e.vendor_values.iter_mut().flatten() {
+    for v in e.metadata_mut().vendor_values.iter_mut().flatten() {
         v.elapsed_ms = u32::MAX;
     }
-    p.inspection.ended_at_ms = Some(u64::MAX);
-    p.inspection.complete = false;
-    p.error = ProbeError::Transport;
-    p.fault_latch = FaultLatch::single(Fault::Capacity);
+    p.state_mut().inspection.ended_at_ms = Some(u64::MAX);
+    p.state_mut().inspection.complete = false;
+    p.state_mut().error = ProbeError::Transport;
+    p.state_mut().fault_latch = FaultLatch::single(Fault::Capacity);
     identity_pages(dir, "max-counters", &mut p, u64::MAX);
 
     for (version, text) in [
@@ -424,12 +440,12 @@ fn collection_update(
     p: &mut Probe,
     update: collection::Update,
 ) {
-    let malformed = p.inspection.malformed;
+    let malformed = p.state().inspection.malformed;
     p.event(Event::Item {
-        revision: p.request.revision,
+        revision: p.state().request.revision,
         item: InspectionItem::Collection(update),
     });
-    assert_eq!(p.inspection.malformed, malformed);
+    assert_eq!(p.state().inspection.malformed, malformed);
 }
 
 /// Writes synthetic collector confirmation, expiry and complete raw-result scenes to `dir`.
@@ -445,24 +461,24 @@ fn save_collection_scenes(
     use dashboard_core::ble::canyonero::reads::ReadId;
 
     let mut prompt = identity_probe(diagnostics);
-    prompt.collection_enabled = true;
+    prompt.state_mut().collection_enabled = true;
     assert!(prompt.input(Input::Collect, 12_010).is_none());
-    assert_eq!(prompt.screen, Screen::CollectionConfirm);
-    assert!(prompt.collection_confirmation.is_some());
+    assert_eq!(prompt.state().screen, Screen::CollectionConfirm);
+    assert!(prompt.collection_confirmation().is_some());
     save(dir, "ngm-collector-confirm-synthetic", &prompt);
     prompt.collection_presented(prompt.collection_prompt_id().unwrap(), 12_400);
-    let original_request = prompt.request;
+    let original_request = prompt.state().request;
     prompt.expire_collection(27_010);
-    assert!(prompt.collection_confirmation.is_none());
-    assert_eq!(prompt.screen, Screen::CollectionConfirm);
+    assert!(prompt.collection_confirmation().is_none());
+    assert_eq!(prompt.state().screen, Screen::CollectionConfirm);
     assert!(prompt.input(Input::Click, 27_011).is_none());
-    assert_eq!(prompt.request, original_request);
+    assert_eq!(prompt.state().request, original_request);
     save_at(dir, "ngm-collector-expired-synthetic", &prompt, 27_011);
 
     let mut result = identity_probe(diagnostics);
-    result.collection_enabled = true;
+    result.state_mut().collection_enabled = true;
     // A synthetic action labels the fabricated evidence; it never reaches a radio task.
-    result.request.action = Action::Collect(result.selected_device().unwrap().peer);
+    result.state_mut().request.action = Action::Collect(result.selected_device().unwrap().peer);
     identity_reply(&mut result, b"\x1f\x91\x00\x09v\nm\nh\ns\nf");
     collection_update(&mut result, Update::Start { at_ms: 12_041 });
     collection_update(
@@ -516,8 +532,8 @@ fn save_collection_scenes(
         },
     );
     identity_end(&mut result);
-    assert!(result.inspection.collection.as_ref().unwrap().successful());
-    result.page = 0;
+    assert!(result.state().inspection.collection.as_ref().unwrap().successful());
+    result.state_mut().page = 0;
     save(dir, "ngm-collector-result-synthetic", &result);
 }
 
@@ -530,9 +546,9 @@ fn main() {
     let directory = Path::new(&directory);
     std::fs::create_dir_all(directory).unwrap();
     let mut p = Probe::new();
-    p.radio_bus_hz = Some(2_500_000);
+    p.state_mut().radio_bus_hz = Some(2_500_000);
     // Deliberately synthetic measurements, not a device performance claim.
-    p.diagnostics = ProbeDiagnostics {
+    p.state_mut().diagnostics = ProbeDiagnostics {
         fps: Some(FrameRate {
             current: 19.8,
             average: 19.7,
@@ -553,8 +569,8 @@ fn main() {
             }),
         ],
     };
-    p.phase = RadioPhase::Scanning;
-    p.encoder_connected = true;
+    p.state_mut().phase = RadioPhase::Scanning;
+    p.state_mut().encoder_connected = true;
     for (n, name) in [
         "SYNTHETIC peer A",
         "SYNTHETIC peer B",
@@ -569,7 +585,7 @@ fn main() {
         data.push((name.len() + 1) as u8);
         data.push(9);
         data.extend_from_slice(name.as_bytes());
-        p.catalog.observe(Advertisement::new(
+        p.state_mut().catalog.observe(Advertisement::new(
             Peer {
                 address: [0xC0, 0, 0, 0, 0, n as u8],
                 random: true,
@@ -580,54 +596,57 @@ fn main() {
             10_000 - n as u64 * 1000,
         ));
     }
-    p.selected = 1;
-    p.catalog.observe(Advertisement::new(
-        p.selected_device().unwrap().peer,
+    p.state_mut().selected = 1;
+    let selected_peer = p.selected_device().unwrap().peer;
+    p.state_mut().catalog.observe(Advertisement::new(
+        selected_peer,
         ReportKind::ScanResponse,
         -47,
         &[5, 0xFF, 0x34, 0x12, 0xDE, 0xAD, 5, 0x16, 0xF0, 0xFF, 1, 2],
         11_000,
     ));
     save(directory, "scan-synthetic", &p);
-    p.fault_latch = FaultLatch::single(Fault::Scan);
-    p.malformed_reports = 5;
+    p.state_mut().fault_latch = FaultLatch::single(Fault::Scan);
+    p.state_mut().malformed_reports = 5;
     save(directory, "scan-latched-synthetic", &p);
-    p.fault_latch = FaultLatch::single(Fault::Probe);
+    p.state_mut().fault_latch = FaultLatch::single(Fault::Probe);
     save(directory, "error-latched-synthetic", &p);
-    p.fault_latch = FaultLatch::from_parts(Fault::Encoder.bit() | Fault::Scan.bit(), Fault::Encoder as u8).unwrap();
-    p.screen = Screen::Details;
-    p.phase = RadioPhase::Paused;
-    p.page = page_count(&p) - 1;
+    p.state_mut().fault_latch =
+        FaultLatch::from_parts(Fault::Encoder.bit() | Fault::Scan.bit(), Fault::Encoder as u8).unwrap();
+    p.state_mut().screen = Screen::Details;
+    p.state_mut().phase = RadioPhase::Paused;
+    p.state_mut().page = page_count(&p) - 1;
     save(directory, "fault-ledger-synthetic", &p);
-    p.screen = Screen::List;
-    p.phase = RadioPhase::Scanning;
-    p.page = 0;
-    p.fault_latch = FaultLatch::EMPTY;
-    p.malformed_reports = 0;
+    p.state_mut().screen = Screen::List;
+    p.state_mut().phase = RadioPhase::Scanning;
+    p.state_mut().page = 0;
+    p.state_mut().fault_latch = FaultLatch::EMPTY;
+    p.state_mut().malformed_reports = 0;
     let pause = p.input(Input::Back, 12_000).unwrap();
     p.event(Event::State {
         revision: pause.revision,
         phase: RadioPhase::Paused,
         error: ProbeError::None,
     });
-    p.encoder_connected = false;
+    p.state_mut().encoder_connected = false;
     save(directory, "paused-synthetic", &p);
     assert_eq!(
         p.input(Input::Details, 12_000).map(|request| request.action),
         Some(Action::Scan(false))
     );
-    p.phase = RadioPhase::Paused;
+    p.state_mut().phase = RadioPhase::Paused;
     save(directory, "advertisement-synthetic", &p);
-    p.page = page_count(&p) - 1;
+    p.state_mut().page = page_count(&p) - 1;
     save(directory, "not-inspected-synthetic", &p);
     assert!(matches!(
         p.input(Input::Click, 12_000).map(|request| request.action),
         Some(Action::Inspect(_))
     ));
-    p.phase = RadioPhase::Discovering;
+    p.state_mut().phase = RadioPhase::Discovering;
     save(directory, "inspecting-synthetic", &p);
-    p.phase = RadioPhase::Paused;
-    p.inspection
+    p.state_mut().phase = RadioPhase::Paused;
+    p.state_mut()
+        .inspection
         .services
         .push(Service {
             start: 1,
@@ -635,7 +654,8 @@ fn main() {
             uuid: Uuid::from_wire(&[0x0A, 0x18]).unwrap(),
         })
         .unwrap();
-    p.inspection
+    p.state_mut()
+        .inspection
         .characteristics
         .push(Characteristic {
             service_start: 1,
@@ -645,7 +665,8 @@ fn main() {
             uuid: Uuid::from_wire(&[0x29, 0x2A]).unwrap(),
         })
         .unwrap();
-    p.inspection
+    p.state_mut()
+        .inspection
         .values
         .push(InfoValue {
             service_start: 1,
@@ -657,12 +678,12 @@ fn main() {
             result: ReadResult::Ok,
         })
         .unwrap();
-    p.inspection.complete = true;
-    p.inspection.stages = [true; 4];
-    p.inspection.cleanup_complete = true;
-    p.inspection.ended_at_ms = Some(12_030);
-    p.inspection.disconnect_reason = Some(0x16);
-    p.inspection.link = Some(LinkInfo {
+    p.state_mut().inspection.complete = true;
+    p.state_mut().inspection.stages = [true; 4];
+    p.state_mut().inspection.cleanup_complete = true;
+    p.state_mut().inspection.ended_at_ms = Some(12_030);
+    p.state_mut().inspection.disconnect_reason = Some(0x16);
+    p.state_mut().inspection.link = Some(LinkInfo {
         connected_at_ms: 12_005,
         connect_elapsed_ms: 5,
         interval_us: 30_000,
@@ -670,7 +691,8 @@ fn main() {
         supervision_timeout_us: 4_000_000,
         att_mtu: Some(247),
     });
-    p.inspection
+    p.state_mut()
+        .inspection
         .descriptors
         .push(Descriptor {
             service_start: 1,
@@ -680,14 +702,16 @@ fn main() {
         })
         .unwrap();
     // Include a binary, protected standard field and a second service's hash.
-    p.inspection.accept(InspectionItem::Characteristic(Characteristic {
-        service_start: 1,
-        declaration: 5,
-        handle: 6,
-        properties: 2,
-        uuid: Uuid::from_wire(&[0x23, 0x2A]).unwrap(),
-    }));
-    p.inspection.accept(InspectionItem::Value(InfoValue {
+    p.state_mut()
+        .inspection
+        .accept(InspectionItem::Characteristic(Characteristic {
+            service_start: 1,
+            declaration: 5,
+            handle: 6,
+            properties: 2,
+            uuid: Uuid::from_wire(&[0x23, 0x2A]).unwrap(),
+        }));
+    p.state_mut().inspection.accept(InspectionItem::Value(InfoValue {
         service_start: 1,
         handle: 6,
         uuid: 0x2A23,
@@ -696,19 +720,21 @@ fn main() {
         failure: Some(FailureReason::Att(5)),
         elapsed_ms: 14,
     }));
-    p.inspection.accept(InspectionItem::Service(Service {
+    p.state_mut().inspection.accept(InspectionItem::Service(Service {
         start: 12,
         end: 18,
         uuid: Uuid::from_wire(&[1, 0x18]).unwrap(),
     }));
-    p.inspection.accept(InspectionItem::Characteristic(Characteristic {
-        service_start: 12,
-        declaration: 13,
-        handle: 14,
-        properties: 2,
-        uuid: Uuid::from_wire(&[0x2A, 0x2B]).unwrap(),
-    }));
-    p.inspection.accept(InspectionItem::Value(InfoValue {
+    p.state_mut()
+        .inspection
+        .accept(InspectionItem::Characteristic(Characteristic {
+            service_start: 12,
+            declaration: 13,
+            handle: 14,
+            properties: 2,
+            uuid: Uuid::from_wire(&[0x2A, 0x2B]).unwrap(),
+        }));
+    p.state_mut().inspection.accept(InspectionItem::Value(InfoValue {
         service_start: 12,
         handle: 14,
         uuid: 0x2B2A,
@@ -718,7 +744,7 @@ fn main() {
         elapsed_ms: 2,
     }));
     for page in 0..page_count(&p) {
-        p.page = page;
+        p.state_mut().page = page;
         save(directory, &format!("details-{page}-synthetic"), &p);
     }
     let mut bytes = [0; 8192];
@@ -739,12 +765,19 @@ fn main() {
     let view = decoder.decode(&bytes[..size]).unwrap();
     for page in 0..saved_page_count(&view) {
         let mut frame = AlignedFrame::boxed();
-        render_saved(&mut St7789Renderer::new(&mut frame.0), &view, 0, page, p.diagnostics).unwrap();
+        render_saved(
+            &mut St7789Renderer::new(&mut frame.0),
+            &view,
+            0,
+            page,
+            p.state().diagnostics,
+        )
+        .unwrap();
         save_frame(directory, &format!("saved-{page}-synthetic"), &frame);
     }
     // Historical firmware could mark inventory complete despite an abnormal
     // terminal reason. Preserve that evidence and show its separate warning.
-    p.inspection.disconnect_reason = Some(0x22);
+    p.state_mut().inspection.disconnect_reason = Some(0x22);
     let size = capture::encode(
         &p,
         capture::BuildIdentity {
@@ -760,23 +793,30 @@ fn main() {
     .unwrap();
     let view = decoder.decode(&bytes[..size]).unwrap();
     let mut frame = AlignedFrame::boxed();
-    render_saved(&mut St7789Renderer::new(&mut frame.0), &view, 0, 6, p.diagnostics).unwrap();
+    render_saved(
+        &mut St7789Renderer::new(&mut frame.0),
+        &view,
+        0,
+        6,
+        p.state().diagnostics,
+    )
+    .unwrap();
     save_frame(directory, "saved-abnormal-termination-synthetic", &frame);
     p.event(Event::FailureContext {
-        revision: p.request.revision,
+        revision: p.state().request.revision,
         context: ConnectionFailureContext {
             local_error: None,
             disconnect_reason: Some(0x22),
         },
     });
-    p.fault_latch = FaultLatch::single(Fault::Probe);
+    p.state_mut().fault_latch = FaultLatch::single(Fault::Probe);
     save(directory, "termination-failure-synthetic", &p);
-    p.inspection.disconnect_reason = Some(0x16);
-    p.inspection.complete = true;
-    p.failure = None;
-    p.failure_context = ConnectionFailureContext::default();
-    p.error = ProbeError::None;
-    p.fault_latch = FaultLatch::EMPTY;
+    p.state_mut().inspection.disconnect_reason = Some(0x16);
+    p.state_mut().inspection.complete = true;
+    p.state_mut().failure = None;
+    p.state_mut().failure_context = ConnectionFailureContext::default();
+    p.state_mut().error = ProbeError::None;
+    p.state_mut().fault_latch = FaultLatch::EMPTY;
     {
         use capture_ui::{
             Action as CaptureAction,
@@ -798,12 +838,12 @@ fn main() {
         };
         let context = Context {
             save: SaveAvailability::Ready,
-            revision: p.request.revision,
+            revision: p.state().request.revision,
         };
         let CaptureAction::Refresh { id } = ui.input(CaptureInput::XHold, 2000, context).unwrap() else {
             panic!()
         };
-        save_slots(directory, "slots-loading-synthetic", &ui, p.diagnostics);
+        save_slots(directory, "slots-loading-synthetic", &ui, p.state().diagnostics);
         assert!(ui.complete(
             id,
             Completion::listed(
@@ -824,12 +864,12 @@ fn main() {
             ("erase-confirm-synthetic", CaptureInput::XShort, 2070),
         ] {
             assert_eq!(ui.input(input, at, context), None);
-            save_slots(directory, name, &ui, p.diagnostics);
+            save_slots(directory, name, &ui, p.state().diagnostics);
         }
         let CaptureAction::Reset { id, .. } = ui.input(CaptureInput::Click, 2080, context).unwrap() else {
             panic!()
         };
-        save_slots(directory, "resetting-synthetic", &ui, p.diagnostics);
+        save_slots(directory, "resetting-synthetic", &ui, p.state().diagnostics);
         assert!(ui.complete(id, Completion::reset()));
         assert_eq!(ui.input(CaptureInput::Turn(-1), 2090, context), None);
         let CaptureAction::Save {
@@ -838,7 +878,7 @@ fn main() {
         else {
             panic!()
         };
-        save_slots(directory, "saving-synthetic", &ui, p.diagnostics);
+        save_slots(directory, "saving-synthetic", &ui, p.state().diagnostics);
         assert!(ui.complete(
             id,
             Completion::saved(
@@ -852,13 +892,13 @@ fn main() {
                 },
             ),
         ));
-        save_slots(directory, "saved-slot-synthetic", &ui, p.diagnostics);
+        save_slots(directory, "saved-slot-synthetic", &ui, p.state().diagnostics);
         let CaptureAction::Load { id, .. } = ui.input(CaptureInput::Click, 2110, context).unwrap() else {
             panic!()
         };
-        save_slots(directory, "capture-loading-synthetic", &ui, p.diagnostics);
+        save_slots(directory, "capture-loading-synthetic", &ui, p.state().diagnostics);
         assert!(ui.complete(id, Completion::failed(UiError::Storage)));
-        save_slots(directory, "storage-error-synthetic", &ui, p.diagnostics);
+        save_slots(directory, "storage-error-synthetic", &ui, p.state().diagnostics);
         assert_eq!(ui.input(CaptureInput::Back, 2120, context), None);
         let CaptureAction::Refresh { id } = ui.input(CaptureInput::XHold, 3000, context).unwrap() else {
             panic!()
@@ -881,15 +921,15 @@ fn main() {
             ("blocked-erase-confirm-synthetic", CaptureInput::XShort, 3020),
         ] {
             assert_eq!(ui.input(input, at, context), None);
-            save_slots(directory, name, &ui, p.diagnostics);
+            save_slots(directory, name, &ui, p.state().diagnostics);
         }
     }
-    save_timeout_scenes(directory, p.diagnostics);
-    save_identity_scenes(directory, p.diagnostics);
-    save_collection_scenes(directory, p.diagnostics);
+    save_timeout_scenes(directory, p.state().diagnostics);
+    save_identity_scenes(directory, p.state().diagnostics);
+    save_collection_scenes(directory, p.state().diagnostics);
     // Deliberately fabricated failure, not a diagnosis of any physical peer.
     p.event(Event::Failure {
-        revision: p.request.revision,
+        revision: p.state().request.revision,
         failure: InspectionFailure {
             stage: FailureStage::Characteristics,
             reason: FailureReason::Att(0x0E),
@@ -900,7 +940,7 @@ fn main() {
         },
     });
     save(directory, "failure-synthetic", &p);
-    p.failure = Some(InspectionFailure {
+    p.state_mut().failure = Some(InspectionFailure {
         stage: FailureStage::Characteristics,
         reason: FailureReason::DeclarationOrder,
         range: Some((1, 6)),
@@ -908,18 +948,18 @@ fn main() {
         rejected: Some(RejectedDeclaration::from_wire(6, &[2, 7, 0, 0x29, 0x2A])),
         elapsed_ms: Some(119),
     });
-    p.fault_latch = FaultLatch::single(Fault::Probe);
-    p.page = 0;
+    p.state_mut().fault_latch = FaultLatch::single(Fault::Probe);
+    p.state_mut().page = 0;
     save(directory, "rejected-declaration-synthetic", &p);
-    p.page = 1;
+    p.state_mut().page = 1;
     save(directory, "rejected-context-synthetic", &p);
     assert!(matches!(
         p.input(Input::Click, 12_000).map(|request| request.action),
         Some(Action::Inspect(_))
     ));
-    p.phase = RadioPhase::Paused;
+    p.state_mut().phase = RadioPhase::Paused;
     p.event(Event::Failure {
-        revision: p.request.revision,
+        revision: p.state().request.revision,
         failure: InspectionFailure {
             stage: FailureStage::Mtu,
             reason: FailureReason::Disconnected,
@@ -930,7 +970,7 @@ fn main() {
         },
     });
     p.event(Event::FailureContext {
-        revision: p.request.revision,
+        revision: p.state().request.revision,
         context: ConnectionFailureContext {
             local_error: Some(FailureReason::InvalidValue),
             disconnect_reason: Some(0x16),
@@ -943,10 +983,10 @@ fn main() {
         phase: RadioPhase::Fault,
         error: ProbeError::Cleanup,
     });
-    p.dropped_reports = 31;
-    p.catalog.overflow_reports = 8;
+    p.state_mut().dropped_reports = 31;
+    *p.state_mut().catalog.overflow_reports_mut() = 8;
     save(directory, "fault-synthetic", &p);
-    p.catalog = Catalog::new();
+    p.state_mut().catalog = Catalog::new();
     save(directory, "empty-fault-synthetic", &p);
     let pause = p.input(Input::Back, 12_000).unwrap();
     p.event(Event::State {
@@ -955,7 +995,7 @@ fn main() {
         error: ProbeError::None,
     });
     save(directory, "empty-paused-synthetic", &p);
-    p.scan_diagnostics.record(ScanFailure {
+    p.state_mut().scan_diagnostics.record(ScanFailure {
         kind: ScanErrorKind::InvalidSize,
         revision: 7,
         index: 1,
@@ -965,16 +1005,16 @@ fn main() {
         declared_data_len: Some(31),
         at_ms: 11_000,
     });
-    p.malformed_reports = p.scan_diagnostics.total;
+    p.state_mut().malformed_reports = p.state().scan_diagnostics.total;
     assert_eq!(
         p.input(Input::Details, 12_000).map(|request| request.action),
         Some(Action::Scan(false))
     );
-    p.phase = RadioPhase::Paused;
+    p.state_mut().phase = RadioPhase::Paused;
     save(directory, "scan-errors-synthetic", &p);
-    p.page = page_count(&p) - 1;
+    p.state_mut().page = page_count(&p) - 1;
     save(directory, "scan-errors-lengths-synthetic", &p);
-    p.boot = Some(dashboard_core::health::reset::BootEvidence {
+    p.state_mut().boot = Some(dashboard_core::health::reset::BootEvidence {
         raw_reason: 1,
         boot_type: Some(0),
         previous: Some(dashboard_core::health::reset::ResetRecord {
@@ -986,7 +1026,7 @@ fn main() {
     });
     let pages = page_count(&p);
     for (index, page) in (0..pages).enumerate() {
-        p.page = page;
+        p.state_mut().page = page;
         save(directory, &format!("reset-evidence-{index}-synthetic"), &p);
     }
 }

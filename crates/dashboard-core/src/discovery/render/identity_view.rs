@@ -25,15 +25,15 @@ pub(super) fn details(
     };
     emit.formatted(format_args!(
         "Stage {} / cleanup {}",
-        stage_label(trial.stage),
-        cleanup_label(trial.cleanup)
+        stage_label(trial.metadata().stage),
+        cleanup_label(trial.metadata().cleanup)
     ));
-    emit.formatted(format_args!("Started at: {} ms", trial.started_at_ms));
-    emit.formatted(format_args!("Last stage at: {} ms", trial.updated_at_ms));
-    if let Some(at) = trial.ended_at_ms {
+    emit.formatted(format_args!("Started at: {} ms", trial.metadata().started_at_ms));
+    emit.formatted(format_args!("Last stage at: {} ms", trial.metadata().updated_at_ms));
+    if let Some(at) = trial.metadata().ended_at_ms {
         emit.formatted(format_args!("Ended at: {at} ms"));
     }
-    if let Some(fault) = trial.fault.as_ref() {
+    if let Some(fault) = trial.metadata().fault.as_ref() {
         emit.formatted(format_args!("First failure: {}", stage_label(fault.stage)));
         emit.formatted(format_args!("Failure observed: {} ms", fault.at_ms));
         emit.formatted(format_args!("Failure: {}", reason_label(fault.reason)));
@@ -71,7 +71,7 @@ pub(super) fn details(
     }
     vendor_rows(trial, emit);
     channel_rows(trial, emit);
-    if let Some(at) = trial.request_submitted_at_ms {
+    if let Some(at) = trial.metadata().request_submitted_at_ms {
         emit.formatted(format_args!("INFO submitted: {at} ms"));
         emit.text("TX: 1F 11 00 00 / not peer acknowledgment");
     } else {
@@ -79,12 +79,13 @@ pub(super) fn details(
     }
     emit.formatted(format_args!(
         "RX {} bytes / {} SDUs",
-        trial.observed_bytes, trial.sdu_count
+        trial.metadata().observed_bytes,
+        trial.metadata().sdu_count
     ));
-    if trial.sdu_count == 0 {
+    if trial.metadata().sdu_count == 0 {
         emit.text("Largest SDU: unavailable");
     } else {
-        emit.formatted(format_args!("Largest SDU: {} bytes", trial.max_sdu_bytes));
+        emit.formatted(format_args!("Largest SDU: {} bytes", trial.metadata().max_sdu_bytes));
     }
     emit.text(if trial.raw_incomplete() {
         "RX HEX / retained prefix only"
@@ -231,7 +232,7 @@ fn channel_rows(
     trial: &Evidence,
     emit: &mut EvidenceLines<'_>,
 ) {
-    if let Some(channel) = trial.channel.as_ref() {
+    if let Some(channel) = trial.metadata().channel.as_ref() {
         emit.formatted(format_args!(
             "Offered RX MTU/MPS: {}/{}",
             channel.offered_mtu, channel.offered_mps
@@ -255,7 +256,7 @@ fn vendor_rows(
     trial: &Evidence,
     emit: &mut EvidenceLines<'_>,
 ) {
-    for (uuid, observed) in VENDOR_UUIDS.iter().zip(&trial.vendor_values) {
+    for (uuid, observed) in VENDOR_UUIDS.iter().zip(&trial.metadata().vendor_values) {
         emit.formatted(format_args!("VENDOR READ {uuid:04X} / raw, uninterpreted"));
         if let Some(reading) = observed.as_ref() {
             emit.formatted(format_args!(
@@ -298,7 +299,7 @@ mod tests {
     #[test]
     fn fault_payloads_use_separate_exact_technical_rows() -> Result<(), Message> {
         let mut evidence = Evidence::new(0);
-        evidence.fault = Some(Fault {
+        evidence.metadata_mut().fault = Some(Fault {
             stage: Stage::AwaitingInfo,
             at_ms: u64::MAX,
             reason: Reason::Protocol(DecodeError::Remote(0xEF)),
@@ -312,7 +313,7 @@ mod tests {
                 .iter()
                 .any(|row| row == "Failure observed: 18446744073709551615 ms")
         );
-        evidence.fault.as_mut().checked()?.reason = Reason::Transport(TransportFault {
+        evidence.metadata_mut().fault.as_mut().checked()?.reason = Reason::Transport(TransportFault {
             domain: TransportDomain::L2cap,
             code: None,
             partial_send: true,
@@ -351,9 +352,9 @@ mod tests {
                 (CleanupOutcome::TimedOut, "TimedOut"),
             ] {
                 let mut evidence = Evidence::new(u64::MAX);
-                evidence.stage = stage;
-                evidence.cleanup = cleanup;
-                evidence.fault = Some(Fault {
+                evidence.metadata_mut().stage = stage;
+                evidence.metadata_mut().cleanup = cleanup;
+                evidence.metadata_mut().fault = Some(Fault {
                     stage,
                     reason: Reason::TimedOut,
                     at_ms: u64::MAX,
@@ -391,7 +392,7 @@ mod tests {
             (Reason::CleanupTimedOut, "CleanupTimedOut"),
             (Reason::CleanupFailed, "CleanupFailed"),
         ] {
-            evidence.fault = Some(Fault {
+            evidence.metadata_mut().fault = Some(Fault {
                 stage: Stage::Closing,
                 reason,
                 at_ms: 0,
@@ -412,7 +413,7 @@ mod tests {
             (DecodeError::InvalidUtf8, "InvalidUtf8"),
             (DecodeError::ControlCharacter, "ControlCharacter"),
         ] {
-            evidence.fault = Some(Fault {
+            evidence.metadata_mut().fault = Some(Fault {
                 stage: Stage::AwaitingInfo,
                 reason: Reason::Protocol(error),
                 at_ms: 0,
@@ -439,7 +440,7 @@ mod tests {
         let mut evidence = Evidence::new(0);
         for byte in 0..=u8::MAX {
             for error in [DecodeError::Remote(byte), DecodeError::UnexpectedType(byte)] {
-                evidence.fault = Some(Fault {
+                evidence.metadata_mut().fault = Some(Fault {
                     stage: Stage::AwaitingInfo,
                     reason: Reason::Protocol(error),
                     at_ms: 0,
@@ -460,7 +461,7 @@ mod tests {
         ] {
             for code in [None, Some(0), Some(1), Some(0xFF), Some(0x100), Some(u16::MAX)] {
                 for partial_send in [false, true] {
-                    evidence.fault = Some(Fault {
+                    evidence.metadata_mut().fault = Some(Fault {
                         stage: Stage::SendingInfo,
                         at_ms: 0,
                         reason: Reason::Transport(TransportFault {
@@ -525,7 +526,7 @@ mod tests {
         ] {
             let channel = ChannelParameters { peer_mtu, ..offered };
             check!(channel.valid());
-            trial.channel = Some(channel);
+            trial.metadata_mut().channel = Some(channel);
             let mut observed = Vec::<Message>::new();
             channel_rows(
                 &trial,
@@ -569,7 +570,7 @@ mod tests {
             (ReadResult::Unavailable, "Unavailable"),
             (ReadResult::Error, "Error"),
         ] {
-            evidence.vendor_values[0] = Some(InfoValue {
+            evidence.metadata_mut().vendor_values[0] = Some(InfoValue {
                 service_start: u16::MAX,
                 handle: u16::MAX,
                 uuid: 0x81,
@@ -631,8 +632,8 @@ mod tests {
     #[test]
     fn maximum_receive_counters_are_complete() -> Result<(), Message> {
         let mut evidence = Evidence::new(u64::MAX);
-        evidence.observed_bytes = u64::MAX;
-        evidence.sdu_count = u32::MAX;
+        evidence.metadata_mut().observed_bytes = u64::MAX;
+        evidence.metadata_mut().sdu_count = u32::MAX;
         let rows = rows(&evidence);
         check!(
             rows.iter()
@@ -651,7 +652,7 @@ mod tests {
     fn absent_sdu_is_distinct_from_observed_empty_sdu() -> Result<(), Message> {
         let mut evidence = Evidence::new(0);
         check!(rows(&evidence).iter().any(|entry| entry == "Largest SDU: unavailable"));
-        evidence.sdu_count = 1;
+        evidence.metadata_mut().sdu_count = 1;
         check!(rows(&evidence).iter().any(|entry| entry == "Largest SDU: 0 bytes"));
         Ok(())
     }
@@ -666,9 +667,9 @@ mod tests {
         let raw = b"\x1f\x91\x00\x09v\nm\nh\ns\nf";
         let mut evidence = Evidence::new(0);
         check!(evidence.restore_prefix(raw));
-        evidence.observed_bytes = u64::try_from(raw.len()).checked()?;
+        evidence.metadata_mut().observed_bytes = u64::try_from(raw.len()).checked()?;
         check!(rows(&evidence).iter().any(|entry| entry == "Vendor"));
-        evidence.observed_bytes += 1;
+        evidence.metadata_mut().observed_bytes += 1;
         let rows = rows(&evidence);
         check!(!rows.iter().any(|entry| entry == "Vendor"));
         check!(rows.iter().any(|entry| entry == "RX HEX / retained prefix only"));

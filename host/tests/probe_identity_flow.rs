@@ -301,8 +301,8 @@ fn initial_publication_obeys_connect_deadline_and_cancellation() {
         }
         assert_eq!(inspection.malformed, 0);
         let evidence = inspection.identity.unwrap();
-        assert_eq!(evidence.started_at_ms, 17);
-        assert_eq!(evidence.stage, Stage::Closing);
+        assert_eq!(evidence.metadata().started_at_ms, 17);
+        assert_eq!(evidence.metadata().stage, Stage::Closing);
     }
 }
 
@@ -505,15 +505,15 @@ fn database_out_of_sync_stops_identity_before_other_handles_or_info() {
         cleanup: session.cleanup()
     }));
     assert_eq!(session.outcome(), Some(Outcome::Failed(first_fault)));
-    assert_eq!(evidence.fault, Some(first_fault));
-    let value = evidence.vendor_values[0].unwrap();
+    assert_eq!(evidence.metadata().fault, Some(first_fault));
+    let value = evidence.metadata().vendor_values[0].unwrap();
     assert_eq!(value.handle, 12);
     assert_eq!(value.result, ReadResult::Error);
     assert_eq!(value.failure, Some(FailureReason::Att(0x12)));
     assert_eq!(value.value, dashboard_core::discovery::Payload::empty());
-    assert!(evidence.vendor_values[1..].iter().all(Option::is_none));
-    assert!(evidence.channel.is_none());
-    assert!(evidence.request_submitted_at_ms.is_none());
+    assert!(evidence.metadata().vendor_values[1..].iter().all(Option::is_none));
+    assert!(evidence.metadata().channel.is_none());
+    assert!(evidence.metadata().request_submitted_at_ms.is_none());
     assert!(!evidence.successful());
 }
 
@@ -748,7 +748,7 @@ fn cancelled_chunk_publication_can_flush_exact_evidence_during_cleanup() {
         assert!(evidence.apply(update));
     }
     assert_eq!(evidence.raw(), info());
-    assert_eq!(evidence.sdu_count, 1);
+    assert_eq!(evidence.metadata().sdu_count, 1);
     assert!(!evidence.raw_incomplete());
     assert_eq!(
         session.event(EPOCH, 2, SessionEvent::CleanupComplete(CleanupResult::Clean)),
@@ -819,7 +819,7 @@ fn final_info_publication_cannot_consume_the_collection_window() {
             assert!(evidence.apply(update));
         }
         assert_eq!(evidence.raw(), info());
-        assert_eq!(evidence.sdu_count, 1);
+        assert_eq!(evidence.metadata().sdu_count, 1);
         assert!(!evidence.raw_incomplete());
     }
 }
@@ -985,8 +985,8 @@ fn interrupted_send_exports_unconfirmed_completion_without_retry() {
         );
 
         let mut probe = Probe::new();
-        probe.identity_mode = true;
-        probe.catalog.observe(Advertisement::new(
+        probe.state_mut().identity_mode = true;
+        probe.state_mut().catalog.observe(Advertisement::new(
             Peer {
                 address: [1, 2, 3, 4, 5, 6],
                 random: false,
@@ -1000,35 +1000,41 @@ fn interrupted_send_exports_unconfirmed_completion_without_retry() {
             probe.input(Input::Click, 0).map(|request| request.action),
             Some(dashboard_core::discovery::Action::Inspect(_))
         ));
-        probe.phase = RadioPhase::Paused;
+        probe.state_mut().phase = RadioPhase::Paused;
         probe
+            .state_mut()
             .inspection
             .accept(InspectionItem::Identity(Update::Start { at_ms: 0 }));
-        probe.inspection.accept(InspectionItem::Service(Service {
+        probe.state_mut().inspection.accept(InspectionItem::Service(Service {
             start: 10,
             end: 30,
             uuid: uuid(0xFFF1),
         }));
         for (index, value) in [0x0081, 0x0082, 0xFFF2, 0xFFF3].into_iter().enumerate() {
-            probe.inspection.accept(InspectionItem::Characteristic(Characteristic {
-                service_start: 10,
-                declaration: 11 + index as u16 * 2,
-                handle: 12 + index as u16 * 2,
-                properties: 2,
-                uuid: uuid(value),
-            }));
+            probe
+                .state_mut()
+                .inspection
+                .accept(InspectionItem::Characteristic(Characteristic {
+                    service_start: 10,
+                    declaration: 11 + index as u16 * 2,
+                    handle: 12 + index as u16 * 2,
+                    properties: 2,
+                    uuid: uuid(value),
+                }));
         }
-        probe.inspection.stages = [true; 4];
+        probe.state_mut().inspection.stages = [true; 4];
         for update in updates.into_inner() {
-            probe.inspection.accept(InspectionItem::Identity(update));
+            probe.state_mut().inspection.accept(InspectionItem::Identity(update));
         }
-        assert_eq!(probe.inspection.malformed, 0);
+        assert_eq!(probe.state().inspection.malformed, 0);
         assert!(
             probe
+                .state()
                 .inspection
                 .identity
                 .as_ref()
                 .unwrap()
+                .metadata()
                 .request_submitted_at_ms
                 .is_none()
         );

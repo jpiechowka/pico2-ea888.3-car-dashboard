@@ -76,10 +76,10 @@ pub(super) fn row(
 ) {
     emit.formatted(format_args!(
         "ECU READ {:02}/28 / 22 {:04X}",
-        record.id.index().saturating_add(1),
-        record.id.did()
+        record.id().index().saturating_add(1),
+        record.id().did()
     ));
-    emit.text(record.id.label());
+    emit.text(record.id().label());
     if let Some(at) = record.attempted_at_ms() {
         emit.formatted(format_args!("Attempt: {at} ms"));
     } else {
@@ -90,7 +90,7 @@ pub(super) fn row(
         None if record.attempted_at_ms().is_some() => emit.text("Submission unknown / may have sent bytes"),
         None => {}
     }
-    match record.status {
+    match record.status() {
         Some(ReadStatus::Positive) => emit.text("Positive reply / ECU schema unqualified"),
         Some(ReadStatus::Negative(nrc)) => emit.formatted(format_args!("Negative reply: NRC 0x{nrc:02X}")),
         Some(ReadStatus::SessionNotDefault) => emit.text("Default session not established; stopped"),
@@ -101,14 +101,14 @@ pub(super) fn row(
     }
     emit.formatted(format_args!(
         "Pending: {} / raw {}/{} bytes",
-        record.pending,
-        record.raw.len(),
-        record.declared_len
+        record.pending(),
+        record.raw().len(),
+        record.declared_len()
     ));
-    if record.raw.len() != usize::from(record.declared_len) {
+    if record.raw().len() != usize::from(record.declared_len()) {
         emit.text("Incomplete retained prefix");
     }
-    hex(record.raw, emit);
+    hex(record.raw(), emit);
 }
 
 /// Appends terminal `record` prefix to `emit`; it is not a full transport or CAN transcript.
@@ -160,7 +160,7 @@ mod tests {
     /// Return the first mismatch or failed fixture operation with its source location.
     #[test]
     fn error_rows_match_prior_debug_for_every_variant_and_remote_byte() -> Result<(), Message> {
-        let mut value = Evidence::new(u64::MAX).summary;
+        let mut value = *Evidence::new(u64::MAX).summary();
         let errors = [
             Error::Stale,
             Error::State,
@@ -190,7 +190,7 @@ mod tests {
     /// Return the first mismatch or failed fixture operation with its source location.
     #[test]
     fn submission_and_cleanup_rows_match_prior_debug_labels() -> Result<(), Message> {
-        let mut value = Evidence::new(0).summary;
+        let mut value = *Evidence::new(0).summary();
         let commands = [Command::Voltage, Command::Open, Command::Arbitration, Command::Close];
         for command in commands
             .into_iter()

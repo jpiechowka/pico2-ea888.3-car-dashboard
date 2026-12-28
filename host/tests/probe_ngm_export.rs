@@ -21,8 +21,8 @@ use dashboard_host_validation::probe_captures::*;
 /// Returns an inspected synthetic peer whose advertised label differs from its INFO model.
 fn probe() -> Probe {
     let mut p = Probe::new();
-    p.identity_mode = true;
-    p.catalog.observe(Advertisement::new(
+    p.state_mut().identity_mode = true;
+    p.state_mut().catalog.observe(Advertisement::new(
         Peer {
             address: [1, 2, 3, 4, 5, 6],
             random: false,
@@ -36,7 +36,7 @@ fn probe() -> Probe {
         p.input(Input::Click, 20).map(|request| request.action),
         Some(Action::Inspect(_))
     ));
-    p.phase = RadioPhase::Paused;
+    p.state_mut().phase = RadioPhase::Paused;
     update(&mut p, Update::Start { at_ms: 20 });
     p
 }
@@ -45,9 +45,9 @@ fn update(
     p: &mut Probe,
     u: Update,
 ) {
-    let before = p.inspection.malformed;
-    p.inspection.accept(InspectionItem::Identity(u));
-    assert_eq!(p.inspection.malformed, before);
+    let before = p.state().inspection.malformed;
+    p.state_mut().inspection.accept(InspectionItem::Identity(u));
+    assert_eq!(p.state().inspection.malformed, before);
 }
 /// Returns a validated capture of synthetic `p` at boot100ms, never initiating discovery.
 fn encode(p: &Probe) -> Vec<u8> {
@@ -70,21 +70,23 @@ fn encode(p: &Probe) -> Vec<u8> {
 }
 /// Adds unique fresh service/readable declarations and four retained reads to `p`.
 fn vendor_reads(p: &mut Probe) {
-    p.inspection.accept(InspectionItem::Service(Service {
+    p.state_mut().inspection.accept(InspectionItem::Service(Service {
         start: 1,
         end: 30,
         uuid: Uuid::from_wire(&0xFFF1u16.to_le_bytes()).unwrap(),
     }));
     for (i, uuid) in VENDOR_UUIDS.into_iter().enumerate() {
-        p.inspection.accept(InspectionItem::Characteristic(Characteristic {
-            service_start: 1,
-            declaration: 2 + i as u16 * 3,
-            handle: 3 + i as u16 * 3,
-            properties: 2,
-            uuid: Uuid::from_wire(&uuid.to_le_bytes()).unwrap(),
-        }));
+        p.state_mut()
+            .inspection
+            .accept(InspectionItem::Characteristic(Characteristic {
+                service_start: 1,
+                declaration: 2 + i as u16 * 3,
+                handle: 3 + i as u16 * 3,
+                properties: 2,
+                uuid: Uuid::from_wire(&uuid.to_le_bytes()).unwrap(),
+            }));
     }
-    p.inspection.stages = [true; 4];
+    p.state_mut().inspection.stages = [true; 4];
     for (i, uuid) in VENDOR_UUIDS.into_iter().enumerate() {
         update(
             p,
@@ -181,8 +183,8 @@ fn legacy_exports_do_not_infer_identity_mode() {
         );
     }
     let mut p = probe();
-    p.identity_mode = false;
-    p.inspection.identity = None;
+    p.state_mut().identity_mode = false;
+    p.state_mut().inspection.identity = None;
     let value = decode_json(&encode(&p)).unwrap();
     assert_eq!(value["identity_tool_mode"], false);
     assert!(value["ngm_identity"].is_null());
@@ -241,12 +243,12 @@ fn connection_error_exports_raw_domain_code_without_inventing_channel_or_reply()
 fn database_out_of_sync_retains_failed_vendor_read_in_capture_export() {
     let mut p = probe();
     vendor_reads(&mut p);
-    let evidence = p.inspection.identity.as_mut().unwrap();
-    let value = evidence.vendor_values[0].as_mut().unwrap();
+    let evidence = p.state_mut().inspection.identity.as_mut().unwrap();
+    let value = evidence.metadata_mut().vendor_values[0].as_mut().unwrap();
     value.result = ReadResult::Error;
     value.failure = Some(FailureReason::Att(0x12));
     value.value = Payload::empty();
-    evidence.vendor_values[1..].fill(None);
+    evidence.metadata_mut().vendor_values[1..].fill(None);
     update(
         &mut p,
         Update::Stage {
@@ -288,7 +290,14 @@ fn partial_and_negative_replies_preserve_raw_failures() {
         let mut p = probe();
         vendor_reads(&mut p);
         reply(&mut p, raw);
-        let v = p.inspection.identity.as_mut().unwrap().vendor_values[0]
+        let v = p
+            .state_mut()
+            .inspection
+            .identity
+            .as_mut()
+            .unwrap()
+            .metadata_mut()
+            .vendor_values[0]
             .as_mut()
             .unwrap();
         v.result = ReadResult::Protected;

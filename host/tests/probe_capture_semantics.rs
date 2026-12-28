@@ -19,7 +19,7 @@ use dashboard_core::discovery::*;
 /// panics.
 fn probe() -> Probe {
     let mut p = Probe::new();
-    p.catalog.observe(Advertisement::new(
+    p.state_mut().catalog.observe(Advertisement::new(
         Peer {
             address: [1; 6],
             random: false,
@@ -59,11 +59,11 @@ fn encode_probe(
 fn completion_without_all_stage_acknowledgments_is_not_complete() {
     let mut p = probe();
     p.event(Event::Complete {
-        revision: p.request.revision,
+        revision: p.state().request.revision,
         limited: false,
     });
     assert!(
-        !p.inspection.complete,
+        !p.state().inspection.complete,
         "zero completed stages cannot claim complete inventory"
     );
 }
@@ -71,7 +71,7 @@ fn completion_without_all_stage_acknowledgments_is_not_complete() {
 #[test]
 fn capture_rejects_complete_metadata_with_missing_stages() {
     let mut p = probe();
-    p.inspection.complete = true;
+    p.state_mut().inspection.complete = true;
     assert!(
         encode_probe(&p, 12).is_err(),
         "capture must reject contradictory completion"
@@ -81,7 +81,7 @@ fn capture_rejects_complete_metadata_with_missing_stages() {
 #[test]
 fn capture_rejects_reversed_boot_timeline() {
     let mut p = probe();
-    p.inspection.ended_at_ms = Some(9);
+    p.state_mut().inspection.ended_at_ms = Some(9);
     assert!(
         encode_probe(&p, 8).is_err(),
         "end/capture precede start and peer observation"
@@ -94,7 +94,7 @@ fn capture_rejects_reversed_boot_timeline() {
 fn global_scan_time_may_predate_peer_but_cannot_follow_capture() {
     let mut p = probe();
     for at_ms in [0, 9, 10, 12, 13] {
-        p.scan_diagnostics.last = Some(ScanFailure {
+        p.state_mut().scan_diagnostics.last = Some(ScanFailure {
             kind: ScanErrorKind::InvalidSize,
             revision: 1,
             index: 0,
@@ -106,7 +106,7 @@ fn global_scan_time_may_predate_peer_but_cannot_follow_capture() {
         });
         assert_eq!(encode_probe(&p, 12).is_ok(), at_ms <= 12, "scan at {at_ms}");
     }
-    p.scan_diagnostics.last.as_mut().unwrap().at_ms = 1001;
+    p.state_mut().scan_diagnostics.last.as_mut().unwrap().at_ms = 1001;
     let mut buffer = [0; 8192];
     let len = encode(
         &p,
@@ -139,10 +139,10 @@ fn global_scan_time_may_predate_peer_but_cannot_follow_capture() {
 #[test]
 fn passive_capture_rejects_orphan_cleanup_evidence() {
     let mut p = probe();
-    p.inspection = Inspection::new();
-    p.request.action = Action::Scan(false);
-    p.inspection.cleanup_complete = true;
-    p.inspection.disconnect_reason = Some(0x13);
+    p.state_mut().inspection = Inspection::new();
+    p.state_mut().request.action = Action::Scan(false);
+    p.state_mut().inspection.cleanup_complete = true;
+    p.state_mut().inspection.disconnect_reason = Some(0x13);
     assert!(
         encode_probe(&p, 12).is_err(),
         "passive capture cannot claim connection cleanup"
@@ -153,26 +153,28 @@ fn passive_capture_rejects_orphan_cleanup_evidence() {
 fn live_model_rejects_crossing_characteristic_declaration_ranges() {
     let mut p = probe();
     let uuid = Uuid::from_wire(&[0x0A, 0x18]).unwrap();
-    p.inspection.accept(InspectionItem::Service(Service {
+    p.state_mut().inspection.accept(InspectionItem::Service(Service {
         start: 1,
         end: 20,
         uuid,
     }));
     for (declaration, handle) in [(2, 8), (4, 9)] {
-        p.inspection.accept(InspectionItem::Characteristic(Characteristic {
-            service_start: 1,
-            declaration,
-            handle,
-            properties: 2,
-            uuid,
-        }));
+        p.state_mut()
+            .inspection
+            .accept(InspectionItem::Characteristic(Characteristic {
+                service_start: 1,
+                declaration,
+                handle,
+                properties: 2,
+                uuid,
+            }));
     }
     assert_eq!(
-        p.inspection.characteristics.len(),
+        p.state().inspection.characteristics.len(),
         1,
         "live admission must agree with codec relations"
     );
-    assert_eq!(p.inspection.malformed, 1);
+    assert_eq!(p.state().inspection.malformed, 1);
     assert!(encode_probe(&p, 12).is_ok(), "valid prefix remains saveable");
 }
 
@@ -224,10 +226,10 @@ fn crc_valid_imports_reject_inconsistent_bookkeeping() {
 fn partial_failure_and_passive_snapshots_keep_valid_evidence() {
     let mut p = probe();
     assert!(encode_probe(&p, 12).is_ok(), "pending attempt has unavailable end/link");
-    p.failure = Some(InspectionFailure::new(FailureStage::Connect, FailureReason::Timeout));
-    p.error = ProbeError::Timeout;
-    p.inspection.ended_at_ms = Some(12);
-    p.inspection.cleanup_complete = true;
+    p.state_mut().failure = Some(InspectionFailure::new(FailureStage::Connect, FailureReason::Timeout));
+    p.state_mut().error = ProbeError::Timeout;
+    p.state_mut().inspection.ended_at_ms = Some(12);
+    p.state_mut().inspection.cleanup_complete = true;
     assert!(encode_probe(&p, 13).is_ok(), "failed attempt has no established link");
     assert_eq!(
         p.input(Input::Back, 14).map(|request| request.action),
@@ -245,18 +247,18 @@ fn partial_failure_and_passive_snapshots_keep_valid_evidence() {
 #[test]
 fn valid_completed_and_independently_limited_stages_remain_saveable() {
     let mut p = probe();
-    p.inspection.stages = [true, true, false, true];
-    p.inspection.omitted = 1;
+    p.state_mut().inspection.stages = [true, true, false, true];
+    p.state_mut().inspection.omitted = 1;
     assert!(
         encode_probe(&p, 12).is_ok(),
         "descriptor limit does not erase completed reads"
     );
-    p.inspection.stages = [true; 4];
-    p.inspection.omitted = 0;
+    p.state_mut().inspection.stages = [true; 4];
+    p.state_mut().inspection.omitted = 0;
     p.event(Event::Complete {
-        revision: p.request.revision,
+        revision: p.state().request.revision,
         limited: false,
     });
-    assert!(p.inspection.complete);
+    assert!(p.state().inspection.complete);
     assert!(encode_probe(&p, 12).is_ok());
 }

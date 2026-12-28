@@ -87,7 +87,7 @@ fn value(
     data: Payload<64>,
 ) {
     p.event(Event::Item {
-        revision: p.request.revision,
+        revision: p.state().request.revision,
         item: InspectionItem::Value(InfoValue {
             service_start: 1,
             handle: 3,
@@ -120,7 +120,7 @@ fn explicit_admitted_gap_name_is_retained_after_return_to_scan() {
     let mut p = inspecting(0x1800);
     value(&mut p, ReadResult::Ok, Payload::new(b"Light"));
     assert!(p.selected_device().unwrap().name().is_empty());
-    let revision = p.request.revision;
+    let revision = p.state().request.revision;
     end(&mut p, revision, 5);
     assert_eq!(p.selected_device().unwrap().name(), "Light");
     assert_eq!(
@@ -128,7 +128,7 @@ fn explicit_admitted_gap_name_is_retained_after_return_to_scan() {
         Some(Action::Scan(true))
     );
     p.event(Event::Report {
-        revision: p.request.revision,
+        revision: p.state().request.revision,
         report: report(PEER, ReportKind::Connectable, &[2, 1, 6], 7),
     });
     assert_eq!(p.selected_device().unwrap().name(), "Light");
@@ -137,7 +137,7 @@ fn explicit_admitted_gap_name_is_retained_after_return_to_scan() {
         Some(Action::Scan(true))
     );
     p.event(Event::Report {
-        revision: p.request.revision,
+        revision: p.state().request.revision,
         report: report(PEER, ReportKind::Connectable, &[2, 1, 6], 9),
     });
     assert!(p.selected_device().unwrap().name().is_empty());
@@ -156,7 +156,7 @@ fn failed_empty_truncated_foreign_or_stale_gap_evidence_does_not_name_peer() {
     ] {
         let mut p = inspecting(service);
         value(&mut p, result, data);
-        let revision = p.request.revision;
+        let revision = p.state().request.revision;
         end(&mut p, revision, 5);
         assert!(p.selected_device().unwrap().name().is_empty());
     }
@@ -220,10 +220,10 @@ fn gap_cache_borrows_read_without_changing_raw_storage_or_observation_times() {
     raw.len = 3;
     raw.bytes[..3].copy_from_slice(b"A\0Z");
     value(&mut p, ReadResult::Ok, raw);
-    let revision = p.request.revision;
+    let revision = p.state().request.revision;
     end(&mut p, revision, 20);
     assert_eq!(p.selected_device().unwrap().cached_name.unwrap().data, raw);
-    assert_eq!(p.inspection.values[0].value, raw);
+    assert_eq!(p.state().inspection.values[0].value, raw);
     assert_eq!(p.selected_device().unwrap().advertisement.as_slice(), &[2, 1, 6]);
     assert_eq!(p.selected_device().unwrap().last_seen_ms, 1);
     assert_eq!(p.selected_device().unwrap().name(), "A?Z");

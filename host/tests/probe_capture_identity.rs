@@ -42,10 +42,12 @@ fn probe(
         address: [0xC0, 0x12, 0x34, 0x56, 0x78, 0x9A],
         random: true,
     };
-    p.catalog
+    p.state_mut()
+        .catalog
         .observe(Advertisement::new(peer, ReportKind::Connectable, -44, adv, 1));
     if !response.is_empty() {
-        p.catalog
+        p.state_mut()
+            .catalog
             .observe(Advertisement::new(peer, ReportKind::ScanResponse, -45, response, 2));
     }
     assert!(matches!(
@@ -81,19 +83,21 @@ fn gap_name(
     name: &[u8],
     result: ReadResult,
 ) {
-    p.inspection.accept(InspectionItem::Service(Service {
+    p.state_mut().inspection.accept(InspectionItem::Service(Service {
         start: 1,
         end: 4,
         uuid: Uuid::from_wire(&[0, 0x18]).unwrap(),
     }));
-    p.inspection.accept(InspectionItem::Characteristic(Characteristic {
-        service_start: 1,
-        declaration: 2,
-        handle: 3,
-        properties: 2,
-        uuid: Uuid::from_wire(&[0, 0x2A]).unwrap(),
-    }));
-    p.inspection.accept(InspectionItem::Value(InfoValue {
+    p.state_mut()
+        .inspection
+        .accept(InspectionItem::Characteristic(Characteristic {
+            service_start: 1,
+            declaration: 2,
+            handle: 3,
+            properties: 2,
+            uuid: Uuid::from_wire(&[0, 0x2A]).unwrap(),
+        }));
+    p.state_mut().inspection.accept(InspectionItem::Value(InfoValue {
         service_start: 1,
         handle: 3,
         uuid: 0x2A00,
@@ -113,7 +117,8 @@ fn cached_packet_and_gap_names_agree_in_directory_and_export_without_fabricated_
     use dashboard_core::discovery::names::SavedIdentity;
     let mut p = probe(&ad(9, b"Light"), &[]);
     let peer = p.selected_device().unwrap().peer;
-    p.catalog
+    p.state_mut()
+        .catalog
         .observe(Advertisement::new(peer, ReportKind::Connectable, -60, &[2, 1, 6], 4));
     let data = bytes(&p);
     let capture = capture::decode(&data).unwrap();
@@ -127,7 +132,7 @@ fn cached_packet_and_gap_names_agree_in_directory_and_export_without_fabricated_
     let name = [b'A'; 64];
     gap_name(&mut p, &name, ReadResult::Ok);
     p.event(Event::InspectionEnd {
-        revision: p.request.revision,
+        revision: p.state().request.revision,
         at_ms: 10,
         cleanup_complete: true,
         disconnect_reason: Some(0x16),
@@ -140,7 +145,7 @@ fn cached_packet_and_gap_names_agree_in_directory_and_export_without_fabricated_
         p.input(Input::Details, 12).map(|request| request.action),
         Some(Action::Scan(false))
     );
-    assert!(p.inspection.values.is_empty());
+    assert!(p.state().inspection.values.is_empty());
     let data = bytes(&p);
     let capture = capture::decode(&data).unwrap();
     let saved = SavedIdentity::from_capture(&capture.view());
@@ -325,7 +330,7 @@ fn changed_bytes_and_observed_peer_type_change_identity_without_claiming_permane
     let p = probe(&ad(9, b"Device"), &[]);
     let a = identity(&p);
     let mut p = p;
-    p.inspection.link = Some(LinkInfo {
+    p.state_mut().inspection.link = Some(LinkInfo {
         connected_at_ms: 4,
         connect_elapsed_ms: 1,
         interval_us: 30000,
@@ -337,7 +342,7 @@ fn changed_bytes_and_observed_peer_type_change_identity_without_claiming_permane
     assert_eq!(a["device_key"], b["device_key"]);
     assert_ne!(a["capture_id"], b["capture_id"]);
     let mut public = Probe::new();
-    public.catalog.observe(Advertisement::new(
+    public.state_mut().catalog.observe(Advertisement::new(
         Peer {
             address: [0xC0, 0x12, 0x34, 0x56, 0x78, 0x9A],
             random: false,

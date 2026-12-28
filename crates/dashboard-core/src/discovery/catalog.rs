@@ -192,7 +192,7 @@ pub struct Catalog {
     /// Stable-order entries indexed by exact address and address type.
     devices: Vec<Device, 48>,
     /// Saturating count of reports rejected because a new peer could not fit.
-    pub overflow_reports: u32,
+    overflow_reports: u32,
 }
 impl Default for Catalog {
     /// Returns an empty catalogue with zero rejected-report count.
@@ -200,6 +200,31 @@ impl Default for Catalog {
     fn default() -> Self { Self::new() }
 }
 impl Catalog {
+    /// Returns the saturating count of new-peer reports rejected at capacity.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::Catalog;
+    /// assert_eq!(Catalog::new().overflow_reports(), 0, "no rejected reports");
+    /// ```
+    #[must_use = "Check whether the catalogue omitted new peers."]
+    #[inline]
+    pub const fn overflow_reports(&self) -> u32 { self.overflow_reports }
+
+    /// Borrows the overflow count for synthetic diagnostics without exposing catalogue storage.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::Catalog;
+    /// let mut catalog = Catalog::new();
+    /// *catalog.overflow_reports_mut() = 8;
+    /// assert_eq!(catalog.overflow_reports(), 8, "eight rejected reports");
+    /// ```
+    #[inline]
+    pub const fn overflow_reports_mut(&mut self) -> &mut u32 { &mut self.overflow_reports }
+
     /// Returns an empty catalogue with capacity for 48 peers and no overflow evidence.
     ///
     /// # Examples
@@ -208,7 +233,7 @@ impl Catalog {
     /// use dashboard_core::discovery::Catalog;
     /// let catalog = Catalog::new();
     /// assert!(catalog.devices().is_empty(), "no reports yet");
-    /// assert_eq!(catalog.overflow_reports, 0, "no losses");
+    /// assert_eq!(catalog.overflow_reports(), 0, "no losses");
     /// ```
     #[must_use = "Retain the catalogue to accumulate observations."]
     #[inline]

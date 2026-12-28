@@ -22,7 +22,8 @@ fn uuid(short: u16) -> Uuid { Uuid::from_wire(&short.to_le_bytes()).unwrap() }
 /// Returns a probe with `peer` advertised and explicit Inspect requested at 2ms; no radio traffic occurs.
 fn probe(peer: Peer) -> Probe {
     let mut p = Probe::new();
-    p.catalog
+    p.state_mut()
+        .catalog
         .observe(Advertisement::new(peer, ReportKind::Connectable, -44, &[], 1));
     assert_eq!(
         p.input(Input::Click, 2).map(|request| request.action),
@@ -67,7 +68,8 @@ fn service(
     end: u16,
     id: Uuid,
 ) {
-    p.inspection
+    p.state_mut()
+        .inspection
         .accept(InspectionItem::Service(Service { start, end, uuid: id }));
 }
 /// Offers `p` a characteristic for service `start`, declaration `declaration`, raw `props` and UUID `id`.
@@ -79,13 +81,15 @@ fn characteristic(
     props: u8,
     id: Uuid,
 ) {
-    p.inspection.accept(InspectionItem::Characteristic(Characteristic {
-        service_start: start,
-        declaration,
-        handle: declaration + 1,
-        properties: props,
-        uuid: id,
-    }));
+    p.state_mut()
+        .inspection
+        .accept(InspectionItem::Characteristic(Characteristic {
+            service_start: start,
+            declaration,
+            handle: declaration + 1,
+            properties: props,
+            uuid: id,
+        }));
 }
 /// Offers `p` a CCCD at `handle`, attached to `characteristic_handle` in service `start`; admission result is ignored.
 fn descriptor(
@@ -94,7 +98,7 @@ fn descriptor(
     characteristic_handle: u16,
     handle: u16,
 ) {
-    p.inspection.accept(InspectionItem::Descriptor(Descriptor {
+    p.state_mut().inspection.accept(InspectionItem::Descriptor(Descriptor {
         service_start: start,
         characteristic_handle,
         handle,
@@ -254,10 +258,10 @@ fn partial_omitted_or_malformed_inventory_is_explicit_even_with_useful_rows() {
     characteristic(&mut p, 1, 2, 0x10, uuid(0xFFF1));
     descriptor(&mut p, 1, 3, 4);
     assert_eq!(export(&p)["connection_handoff"]["inventory_complete"], false);
-    p.inspection.stages = [true; 4];
-    p.inspection.complete = true;
-    p.inspection.ended_at_ms = Some(50);
-    p.inspection.cleanup_complete = true;
+    p.state_mut().inspection.stages = [true; 4];
+    p.state_mut().inspection.complete = true;
+    p.state_mut().inspection.ended_at_ms = Some(50);
+    p.state_mut().inspection.cleanup_complete = true;
     let v = export(&p);
     assert_eq!(v["connection_handoff"]["inventory_complete"], true);
     assert_eq!(
@@ -269,11 +273,11 @@ fn partial_omitted_or_malformed_inventory_is_explicit_even_with_useful_rows() {
         "cccd_observed"
     );
     assert!(v["connection_handoff"]["profile"].is_null());
-    p.inspection.complete = false;
-    p.inspection.omitted = 1;
+    p.state_mut().inspection.complete = false;
+    p.state_mut().inspection.omitted = 1;
     assert_eq!(export(&p)["connection_handoff"]["inventory_complete"], false);
-    p.inspection.omitted = 0;
-    p.inspection.malformed = 1;
+    p.state_mut().inspection.omitted = 0;
+    p.state_mut().inspection.malformed = 1;
     assert_eq!(export(&p)["connection_handoff"]["inventory_complete"], false);
 }
 
@@ -291,7 +295,7 @@ fn database_hash_candidates_exclude_failed_truncated_or_invalid_length_reads() {
         characteristic(&mut p, 1, 2, 2, uuid(0x2B2A));
         let mut value = Payload::new(&[0x77; 16][..len]);
         value.truncated = truncated;
-        p.inspection.accept(InspectionItem::Value(InfoValue {
+        p.state_mut().inspection.accept(InspectionItem::Value(InfoValue {
             service_start: 1,
             handle: 3,
             uuid: 0x2B2A,
@@ -354,7 +358,7 @@ fn repeated_characteristic_aliases_in_a_single_service_remain_ambiguous() {
 #[test]
 fn advertisement_only_handoff_cannot_become_a_completed_connection_recipe() {
     let mut p = Probe::new();
-    p.catalog.observe(Advertisement::new(
+    p.state_mut().catalog.observe(Advertisement::new(
         Peer {
             address: [1; 6],
             random: false,
@@ -380,7 +384,7 @@ fn old_complete_flag_does_not_suppress_derived_abnormal_termination_assessment()
     let mut p = base();
     service(&mut p, 1, 5, uuid(0x1800));
     characteristic(&mut p, 1, 2, 2, uuid(0x2A00));
-    p.inspection.link = Some(LinkInfo {
+    p.state_mut().inspection.link = Some(LinkInfo {
         connected_at_ms: 3,
         connect_elapsed_ms: 1,
         interval_us: 30_000,
@@ -388,11 +392,11 @@ fn old_complete_flag_does_not_suppress_derived_abnormal_termination_assessment()
         supervision_timeout_us: 4_000_000,
         att_mtu: Some(23),
     });
-    p.inspection.stages = [true; 4];
-    p.inspection.complete = true;
-    p.inspection.ended_at_ms = Some(50);
-    p.inspection.cleanup_complete = true;
-    p.inspection.disconnect_reason = Some(0x22);
+    p.state_mut().inspection.stages = [true; 4];
+    p.state_mut().inspection.complete = true;
+    p.state_mut().inspection.ended_at_ms = Some(50);
+    p.state_mut().inspection.cleanup_complete = true;
+    p.state_mut().inspection.disconnect_reason = Some(0x22);
     let original = bytes(&p);
     let v = decode_json(&original).unwrap();
     assert_eq!(v["inspection"]["complete"], true, "retain the old firmware's raw claim");
@@ -436,7 +440,7 @@ fn termination_assessment_distinguishes_normal_missing_ingress_unconfirmed_and_c
         (Some(0x16), true, None, Some(0x22), "conflicting_reason", false),
     ] {
         let mut p = base();
-        p.inspection.link = Some(LinkInfo {
+        p.state_mut().inspection.link = Some(LinkInfo {
             connected_at_ms: 3,
             connect_elapsed_ms: 1,
             interval_us: 30_000,
@@ -444,10 +448,10 @@ fn termination_assessment_distinguishes_normal_missing_ingress_unconfirmed_and_c
             supervision_timeout_us: 4_000_000,
             att_mtu: Some(23),
         });
-        p.inspection.ended_at_ms = Some(50);
-        p.inspection.cleanup_complete = cleanup;
-        p.inspection.disconnect_reason = reason;
-        p.failure_context = ConnectionFailureContext {
+        p.state_mut().inspection.ended_at_ms = Some(50);
+        p.state_mut().inspection.cleanup_complete = cleanup;
+        p.state_mut().inspection.disconnect_reason = reason;
+        p.state_mut().failure_context = ConnectionFailureContext {
             local_error,
             disconnect_reason: context_reason,
         };
@@ -462,10 +466,10 @@ fn termination_assessment_distinguishes_normal_missing_ingress_unconfirmed_and_c
         assert_eq!(v["connection_handoff"]["enabled"], false);
     }
     let mut p = base();
-    p.inspection.ended_at_ms = Some(50);
-    p.inspection.cleanup_complete = true;
-    p.failure = Some(InspectionFailure::new(FailureStage::Connect, FailureReason::Timeout));
-    p.error = ProbeError::Timeout;
+    p.state_mut().inspection.ended_at_ms = Some(50);
+    p.state_mut().inspection.cleanup_complete = true;
+    p.state_mut().failure = Some(InspectionFailure::new(FailureStage::Connect, FailureReason::Timeout));
+    p.state_mut().error = ProbeError::Timeout;
     assert_eq!(
         export(&p)["inspection"]["termination_assessment"]["status"],
         "not_observed"

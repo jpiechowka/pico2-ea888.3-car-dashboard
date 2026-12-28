@@ -101,15 +101,16 @@ const fn error_copy(error: ProbeError) -> &'static str {
 }
 /// Returns current `probe` error text first, otherwise its latched fault header.
 fn status_copy(probe: &Probe) -> &'static str {
-    if probe.error != ProbeError::None {
-        return error_copy(probe.error);
+    if probe.state().error != ProbeError::None {
+        return error_copy(probe.state().error);
     }
-    probe.fault_latch.header()
+    probe.state().fault_latch.header()
 }
 /// Returns whether `probe`'s active request explicitly inspects its selected
 /// address/type identity; retained records alone do not establish a request.
 fn gatt_requested(probe: &Probe) -> bool {
     probe
+        .state()
         .request
         .action
         .peer()
@@ -124,8 +125,8 @@ fn control_hints(
     probe: &Probe,
     now_ms: u64,
 ) -> [&'static str; 2] {
-    if probe.screen == Screen::CollectionConfirm {
-        if probe.collection_confirmation.is_none() {
+    if probe.state().screen == Screen::CollectionConfirm {
+        if probe.collection_confirmation().is_none() {
             return [
                 "Confirmation expired / no request sent",
                 "Y: Back   Hold B 2s: New confirmation",
@@ -136,14 +137,14 @@ fn control_hints(
             "Y: Cancel / no collection request",
         ];
     }
-    let details = probe.screen == Screen::Details;
+    let details = probe.state().screen == Screen::Details;
     // These phases ignore both Inspect inputs; keep the footer honest while
     // the radio acknowledges stop/disconnect, including after cancellation.
     let busy = matches!(
-        probe.phase,
+        probe.state().phase,
         RadioPhase::Stopping | RadioPhase::Connecting | RadioPhase::Discovering | RadioPhase::Disconnecting
     );
-    let first = if probe.phase == RadioPhase::Fault {
+    let first = if probe.state().phase == RadioPhase::Fault {
         if details {
             "Turn/A/B: pages  GATT unavailable"
         } else {
@@ -162,7 +163,7 @@ fn control_hints(
             } else {
                 "Turn/A/B: select  Advert old; rescan"
             }
-        } else if probe.identity_mode {
+        } else if probe.state().identity_mode {
             if details {
                 "Turn/A/B: pages Click/X/Hold A 2s: INFO"
             } else {
@@ -205,24 +206,24 @@ fn secondary_hint(
             "Y: Back to scan"
         }
     } else if probe.selected_device().is_none() {
-        if probe.fault_latch != FaultLatch::EMPTY {
-            if matches!(probe.request.action, Action::Scan(true)) {
+        if probe.state().fault_latch != FaultLatch::EMPTY {
+            if matches!(probe.state().request.action, Action::Scan(true)) {
                 "X: Fault details  Y: Pause scan"
             } else {
                 "X: Fault details  Y: Resume scan"
             }
-        } else if probe.scan_diagnostics.last.is_some() {
-            if matches!(probe.request.action, Action::Scan(true)) {
+        } else if probe.state().scan_diagnostics.last.is_some() {
+            if matches!(probe.state().request.action, Action::Scan(true)) {
                 "X: Scan diagnostics  Y: Pause scan"
             } else {
                 "X: Scan diagnostics  Y: Resume scan"
             }
-        } else if matches!(probe.request.action, Action::Scan(true)) {
+        } else if matches!(probe.state().request.action, Action::Scan(true)) {
             "Y: Pause scan"
         } else {
             "Y: Resume scan"
         }
-    } else if matches!(probe.request.action, Action::Scan(true)) {
+    } else if matches!(probe.state().request.action, Action::Scan(true)) {
         "X: Advert only (fresh)  Y: Pause scan"
     } else {
         "X: Advert only (fresh)  Y: Resume scan"
@@ -1028,14 +1029,14 @@ fn peer_details(
         emit.text("When ready: Click/X connects + inspects GATT");
         return;
     }
-    let inspection = &probe.inspection;
+    let inspection = &probe.state().inspection;
     emit.text("GATT / EXPLICIT INSPECTION");
     emit.text("Advert age does not invalidate these records");
     emit.text(
         if inspection.complete && inspection.omitted == 0 && inspection.malformed == 0 {
             "Enumeration ended"
         } else {
-            match probe.phase {
+            match probe.state().phase {
                 RadioPhase::Stopping => "Waiting for scan / connection cleanup",
                 RadioPhase::Connecting => "Connecting to selected peer",
                 RadioPhase::Discovering => "GATT inspection in progress",
@@ -1102,50 +1103,50 @@ fn details(
     emit: &mut EvidenceLines<'_>,
 ) {
     if gatt_requested(probe)
-        && let Some(collection) = probe.inspection.collection.as_ref()
+        && let Some(collection) = probe.state().inspection.collection.as_ref()
     {
-        collection_view::summary(&collection.summary, emit);
+        collection_view::summary(collection.summary(), emit);
         for id in ReadId::ALL {
             collection_view::row(collection.row(id), emit);
         }
-        if let Some(kind) = collection.summary.terminal_kind {
+        if let Some(kind) = collection.summary().terminal_kind {
             collection_view::terminal(
                 capture::TerminalRef {
                     kind,
-                    declared_len: collection.summary.terminal_len,
+                    declared_len: collection.summary().terminal_len,
                     raw: collection.terminal(),
                 },
                 emit,
             );
         }
     }
-    if probe.identity_mode && gatt_requested(probe) {
-        identity_view::details(probe.inspection.identity.as_ref(), emit);
+    if probe.state().identity_mode && gatt_requested(probe) {
+        identity_view::details(probe.state().inspection.identity.as_ref(), emit);
     }
-    if let Some(failure) = probe.failure.as_ref().filter(|_| gatt_requested(probe)) {
+    if let Some(failure) = probe.state().failure.as_ref().filter(|_| gatt_requested(probe)) {
         emit.formatted(format_args!("GATT FAILURE / {}", failure.stage.label()));
         failure_details(failure, emit);
-        if let Some(error) = probe.failure_context.local_error {
+        if let Some(error) = probe.state().failure_context.local_error {
             if let Some(code) = error.code() {
                 emit.formatted(format_args!("Host ingress: {} 0x{code:02X}", error.label()));
             } else {
                 emit.formatted(format_args!("Host ingress: {}", error.label()));
             }
         }
-        match probe.failure_context.disconnect_reason {
+        match probe.state().failure_context.disconnect_reason {
             Some(code) => emit.formatted(format_args!("HCI disconnect: 0x{code:02X}")),
             None => emit.text("HCI disconnect: unavailable"),
         }
         emit.text("Partial records retained; Y returns to scan");
     }
     peer_details(probe, now, emit);
-    fault_details(Some(probe.fault_latch), emit);
-    boot_details(probe.boot, emit);
-    radio_clock_details(probe.radio_bus_hz, emit);
-    if probe.scan_diagnostics.last.is_some() {
+    fault_details(Some(probe.state().fault_latch), emit);
+    boot_details(probe.state().boot, emit);
+    radio_clock_details(probe.state().radio_bus_hz, emit);
+    if probe.state().scan_diagnostics.last.is_some() {
         emit.text("GLOBAL HCI SCAN ERRORS / since boot");
         emit.text("Not attributed to the selected device");
-        scan_details(&probe.scan_diagnostics, Some(now), emit);
+        scan_details(&probe.state().scan_diagnostics, Some(now), emit);
     }
 }
 /// Sends sanitized chunks of optional `source` and its exact provenance to
@@ -1251,7 +1252,7 @@ fn rejected_details(
     if let Some(declaration) = rejected {
         emit.formatted(format_args!(
             "Rejected decl {:04X} / {} bytes",
-            declaration.handle,
+            declaration.handle(),
             declaration.length()
         ));
         match declaration.value_handle() {
@@ -1324,26 +1325,26 @@ fn saved_details(
     }
     packet_observation(
         "Advertisement",
-        metadata.advertisement.observation,
+        metadata.advertisement.observation(),
         metadata.captured_at_ms,
         emit,
     );
     packet_bytes(
         "ADVERTISEMENT",
         metadata.advertisement.bytes(),
-        metadata.advertisement.truncated,
+        metadata.advertisement.truncated(),
         emit,
     );
     packet_observation(
         "Scan response",
-        metadata.response.observation,
+        metadata.response.observation(),
         metadata.captured_at_ms,
         emit,
     );
     packet_bytes(
         "SCAN RESPONSE",
         metadata.response.bytes(),
-        metadata.response.truncated,
+        metadata.response.truncated(),
         emit,
     );
     saved_gatt(view, emit);
@@ -1446,7 +1447,7 @@ fn saved_gatt(
 /// # use dashboard_core::discovery::{Advertisement, Peer, Probe, ReportKind};
 /// # use dashboard_core::discovery::capture::{BuildIdentity, BuildProfile, CaptureError, Decoder};
 /// # let mut probe = Probe::new();
-/// # probe.catalog.observe(Advertisement::new(
+/// # probe.state_mut().catalog.observe(Advertisement::new(
 /// #     Peer { address: [1; 6], random: false },
 /// #     ReportKind::Connectable, -40, &[2, 1, 6], 0,
 /// # ));
@@ -1581,7 +1582,7 @@ where
 /// # use dashboard_core::discovery::capture::{BuildIdentity, BuildProfile, CaptureError, Decoder};
 /// # use dashboard_core::discovery::{Advertisement, Peer, Probe, ReportKind};
 /// # let mut probe = Probe::new();
-/// # probe.catalog.observe(Advertisement::new(
+/// # probe.state_mut().catalog.observe(Advertisement::new(
 /// #     Peer {
 /// #         address: [1; 6],
 /// #         random: false,
@@ -1914,14 +1915,14 @@ fn live_body<D>(
 where
     D: DrawTarget<Color = Rgb565>,
 {
-    if probe.screen == Screen::CollectionConfirm {
+    if probe.state().screen == Screen::CollectionConfirm {
         page_rows(display, 0, |emit| confirmation_lines(probe, emit))?;
-    } else if probe.screen == Screen::List {
-        let devices = probe.catalog.devices();
-        let selected = probe.selected.min(devices.len().saturating_sub(1));
+    } else if probe.state().screen == Screen::List {
+        let devices = probe.state().catalog.devices();
+        let selected = probe.state().selected.min(devices.len().saturating_sub(1));
         let start = selected & !3_usize;
         if devices.is_empty() {
-            let (message, action) = empty_copy(probe.phase);
+            let (message, action) = empty_copy(probe.state().phase);
             text(display, 14, 94, message, WHITE)?;
             text(display, 14, 112, action, MUTED)?;
         }
@@ -1958,7 +1959,7 @@ where
         }
     } else {
         let pages = page_count(probe);
-        let page = probe.page.min(pages.saturating_sub(1));
+        let page = probe.state().page.min(pages.saturating_sub(1));
         text(
             display,
             10,
@@ -1969,9 +1970,9 @@ where
                     "{}  {}/{}",
                     if probe.selected_device().is_none() {
                         "SCAN DIAGNOSTICS"
-                    } else if matches!(probe.request.action, Action::Collect(_)) {
+                    } else if matches!(probe.state().request.action, Action::Collect(_)) {
                         "ADAPTER + ECU READS"
-                    } else if gatt_requested(probe) && probe.identity_mode {
+                    } else if gatt_requested(probe) && probe.state().identity_mode {
                         "GATT + ADAPTER IDENTITY"
                     } else if gatt_requested(probe) {
                         "ADVERTISEMENT + GATT"
@@ -2054,26 +2055,22 @@ pub fn render<D>(
 where
     D: DrawTarget<Color = Rgb565>,
 {
+    let state = probe.state();
     let mut scratch = String::new();
     {
         let mut clipped = target.clipped(&Rectangle::new(Point::zero(), Size::new(320, 240)));
         let display = &mut clipped;
         display.clear(BG)?;
         rect(display, 0, 0, 320, 3, RED)?;
-        font_text(
-            display,
-            Point::new(10, 7),
-            if probe.collection_enabled {
-                "NGM COLLECT"
-            } else if probe.identity_mode {
-                "NGM INFO"
-            } else {
-                "BLE PROBE"
-            },
-            WHITE,
-            &FONT_9X15,
-        )?;
-        let active = !matches!(probe.phase, RadioPhase::Paused | RadioPhase::Fault);
+        let title = if state.collection_enabled {
+            "NGM COLLECT"
+        } else if state.identity_mode {
+            "NGM INFO"
+        } else {
+            "BLE PROBE"
+        };
+        font_text(display, Point::new(10, 7), title, WHITE, &FONT_9X15)?;
+        let active = !matches!(state.phase, RadioPhase::Paused | RadioPhase::Fault);
         let spin = if active {
             match now_ms.checked_div(200).map(|phase| phase & 3) {
                 Some(0) => "|",
@@ -2089,18 +2086,18 @@ where
             display,
             112,
             10,
-            line_into(&mut scratch, format_args!("{spin} {:?}", probe.phase)),
+            line_into(&mut scratch, format_args!("{spin} {:?}", state.phase)),
             WHITE,
         )?;
     }
-    telemetry(target, probe.diagnostics, &mut scratch)?;
+    telemetry(target, state.diagnostics, &mut scratch)?;
     let mut clipped = target.clipped(&Rectangle::new(Point::zero(), Size::new(320, 240)));
     let display = &mut clipped;
     text(
         display,
         10,
         49,
-        if probe.screen == Screen::Details
+        if state.screen == Screen::Details
             && let Some(peer) = probe.selected_device()
         {
             line_into(
@@ -2108,14 +2105,15 @@ where
                 format_args!("{} / {}", peer.peer.to_string().as_str(), peer.peer.kind_label()),
             )
         } else {
+            let peer_count = state.catalog.devices().len();
             line_into(
                 &mut scratch,
                 format_args!(
                     "{}/{} peers lost:{} full:{}",
-                    probe.selected.saturating_add(1).min(probe.catalog.devices().len()),
-                    probe.catalog.devices().len(),
-                    probe.dropped_reports,
-                    probe.catalog.overflow_reports
+                    state.selected.saturating_add(1).min(peer_count),
+                    peer_count,
+                    state.dropped_reports,
+                    state.catalog.overflow_reports()
                 ),
             )
         },
@@ -2127,9 +2125,9 @@ where
         61,
         line_into(
             &mut scratch,
-            format_args!("{} HCIbad:{}", status_copy(probe), probe.malformed_reports),
+            format_args!("{} HCIbad:{}", status_copy(probe), state.malformed_reports),
         ),
-        if probe.error == ProbeError::None && probe.fault_latch.category() == ErrorLatch::None {
+        if state.error == ProbeError::None && state.fault_latch.category() == ErrorLatch::None {
             MUTED
         } else {
             RED
@@ -2144,14 +2142,14 @@ where
         display,
         8,
         228,
-        if probe.collection_enabled && probe.screen != Screen::CollectionConfirm {
+        if state.collection_enabled && state.screen != Screen::CollectionConfirm {
             "Hold B/X/Y 2s: ECU reads / slots / recover"
-        } else if probe.encoder_connected {
+        } else if state.encoder_connected {
             "Hold X 2s: slots | Hold Y 2s: recover"
         } else {
             "Hold X/Y 2s: slots/recover | NO ENCODER"
         },
-        if probe.encoder_connected { MUTED } else { RED },
+        if state.encoder_connected { MUTED } else { RED },
     )
 }
 
@@ -2161,7 +2159,7 @@ fn confirmation_lines(
     probe: &Probe,
     emit: &mut EvidenceLines<'_>,
 ) {
-    if probe.collection_confirmation.is_none() {
+    if probe.collection_confirmation().is_none() {
         emit.text("ECU READ CONFIRMATION EXPIRED");
         emit.text("No collection request was started");
         emit.text("Click is ignored until you leave this screen");
@@ -2350,12 +2348,12 @@ mod tests {
         use crate::ble::canyonero::collection::{Command, ReadStatus, SendState, Submission};
         use crate::ble::canyonero::reads::ReadId;
         let mut state = probe();
-        state.collection_enabled = true;
-        state.identity_mode = true;
-        state.phase = RadioPhase::Scanning;
+        state.state_mut().collection_enabled = true;
+        state.state_mut().identity_mode = true;
+        state.state_mut().phase = RadioPhase::Scanning;
         check_eq!(state.input(Input::Collect, 0), None);
-        check_eq!(state.screen, Screen::CollectionConfirm);
-        check_eq!(state.request, Request::INITIAL);
+        check_eq!(state.state().screen, Screen::CollectionConfirm);
+        check_eq!(state.state().request, Request::INITIAL);
         let mut rows = Vec::<Message>::new();
         confirmation_lines(
             &state,
@@ -2379,7 +2377,7 @@ mod tests {
         );
         check!(rows.iter().any(|entry| entry.contains("EXPIRED")));
         check!(control_hints(&state, 15_000)[0].contains("expired"));
-        let mut metadata = collection::Evidence::new(u64::MAX).summary;
+        let mut metadata = *collection::Evidence::new(u64::MAX).summary();
         metadata.adapter_mv = Some(u16::MAX);
         metadata.last_submission = Some(Submission {
             command: Command::FlowControl(ReadId::ChargeActuatorAcknowledgment),
@@ -2415,7 +2413,7 @@ mod tests {
         );
         check!(rows.iter().any(|entry| entry == "Last command: CTS for 2065"));
         check_eq!(
-            state.request,
+            state.state().request,
             Request::INITIAL,
             "rendering must never authorize traffic"
         );
@@ -2430,11 +2428,11 @@ mod tests {
     #[test]
     fn identity_details_preserve_configured_candidate_and_partial_failure() -> Result<(), Message> {
         let mut state = probe();
-        state.identity_mode = true;
+        state.state_mut().identity_mode = true;
         begin_inspection(&mut state)?;
-        state.phase = RadioPhase::Paused;
+        state.state_mut().phase = RadioPhase::Paused;
         let mut evidence = identity::Evidence::new(0);
-        evidence.fault = Some(canyonero::Fault {
+        evidence.metadata_mut().fault = Some(canyonero::Fault {
             stage: canyonero::Stage::OpeningCoc,
             reason: canyonero::Reason::Transport(canyonero::TransportFault {
                 domain: canyonero::TransportDomain::L2cap,
@@ -2443,7 +2441,7 @@ mod tests {
             }),
             at_ms: 1,
         });
-        state.inspection.identity = Some(evidence);
+        state.state_mut().inspection.identity = Some(evidence);
         let rows = lines(&state);
         check!(
             rows.iter()
@@ -2453,7 +2451,7 @@ mod tests {
         check!(rows.iter().any(|entry| entry == "Transport domain: L2CAP"));
         check!(rows.iter().any(|entry| entry == "Transport code: 0x0002"));
         check!(control_hints(&state, 0)[0].contains("INFO"));
-        check_eq!(state.request.revision, 2);
+        check_eq!(state.state().request.revision, 2);
         Ok(())
     }
     /// Checks cursor advance and reference pixels for every printable ASCII glyph in three fonts.
@@ -2655,7 +2653,7 @@ mod tests {
     fn old_advertisement_does_not_label_retained_gatt_as_stale() -> Result<(), Message> {
         let mut state = probe();
         begin_inspection(&mut state)?;
-        state.phase = RadioPhase::Paused;
+        state.state_mut().phase = RadioPhase::Paused;
         let hints = control_hints(&state, 30_001);
         check!(hints[0].contains("Advert old"));
         check!(!hints[0].contains("GATT stale"));
@@ -2671,7 +2669,7 @@ mod tests {
     fn link_stages_descriptor_and_exact_read_evidence_are_retained_in_lines() -> Result<(), Message> {
         let mut state = probe();
         begin_inspection(&mut state)?;
-        state.inspection.link = Some(LinkInfo {
+        state.state_mut().inspection.link = Some(LinkInfo {
             connected_at_ms: 123,
             connect_elapsed_ms: 456,
             interval_us: 30_000,
@@ -2679,8 +2677,9 @@ mod tests {
             supervision_timeout_us: 2_000_000,
             att_mtu: Some(247),
         });
-        state.inspection.stages = [true, true, false, false];
+        state.state_mut().inspection.stages = [true, true, false, false];
         state
+            .state_mut()
             .inspection
             .descriptors
             .push(Descriptor {
@@ -2691,6 +2690,7 @@ mod tests {
             })
             .checked()?;
         state
+            .state_mut()
             .inspection
             .values
             .push(InfoValue {
@@ -2727,6 +2727,7 @@ mod tests {
         let mut state = probe();
         begin_inspection(&mut state)?;
         state
+            .state_mut()
             .inspection
             .services
             .push(Service {
@@ -2736,6 +2737,7 @@ mod tests {
             })
             .checked()?;
         state
+            .state_mut()
             .inspection
             .characteristics
             .push(Characteristic {
@@ -2747,6 +2749,7 @@ mod tests {
             })
             .checked()?;
         state
+            .state_mut()
             .inspection
             .descriptors
             .push(Descriptor {
@@ -2757,6 +2760,7 @@ mod tests {
             })
             .checked()?;
         state
+            .state_mut()
             .inspection
             .values
             .push(InfoValue {
@@ -2769,7 +2773,7 @@ mod tests {
                 value: Payload::new(&[0xAB]),
             })
             .checked()?;
-        state.inspection.link = Some(LinkInfo {
+        state.state_mut().inspection.link = Some(LinkInfo {
             connected_at_ms: u64::MAX,
             connect_elapsed_ms: u32::MAX,
             interval_us: u32::MAX,
@@ -2777,8 +2781,8 @@ mod tests {
             supervision_timeout_us: u32::MAX,
             att_mtu: Some(517),
         });
-        state.dropped_reports = u32::MAX;
-        state.malformed_reports = u32::MAX;
+        state.state_mut().dropped_reports = u32::MAX;
+        state.state_mut().malformed_reports = u32::MAX;
         let mut bytes = [0; 8192];
         let len = capture::encode(
             &state,
@@ -3011,15 +3015,15 @@ mod tests {
             check_eq!(counted.count, rows.len());
         }
         let mut state = Probe::new();
-        state.fault_latch = FaultLatch::single(Fault::Scan);
+        state.state_mut().fault_latch = FaultLatch::single(Fault::Scan);
         check_eq!(status_copy(&state), "Slow red: scan errors");
-        state.error = ProbeError::Discovery;
+        state.state_mut().error = ProbeError::Discovery;
         check_eq!(status_copy(&state), "Discovery: failed; Y back");
-        state.error = ProbeError::None;
-        state.fault_latch = FaultLatch::single(Fault::Probe);
+        state.state_mut().error = ProbeError::None;
+        state.state_mut().fault_latch = FaultLatch::single(Fault::Probe);
         check_eq!(status_copy(&state), "Red: probe error");
-        state.fault_latch = FaultLatch::EMPTY;
-        state.malformed_reports = u32::MAX;
+        state.state_mut().fault_latch = FaultLatch::EMPTY;
+        state.state_mut().malformed_reports = u32::MAX;
         check_eq!(status_copy(&state), "Error:None");
         Ok(())
     }
@@ -3038,16 +3042,16 @@ mod tests {
             }),
         };
         check_eq!(probe.input(Input::Click, 0), Some(expected));
-        check_eq!(probe.request, expected);
-        check_eq!(probe.screen, Screen::Details);
-        check_eq!(probe.phase, RadioPhase::Stopping);
+        check_eq!(probe.state().request, expected);
+        check_eq!(probe.state().screen, Screen::Details);
+        check_eq!(probe.state().phase, RadioPhase::Stopping);
         Ok(())
     }
 
     /// Returns one public-address peer with flags, negative TX power, manufacturer and standard-service AD fields.
     fn probe() -> Probe {
         let mut state = Probe::new();
-        state.catalog.observe(Advertisement::new(
+        state.state_mut().catalog.observe(Advertisement::new(
             Peer {
                 address: [0; 6],
                 random: false,
@@ -3067,8 +3071,8 @@ mod tests {
     #[test]
     fn fault_ledger_keeps_every_source_visible_and_legacy_unknown() -> Result<(), Message> {
         let mut state = probe();
-        state.fault_latch = FaultLatch::from_parts(0x1FF, 7).checked()?;
-        state.radio_bus_hz = Some(2_500_000);
+        state.state_mut().fault_latch = FaultLatch::from_parts(0x1FF, 7).checked()?;
+        state.state_mut().radio_bus_hz = Some(2_500_000);
         let rows = lines(&state);
         check_eq!(status_copy(&state), "Red: timing");
         check!(
@@ -3087,9 +3091,10 @@ mod tests {
         );
         check_eq!(legacy.get(1).checked()?.as_str(), "Not recorded by this legacy capture");
         // A scan recorded first must not hide a later steady-red cause.
-        state.fault_latch = FaultLatch::from_parts(Fault::Scan.bit() | Fault::Encoder.bit(), 2).checked()?;
+        state.state_mut().fault_latch =
+            FaultLatch::from_parts(Fault::Scan.bit() | Fault::Encoder.bit(), 2).checked()?;
         check_eq!(status_copy(&state), "Red: encoder I2C");
-        state.catalog = Catalog::new();
+        state.state_mut().catalog = Catalog::new();
         check_eq!(control_hints(&state, 0)[1], "X: Fault details  Y: Pause scan");
         let refreshed = lines(&state);
         check!(refreshed.iter().any(|entry| entry == "Latched: encoder I2C"));
@@ -3108,12 +3113,14 @@ mod tests {
         let mut state = probe();
         let peer = state.selected_device().checked()?.peer;
         state
+            .state_mut()
             .catalog
             .observe(Advertisement::new(peer, ReportKind::Connectable, -50, b"\x03\x09TV", 1));
         state
+            .state_mut()
             .catalog
             .observe(Advertisement::new(peer, ReportKind::Connectable, -50, &[2, 1, 6], 2));
-        state.boot = Some(BootEvidence {
+        state.state_mut().boot = Some(BootEvidence {
             raw_reason: 1,
             boot_type: Some(0),
             previous: Some(ResetRecord {
@@ -3126,7 +3133,7 @@ mod tests {
         check!(rows.iter().any(|entry| entry == "Previous stage: radio startup"));
         check!(rows.iter().any(|entry| entry.contains("not proven reset cause")));
         check!(rows.iter().all(|entry| entry.is_ascii() && entry.len() * 6 <= 300));
-        state.boot = None;
+        state.state_mut().boot = None;
         let refreshed = lines(&state);
         check!(!refreshed.iter().any(|entry| entry == "Previous stage: radio startup"));
         Ok(())
@@ -3172,7 +3179,7 @@ mod tests {
         check!(rendered.iter().any(|entry| entry.contains("no connection")));
 
         state.event(Event::State {
-            revision: state.request.revision,
+            revision: state.state().request.revision,
             phase: RadioPhase::Paused,
             error: ProbeError::None,
         });
@@ -3187,7 +3194,7 @@ mod tests {
             (RadioPhase::Paused, "Partial / not completed"),
         ] {
             state.event(Event::State {
-                revision: state.request.revision,
+                revision: state.state().request.revision,
                 phase,
                 error: ProbeError::Timeout,
             });
@@ -3220,8 +3227,8 @@ mod tests {
             ] {
                 for now in [0, 30_000, 30_001] {
                     let mut state = probe();
-                    state.screen = screen;
-                    state.phase = phase;
+                    state.state_mut().screen = screen;
+                    state.state_mut().phase = phase;
                     let hints = control_hints(&state, now);
                     let accepts_inspect = state.input(Input::Click, now).is_some();
                     check_eq!(
@@ -3248,12 +3255,12 @@ mod tests {
     fn incomplete_or_malformed_inspection_never_claims_enumeration_ended() -> Result<(), Message> {
         let mut state = probe();
         begin_inspection(&mut state)?;
-        state.phase = RadioPhase::Paused;
-        state.inspection.complete = true;
+        state.state_mut().phase = RadioPhase::Paused;
+        state.state_mut().inspection.complete = true;
         check!(lines(&state).iter().any(|entry| entry == "Enumeration ended"));
         for (omitted, malformed) in [(1, 0), (0, 1)] {
-            state.inspection.omitted = omitted;
-            state.inspection.malformed = malformed;
+            state.state_mut().inspection.omitted = omitted;
+            state.state_mut().inspection.malformed = malformed;
             let rendered = lines(&state);
             check!(!rendered.iter().any(|entry| entry == "Enumeration ended"));
             check!(rendered.iter().any(|entry| entry == "Partial / not completed"));
@@ -3270,6 +3277,7 @@ mod tests {
         let mut state = probe();
         begin_inspection(&mut state)?;
         state
+            .state_mut()
             .inspection
             .values
             .push(InfoValue {
@@ -3329,7 +3337,7 @@ mod tests {
                 FailureReason::ValueHandle,
                 FailureReason::PeerMismatch,
             ] {
-                state.failure = Some(InspectionFailure {
+                state.state_mut().failure = Some(InspectionFailure {
                     stage,
                     reason,
                     range: Some((1, 0xFFFF)),
@@ -3362,7 +3370,7 @@ mod tests {
                 check!(rendered.iter().all(|entry| entry.is_ascii() && entry.len() * 6 <= 300));
             }
         }
-        state.failure = Some(InspectionFailure::new(
+        state.state_mut().failure = Some(InspectionFailure::new(
             FailureStage::ClientTask,
             FailureReason::Disconnected,
         ));
@@ -3371,7 +3379,7 @@ mod tests {
             !entry.contains("Stage elapsed") && !entry.contains("Query range") && !entry.contains("Last accepted")
         }));
         for code in 0..=u8::MAX {
-            state.failure_context = ConnectionFailureContext {
+            state.state_mut().failure_context = ConnectionFailureContext {
                 local_error: Some(FailureReason::Att(code)),
                 disconnect_reason: Some(code),
             };
@@ -3399,7 +3407,7 @@ mod tests {
     #[test]
     fn scan_evidence_keeps_maximum_counts_and_does_not_blame_a_peer() -> Result<(), Message> {
         let mut state = Probe::new();
-        state.scan_diagnostics = ScanDiagnostics {
+        state.state_mut().scan_diagnostics = ScanDiagnostics {
             total: u32::MAX,
             invalid_size: u32::MAX,
             invalid_value: u32::MAX,
@@ -3421,8 +3429,8 @@ mod tests {
                 action: Action::Scan(false),
             })
         );
-        check_eq!(state.screen, Screen::Details);
-        state.phase = RadioPhase::Paused;
+        check_eq!(state.state().screen, Screen::Details);
+        state.state_mut().phase = RadioPhase::Paused;
         let hints = control_hints(&state, 2);
         check!(hints[0].contains("pages") && !hints[0].contains("Click"));
         let mut updated = Vec::<Message>::new();
@@ -3468,9 +3476,15 @@ mod tests {
                 action: Action::Scan(true),
             })
         );
-        check_eq!(state.screen, Screen::List);
+        check_eq!(state.state().screen, Screen::List);
         check!(control_hints(&state, 2)[1].contains("X: Scan diagnostics"));
-        state.scan_diagnostics.last.as_mut().checked()?.declared_data_len = None;
+        state
+            .state_mut()
+            .scan_diagnostics
+            .last
+            .as_mut()
+            .checked()?
+            .declared_data_len = None;
         check!(
             lines(&state)
                 .iter()
@@ -3539,7 +3553,7 @@ mod tests {
     #[test]
     fn scan_observation_newer_than_ui_snapshot_has_unavailable_age() -> Result<(), Message> {
         let mut state = Probe::new();
-        state.scan_diagnostics.record(ScanFailure {
+        state.state_mut().scan_diagnostics.record(ScanFailure {
             kind: ScanErrorKind::InvalidSize,
             revision: 1,
             index: 0,

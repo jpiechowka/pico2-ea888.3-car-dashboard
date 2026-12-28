@@ -10,7 +10,8 @@
 //!     "channel not established"
 //! );
 //! assert_eq!(
-//!     evidence.request_submitted_at_ms, None,
+//!     evidence.metadata().request_submitted_at_ms,
+//!     None,
 //!     "no submitted request"
 //! );
 //! ```
@@ -139,7 +140,7 @@ impl ChannelParameters {
 /// let mut trial = Evidence::new(10);
 /// let early = Update::Sdu { length: 1 };
 /// assert!(!trial.apply(early), "no request yet");
-/// assert_eq!(trial.sdu_count, 0, "no recorded receive");
+/// assert_eq!(trial.metadata().sdu_count, 0, "no recorded receive");
 /// ```
 #[derive(Clone, Copy, Debug)]
 pub enum Update {
@@ -201,10 +202,34 @@ pub enum Update {
 /// use dashboard_core::discovery::identity::{Evidence, Update};
 /// let mut trial = Evidence::new(4);
 /// assert!(!trial.apply(Update::Start { at_ms: 5 }), "already started");
-/// assert_eq!(trial.started_at_ms, 4, "original start preserved");
+/// assert_eq!(
+///     trial.metadata().started_at_ms,
+///     4,
+///     "original start preserved"
+/// );
 /// ```
 #[derive(Clone, Copy, Debug)]
 pub struct Evidence {
+    /// Lifecycle, channel and vendor observations, separate from the retained stream.
+    metadata: Metadata,
+    /// Exact retained stream prefix; bytes beyond `raw_len` are not evidence.
+    raw: [u8; MAX_FRAME_BYTES],
+    /// Initialized prefix length in 0..=245 bytes.
+    raw_len: u8,
+}
+
+/// Identity observations without the private receive stream or its initialized length.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::identity::{Evidence, Metadata};
+/// let trial = Evidence::new(4);
+/// let metadata: &Metadata = trial.metadata();
+/// assert_eq!(metadata.started_at_ms, 4, "boot-relative milliseconds");
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct Metadata {
     /// Requested start in boot-relative milliseconds, including failed connection attempts.
     pub started_at_ms: u64,
     /// Latest non-reversing lifecycle timestamp, in boot-relative milliseconds.
@@ -231,10 +256,6 @@ pub struct Evidence {
     pub sdu_count: u32,
     /// Largest observed complete SDU in bytes; zero remains valid for an empty SDU.
     pub max_sdu_bytes: u16,
-    /// Exact retained stream prefix; bytes beyond `raw_len` are not evidence.
-    raw: [u8; MAX_FRAME_BYTES],
-    /// Initialized prefix length in 0..=245 bytes.
-    raw_len: u8,
 }
 
 impl Evidence {
@@ -247,29 +268,56 @@ impl Evidence {
     /// use dashboard_core::ble::canyonero::Stage;
     /// use dashboard_core::discovery::identity::Evidence;
     /// let trial = Evidence::new(3);
-    /// assert_eq!(trial.stage, Stage::Connecting, "initial stage");
-    /// assert_eq!(trial.updated_at_ms, 3, "start time");
+    /// assert_eq!(trial.metadata().stage, Stage::Connecting, "initial stage");
+    /// assert_eq!(trial.metadata().updated_at_ms, 3, "start time");
     /// ```
     #[must_use = "Retain this evidence for subsequent identity observations."]
     #[inline]
     pub const fn new(at_ms: u64) -> Self {
         Self {
-            started_at_ms: at_ms,
-            updated_at_ms: at_ms,
-            ended_at_ms: None,
-            stage: Stage::Connecting,
-            fault: None,
-            cleanup: CleanupOutcome::Pending,
-            vendor_values: [None; 4],
-            channel: None,
-            request_submitted_at_ms: None,
-            observed_bytes: 0,
-            sdu_count: 0,
-            max_sdu_bytes: 0,
+            metadata: Metadata {
+                started_at_ms: at_ms,
+                updated_at_ms: at_ms,
+                ended_at_ms: None,
+                stage: Stage::Connecting,
+                fault: None,
+                cleanup: CleanupOutcome::Pending,
+                vendor_values: [None; 4],
+                channel: None,
+                request_submitted_at_ms: None,
+                observed_bytes: 0,
+                sdu_count: 0,
+                max_sdu_bytes: 0,
+            },
             raw: [0; MAX_FRAME_BYTES],
             raw_len: 0,
         }
     }
+
+    /// Borrows the current identity observations without copying the vendor values.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::identity::Evidence;
+    /// assert_eq!(Evidence::new(4).metadata().ended_at_ms, None, "unfinished");
+    /// ```
+    #[must_use = "Inspect the lifecycle and channel observations."]
+    #[inline]
+    pub const fn metadata(&self) -> &Metadata { &self.metadata }
+
+    /// Borrows observations for reconstruction. Updates preserve the raw prefix and require validation.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::identity::Evidence;
+    /// let mut trial = Evidence::new(0);
+    /// trial.metadata_mut().observed_bytes = 1;
+    /// assert!(trial.raw_incomplete(), "observed byte was not retained");
+    /// ```
+    #[inline]
+    pub const fn metadata_mut(&mut self) -> &mut Metadata { &mut self.metadata }
 
     /// Returns the exact retained received prefix, at most 245 bytes, without interpretation.
     ///
@@ -345,12 +393,12 @@ impl Evidence {
     /// use dashboard_core::discovery::identity::Evidence;
     /// let mut trial = Evidence::new(0);
     /// assert!(!trial.raw_incomplete(), "no bytes observed");
-    /// trial.observed_bytes = 1;
+    /// trial.metadata_mut().observed_bytes = 1;
     /// assert!(trial.raw_incomplete(), "counted byte unavailable");
     /// ```
     #[must_use = "Check for missing data before interpreting the INFO response."]
     #[inline]
-    pub const fn raw_incomplete(&self) -> bool { self.observed_bytes > u64::from(self.raw_len) }
+    pub const fn raw_incomplete(&self) -> bool { self.metadata.observed_bytes > u64::from(self.raw_len) }
 
     /// Returns true only for one valid INFO frame, successful request submission,
     /// completed normal cleanup and no fault or omitted receive evidence.
@@ -374,20 +422,20 @@ impl Evidence {
     #[must_use = "Verify the response and cleanup before indicating success."]
     #[inline]
     pub fn successful(&self) -> bool {
-        if self.stage != Stage::Finished
-            || self.ended_at_ms.is_none()
-            || self.cleanup != CleanupOutcome::Clean
-            || self.fault.is_some()
-            || self.request_submitted_at_ms.is_none()
+        if self.metadata.stage != Stage::Finished
+            || self.metadata.ended_at_ms.is_none()
+            || self.metadata.cleanup != CleanupOutcome::Clean
+            || self.metadata.fault.is_some()
+            || self.metadata.request_submitted_at_ms.is_none()
             || self.raw_incomplete()
-            || !self.valid(self.updated_at_ms)
-            || self.channel.as_ref().is_none_or(|channel| {
+            || !self.valid(self.metadata.updated_at_ms)
+            || self.metadata.channel.as_ref().is_none_or(|channel| {
                 channel.local_mtu.is_none()
                     || channel.local_mps.is_none()
                     || channel.peer_mtu.is_none()
                     || channel.peer_mps.is_none()
             })
-            || self.vendor_values.iter().any(|slot| {
+            || self.metadata.vendor_values.iter().any(|slot| {
                 slot.as_ref().is_none_or(|value| {
                     value.result != ReadResult::Ok || value.failure.is_some() || value.value.truncated
                 })
@@ -450,7 +498,11 @@ impl Evidence {
     /// };
     /// assert!(trial.apply_ref(&end), "failed cleanup is evidence");
     /// assert!(!trial.apply_ref(&end), "already ended");
-    /// assert_eq!(trial.cleanup, CleanupOutcome::Failed, "original outcome");
+    /// assert_eq!(
+    ///     trial.metadata().cleanup,
+    ///     CleanupOutcome::Failed,
+    ///     "original outcome"
+    /// );
     /// ```
     #[must_use = "Check whether the borrowed observation was accepted."]
     #[inline]
@@ -458,7 +510,7 @@ impl Evidence {
         &mut self,
         update: &Update,
     ) -> bool {
-        if self.ended_at_ms.is_some() {
+        if self.metadata.ended_at_ms.is_some() {
             return false;
         }
         match *update {
@@ -466,22 +518,22 @@ impl Evidence {
             Update::Stage { stage, at_ms, fault } => {
                 if stage == Stage::Idle
                     || stage == Stage::Finished
-                    || stage_order(stage) < stage_order(self.stage)
-                    || (at_ms < self.updated_at_ms
+                    || stage_order(stage) < stage_order(self.metadata.stage)
+                    || (at_ms < self.metadata.updated_at_ms
                         && !fault.is_some_and(|reported| reported.reason == Reason::TimeReversed))
-                    || fault.is_some_and(|reported| reported.at_ms > (at_ms).max(self.updated_at_ms))
+                    || fault.is_some_and(|reported| reported.at_ms > (at_ms).max(self.metadata.updated_at_ms))
                 {
                     return false;
                 }
-                self.stage = stage;
-                self.updated_at_ms = (at_ms).max(self.updated_at_ms);
-                self.fault = self.fault.or(fault);
+                self.metadata.stage = stage;
+                self.metadata.updated_at_ms = (at_ms).max(self.metadata.updated_at_ms);
+                self.metadata.fault = self.metadata.fault.or(fault);
             }
             Update::Vendor(value) => {
                 let Some(index) = VENDOR_UUIDS.iter().position(|&uuid| uuid == value.uuid) else {
                     return false;
                 };
-                let Some(slot) = self.vendor_values.get_mut(index) else {
+                let Some(slot) = self.metadata.vendor_values.get_mut(index) else {
                     return false;
                 };
                 if slot.is_some()
@@ -496,22 +548,25 @@ impl Evidence {
                 if !parameters.valid() {
                     return false;
                 }
-                self.channel = Some(parameters);
+                self.metadata.channel = Some(parameters);
             }
             Update::RequestSubmitted { at_ms } => {
-                if self.request_submitted_at_ms.is_some() || at_ms < self.updated_at_ms || self.channel.is_none() {
+                if self.metadata.request_submitted_at_ms.is_some()
+                    || at_ms < self.metadata.updated_at_ms
+                    || self.metadata.channel.is_none()
+                {
                     return false;
                 }
-                self.request_submitted_at_ms = Some(at_ms);
-                self.updated_at_ms = at_ms;
+                self.metadata.request_submitted_at_ms = Some(at_ms);
+                self.metadata.updated_at_ms = at_ms;
             }
             Update::Sdu { length } => {
-                if self.request_submitted_at_ms.is_none() {
+                if self.metadata.request_submitted_at_ms.is_none() {
                     return false;
                 }
-                self.observed_bytes = self.observed_bytes.saturating_add(u64::from(length));
-                self.sdu_count = self.sdu_count.saturating_add(1);
-                self.max_sdu_bytes = self.max_sdu_bytes.max(length);
+                self.metadata.observed_bytes = self.metadata.observed_bytes.saturating_add(u64::from(length));
+                self.metadata.sdu_count = self.metadata.sdu_count.saturating_add(1);
+                self.metadata.max_sdu_bytes = self.metadata.max_sdu_bytes.max(length);
             }
             Update::Chunk { offset, bytes } => {
                 if offset != u16::from(self.raw_len) || bytes.len == 0 || bytes.len > 64 || bytes.truncated {
@@ -520,7 +575,7 @@ impl Evidence {
                 let Some(end) = self.raw_len.checked_add(bytes.len) else {
                     return false;
                 };
-                if u64::from(end) > self.observed_bytes {
+                if u64::from(end) > self.metadata.observed_bytes {
                     return false;
                 }
                 let Some(range) = self.raw.get_mut(usize::from(self.raw_len)..usize::from(end)) else {
@@ -530,13 +585,13 @@ impl Evidence {
                 self.raw_len = end;
             }
             Update::End { at_ms, cleanup } => {
-                if at_ms < self.updated_at_ms || cleanup == CleanupOutcome::Pending {
+                if at_ms < self.metadata.updated_at_ms || cleanup == CleanupOutcome::Pending {
                     return false;
                 }
-                self.updated_at_ms = at_ms;
-                self.ended_at_ms = Some(at_ms);
-                self.cleanup = cleanup;
-                self.stage = Stage::Finished;
+                self.metadata.updated_at_ms = at_ms;
+                self.metadata.ended_at_ms = Some(at_ms);
+                self.metadata.cleanup = cleanup;
+                self.metadata.stage = Stage::Finished;
             }
         }
         true
@@ -559,33 +614,44 @@ impl Evidence {
         &self,
         at_ms: u64,
     ) -> bool {
-        self.started_at_ms <= self.updated_at_ms
-            && self.updated_at_ms <= at_ms
-            && self.stage != Stage::Idle
-            && self.ended_at_ms.is_none_or(|end| end == self.updated_at_ms)
-            && (self.stage == Stage::Finished) == self.ended_at_ms.is_some()
-            && (self.cleanup != CleanupOutcome::Pending) == self.ended_at_ms.is_some()
-            && self.fault.is_none_or(|reported| {
-                reported.at_ms <= self.updated_at_ms
+        self.metadata.started_at_ms <= self.metadata.updated_at_ms
+            && self.metadata.updated_at_ms <= at_ms
+            && self.metadata.stage != Stage::Idle
+            && self
+                .metadata
+                .ended_at_ms
+                .is_none_or(|end| end == self.metadata.updated_at_ms)
+            && (self.metadata.stage == Stage::Finished) == self.metadata.ended_at_ms.is_some()
+            && (self.metadata.cleanup != CleanupOutcome::Pending) == self.metadata.ended_at_ms.is_some()
+            && self.metadata.fault.is_none_or(|reported| {
+                reported.at_ms <= self.metadata.updated_at_ms
                     && reported.stage != Stage::Idle
                     && reported.stage != Stage::Finished
             })
-            && self.channel.as_ref().is_none_or(ChannelParameters::valid)
-            && self
-                .request_submitted_at_ms
-                .is_none_or(|time| self.channel.is_some() && time >= self.started_at_ms && time <= self.updated_at_ms)
-            && usize::from(self.raw_len) <= MAX_FRAME_BYTES
-            && u64::from(self.raw_len) <= self.observed_bytes
-            && u64::from(self.max_sdu_bytes) <= self.observed_bytes
-            && (self.sdu_count != 0 || (self.observed_bytes == 0 && self.raw_len == 0 && self.max_sdu_bytes == 0))
-            && (self.sdu_count == 0 || self.request_submitted_at_ms.is_some())
-            && self.vendor_values.iter().zip(VENDOR_UUIDS).all(|(slot, uuid)| {
-                slot.as_ref().is_none_or(|value| {
-                    value.uuid == uuid
-                        && usize::from(value.value.len) <= 64
-                        && (value.result == ReadResult::Ok) == value.failure.is_none()
-                })
+            && self.metadata.channel.as_ref().is_none_or(ChannelParameters::valid)
+            && self.metadata.request_submitted_at_ms.is_none_or(|time| {
+                self.metadata.channel.is_some()
+                    && time >= self.metadata.started_at_ms
+                    && time <= self.metadata.updated_at_ms
             })
+            && usize::from(self.raw_len) <= MAX_FRAME_BYTES
+            && u64::from(self.raw_len) <= self.metadata.observed_bytes
+            && u64::from(self.metadata.max_sdu_bytes) <= self.metadata.observed_bytes
+            && (self.metadata.sdu_count != 0
+                || (self.metadata.observed_bytes == 0 && self.raw_len == 0 && self.metadata.max_sdu_bytes == 0))
+            && (self.metadata.sdu_count == 0 || self.metadata.request_submitted_at_ms.is_some())
+            && self
+                .metadata
+                .vendor_values
+                .iter()
+                .zip(VENDOR_UUIDS)
+                .all(|(slot, uuid)| {
+                    slot.as_ref().is_none_or(|value| {
+                        value.uuid == uuid
+                            && usize::from(value.value.len) <= 64
+                            && (value.result == ReadResult::Ok) == value.failure.is_none()
+                    })
+                })
     }
 }
 

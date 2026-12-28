@@ -13,7 +13,7 @@
 //!     "first report"
 //! );
 //! assert_eq!(
-//!     evidence.summary.adapter_mv,
+//!     evidence.summary().adapter_mv,
 //!     Some(12_500),
 //!     "adapter millivolts"
 //! );
@@ -35,7 +35,7 @@ pub const RAW_MAX: usize = 67;
 ///
 /// ```
 /// use dashboard_core::discovery::collection::{Evidence, Summary};
-/// let summary: Summary = Evidence::new(7).summary;
+/// let summary: Summary = *Evidence::new(7).summary();
 /// assert_eq!(summary.adapter_mv, None, "no voltage observation");
 /// assert!(!summary.valid(6), "cannot precede the start");
 /// ```
@@ -88,20 +88,20 @@ pub struct Summary {
 #[derive(Clone, Copy, Debug)]
 pub struct RowRef<'evidence> {
     /// Exact closed manifest entry; the capture also checks canonical ordering.
-    pub id: ReadId,
+    id: ReadId,
     /// Attempt, local submission and reply times in boot-relative milliseconds.
     /// Absent slots contain zero; presence is independent of every stored value.
     times: [u64; 3],
     /// Low three bits record timestamp presence in `times` order; other bits are zero.
     time_flags: u8,
     /// Correlated raw result, absent before a complete transport response.
-    pub status: Option<ReadStatus>,
+    status: Option<ReadStatus>,
     /// Accepted pending NRC78 count for this request, from zero through three.
-    pub pending: u8,
+    pending: u8,
     /// Full UDS response length announced before chunks, at most 67.
-    pub declared_len: u8,
+    declared_len: u8,
     /// Exact retained UDS prefix; shorter than `declared_len` explicitly means incomplete evidence.
-    pub raw: &'evidence [u8],
+    raw: &'evidence [u8],
 }
 
 /// One bounded row; compact timestamps use explicit presence flags instead of sentinel zero.
@@ -113,8 +113,8 @@ pub struct RowRef<'evidence> {
 /// use dashboard_core::discovery::collection::Row;
 /// let empty = Row::EMPTY;
 /// let first = empty.view(ReadId::ActiveSession);
-/// assert_eq!(first.status, None, "no response");
-/// assert!(first.raw.is_empty(), "no measurement bytes");
+/// assert_eq!(first.status(), None, "no response");
+/// assert!(first.raw().is_empty(), "no measurement bytes");
 /// ```
 #[derive(Clone, Copy, Debug)]
 pub struct Row {
@@ -155,7 +155,7 @@ impl Row {
     /// let row = Row::EMPTY;
     /// let view = row.view(ReadId::OdxIdentifier);
     /// assert_eq!(
-    ///     view.id,
+    ///     view.id(),
     ///     ReadId::OdxIdentifier,
     ///     "caller selects the manifest identity"
     /// );
@@ -191,7 +191,7 @@ impl Row {
 ///     at_ms: 4,
 /// };
 /// assert!(!evidence.apply(opened), "missing adapter voltage");
-/// assert_eq!(evidence.summary.handle, None, "no handle admitted");
+/// assert_eq!(evidence.summary().handle, None, "no handle admitted");
 /// ```
 #[derive(Clone, Copy, Debug)]
 pub enum Update {
@@ -298,7 +298,7 @@ pub enum Update {
 ///     "live observations must survive duplicate starts"
 /// );
 /// assert_eq!(
-///     storage.as_ref().map(|value| value.summary.started_at_ms),
+///     storage.as_ref().map(|value| value.summary().started_at_ms),
 ///     Some(10),
 ///     "original start"
 /// );
@@ -376,7 +376,7 @@ impl Storage {
     /// assert!(storage.as_ref().is_none(), "no borrowed observations");
     /// assert!(storage.start(9), "start");
     /// assert_eq!(
-    ///     storage.as_ref().map(|entry| entry.summary.started_at_ms),
+    ///     storage.as_ref().map(|entry| entry.summary().started_at_ms),
     ///     Some(9),
     ///     "resident metadata"
     /// );
@@ -470,11 +470,15 @@ impl Storage {
 ///     }),
 ///     "time reversed"
 /// );
-/// assert_eq!(evidence.summary.adapter_mv, None, "no observation retained");
+/// assert_eq!(
+///     evidence.summary().adapter_mv,
+///     None,
+///     "no observation retained"
+/// );
 /// ```
 pub struct Evidence {
     /// Small lifecycle and adapter-local metadata, independent of raw rows.
-    pub summary: Summary,
+    summary: Summary,
     /// Capacity 28, with exactly 28 initialized rows whenever Evidence is publicly accessible.
     /// Only private inactive Storage leaves this empty; callers cannot change its length.
     rows: heapless::Vec<Row, 28>,
@@ -484,6 +488,38 @@ pub struct Evidence {
     terminal_len: u16,
 }
 impl Evidence {
+    /// Borrows lifecycle and adapter observations without copying raw evidence.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::collection::Evidence;
+    /// assert_eq!(
+    ///     Evidence::new(7).summary().started_at_ms,
+    ///     7,
+    ///     "boot milliseconds"
+    /// );
+    /// ```
+    #[must_use = "Inspect the collection lifecycle and adapter observations."]
+    #[inline]
+    pub const fn summary(&self) -> &Summary { &self.summary }
+
+    /// Borrows summary fields without exposing row storage or the initialized terminal length.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::collection::Evidence;
+    /// let mut evidence = Evidence::new(7);
+    /// evidence.summary_mut().configured = true;
+    /// assert!(
+    ///     !evidence.successful(),
+    ///     "configuration alone is insufficient"
+    /// );
+    /// ```
+    #[inline]
+    pub const fn summary_mut(&mut self) -> &mut Summary { &mut self.summary }
+
     /// Returns an empty collection authorized at boot-relative `at_ms`, with all 28 rows available.
     /// Runtime Storage activation instead initializes resident rows individually, avoiding this large value.
     ///
@@ -492,8 +528,8 @@ impl Evidence {
     /// ```
     /// use dashboard_core::discovery::collection::Evidence;
     /// let evidence = Evidence::new(0);
-    /// assert_eq!(evidence.summary.started_at_ms, 0, "boot-relative origin");
-    /// assert_eq!(evidence.summary.ended_at_ms, None, "still active");
+    /// assert_eq!(evidence.summary().started_at_ms, 0, "boot-relative origin");
+    /// assert_eq!(evidence.summary().ended_at_ms, None, "still active");
     /// ```
     #[must_use = "Use the fresh evidence or row to retain observations."]
     #[inline]
@@ -565,7 +601,7 @@ impl Evidence {
     /// use dashboard_core::discovery::collection::Evidence;
     /// let evidence = Evidence::new(0);
     /// let row = evidence.row(ReadId::ActiveSession);
-    /// assert_eq!(row.id.did(), 0xF186, "session DID");
+    /// assert_eq!(row.id().did(), 0xF186, "session DID");
     /// assert_eq!(row.attempted_at_ms(), None, "not attempted");
     /// ```
     #[must_use = "Inspect the requested manifest entry."]
@@ -661,7 +697,7 @@ impl Evidence {
     /// assert!(evidence.apply(update), "first voltage");
     /// assert!(!evidence.apply(update), "duplicate");
     /// assert_eq!(
-    ///     evidence.summary.adapter_mv,
+    ///     evidence.summary().adapter_mv,
     ///     Some(12_300),
     ///     "original retained"
     /// );
@@ -960,7 +996,7 @@ impl Summary {
     ///
     /// ```
     /// use dashboard_core::discovery::collection::{Evidence, Summary};
-    /// let summary: Summary = Evidence::new(10).summary;
+    /// let summary: Summary = *Evidence::new(10).summary();
     /// assert!(summary.valid(10), "captured at start");
     /// assert!(!summary.valid(9), "future observation");
     /// ```
@@ -1042,6 +1078,76 @@ impl Summary {
 }
 
 impl<'evidence> RowRef<'evidence> {
+    /// Returns the manifest identifier associated with this row.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::ble::canyonero::reads::ReadId;
+    /// use dashboard_core::discovery::collection::RowRef;
+    /// let row = RowRef::new(ReadId::ActiveSession, [None; 3], None, 0, 0, &[]);
+    /// assert_eq!(row.id(), ReadId::ActiveSession, "unattempted session row");
+    /// ```
+    #[must_use = "Identify the manifest entry before interpreting the row."]
+    #[inline]
+    pub const fn id(&self) -> ReadId { self.id }
+
+    /// Returns the correlated result, or None before a complete response.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::ble::canyonero::reads::ReadId;
+    /// use dashboard_core::discovery::collection::RowRef;
+    /// let row = RowRef::new(ReadId::ActiveSession, [None; 3], None, 0, 0, &[]);
+    /// assert_eq!(row.status(), None, "unattempted session row");
+    /// ```
+    #[must_use = "Inspect the response outcome before using the bytes."]
+    #[inline]
+    pub const fn status(&self) -> Option<ReadStatus> { self.status }
+
+    /// Returns the NRC78 count. Admitted evidence permits at most three.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::ble::canyonero::reads::ReadId;
+    /// use dashboard_core::discovery::collection::RowRef;
+    /// let row = RowRef::new(ReadId::ActiveSession, [None; 3], None, 0, 0, &[]);
+    /// assert_eq!(row.pending(), 0, "unattempted session row");
+    /// ```
+    #[must_use = "Include pending replies in the transaction evidence."]
+    #[inline]
+    pub const fn pending(&self) -> u8 { self.pending }
+
+    /// Returns the announced UDS length in bytes, independent of the retained prefix.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::ble::canyonero::reads::ReadId;
+    /// use dashboard_core::discovery::collection::RowRef;
+    /// let row = RowRef::new(ReadId::ActiveSession, [None; 3], None, 0, 0, &[]);
+    /// assert_eq!(row.declared_len(), 0, "unattempted session row");
+    /// ```
+    #[must_use = "Compare the announced response size with the retained prefix."]
+    #[inline]
+    pub const fn declared_len(&self) -> u8 { self.declared_len }
+
+    /// Returns the original borrowed response prefix, which may be empty or incomplete.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::ble::canyonero::reads::ReadId;
+    /// use dashboard_core::discovery::collection::RowRef;
+    /// let row = RowRef::new(ReadId::ActiveSession, [None; 3], None, 0, 0, &[]);
+    /// assert!(row.raw().is_empty(), "unattempted session row");
+    /// ```
+    #[must_use = "Read the retained response without assuming it is complete."]
+    #[inline]
+    pub const fn raw(&self) -> &'evidence [u8] { self.raw }
+
     /// Returns an unvalidated view of `id` and borrowed `raw` bytes without retaining parser storage.
     /// `times` independently records attempt, local submission and reply boot-relative milliseconds;
     /// None differs from every Some value, including zero and `u64::MAX`. `status`, `pending` and
@@ -1054,7 +1160,7 @@ impl<'evidence> RowRef<'evidence> {
     /// use dashboard_core::ble::canyonero::reads::ReadId;
     /// use dashboard_core::discovery::collection::RowRef;
     /// let row = RowRef::new(ReadId::ActiveSession, [None; 3], None, 0, 0, &[]);
-    /// assert_eq!(row.id, ReadId::ActiveSession, "manifest identity");
+    /// assert_eq!(row.id(), ReadId::ActiveSession, "manifest identity");
     /// assert!(!row.complete(), "no response yet");
     /// ```
     #[must_use = "Use the fresh evidence or row to retain observations."]
@@ -1167,7 +1273,7 @@ impl<'evidence> RowRef<'evidence> {
     /// use dashboard_core::ble::canyonero::collection::ReadStatus;
     /// use dashboard_core::ble::canyonero::reads::ReadId;
     /// use dashboard_core::discovery::collection::RowRef;
-    /// let mut row = RowRef::new(
+    /// let row = RowRef::new(
     ///     ReadId::ActiveSession,
     ///     [Some(1); 3],
     ///     Some(ReadStatus::Positive),
@@ -1176,7 +1282,14 @@ impl<'evidence> RowRef<'evidence> {
     ///     &[0x62, 0xF1],
     /// );
     /// assert!(!row.complete(), "short prefix");
-    /// row.raw = &[0x62, 0xF1, 0x86, 1];
+    /// let row = RowRef::new(
+    ///     row.id(),
+    ///     [Some(1); 3],
+    ///     row.status(),
+    ///     0,
+    ///     4,
+    ///     &[0x62, 0xF1, 0x86, 1],
+    /// );
     /// assert!(row.complete(), "all four bytes retained");
     /// ```
     #[must_use = "Check whether the full response was retained."]
@@ -1192,7 +1305,7 @@ impl<'evidence> RowRef<'evidence> {
     /// ```
     /// use dashboard_core::ble::canyonero::reads::ReadId;
     /// use dashboard_core::discovery::collection::{Evidence, RowRef};
-    /// let summary = Evidence::new(0).summary;
+    /// let summary = *Evidence::new(0).summary();
     /// let row = RowRef::new(
     ///     ReadId::ActiveSession,
     ///     [Some(0), None, None],

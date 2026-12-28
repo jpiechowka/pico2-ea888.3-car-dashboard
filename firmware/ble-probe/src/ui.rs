@@ -20,11 +20,11 @@ pub(crate) async fn probe_ui_task_run() {
     /// The linked image gate still checks initializer stack use; init_with alone is not a guarantee.
     static MODEL: StaticCell<Probe> = StaticCell::new();
     let model = MODEL.init_with(Probe::new);
-    model.boot = Some(bridge::BOOT.receive().await);
-    model.identity_mode =
+    model.state_mut().boot = Some(bridge::BOOT.receive().await);
+    model.state_mut().identity_mode =
         crate::tool_kind() == crate::ToolKind::NgmIdentity || crate::tool_kind() == crate::ToolKind::NgmCollector;
-    model.collection_enabled = crate::tool_kind() == crate::ToolKind::NgmCollector;
-    model.radio_bus_hz = dashboard_core::ble::runtime::radio_bus_hz(embassy_rp::clocks::clk_sys_freq());
+    model.state_mut().collection_enabled = crate::tool_kind() == crate::ToolKind::NgmCollector;
+    model.state_mut().radio_bus_hz = dashboard_core::ble::runtime::radio_bus_hz(embassy_rp::clocks::clk_sys_freq());
     // Sole UI-owner state lives in place, like MODEL. Keeping these larger
     // values out of the async future avoids whole-future construction copies.
     /// Sole in-place saved-slot workflow, confirmations and request identities.
@@ -36,7 +36,7 @@ pub(crate) async fn probe_ui_task_run() {
     let mut bytes = Some(storage::ui_buffer());
     let mut length = 0;
     let mut last_frame = 0;
-    let start = metrics::snapshot_into(&mut model.diagnostics);
+    let start = metrics::snapshot_into(&mut model.state_mut().diagnostics);
     let mut fps = CompletionRate::new(start.at_us, start.completed);
     let mut last_resume = None;
     #[cfg(feature = "ngm-collector")]
@@ -44,14 +44,14 @@ pub(crate) async fn probe_ui_task_run() {
     loop {
         maintenance::UI_QUIET.store(maintenance::FRAME_INHIBIT.load(Ordering::SeqCst), Ordering::SeqCst);
         maintenance::ui_boundary(&mut last_resume).await;
-        let snapshot = metrics::snapshot_into(&mut model.diagnostics);
+        let snapshot = metrics::snapshot_into(&mut model.state_mut().diagnostics);
         let now = snapshot.at_us / 1000;
         if fps.sample(snapshot.at_us, snapshot.completed).is_err() {
             bridge::STATUS.record(crate::status::Fault::Timing);
             defmt::warn!("probe.metrics completion timeline reset");
             fps = CompletionRate::new(snapshot.at_us, snapshot.completed);
         }
-        model.diagnostics.fps = fps.latest(snapshot.at_us);
+        model.state_mut().diagnostics.fps = fps.latest(snapshot.at_us);
         let consumed = storage::UI_REPLY.consume(|reply| {
             if let Some(returned) = reply.buffer.take() {
                 assert!(bytes.is_none());
@@ -122,7 +122,7 @@ pub(crate) async fn probe_ui_task_run() {
             {
                 action_apply(action, captures, model, &mut bytes, decoder, now);
             }
-            model.page = model.page.min(discovery::page_count(model).saturating_sub(1));
+            model.state_mut().page = model.state().page.min(discovery::page_count(model).saturating_sub(1));
         }
         // Inputs use fresh observations; the earlier diagnostic snapshot can
         // precede a newly opened prompt and must not look like time reversal.
@@ -134,9 +134,9 @@ pub(crate) async fn probe_ui_task_run() {
         if bridge::EVENTS.is_empty()
             && let Some(revision) = collection_admission.take()
         {
-            let accepted = revision == model.request.revision
-                && model.inspection.collection.is_some()
-                && !model.cancel_collection
+            let accepted = revision == model.state().request.revision
+                && model.state().inspection.collection.is_some()
+                && !model.cancel_collection()
                 && capture::collection_fits(model, build_identity(), Instant::now().as_millis());
             bridge::COLLECTION_ADMITTED.signal((revision, accepted));
         }
@@ -150,12 +150,12 @@ pub(crate) async fn probe_ui_task_run() {
                 Err(_) => break,
             }
         }
-        model.dropped_reports = bridge::DROPPED_REPORTS.load(Ordering::Relaxed);
-        model.scan_diagnostics = bridge::SCAN_DIAGNOSTICS.lock(core::cell::Cell::get);
-        model.malformed_reports = model.scan_diagnostics.total;
-        model.encoder_connected = bridge::ENCODER_CONNECTED.load(Ordering::Relaxed);
+        model.state_mut().dropped_reports = bridge::DROPPED_REPORTS.load(Ordering::Relaxed);
+        model.state_mut().scan_diagnostics = bridge::SCAN_DIAGNOSTICS.lock(core::cell::Cell::get);
+        model.state_mut().malformed_reports = model.state().scan_diagnostics.total;
+        model.state_mut().encoder_connected = bridge::ENCODER_CONNECTED.load(Ordering::Relaxed);
         bridge::STATUS.publish(model, captures);
-        model.fault_latch = bridge::STATUS.fault_latch();
+        model.state_mut().fault_latch = bridge::STATUS.fault_latch();
         if !maintenance::FRAME_INHIBIT.load(Ordering::SeqCst)
             && now.saturating_sub(last_frame) >= 50
             && let Ok(frame) = bridge::FREE.try_receive()
@@ -177,15 +177,15 @@ pub(crate) async fn probe_ui_task_run() {
                             &view,
                             captures.selected(),
                             captures.page(),
-                            model.diagnostics,
+                            model.state().diagnostics,
                         );
                     } else {
                         bridge::STATUS.record(crate::status::Fault::Storage);
-                        let _ = discovery::render_slots(&mut renderer, captures, model.diagnostics);
+                        let _ = discovery::render_slots(&mut renderer, captures, model.state().diagnostics);
                     }
                 }
                 _ => {
-                    let _ = discovery::render_slots(&mut renderer, captures, model.diagnostics);
+                    let _ = discovery::render_slots(&mut renderer, captures, model.state().diagnostics);
                 }
             }
             let ready = bridge::ReadyFrame {
@@ -209,10 +209,10 @@ pub(crate) async fn probe_ui_task_run() {
 /// required; the revision binds any confirmation to that exact live generation.
 fn context(model: &Probe) -> cap::Context {
     cap::Context {
-        revision: model.request.revision,
+        revision: model.state().request.revision,
         save: if model.selected_device().is_none() {
             cap::SaveAvailability::NoPeer
-        } else if model.phase != RadioPhase::Paused {
+        } else if model.state().phase != RadioPhase::Paused {
             cap::SaveAvailability::Busy
         } else {
             cap::SaveAvailability::Ready
@@ -237,14 +237,14 @@ fn live_input_observed(
     observed_at: u64,
     now: u64,
 ) {
-    if matches!(input, Input::Recover) && model.phase == RadioPhase::Fault {
+    if matches!(input, Input::Recover) && model.state().phase == RadioPhase::Fault {
         bridge::RESET_REQUESTED.store(true, Ordering::Relaxed);
     }
     if let Some(request) = bridge::STATUS.input_observed(model, input, observed_at, now) {
         bridge::set_request(request);
     }
-    if model.cancel_collection {
-        bridge::cancel_collection(model.request.revision);
+    if model.cancel_collection() {
+        bridge::cancel_collection(model.state().request.revision);
     }
 }
 /// Applies confirmed capture `action` using `captures`, live `model`, affine
@@ -269,14 +269,14 @@ fn action_apply(
             return;
         }
         cap::Action::Refresh { id } => {
-            if model.screen == discovery::Screen::List && model.selected_device().is_some() {
+            if model.state().screen == discovery::Screen::List && model.selected_device().is_some() {
                 live_input_apply(model, Input::Details, now);
             }
             (id, storage::UiOperation::List, true)
         }
         cap::Action::Load { id, slot } => (id, storage::UiOperation::Load(slot), true),
         cap::Action::Reset { id, slot } => {
-            if !matches!(model.phase, RadioPhase::Paused | RadioPhase::Scanning) {
+            if !matches!(model.state().phase, RadioPhase::Paused | RadioPhase::Scanning) {
                 bridge::STATUS.capture_complete(captures, id, &cap::Completion::failed(cap::UiError::Busy));
                 return;
             }
@@ -288,12 +288,12 @@ fn action_apply(
             revision,
             overwrite,
         } => {
-            if model.request.revision != revision || context(model).save != cap::SaveAvailability::Ready {
+            if model.state().request.revision != revision || context(model).save != cap::SaveAvailability::Ready {
                 bridge::STATUS.capture_complete(captures, id, &cap::Completion::failed(cap::UiError::Changed));
                 return;
             }
             // Freeze the current atomic latch, not the previous rendered frame.
-            model.fault_latch = bridge::STATUS.fault_latch();
+            model.state_mut().fault_latch = bridge::STATUS.fault_latch();
             let result = bytes
                 .as_deref_mut()
                 .ok_or(capture::CaptureError::InvalidState)

@@ -124,11 +124,11 @@ impl Status {
             | Event::InspectionEnd { revision, .. }
             | Event::Complete { revision, .. } => *revision,
         };
-        if revision != model.request.revision {
+        if revision != model.state().request.revision {
             return;
         }
         if let Event::Report { report, .. } = event
-            && model.request.action == Action::Scan(true)
+            && model.state().request.action == Action::Scan(true)
             && report.kind != ReportKind::Other
             && (report.data.truncated || AdFields::new(report.data.as_slice()).any(|f| f.is_err()))
         {
@@ -146,10 +146,10 @@ impl Status {
         let enumeration_ended = matches!(event, Event::Complete { .. });
         model.event_ref(event);
         self.observe_probe(model);
-        if cleanup_failed && model.request.action.peer().is_some() {
+        if cleanup_failed && model.state().request.action.peer().is_some() {
             self.record(Fault::Probe);
         }
-        if enumeration_ended && model.request.action.peer().is_some() && !model.inspection.complete {
+        if enumeration_ended && model.state().request.action.peer().is_some() && !model.state().inspection.complete {
             self.record(Fault::Probe);
         }
     }
@@ -160,19 +160,20 @@ impl Status {
         &self,
         model: &Probe,
     ) {
-        let inspection = &model.inspection;
-        if model.error != ProbeError::None
-            || model.failure.is_some()
+        let inspection = &model.state().inspection;
+        if model.state().error != ProbeError::None
+            || model.state().failure.is_some()
             || inspection.malformed != 0
             || inspection.values.iter().any(|v| !valid_read(v))
             || inspection
                 .collection
                 .as_ref()
-                .is_some_and(|e| e.summary.fault.is_some() || (e.summary.ended_at_ms.is_some() && !e.successful()))
+                .is_some_and(|e| e.summary().fault.is_some() || (e.summary().ended_at_ms.is_some() && !e.successful()))
             || inspection.identity.as_ref().is_some_and(|i| {
-                i.fault.is_some()
-                    || (i.ended_at_ms.is_some() && !i.successful())
-                    || i.vendor_values
+                i.metadata().fault.is_some()
+                    || (i.metadata().ended_at_ms.is_some() && !i.successful())
+                    || i.metadata()
+                        .vendor_values
                         .iter()
                         .flatten()
                         .any(|v| v.result != ReadResult::Ok || v.failure.is_some())
@@ -180,12 +181,12 @@ impl Status {
         {
             self.record(Fault::Probe);
         }
-        if model.catalog.overflow_reports != 0
+        if model.state().catalog.overflow_reports() != 0
             || inspection.omitted != 0
             || inspection.values.iter().any(|v| v.value.truncated)
             || inspection.identity.as_ref().is_some_and(|i| {
-                i.vendor_values.iter().flatten().any(|v| v.value.truncated)
-                    || (i.ended_at_ms.is_some() && i.raw_incomplete())
+                i.metadata().vendor_values.iter().flatten().any(|v| v.value.truncated)
+                    || (i.metadata().ended_at_ms.is_some() && i.raw_incomplete())
             })
         {
             self.record(Fault::Capacity);
@@ -307,7 +308,7 @@ impl Status {
         model: &Probe,
         ui: &cap::CaptureUi,
     ) {
-        let activity = model.phase as u32
+        let activity = model.state().phase as u32
             | if ui.screen() == cap::Screen::Live && clean_probe(model) {
                 CLEAN
             } else {
@@ -377,20 +378,22 @@ impl Status {
 /// collection additionally requires all28 complete positive replies and actual
 /// cleanup. Standard inventory alone never establishes either success.
 fn clean_probe(model: &Probe) -> bool {
-    let i = &model.inspection;
-    !model.cancel_collection
+    let i = &model.state().inspection;
+    !model.cancel_collection()
         && model
+            .state()
             .request
             .action
             .peer()
             .is_some_and(|peer| model.selected_device().is_some_and(|d| d.peer == peer))
-        && model.error == ProbeError::None
-        && model.failure.is_none()
+        && model.state().error == ProbeError::None
+        && model.state().failure.is_none()
         && i.complete
         && i.cleanup_complete
         && dashboard_core::ble::termination::normal_reason(i.disconnect_reason)
-        && model.failure_context.local_error.is_none()
+        && model.state().failure_context.local_error.is_none()
         && model
+            .state()
             .failure_context
             .disconnect_reason
             .is_none_or(|code| Some(code) == i.disconnect_reason)
@@ -402,8 +405,8 @@ fn clean_probe(model: &Probe) -> bool {
             .zip(i.ended_at_ms)
             .is_some_and(|(start, end)| end >= start)
         && i.values.iter().all(|v| valid_read(v) && !v.value.truncated)
-        && (!model.identity_mode || i.identity.as_ref().is_some_and(|e| e.successful()))
-        && (!matches!(model.request.action, Action::Collect(_))
+        && (!model.state().identity_mode || i.identity.as_ref().is_some_and(|e| e.successful()))
+        && (!matches!(model.state().request.action, Action::Collect(_))
             || i.collection.as_ref().is_some_and(|e| e.successful()))
 }
 

@@ -276,12 +276,12 @@ fn write_row(
     row: RowRef<'_>,
 ) -> Result<(), CaptureError> {
     writer.record(5, |record| {
-        record.u8(u8::try_from(row.id.index()).map_err(|_overflow| CaptureError::InvalidData)?)?;
-        record.u16(row.id.did())?;
+        record.u8(u8::try_from(row.id().index()).map_err(|_overflow| CaptureError::InvalidData)?)?;
+        record.u16(row.id().did())?;
         record.opt_u64(row.attempted_at_ms())?;
         record.opt_u64(row.submitted_at_ms())?;
         record.opt_u64(row.completed_at_ms())?;
-        let (tag, nrc) = match row.status {
+        let (tag, nrc) = match row.status() {
             None => (0, 0),
             Some(ReadStatus::Positive) => (1, 0),
             Some(ReadStatus::Negative(code)) => (2, code),
@@ -289,10 +289,10 @@ fn write_row(
         };
         record.u8(tag)?;
         record.u8(nrc)?;
-        record.u8(row.pending)?;
-        record.u8(row.declared_len)?;
-        record.u8(u8::try_from(row.raw.len()).map_err(|_overflow| CaptureError::InvalidData)?)?;
-        record.bytes(row.raw)
+        record.u8(row.pending())?;
+        record.u8(row.declared_len())?;
+        record.u8(u8::try_from(row.raw().len()).map_err(|_overflow| CaptureError::InvalidData)?)?;
+        record.bytes(row.raw())
     })
 }
 /// Reads one tag 5 body from `reader`, returning a borrowed row after primitive bounds validation.
@@ -405,12 +405,12 @@ pub(super) fn write_records(
     for id in ReadId::ALL {
         write_row(writer, evidence.row(id))?;
     }
-    if let Some(kind) = evidence.summary.terminal_kind {
+    if let Some(kind) = evidence.summary().terminal_kind {
         write_terminal(
             writer,
             TerminalRef {
                 kind,
-                declared_len: evidence.summary.terminal_len,
+                declared_len: evidence.summary().terminal_len,
                 raw: evidence.terminal(),
             },
         )?;
@@ -542,7 +542,7 @@ mod tests {
     /// Returns an error for missing partial fields or a failed full decode after truncation.
     #[test]
     fn summary_decode_retains_only_partial_destination_on_error() -> Result<(), Message> {
-        let summary = Evidence::new(7).summary;
+        let summary = *Evidence::new(7).summary();
         let mut bytes = [0; 128];
         let mut writer = Writer {
             bytes: &mut bytes,
@@ -664,7 +664,7 @@ mod tests {
         for id in ReadId::ALL {
             let (tag, mut body) = super::super::record_body(&mut records).checked()?;
             check_eq!(tag, 5);
-            check_eq!(read_row(&mut body).checked()?.id, id);
+            check_eq!(read_row(&mut body).checked()?.id(), id);
             check!(body.bytes.is_empty());
         }
         let (tag, mut body) = super::super::record_body(&mut records).checked()?;

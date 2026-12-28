@@ -202,7 +202,7 @@ impl CaptureError {
 /// #     address: [1; 6],
 /// #     random: false,
 /// # };
-/// # probe.catalog.observe(Advertisement::new(
+/// # probe.state_mut().catalog.observe(Advertisement::new(
 /// #     peer,
 /// #     ReportKind::Connectable,
 /// #     -50,
@@ -215,7 +215,7 @@ impl CaptureError {
 /// # let decoded = payload.and_then(decode);
 /// let observed = decoded.map(|saved| {
 ///     let packet: &PacketEvidence = &saved.metadata().advertisement;
-///     packet.truncated
+///     packet.truncated()
 /// });
 /// assert_eq!(observed, Ok(false), "three bytes fit");
 /// ```
@@ -226,11 +226,109 @@ pub struct PacketEvidence {
     /// Admitted byte count in 0..=31.
     len: u8,
     /// Producer omitted source packet bytes; independent of AD Complete Local Name type.
-    pub truncated: bool,
+    truncated: bool,
     /// Packet-specific timestamp/RSSI/kind; absent only with empty, untruncated bytes.
-    pub observation: Option<PacketObservation>,
+    observation: Option<PacketObservation>,
 }
 impl PacketEvidence {
+    /// Returns whether the producer omitted packet bytes, independently of any name length.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use dashboard_core::discovery::capture::{
+    /// #     BuildIdentity,
+    /// #     BuildProfile,
+    /// #     CaptureError,
+    /// #     decode,
+    /// #     encode,
+    /// # };
+    /// # use dashboard_core::discovery::{Advertisement, Peer, Probe, ReportKind};
+    /// # let build = BuildIdentity {
+    /// #     source_digest: [0; 32],
+    /// #     source_identity_available: false,
+    /// #     cpu_hz: 150_000_000,
+    /// #     spi_hz: 37_500_000,
+    /// #     profile: BuildProfile::Stock,
+    /// # };
+    /// # let mut probe = Probe::new();
+    /// # let peer = Peer {
+    /// #     address: [1; 6],
+    /// #     random: false,
+    /// # };
+    /// # probe.state_mut().catalog.observe(Advertisement::new(
+    /// #     peer,
+    /// #     ReportKind::Connectable,
+    /// #     -50,
+    /// #     &[2, 1, 6],
+    /// #     10,
+    /// # ));
+    /// # let mut output = [0; 512];
+    /// # let payload = encode(&probe, build, 12, &mut output)
+    /// #     .and_then(|length| output.get(..length).ok_or(CaptureError::Truncated));
+    /// # let decoded = payload.and_then(decode);
+    /// assert_eq!(
+    ///     decoded.map(|saved| saved.metadata().advertisement.truncated()),
+    ///     Ok(false),
+    ///     "packet fits"
+    /// );
+    /// ```
+    #[must_use = "Check for omitted packet bytes before interpreting fields."]
+    #[inline]
+    pub const fn truncated(&self) -> bool { self.truncated }
+
+    /// Returns the packet time, RSSI and kind, or None for an unobserved packet.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use dashboard_core::discovery::capture::{
+    /// #     BuildIdentity,
+    /// #     BuildProfile,
+    /// #     CaptureError,
+    /// #     decode,
+    /// #     encode,
+    /// # };
+    /// # use dashboard_core::discovery::{Advertisement, Peer, Probe, ReportKind};
+    /// # let build = BuildIdentity {
+    /// #     source_digest: [0; 32],
+    /// #     source_identity_available: false,
+    /// #     cpu_hz: 150_000_000,
+    /// #     spi_hz: 37_500_000,
+    /// #     profile: BuildProfile::Stock,
+    /// # };
+    /// # let mut probe = Probe::new();
+    /// # let peer = Peer {
+    /// #     address: [1; 6],
+    /// #     random: false,
+    /// # };
+    /// # probe.state_mut().catalog.observe(Advertisement::new(
+    /// #     peer,
+    /// #     ReportKind::Connectable,
+    /// #     -50,
+    /// #     &[2, 1, 6],
+    /// #     10,
+    /// # ));
+    /// # let mut output = [0; 512];
+    /// # let payload = encode(&probe, build, 12, &mut output)
+    /// #     .and_then(|length| output.get(..length).ok_or(CaptureError::Truncated));
+    /// # let decoded = payload.and_then(decode);
+    /// assert_eq!(
+    ///     decoded.map(|saved| {
+    ///         saved
+    ///             .metadata()
+    ///             .advertisement
+    ///             .observation()
+    ///             .map(|obs| obs.at_ms)
+    ///     }),
+    ///     Ok(Some(10)),
+    ///     "packet time in boot milliseconds"
+    /// );
+    /// ```
+    #[must_use = "Check the packet source and observation time."]
+    #[inline]
+    pub const fn observation(&self) -> Option<PacketObservation> { self.observation }
+
     /// Returns `self`'s admitted raw packet prefix, without sanitizing text or parsing AD fields.
     ///
     /// # Examples
@@ -259,7 +357,7 @@ impl PacketEvidence {
     /// #     address: [1; 6],
     /// #     random: false,
     /// # };
-    /// # probe.catalog.observe(Advertisement::new(
+    /// # probe.state_mut().catalog.observe(Advertisement::new(
     /// #     peer,
     /// #     ReportKind::Connectable,
     /// #     -50,
@@ -419,7 +517,7 @@ pub enum Record<'capture> {
 /// #     address: [1; 6],
 /// #     random: false,
 /// # };
-/// # probe.catalog.observe(Advertisement::new(
+/// # probe.state_mut().catalog.observe(Advertisement::new(
 /// #     peer,
 /// #     ReportKind::Connectable,
 /// #     -50,
@@ -607,7 +705,7 @@ impl CaptureMetadata {
 /// #     address: [1; 6],
 /// #     random: false,
 /// # };
-/// # probe.catalog.observe(Advertisement::new(
+/// # probe.state_mut().catalog.observe(Advertisement::new(
 /// #     peer,
 /// #     ReportKind::Connectable,
 /// #     -50,
@@ -660,7 +758,7 @@ impl<'capture> CaptureView<'capture> {
     /// #     address: [1; 6],
     /// #     random: false,
     /// # };
-    /// # probe.catalog.observe(Advertisement::new(
+    /// # probe.state_mut().catalog.observe(Advertisement::new(
     /// #     peer,
     /// #     ReportKind::Connectable,
     /// #     -50,
@@ -707,7 +805,7 @@ impl<'capture> CaptureView<'capture> {
     /// #     address: [1; 6],
     /// #     random: false,
     /// # };
-    /// # probe.catalog.observe(Advertisement::new(
+    /// # probe.state_mut().catalog.observe(Advertisement::new(
     /// #     peer,
     /// #     ReportKind::Connectable,
     /// #     -50,
@@ -754,7 +852,7 @@ impl<'capture> CaptureView<'capture> {
     /// #     address: [1; 6],
     /// #     random: false,
     /// # };
-    /// # probe.catalog.observe(Advertisement::new(
+    /// # probe.state_mut().catalog.observe(Advertisement::new(
     /// #     peer,
     /// #     ReportKind::Connectable,
     /// #     -50,
@@ -925,7 +1023,7 @@ impl Decoder {
 /// #     address: [1; 6],
 /// #     random: false,
 /// # };
-/// # probe.catalog.observe(Advertisement::new(
+/// # probe.state_mut().catalog.observe(Advertisement::new(
 /// #     peer,
 /// #     ReportKind::Connectable,
 /// #     -50,
@@ -977,7 +1075,7 @@ impl<'capture> DecodedCapture<'capture> {
     /// #     address: [1; 6],
     /// #     random: false,
     /// # };
-    /// # probe.catalog.observe(Advertisement::new(
+    /// # probe.state_mut().catalog.observe(Advertisement::new(
     /// #     peer,
     /// #     ReportKind::Connectable,
     /// #     -50,
@@ -1029,7 +1127,7 @@ impl<'capture> DecodedCapture<'capture> {
     /// #     address: [1; 6],
     /// #     random: false,
     /// # };
-    /// # probe.catalog.observe(Advertisement::new(
+    /// # probe.state_mut().catalog.observe(Advertisement::new(
     /// #     peer,
     /// #     ReportKind::Connectable,
     /// #     -50,
@@ -1075,7 +1173,7 @@ impl<'capture> DecodedCapture<'capture> {
     /// #     address: [1; 6],
     /// #     random: false,
     /// # };
-    /// # probe.catalog.observe(Advertisement::new(
+    /// # probe.state_mut().catalog.observe(Advertisement::new(
     /// #     peer,
     /// #     ReportKind::Connectable,
     /// #     -50,
@@ -1121,7 +1219,7 @@ impl<'capture> DecodedCapture<'capture> {
     /// #     address: [1; 6],
     /// #     random: false,
     /// # };
-    /// # probe.catalog.observe(Advertisement::new(
+    /// # probe.state_mut().catalog.observe(Advertisement::new(
     /// #     peer,
     /// #     ReportKind::Connectable,
     /// #     -50,
@@ -1168,7 +1266,7 @@ impl<'capture> DecodedCapture<'capture> {
 /// #     address: [1; 6],
 /// #     random: false,
 /// # };
-/// # probe.catalog.observe(Advertisement::new(
+/// # probe.state_mut().catalog.observe(Advertisement::new(
 /// #     peer,
 /// #     ReportKind::Connectable,
 /// #     -50,
@@ -1948,11 +2046,16 @@ fn write_metadata(
     at: u64,
 ) -> Result<(), CaptureError> {
     let device = probe.selected_device().ok_or(CaptureError::NoPeer)?;
-    let inspection = &probe.inspection;
-    let requested = probe.request.action.peer() == Some(device.peer);
-    if probe.request.action.peer().is_some_and(|peer| peer != device.peer)
+    let inspection = &probe.state().inspection;
+    let requested = probe.state().request.action.peer() == Some(device.peer);
+    if probe
+        .state()
+        .request
+        .action
+        .peer()
+        .is_some_and(|peer| peer != device.peer)
         || (inspection.collection.is_some()
-            && (!matches!(probe.request.action, Action::Collect(_)) || !probe.identity_mode))
+            && (!matches!(probe.state().request.action, Action::Collect(_)) || !probe.state().identity_mode))
     {
         return Err(CaptureError::InvalidState);
     }
@@ -1965,10 +2068,10 @@ fn write_metadata(
     })?;
     writer.bool(build.source_identity_available)?;
     writer.u64(at)?;
-    writer.u32(probe.request.revision)?;
+    writer.u32(probe.state().request.revision)?;
     writer.bool(requested)?;
-    writer.u8(phase_code(probe.phase))?;
-    writer.u8(error_code(probe.error))?;
+    writer.u8(phase_code(probe.state().phase))?;
+    writer.u8(error_code(probe.state().error))?;
     writer.bytes(&device.peer.address)?;
     writer.bool(device.peer.random)?;
     writer.u64(device.first_seen_ms)?;
@@ -1978,7 +2081,7 @@ fn write_metadata(
     write_packet(writer, &device.advertisement, device.advertisement_meta)?;
     write_packet(writer, &device.response, device.response_meta)?;
     write_inspection(writer, inspection, probe)?;
-    writer.u16(probe.fault_latch.bits())?;
+    writer.u16(probe.state().fault_latch.bits())?;
     write_observations(writer, probe, device)
 }
 
@@ -2017,8 +2120,8 @@ fn write_inspection(
     writer.u32(inspection.omitted)?;
     writer.u32(inspection.malformed)?;
     writer.bool(inspection.complete)?;
-    writer.bool(probe.failure.is_some())?;
-    if let Some(failure) = probe.failure {
+    writer.bool(probe.state().failure.is_some())?;
+    if let Some(failure) = probe.state().failure {
         writer.u8(stage_code(failure.stage))?;
         write_reason(writer, Some(failure.reason))?;
         write_pair(writer, failure.range)?;
@@ -2026,17 +2129,17 @@ fn write_inspection(
         writer.opt_u32(failure.elapsed_ms)?;
         writer.bool(failure.rejected.is_some())?;
         if let Some(rejected) = failure.rejected {
-            writer.u16(rejected.handle)?;
+            writer.u16(rejected.handle())?;
             writer.u16(rejected.length())?;
             writer.bytes(rejected.bytes())?;
         }
     }
-    write_reason(writer, probe.failure_context.local_error)?;
-    writer.opt_u8(probe.failure_context.disconnect_reason)?;
-    writer.u32(probe.dropped_reports)?;
-    writer.u32(probe.malformed_reports)?;
-    writer.u32(probe.catalog.overflow_reports)?;
-    write_scan(writer, &probe.scan_diagnostics)
+    write_reason(writer, probe.state().failure_context.local_error)?;
+    writer.opt_u8(probe.state().failure_context.disconnect_reason)?;
+    writer.u32(probe.state().dropped_reports)?;
+    writer.u32(probe.state().malformed_reports)?;
+    writer.u32(probe.state().catalog.overflow_reports())?;
+    write_scan(writer, &probe.state().scan_diagnostics)
 }
 
 /// Returns unit after appending `probe` fault, boot and identity fields and the `device` cached name to `writer`.
@@ -2053,14 +2156,15 @@ fn write_observations(
 ) -> Result<(), CaptureError> {
     // Fault bits are singletons; the persisted code is their one-based position.
     let first = probe
+        .state()
         .fault_latch
         .first()
         .map_or(0, |fault| u16::BITS.strict_sub(fault.bit().leading_zeros()));
     writer.u8(u8::try_from(first).map_err(|_unknown_fault| CaptureError::InvalidData)?)?;
-    if probe.radio_bus_hz == Some(0) {
+    if probe.state().radio_bus_hz == Some(0) {
         return Err(CaptureError::InvalidData);
     }
-    writer.u32(probe.radio_bus_hz.unwrap_or(0))?;
+    writer.u32(probe.state().radio_bus_hz.unwrap_or(0))?;
     writer.bool(device.cached_name.is_some())?;
     if let Some(name) = device.cached_name {
         if usize::from(name.data.len) > 64 {
@@ -2073,8 +2177,8 @@ fn write_observations(
         writer.bytes(name.data.as_slice())?;
         writer.bool(name.data.truncated)?;
     }
-    writer.bool(probe.boot.is_some())?;
-    if let Some(boot) = probe.boot {
+    writer.bool(probe.state().boot.is_some())?;
+    if let Some(boot) = probe.state().boot {
         writer.u32(boot.raw_reason)?;
         writer.opt_u8(boot.boot_type)?;
         writer.bool(boot.previous.is_some())?;
@@ -2083,8 +2187,8 @@ fn write_observations(
             writer.u32(previous.elapsed_ms)?;
         }
     }
-    writer.bool(probe.identity_mode)?;
-    identity_codec::write(writer, probe.inspection.identity.as_ref())?;
+    writer.bool(probe.state().identity_mode)?;
+    identity_codec::write(writer, probe.state().inspection.identity.as_ref())?;
     Ok(())
 }
 /// Decodes schema `version` metadata from `reader` into unpublished reusable `metadata`, returning unit.
@@ -2428,14 +2532,14 @@ fn encode_bytes(
     };
     let metadata_len = write_body(&mut writer, probe, build, captured_at_ms, false)?;
     let total = writer.pos;
-    let inspection = &probe.inspection;
+    let inspection = &probe.state().inspection;
     let count = [
         inspection.services.len(),
         inspection.characteristics.len(),
         inspection.descriptors.len(),
         inspection.values.len(),
         inspection.collection.as_ref().map_or(0, |evidence| {
-            if evidence.summary.terminal_kind.is_some() {
+            if evidence.summary().terminal_kind.is_some() {
                 29
             } else {
                 28
@@ -2491,18 +2595,18 @@ fn write_body(
 ) -> Result<usize, CaptureError> {
     writer.bytes(&[0; HEADER])?;
     write_metadata(writer, probe, build, captured_at_ms)?;
-    if !reserve && let Some(evidence) = probe.inspection.collection.as_ref() {
-        collection_codec::write_summary(writer, &evidence.summary)?;
+    if !reserve && let Some(evidence) = probe.state().inspection.collection.as_ref() {
+        collection_codec::write_summary(writer, evidence.summary())?;
     }
     let metadata_len = writer.pos.checked_sub(HEADER).ok_or(CaptureError::InvalidState)?;
-    for row in &probe.inspection.services {
+    for row in &probe.state().inspection.services {
         writer.record(1, |record| {
             record.u16(row.start)?;
             record.u16(row.end)?;
             record.uuid(row.uuid)
         })?;
     }
-    for row in &probe.inspection.characteristics {
+    for row in &probe.state().inspection.characteristics {
         writer.record(2, |record| {
             record.u16(row.service_start)?;
             record.u16(row.declaration)?;
@@ -2511,7 +2615,7 @@ fn write_body(
             record.uuid(row.uuid)
         })?;
     }
-    for row in &probe.inspection.descriptors {
+    for row in &probe.state().inspection.descriptors {
         writer.record(3, |record| {
             record.u16(row.service_start)?;
             record.u16(row.characteristic_handle)?;
@@ -2519,7 +2623,7 @@ fn write_body(
             record.uuid(row.uuid)
         })?;
     }
-    for row in &probe.inspection.values {
+    for row in &probe.state().inspection.values {
         writer.record(4, |record| {
             if usize::from(row.value.len) > 64 {
                 return Err(CaptureError::InvalidData);
@@ -2535,7 +2639,7 @@ fn write_body(
             record.bytes(row.value.as_slice())
         })?;
     }
-    match (reserve, probe.inspection.collection.as_ref()) {
+    match (reserve, probe.state().inspection.collection.as_ref()) {
         (true, _) => collection_codec::reserve(writer)?,
         (false, Some(evidence)) => collection_codec::write_records(writer, evidence)?,
         (false, None) => {}
@@ -2635,24 +2739,24 @@ pub fn collection_fits(
     build: BuildIdentity,
     captured_at_ms: u64,
 ) -> bool {
-    if !matches!(probe.request.action, Action::Collect(_))
-        || !probe.identity_mode
-        || !probe.collection_enabled
-        || probe.phase != RadioPhase::Discovering
-        || probe.inspection.started_at_ms.is_none()
-        || probe.inspection.ended_at_ms.is_some()
-        || probe.inspection.cleanup_complete
-        || probe.inspection.omitted != 0
-        || probe.inspection.malformed != 0
-        || probe.error != ProbeError::None
-        || probe.failure.is_some()
-        || !probe.inspection.stages.iter().all(|&row| row)
-        || probe.inspection.identity.as_ref().is_none_or(|evidence| {
+    if !matches!(probe.state().request.action, Action::Collect(_))
+        || !probe.state().identity_mode
+        || !probe.state().collection_enabled
+        || probe.state().phase != RadioPhase::Discovering
+        || probe.state().inspection.started_at_ms.is_none()
+        || probe.state().inspection.ended_at_ms.is_some()
+        || probe.state().inspection.cleanup_complete
+        || probe.state().inspection.omitted != 0
+        || probe.state().inspection.malformed != 0
+        || probe.state().error != ProbeError::None
+        || probe.state().failure.is_some()
+        || !probe.state().inspection.stages.iter().all(|&row| row)
+        || probe.state().inspection.identity.as_ref().is_none_or(|evidence| {
             !evidence.valid(captured_at_ms)
-                || evidence.channel.is_none()
-                || evidence.fault.is_some()
-                || evidence.ended_at_ms.is_some()
-                || evidence.request_submitted_at_ms.is_none()
+                || evidence.metadata().channel.is_none()
+                || evidence.metadata().fault.is_some()
+                || evidence.metadata().ended_at_ms.is_some()
+                || evidence.metadata().request_submitted_at_ms.is_none()
                 || evidence.raw_incomplete()
                 || validate_frame(evidence.raw()).is_err()
         })
@@ -2852,7 +2956,7 @@ fn relationships(view: &CaptureView<'_>) -> Result<(), CaptureError> {
 /// Rejects missing stages, ambiguous declarations, wrong handles or missing read permission.
 fn vendor_relationships(view: &CaptureView<'_>) -> Result<(), CaptureError> {
     if let Some(identity) = view.metadata.identity.as_ref()
-        && identity.vendor_values.iter().any(Option::is_some)
+        && identity.metadata().vendor_values.iter().any(Option::is_some)
     {
         if !view.metadata.stages.iter().all(|&done| done) {
             return Err(CaptureError::Relationships);
@@ -2875,7 +2979,7 @@ fn vendor_relationships(view: &CaptureView<'_>) -> Result<(), CaptureError> {
                         // Full-stream admission bounds all characteristics to 64.
                         let count = declarations.get_mut(index).ok_or(CaptureError::Relationships)?;
                         *count = count.checked_add(1).ok_or(CaptureError::Relationships)?;
-                        if let Some(value) = identity.vendor_values.get(index).and_then(Option::as_ref)
+                        if let Some(value) = identity.metadata().vendor_values.get(index).and_then(Option::as_ref)
                             && value.service_start == characteristic.service_start
                             && value.handle == characteristic.handle
                             && characteristic.properties & 2 != 0
@@ -2892,7 +2996,7 @@ fn vendor_relationships(view: &CaptureView<'_>) -> Result<(), CaptureError> {
                 | Record::CollectionEnvelope(_) => {}
             }
         }
-        for (index, slot) in identity.vendor_values.iter().enumerate() {
+        for (index, slot) in identity.metadata().vendor_values.iter().enumerate() {
             if let Some(value) = slot.as_ref()
                 && (Some(value.service_start) != service_start
                     || declarations.get(index) != Some(&1)
@@ -2929,14 +3033,14 @@ fn record_relationships(view: &CaptureView<'_>) -> Result<(), CaptureError> {
                 let Some(summary) = view.metadata.collection.as_ref() else {
                     return Err(CaptureError::Relationships);
                 };
-                let valid = row.id.index() == collection_rows
+                let valid = row.id().index() == collection_rows
                     && row.valid(summary)
                     && (row.attempted_at_ms().is_none()
                         || (previous_collection_complete
                             && (collection_rows == 0 || default_session)
                             && row.attempted_at_ms().is_some_and(|at| at >= previous_collection_time)));
                 if collection_rows == 0 {
-                    default_session = row.complete() && row.raw == [0x62, 0xF1, 0x86, 1];
+                    default_session = row.complete() && row.raw() == [0x62, 0xF1, 0x86, 1];
                 }
                 previous_collection_complete = row.complete();
                 previous_collection_time = row.completed_at_ms().unwrap_or(previous_collection_time);
@@ -3147,7 +3251,7 @@ fn metadata_valid(metadata: &CaptureMetadata) -> Result<(), CaptureError> {
                 || !metadata.gatt_requested
                 || metadata
                     .started_at_ms
-                    .is_none_or(|start| identity.started_at_ms < start)
+                    .is_none_or(|start| identity.metadata().started_at_ms < start)
                 || !identity.valid(metadata.captured_at_ms)
         })
         || metadata.cached_name.as_ref().is_some_and(|name| {
@@ -3556,6 +3660,7 @@ mod borrowed_lookup_tests {
             random: false,
         };
         probe
+            .state_mut()
             .catalog
             .observe(Advertisement::new(peer, ReportKind::Connectable, -50, &[], 10));
         if probe.input(Input::Click, 11)
@@ -3563,11 +3668,12 @@ mod borrowed_lookup_tests {
                 revision: 2,
                 action: Action::Inspect(peer),
             })
-            || probe.inspection.started_at_ms != Some(11)
+            || probe.state().inspection.started_at_ms != Some(11)
         {
             return Err(CaptureError::InvalidState);
         }
         probe
+            .state_mut()
             .inspection
             .services
             .push(Service {
@@ -3577,6 +3683,7 @@ mod borrowed_lookup_tests {
             })
             .map_err(|_overflow| CaptureError::TooLarge)?;
         probe
+            .state_mut()
             .inspection
             .characteristics
             .push(Characteristic {
@@ -3764,7 +3871,7 @@ mod borrowed_lookup_tests {
     fn first_fault_wire_codes() {
         for fault in Fault::ALL {
             let result = edited(|sample| {
-                sample.fault_latch = FaultLatch::single(fault);
+                sample.state_mut().fault_latch = FaultLatch::single(fault);
                 Ok(())
             });
             assert_eq!(result, Ok(()), "fault {fault:?}");
@@ -3779,18 +3886,20 @@ mod borrowed_lookup_tests {
     #[test]
     fn borrowed_relationship_scans_keep_nonlocal_rejections() {
         assert_eq!(
-            probe().as_ref().map(|sample| sample.inspection.started_at_ms),
+            probe().as_ref().map(|sample| sample.state().inspection.started_at_ms),
             Ok(Some(11))
         );
         assert_eq!(probe().and_then(|sample| admitted(&sample)), Ok(()));
         assert_eq!(
             edited(|duplicate| {
                 let first = *duplicate
+                    .state()
                     .inspection
                     .services
                     .first()
                     .ok_or(CaptureError::InvalidState)?;
                 duplicate
+                    .state_mut()
                     .inspection
                     .services
                     .push(first)
@@ -3801,6 +3910,7 @@ mod borrowed_lookup_tests {
         assert_eq!(
             edited(|missing| {
                 missing
+                    .state_mut()
                     .inspection
                     .characteristics
                     .first_mut()
@@ -3813,11 +3923,13 @@ mod borrowed_lookup_tests {
         assert_eq!(
             edited(|crossing| {
                 let first = *crossing
+                    .state()
                     .inspection
                     .characteristics
                     .first()
                     .ok_or(CaptureError::InvalidState)?;
                 crossing
+                    .state_mut()
                     .inspection
                     .characteristics
                     .push(Characteristic {
@@ -3827,6 +3939,7 @@ mod borrowed_lookup_tests {
                     })
                     .map_err(|_full| CaptureError::TooLarge)?;
                 crossing
+                    .state_mut()
                     .inspection
                     .descriptors
                     .push(Descriptor {
@@ -3850,6 +3963,7 @@ mod borrowed_lookup_tests {
         };
         let add_value = |sample: &mut Probe| {
             sample
+                .state_mut()
                 .inspection
                 .values
                 .push(value)

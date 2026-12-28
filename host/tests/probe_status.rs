@@ -49,7 +49,7 @@ fn scan_only_faults_blink_slowly_and_remain_latched_across_healthy_publications(
             RadioPhase::Connecting,
             RadioPhase::Disconnecting,
         ] {
-            model.phase = phase;
+            model.state_mut().phase = phase;
             status.publish(&model, &cap::CaptureUi::new());
             for at in [0, 499, 1000, u64::MAX - 615] {
                 assert_eq!(status.levels(at, false), [false, true, true], "on at {at}");
@@ -65,7 +65,7 @@ fn scan_only_faults_blink_slowly_and_remain_latched_across_healthy_publications(
             Some(Action::Scan(true))
         );
         assert_eq!(status.error_latch(), ErrorLatch::None);
-        model.phase = RadioPhase::Scanning;
+        model.state_mut().phase = RadioPhase::Scanning;
         assert_eq!(levels(&status, &model), [true, true, false]);
         status.record(Fault::Scan);
         status.publish(&model, &cap::CaptureUi::new());
@@ -102,7 +102,7 @@ fn non_scan_faults_override_scan_blink_and_fatal_overrides_both() {
 fn scanning_drives_only_the_active_low_blue_channel() {
     let status = Status::new();
     let mut model = Probe::new();
-    model.phase = RadioPhase::Scanning;
+    model.state_mut().phase = RadioPhase::Scanning;
     assert_eq!(levels(&status, &model), [true, true, false]);
 }
 
@@ -112,7 +112,7 @@ fn borrowed_events_preserve_generation_and_evidence_after_source_reuse() {
     let status = Status::new();
     let mut model = start(&status);
     inventory(&status, &mut model);
-    let request = model.request;
+    let request = model.state().request;
     let mut source = Event::Item {
         revision: request.revision - 1,
         item: InspectionItem::Value(InfoValue {
@@ -126,7 +126,7 @@ fn borrowed_events_preserve_generation_and_evidence_after_source_reuse() {
         }),
     };
     status.event_ref(&mut model, &source);
-    assert!(model.inspection.values.is_empty());
+    assert!(model.state().inspection.values.is_empty());
     assert_eq!(status.error_latch(), ErrorLatch::None);
     if let Event::Item { revision, .. } = &mut source {
         *revision = request.revision;
@@ -137,9 +137,9 @@ fn borrowed_events_preserve_generation_and_evidence_after_source_reuse() {
         limited: false,
     };
     status.event_ref(&mut model, &source);
-    assert_eq!(model.inspection.values[0].value.as_slice(), b"retained");
-    assert!(model.inspection.complete);
-    assert_eq!(model.request, request);
+    assert_eq!(model.state().inspection.values[0].value.as_slice(), b"retained");
+    assert!(model.state().inspection.complete);
+    assert_eq!(model.state().request, request);
     status.event_ref(
         &mut model,
         &Event::InspectionEnd {
@@ -150,7 +150,7 @@ fn borrowed_events_preserve_generation_and_evidence_after_source_reuse() {
         },
     );
     assert_eq!(status.error_latch(), ErrorLatch::Other);
-    assert_eq!(model.request, request);
+    assert_eq!(model.state().request, request);
 }
 
 /// Returns a model inspecting the selected public peer after a click at 20 ms.
@@ -196,7 +196,7 @@ fn event(
     status.event(
         model,
         Event::Item {
-            revision: model.request.revision,
+            revision: model.state().request.revision,
             item,
         },
     );
@@ -258,7 +258,7 @@ fn end(
     status.event(
         model,
         Event::InspectionEnd {
-            revision: model.request.revision,
+            revision: model.state().request.revision,
             at_ms: 50,
             cleanup_complete,
             disconnect_reason: Some(0x16),
@@ -275,14 +275,14 @@ fn complete(
     status.event(
         model,
         Event::Complete {
-            revision: model.request.revision,
+            revision: model.state().request.revision,
             limited,
         },
     );
     status.event(
         model,
         Event::State {
-            revision: model.request.revision,
+            revision: model.state().request.revision,
             phase: RadioPhase::Paused,
             error: ProbeError::None,
         },
@@ -300,7 +300,7 @@ fn connection_and_inventory_cannot_turn_green_before_terminal_cleanup() {
         RadioPhase::Discovering,
         RadioPhase::Disconnecting,
     ] {
-        model.phase = phase;
+        model.state_mut().phase = phase;
         assert_eq!(levels(&status, &model), [true, true, false]);
         assert_eq!(status.levels(500, false), [true, true, true]);
     }
@@ -310,8 +310,8 @@ fn connection_and_inventory_cannot_turn_green_before_terminal_cleanup() {
     end(&status, &mut model, true);
     assert_eq!(levels(&status, &model), [true, false, true]);
     // Remote user termination after completed work is also a normal reason.
-    model.inspection.disconnect_reason = Some(0x13);
-    model.failure_context.disconnect_reason = Some(0x13);
+    model.state_mut().inspection.disconnect_reason = Some(0x13);
+    model.state_mut().failure_context.disconnect_reason = Some(0x13);
     assert_eq!(levels(&status, &model), [true, false, true]);
 }
 
@@ -320,13 +320,13 @@ fn connection_and_inventory_cannot_turn_green_before_terminal_cleanup() {
 fn identity_image_requires_its_own_clean_result_and_latches_partial_failure() {
     let status = Status::new();
     let mut model = start(&status);
-    model.identity_mode = true;
+    model.state_mut().identity_mode = true;
     inventory(&status, &mut model);
     end(&status, &mut model, true);
     complete(&status, &mut model, false);
     assert_ne!(levels(&status, &model), [true, false, true]);
-    model.inspection.identity = Some(identity::Evidence::new(20));
-    let revision = model.request.revision;
+    model.state_mut().inspection.identity = Some(identity::Evidence::new(20));
+    let revision = model.state().request.revision;
     status.event(
         &mut model,
         Event::Item {
@@ -354,7 +354,7 @@ fn identity_ready(
 ) {
     use dashboard_core::ble::canyonero::Stage;
     use identity::{ChannelParameters, Update, VENDOR_UUIDS};
-    model.identity_mode = true;
+    model.state_mut().identity_mode = true;
     inventory(status, model);
     event(
         status,
@@ -428,8 +428,8 @@ fn identity_ready(
 /// `status` applies the setup observations through the actual fault-latching reducer.
 fn collector_ready(status: &Status) -> Probe {
     let mut model = start(status);
-    model.collection_enabled = true;
-    model.request.action = Action::Collect(model.selected_device().unwrap().peer);
+    model.state_mut().collection_enabled = true;
+    model.state_mut().request.action = Action::Collect(model.selected_device().unwrap().peer);
     identity_ready(status, &mut model);
     use collection::Update;
     for update in [
@@ -495,7 +495,7 @@ fn collector_cleanup(
     status.event(
         model,
         Event::InspectionEnd {
-            revision: model.request.revision,
+            revision: model.state().request.revision,
             at_ms: 200,
             cleanup_complete: true,
             disconnect_reason: Some(0x16),
@@ -535,7 +535,7 @@ fn collector_green_requires_all_positive_responses_and_clean_terminal_evidence()
     );
     assert_ne!(levels(&status, &model), [true, false, true]);
     collector_cleanup(&status, &mut model);
-    assert_eq!(model.inspection.malformed, 0);
+    assert_eq!(model.state().inspection.malformed, 0);
     assert_eq!(status.fault_latch(), FaultLatch::EMPTY);
     assert_eq!(levels(&status, &model), [true, false, true]);
 }
@@ -635,7 +635,7 @@ fn collector_negative_early_close_partial_and_unknown_outcomes_never_turn_green(
             }),
         );
         collector_cleanup(&status, &mut model);
-        assert_eq!(model.inspection.malformed, 0, "case {case}");
+        assert_eq!(model.state().inspection.malformed, 0, "case {case}");
         assert!(status.fault_latch().contains(Fault::Probe), "case {case}");
         assert_eq!(levels(&status, &model), [false, true, true], "case {case}");
     }
@@ -677,7 +677,14 @@ fn clean_identity_requires_both_cleanup_observations_and_saved_view_stays_amber(
     ));
     status.publish(&model, &ui);
     assert_ne!(status.levels(0, false), [true, false, true]);
-    model.inspection.identity.as_mut().unwrap().cleanup = CleanupOutcome::TimedOut;
+    model
+        .state_mut()
+        .inspection
+        .identity
+        .as_mut()
+        .unwrap()
+        .metadata_mut()
+        .cleanup = CleanupOutcome::TimedOut;
     assert_ne!(levels(&status, &model), [true, false, true]);
 }
 
@@ -690,7 +697,7 @@ fn terminal_reason_is_checked_after_completed_inventory_without_losing_evidence(
         let status = Status::new();
         let mut model = start(&status);
         inventory(&status, &mut model);
-        let revision = model.request.revision;
+        let revision = model.state().request.revision;
         status.event(
             &mut model,
             Event::InspectionEnd {
@@ -701,19 +708,22 @@ fn terminal_reason_is_checked_after_completed_inventory_without_losing_evidence(
             },
         );
         complete(&status, &mut model, false);
-        assert!(model.inspection.cleanup_complete, "ack is independent of reason");
-        assert_eq!(model.inspection.disconnect_reason, reason);
-        assert_eq!(model.inspection.services.len(), 1);
-        assert_eq!(model.inspection.characteristics.len(), 1);
-        assert_eq!(model.inspection.stages, [true; 4]);
+        assert!(
+            model.state().inspection.cleanup_complete,
+            "ack is independent of reason"
+        );
+        assert_eq!(model.state().inspection.disconnect_reason, reason);
+        assert_eq!(model.state().inspection.services.len(), 1);
+        assert_eq!(model.state().inspection.characteristics.len(), 1);
+        assert_eq!(model.state().inspection.stages, [true; 4]);
         if matches!(reason, Some(0x13 | 0x16)) {
-            assert!(model.failure.is_none());
+            assert!(model.state().failure.is_none());
             assert_eq!(levels(&status, &model), [true, false, true]);
         } else {
-            assert!(!model.inspection.complete, "{reason:?}");
-            assert_eq!(model.error, ProbeError::Disconnected, "{reason:?}");
+            assert!(!model.state().inspection.complete, "{reason:?}");
+            assert_eq!(model.state().error, ProbeError::Disconnected, "{reason:?}");
             assert_eq!(
-                model.failure.unwrap().reason,
+                model.state().failure.unwrap().reason,
                 reason.map_or(FailureReason::Disconnected, FailureReason::DisconnectCode)
             );
             assert_eq!(levels(&status, &model), [false, true, true]);
@@ -748,7 +758,7 @@ fn late_ingress_error_cannot_hide_behind_normal_disconnect_or_overwrite_first_fa
             let status = Status::new();
             let mut model = start(&status);
             inventory(&status, &mut model);
-            let revision = model.request.revision;
+            let revision = model.state().request.revision;
             if let Some(failure) = prior {
                 status.event(&mut model, Event::Failure { revision, failure });
             }
@@ -770,12 +780,12 @@ fn late_ingress_error_cannot_hide_behind_normal_disconnect_or_overwrite_first_fa
             // Later publication must neither restore success nor erase context.
             complete(&status, &mut model, false);
             assert_eq!(
-                model.failure.unwrap().reason,
+                model.state().failure.unwrap().reason,
                 prior.map_or(FailureReason::Codec, |f| f.reason)
             );
-            assert_eq!(model.failure_context.local_error, Some(FailureReason::Codec));
-            assert_eq!(model.failure_context.disconnect_reason, Some(0x16));
-            assert!(!model.inspection.complete);
+            assert_eq!(model.state().failure_context.local_error, Some(FailureReason::Codec));
+            assert_eq!(model.state().failure_context.disconnect_reason, Some(0x16));
+            assert!(!model.state().inspection.complete);
             assert_eq!(levels(&status, &model), [false, true, true]);
         }
     }
@@ -787,7 +797,7 @@ fn stale_terminal_context_and_disconnect_do_not_poison_recovered_scan() {
     let status = Status::new();
     let mut model = start(&status);
     inventory(&status, &mut model);
-    let revision = model.request.revision;
+    let revision = model.state().request.revision;
     assert_eq!(
         status
             .input(&mut model, Input::Recover, 40)
@@ -813,8 +823,8 @@ fn stale_terminal_context_and_disconnect_do_not_poison_recovered_scan() {
             disconnect_reason: Some(0x22),
         },
     );
-    assert!(model.failure.is_none());
-    assert_eq!(model.failure_context, ConnectionFailureContext::default());
+    assert!(model.state().failure.is_none());
+    assert_eq!(model.state().failure_context, ConnectionFailureContext::default());
     assert_eq!(status.fault_latch(), FaultLatch::EMPTY);
 }
 
@@ -828,10 +838,10 @@ fn green_defensively_requires_reason_and_no_local_error_even_in_a_precompleted_m
         end(&status, &mut model, true);
         complete(&status, &mut model, false);
         match case {
-            0 => model.inspection.disconnect_reason = Some(0x22),
-            1 => model.inspection.disconnect_reason = None,
-            2 => model.failure_context.disconnect_reason = Some(0x13),
-            _ => model.failure_context.local_error = Some(FailureReason::Codec),
+            0 => model.state_mut().inspection.disconnect_reason = Some(0x22),
+            1 => model.state_mut().inspection.disconnect_reason = None,
+            2 => model.state_mut().failure_context.disconnect_reason = Some(0x13),
+            _ => model.state_mut().failure_context.local_error = Some(FailureReason::Codec),
         }
         assert_ne!(levels(&status, &model), [true, false, true]);
     }
@@ -846,7 +856,7 @@ fn first_operation_failure_survives_abnormal_teardown_and_failed_connect_needs_n
         if connected {
             inventory(&status, &mut model);
         }
-        let revision = model.request.revision;
+        let revision = model.state().request.revision;
         let failure = InspectionFailure::new(
             if connected {
                 FailureStage::DeviceInfo
@@ -866,9 +876,12 @@ fn first_operation_failure_survives_abnormal_teardown_and_failed_connect_needs_n
             },
         );
         complete(&status, &mut model, false);
-        assert_eq!(model.failure, Some(failure));
-        assert_eq!(model.error, ProbeError::Timeout);
-        assert_eq!(model.failure_context.disconnect_reason, connected.then_some(0x22));
+        assert_eq!(model.state().failure, Some(failure));
+        assert_eq!(model.state().error, ProbeError::Timeout);
+        assert_eq!(
+            model.state().failure_context.disconnect_reason,
+            connected.then_some(0x22)
+        );
         assert_eq!(levels(&status, &model), [false, true, true]);
     }
 }
@@ -886,7 +899,7 @@ fn completed_live_probe_returns_to_blue_on_back_and_amber_when_paused() {
         status.input(&mut model, Input::Back, 100).map(|request| request.action),
         Some(Action::Scan(true))
     );
-    let revision = model.request.revision;
+    let revision = model.state().request.revision;
     status.event(
         &mut model,
         Event::State {
@@ -900,7 +913,7 @@ fn completed_live_probe_returns_to_blue_on_back_and_amber_when_paused() {
         status.input(&mut model, Input::Back, 101).map(|request| request.action),
         Some(Action::Scan(false))
     );
-    let revision = model.request.revision;
+    let revision = model.state().request.revision;
     status.event(
         &mut model,
         Event::State {
@@ -942,7 +955,7 @@ fn rejected_reads_and_truncation_cannot_hide_behind_complete_enumeration() {
         end(&status, &mut model, true);
         complete(&status, &mut model, false);
         assert!(
-            model.inspection.complete,
+            model.state().inspection.complete,
             "enumeration and per-read outcome are distinct"
         );
         assert_eq!(levels(&status, &model), [false, true, true]);
@@ -963,8 +976,8 @@ fn successful_att_reply_with_invalid_standard_field_length_is_not_clean() {
             let status = Status::new();
             let mut model = start(&status);
             inventory(&status, &mut model);
-            model.inspection.services[0].uuid = Uuid::from_wire(&service.to_le_bytes()).unwrap();
-            model.inspection.characteristics[0].uuid = Uuid::from_wire(&uuid.to_le_bytes()).unwrap();
+            model.state_mut().inspection.services[0].uuid = Uuid::from_wire(&service.to_le_bytes()).unwrap();
+            model.state_mut().inspection.characteristics[0].uuid = Uuid::from_wire(&uuid.to_le_bytes()).unwrap();
             event(
                 &status,
                 &mut model,
@@ -980,7 +993,7 @@ fn successful_att_reply_with_invalid_standard_field_length_is_not_clean() {
             );
             end(&status, &mut model, true);
             complete(&status, &mut model, false);
-            assert_eq!(model.inspection.values.len(), 1, "retain raw evidence");
+            assert_eq!(model.state().inspection.values.len(), 1, "retain raw evidence");
             assert_eq!(
                 levels(&status, &model),
                 if length == required {
@@ -1010,7 +1023,7 @@ fn every_probe_failure_latches_across_retry_and_only_y_recovery_clears() {
     ] {
         let status = Status::new();
         let mut model = start(&status);
-        let revision = model.request.revision;
+        let revision = model.state().request.revision;
         status.event(
             &mut model,
             Event::State {
@@ -1039,8 +1052,8 @@ fn every_probe_failure_latches_across_retry_and_only_y_recovery_clears() {
             [true, true, false],
             "clear also removes stale green activity"
         );
-        assert!(model.catalog.devices().is_empty());
-        let revision = model.request.revision;
+        assert!(model.state().catalog.devices().is_empty());
+        let revision = model.state().request.revision;
         status.event(
             &mut model,
             Event::State {
@@ -1059,7 +1072,7 @@ fn cancel_and_recovery_reject_late_failure_and_completion_generations() {
     for input in [Input::Back, Input::Recover] {
         let status = Status::new();
         let mut model = start(&status);
-        let revision = model.request.revision;
+        let revision = model.state().request.revision;
         assert_eq!(
             status.input(&mut model, input, 30).map(|request| request.action),
             Some(Action::Scan(true))
@@ -1087,7 +1100,7 @@ fn cancel_and_recovery_reject_late_failure_and_completion_generations() {
                 limited: true,
             },
         );
-        let current = model.request.revision;
+        let current = model.state().request.revision;
         status.event(
             &mut model,
             Event::State {
@@ -1108,7 +1121,7 @@ fn short_invalid_limited_and_missing_stage_results_are_red() {
         let mut model = start(&status);
         inventory(&status, &mut model);
         match case {
-            0 => model.inspection.stages[2] = false,
+            0 => model.state_mut().inspection.stages[2] = false,
             1 => {
                 event(
                     &status,
@@ -1122,7 +1135,7 @@ fn short_invalid_limited_and_missing_stage_results_are_red() {
                     }),
                 )
             }
-            2 => model.inspection.omitted = u32::MAX,
+            2 => model.state_mut().inspection.omitted = u32::MAX,
             _ => {}
         }
         end(&status, &mut model, case != 3);
@@ -1141,13 +1154,13 @@ fn clean_green_requires_matching_peer_link_timestamps_and_all_stages() {
         end(&status, &mut model, true);
         complete(&status, &mut model, false);
         match case {
-            0 => model.inspection.ended_at_ms = None,
-            1 => model.inspection.ended_at_ms = Some(19),
-            2 => model.inspection.cleanup_complete = false,
-            3 => model.inspection.link = None,
-            4 => model.inspection.link.as_mut().unwrap().att_mtu = None,
-            5 => model.selected = 10,
-            _ => model.inspection.stages[0] = false,
+            0 => model.state_mut().inspection.ended_at_ms = None,
+            1 => model.state_mut().inspection.ended_at_ms = Some(19),
+            2 => model.state_mut().inspection.cleanup_complete = false,
+            3 => model.state_mut().inspection.link = None,
+            4 => model.state_mut().inspection.link.as_mut().unwrap().att_mtu = None,
+            5 => model.state_mut().selected = 10,
+            _ => model.state_mut().inspection.stages[0] = false,
         }
         assert_eq!(levels(&status, &model), [false, false, true]);
     }
@@ -1169,9 +1182,9 @@ fn faults_win_every_activity_update_even_after_diagnostic_counters_saturate() {
     ] {
         let status = Status::new();
         let mut model = Probe::new();
-        model.phase = RadioPhase::Scanning;
-        model.dropped_reports = u32::MAX;
-        model.malformed_reports = u32::MAX;
+        model.state_mut().phase = RadioPhase::Scanning;
+        model.state_mut().dropped_reports = u32::MAX;
+        model.state_mut().malformed_reports = u32::MAX;
         // Lifetime counters alone do not relatch after a clear.
         assert_eq!(
             status
@@ -1266,7 +1279,7 @@ fn blinking_uses_elapsed_milliseconds_and_fatal_fault_overrides_recovery() {
     for (now, red_high) in [(0, false), (124, false), (125, true), (249, true), (250, false)] {
         assert_eq!(status.levels(now, true), [red_high, true, true]);
     }
-    model.phase = RadioPhase::Fault;
+    model.state_mut().phase = RadioPhase::Fault;
     assert_eq!(levels(&status, &model), [false, true, true]);
     assert_eq!(status.levels(125, false), [true, true, true]);
     // No multiplication, deadline addition or stateful catch-up can overflow.
@@ -1284,7 +1297,7 @@ fn capture_activity_and_saved_browsing_never_present_saved_evidence_as_live_succ
     let mut ui = cap::CaptureUi::new();
     let context = cap::Context {
         save: cap::SaveAvailability::Ready,
-        revision: model.request.revision,
+        revision: model.state().request.revision,
     };
     let Some(cap::Action::Refresh { id }) = status.capture_input(&mut ui, cap::Input::XHold, 50, context) else {
         panic!()
@@ -1567,10 +1580,10 @@ fn actual_report_channel_overflow_relatches_after_clear_with_a_saturated_counter
 fn idle_stale_peer_rejection_latches_and_request_exhaustion_remains_fatal() {
     let status = Status::new();
     let mut model = start(&status);
-    model.phase = RadioPhase::Paused;
+    model.state_mut().phase = RadioPhase::Paused;
     assert!(status.input(&mut model, Input::Click, 30_011).is_none());
     assert_eq!(levels(&status, &model), [false, true, true]);
-    model.request.revision = u32::MAX;
+    model.state_mut().request.revision = u32::MAX;
     assert!(status.input(&mut model, Input::Recover, 31_000).is_none());
     assert_eq!(levels(&status, &model), [false, true, true]);
     assert_eq!(status.levels(125, false), [true, true, true]);

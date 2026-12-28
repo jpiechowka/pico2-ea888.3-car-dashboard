@@ -493,9 +493,9 @@ fn early_session_stop_survives_real_flow_publication_and_final_capture() {
             &emit,
         ));
         let mut probe = Probe::new();
-        probe.identity_mode = true;
-        probe.collection_enabled = true;
-        probe.catalog.observe(Advertisement::new(
+        probe.state_mut().identity_mode = true;
+        probe.state_mut().collection_enabled = true;
+        probe.state_mut().catalog.observe(Advertisement::new(
             Peer {
                 address: [1, 2, 3, 4, 5, 6],
                 random: false,
@@ -509,14 +509,15 @@ fn early_session_stop_survives_real_flow_publication_and_final_capture() {
             probe.input(Input::Click, 0).map(|request| request.action),
             Some(dashboard_core::discovery::Action::Inspect(_))
         ));
-        probe.phase = RadioPhase::Paused;
-        probe.request.action = dashboard_core::discovery::Action::Collect(probe.selected_device().unwrap().peer);
+        probe.state_mut().phase = RadioPhase::Paused;
+        probe.state_mut().request.action =
+            dashboard_core::discovery::Action::Collect(probe.selected_device().unwrap().peer);
         for update in updates.into_inner() {
-            probe.inspection.accept(InspectionItem::Collection(update));
+            probe.state_mut().inspection.accept(InspectionItem::Collection(update));
         }
-        assert_eq!(probe.inspection.malformed, 0);
-        let evidence = probe.inspection.collection.as_ref().unwrap();
-        assert!(evidence.summary.completed);
+        assert_eq!(probe.state().inspection.malformed, 0);
+        let evidence = probe.state().inspection.collection.as_ref().unwrap();
+        assert!(evidence.summary().completed);
         assert!(!evidence.successful());
         let mut bytes = [0; 8192];
         let len = capture::encode(
@@ -556,9 +557,9 @@ fn retained_generation_cancel_finishes_and_exports_before_next_scan() {
     };
     use embassy_futures::select::{Either, select};
     let mut probe = Probe::new();
-    probe.identity_mode = true;
-    probe.collection_enabled = true;
-    probe.catalog.observe(Advertisement::new(
+    probe.state_mut().identity_mode = true;
+    probe.state_mut().collection_enabled = true;
+    probe.state_mut().catalog.observe(Advertisement::new(
         Peer {
             address: [1, 2, 3, 4, 5, 6],
             random: false,
@@ -568,11 +569,11 @@ fn retained_generation_cancel_finishes_and_exports_before_next_scan() {
         &[],
         0,
     ));
-    probe.phase = RadioPhase::Scanning;
+    probe.state_mut().phase = RadioPhase::Scanning;
     assert!(probe.input(Input::Collect, 0).is_none());
     probe.collection_presented(probe.collection_prompt_id().unwrap(), 1);
     let request = probe.input(Input::Click, 2).unwrap();
-    probe.phase = RadioPhase::Discovering;
+    probe.state_mut().phase = RadioPhase::Discovering;
     bridge::set_request(request);
     bridge::cancel_collection(0);
     bridge::cancel_collection(request.revision + 1);
@@ -620,8 +621,8 @@ fn retained_generation_cancel_finishes_and_exports_before_next_scan() {
         assert!(work.as_mut().poll(&mut cx).is_pending());
         clock.0.set(3);
         assert!(probe.borrow_mut().input(Input::Back, 3).is_none());
-        assert!(probe.borrow().cancel_collection);
-        assert_eq!(probe.borrow().request, request);
+        assert!(probe.borrow().cancel_collection());
+        assert_eq!(probe.borrow().state().request, request);
         bridge::cancel_collection(request.revision);
         bridge::cancel_collection(request.revision);
         assert!(matches!(work.as_mut().poll(&mut cx), Poll::Ready(Either::First(()))));
@@ -647,10 +648,17 @@ fn retained_generation_cancel_finishes_and_exports_before_next_scan() {
         phase: RadioPhase::Paused,
         error: ProbeError::Transport,
     });
-    assert_eq!(probe.request, request);
-    assert_eq!(probe.inspection.malformed, 0);
+    assert_eq!(probe.state().request, request);
+    assert_eq!(probe.state().inspection.malformed, 0);
     assert_eq!(
-        probe.inspection.collection.as_ref().unwrap().summary.ended_at_ms,
+        probe
+            .state()
+            .inspection
+            .collection
+            .as_ref()
+            .unwrap()
+            .summary()
+            .ended_at_ms,
         Some(3)
     );
     let mut bytes = [0; 8192];
@@ -961,8 +969,8 @@ fn admission_completion_time_is_checked_before_first_permit() {
         for &update in updates.borrow().iter().skip(1) {
             assert!(evidence.apply(update), "rejected {update:?}");
         }
-        assert_eq!(evidence.summary.fault, Some(expected));
-        assert!(!evidence.summary.completed);
+        assert_eq!(evidence.summary().fault, Some(expected));
+        assert!(!evidence.summary().completed);
     }
 }
 

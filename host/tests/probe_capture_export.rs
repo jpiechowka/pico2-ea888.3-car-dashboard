@@ -84,7 +84,7 @@ fn end() -> Vec<u8> { frame(FrameKind::End, FrameStatus::Ok, None, 0, &[]) }
 /// Panics if the bounded 8192-byte fixture fails admission; performs no discovery or device I/O.
 fn payload() -> Vec<u8> {
     let mut p = Probe::new();
-    p.catalog.observe(Advertisement::new(
+    p.state_mut().catalog.observe(Advertisement::new(
         Peer {
             address: [1, 2, 3, 4, 5, 6],
             random: true,
@@ -162,7 +162,7 @@ fn batch_framing_diagnostics_survive_capture_and_export() {
         (ScanErrorKind::InvalidSize, 1, 1, 1),
     ] {
         let mut probe = Probe::new();
-        probe.catalog.observe(Advertisement::new(
+        probe.state_mut().catalog.observe(Advertisement::new(
             Peer {
                 address: [1; 6],
                 random: false,
@@ -172,7 +172,7 @@ fn batch_framing_diagnostics_survive_capture_and_export() {
             &[],
             1,
         ));
-        probe.scan_diagnostics.record(ScanFailure {
+        probe.state_mut().scan_diagnostics.record(ScanFailure {
             kind,
             revision: 7,
             index,
@@ -548,7 +548,7 @@ fn publication_rejects_invalid_or_incomplete_slot_envelopes_before_writing() {
 #[test]
 fn structured_export_includes_every_gatt_row_raw_status_link_and_cleanup() {
     let mut p = Probe::new();
-    p.catalog.observe(Advertisement::new(
+    p.state_mut().catalog.observe(Advertisement::new(
         Peer {
             address: [2; 6],
             random: false,
@@ -562,25 +562,27 @@ fn structured_export_includes_every_gatt_row_raw_status_link_and_cleanup() {
         p.input(Input::Click, 11).map(|request| request.action),
         Some(Action::Inspect(_))
     ));
-    p.inspection.accept(InspectionItem::Service(Service {
+    p.state_mut().inspection.accept(InspectionItem::Service(Service {
         start: 1,
         end: 10,
         uuid: Uuid::from_wire(&[10, 24]).unwrap(),
     }));
-    p.inspection.accept(InspectionItem::Characteristic(Characteristic {
-        service_start: 1,
-        declaration: 2,
-        handle: 3,
-        properties: 2,
-        uuid: Uuid::from_wire(&[0x29, 0x2A]).unwrap(),
-    }));
-    p.inspection.accept(InspectionItem::Descriptor(Descriptor {
+    p.state_mut()
+        .inspection
+        .accept(InspectionItem::Characteristic(Characteristic {
+            service_start: 1,
+            declaration: 2,
+            handle: 3,
+            properties: 2,
+            uuid: Uuid::from_wire(&[0x29, 0x2A]).unwrap(),
+        }));
+    p.state_mut().inspection.accept(InspectionItem::Descriptor(Descriptor {
         service_start: 1,
         characteristic_handle: 3,
         handle: 4,
         uuid: Uuid::from_wire(&[1, 0x29]).unwrap(),
     }));
-    p.inspection.accept(InspectionItem::Value(InfoValue {
+    p.state_mut().inspection.accept(InspectionItem::Value(InfoValue {
         service_start: 1,
         handle: 3,
         uuid: 0x2A29,
@@ -589,7 +591,7 @@ fn structured_export_includes_every_gatt_row_raw_status_link_and_cleanup() {
         failure: Some(FailureReason::Att(5)),
         elapsed_ms: 14,
     }));
-    p.inspection.link = Some(LinkInfo {
+    p.state_mut().inspection.link = Some(LinkInfo {
         connected_at_ms: 12,
         connect_elapsed_ms: 1,
         interval_us: 30000,
@@ -597,9 +599,9 @@ fn structured_export_includes_every_gatt_row_raw_status_link_and_cleanup() {
         supervision_timeout_us: 5000000,
         att_mtu: Some(247),
     });
-    p.inspection.ended_at_ms = Some(30);
-    p.inspection.disconnect_reason = Some(0x13);
-    p.inspection.cleanup_complete = true;
+    p.state_mut().inspection.ended_at_ms = Some(30);
+    p.state_mut().inspection.disconnect_reason = Some(0x13);
+    p.state_mut().inspection.cleanup_complete = true;
     let mut bytes = vec![0; 8192];
     let length = encode(
         &p,

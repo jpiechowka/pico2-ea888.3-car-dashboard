@@ -39,7 +39,8 @@ pub(super) fn project(evidence: Option<&Evidence>) -> Value {
     } else {
         decoder.identity()
     };
-    let fault = trial.fault.map(|detail| {
+    let metadata = trial.metadata();
+    let fault = metadata.fault.map(|detail| {
         let (protocol, transport) = match detail.reason {
             Reason::Protocol(error) => (protocol_error(error), Value::Null),
             Reason::Transport(error) => (Value::Null,json!({"domain":format!("{:?}",error.domain),"raw_code_u16":error.code,"partial_send":error.partial_send})),
@@ -51,7 +52,7 @@ pub(super) fn project(evidence: Option<&Evidence>) -> Value {
             "kind":format!("{:?}",detail.reason).split('(').next().unwrap_or("Unknown"),
             "protocol":protocol,"transport":transport})
     });
-    let vendors: Vec<Value> = VENDOR_UUIDS.into_iter().zip(trial.vendor_values).map(|(uuid,entry)|json!({
+    let vendors: Vec<Value> = VENDOR_UUIDS.into_iter().zip(metadata.vendor_values).map(|(uuid,entry)|json!({
         "uuid_u16":uuid,"read":entry.map(|reading|json!({"service_start_handle":reading.service_start,"handle":reading.handle,
             "result":format!("{:?}",reading.result),"failure":reason(reading.failure),"elapsed_ms":reading.elapsed_ms,
             "raw_hex":hex(reading.value.as_slice()),"retained_bytes":reading.value.as_slice().len(),
@@ -61,22 +62,22 @@ pub(super) fn project(evidence: Option<&Evidence>) -> Value {
         "version":1_u8,"policy":POLICY,"source_commit":SOURCE_COMMIT,
         "scope":"Untrusted identity text derived from captured INFO bytes; not authentication, ECU support or vehicle data.",
         "candidate":{"configured_spsm":CANDIDATE_SPSM,"discovered_spsm":null,"provenance":"source-configured compatibility trial; no SPSM enumeration"},
-        "stage":format!("{:?}",trial.stage),"fault":fault,"cleanup":format!("{:?}",trial.cleanup),
-        "started_at_boot_ms":trial.started_at_ms,"updated_at_boot_ms":trial.updated_at_ms,"ended_at_boot_ms":trial.ended_at_ms,
-        "elapsed_ms":trial.ended_at_ms.map(|end|end.saturating_sub(trial.started_at_ms)),
+        "stage":format!("{:?}",metadata.stage),"fault":fault,"cleanup":format!("{:?}",metadata.cleanup),
+        "started_at_boot_ms":metadata.started_at_ms,"updated_at_boot_ms":metadata.updated_at_ms,"ended_at_boot_ms":metadata.ended_at_ms,
+        "elapsed_ms":metadata.ended_at_ms.map(|end|end.saturating_sub(metadata.started_at_ms)),
         "successful":trial.successful(),"vendor_reads":vendors,
-        "channel":trial.channel.map(|channel|json!({
+        "channel":metadata.channel.map(|channel|json!({
             "offered_local_receive":{"mtu_bytes":channel.offered_mtu,"mps_bytes":channel.offered_mps,"initial_credits":channel.offered_credits},
             "observed_local_receive":{"mtu_bytes":channel.local_mtu,"mps_bytes":channel.local_mps,"cid":channel.local_cid,"remaining_credits":channel.local_credits},
             "observed_peer_receive":{"mtu_bytes":channel.peer_mtu,"mps_bytes":channel.peer_mps,"cid":channel.peer_cid,"remaining_credits":channel.peer_credits}
         })),
-        "request":{"allowed_hex":"1f110000","submitted":trial.request_submitted_at_ms.is_some(),"submitted_at_boot_ms":trial.request_submitted_at_ms,
-            "local_completion_confirmed":trial.request_submitted_at_ms.is_some(),
-            "outcome":if trial.request_submitted_at_ms.is_some(){"local_completion_confirmed"}else{"unconfirmed"},
+        "request":{"allowed_hex":"1f110000","submitted":metadata.request_submitted_at_ms.is_some(),"submitted_at_boot_ms":metadata.request_submitted_at_ms,
+            "local_completion_confirmed":metadata.request_submitted_at_ms.is_some(),
+            "outcome":if metadata.request_submitted_at_ms.is_some(){"local_completion_confirmed"}else{"unconfirmed"},
             "scope":"submitted is a legacy alias for local_completion_confirmed, not peer processing acknowledgment. False/null means completion is unconfirmed: an attempt and partial or complete bytes may already have been sent; it does not mean unsent and does not authorize retry."},
-        "reply":{"raw_prefix_hex":hex(trial.raw()),"retained_bytes":trial.raw().len(),"observed_bytes":trial.observed_bytes,
-            "omitted_observed_bytes":trial.observed_bytes.saturating_sub(u64::try_from(trial.raw().len()).unwrap_or(u64::MAX)),"prefix_incomplete":trial.raw_incomplete(),
-            "capacity_bytes":MAX_FRAME_BYTES,"observed_sdu_count":trial.sdu_count,"max_observed_sdu_bytes":(trial.sdu_count>0).then_some(trial.max_sdu_bytes),
+        "reply":{"raw_prefix_hex":hex(trial.raw()),"retained_bytes":trial.raw().len(),"observed_bytes":metadata.observed_bytes,
+            "omitted_observed_bytes":metadata.observed_bytes.saturating_sub(u64::try_from(trial.raw().len()).unwrap_or(u64::MAX)),"prefix_incomplete":trial.raw_incomplete(),
+            "capacity_bytes":MAX_FRAME_BYTES,"observed_sdu_count":metadata.sdu_count,"max_observed_sdu_bytes":(metadata.sdu_count>0).then_some(metadata.max_sdu_bytes),
             "declared_body_bytes":decoder.declared_body_bytes(),
             "retained_prefix_parse_status":parsed.ok().map(|status|format!("{status:?}")),"retained_prefix_parse_error":decoder.error().map(protocol_error),
             "derived_fields":fields.map(|detail|json!({"vendor":detail.vendor,"model":detail.model,"hardware":detail.hardware,"serial":detail.serial,"firmware":detail.firmware,"trailing_lf":detail.trailing_lf})),

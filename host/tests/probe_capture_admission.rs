@@ -118,7 +118,7 @@ fn evidence(
     let mut probe = Probe::new();
     let mut packet = vec![u8::try_from(name.len() + 1).unwrap(), 9];
     packet.extend_from_slice(name);
-    probe.catalog.observe(Advertisement::new(
+    probe.state_mut().catalog.observe(Advertisement::new(
         Peer { address, random },
         ReportKind::Connectable,
         -50,

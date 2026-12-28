@@ -284,19 +284,36 @@ impl FailureReason {
 /// ```
 /// use dashboard_core::discovery::RejectedDeclaration;
 /// let rejected = RejectedDeclaration::from_wire(2, &[0x02, 3]);
-/// assert_eq!(rejected.handle, 2, "declaration handle");
+/// assert_eq!(rejected.handle(), 2, "declaration handle");
 /// assert_eq!(rejected.value_handle(), None, "high byte missing");
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RejectedDeclaration {
     /// Declaration attribute handle returned by the remote peer.
-    pub handle: u16,
+    handle: u16,
     /// Original wire length in bytes, saturated at `u16::MAX` for synthetic oversized input.
     length: u16,
     /// First 19 wire bytes, zero-padded beyond the retained prefix.
     prefix: [u8; 19],
 }
 impl RejectedDeclaration {
+    /// Returns the reported declaration handle, even for an incomplete value handle.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::RejectedDeclaration;
+    /// let rejected = RejectedDeclaration::from_wire(2, &[]);
+    /// assert_eq!(
+    ///     rejected.handle(),
+    ///     2,
+    ///     "attribute handle survives an empty value"
+    /// );
+    /// ```
+    #[must_use = "Use the reported declaration handle for diagnosis."]
+    #[inline]
+    pub const fn handle(&self) -> u16 { self.handle }
+
     /// Returns rejected evidence for declaration `handle` and raw `bytes`, retaining
     /// the first 19 bytes. ATT lengths fit u16; longer synthetic lengths saturate.
     ///

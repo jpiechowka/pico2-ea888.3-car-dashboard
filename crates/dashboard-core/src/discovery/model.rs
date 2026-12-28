@@ -32,7 +32,7 @@ use crate::health::restarts::BootEvidence;
 ///     phase: RadioPhase::Scanning,
 ///     error: ProbeError::None,
 /// });
-/// assert_eq!(probe.phase, RadioPhase::Scanning, "active scan");
+/// assert_eq!(probe.state().phase, RadioPhase::Scanning, "active scan");
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RadioPhase {
@@ -60,7 +60,7 @@ pub enum RadioPhase {
 /// ```
 /// use dashboard_core::discovery::{Probe, ProbeError};
 /// let probe = Probe::new();
-/// assert_eq!(probe.error, ProbeError::None, "no initial error");
+/// assert_eq!(probe.state().error, ProbeError::None, "no initial error");
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProbeError {
@@ -194,7 +194,11 @@ impl Request {
 ///     "stale fault"
 /// );
 /// probe.event(old);
-/// assert_eq!(probe.phase, RadioPhase::Starting, "old events ignored");
+/// assert_eq!(
+///     probe.state().phase,
+///     RadioPhase::Starting,
+///     "old events ignored"
+/// );
 /// ```
 #[derive(Clone, Copy, Debug)]
 pub enum Event {
@@ -291,7 +295,7 @@ pub enum Input {
 /// ```
 /// use dashboard_core::discovery::{Probe, Screen};
 /// let probe = Probe::new();
-/// assert_eq!(probe.screen, Screen::List, "boot list");
+/// assert_eq!(probe.state().screen, Screen::List, "boot list");
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
@@ -318,15 +322,15 @@ pub enum Screen {
 /// };
 /// let mut probe: Probe = {
 ///     let mut scanner = Probe::new();
-///     scanner.collection_enabled = true;
-///     scanner.phase = RadioPhase::Scanning;
+///     scanner.state_mut().collection_enabled = true;
+///     scanner.state_mut().phase = RadioPhase::Scanning;
 ///     scanner
 /// };
 /// # let peer = Peer {
 /// #     address: [1; 6],
 /// #     random: true,
 /// # };
-/// # probe.catalog.observe(Advertisement::new(
+/// # probe.state_mut().catalog.observe(Advertisement::new(
 /// #     peer,
 /// #     ReportKind::Connectable,
 /// #     -55,
@@ -334,7 +338,7 @@ pub enum Screen {
 /// #     1,
 /// # ));
 /// assert!(probe.input(Input::Collect, 2).is_none(), "prompt only");
-/// let confirmation: Option<CollectionConfirmation> = probe.collection_confirmation;
+/// let confirmation: Option<CollectionConfirmation> = probe.collection_confirmation();
 /// assert!(confirmation.is_some(), "consent still required");
 /// ```
 #[derive(Clone, Copy, Debug)]
@@ -363,20 +367,35 @@ pub struct CollectionConfirmation {
 ///     probe.input(Input::Rotate(1), 0).is_none(),
 ///     "navigation only"
 /// );
-/// assert_eq!(probe.selected, 0, "empty list");
+/// assert_eq!(probe.state().selected, 0, "empty list");
 /// ```
 pub struct Probe {
+    /// Radio observations and UI state, excluding local consent and its sequence.
+    state: ProbeState,
+    /// Ephemeral local prompt; never serialized or restored as send authority.
+    collection_confirmation: Option<CollectionConfirmation>,
+    /// Checked prompt sequence; separate from radio revision because opening a prompt performs no I/O.
+    collection_prompt_sequence: u32,
+    /// Back requested cancellation without discarding this collection's terminal evidence generation.
+    cancel_collection: bool,
+}
+
+/// Discovery observations and screen controls. Changing these fields creates no radio permit.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::{Probe, ProbeState, Screen};
+/// let probe = Probe::new();
+/// let state: &ProbeState = probe.state();
+/// assert_eq!(state.screen, Screen::List, "start on the peer list");
+/// ```
+pub struct ProbeState {
     /// True for the separately selected INFO or collector image. Display/evidence policy;
     /// this flag cannot authorize I/O, select a peer or qualify an adapter response.
     pub identity_mode: bool,
     /// Collector image exposes a separate confirmation. Radio also enforces the linked tool kind.
     pub collection_enabled: bool,
-    /// Ephemeral local prompt; never serialized or restored as send authority.
-    pub collection_confirmation: Option<CollectionConfirmation>,
-    /// Checked prompt sequence; separate from radio revision because opening a prompt performs no I/O.
-    collection_prompt_sequence: u32,
-    /// Back requested cancellation without discarding this collection's terminal evidence generation.
-    pub cancel_collection: bool,
     /// Bounded peers in first-admission order.
     pub catalog: Catalog,
     /// Current explicit inspection or empty fresh-advertisement view.
@@ -428,46 +447,110 @@ impl Probe {
     /// ```
     /// use dashboard_core::discovery::Probe;
     /// let probe = Probe::new();
-    /// assert!(probe.catalog.devices().is_empty(), "no previous peer");
-    /// assert!(!probe.collection_enabled, "no collection by default");
+    /// assert!(
+    ///     probe.state().catalog.devices().is_empty(),
+    ///     "no previous peer"
+    /// );
+    /// assert!(
+    ///     !probe.state().collection_enabled,
+    ///     "no collection by default"
+    /// );
     /// ```
     #[must_use = "Retain the probe for user input and radio observations."]
     #[inline]
     pub const fn new() -> Self {
         Self {
-            identity_mode: false,
-            collection_enabled: false,
             collection_confirmation: None,
             collection_prompt_sequence: 0,
             cancel_collection: false,
-            catalog: Catalog::new(),
-            inspection: Inspection::new(),
-            selected: 0,
-            page: 0,
-            screen: Screen::List,
-            phase: RadioPhase::Starting,
-            error: ProbeError::None,
-            fault_latch: FaultLatch::EMPTY,
-            radio_bus_hz: None,
-            boot: None,
-            failure: None,
-            failure_context: ConnectionFailureContext {
-                local_error: None,
-                disconnect_reason: None,
-            },
-            request: Request::INITIAL,
-            dropped_reports: 0,
-            malformed_reports: 0,
-            scan_diagnostics: ScanDiagnostics::new(),
-            encoder_connected: false,
-            diagnostics: ProbeDiagnostics {
-                fps: None,
-                work: [None; 2],
-                ram: None,
-                stacks: [None; 2],
+            state: ProbeState {
+                identity_mode: false,
+                collection_enabled: false,
+                catalog: Catalog::new(),
+                inspection: Inspection::new(),
+                selected: 0,
+                page: 0,
+                screen: Screen::List,
+                phase: RadioPhase::Starting,
+                error: ProbeError::None,
+                fault_latch: FaultLatch::EMPTY,
+                radio_bus_hz: None,
+                boot: None,
+                failure: None,
+                failure_context: ConnectionFailureContext {
+                    local_error: None,
+                    disconnect_reason: None,
+                },
+                request: Request::INITIAL,
+                dropped_reports: 0,
+                malformed_reports: 0,
+                scan_diagnostics: ScanDiagnostics::new(),
+                encoder_connected: false,
+                diagnostics: ProbeDiagnostics {
+                    fps: None,
+                    work: [None; 2],
+                    ram: None,
+                    stacks: [None; 2],
+                },
             },
         }
     }
+
+    /// Borrows the current peer catalogue, inspection and UI state without copying the fixed stores.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::Probe;
+    /// let probe = Probe::new();
+    /// assert!(probe.state().catalog.devices().is_empty(), "no peers yet");
+    /// ```
+    #[must_use = "Read the current UI and peer observations."]
+    #[inline]
+    pub const fn state(&self) -> &ProbeState { &self.state }
+
+    /// Borrows the model for local updates. Consent, its sequence and cancellation remain private.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::Probe;
+    /// let mut probe = Probe::new();
+    /// probe.state_mut().encoder_connected = true;
+    /// assert!(probe.state().encoder_connected, "reported connected");
+    /// ```
+    #[inline]
+    pub const fn state_mut(&mut self) -> &mut ProbeState { &mut self.state }
+
+    /// Returns whether Back requested cancellation while preserving this collection generation.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::Probe;
+    /// assert!(
+    ///     !Probe::new().cancel_collection(),
+    ///     "no pending cancellation at boot"
+    /// );
+    /// ```
+    #[must_use = "Check cancellation before continuing the collection."]
+    #[inline]
+    pub const fn cancel_collection(&self) -> bool { self.cancel_collection }
+
+    /// Returns a snapshot of the active local prompt, or None before opening or after dismissal.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::Probe;
+    /// assert!(
+    ///     Probe::new().collection_confirmation().is_none(),
+    ///     "no prompt at boot"
+    /// );
+    /// ```
+    #[must_use = "Check whether the local prompt is still active."]
+    #[inline]
+    pub const fn collection_confirmation(&self) -> Option<CollectionConfirmation> { self.collection_confirmation }
 
     /// Returns `self`'s selected peer by bounds-checked index, or `None` for an empty/invalid selection.
     ///
@@ -480,7 +563,7 @@ impl Probe {
     /// ```
     #[must_use = "Check whether the current selection identifies a known peer."]
     #[inline]
-    pub fn selected_device(&self) -> Option<&Device> { self.catalog.devices().get(self.selected) }
+    pub fn selected_device(&self) -> Option<&Device> { self.state.catalog.devices().get(self.state.selected) }
 
     /// Revokes any pending collection prompt without changing radio intent or retained evidence.
     /// Returns unit; entering slots or navigation must call this before accepting later clicks.
@@ -491,15 +574,15 @@ impl Probe {
     /// use dashboard_core::discovery::{Advertisement, Input, Peer, Probe, RadioPhase, ReportKind};
     /// let mut probe: Probe = {
     ///     let mut scanner = Probe::new();
-    ///     scanner.collection_enabled = true;
-    ///     scanner.phase = RadioPhase::Scanning;
+    ///     scanner.state_mut().collection_enabled = true;
+    ///     scanner.state_mut().phase = RadioPhase::Scanning;
     ///     scanner
     /// };
     /// # let peer = Peer {
     /// #     address: [1; 6],
     /// #     random: true,
     /// # };
-    /// # probe.catalog.observe(Advertisement::new(
+    /// # probe.state_mut().catalog.observe(Advertisement::new(
     /// #     peer,
     /// #     ReportKind::Connectable,
     /// #     -55,
@@ -508,13 +591,13 @@ impl Probe {
     /// # ));
     /// assert!(probe.input(Input::Collect, 2).is_none(), "prompt only");
     /// probe.dismiss_collection();
-    /// assert!(probe.collection_confirmation.is_none(), "consent removed");
+    /// assert!(probe.collection_confirmation().is_none(), "consent removed");
     /// ```
     #[inline]
     pub fn dismiss_collection(&mut self) {
         self.collection_confirmation = None;
-        if self.screen == Screen::CollectionConfirm {
-            self.screen = Screen::List;
+        if self.state.screen == Screen::CollectionConfirm {
+            self.state.screen = Screen::List;
         }
     }
 
@@ -526,15 +609,15 @@ impl Probe {
     /// use dashboard_core::discovery::{Advertisement, Input, Peer, Probe, RadioPhase, ReportKind};
     /// let mut probe: Probe = {
     ///     let mut scanner = Probe::new();
-    ///     scanner.collection_enabled = true;
-    ///     scanner.phase = RadioPhase::Scanning;
+    ///     scanner.state_mut().collection_enabled = true;
+    ///     scanner.state_mut().phase = RadioPhase::Scanning;
     ///     scanner
     /// };
     /// # let peer = Peer {
     /// #     address: [1; 6],
     /// #     random: true,
     /// # };
-    /// # probe.catalog.observe(Advertisement::new(
+    /// # probe.state_mut().catalog.observe(Advertisement::new(
     /// #     peer,
     /// #     ReportKind::Connectable,
     /// #     -55,
@@ -551,7 +634,7 @@ impl Probe {
     pub fn collection_prompt_id(&self) -> Option<u32> {
         self.collection_confirmation
             .as_ref()
-            .filter(|_| self.screen == Screen::CollectionConfirm)
+            .filter(|_| self.state.screen == Screen::CollectionConfirm)
             .map(|prompt| prompt.id)
     }
 
@@ -564,15 +647,15 @@ impl Probe {
     /// use dashboard_core::discovery::{Advertisement, Input, Peer, Probe, RadioPhase, ReportKind};
     /// let mut probe: Probe = {
     ///     let mut scanner = Probe::new();
-    ///     scanner.collection_enabled = true;
-    ///     scanner.phase = RadioPhase::Scanning;
+    ///     scanner.state_mut().collection_enabled = true;
+    ///     scanner.state_mut().phase = RadioPhase::Scanning;
     ///     scanner
     /// };
     /// # let peer = Peer {
     /// #     address: [1; 6],
     /// #     random: true,
     /// # };
-    /// # probe.catalog.observe(Advertisement::new(
+    /// # probe.state_mut().catalog.observe(Advertisement::new(
     /// #     peer,
     /// #     ReportKind::Connectable,
     /// #     -55,
@@ -591,7 +674,7 @@ impl Probe {
         id: u32,
         at_ms: u64,
     ) {
-        if self.screen == Screen::CollectionConfirm
+        if self.state.screen == Screen::CollectionConfirm
             && let Some(prompt) = self.collection_confirmation.as_mut()
             && prompt.id == id
             && at_ms >= prompt.started_at_ms
@@ -611,15 +694,15 @@ impl Probe {
     /// use dashboard_core::discovery::{Advertisement, Input, Peer, Probe, RadioPhase, ReportKind};
     /// let mut probe: Probe = {
     ///     let mut scanner = Probe::new();
-    ///     scanner.collection_enabled = true;
-    ///     scanner.phase = RadioPhase::Scanning;
+    ///     scanner.state_mut().collection_enabled = true;
+    ///     scanner.state_mut().phase = RadioPhase::Scanning;
     ///     scanner
     /// };
     /// # let peer = Peer {
     /// #     address: [1; 6],
     /// #     random: true,
     /// # };
-    /// # probe.catalog.observe(Advertisement::new(
+    /// # probe.state_mut().catalog.observe(Advertisement::new(
     /// #     peer,
     /// #     ReportKind::Connectable,
     /// #     -55,
@@ -653,15 +736,15 @@ impl Probe {
     /// use dashboard_core::discovery::{Advertisement, Input, Peer, Probe, RadioPhase, ReportKind};
     /// let mut probe: Probe = {
     ///     let mut scanner = Probe::new();
-    ///     scanner.collection_enabled = true;
-    ///     scanner.phase = RadioPhase::Scanning;
+    ///     scanner.state_mut().collection_enabled = true;
+    ///     scanner.state_mut().phase = RadioPhase::Scanning;
     ///     scanner
     /// };
     /// # let peer = Peer {
     /// #     address: [1; 6],
     /// #     random: true,
     /// # };
-    /// # probe.catalog.observe(Advertisement::new(
+    /// # probe.state_mut().catalog.observe(Advertisement::new(
     /// #     peer,
     /// #     ReportKind::Connectable,
     /// #     -55,
@@ -686,7 +769,7 @@ impl Probe {
         observed_at_ms: u64,
         now_ms: u64,
     ) -> Option<Request> {
-        if self.screen == Screen::CollectionConfirm
+        if self.state.screen == Screen::CollectionConfirm
             && matches!(input, Input::Click)
             && (observed_at_ms > now_ms || !self.collection_click_allowed(observed_at_ms))
         {
@@ -706,15 +789,15 @@ impl Probe {
     /// use dashboard_core::discovery::{Advertisement, Input, Peer, Probe, RadioPhase, ReportKind};
     /// let mut probe: Probe = {
     ///     let mut scanner = Probe::new();
-    ///     scanner.collection_enabled = true;
-    ///     scanner.phase = RadioPhase::Scanning;
+    ///     scanner.state_mut().collection_enabled = true;
+    ///     scanner.state_mut().phase = RadioPhase::Scanning;
     ///     scanner
     /// };
     /// # let peer = Peer {
     /// #     address: [1; 6],
     /// #     random: true,
     /// # };
-    /// # probe.catalog.observe(Advertisement::new(
+    /// # probe.state_mut().catalog.observe(Advertisement::new(
     /// #     peer,
     /// #     ReportKind::Connectable,
     /// #     -55,
@@ -724,7 +807,7 @@ impl Probe {
     /// assert!(probe.input(Input::Collect, 2).is_none(), "prompt only");
     /// probe.expire_collection(15_002);
     /// assert!(
-    ///     probe.collection_confirmation.is_none(),
+    ///     probe.collection_confirmation().is_none(),
     ///     "exact expiry revokes consent"
     /// );
     /// assert!(
@@ -738,11 +821,11 @@ impl Probe {
         now_ms: u64,
     ) {
         if self.collection_confirmation.is_some_and(|confirmation| {
-            !self.collection_enabled
+            !self.state.collection_enabled
                 || now_ms < confirmation.started_at_ms
                 || now_ms >= confirmation.expires_at_ms
-                || self.request.revision != confirmation.revision
-                || !matches!(self.phase, RadioPhase::Scanning | RadioPhase::Paused)
+                || self.state.request.revision != confirmation.revision
+                || !matches!(self.state.phase, RadioPhase::Scanning | RadioPhase::Paused)
                 || self.selected_device().is_none_or(|device| {
                     device.peer != confirmation.peer || now_ms < device.last_seen_ms || device.age_ms(now_ms) > 30_000
                 })
@@ -761,12 +844,12 @@ impl Probe {
         failure: InspectionFailure,
     ) {
         // Preserve the operation's first cause through later teardown evidence.
-        if self.failure.is_none() {
-            self.failure = Some(failure);
-            self.error = failure.error();
-            self.page = 0;
+        if self.state.failure.is_none() {
+            self.state.failure = Some(failure);
+            self.state.error = failure.error();
+            self.state.page = 0;
         }
-        self.inspection.complete = false;
+        self.state.inspection.complete = false;
     }
 
     /// Returns a new checked generation for `action`, putting `self` into `Stopping`
@@ -779,18 +862,18 @@ impl Probe {
         &mut self,
         action: Action,
     ) -> Option<Request> {
-        let Some(revision) = self.request.revision.checked_add(1) else {
-            self.phase = RadioPhase::Fault;
-            self.error = ProbeError::Transport;
+        let Some(revision) = self.state.request.revision.checked_add(1) else {
+            self.state.phase = RadioPhase::Fault;
+            self.state.error = ProbeError::Transport;
             return None;
         };
-        self.request = Request { revision, action };
+        self.state.request = Request { revision, action };
         self.cancel_collection = false;
-        self.phase = RadioPhase::Stopping;
-        self.error = ProbeError::None;
-        self.failure = None;
-        self.failure_context = ConnectionFailureContext::default();
-        Some(self.request)
+        self.state.phase = RadioPhase::Stopping;
+        self.state.error = ProbeError::None;
+        self.state.failure = None;
+        self.state.failure_context = ConnectionFailureContext::default();
+        Some(self.state.request)
     }
 
     /// Opens a fresh 15-second confirmation at boot time `now_ms` without issuing a request.
@@ -803,8 +886,8 @@ impl Probe {
         &mut self,
         now_ms: u64,
     ) {
-        if !self.collection_enabled
-            || !matches!(self.phase, RadioPhase::Scanning | RadioPhase::Paused)
+        if !self.state.collection_enabled
+            || !matches!(self.state.phase, RadioPhase::Scanning | RadioPhase::Paused)
             || self.collection_confirmation.is_some()
         {
             return;
@@ -813,7 +896,7 @@ impl Probe {
             return;
         };
         if now_ms < device.last_seen_ms || device.age_ms(now_ms) > 30_000 {
-            self.error = ProbeError::InvalidPeer;
+            self.state.error = ProbeError::InvalidPeer;
             return;
         }
         let Some(id) = self.collection_prompt_sequence.checked_add(1) else {
@@ -828,11 +911,11 @@ impl Probe {
             id,
             presented_at_ms: None,
             peer,
-            revision: self.request.revision,
+            revision: self.state.request.revision,
             started_at_ms: now_ms,
             expires_at_ms,
         });
-        self.screen = Screen::CollectionConfirm;
+        self.state.screen = Screen::CollectionConfirm;
     }
 
     /// Moves the selected device or details page by signed encoder `delta`.
@@ -847,13 +930,14 @@ impl Probe {
         let Ok(step) = isize::try_from(delta) else {
             return;
         };
-        if self.screen == Screen::List {
-            self.selected = self
+        if self.state.screen == Screen::List {
+            self.state.selected = self
+                .state
                 .selected
                 .saturating_add_signed(step)
-                .min(self.catalog.devices().len().saturating_sub(1));
+                .min(self.state.catalog.devices().len().saturating_sub(1));
         } else {
-            self.page = self.page.saturating_add_signed(step).min(4095);
+            self.state.page = self.state.page.saturating_add_signed(step).min(4095);
         }
     }
 
@@ -880,17 +964,17 @@ impl Probe {
         now_ms: u64,
     ) -> Option<Request> {
         // An expired confirmation click must not fall through to ordinary Inspect.
-        let was_confirmation = self.screen == Screen::CollectionConfirm;
+        let was_confirmation = self.state.screen == Screen::CollectionConfirm;
         self.expire_collection(now_ms);
         if was_confirmation && matches!(input, Input::Click) {
             if !self.collection_click_allowed(now_ms) {
                 return None;
             }
             let confirmation = self.collection_confirmation.take()?;
-            self.inspection.clear();
-            self.inspection.started_at_ms = Some(now_ms);
-            self.screen = Screen::Details;
-            self.page = 0;
+            self.state.inspection.clear();
+            self.state.inspection.started_at_ms = Some(now_ms);
+            self.state.screen = Screen::Details;
+            self.state.page = 0;
             return self.issue(Action::Collect(confirmation.peer));
         }
         if was_confirmation && !matches!(input, Input::Collect) {
@@ -914,7 +998,7 @@ impl Probe {
             }
             Input::Click => {
                 if matches!(
-                    self.phase,
+                    self.state.phase,
                     RadioPhase::Connecting
                         | RadioPhase::Discovering
                         | RadioPhase::Disconnecting
@@ -925,57 +1009,57 @@ impl Probe {
                 }
                 let device = self.selected_device()?;
                 if device.age_ms(now_ms) > 30_000 {
-                    self.error = ProbeError::InvalidPeer;
+                    self.state.error = ProbeError::InvalidPeer;
                     return None;
                 }
                 let peer = device.peer;
-                self.inspection.clear();
-                self.inspection.started_at_ms = Some(now_ms);
-                self.screen = Screen::Details;
-                self.page = 0;
+                self.state.inspection.clear();
+                self.state.inspection.started_at_ms = Some(now_ms);
+                self.state.screen = Screen::Details;
+                self.state.page = 0;
                 self.issue(Action::Inspect(peer))
             }
             Input::Details => {
-                if self.screen == Screen::Details {
+                if self.state.screen == Screen::Details {
                     return self.input(Input::Click, now_ms);
                 }
                 if self.selected_device().is_none()
-                    && self.scan_diagnostics.last.is_none()
-                    && self.fault_latch == FaultLatch::EMPTY
+                    && self.state.scan_diagnostics.last.is_none()
+                    && self.state.fault_latch == FaultLatch::EMPTY
                 {
                     return None;
                 }
-                self.screen = Screen::Details;
-                self.page = 0;
+                self.state.screen = Screen::Details;
+                self.state.page = 0;
                 // This is a fresh advertisement view, not a cached GATT result.
                 // The renderer must not present this empty inspection as failed.
-                self.inspection.clear();
+                self.state.inspection.clear();
                 self.issue(Action::Scan(false))
             }
             Input::Back => {
-                if matches!(self.request.action, Action::Collect(_))
-                    && !matches!(self.phase, RadioPhase::Paused | RadioPhase::Fault)
+                if matches!(self.state.request.action, Action::Collect(_))
+                    && !matches!(self.state.phase, RadioPhase::Paused | RadioPhase::Fault)
                 {
                     self.cancel_collection = true;
-                    self.inspection.complete = false;
-                    self.phase = RadioPhase::Disconnecting;
+                    self.state.inspection.complete = false;
+                    self.state.phase = RadioPhase::Disconnecting;
                     // Keep this evidence generation until actual cleanup and terminal publication.
                     return None;
                 }
-                if self.screen == Screen::Details {
-                    self.screen = Screen::List;
-                    self.page = 0;
+                if self.state.screen == Screen::Details {
+                    self.state.screen = Screen::List;
+                    self.state.page = 0;
                     self.issue(Action::Scan(true))
                 } else {
-                    self.issue(Action::Scan(!matches!(self.request.action, Action::Scan(true))))
+                    self.issue(Action::Scan(!matches!(self.state.request.action, Action::Scan(true))))
                 }
             }
             Input::Recover => {
-                self.catalog = Catalog::new();
-                self.inspection.clear();
-                self.selected = 0;
-                self.page = 0;
-                self.screen = Screen::List;
+                self.state.catalog = Catalog::new();
+                self.state.inspection.clear();
+                self.state.selected = 0;
+                self.state.page = 0;
+                self.state.screen = Screen::List;
                 self.issue(Action::Scan(true))
             }
         }
@@ -998,7 +1082,7 @@ impl Probe {
     ///     phase: RadioPhase::Fault,
     ///     error: ProbeError::Scan,
     /// });
-    /// assert_eq!(probe.error, ProbeError::Scan, "scan error recorded");
+    /// assert_eq!(probe.state().error, ProbeError::Scan, "scan error recorded");
     /// ```
     #[inline]
     pub fn event(
@@ -1021,28 +1105,29 @@ impl Probe {
         cleanup_complete: bool,
         disconnect_reason: Option<u8>,
     ) {
-        if let Some(peer) = self.request.action.peer()
-            && self.inspection.started_at_ms.is_some_and(|start| start <= at_ms)
+        if let Some(peer) = self.state.request.action.peer()
+            && self.state.inspection.started_at_ms.is_some_and(|start| start <= at_ms)
         {
             // Only admitted allowlisted reads from this request can name
             // this exact peer. The read remains separately inspectable.
-            if let Some(value) = self.inspection.values.iter().find(|entry| {
+            if let Some(value) = self.state.inspection.values.iter().find(|entry| {
                 entry.uuid == 0x2A00
                     && entry.result == ReadResult::Ok
                     && !entry.value.truncated
                     && !entry.value.as_slice().is_empty()
             }) {
-                self.catalog.remember_gap_name(peer, &value.value, at_ms);
+                self.state.catalog.remember_gap_name(peer, &value.value, at_ms);
             }
         }
-        self.inspection.ended_at_ms = Some(at_ms);
-        self.inspection.cleanup_complete = cleanup_complete;
-        self.inspection.disconnect_reason = disconnect_reason;
-        self.failure_context.disconnect_reason = self.failure_context.disconnect_reason.or(disconnect_reason);
+        self.state.inspection.ended_at_ms = Some(at_ms);
+        self.state.inspection.cleanup_complete = cleanup_complete;
+        self.state.inspection.disconnect_reason = disconnect_reason;
+        self.state.failure_context.disconnect_reason =
+            self.state.failure_context.disconnect_reason.or(disconnect_reason);
         // No reason is expected for a failed/canceled create without a
         // link. A connected attempt requires terminal reason evidence.
         if cleanup_complete
-            && (self.inspection.link.is_some() || disconnect_reason.is_some())
+            && (self.state.inspection.link.is_some() || disconnect_reason.is_some())
             && !normal_reason(disconnect_reason)
         {
             self.record_failure(InspectionFailure::new(
@@ -1067,7 +1152,11 @@ impl Probe {
     ///     error: ProbeError::Transport,
     /// };
     /// probe.event_ref(&old);
-    /// assert_eq!(probe.error, ProbeError::None, "prior revision rejected");
+    /// assert_eq!(
+    ///     probe.state().error,
+    ///     ProbeError::None,
+    ///     "prior revision rejected"
+    /// );
     /// ```
     #[inline]
     pub fn event_ref(
@@ -1092,38 +1181,38 @@ impl Probe {
             }
             | Event::Complete { revision, limited: _ } => revision,
         };
-        if revision != self.request.revision {
+        if revision != self.state.request.revision {
             return;
         }
         match *event {
-            Event::Report { report, revision: _ } if self.request.action == Action::Scan(true) => {
-                self.catalog.observe_ref(&report);
+            Event::Report { report, revision: _ } if self.state.request.action == Action::Scan(true) => {
+                self.state.catalog.observe_ref(&report);
             }
             Event::State {
                 phase,
                 error,
                 revision: _,
             } => {
-                self.phase = phase;
-                self.error = if error == ProbeError::None {
-                    self.failure.map_or(error, InspectionFailure::error)
+                self.state.phase = phase;
+                self.state.error = if error == ProbeError::None {
+                    self.state.failure.map_or(error, InspectionFailure::error)
                 } else {
                     error
                 };
-                if self.error != ProbeError::None {
-                    self.inspection.complete = false;
+                if self.state.error != ProbeError::None {
+                    self.state.inspection.complete = false;
                 }
             }
-            Event::Failure { failure, revision: _ } if self.request.action.peer().is_some() => {
+            Event::Failure { failure, revision: _ } if self.state.request.action.peer().is_some() => {
                 self.record_failure(failure);
             }
-            Event::Item { item, revision: _ } if self.request.action.peer().is_some() => {
-                self.inspection.accept_ref(&item);
+            Event::Item { item, revision: _ } if self.state.request.action.peer().is_some() => {
+                self.state.inspection.accept_ref(&item);
             }
-            Event::FailureContext { context, revision: _ } if self.request.action.peer().is_some() => {
-                self.failure_context.local_error = self.failure_context.local_error.or(context.local_error);
-                self.failure_context.disconnect_reason =
-                    self.failure_context.disconnect_reason.or(context.disconnect_reason);
+            Event::FailureContext { context, revision: _ } if self.state.request.action.peer().is_some() => {
+                let first = &mut self.state.failure_context;
+                first.local_error = first.local_error.or(context.local_error);
+                first.disconnect_reason = first.disconnect_reason.or(context.disconnect_reason);
                 // The receive fault can arrive after the inventory's last await.
                 // Even a normal local-host reason cannot hide that failure.
                 if let Some(reason) = context.local_error.or_else(|| {
@@ -1135,24 +1224,24 @@ impl Probe {
                     self.record_failure(InspectionFailure::new(FailureStage::ConnectionEvents, reason));
                 }
             }
-            Event::Complete { limited, revision: _ } if self.request.action.peer().is_some() => {
+            Event::Complete { limited, revision: _ } if self.state.request.action.peer().is_some() => {
                 if limited {
-                    self.inspection.omitted = self.inspection.omitted.saturating_add(1);
+                    self.state.inspection.omitted = self.state.inspection.omitted.saturating_add(1);
                 }
-                self.inspection.complete = !self.cancel_collection
+                self.state.inspection.complete = !self.cancel_collection
                     && !limited
-                    && self.error == ProbeError::None
-                    && self.failure.is_none()
-                    && self.inspection.stages.iter().all(|&complete| complete)
-                    && self.inspection.omitted == 0
-                    && self.inspection.malformed == 0;
+                    && self.state.error == ProbeError::None
+                    && self.state.failure.is_none()
+                    && self.state.inspection.stages.iter().all(|&complete| complete)
+                    && self.state.inspection.omitted == 0
+                    && self.state.inspection.malformed == 0;
             }
             Event::InspectionEnd {
                 at_ms,
                 cleanup_complete,
                 disconnect_reason,
                 revision: _,
-            } if self.request.action.peer().is_some() => {
+            } if self.state.request.action.peer().is_some() => {
                 self.finish_inspection(at_ms, cleanup_complete, disconnect_reason);
             }
             Event::Report { revision: _, report: _ }
@@ -1179,6 +1268,26 @@ impl Probe {
     }
 }
 
+impl fmt::Debug for ProbeState {
+    /// Report the selected tool and radio status without logging peer identity.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `f`.
+    #[inline]
+    fn fmt(
+        &self,
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        f.debug_struct("ProbeState")
+            .field("identity_mode", &self.identity_mode)
+            .field("collection_enabled", &self.collection_enabled)
+            .field("phase", &self.phase)
+            .field("error", &self.error)
+            .finish_non_exhaustive()
+    }
+}
+
 impl fmt::Debug for Probe {
     /// Report the selected tool and radio status without logging peer identity.
     ///
@@ -1191,10 +1300,10 @@ impl fmt::Debug for Probe {
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
         f.debug_struct("Probe")
-            .field("identity_mode", &self.identity_mode)
-            .field("collection_enabled", &self.collection_enabled)
-            .field("phase", &self.phase)
-            .field("error", &self.error)
+            .field("identity_mode", &self.state.identity_mode)
+            .field("collection_enabled", &self.state.collection_enabled)
+            .field("phase", &self.state.phase)
+            .field("error", &self.state.error)
             .finish_non_exhaustive()
     }
 }
@@ -1211,16 +1320,16 @@ mod tests {
     #[test]
     fn extreme_cursors_clamp_without_changing_radio_intent() {
         let mut probe = Probe::new();
-        probe.screen = Screen::Details;
-        probe.page = usize::MAX >> 1_u32;
+        probe.state_mut().screen = Screen::Details;
+        probe.state_mut().page = usize::MAX >> 1_u32;
         assert_eq!(probe.input(Input::Rotate(1), 0), None);
-        assert_eq!(probe.page, 4095);
+        assert_eq!(probe.state().page, 4095);
         assert_eq!(probe.input(Input::Rotate(i32::MIN), 0), None);
-        assert_eq!(probe.page, 0);
-        probe.screen = Screen::List;
-        probe.selected = usize::MAX;
+        assert_eq!(probe.state().page, 0);
+        probe.state_mut().screen = Screen::List;
+        probe.state_mut().selected = usize::MAX;
         assert_eq!(probe.input(Input::Rotate(i32::MAX), 0), None);
-        assert_eq!(probe.selected, 0);
+        assert_eq!(probe.state().selected, 0);
     }
 
     /// A fresh confirmation needs a displayed prompt and a later click for this exact peer.
@@ -1232,13 +1341,14 @@ mod tests {
         use super::{Action, Advertisement, Peer, RadioPhase};
         use crate::discovery::ReportKind;
         let mut probe = Probe::new();
-        probe.collection_enabled = true;
-        probe.phase = RadioPhase::Scanning;
+        probe.state_mut().collection_enabled = true;
+        probe.state_mut().phase = RadioPhase::Scanning;
         let peer = Peer {
             address: [4; 6],
             random: true,
         };
         probe
+            .state_mut()
             .catalog
             .observe(Advertisement::new(peer, ReportKind::Connectable, -50, &[], 1));
         assert_eq!(probe.input(Input::Collect, 2), None);

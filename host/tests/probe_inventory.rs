@@ -547,7 +547,7 @@ fn rejected_terminal_declaration_keeps_two_valid_rows_and_stops_further_work() {
     assert_eq!(failure.range, Some((1, 6)));
     assert_eq!(failure.last_accepted, Some((4, 5)));
     let rejected = failure.rejected.unwrap();
-    assert_eq!(rejected.handle, 6);
+    assert_eq!(rejected.handle(), 6);
     assert_eq!(rejected.value_handle(), Some(7));
     assert_eq!(rejected.length(), 5);
     assert_eq!(rejected.bytes(), &[2, 7, 0, 0x25, 0x2A]);
@@ -584,7 +584,7 @@ fn rejected_length_evidence_is_bounded_and_short_values_are_not_invented() {
         let failure = result.unwrap_err();
         assert_eq!(failure.reason, FailureReason::DeclarationLength);
         let rejected = failure.rejected.unwrap();
-        assert_eq!(rejected.handle, 2);
+        assert_eq!(rejected.handle(), 2);
         assert_eq!(rejected.length(), length as u16);
         assert_eq!(rejected.bytes(), vec![0xAB; length.min(19)]);
         assert_eq!(rejected.value_handle(), (length >= 3).then_some(0xABAB));

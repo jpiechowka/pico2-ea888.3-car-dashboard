@@ -22,7 +22,7 @@ use dashboard_core::discovery::*;
 /// Returns synthetic selected-peer inspection with an explicit collection and interrupted setup.
 fn fixture() -> Probe {
     let mut p = Probe::new();
-    p.catalog.observe(Advertisement::new(
+    p.state_mut().catalog.observe(Advertisement::new(
         Peer {
             address: [0xC0, 1, 2, 3, 4, 5],
             random: true,
@@ -36,17 +36,20 @@ fn fixture() -> Probe {
         p.input(Input::Click, 2).map(|request| request.action),
         Some(Action::Inspect(_))
     ));
-    p.request.action = Action::Collect(p.selected_device().unwrap().peer);
-    p.identity_mode = true;
-    p.collection_enabled = true;
-    p.phase = RadioPhase::Discovering;
-    p.inspection
+    p.state_mut().request.action = Action::Collect(p.selected_device().unwrap().peer);
+    p.state_mut().identity_mode = true;
+    p.state_mut().collection_enabled = true;
+    p.state_mut().phase = RadioPhase::Discovering;
+    p.state_mut()
+        .inspection
         .accept(InspectionItem::Collection(Update::Start { at_ms: 3 }));
-    p.inspection.accept(InspectionItem::Collection(Update::Voltage {
-        millivolts: 0,
-        at_ms: 4,
-    }));
-    p.inspection.accept(InspectionItem::Collection(Update::End {
+    p.state_mut()
+        .inspection
+        .accept(InspectionItem::Collection(Update::Voltage {
+            millivolts: 0,
+            at_ms: 4,
+        }));
+    p.state_mut().inspection.accept(InspectionItem::Collection(Update::End {
         at_ms: 5,
         completed: false,
         fault: Some(Error::Cancelled),
@@ -92,60 +95,78 @@ fn resident_collection_clear_restart_and_duplicate_ordering() {
             bytes: Payload::new(&[0x1F, 0xB2, 0]),
         },
     );
-    let resident = core::ptr::from_ref(p.inspection.collection.as_ref().unwrap());
-    assert!(!p.inspection.collection.start(90));
-    assert_eq!(p.inspection.collection.as_ref().unwrap().summary.started_at_ms, 3);
-    p.inspection
+    let resident = core::ptr::from_ref(p.state().inspection.collection.as_ref().unwrap());
+    assert!(!p.state_mut().inspection.collection.start(90));
+    assert_eq!(
+        p.state()
+            .inspection
+            .collection
+            .as_ref()
+            .unwrap()
+            .summary()
+            .started_at_ms,
+        3
+    );
+    p.state_mut()
+        .inspection
         .accept(InspectionItem::Collection(Update::Start { at_ms: 90 }));
-    assert_eq!(p.inspection.malformed, 1);
-    assert_eq!(p.inspection.collection.as_ref().unwrap().terminal(), &[0x1F, 0xB2, 0]);
+    assert_eq!(p.state().inspection.malformed, 1);
+    assert_eq!(
+        p.state().inspection.collection.as_ref().unwrap().terminal(),
+        &[0x1F, 0xB2, 0]
+    );
 
-    p.inspection.ended_at_ms = Some(99);
-    p.inspection.disconnect_reason = Some(0x16);
-    p.inspection.omitted = 2;
-    p.inspection.stages = [true; 4];
-    p.inspection.complete = true;
-    p.inspection.cleanup_complete = true;
-    p.inspection.clear();
-    p.inspection.clear();
-    assert!(p.inspection.collection.is_none());
-    assert!(p.inspection.collection.as_mut().is_none());
-    assert_eq!(p.inspection.started_at_ms, None);
-    assert_eq!(p.inspection.ended_at_ms, None);
-    assert_eq!(p.inspection.disconnect_reason, None);
-    assert_eq!(p.inspection.malformed, 0);
-    assert_eq!(p.inspection.omitted, 0);
-    assert_eq!(p.inspection.stages, [false; 4]);
-    assert!(!p.inspection.complete && !p.inspection.cleanup_complete);
-    assert!(p.inspection.identity.is_none() && p.inspection.link.is_none());
-    p.inspection.accept(InspectionItem::Collection(Update::Voltage {
-        millivolts: 12300,
-        at_ms: 100,
-    }));
-    p.inspection
+    p.state_mut().inspection.ended_at_ms = Some(99);
+    p.state_mut().inspection.disconnect_reason = Some(0x16);
+    p.state_mut().inspection.omitted = 2;
+    p.state_mut().inspection.stages = [true; 4];
+    p.state_mut().inspection.complete = true;
+    p.state_mut().inspection.cleanup_complete = true;
+    p.state_mut().inspection.clear();
+    p.state_mut().inspection.clear();
+    assert!(p.state().inspection.collection.is_none());
+    assert!(p.state_mut().inspection.collection.as_mut().is_none());
+    assert_eq!(p.state().inspection.started_at_ms, None);
+    assert_eq!(p.state().inspection.ended_at_ms, None);
+    assert_eq!(p.state().inspection.disconnect_reason, None);
+    assert_eq!(p.state().inspection.malformed, 0);
+    assert_eq!(p.state().inspection.omitted, 0);
+    assert_eq!(p.state().inspection.stages, [false; 4]);
+    assert!(!p.state().inspection.complete && !p.state().inspection.cleanup_complete);
+    assert!(p.state().inspection.identity.is_none() && p.state().inspection.link.is_none());
+    p.state_mut()
+        .inspection
+        .accept(InspectionItem::Collection(Update::Voltage {
+            millivolts: 12300,
+            at_ms: 100,
+        }));
+    p.state_mut()
+        .inspection
         .accept(InspectionItem::Collection(Update::Start { at_ms: 100 }));
-    assert_eq!(p.inspection.malformed, 2);
-    assert!(p.inspection.collection.is_none());
-    p.inspection.started_at_ms = Some(100);
-    p.inspection
+    assert_eq!(p.state().inspection.malformed, 2);
+    assert!(p.state().inspection.collection.is_none());
+    p.state_mut().inspection.started_at_ms = Some(100);
+    p.state_mut()
+        .inspection
         .accept(InspectionItem::Collection(Update::Start { at_ms: 99 }));
-    assert_eq!(p.inspection.malformed, 3);
-    assert!(p.inspection.collection.is_none());
-    p.inspection
+    assert_eq!(p.state().inspection.malformed, 3);
+    assert!(p.state().inspection.collection.is_none());
+    p.state_mut()
+        .inspection
         .accept(InspectionItem::Collection(Update::Start { at_ms: 100 }));
-    let fresh = p.inspection.collection.as_ref().unwrap();
+    let fresh = p.state().inspection.collection.as_ref().unwrap();
     assert_eq!(core::ptr::from_ref(fresh), resident);
-    assert_eq!(fresh.summary.started_at_ms, 100);
-    assert_eq!(fresh.summary.updated_at_ms, 100);
-    assert!(fresh.summary.adapter_mv.is_none() && fresh.summary.handle.is_none());
-    assert!(fresh.summary.terminal_kind.is_none() && fresh.terminal().is_empty());
-    assert!(!fresh.summary.configured && !fresh.summary.completed && !fresh.successful());
+    assert_eq!(fresh.summary().started_at_ms, 100);
+    assert_eq!(fresh.summary().updated_at_ms, 100);
+    assert!(fresh.summary().adapter_mv.is_none() && fresh.summary().handle.is_none());
+    assert!(fresh.summary().terminal_kind.is_none() && fresh.terminal().is_empty());
+    assert!(!fresh.summary().configured && !fresh.summary().completed && !fresh.successful());
     for id in ReadId::ALL {
         let empty = fresh.row(id);
-        assert!(empty.raw.is_empty() && empty.status.is_none());
+        assert!(empty.raw().is_empty() && empty.status().is_none());
         assert!(empty.attempted_at_ms().is_none() && empty.submitted_at_ms().is_none());
         assert!(empty.completed_at_ms().is_none());
-        assert_eq!((empty.pending, empty.declared_len), (0, 0));
+        assert_eq!((empty.pending(), empty.declared_len()), (0, 0));
     }
 }
 #[test]
@@ -177,14 +198,14 @@ fn update(
     p: &mut Probe,
     update: Update,
 ) {
-    assert!(p.inspection.collection.as_mut().unwrap().apply(update));
+    assert!(p.state_mut().inspection.collection.as_mut().unwrap().apply(update));
 }
 
 /// Returns an authorized synthetic collection after adapter setup, without actual I/O.
 fn ready() -> Probe {
     let mut p = fixture();
-    p.inspection.collection.clear();
-    assert!(p.inspection.collection.start(3));
+    p.state_mut().inspection.collection.clear();
+    assert!(p.state_mut().inspection.collection.start(3));
     update(
         &mut p,
         Update::Voltage {
@@ -284,7 +305,7 @@ fn full_manifest_preserves_maximum_raw_and_never_qualifies_unknown_widths() {
     let view = capture::decode(&bytes).unwrap();
     assert_eq!(view.records().count(), 29);
     assert!(view.metadata().collection.unwrap().completed);
-    assert!(p.inspection.collection.as_ref().unwrap().successful());
+    assert!(p.state().inspection.collection.as_ref().unwrap().successful());
     let json = dashboard_host_validation::probe_captures::decode_json(&bytes).unwrap();
     for value in json["collection"]["rows"].as_array().unwrap() {
         assert_eq!(value["response_complete"], true);
@@ -294,11 +315,11 @@ fn full_manifest_preserves_maximum_raw_and_never_qualifies_unknown_widths() {
     assert_eq!(json["collection"]["terminal_prefix"]["retained_prefix_bytes"], 245);
     let mut short = vec![0; bytes.len() - 1];
     assert!(capture::encode(&p, build(), 200, &mut short).is_err());
-    let evidence = p.inspection.collection.as_mut().unwrap();
-    evidence.summary.cleanup = CleanupOutcome::Failed;
+    let evidence = p.state_mut().inspection.collection.as_mut().unwrap();
+    evidence.summary_mut().cleanup = CleanupOutcome::Failed;
     assert!(!evidence.successful());
-    evidence.summary.cleanup = CleanupOutcome::Clean;
-    evidence.summary.fault = Some(Error::Timeout);
+    evidence.summary_mut().cleanup = CleanupOutcome::Clean;
+    evidence.summary_mut().fault = Some(Error::Timeout);
     assert!(!evidence.successful());
 }
 
@@ -329,7 +350,7 @@ fn negative_response_does_not_make_a_completed_collection_successful() {
             last_submission: None,
         },
     );
-    assert!(!p.inspection.collection.as_ref().unwrap().successful());
+    assert!(!p.state().inspection.collection.as_ref().unwrap().successful());
     let bytes = encoded(&p);
     let json = dashboard_host_validation::probe_captures::decode_json(&bytes).unwrap();
     assert_eq!(json["collection"]["rows"][1]["response_complete"], true);
@@ -348,7 +369,7 @@ fn nondefault_session_and_terminal_bounds_reject_advancement() {
         &[0x62, 0xF1, 0x86, 3],
         ReadStatus::SessionNotDefault,
     );
-    let e = p.inspection.collection.as_mut().unwrap();
+    let e = p.state_mut().inspection.collection.as_mut().unwrap();
     assert!(!e.apply(Update::Attempt {
         id: ReadId::OdxIdentifier,
         at_ms: 10
@@ -523,7 +544,7 @@ fn reused_decoder_drops_partial_collection_before_legacy_capture() {
         },
     );
     let original = encoded(&p);
-    p.inspection.collection.clear();
+    p.state_mut().inspection.collection.clear();
     let legacy = encoded(&p);
     let summary = 24 + usize::from(u16::from_le_bytes(legacy[14..16].try_into().unwrap()));
     assert_eq!(&original[summary..summary + 6], &[1, 0xE0, 7, 0xE8, 7, 28]);
@@ -615,7 +636,7 @@ fn frozen_legacy_formats_have_no_collection_extension() {
         assert_eq!(view.metadata().collection_row_count, 0);
     }
     let mut p = fixture();
-    p.inspection.collection.clear();
+    p.state_mut().inspection.collection.clear();
     let bytes = encoded(&p);
     assert_eq!(capture::decode(&bytes).unwrap().metadata().schema_version, 5);
     assert!(
@@ -652,8 +673,8 @@ fn info_ready(p: &mut Probe) {
         offset: 0,
         bytes: Payload::new(raw)
     }));
-    p.inspection.identity = Some(evidence);
-    p.inspection.stages = [true; 4];
+    p.state_mut().inspection.identity = Some(evidence);
+    p.state_mut().inspection.stages = [true; 4];
 }
 
 #[test]
@@ -663,31 +684,44 @@ fn capacity_preflight_checks_info_and_reserves_all_rows_before_first_command() {
     assert!(!capture::collection_fits(&p, build(), 200));
     info_ready(&mut p);
     assert!(capture::collection_fits(&p, build(), 200));
-    p.inspection.omitted = 1;
+    p.state_mut().inspection.omitted = 1;
     assert!(!capture::collection_fits(&p, build(), 200));
-    p.inspection.omitted = 0;
-    p.inspection.malformed = 1;
+    p.state_mut().inspection.omitted = 0;
+    p.state_mut().inspection.malformed = 1;
     assert!(!capture::collection_fits(&p, build(), 200));
-    p.inspection.malformed = 0;
-    p.phase = RadioPhase::Paused;
+    p.state_mut().inspection.malformed = 0;
+    p.state_mut().phase = RadioPhase::Paused;
     assert!(!capture::collection_fits(&p, build(), 200));
-    p.phase = RadioPhase::Discovering;
-    p.request.action = Action::Collect(Peer {
+    p.state_mut().phase = RadioPhase::Discovering;
+    p.state_mut().request.action = Action::Collect(Peer {
         address: [9; 6],
         random: false,
     });
     assert!(!capture::collection_fits(&p, build(), 200));
-    p.request.action = Action::Collect(p.selected_device().unwrap().peer);
-    p.inspection.identity.as_mut().unwrap().request_submitted_at_ms = None;
+    p.state_mut().request.action = Action::Collect(p.selected_device().unwrap().peer);
+    p.state_mut()
+        .inspection
+        .identity
+        .as_mut()
+        .unwrap()
+        .metadata_mut()
+        .request_submitted_at_ms = None;
     assert!(!capture::collection_fits(&p, build(), 200));
-    p.inspection.identity.as_mut().unwrap().request_submitted_at_ms = Some(3);
-    p.inspection.stages[3] = false;
+    p.state_mut()
+        .inspection
+        .identity
+        .as_mut()
+        .unwrap()
+        .metadata_mut()
+        .request_submitted_at_ms = Some(3);
+    p.state_mut().inspection.stages[3] = false;
     assert!(!capture::collection_fits(&p, build(), 200));
-    p.inspection.stages[3] = true;
+    p.state_mut().inspection.stages[3] = true;
     // Maximum UUID widths remain ordinary bounded inventory; dry-run sizing is shared with encode.
     let uuid = Uuid::from_wire(&[0xAB; 16]).unwrap();
     for i in 0..24 {
-        p.inspection
+        p.state_mut()
+            .inspection
             .services
             .push(Service {
                 start: i * 100 + 1,
@@ -697,7 +731,8 @@ fn capacity_preflight_checks_info_and_reserves_all_rows_before_first_command() {
             .unwrap();
     }
     for i in 0..64 {
-        p.inspection
+        p.state_mut()
+            .inspection
             .characteristics
             .push(Characteristic {
                 service_start: 1,
@@ -709,7 +744,8 @@ fn capacity_preflight_checks_info_and_reserves_all_rows_before_first_command() {
             .unwrap();
     }
     for i in 0..128 {
-        p.inspection
+        p.state_mut()
+            .inspection
             .descriptors
             .push(Descriptor {
                 service_start: 1,
@@ -720,7 +756,8 @@ fn capacity_preflight_checks_info_and_reserves_all_rows_before_first_command() {
             .unwrap();
     }
     for i in 0..16 {
-        p.inspection
+        p.state_mut()
+            .inspection
             .values
             .push(InfoValue {
                 service_start: 1,

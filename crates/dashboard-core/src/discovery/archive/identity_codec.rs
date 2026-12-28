@@ -257,21 +257,22 @@ pub(super) fn write(
     writer.u8(1)?;
     writer.u16(CANDIDATE_SPSM)?;
     writer.bytes(&SOURCE)?;
-    writer.u64(evidence.started_at_ms)?;
-    writer.u64(evidence.updated_at_ms)?;
-    writer.opt_u64(evidence.ended_at_ms)?;
-    writer.u8(stage_code(evidence.stage))?;
-    writer.bool(evidence.fault.is_some())?;
-    if let Some(fault) = evidence.fault {
+    let metadata = evidence.metadata();
+    writer.u64(metadata.started_at_ms)?;
+    writer.u64(metadata.updated_at_ms)?;
+    writer.opt_u64(metadata.ended_at_ms)?;
+    writer.u8(stage_code(metadata.stage))?;
+    writer.bool(metadata.fault.is_some())?;
+    if let Some(fault) = metadata.fault {
         write_fault(writer, fault)?;
     }
-    writer.u8(match evidence.cleanup {
+    writer.u8(match metadata.cleanup {
         CleanupOutcome::Pending => 0,
         CleanupOutcome::Clean => 1,
         CleanupOutcome::Failed => 2,
         CleanupOutcome::TimedOut => 3,
     })?;
-    for slot in &evidence.vendor_values {
+    for slot in &metadata.vendor_values {
         writer.bool(slot.is_some())?;
         if let Some(value) = slot.as_ref() {
             writer.u16(value.service_start)?;
@@ -288,8 +289,8 @@ pub(super) fn write(
             writer.bytes(value.value.as_slice())?;
         }
     }
-    writer.bool(evidence.channel.is_some())?;
-    if let Some(channel) = evidence.channel.as_ref() {
+    writer.bool(metadata.channel.is_some())?;
+    if let Some(channel) = metadata.channel.as_ref() {
         writer.u16(channel.offered_mtu)?;
         writer.u16(channel.offered_mps)?;
         writer.u16(channel.offered_credits)?;
@@ -303,10 +304,10 @@ pub(super) fn write(
         optional(writer, channel.local_credits)?;
         optional(writer, channel.peer_credits)?;
     }
-    writer.opt_u64(evidence.request_submitted_at_ms)?;
-    writer.u64(evidence.observed_bytes)?;
-    writer.u32(evidence.sdu_count)?;
-    writer.u16(evidence.max_sdu_bytes)?;
+    writer.opt_u64(metadata.request_submitted_at_ms)?;
+    writer.u64(metadata.observed_bytes)?;
+    writer.u32(metadata.sdu_count)?;
+    writer.u16(metadata.max_sdu_bytes)?;
     let raw = evidence.raw();
     writer.u8(u8::try_from(raw.len()).map_err(|_overflow| CaptureError::InvalidData)?)?;
     writer.bytes(raw)
@@ -338,20 +339,21 @@ pub(super) fn read(
         return Err(CaptureError::InvalidData);
     }
     let evidence = destination.insert(Evidence::new(reader.u64()?));
-    evidence.updated_at_ms = reader.u64()?;
-    evidence.ended_at_ms = reader.opt_u64()?;
-    evidence.stage = stage(reader.u8()?)?;
+    let metadata = evidence.metadata_mut();
+    metadata.updated_at_ms = reader.u64()?;
+    metadata.ended_at_ms = reader.opt_u64()?;
+    metadata.stage = stage(reader.u8()?)?;
     if reader.bool()? {
-        evidence.fault = Some(read_fault(reader)?);
+        metadata.fault = Some(read_fault(reader)?);
     }
-    evidence.cleanup = match reader.u8()? {
+    metadata.cleanup = match reader.u8()? {
         0 => CleanupOutcome::Pending,
         1 => CleanupOutcome::Clean,
         2 => CleanupOutcome::Failed,
         3 => CleanupOutcome::TimedOut,
         _ => return Err(CaptureError::InvalidData),
     };
-    for (slot, expected) in evidence.vendor_values.iter_mut().zip(VENDOR_UUIDS) {
+    for (slot, expected) in metadata.vendor_values.iter_mut().zip(VENDOR_UUIDS) {
         if reader.bool()? {
             // The whole destination remains unpublished until capture admission.
             // Fill its final raw storage, avoiding a second 64-byte stack payload.
@@ -386,7 +388,7 @@ pub(super) fn read(
     }
     if reader.bool()? {
         // Decode only into unpublished final storage, preserving the exact field order.
-        let channel = evidence.channel.insert(ChannelParameters {
+        let channel = metadata.channel.insert(ChannelParameters {
             offered_mtu: 0,
             offered_mps: 0,
             offered_credits: 0,
@@ -411,10 +413,10 @@ pub(super) fn read(
         channel.local_credits = read_optional(reader)?;
         channel.peer_credits = read_optional(reader)?;
     }
-    evidence.request_submitted_at_ms = reader.opt_u64()?;
-    evidence.observed_bytes = reader.u64()?;
-    evidence.sdu_count = reader.u32()?;
-    evidence.max_sdu_bytes = reader.u16()?;
+    metadata.request_submitted_at_ms = reader.opt_u64()?;
+    metadata.observed_bytes = reader.u64()?;
+    metadata.sdu_count = reader.u32()?;
+    metadata.max_sdu_bytes = reader.u16()?;
     let length = usize::from(reader.u8()?);
     if length > MAX_FRAME_BYTES || !evidence.restore_prefix(reader.take(length)?) {
         return Err(CaptureError::InvalidData);

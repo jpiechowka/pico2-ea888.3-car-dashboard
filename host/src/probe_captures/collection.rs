@@ -36,16 +36,16 @@ pub(super) fn project(view: &CaptureView<'_>) -> Value {
                 return None;
             };
             Some(
-                json!({"manifest_index":row.id.index(),"did":format!("{:04X}",row.id.did()),"label":row.id.label(),
-            "request_hex":hex(&row.id.request()),"attempted_at_boot_ms":row.attempted_at_ms(),
+                json!({"manifest_index":row.id().index(),"did":format!("{:04X}",row.id().did()),"label":row.id().label(),
+            "request_hex":hex(&row.id().request()),"attempted_at_boot_ms":row.attempted_at_ms(),
             "locally_submitted_at_boot_ms":row.submitted_at_ms(),"response_at_boot_ms":row.completed_at_ms(),
             "submission_unknown":row.attempted_at_ms().is_some()&&row.submitted_at_ms().is_none(),
-            "result":row.status.map(|submission|format!("{submission:?}")),"pending_nrc_78_count":row.pending,
-            "declared_response_bytes":row.declared_len,"retained_response_bytes":row.raw.len(),
-            "response_complete":row.complete(),"raw_hex":hex(row.raw),
-            "candidate_expected_data_bytes":row.id.expected_data_len(),
-            "classification":if row.complete(){row.id.classify(row.raw).ok().map(|classification|format!("{classification:?}"))}else{None},
-            "candidate":if row.complete(){candidate(row.id,row.raw)}else{Value::Null},"live_measurement":false}),
+            "result":row.status().map(|submission|format!("{submission:?}")),"pending_nrc_78_count":row.pending(),
+            "declared_response_bytes":row.declared_len(),"retained_response_bytes":row.raw().len(),
+            "response_complete":row.complete(),"raw_hex":hex(row.raw()),
+            "candidate_expected_data_bytes":row.id().expected_data_len(),
+            "classification":if row.complete(){row.id().classify(row.raw()).ok().map(|classification|format!("{classification:?}"))}else{None},
+            "candidate":if row.complete(){candidate(row.id(),row.raw())}else{Value::Null},"live_measurement":false}),
             )
         })
         .collect();
