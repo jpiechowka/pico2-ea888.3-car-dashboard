@@ -1,6 +1,6 @@
 # Settings journal and save policy
 
-This stage adds shared `settings/mod.rs` and `settings/policy.rs`. The host uses
+Shared code lives in [settings.rs](../../crates/dashboard-core/src/settings.rs) and [settings/policy.rs](../../crates/dashboard-core/src/settings/policy.rs). The host uses
 the production code against a NOR model. The subsequent runtime integration is
 documented in [flash persistence](../hardware/flash-persistence.md); these tests
 do not demonstrate persistence on the board.

@@ -1,5 +1,5 @@
 //! Bounded BLE adapter protocol. Real ECU reads remain unqualified.
-/// INFO-only CANyonero framing and single-flight diagnostic trial lifecycle.
+/// CANyonero INFO framing and separately confirmed fixed diagnostic read collection.
 pub mod canyonero;
 /// Bounded ELM ASCII reply parsing and profile-qualified command handling.
 pub mod elm;
