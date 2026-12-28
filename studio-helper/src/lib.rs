@@ -13,6 +13,20 @@
 #![deny(clippy::print_stderr, clippy::print_stdout)]
 #![cfg_attr(windows, feature(windows_process_extensions_raw_attribute))]
 //! Studio jobs, immutable builds and explicit device operations.
+//!
+//! # Examples
+//!
+//! A new session has no pending operations. This does not start the HTTP server.
+//!
+//! ```
+//! use dashboard_helper_protocol::SessionId;
+//! use studio_helper::jobs::store::JobStore;
+//! let session = SessionId::new("a".repeat(32));
+//! assert!(
+//!     session.is_ok_and(|id| JobStore::new(id).summaries().is_empty()),
+//!     "no jobs before admission"
+//! );
+//! ```
 extern crate alloc;
 
 #[cfg(test)]

@@ -28,6 +28,9 @@ use super::process::{ProcessContext, with_probe_deadline};
 /// # Errors
 /// Reject input above 65,536 bytes, including bare carriage returns.
 /// Rejects malformed text, more than 128 nonempty lines or any line above 1024 bytes; no lossy sanitization is used.
+///
+/// 128 nonempty lines fit and 129 fail. See
+/// [`exact_separate_identity_and_capacity_observation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/device_inspection.rs).
 fn lines(raw: &[u8]) -> Result<Vec<&str>, String> {
     if raw.len() > 0x0001_0000 {
         return Err("Information output bound".into());
@@ -46,6 +49,9 @@ fn lines(raw: &[u8]) -> Result<Vec<&str>, String> {
     Ok(records)
 }
 /// Returns whether `value` is exactly `width` lowercase hexadecimal ASCII bytes; uppercase and prefixes fail.
+///
+/// One uppercase chip-ID digit rejects the observation. See
+/// [`duplicates_missing_security_and_partitions_fail`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/device_inspection.rs).
 fn hex(
     value: &str,
     width: usize,
@@ -59,6 +65,9 @@ fn hex(
 ///
 /// # Errors
 /// Reject multiple devices, a malformed line, missing header or unsupported output.
+///
+/// A repeated chip identifier fails even with identical contents. See
+/// [`duplicates_missing_security_and_partitions_fail`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/device_inspection.rs).
 fn information(info: &[u8]) -> Result<BTreeMap<&str, &str>, String> {
     let mut fields = BTreeMap::new();
     let mut header = false;
@@ -118,6 +127,9 @@ fn information(info: &[u8]) -> Result<BTreeMap<&str, &str>, String> {
 ///
 /// # Errors
 /// Reject a partition table, unexpected permissions, unknown, repeated or out-of-order families.
+///
+/// Repeating the secure ARM family rejects the partition report. See
+/// [`duplicates_missing_security_and_partitions_fail`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/device_inspection.rs).
 fn permissions(raw: &[u8]) -> Result<&str, String> {
     let partition = lines(raw)?;
     let &["there is no partition table", row] = partition.as_slice() else {
@@ -158,6 +170,9 @@ fn permissions(raw: &[u8]) -> Result<&str, String> {
 ///
 /// # Errors
 /// Reject missing units, non-decimal digits, overflow, zero or more than 16 MiB.
+///
+/// 4096K becomes 4 MiB while absent estimates stay unavailable. See
+/// [`exact_separate_identity_and_capacity_observation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/device_inspection.rs).
 fn estimate_bytes(estimate: Option<&&str>) -> Result<Option<u64>, String> {
     Ok(match estimate {
         None => None,
@@ -187,6 +202,9 @@ fn estimate_bytes(estimate: Option<&&str>) -> Result<Option<u64>, String> {
 /// # Errors
 /// Reject malformed reports, unsupported platform, identity or security,
 /// missing secure ARM permission and out-of-range estimates.
+///
+/// Equivalent LF and CRLF reports retain identical chip and size evidence. See
+/// [`exact_separate_identity_and_capacity_observation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/device_inspection.rs).
 pub(super) fn parse(
     info: &[u8],
     partition: &[u8],
@@ -239,6 +257,9 @@ pub(super) fn parse(
 ///
 /// # Errors
 /// Return an error for a missing, incomplete, ambiguous or changed observation.
+///
+/// An expired scan rejects the selected descriptor without a child launch. See
+/// [`expired_scan_cannot_confirm_a_descriptor`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/device_inspection.rs).
 fn same_descriptor(
     process: &mut ProcessContext,
     repo: &Path,
@@ -271,6 +292,9 @@ fn same_descriptor(
 /// reads. Failures return bounded incomplete reports; success hashes admitted facts but leaves capacity and flash
 /// readiness unverified. It does not establish continuous attachment, board model, physical flash size or running
 /// firmware.
+///
+/// Ambiguous descriptor status stops inspection before any USB access. See
+/// [`admission_binds_complete_project_session_options_and_inspection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash.rs).
 pub(super) fn inspect(
     process: &mut ProcessContext,
     repo: &Path,
@@ -350,6 +374,9 @@ pub(super) fn inspect(
 ///
 /// # Errors
 /// Return serialization or digest construction failures without publishing a receipt.
+///
+/// Changing only the last boot observation digit invalidates prior consent. See
+/// [`admission_binds_complete_project_session_options_and_inspection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash.rs).
 pub(super) fn information_digest(facts: &BootselFacts) -> Result<Sha256, String> {
     let bytes = serde_json::to_vec(facts).map_err(|error| error.to_string())?;
     identity(&bytes)
@@ -358,8 +385,47 @@ pub(super) fn information_digest(facts: &BootselFacts) -> Result<Sha256, String>
 #[cfg(test)]
 mod tests {
     //! Strict information/partition parsing fixtures; tests perform no USB operations.
+    #[cfg(windows)]
+    use super::{Duration, ProcessContext, SessionId, same_descriptor, with_probe_deadline};
     use super::{lines, parse};
     use crate::fixture_checks::{Checked as _, check, check_eq};
+    /// An expired budget rejects the descriptor check before any child or USB operation.
+    ///
+    /// # Errors
+    /// Report invalid synthetic identity, incorrect failure or missing deadline evidence.
+    #[cfg(windows)]
+    #[test]
+    fn expired_scan_cannot_confirm_a_descriptor() -> Result<(), String> {
+        use std::env::current_dir;
+
+        use dashboard_helper_protocol::{DeviceId, DeviceStatus, DeviceSummary, Sha256, Text};
+
+        use super::super::process::FailureKind;
+        use super::descriptor_only;
+
+        let selected = DeviceSummary {
+            device_id: DeviceId::new("3".repeat(32)).checked()?,
+            descriptor_sha256: Sha256::new("4".repeat(64)).checked()?,
+            vid: 0x2E8A,
+            pid: 0x000F,
+            serial: Some(Text::new("ABC123").checked()?),
+            product: None,
+            status: DeviceStatus::DescriptorOnly,
+            reason: Text::new("fixture").checked()?,
+            capacity: descriptor_only(),
+            flash_ready: false,
+        };
+        let session = SessionId::new("1".repeat(32)).checked()?;
+        let mut process = ProcessContext::default();
+        let repo = current_dir().checked()?;
+        let result = with_probe_deadline(Duration::ZERO, || {
+            same_descriptor(&mut process, &repo, &session, &selected)
+        });
+        check_eq!(result, Err("Descriptor snapshot incomplete or ambiguous".to_owned()));
+        check_eq!(process.last_failure(), Some(FailureKind::Deadline));
+        Ok(())
+    }
+
     /// Complete supported information group with a separately interpreted flash-size estimate.
     const INFO: &str = "Device Information\n type: RP2350\n revision: A3\n chipid: 0x0123456789abcdef\n flash \
                         devinfo: 0x1234\n available cpus: ARM, RISC-V\n secure boot: 0\n debug enable: 1\n secure \

@@ -91,14 +91,14 @@ mod tests {
         let first = UploadedProject::admit(session.clone(), project_bytes()?).checked()?;
         let second = UploadedProject::admit(session.clone(), project_bytes()?).checked()?;
         check!(
-            first.response.project_id != second.response.project_id,
+            first.response().project_id != second.response().project_id,
             "fresh token for repeated upload"
         );
-        check_eq!(first.response.project_sha256, second.response.project_sha256);
+        check_eq!(first.response().project_sha256, second.response().project_sha256);
         let mut request = ProjectBuildRequest {
             editor_revision: 42,
-            project_id: first.response.project_id.clone(),
-            project_sha256: first.response.project_sha256.clone(),
+            project_id: first.response().project_id.clone(),
+            project_sha256: first.response().project_sha256.clone(),
             options: BuildOptions::default(),
             retry_of: None,
         };
@@ -108,9 +108,9 @@ mod tests {
                 .accepted(&SessionId::new("2".repeat(32)).checked()?, &request)
                 .is_err()
         );
-        request.project_id = second.response.project_id;
+        request.project_id = second.response().project_id.clone();
         check!(first.accepted(&session, &request).is_err());
-        request.project_id = first.response.project_id.clone();
+        request.project_id = first.response().project_id.clone();
         request.project_sha256 = Sha256::new("0".repeat(64)).checked()?;
         check!(first.accepted(&session, &request).is_err());
         check!(UploadedProject::admit(session, vec![0; PROJECT_UPLOAD_BYTES + 1]).is_err());

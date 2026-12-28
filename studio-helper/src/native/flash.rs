@@ -30,6 +30,9 @@ use crate::flash_output::{Command, complete};
 /// Schema/state mismatches reject
 /// admission. A reported estimate above 4 MiB contradicts the board contract; absent/smaller estimates do not measure
 /// capacity. This pure gate does not verify native leases, repeat device inspection or dispatch any command.
+///
+/// A 4 MiB estimate fits while a single excess byte fails. See
+/// [`admission_binds_complete_project_session_options_and_inspection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash.rs).
 pub(super) fn admit(
     request: &FlashRequest,
     session: &SessionId,
@@ -81,6 +84,9 @@ pub(super) fn admit(
 ///
 /// # Errors
 /// Return a read, cancellation, capacity or identity failure before subsequent dispatch.
+///
+/// An ambiguous selection cannot refresh an earlier complete inspection. See
+/// [`admission_binds_complete_project_session_options_and_inspection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash.rs).
 fn fresh(
     process: &mut ProcessContext,
     repo: &Path,
@@ -110,6 +116,9 @@ fn fresh(
 ///
 /// # Errors
 /// Return the cancellation cause and leave dispatch disabled when cancellation is observed.
+///
+/// An uncancelled attempt still needs a native lease. See
+/// [`admission_binds_complete_project_session_options_and_inspection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash.rs).
 fn cancellation(process: &mut ProcessContext) -> Result<(), String> {
     if cancelled() {
         process.record_cancellation();
@@ -143,6 +152,9 @@ pub(super) struct Operation<'request> {
     pub inspection: &'request DeviceInspection,
 }
 /// Return both signed interpretation and original bits of a child exit `code`.
+///
+/// A negative exit retains all four original bytes. See
+/// [`fixed_commands_and_signed_exit_are_lossless`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash.rs).
 const fn raw_exit(code: i32) -> RawExit {
     RawExit {
         windows_u32: code.cast_unsigned(),
@@ -152,6 +164,9 @@ const fn raw_exit(code: i32) -> RawExit {
 
 /// Return the only argument lists for a checked `elf`, requested `command` and admitted `serial`.
 /// The caller checks the selector and retains both artifact and converter leases until closure.
+///
+/// A selector containing a space is kept in one argument. See
+/// [`fixed_commands_and_signed_exit_are_lossless`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash.rs).
 fn arguments<'input>(
     command: Command,
     elf: &'input str,
@@ -175,6 +190,9 @@ impl Operation<'_> {
     /// # Errors
     /// Return the first cancellation, stale input, tool failure, device change
     /// or rejected transition. Previous transitions remain published.
+    ///
+    /// An absent native lease stops work before the first stage transition. See
+    /// [`admission_binds_complete_project_session_options_and_inspection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash.rs).
     fn preflight(
         &self,
         process: &mut ProcessContext,
@@ -206,6 +224,9 @@ impl Operation<'_> {
 /// # Errors
 /// Return failure on admission, cancellation, changed identity, journal, command or stage failure.
 /// Errors after load may leave device flash partially/fully changed; no retry or resume occurs automatically.
+///
+/// A valid request without a retained native lease produces no child exit or log. See
+/// [`admission_binds_complete_project_session_options_and_inspection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash.rs).
 pub(super) fn run(
     process: &mut ProcessContext,
     operation: &Operation<'_>,
@@ -331,7 +352,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::fixture_checks::{Checked as _, check_eq};
+    use crate::fixture_checks::{Checked as _, check, check_eq};
 
     /// Pin the exact tool flags, argument boundaries and raw Windows status bits.
     ///
@@ -408,6 +429,58 @@ mod tests {
             unpartitioned_families: Text::new("rp2350-arm-s").checked()?,
             flash_size_estimate: Some(0x0040_0000),
         })
+    }
+
+    /// Confirm two independent refusal paths for an otherwise valid synthetic request.
+    ///
+    /// The unleased `artifact` belongs to `session` and `request`. The separate fresh check
+    /// marks `device` ambiguous despite its earlier complete `inspection`. Neither can dispatch.
+    ///
+    /// # Errors
+    /// Report failure to stop before transitions, command output or device access.
+    fn verify_offline_refusal(
+        session: &SessionId,
+        request: &FlashRequest,
+        artifact: &Artifact,
+        device: &DeviceSummary,
+        inspection: &DeviceInspection,
+    ) -> Result<(), String> {
+        let job = JobId::new("5".repeat(32)).checked()?;
+        let repo = Path::new("");
+        let operation = Operation {
+            repo,
+            session,
+            job: &job,
+            request,
+            artifact,
+            device,
+            inspection,
+        };
+        let mut process = ProcessContext::default();
+        let mut transitions = Vec::new();
+        let mut logged = false;
+        let failure = run(
+            &mut process,
+            &operation,
+            &mut |stage, state| {
+                transitions.push((stage, state));
+                Ok(())
+            },
+            &mut |_, _, _| logged = true,
+        )
+        .err()
+        .checked()?;
+        check_eq!(failure.reason, "Artifact has no retained native lease");
+        check_eq!(failure.exit, None);
+        check!(transitions.is_empty() && !logged);
+        let mut ambiguous = device.clone();
+        ambiguous.status = DeviceStatus::Ambiguous;
+        check_eq!(
+            fresh(&mut process, repo, session, &ambiguous, inspection),
+            Err("Selected device unavailable or changed during fresh inspection".to_owned())
+        );
+        check_eq!(process.last_failure(), None);
+        Ok(())
     }
 
     /// Recompute consent while changing the estimate so the capacity check stands alone.
@@ -508,6 +581,7 @@ mod tests {
             },
         };
         admit(&request, &session, &artifact, &device, &inspection).checked()?;
+        verify_offline_refusal(&session, &request, &artifact, &device, &inspection)?;
         let mut wrong_proof = inspection.clone();
         wrong_proof.facts.as_mut().checked()?.boot_random =
             Text::new("01234567:89abcdef:01234567:89abcdee").checked()?;

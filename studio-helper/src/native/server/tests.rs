@@ -117,7 +117,7 @@ pub(super) async fn accepted(
     let receipt: ProjectUploadResponse = decode(&bytes).checked()?;
     let project = retained(state)?;
     check_eq!(receipt.session_id, state.session);
-    check_eq!(receipt, project.response);
+    check_eq!(&receipt, project.response());
     Ok(project)
 }
 
@@ -369,8 +369,8 @@ async fn project_upload_is_bounded_and_replacement_gets_a_new_token() -> Result<
     let bytes = project_bytes()?;
     let first = accepted(&state, Body::from(bytes.clone())).await?;
     let second = accepted(&state, Body::from(bytes.clone())).await?;
-    check!(first.response.project_id != second.response.project_id);
-    check_eq!(first.response.project_sha256, second.response.project_sha256);
+    check!(first.response().project_id != second.response().project_id);
+    check_eq!(first.response().project_sha256, second.response().project_sha256);
     for (length, status) in [
         (0_usize, StatusCode::BAD_REQUEST),
         (PROJECT_UPLOAD_BYTES, StatusCode::BAD_REQUEST),
@@ -383,7 +383,7 @@ async fn project_upload_is_bounded_and_replacement_gets_a_new_token() -> Result<
             "length {length}"
         );
         let after = retained(&state)?;
-        check_eq!(after.response.project_id, second.response.project_id);
+        check_eq!(after.response().project_id, second.response().project_id);
         check!(Arc::ptr_eq(&after, &second));
     }
     let permit = state.reserve().checked()?;
@@ -412,8 +412,8 @@ async fn build_rejects_stale_token_and_closes_prerequisite_failure_without_artif
     let project = UploadedProject::admit(state.session.clone(), bytes).checked()?;
     let mut request = ProjectBuildRequest {
         editor_revision: 7,
-        project_id: project.response.project_id.clone(),
-        project_sha256: project.response.project_sha256.clone(),
+        project_id: project.response().project_id.clone(),
+        project_sha256: project.response().project_sha256.clone(),
         options: BuildOptions::default(),
         retry_of: None,
     };
@@ -424,7 +424,7 @@ async fn build_rejects_stale_token_and_closes_prerequisite_failure_without_artif
         Error::Schema
     );
     check!(state.inner.lock().checked()?.jobs.summaries().is_empty());
-    request.project_sha256 = retained(&state)?.response.project_sha256.clone();
+    request.project_sha256 = retained(&state)?.response().project_sha256.clone();
     let job = start_build(Arc::clone(&state), request).await.checked()?;
     let worker = state.inner.lock().checked()?.worker.take().checked()?;
     worker.await.checked()?;
@@ -470,8 +470,8 @@ async fn browser_poll_preflight_and_typed_build_route() -> Result<(), String> {
     let upload = UploadedProject::admit(state.session.clone(), bytes).checked()?;
     let body = ProjectBuildRequest {
         editor_revision: 1,
-        project_id: upload.response.project_id.clone(),
-        project_sha256: upload.response.project_sha256.clone(),
+        project_id: upload.response().project_id.clone(),
+        project_sha256: upload.response().project_sha256.clone(),
         options: BuildOptions::default(),
         retry_of: None,
     };

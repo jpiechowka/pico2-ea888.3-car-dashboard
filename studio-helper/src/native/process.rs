@@ -101,7 +101,13 @@ impl Failure {
     }
 }
 impl fmt::Display for Failure {
-    /// Writes message and nonempty sanitized tails to `f`; returns formatter failures.
+    /// Write the message and nonempty sanitized tails to `f`.
+    ///
+    /// # Errors
+    /// Propagate the first formatter error.
+    ///
+    /// A timed out probe retains the sanitized partial diagnostic in the formatted error. See
+    /// [`deadline_retains_sanitized_partial_line`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
     fn fmt(
         &self,
         f: &mut fmt::Formatter<'_>,
@@ -508,6 +514,30 @@ mod flash_tests {
         with_probe_deadline,
     };
     use crate::fixture_checks::{Checked as _, check, check_eq};
+    /// An absent attempt is rejected on the next accounting tick. Dropping the
+    /// scope stops polling without trying to remove anything.
+    ///
+    /// # Errors
+    /// Report an invalid clock, missing scope, missed failure or leaked scope.
+    #[test]
+    fn scratch_scope_stops_polling_after_drop() -> Result<(), String> {
+        use super::{Instant, SCRATCH, ScratchBudget, check_scratch};
+        // An empty path cannot identify a Windows attempt directory.
+        check!(SCRATCH.with_borrow(Option::is_none));
+        let guard = ScratchBudget::new(Path::new(""));
+        let due = Instant::now().checked_sub(Duration::from_secs(2)).checked()?;
+        SCRATCH.with_borrow_mut(|state| -> Result<(), String> {
+            let active = state.as_mut().checked()?;
+            check_eq!(active.0, Path::new(""));
+            active.1 = due;
+            Ok(())
+        })?;
+        check!(check_scratch().is_err());
+        drop(guard);
+        check!(SCRATCH.with_borrow(Option::is_none));
+        check_scratch()
+    }
+
     /// Oversized enclosing budgets must not panic or erase a nested immediate timeout.
     ///
     /// # Errors
@@ -590,6 +620,9 @@ thread_local! {
 pub(super) struct ScratchBudget;
 impl ScratchBudget {
     /// Returns a guard monitoring owned attempt `path`; replaces any previous scope, so callers must not nest guards.
+    ///
+    /// An absent monitored path causes a failed accounting tick. See
+    /// [`scratch_scope_stops_polling_after_drop`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process.rs).
     pub(super) fn new(path: &Path) -> Self {
         SCRATCH.with_borrow_mut(|scope| *scope = Some((path.to_path_buf(), Instant::now())));
         Self
@@ -597,6 +630,9 @@ impl ScratchBudget {
 }
 impl Drop for ScratchBudget {
     /// Disables this thread's scratch monitoring without deleting files or changing retained attempt ownership.
+    ///
+    /// After guard release no further check touches the missing directory. See
+    /// [`scratch_scope_stops_polling_after_drop`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process.rs).
     fn drop(&mut self) { SCRATCH.with_borrow_mut(|scope| *scope = None); }
 }
 #[cfg(windows)]

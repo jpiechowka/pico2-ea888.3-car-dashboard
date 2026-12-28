@@ -634,6 +634,8 @@ fn available_space(path: &Path) -> Result<u64, String> {
 ///
 /// # Errors
 /// Return traversal or volume failures and reject scratch above 4 GiB or free space below 256 MiB.
+/// A polling tick rejects an absent attempt directory. See
+/// [`scratch_scope_stops_polling_after_drop`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process.rs).
 #[cfg(windows)]
 pub(super) fn check_scratch(path: &Path) -> Result<(), String> {
     if inventory(path, false)?.bytes > 4 * GIB {

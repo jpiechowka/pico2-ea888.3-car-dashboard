@@ -496,7 +496,7 @@ async fn upload(
         Ok((Err(_invalid), _held)) => return error(StatusCode::BAD_REQUEST, "InvalidConvertedProject", origin),
         Err(_join) => return error(StatusCode::SERVICE_UNAVAILABLE, "ProjectAdmissionUnavailable", origin),
     };
-    let Ok(data) = to_value(&project.response) else {
+    let Ok(data) = to_value(project.response()) else {
         return error(StatusCode::INTERNAL_SERVER_ERROR, "SerializationFailed", origin);
     };
     let Ok(mut inner) = owner(&state) else {

@@ -56,18 +56,18 @@ async fn interrupted_body_keeps_previous_upload_and_allows_explicit_retry() -> R
     let state = State::new(current_dir().checked()?)?;
     let bytes = project_bytes()?;
     let before = accepted(&state, Body::from(bytes.clone())).await?;
-    let receipt = before.response.clone();
+    let receipt = before.response().clone();
     let interrupted = upload(&state, Body::new(InterruptedBody(false)))?;
     check_eq!(
         dispatch(Arc::clone(&state), interrupted).await.status(),
         StatusCode::PAYLOAD_TOO_LARGE
     );
     let after = retained(&state)?;
-    check_eq!(after.response, receipt);
+    check_eq!(after.response(), &receipt);
     check!(Arc::ptr_eq(&before, &after));
     check!(state.inner.lock().checked()?.jobs.summaries().is_empty());
     let retry = accepted(&state, Body::from(bytes)).await?;
-    check!(retry.response.project_id != before.response.project_id);
-    check_eq!(retry.response.project_sha256, before.response.project_sha256);
+    check!(retry.response().project_id != before.response().project_id);
+    check_eq!(retry.response().project_sha256, before.response().project_sha256);
     Ok(())
 }

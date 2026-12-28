@@ -3,6 +3,20 @@
 //! A descriptor can be missing or ambiguous. No PICOBOOT interface is opened.
 //! The fixed child process can enumerate visible USB devices and write one report.
 //! Its returned IDs expire with the current helper scan.
+//!
+//! # Examples
+//!
+//! This requires the supervised helper child with exclusive use of its output
+//! stream. It queries USB descriptors, so ordinary documentation tests only compile it.
+//!
+//! ```no_run
+//! use studio_helper::devices;
+//! assert_eq!(
+//!     devices::enumerate_child(),
+//!     0_i32,
+//!     "descriptor report written"
+//! );
+//! ```
 use std::env::current_exe;
 use std::io::{self, Write as _};
 use std::path::Path;
@@ -31,6 +45,9 @@ use super::process::ProcessContext;
 use super::random_hex;
 
 /// Return the capacity observation before explicit board confirmation.
+///
+/// Even a unique serial supplies no measured capacity. See
+/// [`missing_and_duplicate_serials_remain_unqualified`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/devices.rs).
 pub(super) const fn descriptor_only() -> DeviceCapacity {
     DeviceCapacity {
         state: DeviceCapacityState::Unverified,
@@ -41,6 +58,9 @@ pub(super) const fn descriptor_only() -> DeviceCapacity {
 
 /// Return the nonempty, control-free `descriptor` within `N` UTF-8 bytes.
 /// Missing, oversized and control-bearing values are never truncated into selectors.
+///
+/// A 127-byte serial is omitted at the 126-byte limit. See
+/// [`descriptor_controls_and_oversize_are_not_displayed`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/devices.rs).
 fn text<const N: usize>(descriptor: Option<&str>) -> Option<Text<N>> {
     let value = descriptor.filter(|input| !input.is_empty() && !input.chars().any(char::is_control))?;
     Text::new(value).ok()
@@ -48,6 +68,9 @@ fn text<const N: usize>(descriptor: Option<&str>) -> Option<Text<N>> {
 
 /// Return an incomplete report for `session` with a bounded `reason`.
 /// Neither device absence nor capacity follows from an incomplete result.
+///
+/// A long Unicode reason stays incomplete and fits the wire bound. See
+/// [`failure_reason_accepts_long_unicode_without_panicking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/devices.rs).
 pub(super) fn empty(
     session: SessionId,
     reason: &str,
@@ -65,12 +88,18 @@ pub(super) fn empty(
 ///
 /// # Errors
 /// Return the OS randomness failure or an encoding error before publishing a device.
+///
+/// Each synthetic selection has a 32-digit lowercase hexadecimal token. See
+/// [`missing_and_duplicate_serials_remain_unqualified`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/devices.rs).
 fn id() -> Result<DeviceId, String> { DeviceId::new(random_hex::<16>()?).map_err(|error| error.to_string()) }
 
 /// Mark duplicate serials in `devices` ambiguous and unusable serials unsupported.
 ///
 /// Examine both halves of the bounded list without cloning serials. Update
 /// status and reason only, preserving descriptor bytes, order and capacity.
+///
+/// Three identical serials are all marked ambiguous. See
+/// [`missing_and_duplicate_serials_remain_unqualified`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/devices.rs).
 fn qualify(devices: &mut [DeviceSummary]) {
     for index in 0..devices.len() {
         let (before, tail) = devices.split_at_mut(index);
@@ -98,6 +127,9 @@ fn qualify(devices: &mut [DeviceSummary]) {
 ///
 /// # Errors
 /// Return an error above `maximum` bytes or outside u32 before modifying `bytes`.
+///
+/// A three-byte field rejected at a two-byte bound appends nothing. See
+/// [`descriptor_lengths_are_lossless`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/devices.rs).
 fn field(
     bytes: &mut Vec<u8>,
     value: &[u8],
@@ -208,7 +240,7 @@ fn enumerate() -> Result<DeviceScanReport, String> {
 ///
 /// # Examples
 ///
-/// Run only inside the supervised Windows helper. This operation queries USB
+/// This requires a supervised Windows helper child. The operation queries USB
 /// descriptors and writes a machine report to process stdout.
 ///
 /// ```no_run
@@ -240,6 +272,9 @@ pub fn enumerate_child() -> i32 {
 ///
 /// `process` owns the deadline, cancellation and pipe cleanup. Child and
 /// decoding failures return incomplete reports. No picotool command is run.
+///
+/// An exhausted process budget leaves the selection unconfirmed. See
+/// [`expired_scan_cannot_confirm_a_descriptor`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/device_inspection.rs).
 pub(super) fn scan(
     process: &mut ProcessContext,
     repo: &Path,
@@ -325,6 +360,15 @@ mod tests {
             device(Some("same"))?,
             device(Some("-x"))?,
         ];
+        for entry in &devices {
+            let token = entry.device_id.as_str();
+            check_eq!(token.len(), 32);
+            check!(
+                token
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            );
+        }
         qualify(&mut devices);
         let [first, second, missing, unique, last, option] = devices.each_ref();
         for duplicate in [first, second, last] {

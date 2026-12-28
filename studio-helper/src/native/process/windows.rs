@@ -42,6 +42,9 @@ struct Job(
 );
 impl Drop for Job {
     /// Closes the Job handle, requesting termination of remaining associated processes; explicit join is separate.
+    ///
+    /// The job leaves scope after the supervised child returns exit code 7. See
+    /// [`successful_and_failed_exit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
     fn drop(&mut self) {
         // SAFETY: Job exclusively owns a non-null handle created by CreateJobObjectW.
         if unsafe { CloseHandle(self.0) } == 0_i32 {

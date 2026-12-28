@@ -116,6 +116,9 @@ pub struct AcceptedInput {
 impl fmt::Debug for AcceptedInput {
     /// Write bounded state metadata for `AcceptedInput` to `f`.
     ///
+    /// Revision 42 and byte counts appear without contents in
+    /// [`uploaded_identifiers_cannot_be_substituted`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
+    ///
     /// # Errors
     ///
     /// Return the first formatting error from `f`.
@@ -276,6 +279,9 @@ pub struct FrozenInput {
 
 impl fmt::Debug for FrozenInput {
     /// Write file counts without paths or source contents to `f`.
+    ///
+    /// Only the two inventory counts appear in
+    /// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
     ///
     /// # Errors
     ///
@@ -626,7 +632,8 @@ fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
 ///     assert!(result.is_ok(), "valid upload");
 ///     if let Ok(upload) = result {
 ///         assert_eq!(
-///             upload.response.session_id, session,
+///             upload.response().session_id,
+///             session,
 ///             "receipt belongs to this upload session"
 ///         );
 ///     }
@@ -634,9 +641,9 @@ fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
 /// ```
 pub struct UploadedProject {
     /// Session/project identity and exact project/dashboard/profile/asset digests returned to Studio.
-    pub response: ProjectUploadResponse,
-    /// Original admission. A mutable public response can be edited by a caller,
-    /// but must never override the identity or digest of the private upload.
+    response: ProjectUploadResponse,
+    /// Independent receipt recorded at admission. A later mismatch with the
+    /// serialized response invalidates the upload for build requests.
     admitted: ProjectUploadResponse,
     /// Immutable admitted project bytes without original artwork.
     bytes: Vec<u8>,
@@ -644,6 +651,9 @@ pub struct UploadedProject {
 
 impl fmt::Debug for UploadedProject {
     /// Write bounded state metadata for `UploadedProject` to `f`.
+    ///
+    /// Only the uploaded byte count is exposed in
+    /// [`uploaded_identifiers_cannot_be_substituted`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
     ///
     /// # Errors
     ///
@@ -659,6 +669,47 @@ impl fmt::Debug for UploadedProject {
     }
 }
 impl UploadedProject {
+    /// Borrow the session, upload token and four digests returned to Studio.
+    ///
+    /// Editing a copy cannot change the retained receipt. [`Self::accepted`] rechecks
+    /// the request against the original admission before it returns build input.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::startup::StartupProfile;
+    /// use dashboard_config::{default_config, validate};
+    /// use dashboard_config_tools::project::{ExportMode, Project};
+    /// use dashboard_helper_protocol::SessionId;
+    /// use studio_helper::build_input::{UploadedProject, digest};
+    ///
+    /// let setup = validate(default_config())
+    ///     .map_err(|error| format!("{error:?}"))
+    ///     .and_then(|config| {
+    ///         let project = Project::new(&config, StartupProfile::default(), None)
+    ///             .map_err(|error| format!("{error:?}"))?;
+    ///         let bytes = project
+    ///             .encode(ExportMode::ConvertedOnly)
+    ///             .map_err(|error| format!("{error:?}"))?;
+    ///         let expected = digest(&bytes);
+    ///         let session = SessionId::new("a".repeat(32)).map_err(|error| error.to_string())?;
+    ///         let upload = UploadedProject::admit(session, bytes)?;
+    ///         Ok((upload, expected))
+    ///     });
+    /// assert!(setup.is_ok(), "admit converted project");
+    /// if let Ok((upload, expected)) = setup {
+    ///     let receipt = UploadedProject::response(&upload);
+    ///     assert_eq!(
+    ///         receipt.project_sha256.as_str(),
+    ///         expected,
+    ///         "exact uploaded bytes"
+    ///     );
+    /// }
+    /// ```
+    #[inline]
+    #[must_use = "use the receipt to identify the admitted upload"]
+    pub const fn response(&self) -> &ProjectUploadResponse { &self.response }
+
     /// Returns an upload bound to `session` only if `bytes` satisfy upload size, complete project validation,
     /// no-original-artwork and exact converted-only canonical encoding. Entropy/admission errors retain no upload.
     ///
@@ -689,7 +740,11 @@ impl UploadedProject {
     ///     let result = UploadedProject::admit(session.clone(), bytes);
     ///     assert!(result.is_ok(), "valid upload");
     ///     if let Ok(upload) = result {
-    ///         assert_eq!(upload.response.session_id, session, "session remains bound");
+    ///         assert_eq!(
+    ///             upload.response().session_id,
+    ///             session,
+    ///             "session remains bound"
+    ///         );
     ///         assert!(
     ///             UploadedProject::admit(session, Vec::new()).is_err(),
     ///             "empty project"
@@ -734,7 +789,7 @@ impl UploadedProject {
     }
 
     /// Returns immutable build input for `request` only when its project token/digest matches this upload and
-    /// `session`. The public response must still match its original admission.
+    /// `session`. The response must still match its original admission.
     ///
     /// Request/schema/project/options failures return errors; uploaded bytes are decoded again and never
     /// replaced from live editor state.
@@ -768,17 +823,20 @@ impl UploadedProject {
     ///     if let Ok(upload) = result {
     ///         let request = ProjectBuildRequest {
     ///             editor_revision: 1,
-    ///             project_id: upload.response.project_id.clone(),
-    ///             project_sha256: upload.response.project_sha256.clone(),
+    ///             project_id: upload.response().project_id.clone(),
+    ///             project_sha256: upload.response().project_sha256.clone(),
     ///             options: BuildOptions::default(),
     ///             retry_of: None,
     ///         };
-    ///         assert!(upload.accepted(&session, &request).is_ok(), "same session");
+    ///         assert!(
+    ///             UploadedProject::accepted(&upload, &session, &request).is_ok(),
+    ///             "same session"
+    ///         );
     ///         let other = SessionId::new("b".repeat(32));
     ///         assert!(other.is_ok(), "second session");
     ///         if let Ok(other_session) = other {
     ///             assert!(
-    ///                 upload.accepted(&other_session, &request).is_err(),
+    ///                 UploadedProject::accepted(&upload, &other_session, &request).is_err(),
     ///                 "unrelated session"
     ///             );
     ///         }
@@ -912,7 +970,7 @@ mod tests {
     use super::{AcceptedInput, FrozenInput, ProcessContext, UploadedProject, capture, digest, freeze_at};
     use crate::fixture_checks::{Checked as _, check, check_eq};
 
-    /// Public response values must never rebind the privately admitted bytes.
+    /// Even an internal change to the response must never rebind the admitted bytes.
     ///
     /// # Errors
     /// Return any unexpected fixture failure or successful rebind.
@@ -930,21 +988,36 @@ mod tests {
         let project = UploadedProject::admit(session.clone(), bytes)?;
         let request = ProjectBuildRequest {
             editor_revision: 42,
-            project_id: project.response.project_id.clone(),
-            project_sha256: project.response.project_sha256.clone(),
+            project_id: project.response().project_id.clone(),
+            project_sha256: project.response().project_sha256.clone(),
             options: BuildOptions::default(),
             retry_of: None,
         };
         let original = project.accepted(&session, &request)?;
         check_eq!(original.revision(), 42);
+        check_eq!(
+            format!("{project:?}"),
+            format!("UploadedProject {{ bytes_bytes: {}, .. }}", original.project().len())
+        );
+        check_eq!(
+            format!("{original:?}"),
+            format!(
+                "AcceptedInput {{ revision: 42, eav_bytes: {}, project_bytes: {}, .. }}",
+                original.eav().len(),
+                original.project().len()
+            )
+        );
         check_eq!(original.project(), project.bytes.as_slice());
-        check_eq!(digest(original.eav()), project.response.config_sha256.as_str());
+        check_eq!(digest(original.eav()), project.response().config_sha256.as_str());
         check_eq!(
             digest(original.profile()),
-            project.response.startup_profile_sha256.as_str()
+            project.response().startup_profile_sha256.as_str()
         );
-        check_eq!(digest(original.asset()), project.response.startup_asset_sha256.as_str());
-        check_eq!(digest(original.project()), project.response.project_sha256.as_str());
+        check_eq!(
+            digest(original.asset()),
+            project.response().startup_asset_sha256.as_str()
+        );
+        check_eq!(digest(original.project()), project.response().project_sha256.as_str());
         for field in 0_u8..6 {
             let mut altered = project.clone();
             let wrong = Sha256::new("f".repeat(64)).checked()?;
@@ -1016,12 +1089,16 @@ mod tests {
         create_exclusive(&repo).checked()?;
         write_workspace(&repo)?;
         let mut reservation = reserve(&repo).checked()?;
-        let frozen = freeze_at(
-            &repo,
-            &AcceptedInput::from_request(&request()?).checked()?,
-            reservation.path(),
-        )
-        .checked()?;
+        let input = AcceptedInput::from_request(&request()?).checked()?;
+        let frozen = freeze_at(&repo, &input, reservation.path()).checked()?;
+        check_eq!(
+            format!("{frozen:?}"),
+            format!(
+                "FrozenInput {{ files_count: {}, inputs_count: {}, .. }}",
+                frozen.files.len(),
+                frozen.inputs.len()
+            )
+        );
         let metadata = Command::new("cargo")
             .args(["metadata", "--offline", "--no-deps", "--format-version", "1"])
             .current_dir(frozen.source_root().join("firmware"))
@@ -1074,7 +1151,7 @@ mod tests {
             "source manifest must remain locked"
         );
         verify_source_binding(&frozen)?;
-        drop(frozen);
+        super::super::artifacts::check_fixture_lease(frozen, &input)?;
         reservation.close(false, Some("Snapshot fixture completed")).checked()?;
         let records = list(&repo, &BTreeSet::new()).checked()?;
         check_eq!(records.attempts.first().checked()?.state, BuildAttemptState::Failed);

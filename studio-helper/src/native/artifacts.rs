@@ -37,15 +37,27 @@ pub(super) struct ArtifactLease {
 }
 impl ArtifactLease {
     /// Return the immutable source and input locks for this lease.
+    ///
+    /// A synthetic lease retains the exact frozen workspace root. See
+    /// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
     pub(super) fn frozen(&self) -> &FrozenInput { &self.frozen }
 
     /// Return the checked linked executable's held path.
+    ///
+    /// The offline lease reports the held linked fixture path. See
+    /// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
     pub(super) fn elf(&self) -> &Path { &self.elf }
 
     /// Return the held converter pathname for this exact admission.
+    ///
+    /// The synthetic lease preserves the converter fixture path without executing it. See
+    /// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
     pub(super) fn converter_path(&self) -> &Path { &self.converter.path }
 
     /// Return sorted, disjoint physical address intervals, with exclusive ends.
+    ///
+    /// A single 256-byte interval is returned with its exclusive end. See
+    /// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
     pub(super) fn verification_ranges(&self) -> &[(u32, u32)] { &self.verification_ranges }
 }
 
@@ -104,6 +116,9 @@ pub(super) struct Converter {
 }
 impl Converter {
     /// Return the canonical executable path protected by this converter's file and directory handles.
+    ///
+    /// The inert converter fixture retains its original path. See
+    /// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
     pub(super) fn path(&self) -> &Path { &self.path }
 }
 /// Validation stdout may be a machine report; stderr is always observable.
@@ -139,6 +154,9 @@ fn run_validation_tool(
 ///
 /// # Errors
 /// Reject missing, unreadable, unsupported or failed converters.
+///
+/// A workspace without the pinned executable returns setup guidance. See
+/// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
 pub(super) fn converter(
     process: &mut ProcessContext,
     repo: &Path,
@@ -177,6 +195,9 @@ pub(super) fn converter(
 ///
 /// # Errors
 /// Reject failed validation, cancellation or an unavailable retained identity.
+///
+/// A missing capture directory rejects admission before converter dispatch. See
+/// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
 pub(super) fn admit(
     process: &mut ProcessContext,
     frozen: Arc<FrozenInput>,
@@ -273,6 +294,9 @@ pub(super) fn admit(
 ///
 /// # Errors
 /// Reject inconsistent hashes, options, sizes, protocol fields or claims.
+///
+/// Changing the image bytes without changing the report rejects the summary. See
+/// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
 fn summary_for(
     report: &Value,
     image: &[u8],
@@ -384,6 +408,102 @@ fn validate_qualification(report: &Value) -> Result<(), String> {
     {
         return Err("Unsupported artifact qualification".into());
     }
+    Ok(())
+}
+
+#[cfg(all(test, windows))]
+/// Check retained identity against synthetic, non-executable files inside an owned test attempt.
+///
+/// `frozen` is a real locked fixture built from `input`. No image, tool, or device operation is run.
+/// A digest mismatch must invalidate the lease even when the expected files still exist.
+///
+/// # Errors
+/// Return fixture, lock or identity errors and unexpected admission or dispatch.
+pub(super) fn check_fixture_lease(
+    frozen: FrozenInput,
+    input: &AcceptedInput,
+) -> Result<(), String> {
+    use crate::fixture_checks::{Checked as _, check, check_eq};
+    let mut process = ProcessContext::default();
+    let repo = frozen.source_root();
+    let failure = converter(&mut process, repo).err().checked()?;
+    check!(failure.starts_with("Run Studio.ps1 -Setup"));
+    let scratch = frozen.attempt_root().join("b");
+    super::file_locks::create_exclusive(&scratch).checked()?;
+    let path = scratch.join("converter.txt");
+    let elf = scratch.join("linked.txt");
+    fs::write(&path, b"offline converter fixture").checked()?;
+    fs::write(&elf, b"offline linked fixture").checked()?;
+    let tool = Converter {
+        _parents: ancestors(from_ref(&path))?,
+        _file: read_file(&path)?,
+        hash: digest(&fs::read(&path).checked()?),
+        path: path.clone(),
+    };
+    check_eq!(tool.path(), path);
+    let session = SessionId::new("1".repeat(32)).checked()?;
+    let image = vec![42_u8; 512];
+    let report = json!({
+        "schema_version":2_u8,"scope":"practical_software_artifact",
+        "image_gate":"practical","complete_instruction_proof":false,
+        "hardware_qualified":false,"flash_ready":false,
+        "uf2_bytes":image.len(),"uf2_sha256":digest(&image),
+        "elf_sha256":digest(&fs::read(&elf).checked()?),
+        "config_sha256":digest(input.eav()),
+        "startup_profile_sha256":digest(input.profile()),
+        "startup_asset_sha256":digest(input.asset()),
+        "options":input.options(),
+        "program_image":{"verification_ranges":[[0x1000_0000_u32,0x1000_0100_u32]]}
+    });
+    let summary = summary_for(&report, &image, input, &frozen, session.clone(), &tool.hash)?;
+    check_eq!(summary.source_sha256.as_str(), frozen.source_digest());
+    check!(!summary.flash_ready && !summary.hardware_qualified);
+    let changed = vec![43_u8; 512];
+    check_eq!(
+        summary_for(&report, &changed, input, &frozen, session.clone(), &tool.hash)
+            .err()
+            .checked()?,
+        "Artifact input digest mismatch"
+    );
+    let snapshot = Arc::new(frozen);
+    let lease = ArtifactLease {
+        frozen: Arc::clone(&snapshot),
+        _holds: vec![read_file(&elf)?],
+        elf: elf.clone(),
+        converter: tool,
+        verification_ranges: ranges(&report)?,
+    };
+    let mut artifact = Artifact {
+        summary,
+        uf2: image.into(),
+        lease: Some(Arc::new(lease)),
+    };
+    let held = artifact.verify_lease()?;
+    check_eq!(held.frozen().source_root(), snapshot.source_root());
+    check_eq!(held.elf(), elf);
+    check_eq!(held.converter_path(), path);
+    check_eq!(held.verification_ranges(), [(0x1000_0000, 0x1000_0100)]);
+    artifact.uf2 = changed.into();
+    check_eq!(
+        artifact.check_lease().err().checked()?,
+        "Retained artifact identity mismatch"
+    );
+    let retained = Arc::into_inner(artifact.lease.take().checked()?).checked()?;
+    let mut observed = false;
+    // The fixture has no capture directory. Admission must fail before attempting
+    // to run the converter or sending any tool diagnostics.
+    check!(
+        admit(
+            &mut process,
+            snapshot,
+            input,
+            session,
+            retained.converter,
+            &mut |_, _| observed = true
+        )
+        .is_err()
+    );
+    check!(!observed && process.last_failure().is_none());
     Ok(())
 }
 

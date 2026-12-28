@@ -7,6 +7,9 @@ use std::env::consts::ARCH;
 /// Require a successful query, major version 10, build 10240 or later and
 /// reported AMD64 with an x86-64 helper. This is a prerequisite observation
 /// only. Emulation can affect the [reported architecture](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-getnativesysteminfo).
+///
+/// An admitted host report identifies a Windows 10 kernel and AMD64. See
+/// [`host_report_identifies_the_running_helper`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/host.rs).
 pub(super) fn host() -> (bool, String) {
     use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
     use windows_sys::Win32::System::SystemInformation::{
@@ -48,7 +51,38 @@ pub(super) fn host() -> (bool, String) {
 }
 #[cfg(not(windows))]
 /// Return unsupported and the build's OS and architecture names without probing a device.
+///
+/// The report ends with the helper architecture in
+/// [`host_report_identifies_the_running_helper`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/host.rs).
 pub(super) fn host() -> (bool, String) {
     use std::env::consts::OS;
     (false, format!("{OS} {ARCH}"))
+}
+
+#[cfg(test)]
+mod tests {
+    //! Check the host report without inspecting USB devices or running tools.
+    use std::env::consts::ARCH;
+
+    use super::host;
+    use crate::fixture_checks::check;
+
+    /// A supported report must identify both native AMD64 and an x86-64 helper.
+    ///
+    /// # Errors
+    /// Report a missing architecture, unsupported admission or inconsistent OS prefix.
+    #[test]
+    fn host_report_identifies_the_running_helper() -> Result<(), String> {
+        let (supported, report) = host();
+        check!(report.ends_with(ARCH));
+        if !cfg!(windows) {
+            check!(!supported);
+        }
+        if supported {
+            check!(cfg!(all(windows, target_arch = "x86_64")));
+            check!(report.starts_with("Windows 10."));
+            check!(report.ends_with("native architecture 9, helper x86_64"));
+        }
+        Ok(())
+    }
 }

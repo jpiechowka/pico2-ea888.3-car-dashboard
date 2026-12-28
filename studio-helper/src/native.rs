@@ -25,6 +25,9 @@ mod terminal;
 ///
 /// # Errors
 /// Return the OS error on failed entropy collection, without issuing any token.
+///
+/// Six 16-byte selections produce 32 lowercase hexadecimal digits each. See
+/// [`missing_and_duplicate_serials_remain_unqualified`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/devices.rs).
 fn random_hex<const N: usize>() -> Result<String, String> {
     use dashboard_config_tools::hex_bytes;
     let mut bytes = [0_u8; N];
