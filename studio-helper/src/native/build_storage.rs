@@ -40,6 +40,9 @@ const MAX_ENTRIES: usize = 0x0001_0000;
 /// Maximum serialized manifest bytes, also the combined cleanup-manifest allowance.
 const MAX_INDEX: usize = 32 * 1024 * 1024;
 /// Returns generated attempt and ownership-index directories beneath `repo`; creates neither.
+///
+/// Unindexed legacy storage cannot be adopted. See
+/// [`unknown_legacy_storage_is_never_adopted`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
 fn roots(repo: &Path) -> (PathBuf, PathBuf) {
     (
         repo.join("target/studio-helper/attempts"),
@@ -51,6 +54,9 @@ fn roots(repo: &Path) -> (PathBuf, PathBuf) {
 ///
 /// # Errors
 /// Reject unavailable, oversized or malformed JSON files.
+///
+/// A JSON charge mismatch prevents cleanup. See
+/// [`altered_record_charge_blocks_cleanup`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
 fn read(
     path: &Path,
     max: usize,
@@ -65,6 +71,9 @@ fn read(
 ///
 /// # Errors
 /// Reject serialization, exclusive creation, write, sync or replacement failure.
+///
+/// A stale pending file preserves the committed record. See
+/// [`interrupted_metadata_publication_preserves_committed_file_and_quarantines_storage`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
 fn publish(
     path: &Path,
     value: &Value,
@@ -113,6 +122,9 @@ fn publish(
 ///
 /// # Errors
 /// Reject links, unrepresentable capacity, excessive entries or enumeration failures.
+///
+/// An unexpected note blocks explicit cleanup. See
+/// [`preflight_all_refuses_unknown_members_replacements_readers_and_protected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
 fn checked_children(
     path: &Path,
     limit: usize,
@@ -162,6 +174,9 @@ struct Inventory {
 ///
 /// # Errors
 /// Reject over-budget paths, identities, traversal failures and invalid members.
+///
+/// A seven-byte payload is charged with both metadata files. See
+/// [`artifact_count_and_exact_accounting_release_only_selected_capacity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
 fn inventory(
     root: &Path,
     identities: bool,
@@ -222,6 +237,9 @@ fn inventory(
 ///
 /// # Errors
 /// Reject unknown, interrupted or conflicting ownership metadata.
+///
+/// An unindexed directory leaves admission blocked. See
+/// [`unknown_legacy_storage_is_never_adopted`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
 fn records(repo: &Path) -> Result<Vec<Value>, String> {
     let (attempts, index) = roots(repo);
     let indexed = index.try_exists().map_err(|error| error.to_string())?;
@@ -296,6 +314,9 @@ fn records(repo: &Path) -> Result<Vec<Value>, String> {
 ///
 /// # Errors
 /// Report any ownership validation, size or protocol error.
+///
+/// The failed attempt disappears from the list only after cleanup. See
+/// [`failure_disposes_generated_source_retains_diagnostics_and_frees_explicitly`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
 pub(super) fn list(
     repo: &Path,
     protected: &BTreeSet<String>,
@@ -351,6 +372,9 @@ pub(super) struct Reservation {
 ///
 /// # Errors
 /// Report unavailable capacity, failed identity checks or incomplete publication.
+///
+/// Sixteen artifacts block a further reservation. See
+/// [`artifact_count_and_exact_accounting_release_only_selected_capacity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
 pub(super) fn reserve(repo: &Path) -> Result<Reservation, String> {
     let report = list(repo, &BTreeSet::new())?;
     let mut count = 0_usize;
@@ -412,6 +436,9 @@ pub(super) fn reserve(repo: &Path) -> Result<Reservation, String> {
 }
 impl Reservation {
     /// Return this reservation's unique attempt root for snapshot creation.
+    ///
+    /// The protected fixture belongs under its attempt root. See
+    /// [`altered_record_charge_blocks_cleanup`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
     pub(super) fn path(&self) -> &Path { &self.path }
 
     /// Writes and syncs at most 256 KiB of `bytes` to an exclusively created diagnostic file.
@@ -419,6 +446,9 @@ impl Reservation {
     ///
     /// # Errors
     /// Reject an oversized log, an existing destination or a failed write.
+    ///
+    /// An existing log cannot be replaced. See
+    /// [`failure_disposes_generated_source_retains_diagnostics_and_frees_explicitly`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
     pub(super) fn write_diagnostics(
         &self,
         bytes: &[u8],
@@ -442,6 +472,9 @@ impl Reservation {
     ///
     /// # Errors
     /// Reject a linked or oversized log or failed copy.
+    ///
+    /// An oversized log prevents scratch disposal. See
+    /// [`oversized_failure_diagnostics_quarantine_without_pruning_source`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
     fn retain_cargo_diagnostics(&self) -> Result<(), String> {
         // The fixed capture path belongs to this closed attempt, never a caller path.
         let source = self
@@ -478,6 +511,9 @@ impl Reservation {
     ///
     /// # Errors
     /// Reject any repeated close. Storage, identity or publication failures leave the reservation quarantined.
+    ///
+    /// Repeated closure leaves the published artifact intact. See
+    /// [`closing_twice_cannot_prune_a_published_artifact`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
     pub(super) fn close(
         &mut self,
         artifact: bool,
@@ -576,6 +612,9 @@ impl Reservation {
 ///
 /// # Errors
 /// Return the OS error when the volume or space cannot be queried.
+///
+/// The reservation checks available space before creating each attempt. See
+/// [`artifact_count_and_exact_accounting_release_only_selected_capacity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
 #[cfg(windows)]
 fn available_space(path: &Path) -> Result<u64, String> {
     use core::ptr::null_mut;
@@ -619,6 +658,9 @@ impl Tree {
     ///
     /// # Errors
     /// Reject any unsupported, unowned, changed or protected selection before removal.
+    ///
+    /// A same-length substitution is rejected before deletion. See
+    /// [`preflight_all_refuses_unknown_members_replacements_readers_and_protected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
     fn prepare(
         root: &Path,
         identity: &str,
@@ -693,6 +735,9 @@ impl Tree {
     ///
     /// # Errors
     /// Return the first unlink failure. Earlier scratch entries may already be gone.
+    ///
+    /// The short scratch path disappears while retained input survives. See
+    /// [`failure_disposes_generated_source_retains_diagnostics_and_frees_explicitly`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
     fn remove_scratch(self) -> Result<(), String> {
         for (name, _, file) in self.members.into_iter().rev() {
             if !Path::new(&name).starts_with("input")
@@ -711,6 +756,9 @@ impl Tree {
     ///
     /// # Errors
     /// Report the first failed handle deletion. Earlier deletions remain effective.
+    ///
+    /// The selected attempt is removed after its children. See
+    /// [`failure_disposes_generated_source_retains_diagnostics_and_frees_explicitly`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
     fn remove(self) -> Result<(), String> {
         for (_, _, file) in self.members.into_iter().rev() {
             file.remove()?;
@@ -733,6 +781,9 @@ impl Prepared {
     ///
     /// # Errors
     /// Report the first failed handle deletion. Earlier deletions remain effective.
+    ///
+    /// Removing one charged attempt releases capacity for one replacement. See
+    /// [`artifact_count_and_exact_accounting_release_only_selected_capacity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
     pub(super) fn remove(self) -> Result<(), String> {
         self.tree.remove()?;
         for file in self.metadata {
@@ -748,6 +799,9 @@ impl Prepared {
 ///
 /// # Errors
 /// Reject any unsupported, unowned, changed or protected selection before removal.
+///
+/// An altered byte charge blocks cleanup even with unchanged members. See
+/// [`altered_record_charge_blocks_cleanup`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
 pub(super) fn prepare(
     repo: &Path,
     request: &CleanupRequest,
@@ -884,7 +938,7 @@ mod tests {
     /// Remove test-owned `repo` beneath the temporary root.
     ///
     /// # Errors
-    /// Report first non-fixture path or filesystem refusal.
+    /// Return an error for a non-fixture path or filesystem refusal.
     fn cleanup_fixture(repo: PathBuf) -> Result<(), String> {
         check!(repo.starts_with(temp_dir()));
         check!(
@@ -898,7 +952,7 @@ mod tests {
     /// Failure close preserves bounded diagnostics/inputs, prunes both scratch layouts and permits explicit removal.
     ///
     /// # Errors
-    /// Report a failed operation or a violated assertion with its location.
+    /// Return fixture failures or incorrect scratch disposal, retained evidence or accounting.
     fn failure_disposes_generated_source_retains_diagnostics_and_frees_explicitly() -> Result<(), String> {
         let repo = fixture()?;
         let mut reservation = reserve(&repo).checked()?;
@@ -947,7 +1001,7 @@ mod tests {
     /// Oversize captured diagnostics fail before source pruning and retain the original failure evidence.
     ///
     /// # Errors
-    /// Report a failed operation or a violated assertion with its location.
+    /// Return an error if oversized diagnostics allow pruning or are republished.
     fn oversized_failure_diagnostics_quarantine_without_pruning_source() -> Result<(), String> {
         let repo = fixture()?;
         let mut reservation = reserve(&repo).checked()?;
@@ -973,7 +1027,7 @@ mod tests {
     /// Batch preflight leaves earlier attempts intact for protection, readers, extra files and same-length replacement.
     ///
     /// # Errors
-    /// Report a failed operation or a violated assertion with its location.
+    /// Return a fixture failure or unexpected admission of any conflicting cleanup batch.
     fn preflight_all_refuses_unknown_members_replacements_readers_and_protected() -> Result<(), String> {
         let repo = fixture()?;
         let mut first = reserve(&repo).checked()?;
@@ -1006,7 +1060,7 @@ mod tests {
     /// bypassed.
     ///
     /// # Errors
-    /// Report a failed operation or a violated assertion with its location.
+    /// Return a failure if the quota or incomplete-attempt protections are bypassed.
     fn failure_cap_requires_explicit_cleanup_and_active_restart_is_quarantined() -> Result<(), String> {
         let repo = fixture()?;
         let mut all = Vec::new();
@@ -1052,7 +1106,7 @@ mod tests {
         Ok(())
     }
 
-    /// A corrupted byte charge must stop cleanup before opening first delete plan.
+    /// A corrupted byte charge must stop cleanup before creating a deletion plan.
     ///
     /// # Errors
     /// Return the first unexpected fixture failure or unsafe admission.
@@ -1079,7 +1133,7 @@ mod tests {
     /// Sixteen artifacts exhaust count quota, charges include both metadata files, and selected removal frees one slot.
     ///
     /// # Errors
-    /// Report a failed operation or a violated assertion with its location.
+    /// Return a mismatch in charged bytes, retained count or released capacity.
     fn artifact_count_and_exact_accounting_release_only_selected_capacity() -> Result<(), String> {
         let repo = fixture()?;
         let mut all = Vec::new();
@@ -1107,7 +1161,7 @@ mod tests {
     /// Unindexed legacy directories block reservation and remain untouched.
     ///
     /// # Errors
-    /// Report a failed operation or a violated assertion with its location.
+    /// Return an error if unindexed legacy files are admitted or removed.
     fn unknown_legacy_storage_is_never_adopted() -> Result<(), String> {
         let repo = fixture()?;
         fs::create_dir_all(repo.join("target/studio-helper/attempts/legacy")).checked()?;
@@ -1133,7 +1187,7 @@ mod publication_failure_tests {
     /// An existing partial pending file is neither overwritten nor adopted; listing and reservation reject the store.
     ///
     /// # Errors
-    /// Report a failed operation or a violated assertion with its location.
+    /// Return a failure if pending evidence is altered or listing succeeds.
     fn interrupted_metadata_publication_preserves_committed_file_and_quarantines_storage() -> Result<(), String> {
         let repo = temp_dir().join(format!(
             "studio-publication-{}-{}",

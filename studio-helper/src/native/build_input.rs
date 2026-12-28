@@ -133,21 +133,39 @@ impl fmt::Debug for AcceptedInput {
 }
 impl AcceptedInput {
     /// Return the immutable accepted startup profile bytes.
+    ///
+    /// The profile digest stays bound to the uploaded bytes. See
+    /// [`uploaded_identifiers_cannot_be_substituted`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
     pub(super) fn profile(&self) -> &[u8] { &self.profile }
 
     /// Return converted artwork bytes or an empty slice without artwork.
+    ///
+    /// An absent asset has the digest of empty input. See
+    /// [`uploaded_identifiers_cannot_be_substituted`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
     pub(super) fn asset(&self) -> &[u8] { &self.asset }
 
     /// Return the uploaded project bytes or an empty slice for legacy dashboard-only input.
+    ///
+    /// Substituting a token cannot replace the accepted project bytes. See
+    /// [`uploaded_identifiers_cannot_be_substituted`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
     pub(super) fn project(&self) -> &[u8] { &self.project }
 
     /// Return the canonical validated dashboard bytes.
+    ///
+    /// The receipt identifies the exact dashboard bytes. See
+    /// [`uploaded_identifiers_cannot_be_substituted`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
     pub(super) fn eav(&self) -> &[u8] { &self.eav }
 
-    /// Borrow the normalized build options reviewed at admission.
+    /// Return a borrow of the normalized options reviewed at admission.
+    ///
+    /// Refusing a modified receipt leaves the options unchanged. See
+    /// [`uploaded_identifiers_cannot_be_substituted`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
     pub(super) const fn options(&self) -> &NormalizedBuildOptions { &self.options }
 
     /// Return the accepted editor revision without re-reading live state.
+    ///
+    /// Revision 42 survives admission. See
+    /// [`uploaded_identifiers_cannot_be_substituted`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
     pub(super) const fn revision(&self) -> u64 { self.revision }
 
     /// Return dashboard-only input from `request` with reviewed startup defaults.
@@ -275,16 +293,25 @@ impl fmt::Debug for FrozenInput {
 }
 impl FrozenInput {
     /// Returns the isolated source root; callers must not substitute the live repository after capture.
+    ///
+    /// Cargo can load both workspace members from this path. See
+    /// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
     #[inline]
     #[must_use = "use the frozen source location"]
     pub fn source_root(&self) -> &Path { &self.source }
 
     /// Returns the generated attempt root owning frozen inputs, scratch and retained evidence.
+    ///
+    /// The attempt owns the admission report under `input`. See
+    /// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
     #[inline]
     #[must_use = "use the reserved attempt location"]
     pub fn attempt_root(&self) -> &Path { &self.attempt }
 
     /// Returns the deterministic source-manifest SHA-256 recorded at freezing.
+    ///
+    /// The digest matches the exact serialized manifest bytes. See
+    /// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
     #[inline]
     #[must_use = "compare the source identity"]
     pub fn source_digest(&self) -> &str { &self.source_digest }
@@ -294,6 +321,9 @@ impl FrozenInput {
     /// # Errors
     /// Filesystem/link/size, added/missing source and content mismatches return errors; no bytes are repaired or
     /// replaced.
+    ///
+    /// Adding an unlisted file to `crates` invalidates verification. See
+    /// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
     #[inline]
     pub fn verify(&self) -> Result<(), String> {
         let current = inventory(&self.source)?;
@@ -320,6 +350,9 @@ impl FrozenInput {
 ///
 /// # Errors
 /// Reject links, Windows reparse points and unavailable metadata.
+///
+/// The workspace includes both regular Cargo manifests. See
+/// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
 fn safe_metadata(path: &Path) -> Result<fs::Metadata, String> {
     let metadata = fs::symlink_metadata(path).map_err(|error| error.to_string())?;
     #[cfg(windows)]
@@ -341,6 +374,9 @@ fn safe_metadata(path: &Path) -> Result<fs::Metadata, String> {
 ///
 /// # Errors
 /// Reject invalid names, repeated members, read failures and budget overflow.
+///
+/// The probe manifest is copied even when only the dashboard is selected. See
+/// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
 fn add_file(
     root: &Path,
     path: &Path,
@@ -380,6 +416,9 @@ fn add_file(
 ///
 /// # Errors
 /// Report directory traversal or nested member rejection.
+///
+/// A nested vendor radio file is included in the hash inventory. See
+/// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
 fn tree(
     root: &Path,
     path: &Path,
@@ -416,6 +455,9 @@ fn tree(
 ///
 /// # Errors
 /// Reject missing, unsupported or oversized source entries.
+///
+/// A new file under `crates` invalidates the snapshot. See
+/// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
 fn inventory(root: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let mut files = BTreeMap::new();
     let mut total = 0;
@@ -450,6 +492,9 @@ fn inventory(root: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
 ///
 /// # Errors
 /// Reject existing paths, directory creation, incomplete writes or sync failure.
+///
+/// The admission record contains the digest of the published manifest. See
+/// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
 fn write_new(
     path: &Path,
     bytes: &[u8],
@@ -475,6 +520,9 @@ fn write_new(
 ///
 /// # Errors
 /// Reject source drift and any failed copy, lock, verification or metadata operation.
+///
+/// Live source edits leave the frozen workspace unchanged. See
+/// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
 pub(super) fn freeze_at(
     repo: &Path,
     input: &AcceptedInput,
@@ -544,6 +592,9 @@ pub(super) fn freeze_at(
 ///
 /// # Errors
 /// Reject failed opens or reads and files exceeding 8 MiB.
+///
+/// Each held vendor source retains the original byte digest. See
+/// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
 fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
     file_locks::read_bounded(&file_locks::read_file(path)?, MAX_SOURCE_FILE, "File exceeds bound")
 }
@@ -770,6 +821,9 @@ impl UploadedProject {
 ///
 /// # Errors
 /// Report input drift, missing tools, scratch conflicts, process or validation failures.
+///
+/// An unlisted source aborts capture before creating scratch. See
+/// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
 pub(super) fn capture(
     process: &mut ProcessContext,
     frozen: &FrozenInput,
@@ -822,6 +876,9 @@ pub(super) fn capture(
 ///
 /// # Errors
 /// Return the protocol error if the digest encoding cannot be represented.
+///
+/// The profile hash matches a direct digest of its encoding. See
+/// [`uploaded_identifiers_cannot_be_substituted`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
 pub(super) fn identity(bytes: &[u8]) -> Result<Sha256, String> {
     Sha256::new(digest(bytes)).map_err(|error| error.to_string())
 }
@@ -852,7 +909,7 @@ mod tests {
 
     use super::super::build_storage::{list, reserve};
     use super::file_locks::create_exclusive;
-    use super::{AcceptedInput, UploadedProject, digest, freeze_at};
+    use super::{AcceptedInput, FrozenInput, ProcessContext, UploadedProject, capture, digest, freeze_at};
     use crate::fixture_checks::{Checked as _, check, check_eq};
 
     /// Public response values must never rebind the privately admitted bytes.
@@ -879,13 +936,28 @@ mod tests {
             retry_of: None,
         };
         let original = project.accepted(&session, &request)?;
-        check!(original.revision == 42);
+        check_eq!(original.revision(), 42);
+        check_eq!(original.project(), project.bytes.as_slice());
+        check_eq!(digest(original.eav()), project.response.config_sha256.as_str());
+        check_eq!(
+            digest(original.profile()),
+            project.response.startup_profile_sha256.as_str()
+        );
+        check_eq!(digest(original.asset()), project.response.startup_asset_sha256.as_str());
+        check_eq!(digest(original.project()), project.response.project_sha256.as_str());
         for field in 0_u8..6 {
             let mut altered = project.clone();
             let wrong = Sha256::new("f".repeat(64)).checked()?;
             match field {
                 0 => altered.response.session_id = SessionId::new("1".repeat(32)).checked()?,
-                1 => altered.response.project_id = ProjectId::new("e".repeat(32)).checked()?,
+                1 => {
+                    let replacement = if altered.response.project_id.as_str().starts_with('e') {
+                        "d"
+                    } else {
+                        "e"
+                    };
+                    altered.response.project_id = ProjectId::new(replacement.repeat(32)).checked()?;
+                }
                 2 => altered.response.project_sha256 = wrong,
                 3 => altered.response.config_sha256 = wrong,
                 4 => altered.response.startup_asset_sha256 = wrong,
@@ -897,6 +969,18 @@ mod tests {
             check!(
                 altered.accepted(&altered.response.session_id, &rebound).is_err(),
                 "changed upload field {field}"
+            );
+            altered.response.clone_from(&project.response);
+            let restored = altered.accepted(&session, &request)?;
+            check_eq!(
+                restored.project(),
+                original.project(),
+                "refusal preserves bytes for field {field}"
+            );
+            check_eq!(
+                restored.options(),
+                original.options(),
+                "refusal preserves options for field {field}"
             );
         }
         Ok(())
@@ -922,7 +1006,7 @@ mod tests {
     /// edits.
     ///
     /// # Errors
-    /// Report a failed operation or a violated assertion with its location.
+    /// Return fixture failures or any drift between retained and admitted bytes.
     fn snapshot_is_independent_and_detects_input_mutation() -> Result<(), String> {
         let repo = temp_dir().join(format!(
             "studio-frozen-{}-{}",
@@ -989,6 +1073,7 @@ mod tests {
             fs::write(frozen.attempt_root().join("source-manifest.json"), b"tamper").is_err(),
             "source manifest must remain locked"
         );
+        verify_source_binding(&frozen)?;
         drop(frozen);
         reservation.close(false, Some("Snapshot fixture completed")).checked()?;
         let records = list(&repo, &BTreeSet::new()).checked()?;
@@ -1001,6 +1086,35 @@ mod tests {
         check!(repo.starts_with(temp_dir()));
         fs::remove_dir_all(repo).checked()?;
         Ok(())
+    }
+
+    /// Verify `frozen` metadata and insert an unlisted source to confirm
+    /// that capture rejects drift before allocating scratch or starting a tool.
+    ///
+    /// # Errors
+    /// Return fixture I/O failures or incorrect source identity or admission.
+    fn verify_source_binding(frozen: &FrozenInput) -> Result<(), String> {
+        let manifest = fs::read(frozen.attempt_root().join("source-manifest.json")).checked()?;
+        check_eq!(digest(&manifest), frozen.source_digest());
+        let admission: Value =
+            from_slice(&fs::read(frozen.attempt_root().join("input/admission.json")).checked()?).checked()?;
+        check_eq!(
+            admission.get("source_manifest_sha256").and_then(Value::as_str),
+            Some(frozen.source_digest())
+        );
+        let extra = frozen.source_root().join("crates/extra.txt");
+        fs::write(&extra, b"new unlisted file").checked()?;
+        let mut observed = false;
+        let error = capture(&mut ProcessContext::default(), frozen, &mut |_, _| observed = true)
+            .err()
+            .checked()?;
+        check_eq!(error, "Frozen source inventory changed");
+        check!(
+            !observed && !frozen.attempt_root().join("b").exists(),
+            "no capture before verification"
+        );
+        fs::remove_file(extra).checked()?;
+        frozen.verify()
     }
 
     /// Populate a synthetic `repo` with two loadable firmware members and nested vendor inputs.
