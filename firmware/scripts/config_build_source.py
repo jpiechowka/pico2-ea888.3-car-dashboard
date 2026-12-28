@@ -282,7 +282,14 @@ class SourceContext:
         return self.dashboard_selection()[0]
 
     def dashboard_selection(self, *, require_benchmark_flag: bool = False) -> tuple[str, bool]:
-        """Resolve transport and benchmark evidence for the selected image family.
+        """Return the transport and benchmark flags after checking the whole recipe."""
+        backend, benchmark, _ = self.dashboard_recipe(require_benchmark_flag=require_benchmark_flag)
+        return backend, benchmark
+
+    def dashboard_recipe(self, *, require_benchmark_flag: bool = False) -> tuple[str, bool, bool]:
+        """Return the transport, benchmark and frame telemetry selections.
+
+        TE edge sampling does not control the frame telemetry exporter.
 
         Legacy feature lists may omit the separate flag. A newly shared benchmark
         layout requires it. Matrix records instead bind the full command and variant.
@@ -308,7 +315,19 @@ class SourceContext:
             require(
                 options.get("benchmark") is benchmark, "inconsistent captured benchmark feature"
             )
-        return next(iter(backends - {"demo"}), "local"), benchmark
+        frame_trace = "frame-trace" in names
+        if "normalized" in options or options.get("schema_version") == 2:
+            # The stock clock and benchmark marker can differ between these
+            # lists. Frame telemetry must match the request on both surfaces.
+            normalized = object_fields(options.get("normalized"), "missing normalized recipe")
+            selected = array_items(normalized.get("features"), "missing normalized features")
+            request = object_fields(normalized.get("requested"), "missing normalized request")
+            require(
+                selected.count("frame-trace") == int(frame_trace)
+                and request.get("frame_trace") is frame_trace,
+                "inconsistent captured frame trace",
+            )
+        return next(iter(backends - {"demo"}), "local"), benchmark, frame_trace
 
     def to_record(self) -> SourceContextRecord:
         return dict(

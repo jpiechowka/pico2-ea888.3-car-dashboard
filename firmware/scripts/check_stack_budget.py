@@ -553,7 +553,7 @@ _PAIRED_OWNERS = {
     "local": {"pppc", "dddc"},
     "longan-rx12": {"dddc"},
     "ble-obd": {"prpp", "prpc", "drdc"},
-    "ble-bench": {"drdc"},
+    "ble-bench": {"drdc", "prpp", "prpc"},
 }
 
 
@@ -565,26 +565,111 @@ _JOIN_POLL = "00E0NCNvB4e_4host0ENtNtNtCs_4core6future6future6Future4pollB4i_"
 # Index exact layouts by benchmark presence, .defmt size, and SHA-256 of
 # the linked debug/info/warn names with their numeric slots. A symbol move
 # changes log decoding even if all the strings themselves are unchanged.
+RadioFrames: TypeAlias = tuple[tuple[int, int], tuple[int, int]]
 _FILTERED_RADIO = ((15428, 3488), (14452, 880))
 _DEBUG_RADIO = ((15812, 3480), (14796, 928))
-_RADIO_LAYOUTS = {
+# Each row also binds the two frame telemetry slots, or their absence.
+# Tracing off removes the info record before the warning group and the
+# error after it. The benchmark contributes its own independent records.
+_RADIO_LAYOUTS: dict[tuple[bool, int, str], tuple[RadioFrames, tuple[int, ...]]] = {
+    (False, 260, "fd3bc1a5703fcba8abffe823f7d56d9e46d11421a5e68fd5ad18718d64e97320"): (
+        _FILTERED_RADIO,
+        (),
+    ),
+    (True, 267, "557d9493febfebc393470d9f90c7c7c755fac13bbfc85057a1bed4be38b49e06"): (
+        _FILTERED_RADIO,
+        (),
+    ),
+    (False, 347, "3c9eedfc57be852394468a7dd47467b104de4a3548c6dd99e01630cede57169c"): (
+        _DEBUG_RADIO,
+        (),
+    ),
+    (True, 353, "a9cd37c24b3a9b4df8935ef87962a5529054e348f610d1087ecaa382fe8d25f7"): (
+        _DEBUG_RADIO,
+        (),
+    ),
     (
         False,
         262,
         "4e649810432de0f99790d117201ba637a3542dc4bc985948c4fcbcb758b5c68d",
-    ): _FILTERED_RADIO,
+    ): (_FILTERED_RADIO, (14, 85)),
     (
         True,
         269,
         "14dee2614807381a2d96ee5ef502b11332560e1584f033e63bbf32ef7d35fbb1",
-    ): _FILTERED_RADIO,
-    (False, 349, "11bb98f2ea7cf3adfb0c3a54f3fd331a37842b7748de6d33e838a9a9b031ab1e"): _DEBUG_RADIO,
-    (True, 355, "99709713a950dd03bb0cb6031839f578c3dbf4465162be7c84ea869a84985565"): _DEBUG_RADIO,
+    ): (_FILTERED_RADIO, (21, 92)),
+    (False, 349, "11bb98f2ea7cf3adfb0c3a54f3fd331a37842b7748de6d33e838a9a9b031ab1e"): (
+        _DEBUG_RADIO,
+        (72, 156),
+    ),
+    (True, 355, "99709713a950dd03bb0cb6031839f578c3dbf4465162be7c84ea869a84985565"): (
+        _DEBUG_RADIO,
+        (78, 162),
+    ),
 }
 _RADIO_LOG = re.compile(r'^\{"package":"(?:cyw43|trouble-host)","tag":"defmt_(?:debug|info|warn)",')
 
 
-def _radio_log_identity(elf: InspectableImage) -> tuple[tuple[int, int], tuple[int, int]]:
+# These two symbols are emitted together by profiling/telemetry_export.rs.
+# defmt-macros hashes Span::call_site(), so the old and current disambiguator
+# pairs differ. Never accept an arbitrary ID or mix individual members.
+_TRACE_IDS = {
+    False: (
+        ("8139115598645973815", "1048209544380672036"),
+        ("10217406919184954215", "17500172050105733982"),
+    ),
+    True: (
+        ("6744552359882309789", "7872802356533557141"),
+        ("4168968253876649377", "4102104342082204075"),
+    ),
+}
+_TRACE_PREFIXES = (
+    '{"package":"dashboard-pico2","tag":"defmt_info","data":"{}",',
+    '{"package":"dashboard-pico2","tag":"defmt_error","data":"Frame telemetry encoding failed",',
+)
+
+
+def _check_frame_reports(
+    elf: InspectableImage, index: int, benchmark: bool, positions: tuple[int, ...]
+) -> None:
+    """Require the complete log pair in its own slots, or neither when tracing is off."""
+    records = [
+        row
+        for row in elf.symbol_entries
+        if row[0].startswith(_TRACE_PREFIXES) or "Frame telemetry encoding failed" in row[0]
+    ]
+    require(len(records) == len(positions), "unexpected frame telemetry report count")
+    if not positions:
+        return
+    names = []
+    for (name, value, width, info, section), expected in zip(
+        sorted(records, key=lambda row: row[1]), positions, strict=True
+    ):
+        require(
+            (value, width, info, section) == (expected, 1, 17, index),
+            "invalid frame telemetry slot",
+        )
+        names.append(name)
+    require(
+        any(
+            names
+            == [
+                prefix + '"disambiguator":"' + token + '","crate_name":"pico2"}'
+                for prefix, token in zip(_TRACE_PREFIXES, pair, strict=True)
+            ]
+            for pair in _TRACE_IDS[benchmark]
+        ),
+        "unreviewed frame telemetry symbols",
+    )
+    for name, start, width, _, owner in elf.symbol_entries:
+        if owner == index and width and name not in names:
+            require(
+                all(value < start or value >= start + width for value in positions),
+                "overlapping frame telemetry report",
+            )
+
+
+def _radio_log_identity(elf: InspectableImage, *, frame_trace: bool) -> RadioFrames:
     """Bind the matching poll and RX pair to independently emitted one-byte records."""
     index, base, length = _report_section(elf)
     require(base == 0, "relocated radio report section")
@@ -618,10 +703,14 @@ def _radio_log_identity(elf: InspectableImage) -> tuple[tuple[int, int], tuple[i
             )
     encoded = "\n".join(f"{slot}:{name}" for slot, name in sorted(slots.items()))
     digest = hashlib.sha256(encoded.encode("ascii")).hexdigest()
-    result = _RADIO_LAYOUTS.get((_benchmark_linked(elf.functions) is not None, length, digest))
+    benchmark = _benchmark_linked(elf.functions) is not None
+    result = _RADIO_LAYOUTS.get((benchmark, length, digest))
     if result is None:
         raise AssertionError("unreviewed radio logging identity")
-    return result
+    layout, positions = result
+    require(bool(positions) == frame_trace, "frame trace does not match linked radio logs")
+    _check_frame_reports(elf, index, benchmark, positions)
+    return layout
 
 
 _RADIO_MARKERS = {
@@ -647,7 +736,7 @@ def _check_paired_emitters(
     backend: str,
     owners: str,
     batch: str | None,
-    image: InspectableImage | None,
+    radio_frames_pair: RadioFrames | None,
 ) -> None:
     """Bind b/h/t/u copies to the linked publisher, backend and library crates."""
     snapshots = [m for name in functions if (m := _snapshot_owner(name))]
@@ -677,7 +766,10 @@ def _check_paired_emitters(
             [n for n in functions if "10microbench8workload" in n] == [workload],
             "benchmark workload differs",
         )
-        boundary(workload, (3736, 656))
+        # Current prpp emits an extra checked-add failure branch. Its own
+        # frame remains 656 bytes. Keep the 3736-byte legacy and drdc checks.
+        current = owners == "prpp" and snapshot["module"] == "12measurements"
+        boundary(workload, (3776 if current else 3736, 656))
     boundary(f"_RNvMs2_Nt{config}8validateNtB5_15ValidatedConfig12validate_ref", (10770, 280))
     core = [
         match[1]
@@ -695,7 +787,7 @@ def _check_paired_emitters(
         # supplies its own image and must match its actual logging identity.
         expected = _LONGAN_MARKERS
         if radio:
-            poll, rx = _radio_log_identity(image) if image is not None else _FILTERED_RADIO
+            poll, rx = radio_frames_pair if radio_frames_pair is not None else _FILTERED_RADIO
             expected = _RADIO_MARKERS | {_JOIN_POLL: poll}
         token = pico + marker.removeprefix("5pico2")
         if radio:
@@ -843,8 +935,12 @@ def _december_configuration_frames(
     paired = (batch is None or profile == "ble-bench") and owners in _PAIRED_OWNERS.get(
         profile, set()
     )
+    # Bind every real BLE image to its recipe, including older placements
+    # without the newer code-generation boundaries. A standalone function
+    # table has no section or log evidence and cannot qualify an image.
+    radio_evidence = None
     if context is not None:
-        captured_backend, benchmark = context.dashboard_selection(
+        captured_backend, benchmark, frame_trace = context.dashboard_recipe(
             require_benchmark_flag=shared_bench or paired
         )
         require(
@@ -853,12 +949,16 @@ def _december_configuration_frames(
         require(
             benchmark == (batch is not None), "captured features disagree with linked benchmark"
         )
+        if backend == "ble-obd" and image is not None:
+            radio_evidence = _radio_log_identity(image, frame_trace=frame_trace)
         if batch is not None:
             entry, length, _ = functions[batch]
             require(
                 (length, sizes.get(entry & ~1)) == (220, 48),
                 "changed or missing benchmark batch metadata",
             )
+    elif backend == "ble-obd" and image is not None:
+        raise AssertionError("missing recipe for BLE image")
     # Ordinary Linux BLE can retain the same four pico2 copies as a benchmark.
     # Require the paired build options to distinguish it from a lost batch.
     captured_ordinary = context is not None and profile == "ble-obd" and owners == "pppp"
@@ -875,7 +975,7 @@ def _december_configuration_frames(
         )
         captured_bench = True
     if paired and context is not None:
-        _check_paired_emitters(functions, sizes, backend, owners, batch, image)
+        _check_paired_emitters(functions, sizes, backend, owners, batch, radio_evidence)
     require(
         owners in _REVIEWED_OWNERS[profile]
         or captured_ordinary

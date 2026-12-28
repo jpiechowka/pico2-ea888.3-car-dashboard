@@ -283,8 +283,18 @@ class StackBudget(unittest.TestCase):
                 dict.fromkeys(SOURCE_PATHS, b"source"),
             )
 
+        from image_test_support import ImageFixture
+
         ordinary = captured(["ble-obd"], False)
         measured = captured(["ble-obd", "target-bench"], True)
+        # A reviewed formatter placement still needs real radio symbols when
+        # an image is supplied. Exercise both ordinary and benchmark pppp.
+        for table, options in ((profile, ordinary), (bench, measured)):
+            image = ImageFixture(functions=table)
+            with self.assertRaisesRegex(AssertionError, "defmt report section"):
+                configuration_frames(table, metadata, context=options, image=image)
+            with self.assertRaisesRegex(AssertionError, "missing recipe"):
+                configuration_frames(table, metadata, image=image)
         self.assertEqual(configuration_frames(profile, sizes, context=ordinary), 5048)
         self.assertEqual(configuration_frames(bench, metadata, context=measured), 5048)
         for tag in names:
@@ -426,7 +436,7 @@ class StackBudget(unittest.TestCase):
                 self.assertEqual(configuration_frames(profile, sizes, context=paired), 5048)
                 with self.assertRaisesRegex(AssertionError, "primitive formatters"):
                     configuration_frames(profile, sizes)
-                if placement == "drdc":
+                if placement in ("prpp", "prpc", "drdc"):
                     batch = "_RNvNtNtCsPanel_5pico29profiling12target_bench5batch"
                     run = "_RNvMs0_NtNtCs3eCHQHIWV2h_14dashboard_core10microbench8workloadNtB5_7Fixture3run"
                     bench = profile | {batch: (0x10010001, 220, 1), run: (0x10011001, 3736, 1)}
@@ -435,9 +445,30 @@ class StackBudget(unittest.TestCase):
                     self.assertEqual(
                         configuration_frames(bench, frames, context=bench_context), 5048
                     )
-                    for evidence in (None, captured(["ble-obd", "target-bench"], None), paired):
+                    for evidence in (captured(["ble-obd", "target-bench"], None), paired):
                         with self.assertRaises(AssertionError):
                             configuration_frames(bench, frames, context=evidence)
+                    if placement != "prpp":
+                        with self.assertRaises(AssertionError):
+                            configuration_frames(bench, frames)
+                    else:
+                        # Current Windows prpp grew by 40 bytes of instructions
+                        # but still has the same 656-byte stack frame.
+                        migrated = {
+                            n.replace("11acquisitionINtB5_", "12measurementsINtB5_"): row
+                            for n, row in bench.items()
+                        }
+                        current = migrated | {run: (0x10011001, 3776, 1)}
+                        self.assertEqual(
+                            configuration_frames(current, frames, context=bench_context), 5048
+                        )
+                        for altered in (migrated, bench | {run: (0x10011001, 3776, 1)}):
+                            with self.assertRaisesRegex(AssertionError, "formatter boundary"):
+                                configuration_frames(altered, frames, context=bench_context)
+                        with self.assertRaisesRegex(AssertionError, "formatter boundary"):
+                            configuration_frames(
+                                current, frames | {0x10011000: 664}, context=bench_context
+                            )
                     for symbol in (batch, run):
                         lost = {key: value for key, value in bench.items() if key != symbol}
                         changed = symbol.replace("Cs", "CsOther")
@@ -455,7 +486,7 @@ class StackBudget(unittest.TestCase):
                             )
                 if backend == "ble-obd":
                     self.check_radio_layouts(profile, sizes, paired)
-                    if placement == "drdc":
+                    if placement in ("prpp", "prpc", "drdc"):
                         self.check_radio_layouts(bench, frames, bench_context)
                 for wrong in (
                     captured(features, None),
@@ -553,7 +584,111 @@ class StackBudget(unittest.TestCase):
                         configuration_frames(
                             functions, frames_by_address, context=recipe, image=image
                         )
-                labels.assert_called_once_with(image)
+                labels.assert_called_once_with(image, frame_trace=False)
+
+    def test_normalized_frame_trace_and_recipe_must_agree(self) -> None:
+        """A normalized stock clock can differ, but trace intent must survive normalization."""
+        for enabled in (False, True):
+            flags = ["frame-trace"] if enabled else []
+            normalized = ["ble-obd", "cpu150-spi62-1v10", *flags]
+
+            def read(features: list[str], requested: object) -> tuple[str, bool, bool]:
+                """Decode a synthetic schema-2 BLE benchmark with independent TE sampling."""
+                data = dict(
+                    schema_version=2,
+                    benchmark=True,
+                    features=["ble-obd", *flags, "target-bench", "te-trace"],
+                    normalized=dict(features=features, requested=dict(frame_trace=requested)),
+                )
+                return make_source_context(
+                    b"elf",
+                    "trace",
+                    json.dumps(data).encode(),
+                    dict.fromkeys(SOURCE_PATHS, b"source"),
+                ).dashboard_recipe(require_benchmark_flag=True)
+
+            self.assertEqual(read(normalized, enabled), ("ble-obd", True, enabled))
+            for invalid in (None, not enabled, int(enabled)):
+                with self.assertRaisesRegex(AssertionError, "frame trace"):
+                    read(normalized, invalid)
+            for wrong in (
+                ["ble-obd"] if enabled else ["ble-obd", "frame-trace"],
+                ["frame-trace"] * 2,
+            ):
+                with self.assertRaisesRegex(AssertionError, "frame trace"):
+                    read(wrong, enabled)
+
+    def test_radio_trace_recipe_matches_both_report_slots(self) -> None:
+        """Replay the eight measured combinations and reject contradictory trace evidence."""
+        from check_stack_budget import _radio_log_identity
+        from image_test_support import ImageFixture
+
+        # Real ELF symbol names in increasing order for ordinary untraced builds.
+        # Frame and batch reports insert slots before the trailing warning group.
+        path = Path(__file__).parent / "fixtures/dashboard-radio-december.json"
+        records = object_fields(json.loads(path.read_text()), "radio symbols")
+        for family, bench, traced, length, info, error in (
+            ("debug", False, False, 347, 72, 156),
+            ("debug", False, True, 349, 72, 156),
+            ("debug", True, False, 353, 78, 162),
+            ("debug", True, True, 355, 78, 162),
+            ("filtered", False, False, 260, 14, 85),
+            ("filtered", False, True, 262, 14, 85),
+            ("filtered", True, False, 267, 21, 92),
+            ("filtered", True, True, 269, 21, 92),
+        ):
+            names = array_items(records[family], "radio record array")
+            debug = family == "debug"
+            self.assertEqual(len(names), 140 if debug else 70)
+            reports = []
+            for n, value in enumerate(names):
+                slot = 15 + n if debug and n < 57 else info + int(traced) + n - (57 if debug else 0)
+                reports.append((string_value(value, "symbol"), slot, 1, 17, 1))
+            batch = "_RNvNtNtCsTest_5pico29profiling12target_bench5batch"
+            line = '{"package":"dashboard-pico2","tag":"defmt_info","data":"{}",'
+            failure = '{"package":"dashboard-pico2","tag":"defmt_error","data":"Frame telemetry encoding failed",'
+            info_id, error_id = (
+                ("4168968253876649377", "4102104342082204075")
+                if bench
+                else ("10217406919184954215", "17500172050105733982")
+            )
+            suffix = '","crate_name":"pico2"}'
+            extras = [
+                (line + '"disambiguator":"' + info_id + suffix, info, 1, 17, 1),
+                (failure + '"disambiguator":"' + error_id + suffix, error, 1, 17, 1),
+            ]
+            image = ImageFixture(
+                data=bytes(length),
+                functions={batch: (1 + 256, 220, 1)} if bench else {},
+                section_entries=[(1, ".defmt", (0, 1, 0x200000, 0, 0, length, 0, 0, 1, 0))],
+                symbol_entries=reports + (extras if traced else []),
+            )
+            with self.subTest(family=family, bench=bench, traced=traced):
+                actual = _radio_log_identity(image, frame_trace=traced)
+                self.assertEqual(
+                    actual,
+                    ((15812, 3480), (14796, 928)) if debug else ((15428, 3488), (14452, 880)),
+                )
+                with self.assertRaises(AssertionError):
+                    _radio_log_identity(image, frame_trace=not traced)
+                saved = image.symbol_entries
+                for mutation in (
+                    reports + [(extras[0][0].replace(info_id, "123"), info, 1, 17, 1), extras[1]],
+                    reports + extras[:1],
+                    reports + extras[1:],
+                    saved + [extras[0]],
+                    saved + [("alias", info, 1, 17, 1)] if traced else reports + extras,
+                    reports + [extras[0], (failure + suffix, error + 1, 1, 17, 1)],
+                    reports + [extras[0], (failure + suffix, error, 1, 17, 2)],
+                    [(reports[0][0] + "x", reports[0][1], 1, 17, 1), *saved[1:]],
+                ):
+                    image.symbol_entries = mutation
+                    with self.assertRaises(AssertionError):
+                        _radio_log_identity(image, frame_trace=traced)
+                image.symbol_entries = saved
+                image.functions = {} if bench else {batch: (257, 220, 1)}
+                with self.assertRaises(AssertionError):
+                    _radio_log_identity(image, frame_trace=traced)
 
     def test_radio_reports_are_independent_bounded_symbols(self) -> None:
         """Bad tag sets, coincident addresses and foreign symbols cannot supply radio evidence."""
@@ -569,10 +704,10 @@ class StackBudget(unittest.TestCase):
             data=bytes(316), section_entries=[(1, ".defmt", section)], symbol_entries=reports
         )
         with self.assertRaisesRegex(AssertionError, "unreviewed radio logging identity"):
-            _radio_log_identity(image)
+            _radio_log_identity(image, frame_trace=False)
         image.symbol_entries = reports[:-1]
         with self.assertRaisesRegex(AssertionError, "missing or unexpected"):
-            _radio_log_identity(image)
+            _radio_log_identity(image, frame_trace=False)
         tag = reports[0][0]
         for altered in [
             (tag, 1, 1, 17, 1),
@@ -588,10 +723,10 @@ class StackBudget(unittest.TestCase):
                 self.subTest(altered=altered),
                 self.assertRaisesRegex(AssertionError, "inconsistent radio report"),
             ):
-                _radio_log_identity(image)
+                _radio_log_identity(image, frame_trace=False)
         image.symbol_entries = [*reports, ("unrelated", 40, 2, 17, 1)]
         with self.assertRaisesRegex(AssertionError, "overlapping radio report"):
-            _radio_log_identity(image)
+            _radio_log_identity(image, frame_trace=False)
 
     def test_paired_linux_benchmark_retains_trouble_host_byte_formatter(self) -> None:
         """A drdd benchmark needs the captured mode, matching publisher and all frame evidence."""
