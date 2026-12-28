@@ -712,11 +712,13 @@ impl Face<'_> {
     /// Adjacent canonical ranges retain the shared endpoint after conversion. See
     /// [`reference_peak_and_adjacent_bands_share_affine_geometry_and_omit_outside_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/gauge_rendering.rs).
     fn bands(&self) -> impl Iterator<Item = (u16, u16, Rgb565)> {
-        self.paint.decorations.into_iter().flat_map(move |decoration| {
-            decoration.settings.bands().iter().filter_map(move |band| {
-                let (low, high) = band_levels(self.reading, decoration, band)?;
-                Some((low, high, band_color(band)))
-            })
+        // The optional palette selects a single borrowed slice. Flattening
+        // nested iterators retains another state machine in the ARM image.
+        let decorations = self.paint.decorations;
+        let bands = decorations.map_or(&[][..], |settings| settings.settings.bands());
+        bands.iter().filter_map(move |band| {
+            let (low, high) = band_levels(self.reading, decorations?, band)?;
+            Some((low, high, band_color(band)))
         })
     }
 

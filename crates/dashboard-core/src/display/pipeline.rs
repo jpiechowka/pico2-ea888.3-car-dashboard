@@ -701,7 +701,9 @@ impl<'pixels> FrameLease<'pixels> {
     /// assert_eq!(request.orientation(), mode, "submitted orientation");
     /// ```
     #[must_use = "retain the request until the transfer has completed"]
-    #[inline]
+    // Keep the orientation assertion and lease transfer together in the
+    // core crate. The linked stack audit accounts for this exact owner.
+    #[inline(never)]
     pub fn submit_plan_in(
         self,
         token: FrameToken,

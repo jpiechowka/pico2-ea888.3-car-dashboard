@@ -346,8 +346,151 @@ fn warning_channel_rejects_misleading_source_and_wrong_capacity() {
     }
 }
 
+/// Return true only if `source` performs input, conditional acknowledgment and
+/// timed expiry in that order. Resolve the actual binding of the optional
+/// command so a local rename cannot break the guard or authorize the wrong argument.
+fn warning_step_is_ordered(source: &str) -> bool {
+    use syn::{Expr, ImplItem, Item, Pat, Stmt};
+
+    /// Match an unqualified local `name` in `expr`, excluding lookalike paths.
+    fn local(
+        expr: &Expr,
+        name: &str,
+    ) -> bool {
+        matches!(expr, Expr::Path(path) if path.qself.is_none() && path.path.is_ident(name))
+    }
+    /// Return the method expression for one unconditional semicolon-terminated `statement`.
+    fn call(statement: &Stmt) -> Option<&syn::ExprMethodCall> {
+        let Stmt::Expr(Expr::MethodCall(value), Some(_)) = statement else {
+            return None;
+        };
+        Some(value)
+    }
+    let Ok(file) = syn::parse_file(source) else {
+        return false;
+    };
+    let mut candidates = file
+        .items
+        .iter()
+        .filter_map(|item| {
+            let Item::Impl(block) = item else {
+                return None;
+            };
+            let syn::Type::Path(owner) = block.self_ty.as_ref() else {
+                return None;
+            };
+            (block.trait_.is_none() && owner.path.segments.last().is_some_and(|part| part.ident == "Vehicle"))
+                .then_some(block)
+        })
+        .flat_map(|block| &block.items)
+        .filter_map(|item| {
+            let ImplItem::Fn(method) = item else { return None };
+            (method.sig.ident == "step_with_warning").then_some(&method.block)
+        });
+    let (Some(body), None) = (candidates.next(), candidates.next()) else {
+        return false;
+    };
+    let [first, Stmt::Expr(Expr::If(condition), _), last] = body.stmts.as_slice() else {
+        return false;
+    };
+    let (Some(input), Some(tick)) = (call(first), call(last)) else {
+        return false;
+    };
+    let Expr::Let(binding) = condition.cond.as_ref() else {
+        return false;
+    };
+    let Pat::TupleStruct(case) = binding.pat.as_ref() else {
+        return false;
+    };
+    let Some(Pat::Ident(variable)) = case.elems.first() else {
+        return false;
+    };
+    let Some(Stmt::Local(receipt)) = condition.then_branch.stmts.first() else {
+        return false;
+    };
+    let Some(init) = &receipt.init else {
+        return false;
+    };
+    let Expr::MethodCall(apply) = init.expr.as_ref() else {
+        return false;
+    };
+    let Expr::Field(session) = tick.receiver.as_ref() else {
+        return false;
+    };
+    let mut inputs = input.args.iter();
+    let mut arguments = apply.args.iter();
+    input.method == "step_inputs"
+        && local(&input.receiver, "self")
+        && inputs.next().is_some_and(|arg| local(arg, "cx"))
+        && inputs.next().is_some_and(|arg| local(arg, "now"))
+        && inputs.next().is_none()
+        && condition.else_branch.is_none()
+        && local(&binding.expr, "command")
+        && case.path.is_ident("Some")
+        && case.elems.len() == 1
+        && variable.subpat.is_none()
+        && apply.method == "apply_warning_command"
+        && local(&apply.receiver, "self")
+        && arguments.next().is_some_and(
+            |arg| matches!(arg, Expr::Path(path) if path.qself.is_none() && path.path.is_ident(&variable.ident)),
+        )
+        && arguments.next().is_some_and(|arg| local(arg, "now"))
+        && arguments.next().is_none()
+        && tick.method == "tick_measurements"
+        && local(&session.base, "self")
+        && matches!(&session.member, syn::Member::Named(field) if field == "session")
+        && tick.args.len() == 1
+        && tick.args.first().is_some_and(|arg| local(arg, "now"))
+}
+
+/// Reject a stale argument, a false tick or text in comments as command-order evidence.
+///
+/// # Panics
+/// Fails if renaming a local breaks verification or a malformed producer is accepted.
+#[test]
+fn warning_step_requires_the_extracted_command_and_real_order() {
+    let source = "impl Vehicle {
+        pub fn step_with_warning(&mut self, cx: Cx, now: u64, command: Option<WarningCommand>) {
+            self.step_inputs(cx, now);
+            if let Some(selected) = command {
+                let receipt = self.apply_warning_command(selected, now);
+            }
+            self.session.tick_measurements(now);
+        }
+    }";
+    assert!(warning_step_is_ordered(source), "unchanged producer order");
+    assert!(
+        warning_step_is_ordered(&source.replace("selected", "event")),
+        "independent local name"
+    );
+    for broken in [
+        source.replace("command(selected,", "command(old,"),
+        source.replace("= command", "= previous"),
+        source.replace("self.step_inputs(cx, now);", "/* self.step_inputs(cx, now); */"),
+        source.replace(
+            "self.session.tick_measurements(now);",
+            "self.other.tick_measurements(now);",
+        ),
+        source
+            .replace("self.step_inputs(cx, now);", "self.session.tick_measurements(now);")
+            .replace(
+                "self.session.tick_measurements(now);\n        }",
+                "self.step_inputs(cx, now);\n        }",
+            ),
+        format!("{source}\n{source}"),
+    ] {
+        assert!(
+            !warning_step_is_ordered(&broken),
+            "accepted malformed producer {broken}"
+        );
+    }
+}
+
 /// Source guards keep warning commands separate from reset, bound them to one slot, and apply after inputs before timer
 /// ticks.
+///
+/// # Panics
+/// Fails if the event channels, sequence, session hooks or completion filters drift.
 #[test]
 fn warning_route_is_separate_capacity_one_and_applies_after_inputs_before_tick() {
     let main = include_str!("../../firmware/pico2/src/main.rs");
@@ -366,15 +509,9 @@ fn warning_route_is_separate_capacity_one_and_applies_after_inputs_before_tick()
     assert!(main.contains("WARNING_COMMANDS.try_send(command)"));
     assert!(!service.contains("self.session.tick(now)"));
     assert!(!service.contains("self.session.poll(now)"));
-    let start = service.find("pub fn step_with_warning").unwrap();
-    let code = &service[start..];
     assert!(
-        code.find("self.step_inputs(cx, now)").unwrap()
-            < code.find("self.apply_warning_command(command, now)").unwrap()
-    );
-    assert!(
-        code.find("self.apply_warning_command(command, now)").unwrap()
-            < code.find("self.session.tick_measurements(now)").unwrap()
+        warning_step_is_ordered(service),
+        "inputs, matched command, then measurement expiry"
     );
     assert!(acquisition.contains("model.step_with_warning(cx, now, WARNING_COMMANDS.try_receive().ok())"));
     let start = acquisition.find("model.ingest_batch").unwrap();
