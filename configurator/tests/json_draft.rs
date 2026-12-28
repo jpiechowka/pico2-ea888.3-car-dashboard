@@ -36,7 +36,12 @@ fn draft_projection_tracks_equal_text_and_parse_phase_without_accepted_mutation(
     let parsed = editor.json_draft().unwrap().projection();
     assert_ne!(parsed, pending);
     assert_eq!(parsed.phase(), JsonPhase::ValidUnapplied);
-    editor.set_json_text(handle, text).unwrap();
+    let parse_token = editor.set_json_text(handle, text).unwrap();
+    assert!(
+        editor
+            .json_draft()
+            .is_some_and(|draft| draft.is_current_parse(parse_token))
+    );
     let second = editor.json_draft().unwrap().projection();
     assert_ne!(second, pending);
     assert_eq!(
@@ -166,7 +171,12 @@ fn typing_retires_existing_import_and_prepared_save_even_after_discard() {
     let text = editor.export_json().unwrap();
     let import = editor.begin_import().unwrap();
     let draft = editor.open_json().unwrap();
-    editor.set_json_text(draft, text.clone()).unwrap();
+    let parse_token = editor.set_json_text(draft, text.clone()).unwrap();
+    assert!(
+        editor
+            .json_draft()
+            .is_some_and(|draft| draft.is_current_parse(parse_token))
+    );
     editor.discard_json().unwrap();
     assert_eq!(
         editor.complete_import(import, ImportFormat::Binary, &bytes),
@@ -174,7 +184,12 @@ fn typing_retires_existing_import_and_prepared_save_even_after_discard() {
     );
     let save = editor.begin_save().unwrap();
     let draft = editor.open_json().unwrap();
-    editor.set_json_text(draft, text).unwrap();
+    let parse_token = editor.set_json_text(draft, text).unwrap();
+    assert!(
+        editor
+            .json_draft()
+            .is_some_and(|draft| draft.is_current_parse(parse_token))
+    );
     assert!(!editor.save_is_current(save.token()));
     editor.discard_json().unwrap();
     assert_eq!(
@@ -190,9 +205,10 @@ fn accepted_import_retires_clean_json_handles_and_parse_callbacks() {
     let text = editor.export_json().unwrap();
     let handle = editor.open_json().unwrap();
     let token = editor.begin_import().unwrap();
-    editor
-        .complete_import(token, ImportFormat::Json, text.as_bytes())
-        .unwrap();
+    assert_eq!(
+        editor.complete_import(token, ImportFormat::Json, text.as_bytes()),
+        Ok(editor.revision())
+    );
     assert_eq!(editor.set_json_text(handle, text), Err(EditorError::StaleToken));
 }
 
@@ -211,7 +227,7 @@ fn utf8_limit_rejects_overflow_without_accepting_text_or_retiring_the_current_pa
     );
     assert_eq!(editor.json_draft().unwrap().text(), exact);
     editor.finish_json_parse(token).unwrap();
-    editor.apply_json().unwrap();
+    assert_eq!(editor.apply_json(), Ok(editor.revision()));
     assert_eq!(editor.preview().config(), &default_config());
     assert_eq!(editor.history_len(), (1, 0));
 }
@@ -228,24 +244,29 @@ fn apply_is_one_atomic_undo_entry_and_reparses_the_current_text() {
         json.replacen("\"reduced_motion\":false", "\"reduced_motion\":true", 1),
     );
     let key = editor.accepted_config_key();
-    editor.apply_json().unwrap();
+    assert_eq!(editor.apply_json(), Ok(editor.revision()));
     assert!(!editor.has_pending_json());
     assert!(editor.preview().config().reduced_motion);
     assert_ne!(editor.accepted_config_key(), key);
     assert_eq!(editor.history_len(), (1, 0));
-    editor.undo().unwrap();
+    assert_eq!(editor.undo(), Ok(editor.revision()));
     assert_eq!(editor.export_binary().unwrap(), before);
     let same_key = editor.accepted_config_key();
     let rev = editor.accepted_revision();
     parse_text(&mut editor, json);
-    editor.apply_json().unwrap();
+    assert_eq!(editor.apply_json(), Ok(editor.revision()));
     assert_eq!(editor.history_len(), (1, 0));
     assert_ne!(editor.accepted_revision(), rev);
     assert_eq!(editor.accepted_config_key(), same_key);
     let text = editor.export_json().unwrap();
     parse_text(&mut editor, text);
     let handle = editor.json_draft().unwrap().handle();
-    editor.set_json_text(handle, "{".into()).unwrap();
+    let parse_token = editor.set_json_text(handle, "{".into()).unwrap();
+    assert!(
+        editor
+            .json_draft()
+            .is_some_and(|draft| draft.is_current_parse(parse_token))
+    );
     assert!(editor.apply_json().is_err());
     assert!(editor.has_pending_json());
     assert_eq!(editor.history_len(), (1, 0));
@@ -324,9 +345,10 @@ fn semantic_inspection_checks_exact_candidate_indices_and_duplicate_parent_view_
 /// JSON inspection of an invalid raw draft cannot edit text and its handle stays stale after raw repair.
 fn visual_raw_inspection_is_read_only_and_needs_a_fresh_transaction_after_repair() {
     let mut editor = Editor::default();
-    editor
-        .set_raw(editor.field_token(), RawField::ViewName(1), "".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), RawField::ViewName(1), "".into()),
+        Ok(editor.revision())
+    );
     let revision = editor.revision();
     let raw = editor.raw_fields().to_vec();
     let handle = editor.open_json().unwrap();
@@ -339,7 +361,7 @@ fn visual_raw_inspection_is_read_only_and_needs_a_fresh_transaction_after_repair
     assert_eq!(editor.revision(), revision);
     editor.discard_json().unwrap();
     assert_eq!(editor.raw_fields(), raw);
-    editor.discard_raw().unwrap();
+    assert_eq!(editor.discard_raw(), Ok(editor.revision()));
     assert_eq!(editor.set_json_text(handle, "{}".into()), Err(EditorError::StaleToken));
     let fresh = editor.open_json().unwrap();
     assert!(!editor.json_draft().unwrap().is_read_only());
@@ -372,7 +394,12 @@ fn indexed_inspection_of_duplicate_ids_is_read_only_and_stales_on_new_text() {
     assert_eq!((editor.stamp(), editor.selection(), editor.history_len()), before);
     assert_eq!(editor.json_draft().unwrap().text(), text);
     let handle = editor.json_draft().unwrap().handle();
-    editor.set_json_text(handle, "{}".into()).unwrap();
+    let parse_token = editor.set_json_text(handle, "{}".into()).unwrap();
+    assert!(
+        editor
+            .json_draft()
+            .is_some_and(|draft| draft.is_current_parse(parse_token))
+    );
     assert_eq!(editor.inspect(target), Err(EditorError::StaleToken));
 }
 
@@ -380,19 +407,21 @@ fn indexed_inspection_of_duplicate_ids_is_read_only_and_stales_on_new_text() {
 /// Raw-field inspection preserves invalid text, accepted revision, selection and history, then expires on discard.
 fn raw_inspection_resolves_another_invalid_field_without_selecting_or_accepting_it() {
     let mut editor = Editor::default();
-    editor
-        .select(Selection {
+    assert_eq!(
+        editor.select(Selection {
             view: 1,
             widget: Some(1),
-        })
-        .unwrap();
-    editor
-        .set_raw(
+        }),
+        Ok(editor.revision())
+    );
+    assert_eq!(
+        editor.set_raw(
             editor.field_token(),
             RawField::Widget(1, WidgetField::Decimals),
             "bad".into(),
-        )
-        .unwrap();
+        ),
+        Ok(editor.revision())
+    );
     let target = editor.raw_inspection_target(0).unwrap();
     let before = (editor.stamp(), editor.selection(), editor.history_len());
     let resolved = editor.inspect(target).unwrap();
@@ -400,7 +429,7 @@ fn raw_inspection_resolves_another_invalid_field_without_selecting_or_accepting_
     assert!(resolved.id_lookup_unambiguous);
     assert_eq!((editor.stamp(), editor.selection(), editor.history_len()), before);
     assert_eq!(editor.raw_fields()[0].text, "bad");
-    editor.discard_raw().unwrap();
+    assert_eq!(editor.discard_raw(), Ok(editor.revision()));
     assert_eq!(editor.inspect(target), Err(EditorError::StaleToken));
 }
 

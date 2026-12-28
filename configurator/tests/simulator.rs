@@ -171,8 +171,8 @@ fn held_input_cancel_never_synthesizes_tap_hold_or_accepted_candidate_ack() {
     map.screens[0].buttons[0].tap = ControlAction::AcknowledgeWarnings;
     map.screens[0].buttons[1].tap = ControlAction::ResetStatistics;
     sim.inspect_invalid(map);
-    sim.tap(ButtonId::A);
-    sim.tap(ButtonId::B);
+    sim.tap(ButtonId::AGp12);
+    sim.tap(ButtonId::BGp13);
     assert_eq!(sim.inspection_outcome(), Some("Inspection only; reset not dispatched"));
     assert!(!sim.reset_pending());
     assert!(sim.pending_warning_command().is_none());
@@ -182,7 +182,7 @@ fn held_input_cancel_never_synthesizes_tap_hold_or_accepted_candidate_ack() {
 /// Reset acknowledgment requires the pending token and applies its statistics reset only once.
 fn reset_ack_requires_exact_latest_token_and_only_resets_once() {
     let mut sim = ControlSimulator::new(validate(default_config()).unwrap());
-    sim.tap(ButtonId::B);
+    sim.tap(ButtonId::BGp13);
     let token = sim.pending_reset_token().unwrap();
     assert!(!sim.acknowledge_reset_token(token + 1));
     assert!(sim.reset_pending());
@@ -195,10 +195,10 @@ fn reset_ack_requires_exact_latest_token_and_only_resets_once() {
 /// Restart preserves reset-token monotonicity so an old acknowledgment cannot reset the new acquisition owner.
 fn source_restart_does_not_recycle_old_reset_acknowledgment_tokens() {
     let mut sim = ControlSimulator::new(validate(default_config()).unwrap());
-    sim.tap(ButtonId::B);
+    sim.tap(ButtonId::BGp13);
     let old = sim.pending_reset_token().unwrap();
     sim.restart(sim.config().clone());
-    sim.tap(ButtonId::B);
+    sim.tap(ButtonId::BGp13);
     let current = sim.pending_reset_token().unwrap();
     assert!(current > old);
     assert!(!sim.acknowledge_reset_token(old));
@@ -219,8 +219,8 @@ fn strict_browser_transport_requires_pixels_even_before_first_submission_and_aft
         if restart {
             sim.restart(sim.config().clone());
         }
-        sim.hold(ButtonId::X);
-        sim.hold(ButtonId::X);
+        sim.hold(ButtonId::XGp14);
+        sim.hold(ButtonId::XGp14);
         sim.advance(2500);
         assert!(sim.session().backlight().compare() > 0);
         let mut p = Preview::new();
@@ -228,7 +228,10 @@ fn strict_browser_transport_requires_pixels_even_before_first_submission_and_aft
             buffer: BufferId::A,
             sequence: 1,
         };
-        p.render_simulation_submitted(&mut sim, feedback).unwrap();
+        assert_eq!(
+            p.render_simulation_submitted(&mut sim, feedback).map(<[u8]>::len),
+            Ok(320 * 240 * 4)
+        );
         assert!(sim.complete_frame(feedback));
         sim.advance(2500);
         assert!(sim.session().backlight().compare() > 0);
@@ -236,10 +239,13 @@ fn strict_browser_transport_requires_pixels_even_before_first_submission_and_aft
             buffer: BufferId::A,
             sequence: 2,
         };
-        p.render_simulation_submitted(&mut sim, clear).unwrap();
+        assert_eq!(
+            p.render_simulation_submitted(&mut sim, clear).map(<[u8]>::len),
+            Ok(320 * 240 * 4)
+        );
         assert!(sim.complete_frame(clear));
         assert_eq!(sim.session().backlight().compare(), 0);
-        p.render_simulation(&sim).unwrap();
+        assert_eq!(p.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
         assert!(p.rgb565().iter().all(|byte| *byte == 0));
     }
 }
@@ -354,7 +360,7 @@ fn missing_stale_fault_and_rejected_samples_keep_factual_gaps_and_raw_extrema() 
 fn physical_simultaneous_cancel_and_y_recovery_use_actual_elapsed_boundary() {
     use dashboard_core::input_model::EncoderBatch;
     let mut sim = ControlSimulator::new(validate(default_config()).unwrap());
-    sim.tap(ButtonId::Y);
+    sim.tap(ButtonId::YGp15);
     let start = sim.now_ms();
     let y = [false, false, false, true];
     sim.physical_at(y, EncoderBatch::default(), start + 1);
@@ -384,7 +390,7 @@ fn candidate_navigation_does_not_mutate_accepted_session_or_statistics() {
     let mut map = ControlMap::default();
     map.screens[0].buttons[0].tap = ControlAction::Logs;
     sim.inspect_invalid(map);
-    sim.tap(ButtonId::A);
+    sim.tap(ButtonId::AGp12);
     assert_eq!(sim.session().page(), ControlPage::Dashboard);
     assert_eq!(sim.snapshot(), before);
     assert!(!sim.reset_pending());
@@ -400,23 +406,29 @@ fn diagnostic_pages_submit_their_shared_pixels_and_complete_once() {
     use dashboard_core::display::pipeline::{BufferId, FrameToken};
     let mut sim = ControlSimulator::new(validate(default_config()).unwrap());
     let mut preview = Preview::new();
-    sim.tap(ButtonId::Y);
+    sim.tap(ButtonId::YGp15);
     assert_eq!(sim.session().page(), ControlPage::Debug);
     let debug = FrameToken {
         buffer: BufferId::A,
         sequence: 1,
     };
-    preview.render_simulation_submitted(&mut sim, debug).unwrap();
+    assert_eq!(
+        preview.render_simulation_submitted(&mut sim, debug).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     let debug_pixels = preview.rgb565().to_vec();
     assert!(sim.complete_frame(debug));
     assert!(!sim.complete_frame(debug));
-    sim.tap(ButtonId::Y);
+    sim.tap(ButtonId::YGp15);
     assert_eq!(sim.session().page(), ControlPage::Logs);
     let logs = FrameToken {
         buffer: BufferId::A,
         sequence: 2,
     };
-    preview.render_simulation_submitted(&mut sim, logs).unwrap();
+    assert_eq!(
+        preview.render_simulation_submitted(&mut sim, logs).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert_ne!(preview.rgb565(), debug_pixels);
     assert!(sim.complete_frame(logs));
     assert_eq!(sim.completed_warning().rules, 0);
@@ -428,11 +440,11 @@ fn diagnostic_pages_submit_their_shared_pixels_and_complete_once() {
 fn gestures_navigate_preserve_choices_and_recover_from_off() {
     let config = validate(default_config()).unwrap();
     let mut sim = ControlSimulator::new(config.clone());
-    sim.tap(ButtonId::A);
+    sim.tap(ButtonId::AGp12);
     assert!(sim.session().boost_psi());
-    sim.tap(ButtonId::Y);
+    sim.tap(ButtonId::YGp15);
     assert_eq!(sim.session().page(), ControlPage::Debug);
-    sim.hold(ButtonId::X);
+    sim.hold(ButtonId::XGp14);
     sim.advance(2500);
     assert_eq!(sim.session().backlight().compare(), 0);
     sim.recover();
@@ -443,7 +455,7 @@ fn gestures_navigate_preserve_choices_and_recover_from_off() {
         dashboard_core::backlight::Brightness::Full
     );
     assert!(sim.session().backlight().compare() > 0);
-    sim.tap(ButtonId::B);
+    sim.tap(ButtonId::BGp13);
     assert!(sim.reset_pending());
     assert!(!matches!(
         sim.session().popup(),
@@ -467,7 +479,7 @@ fn invalid_maps_use_accepted_layout_and_cannot_disable_recovery() {
     map.screens[2].buttons[3].hold = ControlAction::ToggleBoostUnits;
     sim.inspect_invalid(map);
     assert!(sim.invalid());
-    sim.tap(ButtonId::A);
+    sim.tap(ButtonId::AGp12);
     assert_eq!(sim.display_session().page(), ControlPage::Logs);
     sim.rotate(-1);
     assert!(sim.display_session().log_anchor().is_some());
@@ -483,7 +495,7 @@ fn incompatible_candidate_actions_are_counted_and_layout_is_accepted() {
     let mut map = accepted.config().controls;
     map.screens[0].buttons[0].tap = ControlAction::ScrollOlder;
     sim.inspect_invalid(map);
-    sim.tap(ButtonId::A);
+    sim.tap(ButtonId::AGp12);
     assert_eq!(sim.ignored(), 1);
     assert_eq!(sim.session().page(), ControlPage::Dashboard);
     assert_eq!(sim.config(), &accepted);
@@ -502,7 +514,10 @@ fn every_catalogue_action_runs_through_gestures_and_shared_session() {
     use dashboard_core::backlight::Brightness;
     use dashboard_core::render::FpsMode;
     let mut editor = Editor::default();
-    editor.apply(Edit::AddView { name: "Second".into() }).unwrap();
+    assert_eq!(
+        editor.apply(Edit::AddView { name: "Second".into() }),
+        Ok(editor.revision())
+    );
     for action in ControlAction::ALL {
         let page = if action.allowed_on(ControlPage::Dashboard) {
             ControlPage::Dashboard
@@ -515,10 +530,10 @@ fn every_catalogue_action_runs_through_gestures_and_shared_session() {
         raw.controls.screens[page.index()].buttons[0].tap = action;
         let mut sim = ControlSimulator::new(validate(raw).unwrap());
         if page != ControlPage::Dashboard {
-            sim.tap(ButtonId::Y);
+            sim.tap(ButtonId::YGp15);
         }
         if page == ControlPage::Logs {
-            sim.tap(ButtonId::Y);
+            sim.tap(ButtonId::YGp15);
         }
         if action == ControlAction::BrightnessUp {
             sim.rotate(-2);
@@ -529,7 +544,7 @@ fn every_catalogue_action_runs_through_gestures_and_shared_session() {
         let brightness = sim.session().backlight().compare();
         let old_anchor = sim.session().log_anchor();
         let old_view = sim.session().view_id();
-        sim.tap(ButtonId::A);
+        sim.tap(ButtonId::AGp12);
         if let Some(destination) = action.destination(page) {
             assert_eq!(sim.session().page(), destination, "{action:?}");
         } else {
@@ -580,8 +595,8 @@ fn every_catalogue_action_runs_through_gestures_and_shared_session() {
 /// without a stale popup.
 fn off_feedback_clear_and_recovery_follow_presentation_rules() {
     let mut sim = ControlSimulator::new(validate(default_config()).unwrap());
-    sim.hold(ButtonId::X); // Full -> Dim
-    sim.hold(ButtonId::X); // Dim -> Off, still presenting feedback
+    sim.hold(ButtonId::XGp14); // Full -> Dim
+    sim.hold(ButtonId::XGp14); // Dim -> Off, still presenting feedback
     assert_eq!(
         sim.session().backlight().brightness(),
         dashboard_core::backlight::Brightness::Off
@@ -643,8 +658,20 @@ fn owned_and_borrowed_ingestion_match_including_rejected_values() {
     let start = sim.now_ms();
     for (offset, water) in [(0, 95.0), (250, f32::NAN), (200, 99.0), (500, 110.0)] {
         let values = [1., 95., water, 80., 30., 700., 13.8, 1.];
-        borrowed.ingest_batch(values, start + offset);
-        borrowed.ingest_ignition_demo(dashboard_core::demo::ignition_values(start + offset), start + offset);
+        // The rejected NaN at 250 ms leaves the coolant channel at time zero,
+        // so only that channel can still accept the backdated 200 ms batch.
+        assert!(borrowed.ingest_batch(values, start + offset));
+        if offset == 200 {
+            let snapshot = borrowed.snapshot();
+            for (index, metadata) in snapshot.metadata.iter().enumerate() {
+                let latest = if index == Channel::Water.index() { 200 } else { 250 };
+                assert_eq!(metadata.received_at_ms, Some(start + latest));
+            }
+        }
+        assert_eq!(
+            borrowed.ingest_ignition_demo(dashboard_core::demo::ignition_values(start + offset), start + offset),
+            offset != 200
+        );
         borrowed.tick(start + offset);
         sim.advance_to(start + offset, Some(values));
         assert_eq!(sim.snapshot(), borrowed.snapshot());
@@ -655,7 +682,7 @@ fn owned_and_borrowed_ingestion_match_including_rejected_values() {
 /// Owned acquisition retains its immutable threshold/dwell contract; a separately configured replacement starts fresh
 /// and evaluates independently.
 fn boxed_owner_binds_threshold_and_dwell_to_its_immutable_config() {
-    use dashboard_core::acquisition::{AcquisitionModel, OwnedAcquisitionModel};
+    use dashboard_core::acquisition::{AcquisitionModel, AcquisitionOwner};
     use dashboard_core::alarms::{RuleIndex, Status};
     let mut raw = default_config();
     raw.widgets[0].warning.enabled = true;
@@ -664,23 +691,23 @@ fn boxed_owner_binds_threshold_and_dwell_to_its_immutable_config() {
     raw.widgets[0].warning.on_ms = 500;
     let original = validate(raw.clone()).unwrap();
     let mut borrowed = AcquisitionModel::demo_configured(&original);
-    let mut owned = OwnedAcquisitionModel::demo_configured(Box::new(original.clone()));
+    let mut owned = AcquisitionOwner::demo_configured(Box::new(original.clone()));
     let rule = RuleIndex::new(0).unwrap();
     let high = [2., 90., 95., 80., 30., 700., 13.8, 1.];
     for at in [0, 250] {
-        borrowed.ingest_batch(high, at);
-        owned.ingest_batch(high, at);
+        assert!(borrowed.ingest_batch(high, at));
+        assert!(owned.ingest_batch(high, at));
         assert_eq!(owned.snapshot(), borrowed.snapshot());
     }
     raw.widgets[0].warning.trigger = 3.;
     raw.widgets[0].warning.clear = 2.5;
-    let mut replacement = OwnedAcquisitionModel::demo_configured(Box::new(validate(raw).unwrap()));
+    let mut replacement = AcquisitionOwner::demo_configured(Box::new(validate(raw).unwrap()));
     assert_eq!(replacement.snapshot().sequence, 0);
     assert_eq!(owned.snapshot().rule_status_at(rule, 250), Status::Pending);
     for at in [500, 750, 1000] {
-        borrowed.ingest_batch(high, at);
-        owned.ingest_batch(high, at);
-        replacement.ingest_batch(high, at);
+        assert!(borrowed.ingest_batch(high, at));
+        assert!(owned.ingest_batch(high, at));
+        assert!(replacement.ingest_batch(high, at));
         assert_eq!(owned.snapshot(), borrowed.snapshot());
         assert_eq!(owned.snapshot().rule_status_at(rule, at), Status::Active);
         assert_eq!(replacement.snapshot().rule_status_at(rule, at), Status::Normal);
@@ -696,7 +723,7 @@ fn reset_acknowledgment_resets_owned_statistics_once_and_time_expires_feedback()
     let start = sim.now_ms();
     sim.advance_to(start, Some([3., 90., 95., 80., 30., 700., 13.8, 1.]));
     sim.advance_to(start + 250, Some([1., 90., 95., 80., 30., 700., 13.8, 1.]));
-    sim.tap(ButtonId::B);
+    sim.tap(ButtonId::BGp13);
     assert!(sim.reset_pending());
     assert_eq!(sim.snapshot().sensor(SensorId::Boost).maximum(), Some(3.));
     sim.acknowledge_reset();
@@ -729,7 +756,7 @@ fn warnings_require_render_acceptance_and_matching_completion_before_ack() {
     let values = [3., 90., 95., 80., 30., 700., 13.8, 1.];
     sim.advance_to(now, Some(values));
     sim.advance_to(now + 1, Some(values));
-    sim.tap(ButtonId::A);
+    sim.tap(ButtonId::AGp12);
     assert!(
         sim.pending_warning_command().is_none(),
         "summary cannot acknowledge unseen warning"
@@ -746,12 +773,15 @@ fn warnings_require_render_acceptance_and_matching_completion_before_ack() {
         buffer: BufferId::B,
         sequence: 1,
     };
-    preview.render_simulation_submitted(&mut sim, token).unwrap();
+    assert_eq!(
+        preview.render_simulation_submitted(&mut sim, token).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert_eq!(sim.completed_warning().rules, 0);
     assert!(!sim.complete_frame(wrong));
     assert!(sim.complete_frame(token));
     assert_eq!(sim.completed_warning().rules, 1);
-    sim.tap(ButtonId::A);
+    sim.tap(ButtonId::AGp12);
     assert!(sim.pending_warning_command().is_some());
     assert!(matches!(
         sim.session().popup(),
@@ -779,20 +809,29 @@ fn rendered_transport_off_waits_for_feedback_and_clear_completions() {
             sequence,
         }
     };
-    preview.render_simulation_submitted(&mut sim, token(1)).unwrap();
-    sim.complete_frame(token(1));
+    assert_eq!(
+        preview.render_simulation_submitted(&mut sim, token(1)).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
+    assert!(sim.complete_frame(token(1)));
     sim.click();
     sim.click();
     sim.advance(5000);
     assert!(sim.session().backlight().compare() > 0);
-    preview.render_simulation_submitted(&mut sim, token(2)).unwrap();
+    assert_eq!(
+        preview.render_simulation_submitted(&mut sim, token(2)).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     sim.advance(5000);
     assert!(sim.session().backlight().compare() > 0);
     assert!(!sim.complete_frame(token(1)));
     assert!(sim.complete_frame(token(2)));
     sim.advance(2000);
     assert!(sim.session().backlight().compare() > 0);
-    preview.render_simulation_submitted(&mut sim, token(3)).unwrap();
+    assert_eq!(
+        preview.render_simulation_submitted(&mut sim, token(3)).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert!(sim.session().backlight().compare() > 0);
     assert!(sim.complete_frame(token(3)));
     assert_eq!(sim.session().backlight().compare(), 0);
@@ -816,7 +855,10 @@ fn diagnostic_pages_submit_real_shared_rasters_instead_of_dashboard_pixels() {
             buffer: BufferId::A,
             sequence,
         };
-        preview.render_simulation_submitted(&mut sim, token).unwrap();
+        assert_eq!(
+            preview.render_simulation_submitted(&mut sim, token).map(<[u8]>::len),
+            Ok(320 * 240 * 4)
+        );
         assert!(preview.rgb565() != previous);
         assert!(!sim.complete_frame(FrameToken {
             buffer: BufferId::B,
@@ -824,7 +866,7 @@ fn diagnostic_pages_submit_real_shared_rasters_instead_of_dashboard_pixels() {
         }));
         assert!(sim.complete_frame(token));
         previous = preview.rgb565().to_vec();
-        sim.tap(ButtonId::Y);
+        sim.tap(ButtonId::YGp15);
     }
 }
 #[test]
@@ -869,13 +911,19 @@ fn deadline_interruption_and_dropped_preparation_never_change_completed_identity
     for offset in [0, 1] {
         sim.advance_to(start + offset, Some([1., 150., 95., 80., 30., 700., 13.8, 1.]));
     }
-    preview.render_simulation_submitted(&mut sim, token(1)).unwrap();
-    sim.complete_frame(token(1));
+    assert_eq!(
+        preview.render_simulation_submitted(&mut sim, token(1)).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
+    assert!(sim.complete_frame(token(1)));
     let old = sim.completed_warning();
     for (offset, oil) in [(997, 135.), (998, 135.), (1000, 150.), (1001, 150.)] {
         sim.advance_to(start + offset, Some([1., oil, 95., 80., 30., 700., 13.8, 1.]));
     }
-    preview.render_simulation_submitted(&mut sim, token(2)).unwrap();
+    assert_eq!(
+        preview.render_simulation_submitted(&mut sim, token(2)).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert_eq!(preview.warning_page().unwrap().rules, 1);
     let submitted_rgb = preview.rgb565().to_vec();
     let submitted_rgba = preview.rgba().to_vec();
@@ -903,13 +951,21 @@ fn deadline_interruption_and_dropped_preparation_never_change_completed_identity
     assert_eq!(preview.rgba(), submitted_rgba);
     assert_eq!(preview.warning_page().unwrap().rules, 1);
     assert_eq!(sim.completed_warning(), completed);
-    preview.render_simulation_submitted(&mut sim, token(3)).unwrap();
-    sim.complete_frame(token(3));
+    assert_eq!(
+        preview.render_simulation_submitted(&mut sim, token(3)).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
+    assert!(sim.complete_frame(token(3)));
     assert_eq!(sim.completed_warning().rules, 2);
     for (offset, sequence, rules) in [(2001, 4, 4), (3001, 5, 8)] {
         sim.advance_to(start + offset, Some([1., 150., 95., 80., 30., 700., 13.8, 1.]));
-        preview.render_simulation_submitted(&mut sim, token(sequence)).unwrap();
-        sim.complete_frame(token(sequence));
+        assert_eq!(
+            preview
+                .render_simulation_submitted(&mut sim, token(sequence))
+                .map(<[u8]>::len),
+            Ok(320 * 240 * 4)
+        );
+        assert!(sim.complete_frame(token(sequence)));
         assert_eq!(sim.completed_warning().rules, rules);
     }
 }
@@ -960,7 +1016,7 @@ fn led_follows_completed_warning_and_actual_backlight_shutdown() {
     raw.widgets[0].warning.clear = 1.;
     raw.widgets[0].warning.advanced.latch = true;
     raw.controls.screens[0].buttons[0].tap = ControlAction::AcknowledgeWarnings;
-    raw.led.warning.kind = dashboard_config::LedPatternKind::Solid;
+    raw.led.warning.kind = LedPatternKind::Solid;
     raw.led.during_feedback = true;
     let mut sim = ControlSimulator::new(validate(raw).unwrap());
     let green = LedDuty {
@@ -985,18 +1041,27 @@ fn led_follows_completed_warning_and_actual_backlight_shutdown() {
             sequence,
         }
     };
-    p.render_simulation_submitted(&mut sim, token(1)).unwrap();
+    assert_eq!(
+        p.render_simulation_submitted(&mut sim, token(1)).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert_eq!(sim.led_duty(), green);
     assert!(!sim.complete_frame(token(2)));
     assert!(sim.complete_frame(token(1)));
     assert_eq!(sim.led_duty(), red);
     sim.click();
     sim.click();
-    p.render_simulation_submitted(&mut sim, token(2)).unwrap();
+    assert_eq!(
+        p.render_simulation_submitted(&mut sim, token(2)).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert!(sim.complete_frame(token(2)));
     assert_eq!(sim.led_duty(), red);
     sim.advance(2000);
-    p.render_simulation_submitted(&mut sim, token(3)).unwrap();
+    assert_eq!(
+        p.render_simulation_submitted(&mut sim, token(3)).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert_eq!(sim.led_duty(), red);
     assert!(sim.complete_frame(token(3)));
     assert_eq!(sim.session().backlight().compare(), 0);
@@ -1015,7 +1080,7 @@ fn summary_navigation_does_not_fabricate_completed_led_warnings() {
     raw.reduced_motion = true;
     let mut sim = ControlSimulator::new(validate(raw).unwrap());
     assert_eq!(sim.led_duty().blue, 10000);
-    sim.tap(ButtonId::Y);
+    sim.tap(ButtonId::YGp15);
     sim.advance(5000);
     assert_eq!(sim.led_duty().blue, 10000);
     assert_eq!(sim.completed_warning().rules, 0);
@@ -1049,7 +1114,7 @@ fn unchanged_config_invalid_resume_restores_bindings_without_restarting_state() 
             .history()
             .count()
     );
-    sim.tap(ButtonId::A);
+    sim.tap(ButtonId::AGp12);
     assert!(sim.session().boost_psi());
 }
 
@@ -1062,7 +1127,7 @@ fn appearance_inspection_scratch_never_overwrites_retained_timing_candidate() {
     use dashboard_configurator::preview::*;
     use dashboard_core::display::pipeline::{BufferId, FrameToken};
     let mut editor = Editor::new(default_config()).unwrap();
-    let mut sim = dashboard_configurator::simulator::ControlSimulator::new(editor.preview().clone());
+    let mut sim = ControlSimulator::new(editor.preview().clone());
     let mut timing = Preview::new();
     let token = FrameToken {
         buffer: BufferId::A,
@@ -1071,27 +1136,31 @@ fn appearance_inspection_scratch_never_overwrites_retained_timing_candidate() {
     let bytes = timing.render_simulation_submitted(&mut sim, token).unwrap().to_vec();
     let completed = sim.completed_warning();
     // Model an unavailable canvas: no complete_frame is issued yet.
-    editor
-        .set_raw(editor.field_token(), RawField::ControlHoldMilliseconds, "bad".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), RawField::ControlHoldMilliseconds, "bad".into()),
+        Ok(editor.revision())
+    );
     let draft = editor.diagnostic().unwrap();
     let mut inspection = Preview::new();
-    inspection
-        .render_diagnostic(
-            editor.preview(),
-            &draft,
-            editor.selection().view,
-            PreviewOptions {
-                sample_ms: 120000,
-                warnings: true,
-                ..PreviewOptions::default()
-            },
-        )
-        .unwrap();
+    assert_eq!(
+        inspection
+            .render_diagnostic(
+                editor.preview(),
+                &draft,
+                editor.selection().view,
+                PreviewOptions {
+                    sample_ms: 120000,
+                    warnings: true,
+                    ..PreviewOptions::default()
+                },
+            )
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert_eq!(timing.rgba(), bytes);
     assert_eq!(sim.completed_warning(), completed);
     assert!(!sim.complete_frame(FrameToken { sequence: 20, ..token }));
-    editor.discard_raw().unwrap();
+    assert_eq!(editor.discard_raw(), Ok(editor.revision()));
     // The consumer retries the exact retained slice under its original token.
     let consumed = timing.rgba().to_vec();
     assert_eq!(consumed, bytes);

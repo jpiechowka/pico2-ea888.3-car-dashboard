@@ -98,27 +98,33 @@ fn run() {
     for (name, art) in [("none", None), ("small", Some(small)), ("maximum", Some(maximum))] {
         let mut editor = Editor::default();
         if let Some(art) = art {
-            editor.set_artwork_if_current(editor.stamp(), art).unwrap();
+            assert_eq!(
+                editor.set_artwork_if_current(editor.stamp(), art),
+                Ok(editor.revision())
+            );
         }
         let (bytes, hash) = editor.startup_artwork().map_or((0, String::new()), |a| {
             (a.converted().len(), dashboard_config_tools::sha256_hex(a.converted()))
         });
         let query = || {
-            black_box(black_box(&editor).action_readiness());
-            black_box(black_box(&editor).save_status());
+            (
+                black_box(black_box(&editor).action_readiness()),
+                black_box(black_box(&editor).save_status()),
+            )
         };
-        for _ in 0..16 {
-            query();
+        let expected = query();
+        for _ in 1..16 {
+            assert_eq!(query(), expected);
         }
         for batch in 0..7 {
             let iterations = if bytes > 100000 { 128 } else { 16384 };
             let start = Instant::now();
-            for _ in 0..iterations {
-                query();
-            }
+            let observed = (0..iterations).map(|_| query()).last();
+            let elapsed = start.elapsed();
+            assert_eq!(observed, Some(expected));
             println!(
                 "{name},{bytes},{hash},{batch},{iterations},{:.3}",
-                start.elapsed().as_nanos() as f64 / f64::from(iterations)
+                elapsed.as_nanos() as f64 / f64::from(iterations)
             );
         }
     }
@@ -143,10 +149,11 @@ fn preview(
             preview
                 .render_startup_validated(&config, 1, profile, time, false, Some(artwork.asset()))
                 .unwrap(),
-        );
+        )
+        .len()
     };
     for at in 0..8 {
-        render(at * 100);
+        assert_eq!(render(at * 100), 320 * 240 * 4);
     }
     println!(
         "preview,{name},bytes={},sha256={}",
@@ -155,13 +162,10 @@ fn preview(
     );
     for batch in 0..7 {
         let start = Instant::now();
-        for frame in 0..128 {
-            render((frame % 4) * 100);
-        }
-        println!(
-            "preview,{name},{batch},128,{:.3}",
-            start.elapsed().as_nanos() as f64 / 128.0
-        );
+        let bytes = (0..128).map(|frame| render((frame % 4) * 100)).last();
+        let elapsed = start.elapsed();
+        assert_eq!(bytes, Some(320 * 240 * 4));
+        println!("preview,{name},{batch},128,{:.3}", elapsed.as_nanos() as f64 / 128.0);
     }
 }
 /// Runs the benchmark on a named thread with a 2 MiB stack; thread creation or

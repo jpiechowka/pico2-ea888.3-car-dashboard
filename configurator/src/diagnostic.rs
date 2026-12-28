@@ -21,7 +21,7 @@ pub enum RawDiagnosticCategory {
     SemanticInput,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Copy)]
 /// Repair location for one failed raw replay; original text stays in the candidate owner.
 pub struct RawDiagnostic {
     /// Index into the exact draft's retained raw vector, not stable across revisions.
@@ -111,6 +111,25 @@ pub struct Draft {
     pub raw: Vec<RawInput>,
     /// Reducer's retained rejection cause, used when no finer descriptive differences are available.
     pub error: EditorError,
+}
+
+impl std::fmt::Debug for Draft {
+    /// Write the draft error and number of raw fields without showing their values to `formatter`.
+    ///
+    /// # Errors
+    ///
+    /// Return the first formatting error from `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        formatter
+            .debug_struct("Draft")
+            .field("raw_count", &self.raw.len())
+            .field("error", &self.error)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Draft {
@@ -455,7 +474,7 @@ pub(crate) fn isolated_widget_in(
         config.widgets.push(projection).ok()?;
         return validate(config).ok();
     };
-    safe.display.afr &= safe.channel == WidgetChannel::Lambda;
+    safe.display.afr = (safe.display.afr.enabled() && safe.channel == WidgetChannel::Lambda).into();
     if !safe.gauge.valid(channel) {
         let kind = safe.gauge.kind;
         safe.gauge = Gauge::for_channel(channel);
@@ -468,11 +487,11 @@ pub(crate) fn isolated_widget_in(
         safe.display.graph_range = GraphRange::Auto;
     }
     safe.colors = WidgetColors::default();
-    let defaults = AdvancedDisplay::for_channel(channel, safe.display.afr);
+    let defaults = AdvancedDisplay::for_channel(channel, safe.display.afr.enabled());
     if !safe.advanced.readout.compatible_widget(safe.channel) {
         safe.advanced.readout = defaults.readout;
     }
-    safe.display.afr = safe.advanced.readout.includes_afr();
+    safe.display.afr = safe.advanced.readout.includes_afr().into();
     if safe.channel != WidgetChannel::Boost {
         safe.advanced.secondary = Secondary::None;
     }

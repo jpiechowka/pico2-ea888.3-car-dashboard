@@ -54,20 +54,21 @@ fn rejected_enable_is_repairable_and_one_undo_transaction() {
             .iter()
             .any(|t| t.path == "/ble/peer/address" && t.field.is_some())
     );
-    editor
-        .set_raw(
+    assert_eq!(
+        editor.set_raw(
             editor.field_token(),
             RawField::Ble(BleField::Address),
             "C1:02:03:04:05:06".into(),
-        )
-        .unwrap();
+        ),
+        Ok(editor.revision())
+    );
     assert!(!editor.has_invalid_draft());
     assert!(editor.preview().config().ble.enabled);
     let accepted = editor.export_binary().unwrap();
     assert_ne!(original, accepted);
-    editor.undo().unwrap();
+    assert_eq!(editor.undo(), Ok(editor.revision()));
     assert_eq!(editor.export_binary().unwrap(), original);
-    editor.redo().unwrap();
+    assert_eq!(editor.redo(), Ok(editor.revision()));
     assert_eq!(editor.export_binary().unwrap(), accepted);
 }
 #[test]
@@ -75,22 +76,30 @@ fn rejected_enable_is_repairable_and_one_undo_transaction() {
 fn malformed_peer_and_timing_survive_other_repairs_and_disable() {
     let mut e = Editor::default();
     let initial = e.accepted_config_key();
-    e.set_raw(e.field_token(), RawField::Ble(BleField::Address), "bad".into())
-        .unwrap();
-    e.set_raw(e.field_token(), RawField::Ble(BleField::PollGap), "999".into())
-        .unwrap();
-    e.set_raw(
-        e.field_token(),
-        RawField::Ble(BleField::Address),
-        "C1:02:03:04:05:06".into(),
-    )
-    .unwrap();
+    assert_eq!(
+        e.set_raw(e.field_token(), RawField::Ble(BleField::Address), "bad".into()),
+        Ok(e.revision())
+    );
+    assert_eq!(
+        e.set_raw(e.field_token(), RawField::Ble(BleField::PollGap), "999".into()),
+        Ok(e.revision())
+    );
+    assert_eq!(
+        e.set_raw(
+            e.field_token(),
+            RawField::Ble(BleField::Address),
+            "C1:02:03:04:05:06".into(),
+        ),
+        Ok(e.revision())
+    );
     assert!(e.has_invalid_draft());
     assert_eq!(e.accepted_config_key(), initial);
     assert!(e.apply(Edit::SetBle(BleSettings::DEFAULT)).is_err());
     assert!(e.has_invalid_draft());
-    e.set_raw(e.field_token(), RawField::Ble(BleField::PollGap), "10".into())
-        .unwrap();
+    assert_eq!(
+        e.set_raw(e.field_token(), RawField::Ble(BleField::PollGap), "10".into()),
+        Ok(e.revision())
+    );
     assert!(!e.has_invalid_draft());
     assert_eq!(e.preview().config().ble.poll_gap_ms, 10);
 }
@@ -107,7 +116,7 @@ fn ble_fields_are_searchable_and_project_round_trip_preserves_selection() {
         },
         ..BleSettings::DEFAULT
     };
-    e.apply(Edit::SetBle(ble)).unwrap();
+    assert_eq!(e.apply(Edit::SetBle(ble)), Ok(e.revision()));
     assert!(Registry::search(&e, "BLE").unwrap().results.len() >= 4);
     let project = e.accepted_project().unwrap();
     let bytes = project

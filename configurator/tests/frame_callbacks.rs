@@ -34,7 +34,7 @@ fn final_held_release_retires_pending_inspection_draw_and_allows_new_pixels() {
     editor.finish_json_parse(parse).unwrap();
     let proof = editor.json_draft().unwrap().preview_proof().unwrap();
     sim.inspect_candidate(proof.clone());
-    sim.tap(ButtonId::Y);
+    sim.tap(ButtonId::YGp15);
     let accepted = (sim.source_key(), sim.snapshot(), sim.now_ms(), sim.session().page());
     let mut preview = Preview::new();
     let before = preview.render_candidate_simulation(&sim, &proof).unwrap().to_vec();
@@ -46,7 +46,7 @@ fn final_held_release_retires_pending_inspection_draw_and_allows_new_pixels() {
 
     // Adapter ordering: continuously held Debug A, then last release + debounce tick.
     let mut held = [false; 4];
-    held[ButtonId::A.index()] = true;
+    held[ButtonId::AGp12.index()] = true;
     let start = sim.display_now_ms();
     sim.physical_at(held, EncoderBatch::default(), start + 1);
     sim.physical_at(held, EncoderBatch::default(), start + 51);

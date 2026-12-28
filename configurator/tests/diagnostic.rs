@@ -180,17 +180,21 @@ fn review_diagnostic_zero_ignores_a_finite_out_of_domain_manual_reference() {
     c.widgets[0].advanced.reference_mode = ReferenceMode::Zero;
     c.widgets[0].advanced.reference = 999.;
     let mut e = Editor::new(c).unwrap();
-    e.select(Selection {
-        view: 1,
-        widget: Some(1),
-    })
-    .unwrap();
-    e.set_raw(
-        e.field_token(),
-        RawField::Widget(1, WidgetField::SmoothingMilliseconds),
-        "49".into(),
-    )
-    .unwrap();
+    assert_eq!(
+        e.select(Selection {
+            view: 1,
+            widget: Some(1),
+        }),
+        Ok(e.revision())
+    );
+    assert_eq!(
+        e.set_raw(
+            e.field_token(),
+            RawField::Widget(1, WidgetField::SmoothingMilliseconds),
+            "49".into(),
+        ),
+        Ok(e.revision())
+    );
     let d = e.diagnostic().unwrap();
     let accepted = e.preview().clone();
     let mut oracle = dashboard_configurator::diagnostic::Draft {
@@ -201,12 +205,18 @@ fn review_diagnostic_zero_ignores_a_finite_out_of_domain_manual_reference() {
     oracle.config.widgets[0].advanced.reference = 0.;
     let mut actual = Preview::new();
     let mut expected = Preview::new();
-    actual
-        .render_diagnostic(e.preview(), &d, 1, PreviewOptions::default())
-        .unwrap();
-    expected
-        .render_diagnostic(e.preview(), &oracle, 1, PreviewOptions::default())
-        .unwrap();
+    assert_eq!(
+        actual
+            .render_diagnostic(e.preview(), &d, 1, PreviewOptions::default())
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
+    assert_eq!(
+        expected
+            .render_diagnostic(e.preview(), &oracle, 1, PreviewOptions::default())
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert!(
         actual.rgb565() == expected.rgb565(),
         "Zero marker must ignore the retained finite manual value"
@@ -251,14 +261,17 @@ fn invalid_advanced_fields_keep_the_rejected_tile_inspectable() {
         .unwrap();
     assert!(editor.apply(Edit::UpdateWidget(w)).is_err());
     let mut preview = Preview::new();
-    preview
-        .render_diagnostic(
-            editor.preview(),
-            &editor.diagnostic().unwrap(),
-            1,
-            PreviewOptions::default(),
-        )
-        .unwrap();
+    assert_eq!(
+        preview
+            .render_diagnostic(
+                editor.preview(),
+                &editor.diagnostic().unwrap(),
+                1,
+                PreviewOptions::default(),
+            )
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     // The red invalid header alone is insufficient: the rejected tile must remain.
     let nonblack = (26..133)
         .flat_map(|y| (0..80).map(move |x| (y * 320 + x) * 2))
@@ -269,12 +282,13 @@ fn invalid_advanced_fields_keep_the_rejected_tile_inspectable() {
 /// Returns the default editor with widget 1 selected in view 1; panics if fixture selection fails.
 fn selected() -> Editor {
     let mut editor = Editor::default();
-    editor
-        .select(Selection {
+    assert_eq!(
+        editor.select(Selection {
             view: 1,
             widget: Some(1),
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     editor
 }
 
@@ -295,8 +309,11 @@ fn invalid_band_contrast_bounds_and_overlap_keep_exact_raw_colour_and_failed_ren
         assert!(e.apply(Edit::UpdateWidget(w)).is_err());
         let draft = e.diagnostic().unwrap();
         let mut p = Preview::new();
-        p.render_diagnostic(e.preview(), &draft, 1, PreviewOptions::default())
-            .unwrap();
+        assert_eq!(
+            p.render_diagnostic(e.preview(), &draft, 1, PreviewOptions::default())
+                .map(<[u8]>::len),
+            Ok(320 * 240 * 4)
+        );
         assert!(
             p.rgb565()[320 * 26 * 2..]
                 .as_chunks::<2>()
@@ -320,7 +337,7 @@ fn invalid_band_contrast_bounds_and_overlap_keep_exact_raw_colour_and_failed_ren
         assert_eq!(p.rgb565(), rgb);
         assert_eq!(p.rgba(), rgba);
         assert_eq!(e.preview(), &before);
-        e.discard_raw().unwrap();
+        assert_eq!(e.discard_raw(), Ok(e.revision()));
     }
 }
 
@@ -338,8 +355,11 @@ fn rejected_out_of_grid_size_is_inspectable_at_a_bounded_projected_position() {
     assert!(e.apply(Edit::UpdateWidget(w)).is_err());
     let mut p = Preview::new();
     let draft = e.diagnostic().unwrap();
-    p.render_diagnostic(e.preview(), &draft, 1, PreviewOptions::default())
-        .unwrap();
+    assert_eq!(
+        p.render_diagnostic(e.preview(), &draft, 1, PreviewOptions::default())
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     // Rejected 2x1 at column4 projects to columns3/4, retaining its chosen style.
     assert!((160..320).any(|x| {
         let at = (80 * 320 + x) * 2;
@@ -360,44 +380,54 @@ fn raw_overflow_and_unrenderable_numbers_remain_visible_and_never_serialize() {
         "λ\n\tX".into(),
         "".into(),
     ] {
-        editor
-            .set_raw(
+        assert_eq!(
+            editor.set_raw(
                 editor.field_token(),
                 RawField::Widget(1, WidgetField::Label),
                 label.clone(),
-            )
-            .unwrap();
-        editor
-            .set_raw(
+            ),
+            Ok(editor.revision())
+        );
+        assert_eq!(
+            editor.set_raw(
                 editor.field_token(),
                 RawField::Widget(1, WidgetField::Decimals),
                 "NaN".into(),
-            )
-            .unwrap();
+            ),
+            Ok(editor.revision())
+        );
         let draft = editor.diagnostic().unwrap();
         assert_eq!(draft.label(&draft.config.widgets[0]), label);
         assert_eq!(draft.raw.len(), 2);
         assert!(draft.descriptions(editor.preview()).iter().any(|s| s.contains("NaN")));
         assert_eq!(draft.affected(editor.preview(), 1), [1]);
         let mut preview = Preview::new();
-        preview
-            .render_diagnostic(
-                editor.preview(),
-                &draft,
-                1,
-                PreviewOptions {
-                    warnings: true,
-                    ..Default::default()
-                },
-            )
-            .unwrap();
+        assert_eq!(
+            preview
+                .render_diagnostic(
+                    editor.preview(),
+                    &draft,
+                    1,
+                    PreviewOptions {
+                        warnings: true,
+                        ..Default::default()
+                    },
+                )
+                .map(<[u8]>::len),
+            Ok(320 * 240 * 4)
+        );
         assert_eq!(preview.warning_page(), None);
         let invalid_pixels = preview.rgb565().to_vec();
         assert!(editor.export_binary().is_err());
         assert!(editor.export_json().is_err());
-        editor.discard_raw().unwrap();
+        assert_eq!(editor.discard_raw(), Ok(editor.revision()));
         assert_eq!(editor.export_binary().unwrap(), accepted);
-        preview.render(editor.preview(), 1, PreviewOptions::default()).unwrap();
+        assert_eq!(
+            preview
+                .render(editor.preview(), 1, PreviewOptions::default())
+                .map(<[u8]>::len),
+            Ok(320 * 240 * 4)
+        );
         assert_ne!(
             &invalid_pixels[..26 * 320 * 2],
             &preview.rgb565()[..26 * 320 * 2],
@@ -438,13 +468,21 @@ fn rejected_overlap_shows_attempt_and_marks_both_cells_then_discard_restores_pix
         assert!(affected.contains(&id));
     }
     let mut preview = Preview::new();
-    preview
-        .render_diagnostic(editor.preview(), &draft, 1, PreviewOptions::default())
-        .unwrap();
+    assert_eq!(
+        preview
+            .render_diagnostic(editor.preview(), &draft, 1, PreviewOptions::default())
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     let attempted = preview.rgb565().to_vec();
     assert_eq!(editor.preview(), &accepted);
-    editor.discard_raw().unwrap();
-    preview.render(editor.preview(), 1, PreviewOptions::default()).unwrap();
+    assert_eq!(editor.discard_raw(), Ok(editor.revision()));
+    assert_eq!(
+        preview
+            .render(editor.preview(), 1, PreviewOptions::default())
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert_ne!(attempted, preview.rgb565());
     assert!(editor.diagnostic().is_none());
     assert!(editor.export_binary().is_ok());
@@ -472,30 +510,38 @@ fn offscreen_geometry_and_invalid_settings_are_bounded_and_explicit() {
             .any(|s| s.contains("outside screen"))
     );
     let mut preview = Preview::new();
-    preview
-        .render_diagnostic(editor.preview(), &draft, 1, PreviewOptions::default())
-        .unwrap();
-    editor.discard_raw().unwrap();
-    editor
-        .set_raw(
+    assert_eq!(
+        preview
+            .render_diagnostic(editor.preview(), &draft, 1, PreviewOptions::default())
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
+    assert_eq!(editor.discard_raw(), Ok(editor.revision()));
+    assert_eq!(
+        editor.set_raw(
             editor.field_token(),
             RawField::Widget(1, WidgetField::Decimals),
             "255".into(),
-        )
-        .unwrap();
-    editor
-        .set_raw(
+        ),
+        Ok(editor.revision())
+    );
+    assert_eq!(
+        editor.set_raw(
             editor.field_token(),
             RawField::ViewName(1),
             "LONG REJECTED VIEW NAME".into(),
-        )
-        .unwrap();
+        ),
+        Ok(editor.revision())
+    );
     let draft = editor.diagnostic().unwrap();
     assert_eq!(draft.config.widgets[0].display.decimals, 255);
     assert_eq!(draft.name(1), "LONG REJECTED VIEW NAME");
-    preview
-        .render_diagnostic(editor.preview(), &draft, 1, PreviewOptions::default())
-        .unwrap();
+    assert_eq!(
+        preview
+            .render_diagnostic(editor.preview(), &draft, 1, PreviewOptions::default())
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     let pixels = preview.rgb565().to_vec();
     assert!(
         preview
@@ -517,32 +563,36 @@ fn offscreen_geometry_and_invalid_settings_are_bounded_and_explicit() {
 /// Only complete raw-field repair clears diagnostics and restores export, retiring earlier field authority.
 fn correcting_all_raw_fields_atomically_removes_diagnostics_and_retires_old_tokens() {
     let mut editor = selected();
-    editor
-        .set_raw(
+    assert_eq!(
+        editor.set_raw(
             editor.field_token(),
             RawField::Widget(1, WidgetField::Decimals),
             "NaN".into(),
-        )
-        .unwrap();
+        ),
+        Ok(editor.revision())
+    );
     let stale = editor.field_token();
-    editor
-        .set_raw(stale, RawField::Widget(1, WidgetField::Label), "OVERFLOW LABEL".into())
-        .unwrap();
-    editor
-        .set_raw(
+    assert_eq!(
+        editor.set_raw(stale, RawField::Widget(1, WidgetField::Label), "OVERFLOW LABEL".into()),
+        Ok(editor.revision())
+    );
+    assert_eq!(
+        editor.set_raw(
             editor.field_token(),
             RawField::Widget(1, WidgetField::Decimals),
             "2".into(),
-        )
-        .unwrap();
+        ),
+        Ok(editor.revision())
+    );
     assert!(editor.diagnostic().is_some());
-    editor
-        .set_raw(
+    assert_eq!(
+        editor.set_raw(
             editor.field_token(),
             RawField::Widget(1, WidgetField::Label),
             "BOOST".into(),
-        )
-        .unwrap();
+        ),
+        Ok(editor.revision())
+    );
     assert!(editor.diagnostic().is_none());
     assert_eq!(editor.preview().config().widgets[0].display.decimals, 2);
     assert_eq!(
@@ -557,12 +607,13 @@ fn correcting_all_raw_fields_atomically_removes_diagnostics_and_retires_old_toke
 fn rejected_global_choices_mark_dependent_widgets_and_list_attempted_values() {
     let mut editor = selected();
     let mut source = definition(DefinitionId::Disabled).source(Channel::Oil);
-    editor
-        .apply(Edit::SetSource {
+    assert_eq!(
+        editor.apply(Edit::SetSource {
             channel: Channel::Oil,
             source,
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     source.poll = Poll::EveryMs(500);
     assert!(
         editor
@@ -580,7 +631,7 @@ fn rejected_global_choices_mark_dependent_widgets_and_list_attempted_values() {
             .iter()
             .any(|s| s.contains("EveryMs(500)"))
     );
-    editor.discard_raw().unwrap();
+    assert_eq!(editor.discard_raw(), Ok(editor.revision()));
     assert!(
         editor
             .apply(Edit::SetFuel(Fuel::Stoichiometric { ratio: f32::NAN }))
@@ -603,35 +654,42 @@ fn rejected_label_and_placement_pixels_match_independent_geometry() {
     use embedded_graphics::text::Text;
 
     let mut editor = selected();
-    editor
-        .set_raw(
+    assert_eq!(
+        editor.set_raw(
             editor.field_token(),
             RawField::Widget(1, WidgetField::Label),
             "TOO LONG LABEL ATTEMPT".into(),
-        )
-        .unwrap();
+        ),
+        Ok(editor.revision())
+    );
     let mut preview = Preview::new();
-    preview
-        .render_diagnostic(
-            editor.preview(),
-            &editor.diagnostic().unwrap(),
-            1,
-            PreviewOptions::default(),
-        )
-        .unwrap();
+    assert_eq!(
+        preview
+            .render_diagnostic(
+                editor.preview(),
+                &editor.diagnostic().unwrap(),
+                1,
+                PreviewOptions::default(),
+            )
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     let mut oracle = Box::new(FrameBuffer::new());
     let mut target = St7789Renderer::new(&mut oracle);
     let lane = Rectangle::new(Point::new(2, 28), Size::new(76, 12));
     let mut clipped = target.clipped(&lane);
     clipped.clear(BLACK).unwrap();
-    Text::with_text_style(
-        "TOO LONG LABEL ATTEMPT",
-        Point::new(40, 37),
-        MonoTextStyle::new(&FONT_6X10, WHITE),
-        dashboard_core::ui::CENTERED,
-    )
-    .draw(&mut clipped)
-    .unwrap();
+    assert_eq!(
+        Text::with_text_style(
+            "TOO LONG LABEL ATTEMPT",
+            Point::new(40, 37),
+            MonoTextStyle::new(&FONT_6X10, WHITE),
+            dashboard_core::ui::CENTERED,
+        )
+        .draw(&mut clipped)
+        .map(|cursor| cursor.y),
+        Ok(37)
+    );
     for y in 28..40 {
         for x in 2..78 {
             let at = (y * 320 + x) * 2;
@@ -650,19 +708,27 @@ fn rejected_label_and_placement_pixels_match_independent_geometry() {
             })
             .is_err()
     );
-    preview
-        .render_diagnostic(
-            editor.preview(),
-            &editor.diagnostic().unwrap(),
-            1,
-            PreviewOptions::default(),
-        )
-        .unwrap();
+    assert_eq!(
+        preview
+            .render_diagnostic(
+                editor.preview(),
+                &editor.diagnostic().unwrap(),
+                1,
+                PreviewOptions::default(),
+            )
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     // The attempted widget's border extends into an otherwise empty bottom row.
     let at = (239 * 320 + 5) * 2;
     assert_eq!(&preview.rgb565()[at..at + 2], &GRAY.into_storage().to_be_bytes());
-    editor.discard_raw().unwrap();
-    preview.render(editor.preview(), 1, PreviewOptions::default()).unwrap();
+    assert_eq!(editor.discard_raw(), Ok(editor.revision()));
+    assert_eq!(
+        preview
+            .render(editor.preview(), 1, PreviewOptions::default())
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert_eq!(&preview.rgb565()[at..at + 2], &BLACK.into_storage().to_be_bytes());
 }
 
@@ -672,47 +738,60 @@ fn invisible_widget_and_warning_colours_remain_inspectable_under_invalid_banner(
     let mut editor = selected();
     let mut preview = Preview::new();
     // White background with white text: accepted document stays black.
-    editor
-        .set_raw(
+    assert_eq!(
+        editor.set_raw(
             editor.field_token(),
             RawField::Widget(1, WidgetField::Color(ColorRole::Background)),
             "#FFFFFF".into(),
-        )
-        .unwrap();
-    preview
-        .render_diagnostic(
-            editor.preview(),
-            &editor.diagnostic().unwrap(),
-            1,
-            PreviewOptions::default(),
-        )
-        .unwrap();
+        ),
+        Ok(editor.revision())
+    );
+    assert_eq!(
+        preview
+            .render_diagnostic(
+                editor.preview(),
+                &editor.diagnostic().unwrap(),
+                1,
+                PreviewOptions::default(),
+            )
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     let at = (130 * 320 + 3) * 2;
     assert_eq!(&preview.rgb565()[at..at + 2], &[255, 255]);
     assert!(editor.export_json().is_err());
-    editor.discard_raw().unwrap();
-    editor
-        .set_raw(
+    assert_eq!(editor.discard_raw(), Ok(editor.revision()));
+    assert_eq!(
+        editor.set_raw(
             editor.field_token(),
             RawField::WarningColor { foreground: true },
             "#FF0000".into(),
-        )
-        .unwrap();
-    preview
-        .render_diagnostic(
-            editor.preview(),
-            &editor.diagnostic().unwrap(),
-            1,
-            PreviewOptions::default(),
-        )
-        .unwrap();
+        ),
+        Ok(editor.revision())
+    );
+    assert_eq!(
+        preview
+            .render_diagnostic(
+                editor.preview(),
+                &editor.diagnostic().unwrap(),
+                1,
+                PreviewOptions::default(),
+            )
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     // The deliberately unreadable red/red warning sample remains visible.
     let at = (60 * 320 + 60) * 2;
     assert_eq!(&preview.rgb565()[at..at + 2], &[248, 0]);
     let at = (5 * 320 + 5) * 2;
     assert_eq!(&preview.rgb565()[at..at + 2], &[248, 0], "invalid watermark background");
-    editor.discard_raw().unwrap();
-    preview.render(editor.preview(), 1, PreviewOptions::default()).unwrap();
+    assert_eq!(editor.discard_raw(), Ok(editor.revision()));
+    assert_eq!(
+        preview
+            .render(editor.preview(), 1, PreviewOptions::default())
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert!(editor.export_json().is_ok());
 }
 
@@ -721,18 +800,22 @@ fn invisible_widget_and_warning_colours_remain_inspectable_under_invalid_banner(
 fn invalid_widget_warning_pair_uses_its_own_diagnostic_colours() {
     let mut editor = selected();
     let mut preview = Preview::new();
-    editor
-        .set_raw(
+    assert_eq!(
+        editor.set_raw(
             editor.field_token(),
             RawField::Widget(1, WidgetField::Color(ColorRole::WarningBackground)),
             "#FFFFFF".into(),
-        )
-        .unwrap();
+        ),
+        Ok(editor.revision())
+    );
     let draft = editor.diagnostic().unwrap();
     assert_eq!(draft.affected(editor.preview(), 1), vec![1]);
-    preview
-        .render_diagnostic(editor.preview(), &draft, 1, PreviewOptions::default())
-        .unwrap();
+    assert_eq!(
+        preview
+            .render_diagnostic(editor.preview(), &draft, 1, PreviewOptions::default())
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     let at = (60 * 320 + 60) * 2;
     assert_eq!(&preview.rgb565()[at..at + 2], &[255, 255]);
     assert!(editor.begin_save().is_err());
@@ -749,9 +832,10 @@ fn indexed_error_links_keep_actual_raw_authority_without_selection_or_acceptance
     let owner = editor
         .object_inspection_target(InspectionOwner::Widget { index })
         .unwrap();
-    editor
-        .set_located_raw(owner, RawField::Widget(id, WidgetField::Label), "bad\n".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_located_raw(owner, RawField::Widget(id, WidgetField::Label), "bad\n".into()),
+        Ok(editor.revision())
+    );
     let before = (
         editor.stamp(),
         editor.history_len(),
@@ -781,7 +865,10 @@ fn indexed_error_links_keep_actual_raw_authority_without_selection_or_acceptance
         ),
         before
     );
-    editor.set_inspected_raw(raw.inspection.unwrap(), "Oil".into()).unwrap();
+    assert_eq!(
+        editor.set_inspected_raw(raw.inspection.unwrap(), "Oil".into()),
+        Ok(editor.revision())
+    );
     assert!(editor.inspect(raw.inspection.unwrap()).is_err());
     assert_eq!(editor.selection(), selection);
 }

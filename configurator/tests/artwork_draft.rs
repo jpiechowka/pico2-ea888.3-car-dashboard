@@ -74,24 +74,28 @@ fn feedback_tracks_accepted_project_and_own_publication_not_draft_activity() {
     let token = editor.begin_import().unwrap();
     assert_eq!(previous.text(&editor), "Conversion accepted");
     editor.cancel_import(token).unwrap();
-    editor
-        .set_startup_profile(StartupProfile {
+    assert_eq!(
+        editor.set_startup_profile(StartupProfile {
             theme: StartupTheme::Turbo,
             ..Default::default()
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     assert_eq!(previous.text(&editor), "");
     let completed = ProjectFeedback::new(&editor, "Own operation accepted".into());
     assert_eq!(completed.text(&editor), "Own operation accepted");
-    editor.undo().unwrap();
+    assert_eq!(editor.undo(), Ok(editor.revision()));
     assert_eq!(completed.text(&editor), "");
     assert_eq!(previous.text(&editor), "");
-    editor.redo().unwrap();
+    assert_eq!(editor.redo(), Ok(editor.revision()));
     assert_eq!(completed.text(&editor), "");
     let current = ProjectFeedback::new(&editor, "Current project".into());
     let replacement = Editor::default().accepted_project().unwrap();
     let token = editor.begin_import().unwrap();
-    editor.complete_prepared_project_import(token, replacement).unwrap();
+    assert_eq!(
+        editor.complete_prepared_project_import(token, replacement),
+        Ok(editor.revision())
+    );
     assert_eq!(current.text(&editor), "");
     let default_feedback = ProjectFeedback::new(&Editor::default(), "Other owner".into());
     assert_eq!(default_feedback.text(&Editor::default()), "");

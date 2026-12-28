@@ -25,12 +25,17 @@ fn commands_recheck_owner_readiness_and_leave_rejected_state_unchanged() {
     let mut editor = Editor::new(default_config()).unwrap();
     let mut workspace = WorkspaceState::default();
     let command = Command::Undo;
-    editor.apply(Edit::SetReducedMotion(true)).unwrap();
+    assert_eq!(editor.apply(Edit::SetReducedMotion(true)), Ok(editor.revision()));
     let stamp = editor.stamp();
     assert_eq!(command.availability(&editor, stamp), None);
     let handle = editor.open_json().unwrap();
     let text = editor.json_draft().unwrap().text().to_string();
-    editor.set_json_text(handle, text.clone()).unwrap();
+    let parse_token = editor.set_json_text(handle, text.clone()).unwrap();
+    assert!(
+        editor
+            .json_draft()
+            .is_some_and(|draft| draft.is_current_parse(parse_token))
+    );
     let before = (editor.stamp(), editor.history_len(), editor.preview().config().clone());
     assert_eq!(
         command.availability(&editor, stamp),
@@ -66,10 +71,13 @@ fn captured_duplicate_cannot_follow_deleted_widget_or_changed_selection() {
     let mut workspace = WorkspaceState::default();
     let id = editor.preview().config().widgets[0].id;
     let view = editor.preview().config().widgets[0].view;
-    editor.select(Selection { view, widget: Some(id) }).unwrap();
+    assert_eq!(
+        editor.select(Selection { view, widget: Some(id) }),
+        Ok(editor.revision())
+    );
     let command = Command::selected_widget(&editor);
     let stamp = editor.stamp();
-    editor.apply(Edit::DeleteWidget(id)).unwrap();
+    assert_eq!(editor.apply(Edit::DeleteWidget(id)), Ok(editor.revision()));
     let before = (editor.history_len(), editor.preview().config().clone());
     assert!(dispatch(&mut editor, &mut workspace, command, stamp).is_err());
     assert_eq!((editor.history_len(), editor.preview().config().clone()), before);
@@ -86,7 +94,10 @@ fn duplicate_and_export_use_real_reducers_and_capacity_reasons() {
     let mut editor = Editor::new(config).unwrap();
     let view = editor.preview().config().widgets[0].view;
     let id = editor.preview().config().widgets[0].id;
-    editor.select(Selection { view, widget: Some(id) }).unwrap();
+    assert_eq!(
+        editor.select(Selection { view, widget: Some(id) }),
+        Ok(editor.revision())
+    );
     let mut workspace = WorkspaceState::default();
     let stamp = editor.stamp();
     let command = Command::selected_widget(&editor);
@@ -97,7 +108,7 @@ fn duplicate_and_export_use_real_reducers_and_capacity_reasons() {
     );
     assert_eq!(editor.preview().config().widgets.len(), 2);
     assert_eq!(editor.history_len().0, history + 1);
-    editor.undo().unwrap();
+    assert_eq!(editor.undo(), Ok(editor.revision()));
     assert_eq!(editor.preview().config().widgets.len(), 1);
     let import = editor.begin_import().unwrap();
     let stamp = editor.stamp();
@@ -134,9 +145,10 @@ fn duplicate_and_export_use_real_reducers_and_capacity_reasons() {
 fn find_opens_hidden_group_without_accepting_raw_or_changing_selection() {
     use dashboard_configurator::field_registry::*;
     let mut editor = Editor::new(default_config()).unwrap();
-    editor
-        .set_raw(editor.field_token(), RawField::ControlHoldMilliseconds, "bad".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), RawField::ControlHoldMilliseconds, "bad".into()),
+        Ok(editor.revision())
+    );
     let target = Registry::retained_raw_target(&editor, 0, TargetOwner::Root).unwrap();
     let before = (
         editor.stamp(),
@@ -186,7 +198,12 @@ fn open_json_command_reuses_the_owned_clean_or_pending_draft() {
     assert!(!editor.has_pending_json());
     assert_eq!(workspace.active(), Workspace::Diagnostics);
     let text = editor.json_draft().unwrap().text().to_owned();
-    editor.set_json_text(handle, text).unwrap();
+    let parse_token = editor.set_json_text(handle, text).unwrap();
+    assert!(
+        editor
+            .json_draft()
+            .is_some_and(|draft| draft.is_current_parse(parse_token))
+    );
     assert_eq!(Command::OpenJson.availability(&editor, stamp), None);
     assert_eq!(
         dispatch(&mut editor, &mut workspace, Command::OpenJson, stamp),
@@ -246,12 +263,13 @@ fn full_grid_and_view_capacity_reject_without_history_movement() {
     config.widgets.push(widget).unwrap();
     let mut editor = Editor::new(config).unwrap();
     let widget = &editor.preview().config().widgets[0];
-    editor
-        .select(Selection {
+    assert_eq!(
+        editor.select(Selection {
             view: widget.view,
             widget: Some(widget.id),
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     let mut workspace = WorkspaceState::default();
     for _ in 0..8 {
         let command = Command::selected_widget(&editor);
@@ -259,7 +277,10 @@ fn full_grid_and_view_capacity_reject_without_history_movement() {
         if command.availability(&editor, stamp).is_some() {
             break;
         }
-        dispatch(&mut editor, &mut workspace, command, stamp).unwrap();
+        assert!(matches!(
+            dispatch(&mut editor, &mut workspace, command, stamp),
+            Ok(CommandEffect::Changed)
+        ));
     }
     let command = Command::selected_widget(&editor);
     let stamp = editor.stamp();
@@ -271,7 +292,10 @@ fn full_grid_and_view_capacity_reject_without_history_movement() {
     assert!(dispatch(&mut editor, &mut workspace, command, stamp).is_err());
     assert_eq!((editor.history_len(), editor.preview().config().clone()), before);
     while editor.preview().config().views.len() < MAX_VIEWS {
-        editor.apply(Edit::AddView { name: "Extra".into() }).unwrap();
+        assert_eq!(
+            editor.apply(Edit::AddView { name: "Extra".into() }),
+            Ok(editor.revision())
+        );
     }
     let command = Command::selected_view(&editor);
     let stamp = editor.stamp();
@@ -293,7 +317,7 @@ fn simulator_recovery_command_preserves_editor_and_matches_protected_y_hold() {
     let mut button_sim = ControlSimulator::new(editor.preview().clone());
     for sim in [&mut command_sim, &mut button_sim] {
         sim.advance(1500);
-        sim.tap(ButtonId::B);
+        sim.tap(ButtonId::BGp13);
     }
     let before = (
         editor.stamp(),
@@ -307,7 +331,7 @@ fn simulator_recovery_command_preserves_editor_and_matches_protected_y_hold() {
         Ok(CommandEffect::RecoverSimulator)
     );
     command_sim.recover();
-    button_sim.hold(ButtonId::Y);
+    button_sim.hold(ButtonId::YGp15);
     assert_eq!(command_sim.summary(), button_sim.summary());
     assert_eq!(command_sim.now_ms(), button_sim.now_ms());
     assert_eq!(
@@ -326,9 +350,10 @@ fn simulator_recovery_command_preserves_editor_and_matches_protected_y_hold() {
 /// pending pixels.
 fn manual_focus_and_activation_are_distinct_and_preserve_editor_and_simulator() {
     let mut editor = Editor::new(default_config()).unwrap();
-    editor
-        .set_raw(editor.field_token(), RawField::ControlHoldMilliseconds, "bad".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), RawField::ControlHoldMilliseconds, "bad".into()),
+        Ok(editor.revision())
+    );
     let stamp = editor.stamp();
     let raw = editor.raw_fields().to_vec();
     let mut sim = ControlSimulator::new(editor.preview().clone());
@@ -412,9 +437,10 @@ fn located_raw_is_clean_exact_and_preserves_selection_then_requires_retained_rep
         ),
         Err(EditorError::SelectionMismatch)
     );
-    editor
-        .set_located_raw(target, RawField::Widget(id, WidgetField::Label), "bad\n".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_located_raw(target, RawField::Widget(id, WidgetField::Label), "bad\n".into()),
+        Ok(editor.revision())
+    );
     assert_eq!(editor.selection(), selection);
     assert!(editor.has_invalid_draft());
     assert!(
@@ -423,12 +449,12 @@ fn located_raw_is_clean_exact_and_preserves_selection_then_requires_retained_rep
             .is_err()
     );
     let raw = editor.raw_inspection_target(0).unwrap();
-    editor.set_inspected_raw(raw, "Oil".into()).unwrap();
+    assert_eq!(editor.set_inspected_raw(raw, "Oil".into()), Ok(editor.revision()));
     assert!(!editor.has_invalid_draft());
     assert_eq!(editor.selection(), selection);
     assert_eq!(editor.preview().config().widgets[1].label.as_str(), "Oil");
     assert_eq!(editor.history_len().0, 1);
-    editor.undo().unwrap();
+    assert_eq!(editor.undo(), Ok(editor.revision()));
     assert_eq!(editor.selection(), selection);
 }
 
@@ -460,7 +486,12 @@ fn located_object_cannot_authorize_another_owner_or_pending_json() {
     );
     let handle = editor.open_json().unwrap();
     let text = editor.json_draft().unwrap().text().to_string();
-    editor.set_json_text(handle, text).unwrap();
+    let parse_token = editor.set_json_text(handle, text).unwrap();
+    assert!(
+        editor
+            .json_draft()
+            .is_some_and(|draft| draft.is_current_parse(parse_token))
+    );
     assert_eq!(
         editor.set_located_raw(root, RawField::ControlHoldMilliseconds, "900".into()),
         Err(EditorError::JsonPending)
@@ -509,7 +540,7 @@ fn every_owner_kind_is_checked_and_nonobject_authority_cannot_create_raw_fields(
         Err(EditorError::ImportPending)
     );
     editor.cancel_import(import).unwrap();
-    editor.apply(Edit::SetReducedMotion(true)).unwrap();
+    assert_eq!(editor.apply(Edit::SetReducedMotion(true)), Ok(editor.revision()));
     assert_eq!(
         editor.set_located_raw(root, RawField::ControlHoldMilliseconds, "900".into()),
         Err(EditorError::StaleToken)
@@ -553,8 +584,9 @@ fn located_raw_rechecks_pointer_and_fixed_variant_band_bounds() {
         editor.set_located_raw(channel, RawField::HistorySeconds(Channel::Water), "150".into()),
         Err(EditorError::FieldUnavailable)
     );
-    editor
-        .set_located_raw(channel, RawField::HistorySeconds(Channel::Oil), "150".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_located_raw(channel, RawField::HistorySeconds(Channel::Oil), "150".into()),
+        Ok(editor.revision())
+    );
     assert_eq!(editor.preview().config().history_seconds[Channel::Oil.index()], 150);
 }

@@ -60,11 +60,12 @@ pub struct TracePermit {
     run: u64,
     /// Exact finite input timestamp in milliseconds that completion must echo.
     input_ms: f64,
-    /// Whether finish/abandon already released the outstanding slot.
-    consumed: bool,
+    /// Finish and abandon share this one-shot claim. The permit stays noncopyable
+    /// and preserves thread-safe ownership even after a failed or repeated finish.
+    consumed: std::sync::OnceLock<()>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Copy)]
 /// One browser render observation; timestamps share the browser performance origin.
 pub struct TraceSample {
     /// Input observation in milliseconds, matching the issuing permit exactly.
@@ -85,7 +86,7 @@ pub struct TraceSample {
 
 /// Bounded browser CPU/opportunity evidence. Serialization borrows data and
 /// cannot duplicate the live owner; there is deliberately no Clone/Deserialize.
-#[derive(Serialize)]
+#[derive(Serialize, Debug)]
 pub struct TraceCapture {
     /// Distinct process-local owner, absent after issuer exhaustion; never serialized.
     #[serde(skip)]
@@ -256,7 +257,7 @@ impl TraceCapture {
             owner,
             run: self.run,
             input_ms,
-            consumed: false,
+            consumed: std::sync::OnceLock::new(),
         })
     }
 
@@ -267,10 +268,10 @@ impl TraceCapture {
         &mut self,
         permit: &mut TracePermit,
     ) -> Result<(), TraceError> {
-        if self.owner != Some(permit.owner) || self.run != permit.run || permit.consumed || self.in_flight == 0 {
+        if self.owner != Some(permit.owner) || self.run != permit.run || self.in_flight == 0 {
             return Err(TraceError::StalePermit);
         }
-        permit.consumed = true;
+        permit.consumed.set(()).map_err(|()| TraceError::StalePermit)?;
         self.in_flight -= 1;
         Ok(())
     }

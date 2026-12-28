@@ -245,6 +245,24 @@ pub struct ResourceCache {
     /// Last successfully measured accepted state, retained during invalid/unapplied/busy state.
     accepted: Option<ConfigResources>,
 }
+
+impl std::fmt::Debug for ResourceCache {
+    /// Write bounded state metadata for `ResourceCache` to `formatter`.
+    ///
+    /// # Errors
+    ///
+    /// Return the first formatting error from `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        formatter
+            .debug_struct("ResourceCache")
+            .field("has_accepted", &self.accepted.is_some())
+            .finish_non_exhaustive()
+    }
+}
 impl ResourceCache {
     /// Returns current or explicitly historical measurements for `editor`, rechecking live readiness even at equal
     /// stamps. Serialization/admission measurement errors return `Err` and retain the preceding successful cache

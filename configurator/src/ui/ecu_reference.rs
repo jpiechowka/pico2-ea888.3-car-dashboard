@@ -7,7 +7,7 @@ use super::*;
 /// Search/filter changes preserve selected detail; navigation changes no source, polling
 /// or warning setting, and evidence URLs are opened only when selected.
 #[component]
-pub fn ReferenceWorkspace(
+fn ReferenceWorkspace(
     /// Shared workspace state used to present offline, unqualified ECU reference data.
     ui: Ui
 ) -> impl IntoView {
@@ -26,7 +26,7 @@ pub fn ReferenceWorkspace(
                 <nav class="reference-results" aria-label="ECU reference results">
                     <Show when=move ||state.with(|s|s.results().is_empty())><p>"No matching references. Try fewer terms or clear the filters. Your selected detail remains open."</p><button on:click=move |_|state.update(|s|{s.set_query("");s.section=None;s.status=None;})>"Clear search and filters"</button></Show>
                     <For each=move ||state.with(ReferenceState::results) key=|entry|entry.id children=move |entry|view!{
-                        <button class="reference-result" class:active=move ||state.with(|s|s.selected().id==entry.id) aria-pressed=move ||state.with(|s|s.selected().id==entry.id).to_string() on:click=move |_|{state.update(|s|{s.select(entry.id);});}>
+                        <button class="reference-result" class:active=move ||state.with(|s|s.selected().id==entry.id) aria-pressed=move ||state.with(|s|s.selected().id==entry.id).to_string() on:click=move |_|{state.update(|s|{let selected = s.select(entry.id); debug_assert!(selected, "mounted reference must remain available");});}>
                             <span class="reference-section">{entry.section.label()}</span><strong>{entry.title}</strong><span class="reference-status">{entry.status.label()}</span>
                         </button>
                     }/>
@@ -52,4 +52,9 @@ pub fn ReferenceWorkspace(
             </div>
         </div>
     }
+}
+
+/// Return the ReferenceWorkspace view with `ui` bound to this mount.
+pub(super) fn reference_workspace(ui: Ui) -> impl IntoView {
+    view! { <ReferenceWorkspace ui/> }
 }

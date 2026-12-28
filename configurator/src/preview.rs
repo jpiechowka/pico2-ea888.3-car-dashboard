@@ -175,6 +175,26 @@ pub struct Preview {
     )>,
 }
 
+impl std::fmt::Debug for Preview {
+    /// Write frame state without pixels or model data to `formatter`.
+    ///
+    /// # Errors
+    ///
+    /// Return the first formatting error from `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        formatter
+            .debug_struct("Preview")
+            .field("geometry", &self.geometry)
+            .field("rendered_at", &self.rendered_at)
+            .field("has_pending", &self.pending.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 impl Default for Preview {
     /// Returns a newly allocated empty appearance preview.
     fn default() -> Self { Self::new() }
@@ -409,7 +429,9 @@ impl Preview {
         if !simulation.can_accept_rendered(token) {
             return Err(PreviewError::PendingFrame);
         }
-        self.render_simulation(simulation)?;
+        if let Err(error) = self.render_simulation(simulation) {
+            return Err(error);
+        }
         if !simulation.accept_rendered(token) {
             return Err(PreviewError::PendingFrame);
         }
@@ -429,13 +451,15 @@ impl Preview {
             return Err(PreviewError::PendingFrame);
         }
         if let Some((profile, phase, time, asset)) = simulation.startup_frame() {
-            self.draw_startup_phase(
+            if let Err(error) = self.draw_startup_phase(
                 simulation.config(),
                 profile,
                 (phase, time),
                 simulation.config().config().reduced_motion,
                 asset,
-            )?;
+            ) {
+                return Err(error);
+            }
             self.mode = PreviewMode::Simulation;
             self.simulation_epoch = simulation.presentation_epoch();
             return Ok(&self.rgba);
@@ -641,7 +665,7 @@ impl Preview {
         }
         if session.backlight().compare() == 0 {
             use embedded_graphics::prelude::DrawTarget;
-            display.clear(BLACK).ok();
+            let Ok(()) = display.clear(BLACK);
         }
         rgb565_to_rgba(&self.framebuffer[..], &mut self.rgba).expect("fixed buffer dimensions");
         self.mode = PreviewMode::Simulation;
@@ -788,7 +812,7 @@ impl Preview {
             fps_instant: f32::NAN,
             fps_average: f32::NAN,
             backgrounds: [BLACK; 8], // Configured renderer resolves palettes itself.
-            overlay: warning.map(Overlay::Warnings),
+            overlay: warning.map(Overlay::warnings),
         };
         self.geometry = config
             .config()
@@ -915,10 +939,13 @@ impl Preview {
         let seed_view =
             crate::json_draft::inspection_view(accepted.config(), view).unwrap_or(accepted.config().boot_view);
         options.warnings = false;
-        if let Some(simulation) = live {
-            self.render_projection(simulation, true, None)?;
+        let seed = if let Some(simulation) = live {
+            self.render_projection(simulation, true, None)
         } else {
-            self.render(accepted, seed_view, options)?;
+            self.render(accepted, seed_view, options)
+        };
+        if let Err(error) = seed {
+            return Err(error);
         }
         let snapshot = self.snapshot.as_ref().expect("successful render has a snapshot");
         let now = self.rendered_at.expect("successful render has a timestamp");
@@ -930,13 +957,12 @@ impl Preview {
         let geometry = self.geometry;
         self.fit_issues.clear();
         let mut display = St7789Renderer::with_geometry(&mut self.framebuffer, geometry);
-        Rectangle::new(
+        let Ok(()) = Rectangle::new(
             Point::new(0, 26),
             Size::new(u32::from(geometry.width()), u32::from(geometry.height() - 26)),
         )
         .into_styled(PrimitiveStyle::with_fill(BLACK))
-        .draw(&mut display)
-        .ok();
+        .draw(&mut display);
         for widget in draft.config.widgets.iter().take(64).filter(|w| w.view == view) {
             let Some(config) = crate::diagnostic::isolated_widget_in(accepted, widget, geometry) else {
                 continue;
@@ -979,9 +1005,8 @@ impl Preview {
                 Size::new(u32::from(rect.width) - 4, 12),
             );
             let mut clipped = display.clipped(&label);
-            clipped
-                .clear(embedded_graphics::pixelcolor::raw::RawU16::new(widget.colors.background.0).into())
-                .ok();
+            let Ok(()) =
+                clipped.clear(embedded_graphics::pixelcolor::raw::RawU16::new(widget.colors.background.0).into());
             // Bound work to one screen-width line. Controls/unsupported glyphs
             // are shown as '?'; the exact original text is listed outside canvas.
             let text: String = draft
@@ -990,7 +1015,7 @@ impl Preview {
                 .take(54)
                 .map(|c| if c.is_ascii() && !c.is_ascii_control() { c } else { '?' })
                 .collect();
-            Text::with_text_style(
+            let Ok(_) = Text::with_text_style(
                 &text,
                 Point::new(i32::from(rect.x + rect.width / 2), i32::from(rect.y) + 11),
                 MonoTextStyle::new(
@@ -999,8 +1024,7 @@ impl Preview {
                 ),
                 dashboard_core::ui::CENTERED,
             )
-            .draw(&mut clipped)
-            .ok();
+            .draw(&mut clipped);
         }
         // Inspect even an unreadable rejected warning pair, under the explicit
         // invalid banner. Geometry/message are fixed; raw hex is listed in UI.
@@ -1025,17 +1049,15 @@ impl Preview {
         }
         // This watermark is part of the pixels as well as the browser chrome,
         // so even a copied canvas cannot be mistaken for an accepted preview.
-        Rectangle::new(Point::zero(), Size::new(u32::from(geometry.width()), 26))
+        let Ok(()) = Rectangle::new(Point::zero(), Size::new(u32::from(geometry.width()), 26))
             .into_styled(PrimitiveStyle::with_fill(RED))
-            .draw(&mut display)
-            .ok();
-        Text::new(
+            .draw(&mut display);
+        let Ok(_) = Text::new(
             "INVALID PREVIEW",
             Point::new(7, 17),
             MonoTextStyle::new(&FONT_6X10, WHITE),
         )
-        .draw(&mut display)
-        .ok();
+        .draw(&mut display);
         let header = Rectangle::new(Point::new(107, 0), Size::new(u32::from(geometry.width()) - 114, 26));
         let name: String = draft
             .name(view)
@@ -1043,13 +1065,12 @@ impl Preview {
             .take(34)
             .map(|c| if c.is_ascii() && !c.is_ascii_control() { c } else { '?' })
             .collect();
-        Text::new(&name, Point::new(108, 17), MonoTextStyle::new(&FONT_6X10, WHITE))
-            .draw(&mut display.clipped(&header))
-            .ok();
+        let Ok(_) = Text::new(&name, Point::new(108, 17), MonoTextStyle::new(&FONT_6X10, WHITE))
+            .draw(&mut display.clipped(&header));
         // Candidate Off masks every diagnostic layer, including the watermark.
         // Invalid status and protected recovery remain in the browser controls.
         if live.is_some_and(|simulation| simulation.display_session().backlight().compare() == 0) {
-            display.clear(BLACK).ok();
+            let Ok(()) = display.clear(BLACK);
         }
         rgb565_to_rgba(&self.framebuffer[..], &mut self.rgba)?;
         Ok(&self.rgba)
@@ -1079,12 +1100,14 @@ fn portrait_fit_issues(
         .filter(|w| w.view == view)
         .enumerate()
         .filter_map(|(slot, w)| {
-            w.channel.scalar()?;
+            if w.channel.scalar().is_none() {
+                return None;
+            }
             let rect = w.placement.rect_in(Geometry::Portrait)?;
             let text = scene.configured_text(slot)?;
             let caps = w.capabilities();
-            let legend = u32::from(caps.markers && w.advanced.reference_mode != dashboard_config::ReferenceMode::Off)
-                + if caps.band_labels {
+            let legend = u32::from(caps.markers() && w.advanced.reference_mode != dashboard_config::ReferenceMode::Off)
+                + if caps.band_labels() {
                     w.advanced.bands().len() as u32
                 } else {
                     0
@@ -1148,27 +1171,35 @@ mod cache_tests {
         assert!(expected > 1);
         let mut preview = Preview::new();
         let mut calls = 0;
-        preview
-            .render_diagnostic_with_status(&accepted, &draft, view, PreviewOptions::default(), |_| {
-                calls += 1;
-                if calls == 1 {
-                    CacheIdentityStatus::Exhausted
-                } else {
-                    CacheIdentityStatus::Tracked
-                }
-            })
-            .unwrap();
+        assert_eq!(
+            preview
+                .render_diagnostic_with_status(&accepted, &draft, view, PreviewOptions::default(), |_| {
+                    calls += 1;
+                    if calls == 1 {
+                        CacheIdentityStatus::Exhausted
+                    } else {
+                        CacheIdentityStatus::Tracked
+                    }
+                })
+                .unwrap()
+                .len(),
+            320 * 240 * 4
+        );
         assert_eq!(calls, expected);
         assert_eq!(
             preview.cache_exhaustion_status(),
             CacheExhaustionStatus::from_cause(CacheExhaustionCause::ConfigIssuer)
         );
 
-        preview
-            .render_diagnostic_with_status(&accepted, &draft, view, PreviewOptions::default(), |_| {
-                CacheIdentityStatus::Untracked
-            })
-            .unwrap();
+        assert_eq!(
+            preview
+                .render_diagnostic_with_status(&accepted, &draft, view, PreviewOptions::default(), |_| {
+                    CacheIdentityStatus::Untracked
+                })
+                .unwrap()
+                .len(),
+            320 * 240 * 4
+        );
         assert_eq!(preview.cache_exhaustion_status(), CacheExhaustionStatus::EMPTY);
 
         // Outside-grid geometry now publishes an explicitly bounded validated
@@ -1176,12 +1207,16 @@ mod cache_tests {
         for widget in &mut draft.config.widgets {
             widget.placement.column = u8::MAX;
         }
-        preview
-            .render_diagnostic_with_status(&accepted, &draft, view, PreviewOptions::default(), |safe| {
-                assert!(safe.config().widgets[0].placement.rect().is_some());
-                CacheIdentityStatus::Tracked
-            })
-            .unwrap();
+        assert_eq!(
+            preview
+                .render_diagnostic_with_status(&accepted, &draft, view, PreviewOptions::default(), |safe| {
+                    assert!(safe.config().widgets[0].placement.rect().is_some());
+                    CacheIdentityStatus::Tracked
+                })
+                .unwrap()
+                .len(),
+            320 * 240 * 4
+        );
         assert_eq!(preview.cache_exhaustion_status(), CacheExhaustionStatus::EMPTY);
     }
 }

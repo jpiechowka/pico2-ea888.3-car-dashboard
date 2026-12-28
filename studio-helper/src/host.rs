@@ -13,7 +13,7 @@ pub(crate) fn host() -> (bool, String) {
         SYSTEM_INFO,
     };
     let mut version: OSVERSIONINFOW = unsafe { std::mem::zeroed() };
-    version.dwOSVersionInfoSize = std::mem::size_of::<OSVERSIONINFOW>() as u32;
+    version.dwOSVersionInfoSize = size_of::<OSVERSIONINFOW>() as u32;
     let status = unsafe { RtlGetVersion(&mut version) };
     let mut system: SYSTEM_INFO = unsafe { std::mem::zeroed() };
     unsafe { GetNativeSystemInfo(&mut system) };

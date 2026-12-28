@@ -2,7 +2,7 @@
 use dashboard_helper_protocol::{AttemptId, BuildAttemptState, BuildStorage, Wire};
 use serde::Deserialize;
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 /// Validated storage snapshot or the helper's bounded conflict/unavailability result.
 pub enum BuildStorageView {
     /// Complete validated report with unique attempt IDs.

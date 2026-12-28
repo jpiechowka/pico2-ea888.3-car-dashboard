@@ -4,16 +4,15 @@
 //! See [worker termination](https://html.spec.whatwg.org/multipage/workers.html#dom-worker-terminate).
 use std::sync::Arc;
 
-use dashboard_configurator::artwork_draft::{Number, Numbers};
+use dashboard_configurator::artwork_draft::{Number, Numbers, WorkerSummary};
 use dashboard_startup_tools::{Converted, Fit, GifBackground, MAX_SOURCE_BYTES, Options, Sheet, SourceKind};
-use leptos::leptos_dom::helpers::{TimeoutHandle, set_timeout_with_handle};
 use wasm_bindgen::closure::Closure;
 
 use super::*;
 
 #[derive(Clone)]
 /// Original artwork owner and recorded conversion recipe available for reopening.
-pub struct RetainedSource {
+pub(super) struct RetainedSource {
     /// Immutable artwork handle retaining embedded bytes or an external browser pin.
     pub source: Arc<dashboard_config_tools::project::Artwork>,
     /// Display/file label restored from the accepted recipe.
@@ -21,14 +20,8 @@ pub struct RetainedSource {
     /// Recorded fit, matte and timing; target geometry is recomputed at conversion.
     pub options: Options,
 }
-/// Source width/height pixels, frame count, duration ms, zero-delay count,
-/// resampling flag and effective trim end ms, decoded from bounded worker JSON.
-type WorkerSummary = (u32, u32, u16, u32, u16, bool, u32);
-/// Converted animation bytes and source metadata; asset parser validates bytes separately.
-type WorkerResult = (Vec<u8>, WorkerSummary);
-
 /// Validated worker output and original bytes awaiting transactional project admission.
-pub struct ArtworkImport {
+pub(super) struct ArtworkImport {
     /// Original source bytes, bounded to 8 MiB, shared for project admission.
     pub source: Arc<[u8]>,
     /// Parsed target-sized animation plus worker source/timing summary.
@@ -220,10 +213,18 @@ fn start(
             if data.as_string().as_deref() == Some("ready") {
                 if let Some(source) = pending.take() {
                     let request = js_sys::Object::new();
-                    let _ = js_sys::Reflect::set(&request, &"source".into(), &source);
-                    let _ = js_sys::Reflect::set(&request, &"options".into(), &options_text.clone().into());
-                    let transfer = js_sys::Array::new();
-                    transfer.push(&source);
+                    if !matches!(js_sys::Reflect::set(&request, &"source".into(), &source), Ok(true)) {
+                        state.fail("Could not prepare artwork worker request.");
+                        return;
+                    };
+                    if !matches!(
+                        js_sys::Reflect::set(&request, &"options".into(), &options_text.clone().into()),
+                        Ok(true)
+                    ) {
+                        state.fail("Could not prepare artwork worker request.");
+                        return;
+                    };
+                    let transfer = js_sys::Array::of1(&source);
                     if sender.post_message_with_transfer(&request, &transfer).is_err() {
                         state.fail("Could not send artwork to worker.");
                     }
@@ -241,12 +242,12 @@ fn start(
                 }
                 return;
             }
-            let result = (|| -> Option<WorkerResult> {
+            let result = (|| -> Option<Converted> {
                 let asset = js_sys::Reflect::get(&data, &"asset".into())
                     .ok()?
                     .dyn_into::<js_sys::ArrayBuffer>()
                     .ok()?;
-                if asset.byte_length() as usize > dashboard_configurator::config::startup_asset::MAX_ASSET_BYTES {
+                if asset.byte_length() as usize > startup_asset::MAX_ASSET_BYTES {
                     return None;
                 }
                 let summary = js_sys::Reflect::get(&data, &"summary".into()).ok()?;
@@ -257,23 +258,21 @@ fn start(
                 if summary.length() > 512 {
                     return None;
                 }
-                Some((
-                    js_sys::Uint8Array::new(&asset).to_vec(),
-                    serde_json::from_str(&String::from(summary)).ok()?,
-                ))
+                let metadata = serde_json::from_str::<WorkerSummary>(&String::from(summary)).ok()?;
+                Some(metadata.with_asset(js_sys::Uint8Array::new(&asset).to_vec()))
             })();
-            let Some((asset, (width, height, frames, duration, zero, timing, end))) = result else {
+            let Some(converted) = result else {
                 state.fail("Invalid worker response.");
                 return;
             };
-            if dashboard_configurator::config::startup_asset::Asset::parse(&asset)
-                .map_or(true, |asset| asset.geometry() != options.geometry)
+            if startup_asset::Asset::parse(&converted.asset).map_or(true, |asset| asset.geometry() != options.geometry)
             {
                 state.fail("Converted animation failed validation.");
                 return;
             }
             let file = file.clone();
             let options = options.clone();
+            // The converted payload is bounded and geometry-checked before the original is retained.
             // Terminate before materializing the one original for project acceptance.
             sender.terminate();
             wasm_bindgen_futures::spawn_local(async move {
@@ -300,6 +299,14 @@ fn start(
                 state
                     .message
                     .set("Conversion validated; retaining original in browser storage…".into());
+                let Converted {
+                    source_width: width,
+                    source_height: height,
+                    source_frames: frames,
+                    zero_delay_frames: zero,
+                    timing_changed: timing,
+                    ..
+                } = converted;
                 let finished = Callback::new(move |accepted| {
                     if state.generation.try_get_untracked() != Some(generation) {
                         return;
@@ -322,16 +329,7 @@ fn start(
                 });
                 on_accept.run(ArtworkImport {
                     source: Arc::from(source.to_vec()),
-                    converted: Converted {
-                        asset,
-                        source_width: width,
-                        source_height: height,
-                        source_frames: frames,
-                        source_duration_ms: duration,
-                        zero_delay_frames: zero,
-                        timing_changed: timing,
-                        trim_end_ms: end,
-                    },
+                    converted,
                     options,
                     label,
                     token,
@@ -414,8 +412,7 @@ fn start_retained(
         }
         match result {
             Ok(blob) => {
-                let parts = js_sys::Array::new();
-                parts.push(&blob);
+                let parts = js_sys::Array::of1(&blob);
                 match web_sys::File::new_with_blob_sequence(&parts, &source.label) {
                     Ok(file) => start(ui, state, file, options, on_accept),
                     Err(_) => state.fail("Could not reopen retained original."),
@@ -450,7 +447,7 @@ fn NumericOption(
 /// and exposing optional `retained` originals. Disposal/project changes cancel active
 /// work; conversion settings are validated separately from accepted project state.
 #[component]
-pub fn Panel(
+fn Panel(
     /// Shared project revision and startup geometry used to admit conversion results.
     ui: Ui,
     /// Callback receiving an admitted conversion plus revision-bound import authority.
@@ -482,12 +479,13 @@ pub fn Panel(
         editor: ui.editor,
     };
     on_cleanup(move || state.cancel());
-    Effect::new(move |_| {
+    let effect = Effect::new(move |_| {
         let current = ui.editor.with(Editor::stamp);
         if state.busy.get() && state.stamp.get() != Some(current) {
             state.fail("Project changed; conversion cancelled.");
         }
     });
+    on_cleanup(move || effect.stop());
     view! {<details class="workspace-group startup-artwork"><summary>"Custom artwork"</summary><div class="startup-body">
         <div class="startup-source"><div><strong>{move ||retained.and_then(|r|r.get()).map_or("No original selected".into(), |s|s.label)}</strong><small>{move ||retained.and_then(|r|r.get()).map_or("Choose a PNG or GIF to create your animation".into(), |s|format!("Retained original · {:.1} KiB",s.source.recipe().source_length as f64/1024.0))}</small></div><span class="startup-limit">"SOURCE ≤ 8 MiB"<br/>"DEVICE ≤ 512 KiB"</span></div>
         <p class="hint">{move ||ui.editor.with(|e|{let g=e.startup_profile().effective_splash_orientation(e.preview().config().orientation).geometry();format!("Conversion target: {} × {}. Restoring recorded settings preserves fit, matte and timing; the current Splash shape remains the target.",g.width(),g.height())})}</p>
@@ -548,26 +546,20 @@ pub(super) async fn browser_cases(ui: Ui) -> Result<(), wasm_bindgen::JsValue> {
     ];
     let converted = dashboard_startup_tools::convert(source, &Options::default()).unwrap();
     let valid_reply = js_sys::Object::new();
-    js_sys::Reflect::set(
+    if !js_sys::Reflect::set(
         &valid_reply,
         &"asset".into(),
         &js_sys::Uint8Array::from(converted.asset.as_slice()).buffer(),
-    )?;
-    let summary = serde_json::to_string(&(
-        converted.source_width,
-        converted.source_height,
-        converted.source_frames,
-        converted.source_duration_ms,
-        converted.zero_delay_frames,
-        converted.timing_changed,
-        converted.trim_end_ms,
-    ))
-    .unwrap();
-    js_sys::Reflect::set(&valid_reply, &"summary".into(), &summary.into())?;
+    )? {
+        return Err("Browser rejected property assignment".into());
+    };
+    let summary = serde_json::to_string(&WorkerSummary::from(&converted)).unwrap();
+    if !js_sys::Reflect::set(&valid_reply, &"summary".into(), &summary.into())? {
+        return Err("Browser rejected property assignment".into());
+    };
     let valid_init = web_sys::MessageEventInit::new();
     valid_init.set_data(&valid_reply);
-    let parts = js_sys::Array::new();
-    parts.push(&js_sys::Uint8Array::from(source));
+    let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(source));
     let file = web_sys::File::new_with_u8_array_sequence(&parts, "red-pixel.png")?;
     let accepted_callbacks = RwSignal::new(0usize);
     let observed = accepted_callbacks;
@@ -581,7 +573,9 @@ pub(super) async fn browser_cases(ui: Ui) -> Result<(), wasm_bindgen::JsValue> {
     let worker = state.job.with_value(|job| job.as_ref().unwrap().worker.clone());
     let init = web_sys::MessageEventInit::new();
     init.set_data(&"malformed".into());
-    worker.dispatch_event(&web_sys::MessageEvent::new_with_event_init_dict("message", &init)?.into())?;
+    if !worker.dispatch_event(&web_sys::MessageEvent::new_with_event_init_dict("message", &init)?.into())? {
+        return Err("Browser test event was cancelled".into());
+    };
     tick().await;
     if state.busy.get_untracked() || state.job.with_value(|job| job.is_some()) {
         return Err("malformed worker reply did not clean up job".into());
@@ -590,13 +584,17 @@ pub(super) async fn browser_cases(ui: Ui) -> Result<(), wasm_bindgen::JsValue> {
     until(|| state.job.with_value(|job| job.is_some())).await;
     let worker = state.job.with_value(|job| job.as_ref().unwrap().worker.clone());
     // Positive control: a complete current response reaches the real acceptance callback.
-    worker.dispatch_event(&web_sys::MessageEvent::new_with_event_init_dict("message", &valid_init)?.into())?;
+    if !worker.dispatch_event(&web_sys::MessageEvent::new_with_event_init_dict("message", &valid_init)?.into())? {
+        return Err("Browser test event was cancelled".into());
+    };
     until(|| accepted_callbacks.get_untracked() == 1).await;
     start(ui, state, file.clone(), Options::default(), callback);
     until(|| state.job.with_value(|job| job.is_some())).await;
     let worker = state.job.with_value(|job| job.as_ref().unwrap().worker.clone());
     state.cancel();
-    worker.dispatch_event(&web_sys::MessageEvent::new_with_event_init_dict("message", &valid_init)?.into())?;
+    if !worker.dispatch_event(&web_sys::MessageEvent::new_with_event_init_dict("message", &valid_init)?.into())? {
+        return Err("Browser test event was cancelled".into());
+    };
     if state.busy.get_untracked() {
         return Err("late cancelled message reactivated job".into());
     }
@@ -604,15 +602,20 @@ pub(super) async fn browser_cases(ui: Ui) -> Result<(), wasm_bindgen::JsValue> {
     until(|| state.job.with_value(|job| job.is_some())).await;
     let worker = state.job.with_value(|job| job.as_ref().unwrap().worker.clone());
     ui.editor.update(|e| {
-        e.set_raw(
-            e.field_token(),
-            RawField::ViewName(e.selection().view),
-            "Worker race".into(),
-        )
-        .unwrap();
+        assert_eq!(
+            e.set_raw(
+                e.field_token(),
+                RawField::ViewName(e.selection().view),
+                "Worker race".into(),
+            )
+            .unwrap(),
+            e.revision()
+        );
     });
     let accepted = ui.editor.with_untracked(Editor::accepted_config_key);
-    worker.dispatch_event(&web_sys::MessageEvent::new_with_event_init_dict("message", &valid_init)?.into())?;
+    if !worker.dispatch_event(&web_sys::MessageEvent::new_with_event_init_dict("message", &valid_init)?.into())? {
+        return Err("Browser test event was cancelled".into());
+    };
     tick().await;
     if accepted_callbacks.get_untracked() != 1
         || !state.message.get().contains("Project changed")
@@ -643,4 +646,13 @@ pub(super) async fn browser_cases(ui: Ui) -> Result<(), wasm_bindgen::JsValue> {
     let lease = originals::Materialization::acquire()?;
     drop(lease);
     Ok(())
+}
+
+/// Return the Panel view with `ui`, `on_accept`, `retained` bound to this mount.
+pub(super) fn panel(
+    ui: Ui,
+    on_accept: Callback<ArtworkImport>,
+    retained: Signal<Option<RetainedSource>>,
+) -> impl IntoView {
+    view! { <Panel ui on_accept retained/> }
 }

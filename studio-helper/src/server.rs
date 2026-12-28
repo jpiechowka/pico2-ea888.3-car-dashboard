@@ -15,8 +15,8 @@ use crate::jobs::JobStore;
 use crate::jobs::logs::{LogInput, StreamFramer};
 mod http;
 mod operations;
-use http::*;
-use operations::*;
+use self::http::*;
+use self::operations::*;
 
 /// Fixed loopback listener and exact accepted Host authority.
 const AUTHORITY: &str = "127.0.0.1:8765";
@@ -195,12 +195,14 @@ async fn dispatch(
         }
         let mut r = response(StatusCode::NO_CONTENT, json!(null), origin);
         *r.body_mut() = Body::empty();
-        r.headers_mut()
-            .insert("access-control-allow-methods", HeaderValue::from_static("GET, POST"));
-        r.headers_mut().insert(
-            "access-control-allow-headers",
+        r.headers_mut().extend([(
+            Some(axum::http::HeaderName::from_static("access-control-allow-methods")),
+            HeaderValue::from_static("GET, POST"),
+        )]);
+        r.headers_mut().extend([(
+            Some(axum::http::HeaderName::from_static("access-control-allow-headers")),
             HeaderValue::from_static("X-Studio-Connect, X-Studio-Capability, Content-Type"),
-        );
+        )]);
         return r;
     }
     let connecting = path == "/api/v1/connect" && method == Method::POST;
@@ -473,16 +475,18 @@ async fn dispatch(
                 }
                 if parts[5] == "uf2" {
                     let mut r = response(StatusCode::OK, json!(null), origin);
-                    r.headers_mut()
-                        .insert("content-type", HeaderValue::from_static("application/octet-stream"));
-                    r.headers_mut().insert(
-                        "content-disposition",
+                    r.headers_mut().extend([(
+                        Some(axum::http::HeaderName::from_static("content-type")),
+                        HeaderValue::from_static("application/octet-stream"),
+                    )]);
+                    r.headers_mut().extend([(
+                        Some(axum::http::HeaderName::from_static("content-disposition")),
                         HeaderValue::from_static("attachment; filename=dashboard.uf2"),
-                    );
-                    r.headers_mut().insert(
-                        "content-length",
+                    )]);
+                    r.headers_mut().extend([(
+                        Some(axum::http::HeaderName::from_static("content-length")),
                         HeaderValue::from_str(&artifact.uf2.len().to_string()).unwrap(),
-                    );
+                    )]);
                     *r.body_mut() = Body::from(axum::body::Bytes::from_owner(artifact.uf2));
                     return r;
                 }
@@ -569,16 +573,21 @@ async fn serve_async(state: Arc<State>) -> Result<(), String> {
                 };
                 let Ok(permit) = permits.clone().try_acquire_owned() else { drop(socket); continue; };
                 let service = hyper_util::service::TowerToHyperService::new(router.clone());
-                connections.spawn(async move {
+                // The JoinSet owns cancellation and joining for every accepted socket.
+                drop(connections.spawn(async move {
                     let _permit = permit;
                     let mut http = hyper::server::conn::http1::Builder::new();
-                    http.timer(hyper_util::rt::TokioTimer::new())
+                    let connection = http.timer(hyper_util::rt::TokioTimer::new())
                         .header_read_timeout(Duration::from_secs(10))
                         .max_headers(64).max_header_size(16384).max_buf_size(16384)
-                        .keep_alive(false).half_close(false);
-                    let connection = http.serve_connection(hyper_util::rt::TokioIo::new(socket), service);
-                    let _ = tokio::time::timeout(Duration::from_secs(30), connection).await;
-                });
+                        .keep_alive(false).half_close(false)
+                        .serve_connection(hyper_util::rt::TokioIo::new(socket), service);
+                    match tokio::time::timeout(Duration::from_secs(30), connection).await {
+                        Ok(Ok(())) => {}
+                        Ok(Err(_protocol)) => crate::terminal::event(true, "HTTP", "Local connection failed"),
+                        Err(_elapsed) => crate::terminal::event(true, "HTTP", "Connection deadline expired"),
+                    }
+                }));
             }
         }
         if let Ok(inner) = state.inner.lock() {
@@ -598,7 +607,9 @@ async fn serve_async(state: Arc<State>) -> Result<(), String> {
         inner.stopping = true;
         for job in inner.jobs.summaries() {
             if !job.events_closed {
-                let _ = inner.jobs.cancel(&job.job_id);
+                if inner.jobs.cancel(&job.job_id).is_err() {
+                    listener_error = Some("Job cancellation failed during shutdown".into());
+                }
             }
         }
         crate::process::request_cancel();
@@ -678,13 +689,14 @@ mod tests {
             dispatch(state.clone(), unauthenticated).await.status(),
             StatusCode::FORBIDDEN
         );
-        state
+        let active = state
             .inner
             .lock()
             .unwrap()
             .jobs
             .start(JobId::new("2".repeat(32)).unwrap(), OperationKind::Build, None)
             .unwrap();
+        assert!(!active.events_closed);
         let authorized = Request::builder()
             .method("POST")
             .uri("/api/v1/flash-attempts/cleanup")
@@ -715,13 +727,14 @@ mod tests {
             dispatch(state.clone(), unauthenticated).await.status(),
             StatusCode::FORBIDDEN
         );
-        state
+        let active = state
             .inner
             .lock()
             .unwrap()
             .jobs
             .start(JobId::new("2".repeat(32)).unwrap(), OperationKind::Build, None)
             .unwrap();
+        assert!(!active.events_closed);
         let authorized = Request::builder()
             .method("POST")
             .uri("/api/v1/build-attempts/cleanup")

@@ -35,7 +35,10 @@ fn process_channel_bounds_logs_without_blocking_control() {
     }
     let mut store = JobStore::new(SessionId::new("a".repeat(32)).unwrap());
     let id = JobId::new("b".repeat(32)).unwrap();
-    store.start(id.clone(), OperationKind::DeviceScan, None).unwrap();
+    assert_eq!(
+        store.start(id.clone(), OperationKind::DeviceScan, None).unwrap().job_id,
+        id
+    );
     store.cancel(&id).unwrap();
     assert!(store.summaries()[0].cancel_requested);
     let loss = rx.take_loss();

@@ -7,7 +7,7 @@ use dashboard_config_tools::project as p;
 /// Returns a valid maximum-size four-frame EASA with recipe `label` and distinct source
 /// identity `original_tag`, externalized without browser storage. The seven-byte GIF-like
 /// source is identity evidence only, not a decodable original. Panics on fixture drift.
-pub fn artwork(
+pub(super) fn artwork(
     label: &str,
     original_tag: u8,
 ) -> Arc<p::Artwork> {
@@ -29,7 +29,7 @@ pub fn artwork(
     payloads.push(compressed);
     let mut bytes = vec![0; HEADER_BYTES + ENTRY_BYTES * 4];
     bytes[..8].copy_from_slice(MAGIC);
-    bytes[8..10].copy_from_slice(&dashboard_config::startup_asset::VERSION.to_le_bytes());
+    bytes[8..10].copy_from_slice(&VERSION.to_le_bytes());
     bytes[10..12].copy_from_slice(&(HEADER_BYTES as u16).to_le_bytes());
     bytes[12..16].copy_from_slice(&(MAX_ASSET_BYTES as u32).to_le_bytes());
     bytes[16..18].copy_from_slice(&(WIDTH as u16).to_le_bytes());
@@ -49,7 +49,7 @@ pub fn artwork(
     assert_eq!(bytes.len(), MAX_ASSET_BYTES);
     let crc = asset_crc32(&bytes).unwrap();
     bytes[28..32].copy_from_slice(&crc.to_le_bytes());
-    Asset::parse(&bytes).unwrap();
+    assert_eq!(Asset::parse(&bytes).map(Asset::frame_count), Ok(4));
     let source: Arc<[u8]> = Arc::from([b"GIF89a".as_slice(), &[original_tag]].concat());
     let recipe = p::Recipe {
         geometry: dashboard_config::Geometry::Landscape,

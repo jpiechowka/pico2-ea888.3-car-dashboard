@@ -19,7 +19,6 @@ use dashboard_helper_protocol::{
     ProjectUploadResponse,
     Wire,
 };
-use leptos::leptos_dom::helpers::{TimeoutHandle, set_timeout_with_handle};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{AbortController, Request};
 
@@ -62,7 +61,7 @@ struct ViewState {
 }
 /// Browser-owned helper request chain, immutable build snapshot and explicit device authority.
 #[derive(Clone, Copy)]
-pub struct State {
+pub(super) struct State {
     /// Reactive observations rendered by helper panels.
     view: RwSignal<ViewState>,
     /// Ephemeral capability and helper session identity.
@@ -101,7 +100,7 @@ pub struct State {
 impl State {
     /// Returns disconnected helper state with no capability, device acknowledgment or
     /// selected operation; creating state performs no network request.
-    pub fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             view: RwSignal::new(ViewState {
                 message: "Start the local helper, then connect explicitly.".into(),
@@ -128,7 +127,7 @@ impl State {
 
     /// Registers owner cleanup to stop the poll timer, abort browser transport and
     /// retire pending capabilities/selections; native jobs continue until explicitly cancelled.
-    pub fn install(self) {
+    pub(super) fn install(self) {
         on_cleanup(move || {
             if let Some(Some(timer)) = self.timer.try_get_value() {
                 timer.clear();
@@ -137,13 +136,27 @@ impl State {
                 abort.abort();
             }
             let _ = self.epoch.try_update_value(|e| *e = e.saturating_add(1));
-            let _ = self.connection.try_set_value(None);
-            let _ = self.prepared.try_set_value(None);
-            let _ = self.uploaded.try_set_value(None);
-            let _ = self.download.try_set_value(None);
-            let _ = self.flashing.try_set_value(None);
-            let _ = self.removing.try_set_value(None);
-            let _ = self.removing_build.try_set_value(None);
+            if !self.connection.is_disposed() {
+                self.connection.set_value(None);
+            };
+            if !self.prepared.is_disposed() {
+                self.prepared.set_value(None);
+            };
+            if !self.uploaded.is_disposed() {
+                self.uploaded.set_value(None);
+            };
+            if !self.download.is_disposed() {
+                self.download.set_value(None);
+            };
+            if !self.flashing.is_disposed() {
+                self.flashing.set_value(None);
+            };
+            if !self.removing.is_disposed() {
+                self.removing.set_value(None);
+            };
+            if !self.removing_build.is_disposed() {
+                self.removing_build.set_value(None);
+            };
         });
     }
 }
@@ -711,7 +724,7 @@ fn send(
 
 /// Advances `ui`'s checked build-options revision; exhaustion becomes None and
 /// disables further builds until state is recreated.
-pub fn options_changed(ui: Ui) {
+pub(super) fn options_changed(ui: Ui) {
     ui.helper
         .options_revision
         .update(|value| *value = value.and_then(|v| v.checked_add(1)));
@@ -724,7 +737,7 @@ fn operation_unavailable(ui: Ui) -> bool {
 }
 /// Returns whether `ui` lacks idle helper authority, available option identity,
 /// admitted editor state or normalized build options.
-pub fn build_disabled(ui: Ui) -> bool {
+pub(super) fn build_disabled(ui: Ui) -> bool {
     let state = ui.helper;
     operation_unavailable(ui)
         || state.options_revision.get().is_none()
@@ -734,7 +747,7 @@ pub fn build_disabled(ui: Ui) -> bool {
 /// Captures `ui`'s accepted project/options and starts its upload only when enabled;
 /// capture errors preserve the project and report a message. Later steps reauthorize
 /// that frozen snapshot before submitting a native build.
-pub fn start_build(ui: Ui) {
+pub(super) fn start_build(ui: Ui) {
     if build_disabled(ui) {
         return;
     }
@@ -788,7 +801,7 @@ fn stage_label(stage: dashboard_helper_protocol::StageId) -> String {
 /// Returns connection, explicit operation, stage/outcome and retained-log controls
 /// for `ui`; reconnect restores observation without restarting an interrupted write.
 #[component]
-pub fn Panel(
+fn Panel(
     /// Shared helper connection, request-chain and explicit build/flash action state.
     ui: Ui
 ) -> impl IntoView {
@@ -803,16 +816,16 @@ pub fn Panel(
             <p class="helper-status" role="status"><span class="chip">{move ||if state.busy.get(){"COMMUNICATING"}else if state.view.with(|v|v.connected){"CONNECTED"}else{"DISCONNECTED"}}</span>{move ||state.view.with(|v|v.message.clone())}</p>
             <small class="build-note">"Open Studio at localhost:8080 or 127.0.0.1:8080. The connection stays in memory. Reloading the page does not cancel a native job; reconnect to resume its status."</small>
             {move ||state.view.with(|v|v.feed.summary.clone()).map(|job|view!{<div class="helper-stages">{job.stages.iter().map(|s|view!{<div><strong>{stage_label(s.stage)}</strong><span>{format!("{:?}",s.state)}</span><small>{s.reason.as_ref().map(|r|r.as_str().to_string()).unwrap_or_default()}</small></div>}).collect_view()}</div>})}
-            {move ||state.view.with(|v|v.report.clone()).map(|report|view!{<prerequisites::Results report/>})}
+            {move ||state.view.with(|v|v.report.clone()).map(|report|view!{{prerequisites::results(report)}})}
             {move ||state.view.with(|v|v.feed.summary.clone()).filter(|job|job.operation==dashboard_helper_protocol::OperationKind::Flash).map(|job| {
                 use dashboard_helper_protocol::WriteOutcome;
                 let status=match job.write_outcome {WriteOutcome::NotStarted=>"No write started",WriteOutcome::InProgress=>"Write in progress",WriteOutcome::TransferredUnverified=>"Transferred · verification pending",WriteOutcome::Verified=>"Written bytes verified",WriteOutcome::Unknown=>"Write result unknown · inspect before retrying"};
                 view!{<div class="helper-write-outcome" role="status"><strong>{status}</strong><small>"A successful reboot request does not prove that the firmware is running correctly. Check the physical display afterward."</small></div>}
             })}
-            <devices::Panel ui/>
-            <artifacts::Panel ui/>
-            <history::Panel ui/>
-            <storage::Panel ui/>
+            {devices::panel(ui)}
+            {artifacts::panel(ui)}
+            {history::panel(ui)}
+            {storage::panel(ui)}
             <details class="build-disclosure" open><summary>"Job logs"</summary><p>{move ||state.view.with(|v|format!("{} retained events · {} omitted by bounded history",v.feed.events.len(),v.feed.omitted))}</p><div class="helper-log" role="log" aria-live="off">{move ||state.view.with(|v|v.feed.events.iter().map(|e|view!{<div class=match e.level{dashboard_helper_protocol::Level::Error=>"error",dashboard_helper_protocol::Level::Warning=>"warning",_=>"info"}><span>{format!("{:>6} ms",e.elapsed_ms)}</span><code>{e.text.as_str().to_string()}</code></div>}).collect_view())}</div>
                 <button disabled=move ||state.view.with(|v|v.feed.events.is_empty()) on:click=move |_|{let text=state.view.with_untracked(|v|v.feed.events.iter().map(|e|format!("{} ms {:?} {}",e.elapsed_ms,e.level,e.text.as_str())).collect::<Vec<_>>().join("\n"));if io::download(ui,"studio-helper.log","text/plain;charset=utf-8",text.as_bytes()).is_err(){state.view.update(|v|v.message="Could not download job logs.".into());}}>"Download logs"</button>
             </details>
@@ -822,7 +835,7 @@ pub fn Panel(
 
 /// Returns `ui`'s live connected generation, or None when disconnected/disposed;
 /// the relay owns its queue and cancellation lease without acquiring helper authority.
-pub fn relay_epoch(ui: Ui) -> Option<u64> {
+pub(super) fn relay_epoch(ui: Ui) -> Option<u64> {
     if ui.helper.view.try_with(|v| v.connected).unwrap_or(false) {
         ui.helper.epoch.try_get_value()
     } else {
@@ -832,7 +845,7 @@ pub fn relay_epoch(ui: Ui) -> Option<u64> {
 /// Returns the bounded diagnostic reply after posting `body` through `ui` at
 /// `epoch`, using caller-owned `abort`. Rejects bodies over 16 KiB, changed connections,
 /// request/header failures and transport errors; caller owns deadline and reply parsing.
-pub async fn relay_post(
+pub(super) async fn relay_post(
     ui: Ui,
     epoch: u64,
     body: &[u8],
@@ -874,22 +887,27 @@ pub async fn relay_post(
 /// Returns success when disconnected, truncated and aborted streams are rejected
 /// using isolated test-origin endpoints; setup or assertion failures return JS errors.
 pub(super) async fn browser_cases() -> Result<(), wasm_bindgen::JsValue> {
-    let abort = web_sys::AbortController::new()?;
-    let init = transport::request_init("GET", &abort);
+    let abort = AbortController::new()?;
+    let init = request_init("GET", &abort);
     let origin = web_sys::window().unwrap().location().origin()?;
-    let request = web_sys::Request::new_with_str_and_init(&format!("{origin}/__disconnect"), &init)?;
-    let result = transport::fetch_bounded(&request, 1024, false).await;
+    let request = Request::new_with_str_and_init(&format!("{origin}/__disconnect"), &init)?;
+    let result = fetch_bounded(&request, 1024, false).await;
     if result.is_ok() {
         return Err("disconnected helper reported success".into());
     }
-    let partial = web_sys::Request::new_with_str_and_init(&format!("{origin}/__partial"), &init)?;
-    if transport::fetch_bounded(&partial, 1024, false).await != Err("Helper response was interrupted") {
+    let partial = Request::new_with_str_and_init(&format!("{origin}/__partial"), &init)?;
+    if fetch_bounded(&partial, 1024, false).await != Err("Helper response was interrupted") {
         return Err("truncated helper response was accepted or misclassified".into());
     }
     abort.abort();
-    let result = transport::fetch_bounded(&request, 1024, false).await;
+    let result = fetch_bounded(&request, 1024, false).await;
     if result.is_ok() {
         return Err("aborted helper request reported success".into());
     }
     Ok(())
+}
+
+/// Return the Panel view with `ui` bound to this mount.
+pub(super) fn panel(ui: Ui) -> impl IntoView {
+    view! { <Panel ui/> }
 }

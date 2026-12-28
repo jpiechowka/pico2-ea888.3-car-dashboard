@@ -41,26 +41,34 @@ fn display_identity_tracks_complete_content_and_live_readiness() {
     let mut c = ArtifactDisplayCache::default();
     let initial = oracle(&mut c, &e, &s).unwrap();
     let widget = e.preview().config().widgets[0].id;
-    e.select(Selection {
-        view: e.selection().view,
-        widget: Some(widget),
-    })
-    .unwrap();
+    assert_eq!(
+        e.select(Selection {
+            view: e.selection().view,
+            widget: Some(widget),
+        }),
+        Ok(e.revision())
+    );
     assert_eq!(oracle(&mut c, &e, &s), Some(initial.clone()));
     let stamp = e.stamp();
     let json = e.open_json().unwrap();
-    e.set_json_text(json, "{".into()).unwrap();
+    let parse_token = e.set_json_text(json, "{".into()).unwrap();
+    assert!(e.json_draft().is_some_and(|draft| draft.is_current_parse(parse_token)));
     assert_eq!(e.stamp(), stamp);
     assert!(oracle(&mut c, &e, &s).is_none());
     e.discard_json().unwrap();
     assert_eq!(oracle(&mut c, &e, &s), Some(initial.clone()));
-    e.set_startup_number(e.stamp(), StartupNumber::SplashMilliseconds, "bad")
-        .unwrap();
+    assert_eq!(
+        e.set_startup_number(e.stamp(), StartupNumber::SplashMilliseconds, "bad"),
+        Ok(e.revision())
+    );
     assert!(oracle(&mut c, &e, &s).is_none());
-    e.discard_startup_timing(e.stamp()).unwrap();
-    e.set_raw(e.field_token(), RawField::ViewName(1), "".into()).unwrap();
+    assert_eq!(e.discard_startup_timing(e.stamp()), Ok(e.revision()));
+    assert_eq!(
+        e.set_raw(e.field_token(), RawField::ViewName(1), "".into()),
+        Ok(e.revision())
+    );
     assert!(oracle(&mut c, &e, &s).is_none());
-    e.discard_raw().unwrap();
+    assert_eq!(e.discard_raw(), Ok(e.revision()));
     let pointer = e.begin_pointer(1, PointerTarget::Widget(widget)).unwrap();
     assert!(oracle(&mut c, &e, &s).is_none());
     e.cancel_pointer(pointer).unwrap();
@@ -69,29 +77,32 @@ fn display_identity_tracks_complete_content_and_live_readiness() {
     e.cancel_import(import).unwrap();
     let mut profile = e.startup_profile();
     profile.duration_ms += 1;
-    e.set_startup_profile(profile).unwrap();
+    assert_eq!(e.set_startup_profile(profile), Ok(e.revision()));
     assert_ne!(oracle(&mut c, &e, &s), Some(initial.clone()));
-    e.undo().unwrap();
+    assert_eq!(e.undo(), Ok(e.revision()));
     assert_eq!(oracle(&mut c, &e, &s), Some(initial.clone()));
-    e.redo().unwrap();
-    oracle(&mut c, &e, &s);
-    e.apply(Edit::SetReducedMotion(true)).unwrap();
-    oracle(&mut c, &e, &s);
+    assert_eq!(e.redo(), Ok(e.revision()));
+    assert!(oracle(&mut c, &e, &s).is_some());
+    assert_eq!(e.apply(Edit::SetReducedMotion(true)), Ok(e.revision()));
+    assert!(oracle(&mut c, &e, &s).is_some());
     s.options.full_frame = true;
-    oracle(&mut c, &e, &s);
+    assert!(oracle(&mut c, &e, &s).is_some());
     s.select("custom").unwrap();
     assert!(oracle(&mut c, &e, &s).is_none());
     s.options.expert = true;
-    oracle(&mut c, &e, &s);
+    assert!(oracle(&mut c, &e, &s).is_some());
     s.cpu.set("oops");
     assert!(oracle(&mut c, &e, &s).is_none());
     s.cpu.set("150000000");
-    oracle(&mut c, &e, &s);
+    assert!(oracle(&mut c, &e, &s).is_some());
     let bytes = Editor::default().export_binary().unwrap();
     let import = e.begin_import().unwrap();
-    e.complete_import(import, ImportFormat::Binary, &bytes).unwrap();
-    oracle(&mut c, &e, &s);
-    oracle(&mut c, &Editor::default(), &s);
+    assert_eq!(
+        e.complete_import(import, ImportFormat::Binary, &bytes),
+        Ok(e.revision())
+    );
+    assert!(oracle(&mut c, &e, &s).is_some());
+    assert!(oracle(&mut c, &Editor::default(), &s).is_some());
 }
 #[test]
 /// Recipe label, source identity and converted-pixel changes invalidate hashes; undo and
@@ -101,7 +112,7 @@ fn artwork_recipe_original_identity_and_undo_never_reuse_old_hashes() {
     let s = BuildSelection::default();
     let mut c = ArtifactDisplayCache::default();
     let asset = fixture::artwork("one", 1);
-    e.set_artwork_if_current(e.stamp(), asset.clone()).unwrap();
+    assert_eq!(e.set_artwork_if_current(e.stamp(), asset.clone()), Ok(e.revision()));
     let first = oracle(&mut c, &e, &s).unwrap();
     let mut recipe = asset.recipe().clone();
     recipe.label = "two".into();
@@ -109,11 +120,14 @@ fn artwork_recipe_original_identity_and_undo_never_reuse_old_hashes() {
     let changed = std::sync::Arc::new(
         dashboard_config_tools::project::Artwork::new(asset.converted_arc(), recipe, None).unwrap(),
     );
-    e.set_artwork_if_current(e.stamp(), changed).unwrap();
+    assert_eq!(e.set_artwork_if_current(e.stamp(), changed), Ok(e.revision()));
     assert_ne!(oracle(&mut c, &e, &s), Some(first.clone()));
-    e.undo().unwrap();
+    assert_eq!(e.undo(), Ok(e.revision()));
     assert_eq!(oracle(&mut c, &e, &s), Some(first.clone()));
-    e.set_artwork_if_current(e.stamp(), fixture::artwork("one", 2)).unwrap();
+    assert_eq!(
+        e.set_artwork_if_current(e.stamp(), fixture::artwork("one", 2)),
+        Ok(e.revision())
+    );
     assert_ne!(oracle(&mut c, &e, &s), Some(first));
     assert!(e.startup_artwork().unwrap().original().is_none());
     let mut pixels = asset.converted().to_vec();
@@ -127,12 +141,12 @@ fn artwork_recipe_original_identity_and_undo_never_reuse_old_hashes() {
     recipe.original_included = false;
     let changed =
         std::sync::Arc::new(dashboard_config_tools::project::Artwork::new(pixels.into(), recipe, None).unwrap());
-    e.set_artwork_if_current(e.stamp(), changed).unwrap();
-    oracle(&mut c, &e, &s);
+    assert_eq!(e.set_artwork_if_current(e.stamp(), changed), Ok(e.revision()));
+    assert!(oracle(&mut c, &e, &s).is_some());
     let saved = e
         .export_project(dashboard_config_tools::project::ExportMode::ConvertedOnly)
         .unwrap();
     let token = e.begin_import().unwrap();
-    e.complete_project_import(token, &saved).unwrap();
-    oracle(&mut c, &e, &s);
+    assert_eq!(e.complete_project_import(token, &saved), Ok(e.revision()));
+    assert!(oracle(&mut c, &e, &s).is_some());
 }

@@ -9,12 +9,16 @@ use super::*;
 /// scheduling may take longer.
 pub(super) async fn tick() {
     let promise = js_sys::Promise::new(&mut |resolve, _| {
-        web_sys::window()
-            .unwrap()
-            .set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 10)
-            .unwrap();
+        assert!(
+            (web_sys::window()
+                .unwrap()
+                .set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 10)
+                .unwrap())
+                > 0,
+            "test timer was not scheduled"
+        );
     });
-    JsFuture::from(promise).await.unwrap();
+    assert!(JsFuture::from(promise).await.unwrap().is_undefined());
 }
 /// Polls `ready` at most 500 times with timer yields; panics on exhaustion. The nominal five-second budget excludes
 /// browser scheduling delays.
@@ -72,16 +76,26 @@ pub(super) fn launch(ui: Ui) {
         let init = web_sys::RequestInit::new();
         init.set_method("POST");
         init.set_body(&JsValue::from_str(&text));
-        let _ = JsFuture::from(web_sys::window().unwrap().fetch_with_str_and_init("/__result", &init)).await;
+        if JsFuture::from(web_sys::window().unwrap().fetch_with_str_and_init("/__result", &init))
+            .await
+            .is_err()
+        {
+            web_sys::console::warn_1(&"Browser test report delivery failed".into());
+        };
     });
 }
-/// Posts `label` to the isolated server progress endpoint; ignores fetch failures and returns after the request
+/// Posts `label` to the isolated server progress endpoint; reports fetch failures and returns after the request
 /// settles. Panics without a browser window.
 pub(super) async fn progress(label: &str) {
     let init = web_sys::RequestInit::new();
     init.set_method("POST");
     init.set_body(&label.into());
-    let _ = JsFuture::from(web_sys::window().unwrap().fetch_with_str_and_init("/__progress", &init)).await;
+    if JsFuture::from(web_sys::window().unwrap().fetch_with_str_and_init("/__progress", &init))
+        .await
+        .is_err()
+    {
+        web_sys::console::warn_1(&"Browser test report delivery failed".into());
+    };
 }
 /// Runs storage, worker, helper fixture, canvas-failure and real DOM regressions against `ui`; returns the first
 /// JavaScript/assertion failure. Mutates isolated test storage and editor state, with no physical device operations.
@@ -92,8 +106,10 @@ async fn run(ui: Ui) -> Result<(), JsValue> {
     // A successful request followed by abort must never masquerade as a commit.
     let db = idb::database().await?;
     let tx = db.transaction_with_str_and_mode(idb::PROJECTS, web_sys::IdbTransactionMode::Readwrite)?;
-    tx.object_store(idb::PROJECTS)?
-        .put_with_key(&"old".into(), &"abort-case".into())?;
+    drop(
+        tx.object_store(idb::PROJECTS)?
+            .put_with_key(&"old".into(), &"abort-case".into())?,
+    );
     idb::settled(&tx).await?;
     let tx = db.transaction_with_str_and_mode(idb::PROJECTS, web_sys::IdbTransactionMode::Readwrite)?;
     let put = tx
@@ -135,9 +151,13 @@ async fn run(ui: Ui) -> Result<(), JsValue> {
     let previous = js_sys::Reflect::get(&context, &"putImageData".into())?;
     let failure =
         Closure::<dyn FnMut() -> Result<(), JsValue>>::new(|| Err(JsValue::from_str("injected canvas write failure")));
-    js_sys::Reflect::set(&context, &"putImageData".into(), failure.as_ref())?;
+    if !js_sys::Reflect::set(&context, &"putImageData".into(), failure.as_ref())? {
+        return Err("Browser rejected property assignment".into());
+    };
     let result = ui.write_canvas(&vec![0; 320 * 240 * 4], Geometry::Landscape, PreviewMode::Appearance);
-    js_sys::Reflect::set(&context, &"putImageData".into(), &previous)?;
+    if !js_sys::Reflect::set(&context, &"putImageData".into(), &previous)? {
+        return Err("Browser rejected property assignment".into());
+    };
     check(result == Err(RenderIssue::CanvasDraw), "canvas failure was swallowed")?;
     check(!ui.canvas_current(), "failed pixels published interactive targets")?;
     progress("RUN DOM repair").await;
@@ -145,7 +165,7 @@ async fn run(ui: Ui) -> Result<(), JsValue> {
     progress("RUN persistent panels and startup draft").await;
     persistent_panel_cases(ui).await?;
     progress("RUN BLE DOM and protocol fixtures").await;
-    super::ble_browser_tests::run(ui).await?;
+    ble_browser_tests::run(ui).await?;
     progress("RUN occupancy geometry").await;
     occupancy_cases(ui).await?;
     progress("RUN inspected widget geometry").await;
@@ -159,7 +179,6 @@ async fn run(ui: Ui) -> Result<(), JsValue> {
 /// Replaces `ui` with isolated in-memory fixtures and returns the first failure.
 async fn inspected_geometry_cases(ui: Ui) -> Result<(), JsValue> {
     use dashboard_configurator::config::View;
-    use dashboard_configurator::workspace::Command;
 
     let doc = web_sys::window().unwrap().document().unwrap();
     for (selected_shape, widget_shape, columns, rows) in [
@@ -191,12 +210,15 @@ async fn inspected_geometry_cases(ui: Ui) -> Result<(), JsValue> {
                 .unwrap();
             let mut editor = Editor::new(raw).unwrap();
             if state == 1 {
-                editor
-                    .select(Selection {
-                        view: 2,
-                        widget: Some(41),
-                    })
-                    .unwrap();
+                assert_eq!(
+                    editor
+                        .select(Selection {
+                            view: 2,
+                            widget: Some(41),
+                        })
+                        .unwrap(),
+                    editor.revision()
+                );
             } else if state == 2 {
                 check(
                     editor
@@ -255,7 +277,9 @@ async fn inspected_geometry_cases(ui: Ui) -> Result<(), JsValue> {
                     )?;
                 }
                 select.set_value(&(count - 1).to_string());
-                select.dispatch_event(&web_sys::Event::new("change")?)?;
+                if !select.dispatch_event(&web_sys::Event::new("change")?)? {
+                    return Err("Browser test event was cancelled".into());
+                };
                 tick().await;
             }
             check(
@@ -410,7 +434,9 @@ async fn dom_cases(ui: Ui) -> Result<(), JsValue> {
         "view field did not receive focus",
     )?;
     input.set_value("THIS VIEW NAME IS FAR TOO LONG TO BE VALID");
-    input.dispatch_event(&web_sys::Event::new("input")?)?;
+    if !input.dispatch_event(&web_sys::Event::new("input")?)? {
+        return Err("Browser test event was cancelled".into());
+    };
     tick().await;
     check(
         ui.editor.with_untracked(Editor::has_invalid_draft),
@@ -422,7 +448,9 @@ async fn dom_cases(ui: Ui) -> Result<(), JsValue> {
     )?;
     check(ui.snapshot_blocked(), "invalid DOM input enabled export")?;
     input.set_value("Repaired");
-    input.dispatch_event(&web_sys::Event::new("input")?)?;
+    if !input.dispatch_event(&web_sys::Event::new("input")?)? {
+        return Err("Browser test event was cancelled".into());
+    };
     input.blur()?;
     tick().await;
     check(
@@ -436,7 +464,9 @@ async fn dom_cases(ui: Ui) -> Result<(), JsValue> {
         .dyn_into::<web_sys::HtmlSelectElement>()?;
     for tag in [6u8, 7, 8, 9, 10, 0] {
         picker.set_value(&tag.to_string());
-        picker.dispatch_event(&web_sys::Event::new("change")?)?;
+        if !picker.dispatch_event(&web_sys::Event::new("change")?)? {
+            return Err("Browser test event was cancelled".into());
+        };
         tick().await;
         check(
             ui.editor.with_untracked(|e| e.startup_profile().theme.wire_tag()) == tag,
@@ -474,7 +504,9 @@ async fn persistent_panel_cases(ui: Ui) -> Result<(), JsValue> {
     let profile = ui.editor.with_untracked(Editor::startup_profile);
     let key = ui.editor.with_untracked(Editor::accepted_config_key);
     input.set_value("10001");
-    input.dispatch_event(&Event::new("input")?)?;
+    if !input.dispatch_event(&Event::new("input")?)? {
+        return Err("Browser test event was cancelled".into());
+    };
     tick().await;
     for workspace in Workspace::ALL {
         element(&format!("#studio-tab-{}", workspace.id()))?
@@ -522,7 +554,9 @@ async fn persistent_panel_cases(ui: Ui) -> Result<(), JsValue> {
         ("Off", LedPatternKind::Off)
     };
     normal.set_value(label);
-    normal.dispatch_event(&Event::new("change")?)?;
+    if !normal.dispatch_event(&Event::new("change")?)? {
+        return Err("Browser test event was cancelled".into());
+    };
     tick().await;
     let mut expected = initial_led;
     expected.normal.kind = kind;

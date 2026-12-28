@@ -18,7 +18,7 @@ mod ui;
 
 #[cfg(target_arch = "wasm32")]
 /// Mount Studio into the browser document body under Leptos ownership.
-fn main() { leptos::mount::mount_to_body(ui::Studio); }
+fn main() { ui::mount(); }
 
 #[cfg(not(target_arch = "wasm32"))]
 /// Print the native workflow hint; no editor, helper or hardware operation is started.

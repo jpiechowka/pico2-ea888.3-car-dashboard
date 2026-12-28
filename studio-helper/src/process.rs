@@ -121,7 +121,7 @@ impl ProcessContext {
 
     /// Returns synchronous-worker closure evidence including additional ingress-loss `bytes` and `chunks`.
     /// Tree emptiness is false after any global cleanup failure; loss totals saturate and never imply complete output.
-    pub fn closure(
+    pub(crate) fn closure(
         &self,
         bytes: u64,
         chunks: u64,
@@ -137,7 +137,7 @@ impl ProcessContext {
 
     /// Runs fixed absolute `path` with `args` in `cwd`; returns captured output even for nonzero exit.
     /// Short-probe deadline/output/cancellation/native failures accumulate in this operation and return sanitized text.
-    pub fn run(
+    pub(crate) fn run(
         &mut self,
         path: &Path,
         args: &[&str],
@@ -149,7 +149,7 @@ impl ProcessContext {
     /// Runs fixed absolute `path` with `args` in `cwd`, delivering sanitized `(stderr, text)` chunks to `sink`.
     /// `machine_stdout` removes stdout failure tails, but callers must also filter the sink when stdout is private.
     /// Returns complete captured output/nonzero exit or accumulated supervisor error; sink must not panic or block.
-    pub fn capture(
+    pub(crate) fn capture(
         &mut self,
         path: &Path,
         args: &[&str],
@@ -177,7 +177,7 @@ impl ProcessContext {
     /// Runs fixed absolute `path`/`args` in `cwd` under flash policy; `transfer` defers ordinary cancellation,
     /// `reboot` selects the shorter deadline, and `sink` receives sanitized stream text and must not panic/block.
     /// Returns captured exit/output or accumulated supervisor error; caller separately verifies exact tool semantics.
-    pub fn flash(
+    pub(crate) fn flash(
         &mut self,
         path: &Path,
         args: &[&str],

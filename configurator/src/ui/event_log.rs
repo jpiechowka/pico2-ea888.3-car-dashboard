@@ -7,7 +7,7 @@ use dashboard_configurator::event_adapters::{
     emit,
     transfer_failure,
 };
-use dashboard_configurator::events::{Category, DiagnosticCount, EventFilter, EventStatus, Severity};
+use dashboard_configurator::events::{DiagnosticCount, EventFilter, EventStatus, Severity};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 
 use super::*;
@@ -86,9 +86,10 @@ pub(super) fn record(
     };
     let enabled = ui.console_enabled.try_get_untracked().unwrap_or(false);
     if ui.events.try_with_untracked(|store| store.status()) != Some(EventStatus::Accepting) {
-        let _ = ui
-            .notice
-            .try_set("Diagnostics recording stopped: sequence exhausted".into());
+        if !ui.notice.is_disposed() {
+            ui.notice
+                .set("Diagnostics recording stopped: sequence exhausted".into());
+        };
         return;
     }
     let _ = ui.events.try_update(|store| {
@@ -102,9 +103,10 @@ pub(super) fn record(
         relay::offer(ui, &event);
     }
     if outcome.is_err() {
-        let _ = ui
-            .notice
-            .try_set("Diagnostics identity exhausted or event tag invalid; recording stopped".into());
+        if !ui.notice.is_disposed() {
+            ui.notice
+                .set("Diagnostics identity exhausted or event tag invalid; recording stopped".into());
+        };
     }
 }
 
@@ -154,7 +156,9 @@ fn failed(
     failure: TransferFailure,
 ) {
     let event = transfer_failure(failure);
-    let _ = ui.notice.try_set(event.message.clone());
+    if !ui.notice.is_disposed() {
+        ui.notice.set(event.message.clone());
+    };
     ui.event(event);
 }
 
@@ -196,11 +200,17 @@ fn copy(
             return;
         }
         if result.is_err() {
-            let _ = fallback.try_set(text);
+            if !fallback.is_disposed() {
+                fallback.set(text);
+            };
             failed(ui, TransferFailure::Clipboard);
         } else {
-            let _ = fallback.try_set(String::new());
-            let _ = ui.notice.try_set("Filtered diagnostic JSONL copied".into());
+            if !fallback.is_disposed() {
+                fallback.set(String::new());
+            };
+            if !ui.notice.is_disposed() {
+                ui.notice.set("Filtered diagnostic JSONL copied".into());
+            };
         }
     });
 }
@@ -208,7 +218,7 @@ fn copy(
 #[component]
 /// Returns bounded diagnostic filters, paused/live rows, console/relay controls and JSONL export for `ui`.
 /// Pause fixes a display anchor while recording continues; eviction is shown as a gap. Text uses escaped DOM nodes.
-pub fn EventLog(
+fn EventLog(
     /// Persistent Studio owner containing the local diagnostic store and adapters.
     ui: Ui
 ) -> impl IntoView {
@@ -221,7 +231,7 @@ pub fn EventLog(
     let copy_busy = RwSignal::new(false);
     let rows: NodeRef<leptos::html::Div> = NodeRef::new();
     let queued = StoredValue::new(false);
-    Effect::new(move |_| {
+    let effect = Effect::new(move |_| {
         ui.events.track();
         query.track();
         minimum.track();
@@ -230,7 +240,7 @@ pub fn EventLog(
             return;
         }
         queued.set_value(true);
-        let result = leptos::leptos_dom::helpers::request_animation_frame_with_handle(move || {
+        let result = request_animation_frame_with_handle(move || {
             if queued.try_update_value(|queued| *queued = false).is_none()
                 || pause.try_get_untracked().is_none_or(|state| state.is_paused())
             {
@@ -242,11 +252,13 @@ pub fn EventLog(
         });
         if result.is_err() {
             let _ = queued.try_update_value(|queued| *queued = false);
-            let _ = ui
-                .notice
-                .try_set("Live log scrolling unavailable; retained rows remain selectable".into());
+            if !ui.notice.is_disposed() {
+                ui.notice
+                    .set("Live log scrolling unavailable; retained rows remain selectable".into());
+            };
         }
     });
+    on_cleanup(move || effect.stop());
     view! {
         <section class="event-log" aria-label="Diagnostic events">
             <h2>"Event log"</h2>
@@ -275,7 +287,7 @@ pub fn EventLog(
                     match json {Ok(bytes)=>{if io::download(ui,"studio-events.jsonl","application/x-ndjson",&bytes).is_err(){failed(ui,TransferFailure::Download);}},Err(_)=>failed(ui,TransferFailure::Serialization)}
                 }>"Download filtered JSONL"</button>
             </div>
-            <relay::Controls ui=ui/>
+            {relay::controls(ui)}
             <div class="event-console">
                 <label><input type="checkbox" prop:checked=move ||ui.console_enabled.get() on:change=move |event|ui.console_enabled.set(event_target_checked(&event))/><span>"Browser console output (Warn/Error by default)"</span></label>
                 <label><input type="checkbox" prop:checked=move ||debug.get() on:change=move |event|{let enabled=event_target_checked(&event);debug.set(enabled);ui.events.update(|store|store.set_debug_console(enabled));}/><span>"Opt in to Debug/Trace console · shared 10 per rolling second"</span></label>
@@ -298,4 +310,9 @@ pub fn EventLog(
             <label class="field event-fallback" hidden=move ||fallback.get().is_empty()><span>"Clipboard failed: select and copy this JSONL"</span><textarea readonly rows="8" prop:value=move ||fallback.get()></textarea></label>
         </section>
     }
+}
+
+/// Return the EventLog view with `ui` bound to this mount.
+pub(super) fn event_log(ui: Ui) -> impl IntoView {
+    view! { <EventLog ui/> }
 }

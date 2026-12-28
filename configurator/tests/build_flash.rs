@@ -215,8 +215,16 @@ fn powershell_recipe_preserves_configuration_flags_and_failure_boundaries() {
         std::path::PathBuf,
     );
     impl Drop for Cleanup {
-        /// Best-effort removal of this fixture tree; cleanup errors do not mask assertions.
-        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+        /// Remove the fixture tree. Report unexpected cleanup failures without
+        /// panicking a second time during unwinding.
+        fn drop(&mut self) {
+            if let Err(error) = fs::remove_dir_all(&self.0) {
+                assert!(
+                    std::thread::panicking() || error.kind() == std::io::ErrorKind::NotFound,
+                    "fixture cleanup: {error}"
+                );
+            }
+        }
     }
     let _cleanup = Cleanup(dir.clone());
     let toolchain = format!("[toolchain]\nchannel = \"{}\"\n", repository_toolchain().unwrap());
@@ -242,7 +250,10 @@ $data | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $PSScriptRoot '../.
     selection.voltage = Voltage::V1_30;
     let mut editor = Editor::default();
     let art = artwork();
-    editor.set_artwork_if_current(editor.stamp(), art.clone()).unwrap();
+    assert_eq!(
+        editor.set_artwork_if_current(editor.stamp(), art.clone()),
+        Ok(editor.revision())
+    );
     let recipe = selection.prepare(&editor).unwrap();
     let script = dir.join("recipe.ps1");
     fs::write(&script, recipe.powershell()).unwrap();
@@ -354,10 +365,10 @@ fn recipe_snapshots_accepted_startup_instead_of_defaults() {
         duration_ms: 1234,
         ..StartupProfile::default()
     };
-    editor.set_startup_profile(profile).unwrap();
+    assert_eq!(editor.set_startup_profile(profile), Ok(editor.revision()));
     let recipe = BuildSelection::default().prepare(&editor).unwrap();
     assert_eq!(recipe.startup_bytes(), &profile.encode().unwrap());
-    editor.undo().unwrap();
+    assert_eq!(editor.undo(), Ok(editor.revision()));
     assert_eq!(recipe.startup_bytes(), &profile.encode().unwrap());
 }
 
@@ -418,7 +429,10 @@ fn artwork() -> Arc<Artwork> {
 fn recipe_freezes_converted_asset_and_never_embeds_original() {
     let mut editor = Editor::default();
     let art = artwork();
-    editor.set_artwork_if_current(editor.stamp(), art.clone()).unwrap();
+    assert_eq!(
+        editor.set_artwork_if_current(editor.stamp(), art.clone()),
+        Ok(editor.revision())
+    );
     let recipe = BuildSelection::default().prepare(&editor).unwrap();
     assert_eq!(recipe.artwork_bytes(), Some(art.converted()));
     assert_eq!(recipe.artwork_sha256(), Some(digest(art.converted())));
@@ -431,7 +445,7 @@ fn recipe_freezes_converted_asset_and_never_embeds_original() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert!(!recipe.powershell().contains(&original_hex));
-    editor.undo().unwrap();
+    assert_eq!(editor.undo(), Ok(editor.revision()));
     assert_eq!(recipe.artwork_bytes(), Some(art.converted()));
     assert!(
         BuildSelection::default()

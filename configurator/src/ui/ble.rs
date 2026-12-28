@@ -15,7 +15,7 @@ fn change(
 /// Returns BLE configuration controls for `ui`, sharing candidate inspection/raw repair and token-bound mutations.
 /// Copy distinguishes adapter initialization from ECU qualification and browser fixtures from physical link
 /// observations.
-pub fn BlePanel(
+fn BlePanel(
     /// Shared BLE settings, draft admission and synthetic diagnostics owner.
     ui: Ui
 ) -> impl IntoView {
@@ -49,7 +49,7 @@ pub fn BlePanel(
 /// Returns explicit synthetic protocol actions for `ui`, restarting the fixture when accepted configuration lineage
 /// changes. Invalid/pending/disabled state blocks actions; results are bounded local simulation notices, never browser
 /// Bluetooth or ECU traffic.
-pub fn BleSimulationPanel(
+fn BleSimulationPanel(
     /// Shared BLE settings, draft admission and synthetic diagnostics owner.
     ui: Ui
 ) -> impl IntoView {
@@ -61,7 +61,7 @@ pub fn BleSimulationPanel(
     let key = StoredValue::new(ui.editor.with_untracked(Editor::accepted_config_key));
     let notice =
         RwSignal::new("Enable BLE and select an explicit peer in Device to exercise this synthetic model.".to_owned());
-    Effect::new(move |_| {
+    let effect = Effect::new(move |_| {
         ui.editor.with(|e| {
             if key.get_value() != e.accepted_config_key() {
                 key.set_value(e.accepted_config_key());
@@ -70,6 +70,7 @@ pub fn BleSimulationPanel(
             }
         });
     });
+    on_cleanup(move || effect.stop());
     let blocked = move || {
         ui.invalid()
             || ui
@@ -113,4 +114,14 @@ pub fn BleSimulationPanel(
         </div>
         <p class="hint">"After a fault, reconnect creates a new epoch and repeats initialization. No fixture samples are published as vehicle measurements. Automatic radio reconnect and encryption require separate device testing."</p>
     </fieldset> }
+}
+
+/// Return the BlePanel view with `ui` bound to this mount.
+pub(super) fn ble_panel(ui: Ui) -> impl IntoView {
+    view! { <BlePanel ui/> }
+}
+
+/// Return the BleSimulationPanel view with `ui` bound to this mount.
+pub(super) fn ble_simulation_panel(ui: Ui) -> impl IntoView {
+    view! { <BleSimulationPanel ui/> }
 }

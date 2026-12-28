@@ -141,6 +141,24 @@ pub struct JsonPreviewProof {
     /// Shared immutable fully validated configuration for preview rendering only.
     config: Arc<ValidatedConfig>,
 }
+
+impl std::fmt::Debug for JsonPreviewProof {
+    /// Write bounded state metadata for `JsonPreviewProof` to `formatter`.
+    ///
+    /// # Errors
+    ///
+    /// Return the first formatting error from `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        formatter
+            .debug_struct("JsonPreviewProof")
+            .field("phase", &self.projection.phase())
+            .finish_non_exhaustive()
+    }
+}
 impl JsonPreviewProof {
     /// Returns the projection identity sealed into this proof.
     pub const fn projection(&self) -> JsonProjection { self.projection }
@@ -174,6 +192,32 @@ impl JsonDraft {
 
     /// Returns whether this draft permits inspection only and refuses text replacement.
     pub fn is_read_only(&self) -> bool { self.read_only }
+
+    /// Return whether `token` belongs to this editable draft's pending text.
+    /// Editor ownership and accepted revisions are checked again on completion.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_configurator::editor::{Editor, EditorError};
+    ///
+    /// let mut editor = Editor::default();
+    /// let draft = editor.open_json()?;
+    /// let old = editor.set_json_text(draft, "{".into())?;
+    /// let current = editor.set_json_text(draft, "{}".into())?;
+    /// let pending = editor.json_draft().ok_or(EditorError::StaleToken)?;
+    /// assert!(!pending.is_current_parse(old));
+    /// assert!(pending.is_current_parse(current));
+    /// # Ok::<(), EditorError>(())
+    /// ```
+    #[inline]
+    #[must_use = "only the pending text generation should be parsed"]
+    pub fn is_current_parse(
+        &self,
+        token: JsonParseToken,
+    ) -> bool {
+        self.handle == token.handle && self.text_epoch == token.text_epoch && self.pending && !self.read_only
+    }
 
     /// Returns equality-only text/phase identity, prioritizing read-only state,
     /// then parsing/diagnostic issues and unapplied text. Does not mint new authority.

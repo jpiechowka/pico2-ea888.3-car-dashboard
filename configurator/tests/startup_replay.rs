@@ -38,7 +38,10 @@ fn present(
     sequence: u64,
 ) {
     let t = token(sequence);
-    preview.render_simulation_submitted(sim, t).unwrap();
+    assert_eq!(
+        preview.render_simulation_submitted(sim, t).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert!(sim.complete_frame(t));
     assert!(preview.finish_pending(t));
 }
@@ -54,14 +57,17 @@ fn full_replay_uses_matching_completion_durations_and_preserves_pending_pixels()
     let mut preview = Preview::new();
     sim.restart_project(&project).unwrap();
     let start = sim.now_ms();
-    preview.render_simulation_submitted(&mut sim, token(1)).unwrap();
+    assert_eq!(
+        preview.render_simulation_submitted(&mut sim, token(1)).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     let pixels = preview.rgba().to_vec();
     sim.advance_to(start + 80, None);
     assert!(!sim.complete_frame(token(2)));
     assert_eq!(sim.startup_phase(), Phase::Status);
     assert_eq!(preview.pending_pixels(&sim, token(1)).unwrap(), pixels);
     assert!(sim.complete_frame(token(1)));
-    preview.finish_pending(token(1));
+    assert!(preview.finish_pending(token(1)));
     sim.advance_to(start + 179, None);
     assert_eq!(sim.startup_phase(), Phase::Status);
     sim.advance_to(start + 180, None);
@@ -85,10 +91,10 @@ fn startup_skip_is_consumed_and_recovery_stays_protected() {
     });
     let mut sim = ControlSimulator::new(validate(default_config()).unwrap());
     sim.restart_project(&project).unwrap();
-    sim.tap(ButtonId::A);
+    sim.tap(ButtonId::AGp12);
     assert_eq!(sim.startup_exit(), Some(Exit::Skip));
     assert!(!sim.session().boost_psi());
-    sim.tap(ButtonId::A);
+    sim.tap(ButtonId::AGp12);
     assert!(sim.session().boost_psi());
     sim.restart_project(&project).unwrap();
     let view = sim.session().view_id();
@@ -103,7 +109,7 @@ fn startup_skip_is_consumed_and_recovery_stays_protected() {
         sim.session().backlight().brightness(),
         dashboard_core::backlight::Brightness::Full
     );
-    sim.tap(ButtonId::Y);
+    sim.tap(ButtonId::YGp15);
     assert_eq!(sim.session().page(), ControlPage::Debug);
     sim.recover();
     assert_eq!(sim.session().page(), ControlPage::Dashboard);
@@ -167,7 +173,10 @@ fn stalled_startup_frames_expire_without_forging_completion_and_old_replay_is_re
     let mut sim = ControlSimulator::new(validate(default_config()).unwrap());
     let mut preview = Preview::new();
     sim.restart_project(&project).unwrap();
-    preview.render_simulation_submitted(&mut sim, token(1)).unwrap();
+    assert_eq!(
+        preview.render_simulation_submitted(&mut sim, token(1)).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     let start = sim.now_ms();
     sim.advance_to(start + 600, None);
     assert_eq!(sim.startup_exit(), Some(Exit::Finished));
@@ -203,7 +212,7 @@ fn naturally_finished_startup_suppresses_a_held_buttons_release() {
     sim.physical_at([false; 4], EncoderBatch::default(), start + 101);
     sim.physical_at([false; 4], EncoderBatch::default(), start + 151);
     assert!(!sim.session().boost_psi());
-    sim.tap(ButtonId::A);
+    sim.tap(ButtonId::AGp12);
     assert!(sim.session().boost_psi());
 }
 
@@ -220,7 +229,10 @@ fn replay_retires_delivery_but_preserves_acquisition_history_and_clock() {
     let clock = sim.now_ms();
     let old_source = sim.source_key();
     let visible = sim.completed_warning();
-    preview.render_simulation_submitted(&mut sim, token(2)).unwrap();
+    assert_eq!(
+        preview.render_simulation_submitted(&mut sim, token(2)).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     sim.restart_project(&project).unwrap();
     assert_eq!(sim.snapshot(), snapshot);
     assert_eq!(sim.now_ms(), clock);
@@ -244,7 +256,10 @@ fn editing_a_captured_startup_cancels_only_presentation() {
     let snapshot = sim.snapshot();
     let clock = sim.now_ms();
     let visible = sim.completed_warning();
-    preview.render_simulation_submitted(&mut sim, token(2)).unwrap();
+    assert_eq!(
+        preview.render_simulation_submitted(&mut sim, token(2)).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     let source = sim.source_key();
     sim.cancel_startup_replay();
     assert_eq!(sim.snapshot(), snapshot);

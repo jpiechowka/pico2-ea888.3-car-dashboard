@@ -1,7 +1,6 @@
 //! Native modal and fixed typed command adapters; Studio owns focus lifetime.
 use dashboard_configurator::field_registry::SearchQuery;
 use dashboard_configurator::workspace::{
-    Command,
     CommandEffect,
     ExportFormat,
     FocusRequests,
@@ -9,13 +8,12 @@ use dashboard_configurator::workspace::{
     dispatch_with_appearance,
     shortcut_action,
 };
-use leptos::leptos_dom::helpers::{AnimationFrameRequestHandle, request_animation_frame_with_handle};
 
 use super::*;
 
 #[derive(Default)]
 /// Single browser animation-frame owner plus nonreused focus request identity.
-pub struct FocusState {
+pub(super) struct FocusState {
     /// Checked focus generation; exhaustion permanently rejects new requests.
     requests: FocusRequests,
     /// Scheduled callback cancelled when superseded; absent before scheduling or after consumption.
@@ -23,7 +21,7 @@ pub struct FocusState {
 }
 /// Invalidates pending focus authority in `ui` and cancels its owned frame, if any;
 /// disposed state is ignored so cleanup can safely run after teardown.
-pub fn cancel_focus(ui: Ui) {
+pub(super) fn cancel_focus(ui: Ui) {
     let _ = ui.focus.try_update(|state| {
         state.requests.cancel();
         if let Some(frame) = state.frame.take() {
@@ -51,14 +49,19 @@ fn usable(element: &web_sys::HtmlElement) -> bool {
 }
 /// Requests focus on `element` without automatic scrolling; browser rejection is ignored.
 fn focus(element: &web_sys::HtmlElement) {
-    let _ = element.focus_with_options(&{
-        let options = web_sys::FocusOptions::new();
-        options.set_prevent_scroll(true);
-        options
-    });
+    if element
+        .focus_with_options(&{
+            let options = web_sys::FocusOptions::new();
+            options.set_prevent_scroll(true);
+            options
+        })
+        .is_err()
+    {
+        browser_warning("Browser focus unavailable");
+    };
 }
 /// Focuses `ui`'s active workspace tab if state and element still exist.
-pub fn focus_tab(ui: Ui) {
+pub(super) fn focus_tab(ui: Ui) {
     if let Some(active) = ui.workspace.try_with_untracked(WorkspaceState::active)
         && let Some(tab) = element(&format!("studio-tab-{}", active.id()))
     {
@@ -93,7 +96,9 @@ fn schedule_inspection(
         let _ = ui.focus.try_update(|state| state.frame = None);
         let resolved = ui.editor.try_with_untracked(|e| e.inspect(target));
         let Some(Ok(inspection)) = resolved else {
-            let _ = ui.notice.try_set("Field changed; refresh commands and results".into());
+            if !ui.notice.is_disposed() {
+                ui.notice.set("Field changed; refresh commands and results".into());
+            };
             return;
         };
         let id = field.and_then(|f| {
@@ -116,7 +121,9 @@ fn schedule_inspection(
             let mut parent = node.parent_element();
             while let Some(ancestor) = parent {
                 if ancestor.tag_name() == "DETAILS" {
-                    let _ = ancestor.set_attribute("open", "");
+                    if ancestor.set_attribute("open", "").is_err() {
+                        browser_warning("Could not open settings group");
+                    };
                 }
                 parent = ancestor.parent_element();
             }
@@ -143,7 +150,7 @@ fn schedule_inspection(
 /// draft replacement or leaving Diagnostics invalidate it. Scheduling failure shows a notice.
 pub(super) fn focus_json(
     ui: Ui,
-    handle: dashboard_configurator::json_draft::JsonDraftHandle,
+    handle: JsonDraftHandle,
 ) {
     cancel_focus(ui);
     let mut issued = None;
@@ -211,7 +218,7 @@ pub(super) fn focus_region(
 }
 /// Resolves `target` in `ui`, opens its workspace/group and schedules inspection focus.
 /// Stale targets only show a notice; successful channel inspection updates the source-channel tab.
-pub fn inspect(
+pub(super) fn inspect(
     ui: Ui,
     target: FieldTarget,
 ) {
@@ -232,7 +239,7 @@ pub fn inspect(
 /// Opens exact `target` in `ui`'s Diagnostics workspace after validating its authority.
 /// Existing JSON is focused preferentially; otherwise schedules read-only detail.
 /// Rejected locations show a notice without changing inspection state.
-pub fn inspect_location(
+pub(super) fn inspect_location(
     ui: Ui,
     target: InspectionTarget,
 ) {
@@ -282,7 +289,9 @@ fn schedule_appearance(
             let mut parent = node.parent_element();
             while let Some(ancestor) = parent {
                 if ancestor.tag_name() == "DETAILS" {
-                    let _ = ancestor.set_attribute("open", "");
+                    if ancestor.set_attribute("open", "").is_err() {
+                        browser_warning("Could not open settings group");
+                    };
                 }
                 parent = ancestor.parent_element();
             }
@@ -410,13 +419,14 @@ pub(super) fn execute(
     // authority; a rejected command cannot cancel import/pointer/draft state.
     let mut workspace = ui.workspace.get_untracked();
     let mut outcome = None;
-    ui.run(|editor| {
+    let admitted = ui.run(|editor| {
         let result = dispatch_with_appearance(editor, &mut workspace, command, stamp, Some(offer));
         let revision = editor.revision();
         let ok = result.is_ok();
         outcome = Some(result);
         if ok { Ok(revision) } else { Err(EditorError::StaleToken) }
     });
+    debug_assert_eq!(admitted, outcome.as_ref().is_some_and(Result::is_ok));
     match outcome.expect("synchronous command dispatch") {
         Ok(effect) => {
             match effect {
@@ -543,7 +553,9 @@ impl Palette {
             Ok(()) => {
                 self.active.set(true);
                 if let Some(search) = self.search.get_untracked() {
-                    let _ = search.focus();
+                    if search.focus().is_err() {
+                        browser_warning("Browser focus unavailable");
+                    };
                 }
             }
             Err(_) => {
@@ -586,7 +598,7 @@ impl Palette {
 /// capture authority and revalidate on activation. Cleanup removes the listener,
 /// cancels owned focus and closes the modal without dispatching editor actions.
 #[component]
-pub fn CommandPalette(
+fn CommandPalette(
     /// Shared registry navigation, command authority and deferred-focus owner.
     ui: Ui
 ) -> impl IntoView {
@@ -627,7 +639,7 @@ pub fn CommandPalette(
             let stamp = ui.editor.with_untracked(Editor::stamp);
             if ui.editor.with_untracked(|e| command.availability(e, stamp).is_none()) {
                 event.prevent_default();
-                execute(ui, command, stamp, offer(ui, stamp));
+                ui.confirm_feedback(execute(ui, command, stamp, offer(ui, stamp)));
             }
         }
     });
@@ -664,7 +676,7 @@ pub fn CommandPalette(
                         let stamp=editor.stamp();
                         Command::inventory(editor).into_iter().filter(|command|query.split_whitespace().all(|token|command.label().to_lowercase().contains(token)))
                             .map(|command| {let source=offer(ui,stamp); view!{<button class="command-result" disabled=move ||availability(ui,command,stamp,source).is_some()
-                                on:click=move |_|{if availability(ui,command,stamp,source).is_none(){palette.close(ui);execute(ui,command,stamp,source);}else{ui.notice.set("Command changed; refresh commands and results".into());}}>
+                                on:click=move |_|{if availability(ui,command,stamp,source).is_none(){palette.close(ui);ui.confirm_feedback(execute(ui,command,stamp,source));}else{ui.notice.set("Command changed; refresh commands and results".into());}}>
                                 <span>{command.label()}</span><small>{move ||availability(ui,command,stamp,source).unwrap_or("Ready")}</small></button>}}).collect_view()
                     })
                 }}
@@ -679,7 +691,7 @@ pub fn CommandPalette(
                                 let context=Registry::search_context(editor,target).unwrap_or_else(|_|"Field changed".into());
                                 let reason=Registry::resolve(editor,target).ok().and_then(|r|r.capability.reason()).unwrap_or("Inspect setting");
                                 view!{<button class="command-result" disabled=move ||ui.editor.with(|e|Command::Find(target).availability(e,stamp).is_some())
-                                    on:click=move |_|{palette.close(ui);execute(ui,Command::Find(target),stamp,offer(ui,stamp));}>
+                                    on:click=move |_|{palette.close(ui);ui.confirm_feedback(execute(ui,Command::Find(target),stamp,offer(ui,stamp)));}>
                                     <span>{descriptor.label}</span><small>{format!("{} / {} · {context}",descriptor.workspace.label(),descriptor.group.label())}</small><small>{reason}</small></button>}
                             }).collect_view();
                             view!{<div>{rows}<p class="hint">{if omitted>0{format!("{omitted} more settings; refine the search")}else{"All matching settings shown".into()}}</p></div>}.into_any()
@@ -690,4 +702,9 @@ pub fn CommandPalette(
             </div>
         </dialog>
     }
+}
+
+/// Return the CommandPalette view with `ui` bound to this mount.
+pub(super) fn command_palette(ui: Ui) -> impl IntoView {
+    view! { <CommandPalette ui/> }
 }

@@ -8,7 +8,7 @@ use dashboard_helper_protocol::Error;
 use super::logs::LogInput;
 /// Maximum queued process-output chunks before nonblocking producers count drops.
 pub const PROCESS_LOG_CAPACITY: usize = 256;
-#[derive(Default)]
+#[derive(Default, Debug)]
 /// Shared drop deltas; independent atomics are not a coherent multi-field snapshot.
 struct Counters {
     /// Saturating number of dropped chunks since the receiver's last drain.
@@ -18,7 +18,7 @@ struct Counters {
     /// Latched arithmetic saturation since the last drain.
     overflow: AtomicBool,
 }
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 /// Cloneable process-pipe producer; overflow drops output without blocking child pipes.
 pub struct ProcessLogSender {
     /// Bounded queue shared by all producer clones.
@@ -27,6 +27,7 @@ pub struct ProcessLogSender {
     loss: Arc<Counters>,
 }
 /// Single job-owner consumer of process output and overflow accounting.
+#[derive(Debug)]
 pub struct ProcessLogReceiver {
     /// Output queue drained independently of child pipe readers.
     rx: Receiver<LogInput>,

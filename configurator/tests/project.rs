@@ -92,18 +92,23 @@ fn startup_is_an_accepted_undoable_project_edit_without_restarting_acquisition()
         duration_ms: 7460,
         ..StartupProfile::default()
     };
-    editor.set_startup_profile(profile).unwrap();
+    assert_eq!(editor.set_startup_profile(profile), Ok(editor.revision()));
     assert_eq!(editor.startup_profile(), profile);
     assert_ne!(editor.stamp(), stamp);
     assert_eq!(editor.accepted_config_key(), key);
     assert_eq!(editor.accepted_project().unwrap().profile(), profile);
-    editor.undo().unwrap();
+    assert_eq!(editor.undo(), Ok(editor.revision()));
     assert_eq!(editor.startup_profile(), StartupProfile::default());
-    editor.redo().unwrap();
+    assert_eq!(editor.redo(), Ok(editor.revision()));
     assert_eq!(editor.startup_profile(), profile);
     assert_eq!(editor.accepted_config_key(), key);
     let handle = editor.open_json().unwrap();
-    editor.set_json_text(handle, "{".into()).unwrap();
+    let parse_token = editor.set_json_text(handle, "{".into()).unwrap();
+    assert!(
+        editor
+            .json_draft()
+            .is_some_and(|draft| draft.is_current_parse(parse_token))
+    );
     assert_eq!(
         editor.set_startup_profile(StartupProfile::default()),
         Err(EditorError::JsonPending)
@@ -120,29 +125,32 @@ fn project_import_and_storage_roundtrip_are_atomic_and_legacy_import_keeps_start
         theme: StartupTheme::Sanic,
         ..StartupProfile::default()
     };
-    source.set_startup_profile(profile).unwrap();
+    assert_eq!(source.set_startup_profile(profile), Ok(source.revision()));
     let request = source.begin_save().unwrap();
     let bytes = request.project().encode(ExportMode::Complete).unwrap();
     let restored = Editor::from_project_saved(&bytes, request.json()).unwrap();
     assert_eq!(restored.startup_profile(), profile);
     let mut target = Editor::default();
     let token = target.begin_import().unwrap();
-    target.complete_project_import(token, &bytes).unwrap();
+    assert_eq!(target.complete_project_import(token, &bytes), Ok(target.revision()));
     assert_eq!(target.startup_profile(), profile);
-    target.undo().unwrap();
+    assert_eq!(target.undo(), Ok(target.revision()));
     assert_eq!(target.startup_profile(), StartupProfile::default());
-    target.redo().unwrap();
+    assert_eq!(target.redo(), Ok(target.revision()));
     assert_eq!(target.startup_profile(), profile);
     let binary = Editor::default().export_binary().unwrap();
     let token = target.begin_import().unwrap();
-    target.complete_import(token, ImportFormat::Binary, &binary).unwrap();
+    assert_eq!(
+        target.complete_import(token, ImportFormat::Binary, &binary),
+        Ok(target.revision())
+    );
     assert_eq!(target.startup_profile(), profile);
     let before = (target.stamp(), target.history_len());
     let token = target.begin_import().unwrap();
     assert!(target.complete_project_import(token, b"bad").is_err());
     assert_eq!((target.stamp(), target.history_len()), before);
     let token = target.begin_import().unwrap();
-    target.apply(Edit::SetReducedMotion(true)).unwrap();
+    assert_eq!(target.apply(Edit::SetReducedMotion(true)), Ok(target.revision()));
     assert_eq!(
         target.complete_project_import(token, &bytes),
         Err(EditorError::StaleToken)
@@ -155,12 +163,13 @@ fn project_import_and_storage_roundtrip_are_atomic_and_legacy_import_keeps_start
 fn prepared_project_import_stays_blocked_until_current_admission_and_restores_envelope() {
     let mut editor = Editor::default();
     let mut source = Editor::default();
-    source
-        .set_startup_profile(StartupProfile {
+    assert_eq!(
+        source.set_startup_profile(StartupProfile {
             theme: StartupTheme::BoostBro,
             ..StartupProfile::default()
-        })
-        .unwrap();
+        }),
+        Ok(source.revision())
+    );
     let prepared = source.accepted_project().unwrap();
     let token = editor.begin_import().unwrap();
     assert!(editor.accepted_project().is_err());
@@ -172,7 +181,10 @@ fn prepared_project_import_stays_blocked_until_current_admission_and_restores_en
     );
     assert_eq!(editor.startup_profile(), StartupProfile::default());
     let token = editor.begin_import().unwrap();
-    editor.complete_prepared_project_import(token, prepared).unwrap();
+    assert_eq!(
+        editor.complete_prepared_project_import(token, prepared),
+        Ok(editor.revision())
+    );
     let save = editor.begin_save().unwrap();
     let restored = Editor::from_prepared_project_saved(save.project().clone(), save.json()).unwrap();
     assert_eq!(restored.startup_profile(), source.startup_profile());
@@ -236,13 +248,14 @@ fn artwork_handles_follow_history_and_captured_save_without_original_arrays() {
     let original = Arc::downgrade(first.original_reference().unwrap());
     let token = editor.begin_import().unwrap();
     assert!(editor.accepted_project().is_err());
-    editor.complete_artwork_import(token, first).unwrap();
+    assert_eq!(editor.complete_artwork_import(token, first), Ok(editor.revision()));
     let save = editor.begin_save().unwrap();
     for index in 0..34 {
         let token = editor.begin_import().unwrap();
-        editor
-            .complete_artwork_import(token, backed_artwork(&format!("replacement {index}")))
-            .unwrap();
+        assert_eq!(
+            editor.complete_artwork_import(token, backed_artwork(&format!("replacement {index}"))),
+            Ok(editor.revision())
+        );
     }
     assert!(editor.startup_artwork().unwrap().original().is_none());
     assert!(original.upgrade().is_some(), "captured save pins an evicted source");
@@ -251,7 +264,7 @@ fn artwork_handles_follow_history_and_captured_save_without_original_arrays() {
         original.upgrade().is_none(),
         "evicted history releases its immutable backing pin"
     );
-    editor.undo().unwrap();
+    assert_eq!(editor.undo(), Ok(editor.revision()));
     assert!(editor.startup_artwork().unwrap().has_original());
     assert!(editor.startup_artwork().unwrap().original().is_none());
     let save = editor.begin_save().unwrap();
@@ -277,7 +290,10 @@ fn actual_artwork_publication_scopes_feedback_and_stale_join_keeps_current_proje
     let mut editor = Editor::default();
     let art = backed_artwork("owned source");
     let token = editor.begin_import().unwrap();
-    editor.complete_artwork_import(token, art.clone()).unwrap();
+    assert_eq!(
+        editor.complete_artwork_import(token, art.clone()),
+        Ok(editor.revision())
+    );
     let feedback = ProjectFeedback::new(&editor, "Conversion accepted".into());
     assert_eq!(feedback.text(&editor), "Conversion accepted");
     assert_eq!(editor.startup_profile().theme, StartupTheme::Custom);
@@ -286,7 +302,10 @@ fn actual_artwork_publication_scopes_feedback_and_stale_join_keeps_current_proje
     let replacement = Editor::default().accepted_project().unwrap();
     editor.cancel_import(pending).unwrap();
     let current = editor.begin_import().unwrap();
-    editor.complete_prepared_project_import(current, replacement).unwrap();
+    assert_eq!(
+        editor.complete_prepared_project_import(current, replacement),
+        Ok(editor.revision())
+    );
     let before = editor
         .export_project(dashboard_config_tools::project::ExportMode::ConvertedOnly)
         .unwrap();
@@ -302,7 +321,7 @@ fn actual_artwork_publication_scopes_feedback_and_stale_join_keeps_current_proje
         before
     );
     assert_eq!(feedback.text(&editor), "");
-    editor.undo().unwrap();
+    assert_eq!(editor.undo(), Ok(editor.revision()));
     assert_eq!(editor.startup_profile().theme, StartupTheme::Custom);
     assert!(editor.startup_artwork().unwrap().has_original());
     assert_eq!(
@@ -320,10 +339,10 @@ fn orientation_mismatch_retains_artwork_blocks_snapshots_and_undo_restores_exact
     use dashboard_configurator::config::Orientation;
     let mut e = Editor::default();
     let art = backed_artwork("retained");
-    e.set_artwork_if_current(e.stamp(), art.clone()).unwrap();
+    assert_eq!(e.set_artwork_if_current(e.stamp(), art.clone()), Ok(e.revision()));
     let before = e.export_project(ExportMode::ConvertedOnly).unwrap();
     let import = e.begin_import().unwrap();
-    e.apply(Edit::SetOrientation(Orientation::Portrait)).unwrap();
+    assert_eq!(e.apply(Edit::SetOrientation(Orientation::Portrait)), Ok(e.revision()));
     assert!(e.artwork_geometry_mismatch());
     assert_eq!(e.startup_artwork().unwrap().identity(), art.identity());
     assert!(e.startup_artwork().unwrap().has_original());
@@ -334,13 +353,13 @@ fn orientation_mismatch_retains_artwork_blocks_snapshots_and_undo_restores_exact
         e.complete_artwork_import(import, art.clone()),
         Err(EditorError::StaleToken)
     );
-    e.undo().unwrap();
+    assert_eq!(e.undo(), Ok(e.revision()));
     assert_eq!(e.export_project(ExportMode::ConvertedOnly).unwrap(), before);
-    e.redo().unwrap();
+    assert_eq!(e.redo(), Ok(e.revision()));
     assert!(e.artwork_geometry_mismatch());
     let mut profile = e.startup_profile();
     profile.splash_orientation = Some(Orientation::LandscapeInverted);
-    e.set_startup_profile(profile).unwrap();
+    assert_eq!(e.set_startup_profile(profile), Ok(e.revision()));
     assert!(!e.artwork_geometry_mismatch());
     assert!(e.accepted_project().is_ok());
 }
@@ -353,7 +372,7 @@ fn stale_geometry_conversion_cannot_replace_project() {
     let token = e.begin_import().unwrap();
     let mut profile = e.startup_profile();
     profile.splash_orientation = Some(Orientation::Portrait);
-    e.set_startup_profile(profile).unwrap();
+    assert_eq!(e.set_startup_profile(profile), Ok(e.revision()));
     assert_eq!(
         e.complete_artwork_import(token, backed_artwork("obsolete")),
         Err(EditorError::StaleToken)
@@ -374,19 +393,19 @@ fn matching_reconversion_is_atomic_and_undo_keeps_the_retained_original() {
     use dashboard_configurator::config::{Geometry, Orientation};
     let mut e = Editor::default();
     let old = backed_artwork("original");
-    e.set_artwork_if_current(e.stamp(), old.clone()).unwrap();
-    e.apply(Edit::SetOrientation(Orientation::Portrait)).unwrap();
+    assert_eq!(e.set_artwork_if_current(e.stamp(), old.clone()), Ok(e.revision()));
+    assert_eq!(e.apply(Edit::SetOrientation(Orientation::Portrait)), Ok(e.revision()));
     let converted = backed_artwork_in("original", Geometry::Portrait);
     let token = e.begin_import().unwrap();
-    e.complete_artwork_import(token, converted.clone()).unwrap();
+    assert_eq!(e.complete_artwork_import(token, converted.clone()), Ok(e.revision()));
     assert!(!e.artwork_geometry_mismatch());
     assert!(e.accepted_project().is_ok());
     assert_eq!(e.startup_artwork().unwrap().identity(), converted.identity());
     assert!(e.startup_artwork().unwrap().has_original());
-    e.undo().unwrap();
+    assert_eq!(e.undo(), Ok(e.revision()));
     assert!(e.artwork_geometry_mismatch());
     assert_eq!(e.startup_artwork().unwrap().identity(), old.identity());
-    e.undo().unwrap();
+    assert_eq!(e.undo(), Ok(e.revision()));
     assert!(!e.artwork_geometry_mismatch());
     assert!(e.accepted_project().is_ok());
 }
@@ -403,18 +422,27 @@ fn history_commands_repair_retained_artwork_mismatch_without_admitting_exports()
     let mut workspace = WorkspaceState::default();
     let mut profile = editor.startup_profile();
     profile.splash_orientation = Some(Orientation::Portrait);
-    editor.set_startup_profile(profile).unwrap();
+    assert_eq!(editor.set_startup_profile(profile), Ok(editor.revision()));
     let portrait = backed_artwork_in("original", Geometry::Portrait);
-    editor.set_artwork_if_current(editor.stamp(), portrait.clone()).unwrap();
+    assert_eq!(
+        editor.set_artwork_if_current(editor.stamp(), portrait.clone()),
+        Ok(editor.revision())
+    );
     profile = editor.startup_profile();
     profile.splash_orientation = Some(Orientation::Landscape);
-    editor.set_startup_profile(profile).unwrap();
+    assert_eq!(editor.set_startup_profile(profile), Ok(editor.revision()));
     let landscape = backed_artwork_in("original", Geometry::Landscape);
     let import = editor.begin_import().unwrap();
-    editor.complete_artwork_import(import, landscape.clone()).unwrap();
+    assert_eq!(
+        editor.complete_artwork_import(import, landscape.clone()),
+        Ok(editor.revision())
+    );
     let converted = editor.export_project(ExportMode::ConvertedOnly).unwrap();
     let stamp = editor.stamp();
-    dispatch(&mut editor, &mut workspace, Command::Undo, stamp).unwrap();
+    assert!(matches!(
+        dispatch(&mut editor, &mut workspace, Command::Undo, stamp),
+        Ok(dashboard_configurator::workspace::CommandEffect::Changed)
+    ));
     assert!(editor.artwork_geometry_mismatch());
     assert_eq!(editor.startup_artwork().unwrap().identity(), portrait.identity());
     for command in [Command::Undo, Command::Redo] {
@@ -450,22 +478,29 @@ fn history_commands_repair_retained_artwork_mismatch_without_admitting_exports()
             before
         );
     };
-    editor
-        .set_raw(editor.field_token(), RawField::ControlHoldMilliseconds, "bad".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), RawField::ControlHoldMilliseconds, "bad".into()),
+        Ok(editor.revision())
+    );
     blocked(&mut editor, &mut workspace, ActionBlock::InvalidDraft);
     assert_eq!(editor.raw_fields()[0].text, "bad");
-    editor.discard_raw().unwrap();
+    assert_eq!(editor.discard_raw(), Ok(editor.revision()));
     let json = editor.open_json().unwrap();
-    editor.set_json_text(json, "{".into()).unwrap();
+    let parse_token = editor.set_json_text(json, "{".into()).unwrap();
+    assert!(
+        editor
+            .json_draft()
+            .is_some_and(|draft| draft.is_current_parse(parse_token))
+    );
     blocked(&mut editor, &mut workspace, ActionBlock::JsonPending);
     assert_eq!(editor.json_draft().unwrap().text(), "{");
     editor.discard_json().unwrap();
-    editor
-        .set_startup_number(editor.stamp(), StartupNumber::StatusMilliseconds, "bad")
-        .unwrap();
+    assert_eq!(
+        editor.set_startup_number(editor.stamp(), StartupNumber::StatusMilliseconds, "bad"),
+        Ok(editor.revision())
+    );
     blocked(&mut editor, &mut workspace, ActionBlock::StartupPending);
-    editor.discard_startup_timing(editor.stamp()).unwrap();
+    assert_eq!(editor.discard_startup_timing(editor.stamp()), Ok(editor.revision()));
     let import = editor.begin_import().unwrap();
     blocked(&mut editor, &mut workspace, ActionBlock::ImportPending);
     assert!(editor.import_is_current(import));
@@ -476,12 +511,21 @@ fn history_commands_repair_retained_artwork_mismatch_without_admitting_exports()
     editor.cancel_pointer(pointer).unwrap();
     assert_eq!(editor.history_readiness().block, None);
     let stamp = editor.stamp();
-    dispatch(&mut editor, &mut workspace, Command::Redo, stamp).unwrap();
+    assert!(matches!(
+        dispatch(&mut editor, &mut workspace, Command::Redo, stamp),
+        Ok(dashboard_configurator::workspace::CommandEffect::Changed)
+    ));
     assert_eq!(editor.export_project(ExportMode::ConvertedOnly).unwrap(), converted);
     let stamp = editor.stamp();
-    dispatch(&mut editor, &mut workspace, Command::Undo, stamp).unwrap();
+    assert!(matches!(
+        dispatch(&mut editor, &mut workspace, Command::Undo, stamp),
+        Ok(dashboard_configurator::workspace::CommandEffect::Changed)
+    ));
     let stamp = editor.stamp();
-    dispatch(&mut editor, &mut workspace, Command::Undo, stamp).unwrap();
+    assert!(matches!(
+        dispatch(&mut editor, &mut workspace, Command::Undo, stamp),
+        Ok(dashboard_configurator::workspace::CommandEffect::Changed)
+    ));
     assert!(!editor.artwork_geometry_mismatch());
     assert_eq!(editor.startup_profile().splash_orientation, Some(Orientation::Portrait));
     assert_eq!(editor.startup_artwork().unwrap().identity(), portrait.identity());
@@ -503,18 +547,21 @@ fn validated_artwork_view_keeps_exact_pixels_timing_geometry_and_history() {
         } else {
             Orientation::Landscape
         };
-        editor.apply(Edit::SetOrientation(orientation)).unwrap();
+        assert_eq!(editor.apply(Edit::SetOrientation(orientation)), Ok(editor.revision()));
         let artwork = backed_artwork_in("validated", geometry);
         let bytes = artwork.converted_arc();
-        editor.set_artwork_if_current(editor.stamp(), artwork.clone()).unwrap();
+        assert_eq!(
+            editor.set_artwork_if_current(editor.stamp(), artwork.clone()),
+            Ok(editor.revision())
+        );
         let profile = StartupProfile {
             status: StartupStatus::Off,
             duration_ms: 1000,
             ..editor.startup_profile()
         };
-        editor.set_startup_profile(profile).unwrap();
-        editor.undo().unwrap();
-        editor.redo().unwrap();
+        assert_eq!(editor.set_startup_profile(profile), Ok(editor.revision()));
+        assert_eq!(editor.undo(), Ok(editor.revision()));
+        assert_eq!(editor.redo(), Ok(editor.revision()));
         assert!(Arc::ptr_eq(&bytes, &editor.startup_artwork().unwrap().converted_arc()));
         let owned = artwork.owned_asset();
         assert!(Arc::ptr_eq(&bytes, &owned.bytes_arc()));

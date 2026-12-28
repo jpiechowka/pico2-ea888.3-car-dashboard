@@ -23,8 +23,8 @@ pub use crate::json_draft::{JsonDraftHandle, JsonParseToken};
 
 /// Applicability checks and raw-text parsing without accepted-state publication.
 mod raw;
-pub(crate) use raw::apply_raw;
-use raw::{check_raw_available, check_raw_target};
+pub(crate) use self::raw::apply_raw;
+use self::raw::{check_raw_available, check_raw_target};
 
 /// Maximum snapshots retained independently in Undo and Redo histories.
 pub const HISTORY_LIMIT: usize = 32;
@@ -321,6 +321,24 @@ pub struct SaveRequest {
     json: String,
     /// Complete accepted project sharing immutable artwork allocations.
     project: Project,
+}
+
+impl std::fmt::Debug for SaveRequest {
+    /// Write the JSON byte count without serializing saved settings to `formatter`.
+    ///
+    /// # Errors
+    ///
+    /// Return the first formatting error from `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        formatter
+            .debug_struct("SaveRequest")
+            .field("json_bytes", &self.json.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl SaveRequest {
@@ -946,6 +964,27 @@ pub struct Editor {
     save_failure: Option<StorageFailure>,
 }
 
+impl std::fmt::Debug for Editor {
+    /// Write the current revision and history sizes without showing user settings to `formatter`.
+    ///
+    /// # Errors
+    ///
+    /// Return the first formatting error from `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        formatter
+            .debug_struct("Editor")
+            .field("revision", &self.revision)
+            .field("undo_count", &self.undo.len())
+            .field("redo_count", &self.redo.len())
+            .field("raw_count", &self.raw.len())
+            .finish_non_exhaustive()
+    }
+}
+
 impl Default for Editor {
     /// Returns a fresh default editor; panics if reviewed defaults fail validation or
     /// the process-wide checked owner issuer is exhausted.
@@ -1180,7 +1219,7 @@ impl Editor {
         } else {
             self.ensure_project_edit_ready()?;
         }
-        let artwork = if profile.theme == dashboard_config::startup::StartupTheme::Custom {
+        let artwork = if profile.theme == startup::StartupTheme::Custom {
             self.accepted.artwork.clone()
         } else {
             None
@@ -1204,8 +1243,10 @@ impl Editor {
         }
         self.ensure_project_edit_ready()?;
         let mut profile = self.accepted.startup;
-        profile.theme = dashboard_config::startup::StartupTheme::Custom;
-        Project::new(self.preview(), profile, Some(artwork.clone())).map_err(EditorError::Project)?;
+        profile.theme = startup::StartupTheme::Custom;
+        if let Err(error) = Project::new(self.preview(), profile, Some(artwork.clone())) {
+            return Err(EditorError::Project(error));
+        }
         self.accept_project(self.preview().clone(), self.accepted.selection, profile, Some(artwork))
     }
 
@@ -1475,7 +1516,9 @@ impl Editor {
         text: String,
     ) -> Result<JsonParseToken, EditorError> {
         self.check_json_handle(handle)?;
-        self.next_revision()?;
+        if let Err(error) = self.next_revision() {
+            return Err(error);
+        }
         let token = self.json.as_mut().ok_or(EditorError::StaleToken)?.replace_text(text)?;
         // JSON typing does not publish an editor revision, but older I/O must
         // never revive after Discard at that same revision.
@@ -1495,7 +1538,7 @@ impl Editor {
     ) -> Result<(), EditorError> {
         self.check_json_handle(token.handle)?;
         let draft = self.json.as_mut().ok_or(EditorError::StaleToken)?;
-        if draft.text_epoch != token.text_epoch || !draft.pending || draft.read_only {
+        if !draft.is_current_parse(token) {
             return Err(EditorError::StaleToken);
         }
         draft.parse();
@@ -1592,8 +1635,7 @@ impl Editor {
             candidate_epoch: self.inspection_epoch(),
             key: InspectionKey::Semantic(location),
         };
-        self.inspect(target)?;
-        Ok(target)
+        self.inspect(target).map(|_| target)
     }
 
     /// Returns a current candidate capability for indexed `owner`, or an unresolved-target error.
@@ -1606,8 +1648,7 @@ impl Editor {
             candidate_epoch: self.inspection_epoch(),
             key: InspectionKey::Object(owner),
         };
-        self.inspect(target)?;
-        Ok(target)
+        self.inspect(target).map(|_| target)
     }
 
     /// One shared, borrowed candidate selection for bounded browser discovery.
@@ -1635,8 +1676,7 @@ impl Editor {
             candidate_epoch: self.inspection_epoch(),
             key: InspectionKey::Raw { index, field },
         };
-        self.inspect(target)?;
-        Ok(target)
+        self.inspect(target).map(|_| target)
     }
 
     /// Pure navigation. No selection, revision, text, I/O or acceptance state
@@ -1696,7 +1736,9 @@ impl Editor {
                     _ => None,
                 };
                 if let Some(index) = widget {
-                    unique_view_index(config, config.widgets[index].view)?;
+                    if let Err(error) = unique_view_index(config, config.widgets[index].view) {
+                        return Err(error);
+                    }
                 }
                 check_raw_available(config, field)?;
                 let channel = match field {
@@ -1953,11 +1995,10 @@ impl Editor {
             view: envelope.selected_view,
             widget: envelope.selected_widget,
         };
-        let restored =
-            dashboard_config::from_json_bytes(envelope.config.get().as_bytes()).map_err(EditorError::Codec)?;
+        let restored = from_json_bytes(envelope.config.get().as_bytes()).map_err(EditorError::Codec)?;
         if !envelope.startup.valid()
             || envelope.artwork.is_some()
-            || envelope.startup.theme == dashboard_config::startup::StartupTheme::Custom
+            || envelope.startup.theme == startup::StartupTheme::Custom
         {
             return Err(EditorError::Project(ProjectError::Profile));
         }
@@ -2032,7 +2073,7 @@ impl Editor {
             return Err(EditorError::InvalidDraft);
         }
         let request = self.next_request()?;
-        if let PointerTarget::Widget(id) = target {
+        let revision = if let PointerTarget::Widget(id) = target {
             let config = self.editing_config();
             if config.widgets[widget_index(config, id)?].view != self.selection().view {
                 return Err(EditorError::SelectionMismatch);
@@ -2040,13 +2081,15 @@ impl Editor {
             self.select(Selection {
                 view: self.selection().view,
                 widget: Some(id),
-            })?;
-        }
+            })?
+        } else {
+            self.revision
+        };
         self.request = request;
         let token = PointerToken {
             owner: self.owner,
             request,
-            revision: self.revision,
+            revision,
             pointer_id,
             target,
             view: self.selection().view,
@@ -2137,7 +2180,9 @@ impl Editor {
             widget: None,
         };
         let revision = self.next_revision()?;
-        self.accept_validated(preview, selection)?;
+        if let Err(error) = self.accept_validated(preview, selection) {
+            return Err(error);
+        }
         self.changed(revision);
         self.accepted_revision = revision;
         Ok(self.revision)
@@ -2271,7 +2316,9 @@ impl Editor {
             .and_then(|()| validate(config.clone()).map_err(EditorError::Validation));
         match result {
             Ok(preview) => {
-                self.accept_validated(preview, self.selection())?;
+                if let Err(error) = self.accept_validated(preview, self.selection()) {
+                    return Err(error);
+                }
                 self.raw.clear();
                 self.rejected = None;
                 self.draft_error = None;
@@ -2487,13 +2534,17 @@ impl Editor {
             Edit::SetOrientation(orientation) => {
                 let before = config.clone();
                 config.orientation = orientation;
-                crate::orientation::repack_changed_views(&before, &mut config)?;
+                if let Err(error) = crate::orientation::repack_changed_views(&before, &mut config) {
+                    return Err(error);
+                }
             }
             Edit::SetViewOrientation { id, orientation } => {
                 let index = view_index(&config, id)?;
                 let before = config.clone();
                 config.views[index].orientation = orientation;
-                crate::orientation::repack_changed_views(&before, &mut config)?;
+                if let Err(error) = crate::orientation::repack_changed_views(&before, &mut config) {
+                    return Err(error);
+                }
             }
             Edit::SetReducedMotion(value) => config.reduced_motion = value,
             Edit::SetLed(value) => config.led = value,
@@ -2505,7 +2556,7 @@ impl Editor {
                 if usize::from(index) >= bands.len() {
                     return Err(EditorError::InvalidIndex);
                 }
-                bands.remove(usize::from(index));
+                drop(bands.drain(usize::from(index)..=usize::from(index)));
                 widget.advanced.set_bands(&bands).map_err(EditorError::Validation)?;
                 // Removing a band deliberately removes its own draft fields;
                 // following bands keep their identity and unrelated raw text.
@@ -2561,8 +2612,8 @@ impl Editor {
                 if config.views.len() == 1 {
                     return Err(EditorError::LastView);
                 }
-                config.views.remove(index);
-                config.widgets.retain(|widget| widget.view != id);
+                let removed = config.views.remove(index);
+                config.widgets.retain(|widget| widget.view != removed.id);
                 if config.boot_view == id {
                     config.boot_view = config.views[0].id;
                 }
@@ -2633,8 +2684,8 @@ impl Editor {
             }
             Edit::DeleteWidget(id) => {
                 let index = widget_index(&config, id)?;
-                config.widgets.remove(index);
-                if selection.widget == Some(id) {
+                let removed = config.widgets.remove(index);
+                if selection.widget == Some(removed.id) {
                     selection.widget = None;
                 }
             }
@@ -2745,14 +2796,16 @@ impl Editor {
         let mut raw_error = None;
         for input in candidate_raw {
             if let Err(error) = apply_raw(&mut config, input) {
-                raw_error.get_or_insert(error);
+                raw_error = raw_error.or(Some(error));
             }
         }
         let result = raw_error.map_or_else(|| validate(config.clone()).map_err(EditorError::Validation), Err);
         match result {
             Ok(preview) => {
                 let revision = if recovering { Some(self.next_revision()?) } else { None };
-                self.accept_validated(preview, selection)?;
+                if let Err(error) = self.accept_validated(preview, selection) {
+                    return Err(error);
+                }
                 self.rejected = None;
                 self.raw.clear();
                 self.draft_error = None;
@@ -3014,7 +3067,7 @@ fn push_history(
     value: Box<Accepted>,
 ) {
     if history.len() == HISTORY_LIMIT {
-        history.pop_front();
+        drop(history.pop_front());
     }
     history.push_back(value);
 }
@@ -3046,7 +3099,9 @@ fn check_selection(
     config: &Config,
     selection: Selection,
 ) -> Result<(), EditorError> {
-    view_index(config, selection.view)?;
+    if let Err(error) = view_index(config, selection.view) {
+        return Err(error);
+    }
     if let Some(id) = selection.widget
         && config.widgets[widget_index(config, id)?].view != selection.view
     {
@@ -3101,12 +3156,15 @@ mod transaction_tests {
     #[test]
     fn appearance_issuance_exhaustion_preserves_existing_save_and_all_state() {
         let mut editor = Editor::default();
-        editor
-            .select(Selection {
-                view: 1,
-                widget: Some(1),
-            })
-            .unwrap();
+        assert_eq!(
+            editor
+                .select(Selection {
+                    view: 1,
+                    widget: Some(1),
+                })
+                .unwrap(),
+            editor.revision()
+        );
         let save = editor.begin_save().unwrap();
         let mut snapshot = editor.selected_appearance(editor.stamp()).unwrap();
         snapshot.decimals = 3;
@@ -3218,14 +3276,20 @@ mod transaction_tests {
             let mut config = default_config();
             config.widgets[0].display.graph_range = GraphRange::Fixed { min: -0.4, max: 2.5 };
             let mut editor = Editor::new(config).unwrap();
-            editor
-                .select(Selection {
-                    view: 1,
-                    widget: Some(1),
-                })
-                .unwrap();
+            assert_eq!(
+                editor
+                    .select(Selection {
+                        view: 1,
+                        widget: Some(1),
+                    })
+                    .unwrap(),
+                editor.revision()
+            );
             let field = RawField::Widget(1, WidgetField::GraphMinimum);
-            editor.set_raw(editor.field_token(), field, "bad".into()).unwrap();
+            assert_eq!(
+                editor.set_raw(editor.field_token(), field, "bad".into()).unwrap(),
+                editor.revision()
+            );
             editor.rejected = Some(Box::new(Rejected {
                 config: editor.preview().config().clone(),
                 selection: editor.selection(),
@@ -3314,9 +3378,9 @@ mod transaction_tests {
         use crate::workspace::Command;
         for request_exhausted in [false, true] {
             let mut editor = Editor::default();
-            editor.apply(Edit::SetReducedMotion(true)).unwrap();
-            editor.apply(Edit::SetReducedMotion(false)).unwrap();
-            editor.undo().unwrap();
+            assert_eq!(editor.apply(Edit::SetReducedMotion(true)).unwrap(), editor.revision());
+            assert_eq!(editor.apply(Edit::SetReducedMotion(false)).unwrap(), editor.revision());
+            assert_eq!(editor.undo().unwrap(), editor.revision());
             if request_exhausted {
                 editor.request = u64::MAX;
             } else {
@@ -3336,8 +3400,8 @@ mod transaction_tests {
     #[test]
     fn accepted_configuration_exhaustion_is_atomic_for_apply_undo_and_redo() {
         let mut editor = Editor::default();
-        editor.apply(Edit::SetReducedMotion(true)).unwrap();
-        editor.undo().unwrap();
+        assert_eq!(editor.apply(Edit::SetReducedMotion(true)).unwrap(), editor.revision());
+        assert_eq!(editor.undo().unwrap(), editor.revision());
         let key = editor.accepted_config_key();
         let accepted = editor.preview().clone();
         let history = editor.history_len();
@@ -3351,7 +3415,7 @@ mod transaction_tests {
         assert_eq!(editor.preview(), &accepted);
         assert_eq!(editor.history_len(), history);
         editor.revision = Revision(5);
-        editor.redo().unwrap();
+        assert_eq!(editor.redo().unwrap(), editor.revision());
         let key = editor.accepted_config_key();
         let history = editor.history_len();
         editor.revision = Revision(u64::MAX);
@@ -3376,22 +3440,28 @@ mod transaction_tests {
                 ])
                 .unwrap();
             let mut editor = Editor::new(config).unwrap();
-            editor
-                .select(Selection {
-                    view: 1,
-                    widget: Some(1),
-                })
-                .unwrap();
-            editor.apply(Edit::SetReducedMotion(true)).unwrap();
-            editor.apply(Edit::SetReducedMotion(false)).unwrap();
-            editor.undo().unwrap();
+            assert_eq!(
+                editor
+                    .select(Selection {
+                        view: 1,
+                        widget: Some(1),
+                    })
+                    .unwrap(),
+                editor.revision()
+            );
+            assert_eq!(editor.apply(Edit::SetReducedMotion(true)).unwrap(), editor.revision());
+            assert_eq!(editor.apply(Edit::SetReducedMotion(false)).unwrap(), editor.revision());
+            assert_eq!(editor.undo().unwrap(), editor.revision());
             for (field, value) in [
                 (WidgetField::BandMinimum(0), "bad"),
                 (WidgetField::BandMaximum(1), if partial { "bad" } else { "2.5" }),
             ] {
-                editor
-                    .set_raw(editor.field_token(), RawField::Widget(1, field), value.into())
-                    .unwrap();
+                assert_eq!(
+                    editor
+                        .set_raw(editor.field_token(), RawField::Widget(1, field), value.into())
+                        .unwrap(),
+                    editor.revision()
+                );
             }
             // Populate all callback slots to detect accidental retirement.
             editor.revision = Revision(u64::MAX);
@@ -3476,19 +3546,22 @@ mod transaction_tests {
                 );
                 assert_eq!(editor.preview(), &accepted);
                 assert_eq!(history(&editor), before_history);
-                editor
-                    .set_raw(
-                        editor.field_token(),
-                        RawField::Widget(1, WidgetField::BandMaximum(0)),
-                        "2.5".into(),
-                    )
-                    .unwrap();
+                assert_eq!(
+                    editor
+                        .set_raw(
+                            editor.field_token(),
+                            RawField::Widget(1, WidgetField::BandMaximum(0)),
+                            "2.5".into(),
+                        )
+                        .unwrap(),
+                    editor.revision()
+                );
             } else {
                 assert!(result.is_ok());
             }
             assert!(!editor.has_invalid_draft());
             assert_eq!(editor.preview().config().widgets[0].advanced.bands()[0].max, 2.5);
-            editor.undo().unwrap();
+            assert_eq!(editor.undo().unwrap(), editor.revision());
             assert_eq!(editor.preview(), &accepted);
         }
     }

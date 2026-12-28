@@ -36,11 +36,13 @@ fn lock_promise_reports_failure_only_if_write_callback_has_not_completed() {
 /// Returns the default editor with widget1 selected; fixture selection failures panic.
 fn selected() -> Editor {
     let mut e = Editor::default();
-    e.select(Selection {
-        view: 1,
-        widget: Some(1),
-    })
-    .unwrap();
+    assert_eq!(
+        e.select(Selection {
+            view: 1,
+            widget: Some(1),
+        }),
+        Ok(e.revision())
+    );
     e
 }
 /// Returns `e`'s selected appearance with monochrome colors and three decimals;
@@ -96,11 +98,13 @@ fn selected_view_all_change_only_the_explicit_allowlist_and_one_undo() {
                 .unwrap();
         }
         e = Editor::new(config.clone()).unwrap();
-        e.select(Selection {
-            view: 1,
-            widget: Some(1),
-        })
-        .unwrap();
+        assert_eq!(
+            e.select(Selection {
+                view: 1,
+                widget: Some(1),
+            }),
+            Ok(e.revision())
+        );
         let before = e.export_binary().unwrap();
         let history = e.history_len();
         let s = changed(&e);
@@ -108,7 +112,7 @@ fn selected_view_all_change_only_the_explicit_allowlist_and_one_undo() {
         let preview = e.appearance_preview(request).unwrap();
         assert!(preview.changed);
         assert_eq!(preview.error, None);
-        e.apply(Edit::ApplyAppearance(request)).unwrap();
+        assert_eq!(e.apply(Edit::ApplyAppearance(request)), Ok(e.revision()));
         assert_eq!(e.history_len().0, history.0 + 1);
         let after = e.export_binary().unwrap();
         // Restore only the independently enumerated allowed fields. Every
@@ -140,9 +144,9 @@ fn selected_view_all_change_only_the_explicit_allowlist_and_one_undo() {
                 assert_eq!(old, new);
             }
         }
-        e.undo().unwrap();
+        assert_eq!(e.undo(), Ok(e.revision()));
         assert_eq!(e.export_binary().unwrap(), before);
-        e.redo().unwrap();
+        assert_eq!(e.redo(), Ok(e.revision()));
         assert_eq!(e.export_binary().unwrap(), after);
     }
 }
@@ -163,13 +167,15 @@ fn capabilities_use_the_resulting_style_and_preserve_unsupported_preferences() {
             c.widgets[0].display.graph = true;
             c.widgets[0].display.average = true;
             c.widgets[0].display.extrema = true;
-            c.widgets[0].display.trend = true;
+            c.widgets[0].display.trend = true.into();
             let mut e = Editor::new(c).unwrap();
-            e.select(Selection {
-                view: 1,
-                widget: Some(1),
-            })
-            .unwrap();
+            assert_eq!(
+                e.select(Selection {
+                    view: 1,
+                    widget: Some(1),
+                }),
+                Ok(e.revision())
+            );
             let mut s = changed(&e);
             s.gauge_style = kind;
             s.graph = false;
@@ -187,11 +193,11 @@ fn capabilities_use_the_resulting_style_and_preserve_unsupported_preferences() {
             };
             assert_eq!(preview.omitted_fields, omissions);
             assert_eq!(preview.target_count, 1);
-            e.apply(Edit::ApplyAppearance(request)).unwrap();
+            assert_eq!(e.apply(Edit::ApplyAppearance(request)), Ok(e.revision()));
             let w = &e.preview().config().widgets[0];
             assert_eq!(w.gauge.kind, kind);
             assert_eq!(w.display.graph, !kind.is_numeric());
-            assert_eq!(w.display.trend, !kind.is_numeric());
+            assert_eq!(w.display.trend.enabled(), !kind.is_numeric());
             assert_eq!(w.display.average, !kind.is_numeric() && span != Span::TwoByTwo);
             assert_eq!(w.display.extrema, !kind.is_numeric() && span != Span::TwoByTwo);
         }
@@ -226,25 +232,27 @@ fn all_64_widgets_are_one_transaction_and_noop_is_explicit() {
         }
     }
     let mut e = Editor::new(c).unwrap();
-    e.select(Selection {
-        view: 1,
-        widget: Some(8),
-    })
-    .unwrap();
+    assert_eq!(
+        e.select(Selection {
+            view: 1,
+            widget: Some(8),
+        }),
+        Ok(e.revision())
+    );
     let before = e.export_binary().unwrap();
     let request = e
         .appearance_request(AppearanceScope::AllWidgets, changed(&e), e.stamp())
         .unwrap();
     assert_eq!(e.appearance_preview(request).unwrap().target_count, 64);
-    e.apply(Edit::ApplyAppearance(request)).unwrap();
+    assert_eq!(e.apply(Edit::ApplyAppearance(request)), Ok(e.revision()));
     let after = state(&e);
     let request = e
         .appearance_request(AppearanceScope::AllWidgets, changed(&e), e.stamp())
         .unwrap();
     assert!(!e.appearance_preview(request).unwrap().changed);
-    e.apply(Edit::ApplyAppearance(request)).unwrap();
+    assert_eq!(e.apply(Edit::ApplyAppearance(request)), Ok(e.revision()));
     assert_eq!(state(&e), after);
-    e.undo().unwrap();
+    assert_eq!(e.undo(), Ok(e.revision()));
     assert_eq!(e.export_binary().unwrap(), before);
 }
 
@@ -260,11 +268,13 @@ fn color_band_conflict_rejects_without_publishing_a_draft_or_retiring_save() {
         .set_bands(&[Band::new(-1., 2., Color(0xFFFF), "band").unwrap()])
         .unwrap();
     e = Editor::new(c).unwrap();
-    e.select(Selection {
-        view: 1,
-        widget: Some(1),
-    })
-    .unwrap();
+    assert_eq!(
+        e.select(Selection {
+            view: 1,
+            widget: Some(1),
+        }),
+        Ok(e.revision())
+    );
     let before = state(&e);
     let save = e.begin_save().unwrap();
     let mut s = changed(&e);
@@ -307,7 +317,8 @@ fn stale_owner_pending_json_raw_pointer_and_import_cannot_apply_or_copy() {
     assert_eq!(state(&replacement), before);
     let json = e.open_json().unwrap();
     let text = e.export_json().unwrap();
-    e.set_json_text(json, text.clone()).unwrap();
+    let parse_token = e.set_json_text(json, text.clone()).unwrap();
+    assert!(e.json_draft().is_some_and(|draft| draft.is_current_parse(parse_token)));
     let stamp = e.stamp();
     assert_eq!(e.apply(Edit::ApplyAppearance(request)), Err(EditorError::JsonPending));
     assert_eq!(e.selected_appearance(stamp), Err(EditorError::JsonPending));
@@ -324,8 +335,10 @@ fn stale_owner_pending_json_raw_pointer_and_import_cannot_apply_or_copy() {
     assert_eq!(e.apply(Edit::ApplyAppearance(request)), Err(EditorError::PointerActive));
     assert_eq!(e.active_pointer(), Some(pointer));
     e.cancel_pointer(pointer).unwrap();
-    e.set_raw(e.field_token(), RawField::Widget(1, WidgetField::Decimals), "-".into())
-        .unwrap();
+    assert_eq!(
+        e.set_raw(e.field_token(), RawField::Widget(1, WidgetField::Decimals), "-".into()),
+        Ok(e.revision())
+    );
     let stamp = e.stamp();
     assert_eq!(e.selected_appearance(stamp), Err(EditorError::InvalidDraft));
     assert!(e.apply(Edit::ApplyAppearance(request)).is_err());
@@ -473,7 +486,7 @@ fn palette_copy_and_preview_produce_actual_typed_authority_without_editing() {
     };
     assert_eq!(state(&e), before);
     assert!(e.appearance_preview(request).unwrap().changed);
-    e.apply(Edit::ApplyAppearance(request)).unwrap();
+    assert_eq!(e.apply(Edit::ApplyAppearance(request)), Ok(e.revision()));
     assert!(
         dispatch_with_appearance(&mut e, &mut workspace, Command::CopyAppearance, stamp, Some(copy_offer)).is_err()
     );
@@ -508,12 +521,13 @@ fn explicit_source_choices_retire_old_offers_and_confirmations() {
     assert!(!session.is_current(offer));
     let mut no_selection = Editor::default();
     assert_eq!(session.offer(&no_selection, no_selection.stamp()).snapshot(), None);
-    no_selection
-        .select(Selection {
+    assert_eq!(
+        no_selection.select(Selection {
             view: 1,
             widget: Some(1),
-        })
-        .unwrap();
+        }),
+        Ok(no_selection.revision())
+    );
     assert!(session.offer(&no_selection, no_selection.stamp()).snapshot().is_some());
 }
 
@@ -604,11 +618,13 @@ fn parsed_valid_and_invalid_json_and_retired_inspection_epochs_reject_appearance
     let request = e
         .appearance_request(AppearanceScope::Selected, snapshot, e.stamp())
         .unwrap();
-    e.select(Selection {
-        view: 1,
-        widget: Some(2),
-    })
-    .unwrap();
+    assert_eq!(
+        e.select(Selection {
+            view: 1,
+            widget: Some(2),
+        }),
+        Ok(e.revision())
+    );
     let before = state(&e);
     assert!(e.apply(Edit::ApplyAppearance(request)).is_err());
     assert_eq!(state(&e), before);
@@ -633,7 +649,7 @@ fn invalid_typed_snapshot_and_empty_view_have_no_editor_effects() {
             .is_err()
     );
     assert_eq!(state(&e), before);
-    e.apply(Edit::AddView { name: "Empty".into() }).unwrap();
+    assert_eq!(e.apply(Edit::AddView { name: "Empty".into() }), Ok(e.revision()));
     let request = e
         .appearance_request(AppearanceScope::ThisView, changed(&selected()), e.stamp())
         .unwrap();
@@ -641,7 +657,7 @@ fn invalid_typed_snapshot_and_empty_view_have_no_editor_effects() {
     assert_eq!(preview.target_count, 0);
     assert!(!preview.changed);
     let before = state(&e);
-    e.apply(Edit::ApplyAppearance(request)).unwrap();
+    assert_eq!(e.apply(Edit::ApplyAppearance(request)), Ok(e.revision()));
     assert_eq!(state(&e), before);
 }
 
@@ -774,7 +790,7 @@ fn closing_preview_returns_original_scope_and_retires_stale_focus_returns() {
             let request = offer.request(scope).unwrap();
             session.stage(request, offer).unwrap();
             if applied {
-                e.apply(Edit::ApplyAppearance(request)).unwrap();
+                assert_eq!(e.apply(Edit::ApplyAppearance(request)), Ok(e.revision()));
             }
             assert_eq!(session.close_preview(request, offer), Ok(scope));
             assert_eq!(session.request(), None);

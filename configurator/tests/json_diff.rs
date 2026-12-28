@@ -39,7 +39,7 @@ fn equal_and_scalar_changes_compare_typed_values_at_real_pointers() {
 fn add_remove_and_shift_use_indexed_pointers_without_false_value_changes() {
     let before = default_config();
     let mut after = before.clone();
-    after.widgets.remove(0);
+    assert_eq!(after.widgets.remove(0), before.widgets[0]);
     let diff = diff_configs(&before, &after).unwrap();
     assert_eq!(diff.changes.len(), 1);
     assert_eq!(diff.changes[0].kind, DiffKind::Removed);
@@ -106,7 +106,7 @@ fn duplicate_ids_fall_back_to_ambiguous_indexed_entries() {
 fn ambiguous_tail_pointers_identify_the_present_document_and_displayed_side() {
     let accepted = default_config();
     let mut shorter = accepted.clone();
-    shorter.widgets.pop();
+    assert_eq!(shorter.widgets.pop().as_ref(), accepted.widgets.last());
     let mut removed = shorter.clone();
     removed.widgets[1].id = removed.widgets[0].id;
     let mut added = accepted.clone();
@@ -187,7 +187,7 @@ fn strict_original_byte_parse_precedes_diff_and_rejects_type_changes() {
 fn large_subtree_summaries_are_bounded_and_flagged() {
     let mut before = default_config();
     let after = before.clone();
-    before.widgets.remove(0);
+    assert_eq!(before.widgets.remove(0), after.widgets[0]);
     let diff = diff_configs(&before, &after).unwrap();
     let summary = diff.changes[0].after.as_ref().unwrap();
     assert!(summary.text.len() <= 256);
@@ -212,7 +212,7 @@ fn retained_paths_stop_at_512_but_omitted_count_is_exact() {
         widget.display.graph = !widget.display.graph;
         widget.display.average = !widget.display.average;
         widget.display.extrema = !widget.display.extrema;
-        widget.display.trend = !widget.display.trend;
+        widget.display.trend = (!widget.display.trend.enabled()).into();
         widget.warning.enabled = !widget.warning.enabled;
         widget.warning.advanced.trigger_high += 1.0;
         widget.placement.row = 1;

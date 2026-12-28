@@ -2,7 +2,6 @@
 //! Every mutation uses one origin lock; tab lifetime locks make crash cleanup safe.
 use std::cell::RefCell;
 use std::collections::BTreeSet;
-use std::future::Future;
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
 
@@ -30,10 +29,10 @@ thread_local! {
     static MATERIALIZING: RefCell<bool> = const { RefCell::new(false) };
 }
 /// Per-tab lease preventing simultaneous large source-byte copies into Wasm memory.
-pub struct Materialization;
+pub(super) struct Materialization;
 impl Materialization {
     /// Returns an exclusive materialization lease, or a JS error while another lease lives.
-    pub fn acquire() -> Result<Self, JsValue> {
+    pub(super) fn acquire() -> Result<Self, JsValue> {
         MATERIALIZING.with(|busy| {
             let mut busy = busy.borrow_mut();
             if *busy {
@@ -89,7 +88,9 @@ async fn owner() -> Result<String, JsValue> {
         });
         let resolve = resolver.ok_or(JsValue::NULL)?;
         let callback = Closure::once_into_js(move |_: JsValue| -> js_sys::Promise {
-            let _ = resolve.call0(&JsValue::NULL);
+            if resolve.call0(&JsValue::NULL).is_err() {
+                super::browser_warning("Browser callback unavailable");
+            };
             // The browser releases this lock on tab destruction, including crashes.
             js_sys::Promise::new(&mut |_, _| {})
         });
@@ -99,13 +100,17 @@ async fn owner() -> Result<String, JsValue> {
         let reject = rejecter.ok_or(JsValue::NULL)?;
         wasm_bindgen_futures::spawn_local(async move {
             if let Err(e) = JsFuture::from(held).await {
-                let _ = reject.call1(&JsValue::NULL, &e);
+                if reject.call1(&JsValue::NULL, &e).is_err() {
+                    super::browser_warning("Browser callback unavailable");
+                };
             }
         });
         OWNER.with(|o| *o.borrow_mut() = Some((id.clone(), ready.clone())));
         (id, ready)
     };
-    JsFuture::from(ready).await?;
+    if !JsFuture::from(ready).await?.is_undefined() {
+        return Err("Unexpected browser completion payload".into());
+    };
     Ok(id)
 }
 /// Acquisition cancellation guard; an already acquired operation keeps its lock until settlement.
@@ -126,7 +131,9 @@ impl Drop for LockWait {
 /// a 10-second browser timeout; queued cancellation prevents entry, while already
 /// acquired work retains the lock until its future settles even if the caller drops.
 /// API/acquisition failures return JS errors. See [Web Locks](https://www.w3.org/TR/web-locks/).
-pub async fn locked<T: 'static>(operation: impl Future<Output = Result<T, JsValue>> + 'static) -> Result<T, JsValue> {
+pub(super) async fn locked<T: 'static>(
+    operation: impl Future<Output = Result<T, JsValue>> + 'static
+) -> Result<T, JsValue> {
     locked_with_timeout(operation, super::idb::DEADLINE_MS).await
 }
 /// Runs `operation` under the origin mutex with acquisition delay `timeout_ms` in
@@ -145,7 +152,9 @@ async fn locked_with_timeout<T: 'static>(
         retired: retired.clone(),
     };
     let options = js_sys::Object::new();
-    js_sys::Reflect::set(&options, &"signal".into(), controller.signal().as_ref())?;
+    if !js_sys::Reflect::set(&options, &"signal".into(), controller.signal().as_ref())? {
+        return Err("Browser rejected property assignment".into());
+    };
     let result = Rc::new(RefCell::new(None));
     let output = result.clone();
     let expired = retired.clone();
@@ -158,7 +167,7 @@ async fn locked_with_timeout<T: 'static>(
     let callback = Closure::<dyn FnMut(JsValue) -> js_sys::Promise>::new(move |_| {
         // The deadline applies to acquisition only. An acquired operation keeps
         // the lock until its transaction reports completion or rollback.
-        acquired_timer.borrow_mut().take();
+        drop(acquired_timer.borrow_mut().take());
         if retired.get() {
             return js_sys::Promise::resolve(&JsValue::UNDEFINED);
         }
@@ -182,11 +191,19 @@ async fn locked_with_timeout<T: 'static>(
     wasm_bindgen_futures::spawn_local(async move {
         let _callback = callback;
         let _timer = timer;
-        let _ = JsFuture::from(cleanup).await;
+        if JsFuture::from(cleanup).await.is_err() {
+            super::browser_warning("Original storage lock ended without completing")
+        };
     });
-    JsFuture::from(promise).await.map_err(|_| {
-        JsValue::from_str("Browser storage lock unavailable or timed out; close other Studio tabs and retry")
-    })?;
+    if !JsFuture::from(promise)
+        .await
+        .map_err(|_| {
+            JsValue::from_str("Browser storage lock unavailable or timed out; close other Studio tabs and retry")
+        })?
+        .is_undefined()
+    {
+        return Err("Unexpected browser completion payload".into());
+    };
     result.borrow_mut().take().ok_or(JsValue::NULL)?
 }
 
@@ -262,11 +279,17 @@ fn key(value: JsValue) -> Result<String, JsValue> {
 /// Keeps maintenance rollback owned from transaction creation through settlement.
 struct MaintenanceGuard<'a>(
     /// Transaction whose queued writes must not survive an early setup error.
-    &'a web_sys::IdbTransaction,
+    Option<&'a web_sys::IdbTransaction>,
 );
 impl Drop for MaintenanceGuard<'_> {
     /// Attempts rollback; completed/committing transactions can reject abort.
-    fn drop(&mut self) { let _ = self.0.abort(); }
+    fn drop(&mut self) {
+        if let Some(transaction) = self.0
+            && transaction.abort().is_err()
+        {
+            super::browser_warning("Browser transaction abort unavailable");
+        }
+    }
 }
 /// Maintains pins and blob GC through `db` for lifetime-lock owner `id`, optionally
 /// publishing `incoming` key/blob. Caller must hold the origin mutation lock and keep
@@ -289,7 +312,7 @@ async fn maintain(
     let mut alive = BTreeSet::new();
     for item in held.iter() {
         if let Some(name) = get(&item, "name")?.as_string().filter(|n| n.starts_with(PREFIX)) {
-            alive.insert(name);
+            alive.extend([name]);
         }
     }
     if !alive.contains(id) {
@@ -323,14 +346,14 @@ async fn maintain(
             return Err(JsValue::NULL);
         }
         for value in pins.iter() {
-            retained.insert(key(value)?);
+            retained.extend([key(value)?]);
         }
     }
     let record = read(db, PROJECTS, CURRENT).await?;
     if !record.is_undefined() {
         let source = get(&record, "original")?;
         if !source.is_undefined() && !source.is_null() {
-            retained.insert(key(source)?);
+            retained.extend([key(source)?]);
         }
     }
     let stored = keys(db, BLOBS).await?;
@@ -340,40 +363,38 @@ async fn maintain(
     // Sample live Rust handles after all awaits; a newer import cannot lose its pin.
     let own = current_pins()?;
     retained.extend(own.iter().cloned());
-    let stores = js_sys::Array::new();
-    stores.push(&BLOBS.into());
-    stores.push(&PINS.into());
+    let stores = js_sys::Array::of2(&BLOBS.into(), &PINS.into());
     let tx = db.transaction_with_str_sequence_and_mode(&stores, web_sys::IdbTransactionMode::Readwrite)?;
-    let _rollback = MaintenanceGuard(&tx);
+    let mut rollback = MaintenanceGuard(Some(&tx));
     let pins = tx.object_store(PINS)?;
     let blobs = tx.object_store(BLOBS)?;
-    let values = js_sys::Array::new();
-    for k in own {
-        values.push(&k.into());
-    }
-    pins.put_with_key(&values, &id.into())?;
+    let values = own.into_iter().map(JsValue::from).collect::<js_sys::Array>();
+    drop(pins.put_with_key(&values, &id.into())?);
     for tab in dead {
-        pins.delete(&tab.into())?;
+        drop(pins.delete(&tab.into())?);
     }
     for value in stored.iter() {
         let k = key(value)?;
         if !retained.contains(&k) {
-            blobs.delete(&k.into())?;
+            drop(blobs.delete(&k.into())?);
         }
     }
     if let Some((k, blob)) = incoming {
-        blobs.put_with_key(&blob, &k.into())?;
+        drop(blobs.put_with_key(&blob, &k.into())?);
     }
     #[cfg(feature = "browser-tests")]
     if ABORT_MAINTENANCE.with(std::cell::Cell::get) {
         tx.abort()?;
     }
-    settled(&tx).await
+    settled(&tx).await?;
+    // Only the native completion event proves that maintenance committed.
+    rollback.0 = None;
+    Ok(())
 }
 /// Returns `art` with embedded originals externalized under the origin lock, or
 /// unchanged without embedded bytes. Browser/pin/identity failures return JS errors;
 /// accepted editor publication remains the caller's responsibility.
-pub async fn externalize(art: Arc<Artwork>) -> Result<Arc<Artwork>, JsValue> {
+pub(super) async fn externalize(art: Arc<Artwork>) -> Result<Arc<Artwork>, JsValue> {
     locked(async move { externalize_locked(art).await }).await
 }
 /// Returns `art` with a registered external reference after blob/pin commit, or
@@ -384,8 +405,7 @@ async fn externalize_locked(art: Arc<Artwork>) -> Result<Arc<Artwork>, JsValue> 
     let reference = register(Arc::new(
         OriginalReference::new(art.recipe().source_sha256, source.len()).map_err(|_| JsValue::NULL)?,
     ));
-    let parts = js_sys::Array::new();
-    parts.push(&js_sys::Uint8Array::from(source.as_ref()));
+    let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(source.as_ref()));
     let blob = web_sys::Blob::new_with_u8_array_sequence(&parts)?;
     let external = Arc::new(art.externalized(reference.clone()).map_err(|_| JsValue::NULL)?);
     drop(art);
@@ -399,7 +419,7 @@ async fn externalize_locked(art: Arc<Artwork>) -> Result<Arc<Artwork>, JsValue> 
 }
 /// Returns `project` after externalizing any embedded original artwork; absent artwork
 /// passes through. Storage/source/project-admission failures return JS errors.
-pub async fn prepare(project: Project) -> Result<Project, JsValue> {
+pub(super) async fn prepare(project: Project) -> Result<Project, JsValue> {
     if let Some(art) = project.artwork().cloned() {
         let art = externalize(art).await?;
         project.with_artwork(art).map_err(|_| JsValue::NULL)
@@ -412,7 +432,7 @@ pub async fn prepare(project: Project) -> Result<Project, JsValue> {
 /// source key/recipe identity and stored Blob length, then commits pins; byte digest is
 /// deferred to materialization/conversion. Missing external metadata externalizes any
 /// embedded source. Missing/corrupt source or browser/project failures return JS errors.
-pub async fn restore_locked(
+pub(super) async fn restore_locked(
     project: Project,
     record: &JsValue,
 ) -> Result<Project, JsValue> {
@@ -455,7 +475,7 @@ pub async fn restore_locked(
 /// Returns the stored Blob for `art`'s external reference after locked pin maintenance
 /// and length checking. Missing reference/blob, wrong size or browser failure errors;
 /// this does not read bytes or verify their digest.
-pub async fn blob(art: Arc<Artwork>) -> Result<web_sys::Blob, JsValue> {
+pub(super) async fn blob(art: Arc<Artwork>) -> Result<web_sys::Blob, JsValue> {
     let reference = art.original_reference().ok_or(JsValue::NULL)?.clone();
     let id = owner().await?;
     locked(async move {
@@ -477,7 +497,7 @@ pub async fn blob(art: Arc<Artwork>) -> Result<web_sys::Blob, JsValue> {
 /// Returns the external original Blob for `art` after reading its bytes and checking
 /// exact recipe length/SHA-256 under a materialization lease. Busy, missing/corrupt
 /// backing data and browser failures return JS errors before conversion may start.
-pub async fn verified_blob(art: Arc<Artwork>) -> Result<web_sys::Blob, JsValue> {
+pub(super) async fn verified_blob(art: Arc<Artwork>) -> Result<web_sys::Blob, JsValue> {
     let _lease = Materialization::acquire()?;
     let blob = blob(art.clone()).await?;
     let buffer = JsFuture::from(blob.array_buffer()).await?;
@@ -493,7 +513,7 @@ pub async fn verified_blob(art: Arc<Artwork>) -> Result<web_sys::Blob, JsValue> 
 /// or unchanged without an external reference. Caller must hold a materialization lease
 /// to bound concurrent byte copies. Missing/changed source or project validation errors
 /// propagate; browser reads may complete after caller cancellation.
-pub async fn materialize(project: Project) -> Result<Project, JsValue> {
+pub(super) async fn materialize(project: Project) -> Result<Project, JsValue> {
     let Some(art) = project.artwork().cloned().filter(|a| a.original_reference().is_some()) else {
         return Ok(project);
     };
@@ -522,7 +542,14 @@ pub(super) async fn browser_cases() -> Result<(), JsValue> {
     // A second same-origin document holds the lock while production waits.
     let document = web_sys::window().unwrap().document().unwrap();
     let frame = document.create_element("iframe")?;
-    document.body().unwrap().append_child(&frame)?;
+    if !document
+        .body()
+        .unwrap()
+        .append_child(&frame)?
+        .is_same_node(Some(&frame))
+    {
+        return Err("Browser attached a different element".into());
+    };
     let other = get(&frame, "contentWindow")?;
     let manager = get(&get(&other, "navigator")?, "locks")?;
     let mut release = None;
@@ -531,14 +558,18 @@ pub(super) async fn browser_cases() -> Result<(), JsValue> {
     let ready = js_sys::Promise::new(&mut |resolve, _| acquired = Some(resolve));
     let acquired = acquired.unwrap();
     let callback = Closure::once_into_js(move |_: JsValue| -> js_sys::Promise {
-        let _ = acquired.call0(&JsValue::NULL);
+        if acquired.call0(&JsValue::NULL).is_err() {
+            super::browser_warning("Browser callback unavailable");
+        };
         held
     });
     // Native request returns the iframe realm's Promise; instanceof in our realm is false.
     let holding = method(&manager, "request")?
         .call2(&manager, &LOCK.into(), &callback)?
         .unchecked_into::<js_sys::Promise>();
-    JsFuture::from(ready).await?;
+    if !JsFuture::from(ready).await?.is_undefined() {
+        return Err("Unexpected browser completion payload".into());
+    };
     let expired_entered = Rc::new(std::cell::Cell::new(false));
     let expired_observed = expired_entered.clone();
     if locked_with_timeout(
@@ -556,7 +587,6 @@ pub(super) async fn browser_cases() -> Result<(), JsValue> {
     let cancelled_entered = Rc::new(std::cell::Cell::new(false));
     let cancelled_observed = cancelled_entered.clone();
     {
-        use std::future::Future;
         let mut cancelled = std::pin::pin!(locked(async move {
             cancelled_observed.set(true);
             Ok(())
@@ -582,8 +612,12 @@ pub(super) async fn browser_cases() -> Result<(), JsValue> {
     if entered.get() {
         return Err("origin lock failed to serialize second document".into());
     }
-    release.unwrap().call0(&JsValue::NULL)?;
-    JsFuture::from(holding).await?;
+    if !release.unwrap().call0(&JsValue::NULL)?.is_undefined() {
+        return Err("Unexpected browser completion payload".into());
+    };
+    if !JsFuture::from(holding).await?.is_undefined() {
+        return Err("Unexpected browser completion payload".into());
+    };
     super::browser_tests::until(|| entered.get()).await;
     if expired_entered.get() || cancelled_entered.get() {
         return Err("expired origin lock ran after its owner released".into());
@@ -595,8 +629,7 @@ pub(super) async fn browser_cases() -> Result<(), JsValue> {
         let id = owner().await?;
         let live = register(Arc::new(OriginalReference::new([0x12; 32], 3).unwrap()));
         let dead = "34".repeat(32);
-        let parts = js_sys::Array::new();
-        parts.push(&js_sys::Uint8Array::from(&[1u8, 2, 3][..]));
+        let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(&[1u8, 2, 3][..]));
         let blob = web_sys::Blob::new_with_u8_array_sequence(&parts)?;
         maintain(&db, &id, Some((live.key(), blob.clone()))).await?;
         maintain(&db, &id, Some((dead.clone(), blob))).await?;
@@ -622,14 +655,14 @@ pub(super) async fn browser_cases() -> Result<(), JsValue> {
         let malformed = "zz-invalid-key";
         let tx = db.transaction_with_str_and_mode(BLOBS, web_sys::IdbTransactionMode::Readwrite)?;
         let store = tx.object_store(BLOBS)?;
-        store.put_with_key(&"retained evidence".into(), &orphan.clone().into())?;
-        store.put_with_key(&"malformed evidence".into(), &malformed.into())?;
+        drop(store.put_with_key(&"retained evidence".into(), &orphan.clone().into())?);
+        drop(store.put_with_key(&"malformed evidence".into(), &malformed.into())?);
         settled(&tx).await?;
         let rejected = maintain(&db, &id, None).await;
         let preserved = !read(&db, BLOBS, &orphan).await?.is_undefined();
         let tx = db.transaction_with_str_and_mode(BLOBS, web_sys::IdbTransactionMode::Readwrite)?;
-        tx.object_store(BLOBS)?.delete(&orphan.into())?;
-        tx.object_store(BLOBS)?.delete(&malformed.into())?;
+        drop(tx.object_store(BLOBS)?.delete(&orphan.into())?);
+        drop(tx.object_store(BLOBS)?.delete(&malformed.into())?);
         settled(&tx).await?;
         if rejected.is_ok() || !preserved {
             return Err("failed original maintenance committed partial garbage collection".into());

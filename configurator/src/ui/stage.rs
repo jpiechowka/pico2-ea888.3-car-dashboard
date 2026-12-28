@@ -2,13 +2,12 @@
 
 use dashboard_configurator::geometry::{self, ContentRect, DragGesture, GrabOffset};
 use dashboard_configurator::preview::{Preview, PreviewOptions};
-use leptos::leptos_dom::helpers::request_animation_frame_with_handle;
 
 use super::*;
 
 /// One captured pointer gesture tied to the rendered geometry and editor token.
 #[derive(Clone, Copy)]
-pub struct Drag {
+pub(super) struct Drag {
     /// Reducer authority; another pointer or changed revision cannot commit it.
     token: PointerToken,
     /// Geometry of the canvas from which the gesture started.
@@ -107,10 +106,11 @@ fn start(
     let pixels_before = ui.canvas_identity();
     // Selecting a widget is persistent even when its drag is cancelled or
     // commits the same placement. Replace any pending save at selection time.
-    ui.run(|editor| {
+    let admitted = ui.run(|editor| {
         accepted = Some(editor.begin_pointer(event.pointer_id(), target)?);
         Ok(editor.revision())
     });
+    debug_assert_eq!(admitted, accepted.is_some());
     match accepted {
         Some(token) => {
             ui.canvas_selection(pixels_before);
@@ -138,7 +138,9 @@ fn start(
             drag_move(ui, event);
         }
         None => {
-            let _ = element.release_pointer_capture(event.pointer_id());
+            if element.release_pointer_capture(event.pointer_id()).is_err() {
+                browser_warning("Pointer capture already retired");
+            };
         }
     }
 }
@@ -163,7 +165,7 @@ fn save_selection(
 
 /// Cancels the active reducer pointer in `ui`, clears drag/capture, and persists
 /// an admitted selection change; stale pointer cancellation cannot commit placement.
-pub fn cancel(ui: Ui) {
+pub(super) fn cancel(ui: Ui) {
     let drag = ui.drag.get_untracked();
     let mut cancelled = false;
     if let Some(drag) = drag {
@@ -184,13 +186,15 @@ fn release_capture(ui: Ui) {
     let owner = ui.capture.get_untracked();
     ui.capture.set(None);
     if let Some((id, element)) = owner {
-        let _ = element.release_pointer_capture(id);
+        if element.release_pointer_capture(id).is_err() {
+            browser_warning("Pointer capture already retired");
+        };
     }
 }
 
 /// Cancels `ui` dragging only when `event` belongs to its captured pointer;
 /// unrelated pointer cancellation leaves the owner intact.
-pub fn cancel_event(
+pub(super) fn cancel_event(
     ui: Ui,
     event: web_sys::PointerEvent,
 ) {
@@ -206,7 +210,7 @@ pub fn cancel_event(
 /// Updates the drop candidate in `ui` from `event` CSS coordinates for the owning
 /// pointer. Stale canvas/token/geometry cancels; invalid or outside placements never
 /// mutate the project and remain distinguishable in the drop guide.
-pub fn drag_move(
+pub(super) fn drag_move(
     ui: Ui,
     event: web_sys::PointerEvent,
 ) {
@@ -248,7 +252,7 @@ pub fn drag_move(
 /// Resamples the owning `event`, releases `ui` capture, then asks the editor to
 /// commit its placement; absent placement cancels. Reducer admission rechecks the
 /// full drop even when the displayed guide was valid.
-pub fn drag_end(
+pub(super) fn drag_end(
     ui: Ui,
     event: web_sys::PointerEvent,
 ) {
@@ -286,8 +290,8 @@ pub fn drag_end(
 /// Installs `ui` effects that cancel stale drags and sample playback every 50 ms
 /// from monotonic elapsed time. Cleanup stops the interval and preserves paused time;
 /// startup clamps to its duration, and timer creation failure disables playback.
-pub fn install_playback(ui: Ui) {
-    Effect::new(move |_| {
+pub(super) fn install_playback(ui: Ui) {
+    let effect = Effect::new(move |_| {
         let current = ui.canvas_current();
         let pointer = ui.editor.with(Editor::active_pointer);
         let geometry = ui.pixel_geometry.get();
@@ -299,9 +303,9 @@ pub fn install_playback(ui: Ui) {
             cancel(ui);
         }
     });
+    on_cleanup(move || effect.stop());
     use dashboard_configurator::timing::Playback;
-    use leptos::leptos_dom::helpers::set_interval_with_handle;
-    Effect::new(move |_| {
+    let effect = Effect::new(move |_| {
         if !ui.playing.get() {
             return;
         }
@@ -346,6 +350,7 @@ pub fn install_playback(ui: Ui) {
             }
         }
     });
+    on_cleanup(move || effect.stop());
 }
 
 /// Adds `channel` to the first free 1×1 cell of `ui`'s selected view through editor
@@ -370,7 +375,7 @@ fn add(
 /// Returns searchable sensor insertion controls for `ui`, supporting captured
 /// pointer drags and keyboard/button insertion; inspection disables mutation buttons.
 #[component]
-pub fn Library(
+fn Library(
     /// Shared canvas publication, layout editor and pointer-transaction ownership.
     ui: Ui
 ) -> impl IntoView {
@@ -413,7 +418,7 @@ fn style(
 /// successful canvas write publishes geometry/identity. Failures disable hit targets.
 /// Inspection rendering preserves timing candidates and does not acknowledge scanout.
 #[component]
-pub fn Canvas(
+fn Canvas(
     /// Shared canvas publication, layout editor and pointer-transaction ownership.
     ui: Ui
 ) -> impl IntoView {
@@ -425,23 +430,20 @@ pub fn Canvas(
             .sim
             .with(dashboard_configurator::simulator::ControlSimulator::source_key)
     });
-    Effect::new(move |_| {
-        revision.get();
-        json.get();
-        source.get();
-        ui.dock.inspection_stamp.get();
-        ui.psi.get();
-        ui.warnings.get();
-        ui.sample_ms.get();
-        ui.sample_set.get();
-        ui.startup.profile.get();
-        ui.startup.reduced.get();
-        ui.dock.mode.get();
+    let effect = Effect::new(move |_| {
+        revision.track();
+        json.track();
+        source.track();
+        ui.dock.inspection_stamp.track();
+        ui.psi.track();
+        ui.warnings.track();
+        ui.sample_ms.track();
+        ui.sample_set.track();
+        ui.startup.profile.track();
+        ui.startup.reduced.track();
+        ui.dock.mode.track();
         if ui.dock.mode.get_untracked() == PreviewMode::Simulation && ui.inspection_active() {
-            ui.dock.sim.with(|s| {
-                s.display_session().page();
-                s.display_now_ms();
-            });
+            ui.dock.sim.track();
         }
         if ui.dock.mode.get_untracked() == PreviewMode::Simulation
             && !ui.inspection_active()
@@ -451,12 +453,14 @@ pub fn Canvas(
         }
         // JSON changes have their own identity; enter the bounded controls
         // projection before capturing a source callback, without new accepted state.
-        ui.editor.with_untracked(|e| ui.dock.synchronize(ui, e));
+        if !ui.editor.with_untracked(|e| ui.dock.synchronize(ui, e)) {
+            return;
+        };
         // Mount/readiness is reactive too. Multiple input events share one draw.
         if ui.canvas.get().is_none() {
             return;
         }
-        let Some(callback) = super::simulation::capture_callback(ui) else {
+        let Some(callback) = simulation::capture_callback(ui) else {
             return;
         };
         let mut request = None;
@@ -467,7 +471,7 @@ pub fn Canvas(
             return;
         };
         match request_animation_frame_with_handle(move || {
-            if !super::simulation::current_callback(ui, callback) {
+            if !simulation::current_callback(ui, callback) {
                 return;
             }
             let mut admitted = false;
@@ -637,13 +641,15 @@ pub fn Canvas(
             }
             Err(_) => {
                 ui.dock.callbacks.update_value(|callbacks| {
-                    callbacks.finish_appearance(request);
+                    let retired = callbacks.finish_appearance(request);
+                    debug_assert!(retired, "scheduler failure must retire the reserved request");
                 });
                 ui.published_canvas.update(|pixels| pixels.fail());
                 ui.render_issue(RenderLane::Appearance, Err(RenderIssue::Generic));
             }
         }
     });
+    on_cleanup(move || effect.stop());
     view! {
         <div class="invalid-preview-heading" hidden=move ||!ui.editor.with(Editor::artwork_geometry_mismatch) role="alert"><strong>"SPLASH SHAPE MISMATCH"</strong><span>"Original artwork retained. Reconvert it in Device → Startup, reimport its source, or Undo. Save, export and build are blocked."</span><button on:click=move |_|workspaces::open(ui,Workspace::Device,GroupId::Bindings)>"Open Device settings"</button></div>
         <div class="json-preview-status" hidden=move ||json.get().is_none() role="status"><strong>{move ||json_editor::label(ui)}</strong><span hidden=move ||!ui.json_pending()>"Apply or Discard to resume accepted edits, export and timing completion."</span><button hidden=move ||!ui.json_pending() on:click=move |_|json_editor::open(ui)>"Resolve JSON edits"</button></div>
@@ -687,4 +693,14 @@ pub fn Canvas(
             </div></div><div class="display-rails" aria-hidden="true"><span>"X"</span><span>"Y"</span></div>
         </div>
     }
+}
+
+/// Return the Library view with `ui` bound to this mount.
+pub(super) fn library(ui: Ui) -> impl IntoView {
+    view! { <Library ui/> }
+}
+
+/// Return the Canvas view with `ui` bound to this mount.
+pub(super) fn canvas(ui: Ui) -> impl IntoView {
+    view! { <Canvas ui/> }
 }

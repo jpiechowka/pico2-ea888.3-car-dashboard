@@ -145,7 +145,7 @@ fn ClockFacts(
 /// controls. Build/flash callbacks recheck accepted-project and device authority;
 /// displaying this workspace starts no build, USB inspection or flash operation.
 #[component]
-pub fn BuildFlash(
+fn BuildFlash(
     /// Shared build selection, accepted project and helper authorization state.
     ui: Ui
 ) -> impl IntoView {
@@ -153,7 +153,7 @@ pub fn BuildFlash(
         <div class="build-studio">
             <div class="section-heading"><div><p class="eyebrow">"YOUR PICO 2 W"</p><h1>"Build & Flash"</h1></div><span class="chip">"LOCAL BUILD"</span></div>
             <p class="build-intro">"Choose your firmware and clock profile, build the accepted project, then inspect a connected Pico 2 W and flash the matching firmware. A downloadable PowerShell recipe is also available."</p>
-            <helper::Panel ui/>
+            {helper::panel(ui)}
             <section class="build-card" aria-labelledby="build-profile-title"><div class="build-section-title"><span>"01"</span><h2 id="build-profile-title">"Firmware & profile"</h2></div>
                 <label class="build-field">"Firmware mode"<select prop:value=move ||ui.build.with(|s|match s.options.mode{Mode::Demo=>"demo",Mode::Vehicle=>"vehicle"}) on:change=move |e|{
                     let v=match event_target_value(&e).as_str(){"demo"=>Some(Mode::Demo),"vehicle"=>Some(Mode::Vehicle),_=>None};if let Some(v)=v{edit(ui,|s|s.options.mode=v);}
@@ -204,4 +204,9 @@ pub fn BuildFlash(
             </section>
         </div>
     }
+}
+
+/// Return the BuildFlash view with `ui` bound to this mount.
+pub(super) fn build_flash(ui: Ui) -> impl IntoView {
+    view! { <BuildFlash ui/> }
 }

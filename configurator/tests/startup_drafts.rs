@@ -22,7 +22,7 @@ fn draft(
     field: StartupNumber,
     text: &str,
 ) {
-    e.set_startup_number(e.stamp(), field, text).unwrap();
+    assert_eq!(e.set_startup_number(e.stamp(), field, text), Ok(e.revision()));
 }
 #[test]
 /// Malformed/overflow/out-of-range timing stays visible without altering accepted profile/config/history; snapshots
@@ -62,16 +62,16 @@ fn correction_applies_one_history_entry_and_discard_keeps_history() {
     assert!(e.accepted_project().is_err());
     assert_eq!(e.undo(), Err(EditorError::StartupPending));
     assert_eq!(e.select(e.selection()), Err(EditorError::StartupPending));
-    e.apply_startup_timing(e.stamp()).unwrap();
+    assert_eq!(e.apply_startup_timing(e.stamp()), Ok(e.revision()));
     assert_eq!(e.history_len(), (1, 0));
     assert_eq!(e.startup_profile().duration_ms, 10000);
     assert_eq!(e.accepted_config_key(), key);
-    e.undo().unwrap();
+    assert_eq!(e.undo(), Ok(e.revision()));
     assert_eq!(e.startup_profile(), old);
-    e.redo().unwrap();
+    assert_eq!(e.redo(), Ok(e.revision()));
     assert_eq!(e.startup_profile().status_ms, 2000);
     draft(&mut e, StartupNumber::SplashMilliseconds, "bad");
-    e.discard_startup_timing(e.stamp()).unwrap();
+    assert_eq!(e.discard_startup_timing(e.stamp()), Ok(e.revision()));
     assert_eq!(e.history_len(), (1, 0));
     assert_eq!(e.startup_profile().duration_ms, 10000);
     assert!(e.accepted_project().is_ok());
@@ -96,14 +96,15 @@ fn stale_import_save_and_draft_callbacks_cannot_join_after_edits_or_discard() {
     );
     assert!(e.begin_import().is_err());
     assert!(e.open_json().is_err());
-    e.discard_startup_timing(pending).unwrap();
+    assert_eq!(e.discard_startup_timing(pending), Ok(e.revision()));
     assert_eq!(
         e.complete_prepared_project_import(import, project),
         Err(EditorError::StaleToken)
     );
     assert_eq!(e.apply_startup_timing(pending), Err(EditorError::StaleToken));
     let json = e.open_json().unwrap();
-    e.set_json_text(json, "{".into()).unwrap();
+    let parse_token = e.set_json_text(json, "{".into()).unwrap();
+    assert!(e.json_draft().is_some_and(|draft| draft.is_current_parse(parse_token)));
     assert_eq!(
         e.set_startup_number(e.stamp(), StartupNumber::StatusMilliseconds, "0"),
         Err(EditorError::JsonPending)
@@ -126,7 +127,7 @@ fn oversized_and_unicode_drafts_are_bounded_and_cannot_accept_a_truncated_number
     draft(&mut e, StartupNumber::StatusMilliseconds, "0");
     draft(&mut e, StartupNumber::SplashMilliseconds, "0");
     assert!(e.startup_draft_valid());
-    e.apply_startup_timing(e.stamp()).unwrap();
+    assert_eq!(e.apply_startup_timing(e.stamp()), Ok(e.revision()));
     assert_eq!(e.startup_profile().total_duration(), 0);
 }
 
@@ -144,7 +145,7 @@ fn timing_edit_cancels_placement_and_same_value_apply_retires_the_draft() {
         Err(EditorError::StaleToken)
     );
     let pending = e.stamp();
-    e.apply_startup_timing(pending).unwrap();
+    assert_eq!(e.apply_startup_timing(pending), Ok(e.revision()));
     assert_ne!(e.stamp(), pending);
     assert!(!e.has_startup_draft());
     assert_eq!(e.history_len(), (0, 0));

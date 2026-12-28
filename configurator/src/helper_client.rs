@@ -26,10 +26,10 @@ pub use display_identity::{ArtifactDisplayCache, ArtifactDisplayIdentity};
 
 /// Explicit selected-descriptor, inspection and board-confirmation state.
 mod device;
-pub use device::DeviceSelection;
+pub use self::device::DeviceSelection;
 /// Bounded storage response decoding and cleanup eligibility presentation.
 mod storage;
-pub use storage::BuildStorageView;
+pub use self::storage::BuildStorageView;
 
 /// Default maximum helper JSON response body in bytes.
 pub const MAX_RESPONSE_BYTES: usize = 262_144;
@@ -51,6 +51,26 @@ pub struct PreparedBuild {
     bytes: Vec<u8>,
     /// Project/configuration/startup-profile/startup-asset SHA256 strings, in that order.
     hashes: [String; 4],
+}
+
+impl std::fmt::Debug for PreparedBuild {
+    /// Write bounded state metadata for `PreparedBuild` to `formatter`.
+    ///
+    /// # Errors
+    ///
+    /// Return the first formatting error from `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        formatter
+            .debug_struct("PreparedBuild")
+            .field("revision", &self.revision)
+            .field("options_revision", &self.options_revision)
+            .field("bytes_bytes", &self.bytes.len())
+            .finish_non_exhaustive()
+    }
 }
 impl PreparedBuild {
     /// Called from a freshly captured accepted project immediately before dispatch.
@@ -226,6 +246,24 @@ pub struct Connection {
     /// Session secret; send only in the dedicated authorization header, never logs.
     capability: String,
 }
+
+impl std::fmt::Debug for Connection {
+    /// Write the presence of an authenticated capability without disclosing session credentials to `formatter`.
+    ///
+    /// # Errors
+    ///
+    /// Return the first formatting error from `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        formatter
+            .debug_struct("Connection")
+            .field("has_capability", &!self.capability.is_empty())
+            .finish_non_exhaustive()
+    }
+}
 impl Connection {
     /// Returns a connection from at-most-1024 JSON `bytes`, requiring exact schema,
     /// protocol and 64 lowercase hex capability characters. Returns sanitized
@@ -272,6 +310,26 @@ pub struct JobFeed {
     after: u64,
     /// Latest producer next-sequence cursor; zero before the first event batch.
     next: u64,
+}
+
+impl std::fmt::Debug for JobFeed {
+    /// Write bounded state metadata for `JobFeed` to `formatter`.
+    ///
+    /// # Errors
+    ///
+    /// Return the first formatting error from `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        formatter
+            .debug_struct("JobFeed")
+            .field("events_count", &self.events.len())
+            .field("omitted", &self.omitted)
+            .field("after", &self.after)
+            .finish_non_exhaustive()
+    }
 }
 impl JobFeed {
     /// Replace history with validated `summary` only when its session matches
@@ -330,8 +388,7 @@ impl JobFeed {
         }
         for event in batch.records.iter() {
             self.after = event.sequence;
-            if self.events.len() == MAX_VISIBLE_EVENTS {
-                self.events.pop_front();
+            if self.events.len() == MAX_VISIBLE_EVENTS && self.events.pop_front().is_some() {
                 self.omitted = self.omitted.saturating_add(1);
             }
             self.events.push_back(event.clone());

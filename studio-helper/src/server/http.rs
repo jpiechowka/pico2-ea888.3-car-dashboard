@@ -42,12 +42,14 @@ pub(super) fn response(
         .body(Body::from(value.to_string()))
         .unwrap();
     if let Some(origin) = origin {
-        response
-            .headers_mut()
-            .insert("access-control-allow-origin", HeaderValue::from_str(origin).unwrap());
-        response
-            .headers_mut()
-            .insert("vary", HeaderValue::from_static("Origin"));
+        response.headers_mut().extend([(
+            Some(axum::http::HeaderName::from_static("access-control-allow-origin")),
+            HeaderValue::from_str(origin).unwrap(),
+        )]);
+        response.headers_mut().extend([(
+            Some(axum::http::HeaderName::from_static("vary")),
+            HeaderValue::from_static("Origin"),
+        )]);
     }
     response
 }

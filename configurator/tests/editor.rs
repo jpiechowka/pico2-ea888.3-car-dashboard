@@ -23,18 +23,18 @@ fn accepted_configuration_key_tracks_canonical_transitions_instead_of_current_co
     let mut editor = Editor::default();
     let first = editor.accepted_config_key();
     let bytes = editor.export_binary().unwrap();
-    editor.apply(Edit::SetReducedMotion(true)).unwrap();
+    assert_eq!(editor.apply(Edit::SetReducedMotion(true)), Ok(editor.revision()));
     let second = editor.accepted_config_key();
     assert_ne!(first, second);
-    editor.apply(Edit::SetReducedMotion(false)).unwrap();
+    assert_eq!(editor.apply(Edit::SetReducedMotion(false)), Ok(editor.revision()));
     assert_eq!(editor.export_binary().unwrap(), bytes);
     assert_ne!(editor.accepted_config_key(), first);
     let third = editor.accepted_config_key();
-    editor.undo().unwrap();
+    assert_eq!(editor.undo(), Ok(editor.revision()));
     assert_ne!(editor.accepted_config_key(), second);
     assert_ne!(editor.accepted_config_key(), third);
     let undone = editor.accepted_config_key();
-    editor.redo().unwrap();
+    assert_eq!(editor.redo(), Ok(editor.revision()));
     assert_ne!(editor.accepted_config_key(), undone);
     assert_ne!(editor.accepted_config_key(), first);
     assert_ne!(Editor::default().accepted_config_key(), first);
@@ -46,36 +46,39 @@ fn accepted_configuration_key_tracks_canonical_transitions_instead_of_current_co
 fn accepted_configuration_key_ignores_selection_noop_import_and_repaired_draft_activity() {
     let mut editor = Editor::default();
     let first = editor.accepted_config_key();
-    editor
-        .select(Selection {
+    assert_eq!(
+        editor.select(Selection {
             view: 1,
             widget: Some(1),
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     assert_eq!(editor.accepted_config_key(), first);
     let accepted = editor.accepted_revision();
-    editor
-        .set_raw(editor.field_token(), RawField::ViewName(1), "".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), RawField::ViewName(1), "".into()),
+        Ok(editor.revision())
+    );
     assert_ne!(editor.revision(), accepted);
     assert_eq!(editor.accepted_revision(), accepted);
     assert_eq!(editor.accepted_config_key(), first);
-    editor.discard_raw().unwrap();
+    assert_eq!(editor.discard_raw(), Ok(editor.revision()));
     assert_eq!(editor.accepted_revision(), editor.revision());
     assert_eq!(editor.accepted_config_key(), first);
     let json = editor.export_json().unwrap();
     let old = editor.accepted_revision();
     let import = editor.begin_import().unwrap();
-    editor
-        .complete_import(import, ImportFormat::Json, json.as_bytes())
-        .unwrap();
+    assert_eq!(
+        editor.complete_import(import, ImportFormat::Json, json.as_bytes()),
+        Ok(editor.revision())
+    );
     assert_ne!(editor.accepted_revision(), old);
     assert_eq!(editor.accepted_config_key(), first);
     // Import changes persisted selection alone and adds a history entry.
-    editor.undo().unwrap();
+    assert_eq!(editor.undo(), Ok(editor.revision()));
     assert_eq!(editor.selection().widget, Some(1));
     assert_eq!(editor.accepted_config_key(), first);
-    editor.redo().unwrap();
+    assert_eq!(editor.redo(), Ok(editor.revision()));
     assert_eq!(editor.accepted_config_key(), first);
 }
 
@@ -89,9 +92,10 @@ fn signed_zero_import_changes_configuration_key_and_keeps_canonical_bytes() {
     config.widgets[0].advanced.reference = -0.0;
     let text = serde_json::to_string(&config).unwrap();
     let import = editor.begin_import().unwrap();
-    editor
-        .complete_import(import, ImportFormat::Json, text.as_bytes())
-        .unwrap();
+    assert_eq!(
+        editor.complete_import(import, ImportFormat::Json, text.as_bytes()),
+        Ok(editor.revision())
+    );
     assert!(
         editor.preview().config().widgets[0]
             .advanced
@@ -111,7 +115,7 @@ fn snapshot_admission_reports_actual_pointer_and_import_blockers() {
     let location = dashboard_configurator::diagnostic::collect_candidate(&invalid).issues[0].location;
     let pointer = editor.begin_pointer(1, PointerTarget::Widget(1)).unwrap();
     let target = editor.inspection_target(location).unwrap();
-    editor.inspect(target).unwrap();
+    assert_eq!(editor.inspect(target).unwrap().widget_index, Some(0));
     assert_eq!(editor.active_pointer(), Some(pointer));
     assert_eq!(editor.action_readiness().block, Some(ActionBlock::PointerActive));
     assert_eq!(editor.export_json(), Err(EditorError::PointerActive));
@@ -119,7 +123,7 @@ fn snapshot_admission_reports_actual_pointer_and_import_blockers() {
     editor.cancel_pointer(pointer).unwrap();
     let import = editor.begin_import().unwrap();
     let target = editor.inspection_target(location).unwrap();
-    editor.inspect(target).unwrap();
+    assert_eq!(editor.inspect(target).unwrap().widget_index, Some(0));
     assert!(editor.import_is_current(import));
     assert_eq!(editor.action_readiness().block, Some(ActionBlock::ImportPending));
     assert_eq!(editor.export_binary(), Err(EditorError::ImportPending));
@@ -140,18 +144,22 @@ fn review_widget_repair_visibility_keeps_graph_fields_across_style_and_graph_dis
     let (min, max) = Channel::Boost.domain();
     c.widgets[0].display.graph_range = GraphRange::Fixed { min, max };
     let mut e = Editor::new(c).unwrap();
-    e.select(Selection {
-        view: 1,
-        widget: Some(1),
-    })
-    .unwrap();
+    assert_eq!(
+        e.select(Selection {
+            view: 1,
+            widget: Some(1),
+        }),
+        Ok(e.revision())
+    );
     let original = e.preview().clone();
-    e.set_raw(
-        e.field_token(),
-        RawField::Widget(1, WidgetField::GraphMinimum),
-        "bad".into(),
-    )
-    .unwrap();
+    assert_eq!(
+        e.set_raw(
+            e.field_token(),
+            RawField::Widget(1, WidgetField::GraphMinimum),
+            "bad".into(),
+        ),
+        Ok(e.revision())
+    );
     assert!(e.widget_fields_need_repair(1, &fields, Field::GraphRange));
     let mut w = e.editing_config().widgets[0].clone();
     w.gauge.kind = GaugeKind::Horizontal;
@@ -163,16 +171,18 @@ fn review_widget_repair_visibility_keeps_graph_fields_across_style_and_graph_dis
     assert!(!e.widget_fields_need_repair(2, &fields, Field::GraphRange));
     assert_eq!(e.preview(), &original);
     assert_eq!(e.history_len(), (0, 0));
-    e.set_raw(
-        e.field_token(),
-        RawField::Widget(1, WidgetField::GraphMinimum),
-        "-0.4".into(),
-    )
-    .unwrap();
+    assert_eq!(
+        e.set_raw(
+            e.field_token(),
+            RawField::Widget(1, WidgetField::GraphMinimum),
+            "-0.4".into(),
+        ),
+        Ok(e.revision())
+    );
     assert!(!e.has_invalid_draft());
     assert!(!e.widget_fields_need_repair(1, &fields, Field::GraphRange));
     assert_eq!(e.history_len(), (1, 0));
-    e.undo().unwrap();
+    assert_eq!(e.undo(), Ok(e.revision()));
     assert_eq!(e.preview(), &original);
 }
 
@@ -180,11 +190,13 @@ fn review_widget_repair_visibility_keeps_graph_fields_across_style_and_graph_dis
 /// Typed invalid gauge, graph and warning values expose the correct repair controls even without retained raw text.
 fn review_widget_repair_visibility_reveals_inactive_typed_errors_without_raw_text() {
     let mut e = Editor::default();
-    e.select(Selection {
-        view: 1,
-        widget: Some(1),
-    })
-    .unwrap();
+    assert_eq!(
+        e.select(Selection {
+            view: 1,
+            widget: Some(1),
+        }),
+        Ok(e.revision())
+    );
     let mut w = e.editing_config().widgets[0].clone();
     w.gauge.min = f32::NAN;
     assert!(e.apply(Edit::UpdateWidget(w)).is_err());
@@ -199,7 +211,7 @@ fn review_widget_repair_visibility_reveals_inactive_typed_errors_without_raw_tex
         &[WidgetField::GraphMinimum, WidgetField::GraphMaximum],
         Field::GraphRange
     ));
-    e.discard_raw().unwrap();
+    assert_eq!(e.discard_raw(), Ok(e.revision()));
     let mut w = e.editing_config().widgets[0].clone();
     w.gauge.kind = GaugeKind::Horizontal;
     w.display.graph_range = GraphRange::Fixed { min: 2., max: 1. };
@@ -215,7 +227,7 @@ fn review_widget_repair_visibility_reveals_inactive_typed_errors_without_raw_tex
         &[WidgetField::GraphMinimum, WidgetField::GraphMaximum],
         Field::GraphRange
     ));
-    e.discard_raw().unwrap();
+    assert_eq!(e.discard_raw(), Ok(e.revision()));
     let mut w = e.editing_config().widgets[0].clone();
     w.warning.min_load_percent = 101.;
     assert!(e.apply(Edit::UpdateWidget(w)).is_err());
@@ -227,18 +239,20 @@ fn review_widget_repair_visibility_reveals_inactive_typed_errors_without_raw_tex
 /// Disabling a warning cannot hide its invalid raw timing; repairing the value admits the combined edit once.
 fn review_disabling_warning_keeps_its_retained_raw_fields_repairable() {
     let mut e = Editor::default();
-    e.select(Selection {
-        view: 1,
-        widget: Some(1),
-    })
-    .unwrap();
+    assert_eq!(
+        e.select(Selection {
+            view: 1,
+            widget: Some(1),
+        }),
+        Ok(e.revision())
+    );
     let mut w = e.editing_config().widgets[0].clone();
     w.warning.enabled = true;
-    e.apply(Edit::UpdateWidget(w)).unwrap();
+    assert_eq!(e.apply(Edit::UpdateWidget(w)), Ok(e.revision()));
     let original = e.preview().clone();
     let history = e.history_len();
     let field = RawField::Widget(1, WidgetField::WarningOn);
-    e.set_raw(e.field_token(), field, "bad".into()).unwrap();
+    assert_eq!(e.set_raw(e.field_token(), field, "bad".into()), Ok(e.revision()));
     let mut w = e.editing_config().widgets[0].clone();
     w.warning.enabled = false;
     assert!(e.apply(Edit::UpdateWidget(w)).is_err());
@@ -247,7 +261,7 @@ fn review_disabling_warning_keeps_its_retained_raw_fields_repairable() {
     assert!(e.widget_fields_need_repair(1, &[WidgetField::WarningOn], Field::WarningOn));
     assert_eq!(e.preview(), &original);
     assert_eq!(e.history_len(), history);
-    e.set_raw(e.field_token(), field, "1000".into()).unwrap();
+    assert_eq!(e.set_raw(e.field_token(), field, "1000".into()), Ok(e.revision()));
     assert!(!e.has_invalid_draft());
     assert!(!e.preview().config().widgets[0].warning.enabled);
     assert_eq!(e.history_len().0, history.0 + 1);
@@ -275,11 +289,13 @@ fn review_battery_window_restores_both_direct_polarities_atomically() {
                 .unwrap();
             let mut e = Editor::new(c).unwrap();
             let original = e.preview().clone();
-            e.apply(Edit::SetWarningMode { id: 1, mode: window }).unwrap();
+            assert_eq!(e.apply(Edit::SetWarningMode { id: 1, mode: window }), Ok(e.revision()));
             let windowed = e.preview().clone();
             let stale = e.field_token();
-            e.apply_if_current(stale, Edit::SetWarningMode { id: 1, mode: direct })
-                .unwrap();
+            assert_eq!(
+                e.apply_if_current(stale, Edit::SetWarningMode { id: 1, mode: direct }),
+                Ok(e.revision())
+            );
             let w = &e.preview().config().widgets[0].warning;
             assert_eq!(
                 (w.trigger, w.clear),
@@ -297,12 +313,12 @@ fn review_battery_window_restores_both_direct_polarities_atomically() {
                 e.apply_if_current(stale, Edit::SetWarningMode { id: 1, mode: window }),
                 Err(EditorError::StaleToken)
             );
-            e.undo().unwrap();
+            assert_eq!(e.undo(), Ok(e.revision()));
             assert_eq!(e.preview(), &windowed);
-            e.undo().unwrap();
+            assert_eq!(e.undo(), Ok(e.revision()));
             assert_eq!(e.preview(), &original);
-            e.redo().unwrap();
-            e.redo().unwrap();
+            assert_eq!(e.redo(), Ok(e.revision()));
+            assert_eq!(e.redo(), Ok(e.revision()));
             assert_eq!(e.preview().config().widgets[0].warning.mode, direct);
         }
     }
@@ -318,15 +334,17 @@ fn review_fixed_graph_raw_fields_keep_their_parent_and_repair_path() {
         let (min, max) = Channel::Boost.domain();
         c.widgets[0].display.graph_range = GraphRange::Fixed { min, max };
         let mut e = Editor::new(c).unwrap();
-        e.select(Selection {
-            view: 1,
-            widget: Some(1),
-        })
-        .unwrap();
+        assert_eq!(
+            e.select(Selection {
+                view: 1,
+                widget: Some(1),
+            }),
+            Ok(e.revision())
+        );
         let original = e.preview().clone();
         let old = e.field_token();
         let raw = RawField::Widget(1, field);
-        e.set_raw(old, raw, "bad".into()).unwrap();
+        assert_eq!(e.set_raw(old, raw, "bad".into()), Ok(e.revision()));
         let invalid = e.field_token();
         let rev = e.revision();
         let history = e.history_len();
@@ -350,7 +368,7 @@ fn review_fixed_graph_raw_fields_keep_their_parent_and_repair_path() {
             e.apply_if_current(old, Edit::UpdateWidget(attempted.clone())),
             Err(EditorError::StaleToken)
         );
-        e.set_raw(e.field_token(), raw, text.into()).unwrap();
+        assert_eq!(e.set_raw(e.field_token(), raw, text.into()), Ok(e.revision()));
         assert_eq!(e.history_len().0, history.0 + 1);
         assert!(!e.has_invalid_draft());
         let repaired = e.preview().clone();
@@ -360,10 +378,10 @@ fn review_fixed_graph_raw_fields_keep_their_parent_and_repair_path() {
         );
         let mut w = e.editing_config().widgets[0].clone();
         w.display.graph_range = GraphRange::Auto;
-        e.apply(Edit::UpdateWidget(w)).unwrap();
-        e.undo().unwrap();
+        assert_eq!(e.apply(Edit::UpdateWidget(w)), Ok(e.revision()));
+        assert_eq!(e.undo(), Ok(e.revision()));
         assert_eq!(e.preview(), &repaired);
-        e.undo().unwrap();
+        assert_eq!(e.undo(), Ok(e.revision()));
         assert_eq!(e.preview(), &original);
     }
 }
@@ -402,9 +420,11 @@ fn review_fuel_raw_fields_keep_their_variant_and_commit_complete_repairs_once() 
         let original = e.preview().clone();
         let old = e.field_token();
         let raw = RawField::Fuel(field);
-        e.set_raw(old, raw, "bad".into()).unwrap();
-        e.set_raw(e.field_token(), RawField::WarningPageMilliseconds, "bad".into())
-            .unwrap();
+        assert_eq!(e.set_raw(old, raw, "bad".into()), Ok(e.revision()));
+        assert_eq!(
+            e.set_raw(e.field_token(), RawField::WarningPageMilliseconds, "bad".into()),
+            Ok(e.revision())
+        );
         let invalid = e.field_token();
         let rev = e.revision();
         assert_eq!(
@@ -425,12 +445,14 @@ fn review_fuel_raw_fields_keep_their_variant_and_commit_complete_repairs_once() 
             e.apply_if_current(old, Edit::SetFuel(replacement)),
             Err(EditorError::StaleToken)
         );
-        e.set_raw(e.field_token(), raw, text.into()).unwrap();
+        assert_eq!(e.set_raw(e.field_token(), raw, text.into()), Ok(e.revision()));
         assert_eq!(e.raw_fields()[1].text, "bad");
         assert!(e.has_invalid_draft());
         assert_eq!(e.history_len(), (0, 0));
-        e.set_raw(e.field_token(), RawField::WarningPageMilliseconds, "2500".into())
-            .unwrap();
+        assert_eq!(
+            e.set_raw(e.field_token(), RawField::WarningPageMilliseconds, "2500".into()),
+            Ok(e.revision())
+        );
         assert!(!e.has_invalid_draft());
         assert_eq!(e.history_len(), (1, 0));
         let repaired = e.preview().clone();
@@ -438,10 +460,10 @@ fn review_fuel_raw_fields_keep_their_variant_and_commit_complete_repairs_once() 
             e.apply_if_current(invalid, Edit::SetFuel(replacement)),
             Err(EditorError::StaleToken)
         );
-        e.apply(Edit::SetFuel(replacement)).unwrap();
-        e.undo().unwrap();
+        assert_eq!(e.apply(Edit::SetFuel(replacement)), Ok(e.revision()));
+        assert_eq!(e.undo(), Ok(e.revision()));
         assert_eq!(e.preview(), &repaired);
-        e.undo().unwrap();
+        assert_eq!(e.undo(), Ok(e.revision()));
         assert_eq!(e.preview(), &original);
     }
 }
@@ -450,11 +472,13 @@ fn review_fuel_raw_fields_keep_their_variant_and_commit_complete_repairs_once() 
 /// Typing into a nonexistent band field fails before creating raw state or advancing revision.
 fn raw_band_targets_must_exist_before_accepting_the_keystroke() {
     let mut e = Editor::default();
-    e.select(Selection {
-        view: 1,
-        widget: Some(1),
-    })
-    .unwrap();
+    assert_eq!(
+        e.select(Selection {
+            view: 1,
+            widget: Some(1),
+        }),
+        Ok(e.revision())
+    );
     let rev = e.revision();
     assert_eq!(
         e.set_raw(
@@ -473,11 +497,13 @@ fn raw_band_targets_must_exist_before_accepting_the_keystroke() {
 /// retire async work.
 fn advanced_raw_fields_globals_and_band_removal_preserve_atomic_history() {
     let mut e = Editor::default();
-    e.select(Selection {
-        view: 1,
-        widget: Some(1),
-    })
-    .unwrap();
+    assert_eq!(
+        e.select(Selection {
+            view: 1,
+            widget: Some(1),
+        }),
+        Ok(e.revision())
+    );
     let mut w = e.preview().config().widgets[0].clone();
     w.advanced
         .set_bands(&[
@@ -485,94 +511,112 @@ fn advanced_raw_fields_globals_and_band_removal_preserve_atomic_history() {
             Band::new(1., 2., w.colors.gauge, "TWO").unwrap(),
         ])
         .unwrap();
-    e.apply(Edit::UpdateWidget(w)).unwrap();
+    assert_eq!(e.apply(Edit::UpdateWidget(w)), Ok(e.revision()));
     let before = e.preview().clone();
-    e.set_raw(
-        e.field_token(),
-        RawField::Widget(1, WidgetField::BandMinimum(0)),
-        "bad".into(),
-    )
-    .unwrap();
-    e.set_raw(
-        e.field_token(),
-        RawField::Widget(1, WidgetField::BandLabel(1)),
-        "EDIT".into(),
-    )
-    .unwrap();
-    e.apply(Edit::RemoveBand { id: 1, index: 0 }).unwrap();
+    assert_eq!(
+        e.set_raw(
+            e.field_token(),
+            RawField::Widget(1, WidgetField::BandMinimum(0)),
+            "bad".into(),
+        ),
+        Ok(e.revision())
+    );
+    assert_eq!(
+        e.set_raw(
+            e.field_token(),
+            RawField::Widget(1, WidgetField::BandLabel(1)),
+            "EDIT".into(),
+        ),
+        Ok(e.revision())
+    );
+    assert_eq!(e.apply(Edit::RemoveBand { id: 1, index: 0 }), Ok(e.revision()));
     assert_eq!(e.preview().config().widgets[0].advanced.bands()[0].label(), "EDIT");
     assert!(!e.has_invalid_draft());
-    e.undo().unwrap();
+    assert_eq!(e.undo(), Ok(e.revision()));
     assert_eq!(e.preview(), &before);
-    e.redo().unwrap();
-    e.set_raw(
-        e.field_token(),
-        RawField::Widget(1, WidgetField::SmoothingMilliseconds),
-        "1".into(),
-    )
-    .unwrap();
+    assert_eq!(e.redo(), Ok(e.revision()));
+    assert_eq!(
+        e.set_raw(
+            e.field_token(),
+            RawField::Widget(1, WidgetField::SmoothingMilliseconds),
+            "1".into(),
+        ),
+        Ok(e.revision())
+    );
     assert!(e.has_invalid_draft());
-    e.set_raw(
-        e.field_token(),
-        RawField::Widget(1, WidgetField::SmoothingMilliseconds),
-        "750".into(),
-    )
-    .unwrap();
-    e.set_raw(
-        e.field_token(),
-        RawField::Widget(1, WidgetField::PeakHoldMilliseconds),
-        "1000".into(),
-    )
-    .unwrap();
+    assert_eq!(
+        e.set_raw(
+            e.field_token(),
+            RawField::Widget(1, WidgetField::SmoothingMilliseconds),
+            "750".into(),
+        ),
+        Ok(e.revision())
+    );
+    assert_eq!(
+        e.set_raw(
+            e.field_token(),
+            RawField::Widget(1, WidgetField::PeakHoldMilliseconds),
+            "1000".into(),
+        ),
+        Ok(e.revision())
+    );
     let trigger = e.preview().config().widgets[0].warning.trigger;
     let mut w = e.preview().config().widgets[0].clone();
     w.advanced.readout = Readout::Psi;
-    e.apply(Edit::UpdateWidget(w)).unwrap();
+    assert_eq!(e.apply(Edit::UpdateWidget(w)), Ok(e.revision()));
     assert_eq!(e.preview().config().widgets[0].warning.trigger, trigger);
-    e.apply(Edit::SetHistory {
-        channel: Channel::Boost,
-        seconds: 30,
-    })
-    .unwrap();
-    e.apply(Edit::SetReducedMotion(true)).unwrap();
+    assert_eq!(
+        e.apply(Edit::SetHistory {
+            channel: Channel::Boost,
+            seconds: 30,
+        }),
+        Ok(e.revision())
+    );
+    assert_eq!(e.apply(Edit::SetReducedMotion(true)), Ok(e.revision()));
     let stale = e.begin_save().unwrap();
     let import = e.begin_import().unwrap();
-    e.set_raw(
-        e.field_token(),
-        RawField::Led {
-            warning: false,
-            field: LedField::Brightness,
-        },
-        "0".into(),
-    )
-    .unwrap();
+    assert_eq!(
+        e.set_raw(
+            e.field_token(),
+            RawField::Led {
+                warning: false,
+                field: LedField::Brightness,
+            },
+            "0".into(),
+        ),
+        Ok(e.revision())
+    );
     assert!(!e.save_is_current(stale.token()));
     assert_eq!(
         e.complete_import(import, ImportFormat::Json, b"{}"),
         Err(EditorError::StaleToken)
     );
-    e.set_raw(
-        e.field_token(),
-        RawField::Led {
-            warning: true,
-            field: LedField::Period,
-        },
-        "199".into(),
-    )
-    .unwrap();
+    assert_eq!(
+        e.set_raw(
+            e.field_token(),
+            RawField::Led {
+                warning: true,
+                field: LedField::Period,
+            },
+            "199".into(),
+        ),
+        Ok(e.revision())
+    );
     assert!(e.has_invalid_draft());
     let mut led = e.editing_config().led;
     led.warning.kind = LedPatternKind::Off;
     assert!(e.apply(Edit::SetLed(led)).is_err(), "Off cannot hide invalid timing");
-    e.set_raw(
-        e.field_token(),
-        RawField::Led {
-            warning: true,
-            field: LedField::Period,
-        },
-        "400".into(),
-    )
-    .unwrap();
+    assert_eq!(
+        e.set_raw(
+            e.field_token(),
+            RawField::Led {
+                warning: true,
+                field: LedField::Period,
+            },
+            "400".into(),
+        ),
+        Ok(e.revision())
+    );
     assert_eq!(e.preview().config().led.warning.kind, LedPatternKind::Off);
 }
 
@@ -592,12 +636,14 @@ fn fourth_band_rejection_does_not_mutate_widget_or_editor_and_duplicates_copy_se
     let four = [bands[0], bands[1], bands[2], bands[2]];
     assert_eq!(w.advanced.set_bands(&four).unwrap_err().field, Field::BandCount);
     assert_eq!(w.advanced, unchanged);
-    e.apply(Edit::UpdateWidget(w)).unwrap();
-    e.apply(Edit::DuplicateView {
-        id: 1,
-        name: "COPY".into(),
-    })
-    .unwrap();
+    assert_eq!(e.apply(Edit::UpdateWidget(w)), Ok(e.revision()));
+    assert_eq!(
+        e.apply(Edit::DuplicateView {
+            id: 1,
+            name: "COPY".into(),
+        }),
+        Ok(e.revision())
+    );
     let config = e.preview().config();
     let copy = config
         .widgets
@@ -613,29 +659,35 @@ fn fourth_band_rejection_does_not_mutate_widget_or_editor_and_duplicates_copy_se
 fn advanced_window_mode_presets_switch_and_undo_as_one_operation() {
     let mut e = Editor::default();
     let original = e.preview().clone();
-    e.apply(Edit::SetWarningMode {
-        id: 1,
-        mode: LimitMode::OutsideWindow,
-    })
-    .unwrap();
+    assert_eq!(
+        e.apply(Edit::SetWarningMode {
+            id: 1,
+            mode: LimitMode::OutsideWindow,
+        }),
+        Ok(e.revision())
+    );
     assert_eq!(e.preview().config().widgets[0].warning.mode, LimitMode::OutsideWindow);
-    e.apply(Edit::SetWarningMode {
-        id: 1,
-        mode: LimitMode::InsideWindow,
-    })
-    .unwrap();
-    e.apply(Edit::SetWarningMode {
-        id: 1,
-        mode: LimitMode::High,
-    })
-    .unwrap();
+    assert_eq!(
+        e.apply(Edit::SetWarningMode {
+            id: 1,
+            mode: LimitMode::InsideWindow,
+        }),
+        Ok(e.revision())
+    );
+    assert_eq!(
+        e.apply(Edit::SetWarningMode {
+            id: 1,
+            mode: LimitMode::High,
+        }),
+        Ok(e.revision())
+    );
     assert_eq!(
         e.preview().config().widgets[0].warning.advanced.trigger_high.to_bits(),
         0
     );
-    e.undo().unwrap();
-    e.undo().unwrap();
-    e.undo().unwrap();
+    assert_eq!(e.undo(), Ok(e.revision()));
+    assert_eq!(e.undo(), Ok(e.revision()));
+    assert_eq!(e.undo(), Ok(e.revision()));
     assert_eq!(e.preview(), &original);
 }
 
@@ -643,11 +695,13 @@ fn advanced_window_mode_presets_switch_and_undo_as_one_operation() {
 /// Typed repairs can resolve retained advanced errors while unrelated raw text remains intact until repaired.
 fn advanced_rejected_widget_repairs_atomically_without_losing_raw_text() {
     let mut e = Editor::default();
-    e.select(Selection {
-        view: 1,
-        widget: Some(1),
-    })
-    .unwrap();
+    assert_eq!(
+        e.select(Selection {
+            view: 1,
+            widget: Some(1),
+        }),
+        Ok(e.revision())
+    );
     let before = e.preview().clone();
     let history = e.history_len();
     let mut w = before.config().widgets[0].clone();
@@ -657,29 +711,33 @@ fn advanced_rejected_widget_repairs_atomically_without_losing_raw_text() {
     assert_eq!(e.preview(), &before);
     let mut w = e.editing_config().widgets[0].clone();
     w.advanced.reference_mode = ReferenceMode::Off;
-    e.apply(Edit::UpdateWidget(w)).unwrap();
+    assert_eq!(e.apply(Edit::UpdateWidget(w)), Ok(e.revision()));
     assert!(!e.has_invalid_draft());
     assert_eq!(e.history_len().0, history.0 + 1);
-    e.undo().unwrap();
+    assert_eq!(e.undo(), Ok(e.revision()));
     assert_eq!(e.preview(), &before);
-    e.redo().unwrap();
-    e.set_raw(
-        e.field_token(),
-        RawField::Widget(1, WidgetField::GaugeMinimum),
-        "oops".into(),
-    )
-    .unwrap();
+    assert_eq!(e.redo(), Ok(e.revision()));
+    assert_eq!(
+        e.set_raw(
+            e.field_token(),
+            RawField::Widget(1, WidgetField::GaugeMinimum),
+            "oops".into(),
+        ),
+        Ok(e.revision())
+    );
     let mut w = e.editing_config().widgets[0].clone();
     w.advanced.readout = Readout::Kpa;
     assert!(e.apply(Edit::UpdateWidget(w)).is_err());
     assert_eq!(e.raw_fields()[0].text, "oops");
     assert_eq!(e.editing_config().widgets[0].advanced.readout, Readout::Kpa);
-    e.set_raw(
-        e.field_token(),
-        RawField::Widget(1, WidgetField::GaugeMinimum),
-        "-0.5".into(),
-    )
-    .unwrap();
+    assert_eq!(
+        e.set_raw(
+            e.field_token(),
+            RawField::Widget(1, WidgetField::GaugeMinimum),
+            "-0.5".into(),
+        ),
+        Ok(e.revision())
+    );
     assert_eq!(e.preview().config().widgets[0].advanced.readout, Readout::Kpa);
 }
 
@@ -687,24 +745,28 @@ fn advanced_rejected_widget_repairs_atomically_without_losing_raw_text() {
 /// A retained latch error accepts numeric repair and commits once controls provide a reachable acknowledgment route.
 fn typed_warning_failure_can_be_repaired_with_a_new_numeric_field() {
     let mut e = Editor::default();
-    e.select(Selection {
-        view: 1,
-        widget: Some(1),
-    })
-    .unwrap();
+    assert_eq!(
+        e.select(Selection {
+            view: 1,
+            widget: Some(1),
+        }),
+        Ok(e.revision())
+    );
     let mut w = e.preview().config().widgets[0].clone();
     w.warning.enabled = true;
     w.warning.advanced.latch = true;
     assert!(e.apply(Edit::UpdateWidget(w)).is_err());
-    e.set_raw(
-        e.field_token(),
-        RawField::Widget(1, WidgetField::WarningOn),
-        "100".into(),
-    )
-    .unwrap();
+    assert_eq!(
+        e.set_raw(
+            e.field_token(),
+            RawField::Widget(1, WidgetField::WarningOn),
+            "100".into(),
+        ),
+        Ok(e.revision())
+    );
     let mut controls = e.editing_config().controls;
     controls.screens[0].buttons[0].tap = ControlAction::AcknowledgeWarnings;
-    e.apply(Edit::SetControls(controls)).unwrap();
+    assert_eq!(e.apply(Edit::SetControls(controls)), Ok(e.revision()));
     assert!(e.preview().config().widgets[0].warning.advanced.latch);
     assert_eq!(e.preview().config().widgets[0].warning.on_ms, 100);
 }
@@ -732,25 +794,28 @@ fn saved_v1_migrates_layout_labels_and_selection_without_changing_boot_view() {
 /// Nonfinite gauge limits remain diagnostic-only until a valid raw repair restores export.
 fn invalid_gauge_limits_are_visible_repairable_and_never_exported() {
     let mut editor = Editor::default();
-    editor
-        .select(Selection {
+    assert_eq!(
+        editor.select(Selection {
             view: 1,
             widget: Some(1),
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     let mut widget = editor.preview().config().widgets[0].clone();
     widget.gauge.kind = GaugeKind::Circular;
-    editor.apply(Edit::UpdateWidget(widget)).unwrap();
+    assert_eq!(editor.apply(Edit::UpdateWidget(widget)), Ok(editor.revision()));
     let token = editor.field_token();
-    editor
-        .set_raw(token, RawField::Widget(1, WidgetField::GaugeMinimum), "NaN".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(token, RawField::Widget(1, WidgetField::GaugeMinimum), "NaN".into()),
+        Ok(editor.revision())
+    );
     assert!(editor.export_binary().is_err());
     assert!(editor.diagnostic().is_some());
     let token = editor.field_token();
-    editor
-        .set_raw(token, RawField::Widget(1, WidgetField::GaugeMinimum), "-0.5".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(token, RawField::Widget(1, WidgetField::GaugeMinimum), "-0.5".into()),
+        Ok(editor.revision())
+    );
     assert!(!editor.has_invalid_draft());
     assert_eq!(editor.preview().config().widgets[0].gauge.min, -0.5);
 }
@@ -775,7 +840,7 @@ fn warning_direction_changes_preserve_hysteresis_and_undo_atomically() {
             LimitMode::Low => LimitMode::High,
             _ => continue,
         };
-        editor.apply(Edit::SetWarningMode { id, mode }).unwrap();
+        assert_eq!(editor.apply(Edit::SetWarningMode { id, mode }), Ok(editor.revision()));
         let changed = editor
             .preview()
             .config()
@@ -787,7 +852,7 @@ fn warning_direction_changes_preserve_hysteresis_and_undo_atomically() {
             .clone();
         assert_eq!(changed.mode, mode);
         assert_eq!((changed.trigger, changed.clear), (original.clear, original.trigger));
-        editor.undo().unwrap();
+        assert_eq!(editor.undo(), Ok(editor.revision()));
         assert_eq!(
             editor
                 .preview()
@@ -836,13 +901,14 @@ fn add(
     row: u8,
     span: Span,
 ) -> u16 {
-    editor
-        .apply(Edit::AddWidget {
+    assert_eq!(
+        editor.apply(Edit::AddWidget {
             view: editor.selection().view,
             channel: Channel::Oil.into(),
             placement: placement(column, row, span),
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     editor.selection().widget.unwrap()
 }
 
@@ -852,7 +918,7 @@ fn add(
 fn rejected_move_and_resize_preserve_document_but_retire_callbacks_and_block_export() {
     let mut editor = empty();
     let first = add(&mut editor, 0, 0, Span::OneByOne);
-    add(&mut editor, 1, 0, Span::OneByOne);
+    assert_eq!(Some(add(&mut editor, 1, 0, Span::OneByOne)), editor.selection().widget);
     let before = editor.preview().clone();
     let selection = editor.selection();
     let history = editor.history_len();
@@ -895,23 +961,25 @@ fn rejected_move_and_resize_preserve_document_but_retire_callbacks_and_block_exp
             editor.apply_if_current(token, Edit::DeleteWidget(first)),
             Err(EditorError::StaleToken)
         );
-        editor.discard_raw().unwrap();
+        assert_eq!(editor.discard_raw(), Ok(editor.revision()));
         assert_eq!(editor.selection(), selection, "discard restores the accepted selection");
     }
-    editor
-        .apply(Edit::MoveWidget {
+    assert_eq!(
+        editor.apply(Edit::MoveWidget {
             id: first,
             view: 1,
             column: 2,
             row: 0,
-        })
-        .unwrap();
-    editor
-        .apply(Edit::ResizeWidget {
+        }),
+        Ok(editor.revision())
+    );
+    assert_eq!(
+        editor.apply(Edit::ResizeWidget {
             id: first,
             span: Span::TwoByTwo,
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     assert_eq!(
         editor.preview().config().widgets[0].placement,
         placement(2, 0, Span::TwoByTwo)
@@ -928,14 +996,15 @@ fn duplicate_and_delete_preserve_fields_assign_new_ids_and_repair_boot_and_selec
     changed.label = "long preserved label".try_into().unwrap();
     changed.display.decimals = 2;
     changed.warning.message = "Custom warning".try_into().unwrap();
-    editor.apply(Edit::UpdateWidget(changed.clone())).unwrap();
-    editor
-        .apply(Edit::DuplicateWidget {
+    assert_eq!(editor.apply(Edit::UpdateWidget(changed.clone())), Ok(editor.revision()));
+    assert_eq!(
+        editor.apply(Edit::DuplicateWidget {
             id: widget,
             view: 1,
             placement: placement(2, 0, Span::TwoByOne),
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     let duplicate = editor.selection().widget.unwrap();
     assert_ne!(duplicate, widget);
     assert_eq!(editor.preview().config().widgets[1].warning, changed.warning);
@@ -948,13 +1017,14 @@ fn duplicate_and_delete_preserve_fields_assign_new_ids_and_repair_boot_and_selec
             .is_err()
     );
     assert_eq!(editor.preview().config().widgets[1].label, changed.label);
-    editor.discard_raw().unwrap();
-    editor
-        .apply(Edit::DuplicateView {
+    assert_eq!(editor.discard_raw(), Ok(editor.revision()));
+    assert_eq!(
+        editor.apply(Edit::DuplicateView {
             id: 1,
             name: "Track".into(),
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     let copied_view = editor.selection().view;
     assert_ne!(copied_view, 1);
     let copied: Vec<_> = editor
@@ -968,13 +1038,13 @@ fn duplicate_and_delete_preserve_fields_assign_new_ids_and_repair_boot_and_selec
     assert!(copied.iter().all(|w| w.id != widget && w.id != duplicate));
     assert_ne!(copied[0].id, copied[1].id);
     assert_eq!(copied[0].label, changed.label);
-    editor.apply(Edit::SetBootView(copied_view)).unwrap();
-    editor.apply(Edit::DeleteView(copied_view)).unwrap();
+    assert_eq!(editor.apply(Edit::SetBootView(copied_view)), Ok(editor.revision()));
+    assert_eq!(editor.apply(Edit::DeleteView(copied_view)), Ok(editor.revision()));
     assert_eq!(editor.selection(), Selection { view: 1, widget: None });
     assert_eq!(editor.preview().config().boot_view, 1);
     assert_eq!(editor.preview().config().widgets.len(), 2);
     assert_eq!(editor.apply(Edit::DeleteView(1)), Err(EditorError::LastView));
-    editor.apply(Edit::DeleteWidget(widget)).unwrap();
+    assert_eq!(editor.apply(Edit::DeleteWidget(widget)), Ok(editor.revision()));
     assert_eq!(editor.preview().config().widgets.len(), 1);
 }
 
@@ -983,12 +1053,13 @@ fn duplicate_and_delete_preserve_fields_assign_new_ids_and_repair_boot_and_selec
 fn capacity_failure_is_atomic_and_ids_do_not_renumber_existing_objects() {
     let mut editor = Editor::default();
     for n in 2..=8 {
-        editor
-            .apply(Edit::DuplicateView {
+        assert_eq!(
+            editor.apply(Edit::DuplicateView {
                 id: 1,
                 name: format!("View {n}"),
-            })
-            .unwrap();
+            }),
+            Ok(editor.revision())
+        );
     }
     assert_eq!(editor.preview().config().widgets.len(), 64);
     round_trip(&mut editor);
@@ -1018,20 +1089,29 @@ fn capacity_failure_is_atomic_and_ids_do_not_renumber_existing_objects() {
 /// View ordering determines wrapped selection after deletion and is restored through history.
 fn ordered_views_wrap_selection_on_delete_and_reordering_is_undoable() {
     let mut editor = empty();
-    editor.apply(Edit::AddView { name: "Second".into() }).unwrap();
+    assert_eq!(
+        editor.apply(Edit::AddView { name: "Second".into() }),
+        Ok(editor.revision())
+    );
     let second = editor.selection().view;
-    editor.apply(Edit::AddView { name: "Third".into() }).unwrap();
+    assert_eq!(
+        editor.apply(Edit::AddView { name: "Third".into() }),
+        Ok(editor.revision())
+    );
     let third = editor.selection().view;
-    editor.apply(Edit::ReorderView { id: third, index: 0 }).unwrap();
+    assert_eq!(
+        editor.apply(Edit::ReorderView { id: third, index: 0 }),
+        Ok(editor.revision())
+    );
     assert_eq!(
         editor.preview().config().views.iter().map(|v| v.id).collect::<Vec<_>>(),
         vec![third, 1, second]
     );
-    editor.apply(Edit::DeleteView(second)).unwrap();
+    assert_eq!(editor.apply(Edit::DeleteView(second)), Ok(editor.revision()));
     assert_eq!(editor.selection().view, third);
-    editor.undo().unwrap();
+    assert_eq!(editor.undo(), Ok(editor.revision()));
     assert_eq!(editor.preview().config().views.len(), 3);
-    editor.redo().unwrap();
+    assert_eq!(editor.redo(), Ok(editor.revision()));
     assert_eq!(editor.preview().config().views.len(), 2);
 }
 
@@ -1040,26 +1120,28 @@ fn ordered_views_wrap_selection_on_delete_and_reordering_is_undoable() {
 fn undo_is_bounded_and_a_new_accepted_edit_discards_redo() {
     let mut editor = empty();
     for n in 1..=40 {
-        editor
-            .apply(Edit::RenameView {
+        assert_eq!(
+            editor.apply(Edit::RenameView {
                 id: 1,
                 name: format!("Name {n}"),
-            })
-            .unwrap();
+            }),
+            Ok(editor.revision())
+        );
     }
     for _ in 0..32 {
-        editor.undo().unwrap();
+        assert_eq!(editor.undo(), Ok(editor.revision()));
     }
     assert_eq!(editor.preview().config().views[0].name.as_str(), "Name 8");
     assert_eq!(editor.undo(), Err(EditorError::NoUndo));
-    editor.redo().unwrap();
+    assert_eq!(editor.redo(), Ok(editor.revision()));
     assert_eq!(editor.preview().config().views[0].name.as_str(), "Name 9");
-    editor
-        .apply(Edit::RenameView {
+    assert_eq!(
+        editor.apply(Edit::RenameView {
             id: 1,
             name: "New branch".into(),
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     assert_eq!(editor.redo(), Err(EditorError::NoRedo));
 }
 
@@ -1089,9 +1171,9 @@ fn selection_and_typed_edits_reject_dangling_ids_and_invalid_values() {
             .is_err()
     );
     assert!(editor.apply(Edit::SetBootView(200)).is_err());
-    editor.discard_raw().unwrap();
+    assert_eq!(editor.discard_raw(), Ok(editor.revision()));
     assert!(editor.apply(Edit::SetBootView(200)).is_err());
-    editor.discard_raw().unwrap();
+    assert_eq!(editor.discard_raw(), Ok(editor.revision()));
     assert!(
         editor
             .apply(Edit::RenameView {
@@ -1101,10 +1183,11 @@ fn selection_and_typed_edits_reject_dangling_ids_and_invalid_values() {
             .is_err()
     );
     assert_eq!(editor.preview(), &before);
-    editor.discard_raw().unwrap();
-    editor
-        .apply(Edit::SetFuel(Fuel::Stoichiometric { ratio: 14.0 }))
-        .unwrap();
+    assert_eq!(editor.discard_raw(), Ok(editor.revision()));
+    assert_eq!(
+        editor.apply(Edit::SetFuel(Fuel::Stoichiometric { ratio: 14.0 })),
+        Ok(editor.revision())
+    );
     assert_eq!(editor.preview().stoich(), 14.0);
 }
 
@@ -1113,22 +1196,24 @@ fn selection_and_typed_edits_reject_dangling_ids_and_invalid_values() {
 /// creates one undo entry.
 fn partial_numeric_text_is_retained_without_replacing_preview_or_allowing_export() {
     let mut editor = Editor::default();
-    editor
-        .select(Selection {
+    assert_eq!(
+        editor.select(Selection {
             view: 1,
             widget: Some(5),
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     let preview = editor.preview().clone();
     let history = editor.history_len();
     let old_revision = editor.revision();
-    editor
-        .set_raw(
+    assert_eq!(
+        editor.set_raw(
             editor.field_token(),
             RawField::Widget(5, WidgetField::WarningTrigger),
             "-".into(),
-        )
-        .unwrap();
+        ),
+        Ok(editor.revision())
+    );
     assert_eq!(editor.raw_fields()[0].text, "-");
     assert!(editor.has_invalid_draft());
     assert!(editor.draft_error().is_some());
@@ -1143,18 +1228,19 @@ fn partial_numeric_text_is_retained_without_replacing_preview_or_allowing_export
     assert_eq!(editor.undo(), Err(EditorError::InvalidDraft));
     assert_eq!(editor.export_json(), Err(EditorError::InvalidDraft));
     assert_eq!(editor.export_binary(), Err(EditorError::InvalidDraft));
-    editor
-        .set_raw(
+    assert_eq!(
+        editor.set_raw(
             editor.field_token(),
             RawField::Widget(5, WidgetField::WarningTrigger),
             "140".into(),
-        )
-        .unwrap();
+        ),
+        Ok(editor.revision())
+    );
     assert!(!editor.has_invalid_draft());
     assert_eq!(editor.preview().config().widgets[4].warning.trigger, 140.0);
     assert_eq!(editor.history_len().0, history.0 + 1);
     assert!(editor.export_json().is_ok());
-    editor.undo().unwrap();
+    assert_eq!(editor.undo(), Ok(editor.revision()));
     assert_eq!(editor.preview(), &preview);
 }
 
@@ -1162,43 +1248,47 @@ fn partial_numeric_text_is_retained_without_replacing_preview_or_allowing_export
 /// Hysteresis fields admit together once consistent, and explicit raw discard retires delayed field events.
 fn interdependent_invalid_fields_commit_together_and_explicit_discard_cancels_old_events() {
     let mut editor = Editor::default();
-    editor
-        .select(Selection {
+    assert_eq!(
+        editor.select(Selection {
             view: 1,
             widget: Some(5),
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     let original = editor.preview().clone();
-    editor
-        .set_raw(
+    assert_eq!(
+        editor.set_raw(
             editor.field_token(),
             RawField::Widget(5, WidgetField::WarningTrigger),
             "100".into(),
-        )
-        .unwrap();
+        ),
+        Ok(editor.revision())
+    );
     assert!(editor.has_invalid_draft()); // Existing clear 125 is above the proposed trigger.
-    editor
-        .set_raw(
+    assert_eq!(
+        editor.set_raw(
             editor.field_token(),
             RawField::Widget(5, WidgetField::WarningClear),
             "90".into(),
-        )
-        .unwrap();
+        ),
+        Ok(editor.revision())
+    );
     assert!(!editor.has_invalid_draft());
     let warning = &editor.preview().config().widgets[4].warning;
     assert_eq!((warning.trigger, warning.clear), (100.0, 90.0));
-    editor.undo().unwrap();
+    assert_eq!(editor.undo(), Ok(editor.revision()));
     assert_eq!(editor.preview(), &original);
-    editor
-        .set_raw(
+    assert_eq!(
+        editor.set_raw(
             editor.field_token(),
             RawField::Widget(5, WidgetField::Label),
             "Far too long for this narrow widget".into(),
-        )
-        .unwrap();
+        ),
+        Ok(editor.revision())
+    );
     assert_eq!(editor.raw_fields()[0].text, "Far too long for this narrow widget");
     let old_field = editor.field_token();
-    editor.discard_raw().unwrap();
+    assert_eq!(editor.discard_raw(), Ok(editor.revision()));
     assert!(!editor.has_invalid_draft());
     assert_eq!(
         editor.set_raw(old_field, RawField::Widget(5, WidgetField::Label), "Late".into()),
@@ -1212,25 +1302,28 @@ fn interdependent_invalid_fields_commit_together_and_explicit_discard_cancels_ol
 /// rejected.
 fn raw_nonfinite_values_and_fields_from_old_selections_cannot_enter_exports() {
     let mut editor = Editor::default();
-    editor
-        .apply(Edit::SetFuel(Fuel::Stoichiometric { ratio: 14.7 }))
-        .unwrap();
+    assert_eq!(
+        editor.apply(Edit::SetFuel(Fuel::Stoichiometric { ratio: 14.7 })),
+        Ok(editor.revision())
+    );
     for raw in ["NaN", "inf", "-inf", "", "1e999"] {
-        editor
-            .set_raw(editor.field_token(), RawField::Fuel(FuelField::Ratio), raw.into())
-            .unwrap();
+        assert_eq!(
+            editor.set_raw(editor.field_token(), RawField::Fuel(FuelField::Ratio), raw.into()),
+            Ok(editor.revision())
+        );
         assert_eq!(editor.raw_fields()[0].text, raw);
         assert!(editor.export_json().is_err());
         assert_eq!(editor.preview().stoich(), 14.7);
     }
-    editor.discard_raw().unwrap();
+    assert_eq!(editor.discard_raw(), Ok(editor.revision()));
     let old_field = editor.field_token();
-    editor
-        .select(Selection {
+    assert_eq!(
+        editor.select(Selection {
             view: 1,
             widget: Some(2),
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     assert_eq!(
         editor.set_raw(old_field, RawField::ViewName(1), "Old field".into()),
         Err(EditorError::StaleToken)
@@ -1270,9 +1363,10 @@ fn pointer_commit_requires_current_request_original_pointer_and_revision() {
         Err(EditorError::StaleToken)
     );
     assert_eq!(editor.active_pointer(), Some(current));
-    editor
-        .commit_pointer(current, 7, placement(2, 0, Span::TwoByTwo))
-        .unwrap();
+    assert_eq!(
+        editor.commit_pointer(current, 7, placement(2, 0, Span::TwoByTwo)),
+        Ok(editor.revision())
+    );
     assert_eq!(
         editor.preview().config().widgets[0].placement,
         placement(2, 0, Span::TwoByTwo)
@@ -1290,7 +1384,7 @@ fn pointer_commit_requires_current_request_original_pointer_and_revision() {
 fn pointer_cancel_and_rejected_drop_do_not_modify_the_document() {
     let mut editor = empty();
     let widget = add(&mut editor, 0, 0, Span::OneByOne);
-    add(&mut editor, 1, 0, Span::OneByOne);
+    assert_eq!(Some(add(&mut editor, 1, 0, Span::OneByOne)), editor.selection().widget);
     let before = editor.preview().clone();
     let pointer = editor.begin_pointer(1, PointerTarget::Widget(widget)).unwrap();
     assert!(
@@ -1301,7 +1395,7 @@ fn pointer_cancel_and_rejected_drop_do_not_modify_the_document() {
     assert_eq!(editor.active_pointer(), None);
     assert_eq!(editor.preview(), &before);
     assert!(editor.has_invalid_draft());
-    editor.discard_raw().unwrap();
+    assert_eq!(editor.discard_raw(), Ok(editor.revision()));
     let pointer = editor
         .begin_pointer(2, PointerTarget::Library(Channel::Lambda.into()))
         .unwrap();
@@ -1314,9 +1408,10 @@ fn pointer_cancel_and_rejected_drop_do_not_modify_the_document() {
     let pointer = editor
         .begin_pointer(2, PointerTarget::Library(Channel::Lambda.into()))
         .unwrap();
-    editor
-        .commit_pointer(pointer, 2, placement(2, 0, Span::OneByOne))
-        .unwrap();
+    assert_eq!(
+        editor.commit_pointer(pointer, 2, placement(2, 0, Span::OneByOne)),
+        Ok(editor.revision())
+    );
     assert_eq!(editor.preview().config().widgets[2].channel, WidgetChannel::Lambda);
 }
 
@@ -1326,37 +1421,43 @@ fn edits_view_changes_undo_and_raw_input_retire_existing_pointer_transactions() 
     let mut editor = empty();
     let widget = add(&mut editor, 0, 0, Span::OneByOne);
     let token = editor.begin_pointer(1, PointerTarget::Widget(widget)).unwrap();
-    editor.apply(Edit::AddView { name: "Other".into() }).unwrap();
+    assert_eq!(
+        editor.apply(Edit::AddView { name: "Other".into() }),
+        Ok(editor.revision())
+    );
     assert_eq!(
         editor.commit_pointer(token, 1, placement(1, 0, Span::OneByOne)),
         Err(EditorError::StaleToken)
     );
-    editor
-        .select(Selection {
+    assert_eq!(
+        editor.select(Selection {
             view: 1,
             widget: Some(widget),
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     let token = editor.begin_pointer(1, PointerTarget::Widget(widget)).unwrap();
-    editor.undo().unwrap();
+    assert_eq!(editor.undo(), Ok(editor.revision()));
     assert_eq!(
         editor.commit_pointer(token, 1, placement(1, 0, Span::OneByOne)),
         Err(EditorError::StaleToken)
     );
-    editor
-        .select(Selection {
+    assert_eq!(
+        editor.select(Selection {
             view: 1,
             widget: Some(widget),
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     let token = editor.begin_pointer(1, PointerTarget::Widget(widget)).unwrap();
-    editor
-        .set_raw(
+    assert_eq!(
+        editor.set_raw(
             editor.field_token(),
             RawField::Widget(widget, WidgetField::Decimals),
             "-".into(),
-        )
-        .unwrap();
+        ),
+        Ok(editor.revision())
+    );
     assert_eq!(editor.active_pointer(), None);
     assert_eq!(
         editor.commit_pointer(token, 1, placement(1, 0, Span::OneByOne)),
@@ -1375,19 +1476,21 @@ fn imported_replacement_is_one_undoable_transaction_and_cancels_same_document_fi
     let before = editor.preview().clone();
     let json = Editor::default().export_json().unwrap();
     let token = editor.begin_import().unwrap();
-    editor
-        .complete_import(token, ImportFormat::Json, json.as_bytes())
-        .unwrap();
+    assert_eq!(
+        editor.complete_import(token, ImportFormat::Json, json.as_bytes()),
+        Ok(editor.revision())
+    );
     assert_eq!(editor.preview().config().widgets.len(), 8);
     assert_eq!(editor.selection(), Selection { view: 1, widget: None });
-    editor.undo().unwrap();
+    assert_eq!(editor.undo(), Ok(editor.revision()));
     assert_eq!(editor.preview(), &before);
-    editor.redo().unwrap();
+    assert_eq!(editor.redo(), Ok(editor.revision()));
     let field = editor.field_token();
     let token = editor.begin_import().unwrap();
-    editor
-        .complete_import(token, ImportFormat::Json, json.as_bytes())
-        .unwrap();
+    assert_eq!(
+        editor.complete_import(token, ImportFormat::Json, json.as_bytes()),
+        Ok(editor.revision())
+    );
     assert_eq!(
         editor.set_raw(field, RawField::ViewName(1), "Late".into()),
         Err(EditorError::StaleToken)
@@ -1405,29 +1508,34 @@ fn older_or_edited_import_requests_cannot_replace_current_state() {
         editor.complete_import(old, ImportFormat::Binary, &bytes),
         Err(EditorError::StaleToken)
     );
-    editor.complete_import(current, ImportFormat::Binary, &bytes).unwrap();
+    assert_eq!(
+        editor.complete_import(current, ImportFormat::Binary, &bytes),
+        Ok(editor.revision())
+    );
     let old = editor.begin_import().unwrap();
-    editor
-        .apply(Edit::RenameView {
+    assert_eq!(
+        editor.apply(Edit::RenameView {
             id: 1,
             name: "New edit".into(),
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     assert_eq!(
         editor.complete_import(old, ImportFormat::Binary, &bytes),
         Err(EditorError::StaleToken)
     );
     assert_eq!(editor.preview().config().views[0].name.as_str(), "New edit");
     let old = editor.begin_import().unwrap();
-    editor
-        .set_raw(editor.field_token(), RawField::ViewName(1), "".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), RawField::ViewName(1), "".into()),
+        Ok(editor.revision())
+    );
     assert_eq!(
         editor.complete_import(old, ImportFormat::Binary, &bytes),
         Err(EditorError::StaleToken)
     );
     assert_eq!(editor.begin_import(), Err(EditorError::InvalidDraft));
-    editor.discard_raw().unwrap();
+    assert_eq!(editor.discard_raw(), Ok(editor.revision()));
     let token = editor.begin_import().unwrap();
     editor.cancel_import(token).unwrap();
     assert_eq!(
@@ -1496,12 +1604,13 @@ fn persistence_requires_success_acknowledgment_and_failed_storage_keeps_exports_
         StorageFailure::Quota,
         StorageFailure::Unavailable,
     ] {
-        editor
-            .apply(Edit::RenameView {
+        assert_eq!(
+            editor.apply(Edit::RenameView {
                 id: 1,
                 name: format!("{failure:?}"),
-            })
-            .unwrap();
+            }),
+            Ok(editor.revision())
+        );
         let request = editor.begin_save().unwrap();
         assert_eq!(
             editor.acknowledge_save(request.token(), Err(failure)),
@@ -1512,9 +1621,10 @@ fn persistence_requires_success_acknowledgment_and_failed_storage_keeps_exports_
         assert!(editor.export_json().is_ok());
         assert!(editor.export_binary().is_ok());
     }
-    editor
-        .set_raw(editor.field_token(), RawField::ViewName(1), "".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), RawField::ViewName(1), "".into()),
+        Ok(editor.revision())
+    );
     assert_eq!(editor.save_status(), SaveStatus::InvalidDraft);
     assert!(matches!(editor.begin_save(), Err(EditorError::InvalidDraft)));
 }
@@ -1531,12 +1641,13 @@ fn late_save_acknowledgments_never_mark_newer_edits_or_requests_saved() {
         Err(EditorError::StaleToken)
     );
     assert_eq!(editor.save_status(), SaveStatus::Saving);
-    editor
-        .apply(Edit::RenameView {
+    assert_eq!(
+        editor.apply(Edit::RenameView {
             id: 1,
             name: "New edit".into(),
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     assert_eq!(
         editor.acknowledge_save(current.token(), Ok(())),
         Err(EditorError::StaleToken)
@@ -1544,9 +1655,10 @@ fn late_save_acknowledgments_never_mark_newer_edits_or_requests_saved() {
     assert_eq!(editor.last_saved_revision(), Some(old_revision));
     assert_eq!(editor.save_status(), SaveStatus::Dirty);
     let request = editor.begin_save().unwrap();
-    editor
-        .set_raw(editor.field_token(), RawField::ViewName(1), "".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), RawField::ViewName(1), "".into()),
+        Ok(editor.revision())
+    );
     assert_eq!(
         editor.acknowledge_save(request.token(), Ok(())),
         Err(EditorError::StaleToken)
@@ -1561,13 +1673,14 @@ fn pointer_selection_save_waits_for_noop_cancel_rejection_or_successful_move() {
     for outcome in 0..4 {
         let mut editor = empty();
         let first = add(&mut editor, 0, 0, Span::OneByOne);
-        add(&mut editor, 1, 0, Span::OneByOne);
-        editor
-            .apply(Edit::RenameView {
+        assert_eq!(Some(add(&mut editor, 1, 0, Span::OneByOne)), editor.selection().widget);
+        assert_eq!(
+            editor.apply(Edit::RenameView {
                 id: 1,
                 name: "Pending edit".into(),
-            })
-            .unwrap();
+            }),
+            Ok(editor.revision())
+        );
         let previous = editor.begin_save().unwrap();
         let pointer = editor.begin_pointer(7, PointerTarget::Widget(first)).unwrap();
         assert!(!editor.save_is_current(previous.token()));
@@ -1576,9 +1689,10 @@ fn pointer_selection_save_waits_for_noop_cancel_rejection_or_successful_move() {
         assert_eq!(editor.active_pointer(), Some(pointer));
         match outcome {
             0 => {
-                editor
-                    .commit_pointer(pointer, 7, placement(0, 0, Span::OneByOne))
-                    .unwrap();
+                assert_eq!(
+                    editor.commit_pointer(pointer, 7, placement(0, 0, Span::OneByOne)),
+                    Ok(editor.revision())
+                );
             }
             1 => editor.cancel_pointer(pointer).unwrap(),
             2 => {
@@ -1589,9 +1703,10 @@ fn pointer_selection_save_waits_for_noop_cancel_rejection_or_successful_move() {
                 );
             }
             _ => {
-                editor
-                    .commit_pointer(pointer, 7, placement(2, 1, Span::OneByOne))
-                    .unwrap();
+                assert_eq!(
+                    editor.commit_pointer(pointer, 7, placement(2, 1, Span::OneByOne)),
+                    Ok(editor.revision())
+                );
             }
         }
         assert_eq!(editor.active_pointer(), None);
@@ -1599,7 +1714,7 @@ fn pointer_selection_save_waits_for_noop_cancel_rejection_or_successful_move() {
         if outcome == 2 {
             assert_eq!(editor.save_status(), SaveStatus::InvalidDraft);
             assert!(matches!(editor.begin_save(), Err(EditorError::InvalidDraft)));
-            editor.discard_raw().unwrap();
+            assert_eq!(editor.discard_raw(), Ok(editor.revision()));
         }
         let final_save = editor.begin_save().unwrap();
         assert!(editor.save_is_current(final_save.token()));
@@ -1623,11 +1738,12 @@ fn pointer_selection_save_waits_for_noop_cancel_rejection_or_successful_move() {
 /// identity/schema/length/trailing data.
 fn saved_envelope_restores_selection_separately_from_boot_view_and_rejects_corruption() {
     let mut editor = empty();
-    editor
-        .apply(Edit::AddView {
+    assert_eq!(
+        editor.apply(Edit::AddView {
             name: "Selected".into(),
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     let selected_view = editor.selection().view;
     let widget = add(&mut editor, 0, 0, Span::OneByOne);
     let request = editor.begin_save().unwrap();
@@ -1691,9 +1807,10 @@ fn replacing_editor_instance_cannot_reuse_tokens_from_an_older_instance() {
         replacement.complete_import(old_import, ImportFormat::Binary, &bytes),
         Err(EditorError::StaleToken)
     );
-    replacement
-        .complete_import(current_import, ImportFormat::Binary, &bytes)
-        .unwrap();
+    assert_eq!(
+        replacement.complete_import(current_import, ImportFormat::Binary, &bytes),
+        Ok(replacement.revision())
+    );
     let mut old = Editor::default();
     let mut replacement = Editor::default();
     let old_save = old.begin_save().unwrap();
@@ -1711,22 +1828,24 @@ fn replacing_editor_instance_cannot_reuse_tokens_from_an_older_instance() {
 fn typed_inspector_callbacks_must_still_belong_to_the_current_selection() {
     let mut editor = Editor::default();
     let old = editor.field_token();
-    editor
-        .select(Selection {
+    assert_eq!(
+        editor.select(Selection {
             view: 1,
             widget: Some(1),
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     assert_eq!(
         editor.apply_if_current(old, Edit::SetFuel(Fuel::Stoichiometric { ratio: 14.0 })),
         Err(EditorError::StaleToken)
     );
-    editor
-        .apply_if_current(
+    assert_eq!(
+        editor.apply_if_current(
             editor.field_token(),
             Edit::SetFuel(Fuel::Stoichiometric { ratio: 14.0 }),
-        )
-        .unwrap();
+        ),
+        Ok(editor.revision())
+    );
     assert_eq!(editor.preview().stoich(), 14.0);
 }
 
@@ -1737,15 +1856,17 @@ fn round_trip(editor: &mut Editor) {
     let binary = editor.export_binary().unwrap();
     let mut imported = empty();
     let request = imported.begin_import().unwrap();
-    imported
-        .complete_import(request, ImportFormat::Json, json.as_bytes())
-        .unwrap();
+    assert_eq!(
+        imported.complete_import(request, ImportFormat::Json, json.as_bytes()),
+        Ok(imported.revision())
+    );
     assert_eq!(imported.preview().config(), editor.preview().config());
     assert_eq!(imported.export_binary().unwrap(), binary);
     let request = imported.begin_import().unwrap();
-    imported
-        .complete_import(request, ImportFormat::Binary, &binary)
-        .unwrap();
+    assert_eq!(
+        imported.complete_import(request, ImportFormat::Binary, &binary),
+        Ok(imported.revision())
+    );
     assert_eq!(imported.preview(), editor.preview());
     // This is the same bounded decoder called by the firmware boot path.
     assert_eq!(decode(&binary).unwrap(), *editor.preview());
@@ -1760,10 +1881,13 @@ fn round_trip(editor: &mut Editor) {
 /// editor/decoder/persistence round trips.
 fn every_display_option_fuel_variant_warning_mode_and_span_round_trips() {
     let mut editor = Editor::default();
-    editor.apply(Edit::AddView { name: "Wide".into() }).unwrap();
-    add(&mut editor, 0, 0, Span::TwoByTwo);
-    add(&mut editor, 2, 0, Span::TwoByOne);
-    add(&mut editor, 2, 1, Span::OneByOne);
+    assert_eq!(
+        editor.apply(Edit::AddView { name: "Wide".into() }),
+        Ok(editor.revision())
+    );
+    assert_eq!(Some(add(&mut editor, 0, 0, Span::TwoByTwo)), editor.selection().widget);
+    assert_eq!(Some(add(&mut editor, 2, 0, Span::TwoByOne)), editor.selection().widget);
+    assert_eq!(Some(add(&mut editor, 2, 1, Span::OneByOne)), editor.selection().widget);
     for flags in 0_u8..32 {
         let mut widget = editor
             .preview()
@@ -1778,8 +1902,8 @@ fn every_display_option_fuel_variant_warning_mode_and_span_round_trips() {
             graph: flags & 1 != 0,
             average: flags & 2 != 0,
             extrema: flags & 4 != 0,
-            trend: flags & 8 != 0,
-            afr: flags & 16 != 0,
+            trend: (flags & 8 != 0).into(),
+            afr: (flags & 16 != 0).into(),
             graph_range: if flags % 2 == 0 {
                 GraphRange::Auto
             } else {
@@ -1793,14 +1917,14 @@ fn every_display_option_fuel_variant_warning_mode_and_span_round_trips() {
             Applicability::VehicleAndDemo
         };
         widget.warning.message = "Configured lambda".try_into().unwrap();
-        widget.advanced.readout = if widget.display.afr {
+        widget.advanced.readout = if widget.display.afr.enabled() {
             Readout::LambdaAndAfr
         } else {
             Readout::Lambda
         };
-        editor.apply(Edit::UpdateWidget(widget)).unwrap();
-        editor
-            .apply(Edit::SetWarningPresentation(WarningPresentation {
+        assert_eq!(editor.apply(Edit::UpdateWidget(widget)), Ok(editor.revision()));
+        assert_eq!(
+            editor.apply(Edit::SetWarningPresentation(WarningPresentation {
                 scope: if flags & 1 == 0 {
                     WarningScope::AllViews
                 } else {
@@ -1812,8 +1936,9 @@ fn every_display_option_fuel_variant_warning_mode_and_span_round_trips() {
                     WarningMode::ListThree
                 },
                 page_ms: 500 + u16::from(flags) * 250,
-            }))
-            .unwrap();
+            })),
+            Ok(editor.revision())
+        );
         let mut blend = Blend::illustrative();
         blend.percent = 35.5;
         let fuel = match flags % 5 {
@@ -1830,7 +1955,7 @@ fn every_display_option_fuel_variant_warning_mode_and_span_round_trips() {
                 Fuel::ethanol_blend(blend)
             }
         };
-        editor.apply(Edit::SetFuel(fuel)).unwrap();
+        assert_eq!(editor.apply(Edit::SetFuel(fuel)), Ok(editor.revision()));
         round_trip(&mut editor);
     }
 }
@@ -1859,7 +1984,7 @@ fn every_catalogue_source_and_route_survives_editor_and_firmware_round_trips() {
                     continue;
                 }
                 source.poll = poll;
-                editor.apply(Edit::SetSource { channel, source }).unwrap();
+                assert_eq!(editor.apply(Edit::SetSource { channel, source }), Ok(editor.revision()));
                 round_trip(&mut editor);
             }
         }
@@ -1870,18 +1995,19 @@ fn every_catalogue_source_and_route_survives_editor_and_firmware_round_trips() {
 /// Representative widget, fuel, source and global raw fields update their exact canonical targets and units.
 fn all_raw_inspector_targets_apply_to_the_correct_field() {
     let mut editor = Editor::default();
-    editor
-        .select(Selection {
+    assert_eq!(
+        editor.select(Selection {
             view: 1,
             widget: Some(5),
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     let mut widget = editor.preview().config().widgets[4].clone();
     widget.display.graph_range = GraphRange::Fixed {
         min: -100.0,
         max: 2000.0,
     };
-    editor.apply(Edit::UpdateWidget(widget)).unwrap();
+    assert_eq!(editor.apply(Edit::UpdateWidget(widget)), Ok(editor.revision()));
     for (field, text) in [
         (WidgetField::Label, "Engine oil"),
         (WidgetField::Decimals, "2"),
@@ -1894,9 +2020,10 @@ fn all_raw_inspector_targets_apply_to_the_correct_field() {
         (WidgetField::WarningOn, "1500"),
         (WidgetField::WarningOff, "900"),
     ] {
-        editor
-            .set_raw(editor.field_token(), RawField::Widget(5, field), text.into())
-            .unwrap();
+        assert_eq!(
+            editor.set_raw(editor.field_token(), RawField::Widget(5, field), text.into()),
+            Ok(editor.revision())
+        );
         assert!(!editor.has_invalid_draft(), "{field:?}");
     }
     let widget = &editor.preview().config().widgets[4];
@@ -1915,7 +2042,10 @@ fn all_raw_inspector_targets_apply_to_the_correct_field() {
     assert_eq!((widget.warning.on_ms, widget.warning.off_ms), (1500, 900));
     let mut blend = Blend::illustrative();
     blend.density_reference = DensityReference::CommonCelsius(20.0);
-    editor.apply(Edit::SetFuel(Fuel::ethanol_blend(blend))).unwrap();
+    assert_eq!(
+        editor.apply(Edit::SetFuel(Fuel::ethanol_blend(blend))),
+        Ok(editor.revision())
+    );
     for (field, text) in [
         (FuelField::Percent, "30"),
         (FuelField::GasolineRatio, "14.1"),
@@ -1924,9 +2054,10 @@ fn all_raw_inspector_targets_apply_to_the_correct_field() {
         (FuelField::EthanolDensity, "0.79"),
         (FuelField::ReferenceCelsius, "21"),
     ] {
-        editor
-            .set_raw(editor.field_token(), RawField::Fuel(field), text.into())
-            .unwrap();
+        assert_eq!(
+            editor.set_raw(editor.field_token(), RawField::Fuel(field), text.into()),
+            Ok(editor.revision())
+        );
         assert!(!editor.has_invalid_draft(), "{field:?}");
     }
     let Fuel::VolumeBlend { inputs: blend, .. } = editor.preview().config().fuel else {
@@ -1943,21 +2074,23 @@ fn all_raw_inspector_targets_apply_to_the_correct_field() {
         request: 0x7E0,
         response: 0x7E8,
     };
-    editor
-        .apply(Edit::SetSource {
+    assert_eq!(
+        editor.apply(Edit::SetSource {
             channel: Channel::Oil,
             source,
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     for (field, text) in [
         (SourceField::Request, "0x7e1"),
         (SourceField::Response, "0X7e9"),
         (SourceField::PollMilliseconds, "2500"),
         (SourceField::FreshnessMilliseconds, "1500"),
     ] {
-        editor
-            .set_raw(editor.field_token(), RawField::Source(Channel::Oil, field), text.into())
-            .unwrap();
+        assert_eq!(
+            editor.set_raw(editor.field_token(), RawField::Source(Channel::Oil, field), text.into()),
+            Ok(editor.revision())
+        );
         assert!(!editor.has_invalid_draft(), "{field:?}");
     }
     let source = editor.preview().config().sources[Channel::Oil.index()];
@@ -1970,12 +2103,14 @@ fn all_raw_inspector_targets_apply_to_the_correct_field() {
     );
     assert_eq!(source.poll, Poll::EveryMs(2500));
     assert_eq!(source.freshness_ms, 1500);
-    editor
-        .set_raw(editor.field_token(), RawField::WarningPageMilliseconds, "2500".into())
-        .unwrap();
-    editor
-        .set_raw(editor.field_token(), RawField::ViewName(1), "Edited".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), RawField::WarningPageMilliseconds, "2500".into()),
+        Ok(editor.revision())
+    );
+    assert_eq!(
+        editor.set_raw(editor.field_token(), RawField::ViewName(1), "Edited".into()),
+        Ok(editor.revision())
+    );
     assert_eq!(editor.preview().config().warnings.page_ms, 2500);
     assert_eq!(editor.preview().config().views[0].name.as_str(), "Edited");
 }
@@ -1984,16 +2119,20 @@ fn all_raw_inspector_targets_apply_to_the_correct_field() {
 /// Cross-view movement selects the moved widget, and ordering/movement undo restores prior placement and selection.
 fn widget_order_and_cross_view_moves_keep_selection_and_undo_coherent() {
     let mut editor = Editor::default();
-    editor.apply(Edit::AddView { name: "Other".into() }).unwrap();
+    assert_eq!(
+        editor.apply(Edit::AddView { name: "Other".into() }),
+        Ok(editor.revision())
+    );
     let other = editor.selection().view;
-    editor
-        .apply(Edit::MoveWidget {
+    assert_eq!(
+        editor.apply(Edit::MoveWidget {
             id: 5,
             view: other,
             column: 0,
             row: 0,
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     assert_eq!(
         editor.selection(),
         Selection {
@@ -2001,12 +2140,15 @@ fn widget_order_and_cross_view_moves_keep_selection_and_undo_coherent() {
             widget: Some(5)
         }
     );
-    editor.apply(Edit::ReorderWidget { id: 5, index: 0 }).unwrap();
+    assert_eq!(
+        editor.apply(Edit::ReorderWidget { id: 5, index: 0 }),
+        Ok(editor.revision())
+    );
     assert_eq!(editor.preview().config().widgets[0].id, 5);
     assert_eq!(editor.preview().config().widgets[1].id, 1);
-    editor.undo().unwrap();
+    assert_eq!(editor.undo(), Ok(editor.revision()));
     assert_eq!(editor.preview().config().widgets[4].id, 5);
-    editor.undo().unwrap();
+    assert_eq!(editor.undo(), Ok(editor.revision()));
     assert_eq!(editor.preview().config().widgets[4].view, 1);
     assert_eq!(
         editor.selection(),
@@ -2021,20 +2163,22 @@ fn widget_order_and_cross_view_moves_keep_selection_and_undo_coherent() {
 /// Deleting another view repairs a boot reference while retaining a surviving selected widget.
 fn deleting_an_unselected_view_preserves_a_surviving_widget_selection() {
     let mut editor = Editor::default();
-    editor
-        .apply(Edit::AddView {
+    assert_eq!(
+        editor.apply(Edit::AddView {
             name: "Remove me".into(),
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     let removed = editor.selection().view;
-    editor.apply(Edit::SetBootView(removed)).unwrap();
-    editor
-        .select(Selection {
+    assert_eq!(editor.apply(Edit::SetBootView(removed)), Ok(editor.revision()));
+    assert_eq!(
+        editor.select(Selection {
             view: 1,
             widget: Some(5),
-        })
-        .unwrap();
-    editor.apply(Edit::DeleteView(removed)).unwrap();
+        }),
+        Ok(editor.revision())
+    );
+    assert_eq!(editor.apply(Edit::DeleteView(removed)), Ok(editor.revision()));
     assert_eq!(
         editor.selection(),
         Selection {
@@ -2052,12 +2196,13 @@ fn an_actual_older_write_after_a_newer_success_cannot_leave_a_false_saved_indica
     let mut editor = Editor::default();
     let old_revision = editor.revision();
     let old = editor.begin_save().unwrap();
-    editor
-        .apply(Edit::RenameView {
+    assert_eq!(
+        editor.apply(Edit::RenameView {
             id: 1,
             name: "Newest".into(),
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     let current = editor.begin_save().unwrap();
     editor.acknowledge_save(current.token(), Ok(())).unwrap();
     assert_eq!(editor.save_status(), SaveStatus::Saved);
@@ -2090,9 +2235,10 @@ fn storage_adapter_can_check_a_prepared_write_before_touching_storage() {
     let new = editor.begin_save().unwrap();
     assert!(!editor.save_is_current(old.token()));
     assert!(editor.save_is_current(new.token()));
-    editor
-        .set_raw(editor.field_token(), RawField::ViewName(1), "".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), RawField::ViewName(1), "".into()),
+        Ok(editor.revision())
+    );
     assert!(!editor.save_is_current(new.token()));
 }
 
@@ -2111,7 +2257,10 @@ fn importing_signed_zero_preserves_its_canonical_payload_instead_of_treating_it_
     let validated = validate(config).unwrap();
     let bytes = encode(&validated, &mut buffer).unwrap();
     let request = editor.begin_import().unwrap();
-    editor.complete_import(request, ImportFormat::Binary, bytes).unwrap();
+    assert_eq!(
+        editor.complete_import(request, ImportFormat::Binary, bytes),
+        Ok(editor.revision())
+    );
     let Fuel::VolumeBlend { inputs: blend, .. } = editor.preview().config().fuel else {
         unreachable!()
     };
@@ -2143,9 +2292,10 @@ fn decimal_raw_json_and_saved_inputs_preserve_the_same_device_value() {
         ("12.75", 0x414C_0000),
     ] {
         let mut typed = Editor::new(config.clone()).unwrap();
-        typed
-            .set_raw(typed.field_token(), RawField::Fuel(FuelField::Percent), text.into())
-            .unwrap();
+        assert_eq!(
+            typed.set_raw(typed.field_token(), RawField::Fuel(FuelField::Percent), text.into()),
+            Ok(typed.revision())
+        );
         assert!(!typed.has_invalid_draft());
         let Fuel::VolumeBlend { inputs: blend, .. } = typed.preview().config().fuel else {
             unreachable!()
@@ -2156,9 +2306,10 @@ fn decimal_raw_json_and_saved_inputs_preserve_the_same_device_value() {
         let json = json_template.replacen("\"percent\":0.0", &format!("\"percent\":{text}"), 1);
         let mut imported = Editor::new(config.clone()).unwrap();
         let request = imported.begin_import().unwrap();
-        imported
-            .complete_import(request, ImportFormat::Json, json.as_bytes())
-            .unwrap();
+        assert_eq!(
+            imported.complete_import(request, ImportFormat::Json, json.as_bytes()),
+            Ok(imported.revision())
+        );
         assert_eq!(imported.export_binary().unwrap(), binary, "JSON decimal {text}");
 
         let saved = saved_template.replacen("\"percent\":0.0", &format!("\"percent\":{text}"), 1);
@@ -2178,19 +2329,21 @@ fn decimal_raw_and_json_graph_bounds_reject_the_same_equal_endpoints() {
         max: f32::from_bits(0x3F80_0001),
     };
     let mut typed = Editor::new(config.clone()).unwrap();
-    typed
-        .select(Selection {
+    assert_eq!(
+        typed.select(Selection {
             view: config.widgets[0].view,
             widget: Some(id),
-        })
-        .unwrap();
-    typed
-        .set_raw(
+        }),
+        Ok(typed.revision())
+    );
+    assert_eq!(
+        typed.set_raw(
             typed.field_token(),
             RawField::Widget(id, WidgetField::GraphMinimum),
             "1.0000000596046448".into(),
-        )
-        .unwrap();
+        ),
+        Ok(typed.revision())
+    );
     let Some(EditorError::Validation(expected)) = typed.draft_error() else {
         panic!("equal graph endpoints must remain an invalid raw draft")
     };
@@ -2219,16 +2372,17 @@ fn decimal_raw_and_json_graph_bounds_reject_the_same_equal_endpoints() {
 /// accepted change.
 fn colour_raw_edits_are_repairable_atomic_quantized_and_retire_callbacks() {
     let mut editor = Editor::default();
-    editor
-        .select(Selection {
+    assert_eq!(
+        editor.select(Selection {
             view: 1,
             widget: Some(1),
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     let original = editor.export_binary().unwrap();
     let field = RawField::Widget(1, WidgetField::Color(ColorRole::Value));
     let old = editor.field_token();
-    editor.set_raw(old, field, "#000000".into()).unwrap();
+    assert_eq!(editor.set_raw(old, field, "#000000".into()), Ok(editor.revision()));
     assert!(editor.has_invalid_draft());
     assert!(editor.export_binary().is_err());
     assert!(editor.begin_save().is_err());
@@ -2239,19 +2393,25 @@ fn colour_raw_edits_are_repairable_atomic_quantized_and_retire_callbacks() {
         Err(EditorError::StaleToken)
     ));
     for bad in ["#FFF", "#GG0000", "#00000000", "#000000\n"] {
-        editor.set_raw(editor.field_token(), field, bad.into()).unwrap();
+        assert_eq!(
+            editor.set_raw(editor.field_token(), field, bad.into()),
+            Ok(editor.revision())
+        );
         assert!(editor.has_invalid_draft());
     }
-    editor.set_raw(editor.field_token(), field, "#11FF99".into()).unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), field, "#11FF99".into()),
+        Ok(editor.revision())
+    );
     assert!(!editor.has_invalid_draft());
     assert_eq!(
         editor.preview().config().widgets[0].colors.value.hex().as_str(),
         "#10FF9C"
     );
     let exported = editor.export_binary().unwrap();
-    editor.undo().unwrap();
+    assert_eq!(editor.undo(), Ok(editor.revision()));
     assert_eq!(editor.export_binary().unwrap(), original);
-    editor.redo().unwrap();
+    assert_eq!(editor.redo(), Ok(editor.revision()));
     assert_eq!(editor.export_binary().unwrap(), exported);
     let saved = editor.begin_save().unwrap().json().to_owned();
     assert_eq!(
@@ -2262,15 +2422,19 @@ fn colour_raw_edits_are_repairable_atomic_quantized_and_retire_callbacks() {
         exported
     );
     let global = RawField::WarningColor { foreground: true };
-    editor.set_raw(editor.field_token(), global, "#FF0000".into()).unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), global, "#FF0000".into()),
+        Ok(editor.revision())
+    );
     assert!(editor.has_invalid_draft());
-    editor
-        .set_raw(
+    assert_eq!(
+        editor.set_raw(
             editor.field_token(),
             RawField::WarningColor { foreground: false },
             "#000000".into(),
-        )
-        .unwrap();
+        ),
+        Ok(editor.revision())
+    );
     assert!(!editor.has_invalid_draft(), "repair pair atomically");
 }
 
@@ -2279,16 +2443,18 @@ fn colour_raw_edits_are_repairable_atomic_quantized_and_retire_callbacks() {
 /// every gauge kind.
 fn light_background_can_be_repaired_across_all_roles_without_discarding_edits() {
     let mut editor = Editor::default();
-    editor
-        .select(Selection {
+    assert_eq!(
+        editor.select(Selection {
             view: 1,
             widget: Some(1),
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     let field = |role| RawField::Widget(1, WidgetField::Color(role));
-    editor
-        .set_raw(editor.field_token(), field(ColorRole::Background), "#FFFFFF".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), field(ColorRole::Background), "#FFFFFF".into()),
+        Ok(editor.revision())
+    );
     assert!(editor.has_invalid_draft());
     for role in [
         ColorRole::Label,
@@ -2303,21 +2469,24 @@ fn light_background_can_be_repaired_across_all_roles_without_discarding_edits() 
         ColorRole::Trend,
         ColorRole::Peak,
     ] {
-        editor
-            .set_raw(editor.field_token(), field(role), "#000000".into())
-            .unwrap();
+        assert_eq!(
+            editor.set_raw(editor.field_token(), field(role), "#000000".into()),
+            Ok(editor.revision())
+        );
     }
     // Last remaining failure is black indicator against the stored dark track.
     assert!(editor.has_invalid_draft());
-    editor
-        .set_raw(editor.field_token(), field(ColorRole::Track), "#FFFFFF".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), field(ColorRole::Track), "#FFFFFF".into()),
+        Ok(editor.revision())
+    );
     assert!(!editor.has_invalid_draft());
     assert_eq!(editor.preview().config().widgets[0].colors.background, Color(65535));
     for colour in ["#080808", "#101010", "#181818", "#202020"] {
-        editor
-            .set_raw(editor.field_token(), field(ColorRole::Value), colour.into())
-            .unwrap();
+        assert_eq!(
+            editor.set_raw(editor.field_token(), field(ColorRole::Value), colour.into()),
+            Ok(editor.revision())
+        );
         assert!(
             !editor.has_invalid_draft(),
             "successive picker revisions must stay usable"
@@ -2326,7 +2495,7 @@ fn light_background_can_be_repaired_across_all_roles_without_discarding_edits() 
     for kind in GaugeKind::ALL {
         let mut widget = editor.preview().config().widgets[0].clone();
         widget.gauge.kind = kind;
-        editor.apply(Edit::UpdateWidget(widget)).unwrap();
+        assert_eq!(editor.apply(Edit::UpdateWidget(widget)), Ok(editor.revision()));
     }
 }
 
@@ -2357,7 +2526,7 @@ fn v4_full_schema_editor_save_export_and_restore_use_normal_apis() {
     c.history_seconds = [900; 8];
     c.reduced_motion = true;
     c.led.normal.kind = LedPatternKind::Off;
-    c.led.on_debug = true;
+    c.led.on_debug = true.into();
     c.led.backlight_off = true;
     c.widgets[0].advanced.readout = Readout::Psi;
     c.widgets[0].advanced.secondary = Secondary::Kpa;

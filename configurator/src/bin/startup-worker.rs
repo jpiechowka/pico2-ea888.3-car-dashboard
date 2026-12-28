@@ -23,9 +23,10 @@ fn main() {}
 /// Install a worker-lifetime message listener, then announce readiness.
 /// Source buffers are limited by `MAX_SOURCE_BYTES` and options by 1024 UTF-16 code
 /// units before JSON parsing. Conversion errors become error replies; post failures
-/// are best-effort and must be detected by the owner's timeout. A synchronous
+/// close the worker and must be detected by the owner's timeout. A synchronous
 /// conversion cannot observe cancellation; its owner terminates the whole worker.
 fn main() {
+    use dashboard_configurator::artwork_draft::WorkerSummary;
     use dashboard_startup_tools::{MAX_SOURCE_BYTES, Options, convert};
     use wasm_bindgen::closure::Closure;
     use wasm_bindgen::{JsCast, JsValue};
@@ -57,29 +58,31 @@ fn main() {
             Ok(converted) => {
                 let bytes = js_sys::Uint8Array::from(converted.asset.as_slice());
                 let buffer = bytes.buffer();
-                let summary = serde_json::to_string(&(
-                    converted.source_width,
-                    converted.source_height,
-                    converted.source_frames,
-                    converted.source_duration_ms,
-                    converted.zero_delay_frames,
-                    converted.timing_changed,
-                    converted.trim_end_ms,
-                ))
-                .expect("finite summary");
-                let _ = js_sys::Reflect::set(&reply, &"asset".into(), &buffer);
-                let _ = js_sys::Reflect::set(&reply, &"summary".into(), &summary.into());
-                let transfer = js_sys::Array::new();
-                transfer.push(&buffer);
-                let _ = sender.post_message_with_transfer(&reply, &transfer);
+                let summary = serde_json::to_string(&WorkerSummary::from(&converted)).expect("finite summary");
+                let transfer = js_sys::Array::of1(&buffer);
+                if !matches!(js_sys::Reflect::set(&reply, &"asset".into(), &buffer), Ok(true))
+                    || !matches!(
+                        js_sys::Reflect::set(&reply, &"summary".into(), &summary.into()),
+                        Ok(true)
+                    )
+                    || sender.post_message_with_transfer(&reply, &transfer).is_err()
+                {
+                    // A broken reply channel leaves only the owner's deadline authoritative.
+                    sender.close();
+                }
             }
             Err(error) => {
-                let _ = js_sys::Reflect::set(&reply, &"error".into(), &error.into());
-                let _ = sender.post_message(&reply);
+                if !matches!(js_sys::Reflect::set(&reply, &"error".into(), &error.into()), Ok(true))
+                    || sender.post_message(&reply).is_err()
+                {
+                    sender.close();
+                }
             }
         }
     });
     scope.set_onmessage(Some(listener.as_ref().unchecked_ref()));
     listener.forget();
-    let _ = scope.post_message(&JsValue::from_str("ready"));
+    if scope.post_message(&JsValue::from_str("ready")).is_err() {
+        scope.close();
+    }
 }

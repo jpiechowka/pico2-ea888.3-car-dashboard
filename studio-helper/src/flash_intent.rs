@@ -40,7 +40,7 @@ impl Journal {
     /// Returns a journal with no published generation; directory/link/open failures or 16 existing attempts reject
     /// creation. Errors can leave newly created empty directories; caller has already admitted the request and owns
     /// operation serialization.
-    pub fn new(
+    pub(crate) fn new(
         repo: &Path,
         job: &JobId,
         session: &SessionId,
@@ -52,7 +52,8 @@ impl Journal {
             if !path.exists() {
                 std::fs::create_dir(&path).map_err(|e| e.to_string())?;
             }
-            crate::file_locks::ancestors(&[path.join("sentinel")])?;
+            // Validate each parent now. The journal acquires the complete chain below.
+            drop(crate::file_locks::ancestors(&[path.join("sentinel")])?);
         }
         let count = std::fs::read_dir(&parent).map_err(|e| e.to_string())?.take(17).count();
         if count >= 16 {
@@ -72,7 +73,7 @@ impl Journal {
 
     /// Adds checked `artifact` and half-open flash-address `ranges` to the in-memory record before publication.
     /// Records 4 MiB as manufacturer/user-confirmed capacity, never measured capacity; does not validate or write here.
-    pub fn bind_artifact(
+    pub(crate) fn bind_artifact(
         &mut self,
         artifact: &ArtifactSummary,
         ranges: &[(u32, u32)],
@@ -89,7 +90,7 @@ impl Journal {
     /// generation. Errors retain prior published observations, but mutate the in-memory candidate and can leave
     /// `.pending` or a published-but-unacknowledged file. Existing pending files prevent automatic retry; eight
     /// generations is the cap.
-    pub fn publish(
+    pub(crate) fn publish(
         &mut self,
         phase: &str,
         outcome: WriteOutcome,
@@ -146,11 +147,11 @@ impl Journal {
 /// bytes.
 fn read(path: &Path) -> Result<Value, String> {
     let mut bytes = Vec::new();
-    crate::file_locks::read_file(path)?
+    let read = crate::file_locks::read_file(path)?
         .take((MAX_RECORD + 1) as u64)
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
-    if bytes.len() > MAX_RECORD {
+    if read > MAX_RECORD {
         return Err("Flash record bound".into());
     }
     serde_json::from_slice(&bytes).map_err(|_| "Invalid flash record".into())
@@ -213,13 +214,23 @@ fn historical_request(value: &Value) -> Result<HistoricalRequest, String> {
     let device_id = field!(value, "device_id", DeviceId);
     let acknowledged_device = field!(acknowledgement, "device_id", DeviceId);
     let session_id = field!(acknowledgement, "session_id", SessionId);
-    let _ = field!(value, "editor_revision", u64);
-    let _ = field!(value, "project_sha256", Sha256);
-    let _ = field!(value, "config_sha256", Sha256);
-    let _ = field!(value, "retry_of", Option<JobId>);
-    let _ = field!(acknowledgement, "information_sha256", Sha256);
+    /// Check a documentary field without reconstructing retained consent.
+    macro_rules! check_field {
+        ($object:expr, $name:literal, $ty:ty) => {
+            if serde_json::from_value::<$ty>($object[$name].clone()).is_err() {
+                return Err(concat!("Invalid historical ", $name).into());
+            }
+        };
+    }
+    check_field!(value, "editor_revision", u64);
+    check_field!(value, "project_sha256", Sha256);
+    check_field!(value, "config_sha256", Sha256);
+    check_field!(value, "retry_of", Option<JobId>);
+    check_field!(acknowledgement, "information_sha256", Sha256);
     let options = field!(value, "expected_options", BuildOptions);
-    normalize(&options).map_err(|e| e.to_string())?;
+    if let Err(error) = normalize(&options) {
+        return Err(error.to_string());
+    }
     if acknowledged_device != device_id {
         return Err("Invalid historical device acknowledgement".into());
     }

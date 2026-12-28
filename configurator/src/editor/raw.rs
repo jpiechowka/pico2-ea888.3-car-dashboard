@@ -36,8 +36,8 @@ pub(super) fn check_raw_target(
 ) -> Result<(), EditorError> {
     match field {
         RawField::ViewName(id) => {
-            view_index(config, id)?;
-            if selection.view != id {
+            let index = view_index(config, id)?;
+            if selection.view != config.views[index].id {
                 return Err(EditorError::SelectionMismatch);
             }
         }

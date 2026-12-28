@@ -14,7 +14,7 @@
 //! Single-test allocation-volume regression for bounded job history ingestion; no timing claims.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use dashboard_helper_protocol::*;
 use studio_helper::jobs::JobStore;
@@ -23,7 +23,23 @@ use studio_helper::jobs::logs::LogInput;
 struct Counting;
 /// Cumulative requested bytes; relaxed ordering is sufficient for this single-test measurement.
 static BYTES: AtomicU64 = AtomicU64::new(0);
-// Dedicated single-test binary: count allocation volume, not allocator timing noise.
+/// A failed conversion or addition invalidates every subsequent measurement.
+static OVERFLOW: AtomicBool = AtomicBool::new(false);
+
+/// Record `size` requested bytes without allocating or panicking in an allocator callback.
+fn count(size: usize) {
+    if BYTES
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |total| {
+            total.checked_add(u64::try_from(size).ok()?)
+        })
+        .is_err()
+    {
+        OVERFLOW.store(true, Ordering::Relaxed);
+    }
+}
+
+// SAFETY: every allocation operation delegates directly to System with the original
+// layout, pointer and length. Counting does not access the allocation or unwind.
 unsafe impl GlobalAlloc for Counting {
     /// Returns System allocation for `l`, counting requested bytes even on allocation failure.
     /// # Safety
@@ -32,7 +48,8 @@ unsafe impl GlobalAlloc for Counting {
         &self,
         l: Layout,
     ) -> *mut u8 {
-        BYTES.fetch_add(l.size() as u64, Ordering::Relaxed);
+        count(l.size());
+        // SAFETY: the caller provided a valid nonzero allocation layout.
         unsafe { System.alloc(l) }
     }
 
@@ -44,6 +61,7 @@ unsafe impl GlobalAlloc for Counting {
         p: *mut u8,
         l: Layout,
     ) {
+        // SAFETY: the original System allocation and its matching layout are released once.
         unsafe { System.dealloc(p, l) }
     }
 
@@ -57,7 +75,8 @@ unsafe impl GlobalAlloc for Counting {
         l: Layout,
         n: usize,
     ) -> *mut u8 {
-        BYTES.fetch_add(n as u64, Ordering::Relaxed);
+        count(n);
+        // SAFETY: the original System pointer, layout and requested size pass through unchanged.
         unsafe { System.realloc(p, l, n) }
     }
 }
@@ -70,7 +89,7 @@ static ALLOC: Counting = Counting;
 fn full_history_ingestion_does_not_copy_retained_records() {
     let mut s = JobStore::new(SessionId::new("a".repeat(32)).unwrap());
     let id = JobId::new("b".repeat(32)).unwrap();
-    s.start(id.clone(), OperationKind::DeviceScan, None).unwrap();
+    assert_eq!(s.start(id.clone(), OperationKind::DeviceScan, None).unwrap().job_id, id);
     let input = LogInput {
         stage: StageId::Probe(ProbeStage::DeviceDetection),
         source: Source::Stdout,
@@ -81,13 +100,14 @@ fn full_history_ingestion_does_not_copy_retained_records() {
         s.append(&id, input.clone()).unwrap();
     }
     for _ in 0..256 {
-        let _ = s.enqueue(&id, input.clone()).unwrap();
+        assert_eq!(s.enqueue(&id, input.clone()), Ok(true));
     }
     let before = BYTES.load(Ordering::Relaxed);
     for _ in 0..1000 {
         s.append(&id, input.clone()).unwrap();
     }
     let allocated = BYTES.load(Ordering::Relaxed) - before;
+    assert!(!OVERFLOW.load(Ordering::Relaxed), "allocation counter overflowed");
     println!("1000 appends with 1024 retained and 256 queued records allocated {allocated} bytes");
     assert!(allocated < 32_000_000, "bounded append must not clone retained history");
     for text in [
@@ -103,6 +123,7 @@ fn full_history_ingestion_does_not_copy_retained_records() {
             s.append(&id, input.clone()).unwrap();
         }
         let allocated = BYTES.load(Ordering::Relaxed) - before;
+        assert!(!OVERFLOW.load(Ordering::Relaxed), "allocation counter overflowed");
         println!(
             "100 maximum chunks starting {:?}: {allocated} cumulative allocated bytes",
             input.text.chars().next()

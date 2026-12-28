@@ -115,7 +115,7 @@ impl Notice {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 /// Independent browser persistence areas whose read/write recovery histories must not cross.
 pub enum StorageArea {
     /// Accepted project/draft persistence.
@@ -144,7 +144,7 @@ impl StorageArea {
         }
     }
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 /// Sanitized persistence outcome without stored text or raw browser exceptions.
 pub enum StorageIssue {
     /// Browser storage operation failed.
@@ -227,7 +227,7 @@ pub fn reload_preset_attempt(
     });
     (result, read)
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 /// Independent render/recovery channels with separate diagnostic state.
 pub enum RenderLane {
     /// Static accepted/diagnostic appearance canvas.
@@ -288,7 +288,7 @@ impl RenderLane {
         }
     }
 }
-#[derive(Default)]
+#[derive(Default, Clone, Copy, Debug)]
 /// Transition memory preventing repeated render notices and keeping storage read/write recovery independent.
 pub struct AdapterState {
     /// Failure latches by storage area and operation (`0` read, `1` write).
@@ -432,6 +432,7 @@ pub fn validation_transition(
 }
 
 /// Import stage failure without file contents or raw exceptions.
+#[derive(Clone, Copy, Debug)]
 pub enum ImportFailure {
     /// Input exceeded its route-specific byte cap before reading/admission.
     TooLarge {
@@ -470,7 +471,7 @@ pub fn import_outcome(result: Result<(), ImportFailure>) -> Notice {
         message,
     }
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 /// Local export destination or serialization failure.
 pub enum TransferFailure {
     /// Clipboard API was unavailable/denied/rejected.
@@ -553,11 +554,14 @@ pub fn complete_simulation_pixels(
     consume_simulation_pixels(sim, preview, token, consume)?;
     complete_simulation_frame(sim, token)
         .map_err(|_| RenderIssue::Preview(crate::preview::PreviewError::PendingFrame))?;
-    preview.finish_pending(token);
-    Ok(())
+    preview
+        .finish_pending(token)
+        .then_some(())
+        .ok_or(RenderIssue::Preview(crate::preview::PreviewError::PendingFrame))
 }
 
 /// Small typed simulator state snapshot for transition diagnostics, excluding sample payloads and per-frame noise.
+#[derive(Clone, Copy, Debug)]
 pub struct SimulationObservation {
     /// Current logical control page.
     page: ControlPage,
@@ -725,6 +729,7 @@ pub fn checked_wall_clock(value: f64) -> Option<i64> {
 }
 
 /// Only the field's own accepted keystrokes may produce its later blur record.
+#[derive(Clone, Copy, Debug)]
 pub struct FieldCommit {
     /// Accepted dashboard lineage when this field first gained commit tracking.
     initial: AcceptedConfigKey,
@@ -765,7 +770,7 @@ impl FieldCommit {
     }
 }
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, Debug)]
 /// Event-log display pause anchored to retained identity; recording continues independently.
 pub struct PauseState {
     /// Whether display follows a fixed anchor instead of live newest records.
@@ -776,6 +781,7 @@ pub struct PauseState {
     inserted: DiagnosticCount,
 }
 /// Read-only pause status with explicit eviction gaps and inexact insertion counts.
+#[derive(Clone, Copy, Debug)]
 pub struct PauseReport {
     /// Whether display is currently paused.
     pub paused: bool,

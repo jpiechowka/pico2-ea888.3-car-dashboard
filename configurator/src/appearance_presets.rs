@@ -43,32 +43,68 @@ impl AppearanceSnapshot {
             graph: widget.display.graph,
             average: widget.display.average,
             extrema: widget.display.extrema,
-            trend: widget.display.trend,
+            trend: widget.display.trend.enabled(),
         }
     }
 
     /// Returns success for shared-valid contrast and precision through three decimals; otherwise the precise field
     /// error. Destination compatibility still requires editor validation after applying the snapshot.
-    pub fn validate(self) -> Result<(), EditorError> {
+    pub fn validate(self) -> Result<(), EditorError> { self.check().map_err(EditorError::from) }
+
+    /// Return success for valid portable fields before binding them to a widget.
+    ///
+    /// # Errors
+    ///
+    /// Preserve the first invalid contrast role or an out-of-range precision.
+    fn check(self) -> Result<(), SnapshotIssue> {
         if let Some(role) = self.colors.invalid_role() {
-            return Err(EditorError::Validation(ValidationError {
-                code: ErrorCode::Contrast,
-                field: Field::Color(role),
-                view: None,
-                widget: None,
-                channel: None,
-            }));
+            return Err(SnapshotIssue::Contrast(role));
         }
         if self.decimals > 3 {
-            return Err(EditorError::Validation(ValidationError {
-                code: ErrorCode::Bounds,
-                field: Field::Decimals,
-                view: None,
-                widget: None,
-                channel: None,
-            }));
+            return Err(SnapshotIssue::Precision);
         }
         Ok(())
+    }
+}
+
+/// Portable snapshot validation has no destination index or editor state.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_configurator::appearance_presets::SnapshotIssue;
+/// use dashboard_configurator::editor::EditorError;
+/// use dashboard_config::Field;
+///
+/// let error = EditorError::from(SnapshotIssue::Precision);
+/// assert!(matches!(error, EditorError::Validation(issue) if issue.field == Field::Decimals));
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnapshotIssue {
+    /// Insufficient palette contrast for the indicated role.
+    Contrast(
+        /// Role selected by the shared contrast validator.
+        ColorRole,
+    ),
+    /// Fractional digits exceed the three-digit limit.
+    Precision,
+}
+
+impl From<SnapshotIssue> for EditorError {
+    /// Return the corresponding field-level diagnostic for `issue`.
+    #[inline]
+    fn from(issue: SnapshotIssue) -> Self {
+        let (code, field) = match issue {
+            SnapshotIssue::Contrast(role) => (ErrorCode::Contrast, Field::Color(role)),
+            SnapshotIssue::Precision => (ErrorCode::Bounds, Field::Decimals),
+        };
+        Self::Validation(ValidationError {
+            code,
+            field,
+            view: None,
+            widget: None,
+            channel: None,
+        })
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,7 +193,7 @@ pub(crate) fn apply_snapshot(
                 0 => widget.display.graph = value,
                 1 => widget.display.average = value,
                 2 => widget.display.extrema = value,
-                _ => widget.display.trend = value,
+                _ => widget.display.trend = value.into(),
             }
         } else {
             preview.omissions[i] += 1;
@@ -276,6 +312,7 @@ impl AppearanceOffer {
 /// Persistent Studio state. Choices invalidate old UI events and confirmation;
 /// clipboard values remain portable while destination authority is captured in
 /// the offer and validated at activation without minting replacement authority.
+#[derive(Debug)]
 pub struct AppearanceSession {
     /// Source selected for subsequently produced offers.
     source: AppearanceSource,
@@ -285,8 +322,8 @@ pub struct AppearanceSession {
     copied: Option<AppearanceSnapshot>,
     /// Currently staged preview request, cleared by choice/copy/cancel/close retirement.
     request: Option<AppearanceRequest>,
-    /// Checked generation invalidating old UI offers without wrapping.
-    revision: u64,
+    /// Retirable generations. The current start remains valid at exhaustion.
+    revisions: core::ops::Range<u64>,
 }
 impl Default for AppearanceSession {
     /// Returns an empty session sourcing the selected widget with no palette override or preview.
@@ -296,7 +333,7 @@ impl Default for AppearanceSession {
             palette: None,
             copied: None,
             request: None,
-            revision: 0,
+            revisions: 0..u64::MAX,
         }
     }
 }
@@ -315,7 +352,7 @@ impl AppearanceSession {
         &self,
         offer: AppearanceOffer,
     ) -> bool {
-        self.revision == offer.revision
+        self.revisions.start == offer.revision
     }
 
     /// Returns source values and captured destination requests using `editor` at `stamp`.
@@ -337,7 +374,7 @@ impl AppearanceSession {
             snapshot.colors = palette.colors();
         }
         AppearanceOffer {
-            revision: self.revision,
+            revision: self.revisions.start,
             snapshot,
             copy: selected.and_then(|snapshot| {
                 editor
@@ -351,7 +388,9 @@ impl AppearanceSession {
 
     /// Advances choice identity and clears preview; returns exhaustion without mutation instead of wrapping.
     fn retire(&mut self) -> Result<(), PresetError> {
-        self.revision = self.revision.checked_add(1).ok_or(PresetError::Exhausted)?;
+        if self.revisions.next().is_none() {
+            return Err(PresetError::Exhausted);
+        }
         self.request = None;
         Ok(())
     }
@@ -375,7 +414,7 @@ impl AppearanceSession {
         &mut self,
         snapshot: AppearanceSnapshot,
     ) -> Result<(), PresetError> {
-        snapshot.validate().map_err(PresetError::Snapshot)?;
+        snapshot.check().map_err(PresetError::Snapshot)?;
         self.retire()?;
         self.copied = Some(snapshot);
         Ok(())
@@ -460,8 +499,8 @@ pub enum PresetError {
     Capacity,
     /// Portable colors or precision failed validation.
     Snapshot(
-        /// Underlying shared field diagnostic.
-        EditorError,
+        /// Underlying portable field diagnostic.
+        SnapshotIssue,
     ),
     /// Browser storage operation failed.
     Storage(
@@ -568,6 +607,26 @@ pub struct PresetStore {
     /// Display status, distinct from whether an old request is still active.
     status: PresetStatus,
 }
+
+impl std::fmt::Debug for PresetStore {
+    /// Write bounded state metadata for `PresetStore` to `formatter`.
+    ///
+    /// # Errors
+    ///
+    /// Return the first formatting error from `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        formatter
+            .debug_struct("PresetStore")
+            .field("records_count", &self.records.len())
+            .field("version", &self.version)
+            .field("status", &self.status)
+            .finish_non_exhaustive()
+    }
+}
 /// Returns exact bounded `text` as a name; rejects nonprintable/non-ASCII, empty or all-space names.
 fn name(text: &str) -> Result<heapless::String<32>, PresetError> {
     if text.is_empty()
@@ -590,9 +649,9 @@ fn decode(text: &str) -> Result<heapless::Vec<PresetRecord, MAX_PRESETS>, Preset
         return Err(PresetError::Version);
     }
     for (i, record) in file.records.iter().enumerate() {
-        name(&record.name)?;
-        record.snapshot.validate().map_err(PresetError::Snapshot)?;
-        if file.records[..i].iter().any(|other| other.name == record.name) {
+        let valid_name = name(&record.name)?;
+        record.snapshot.check().map_err(PresetError::Snapshot)?;
+        if file.records[..i].iter().any(|other| other.name == valid_name) {
             return Err(PresetError::DuplicateName);
         }
     }
@@ -691,7 +750,9 @@ impl PresetStore {
         &mut self,
         records: heapless::Vec<PresetRecord, MAX_PRESETS>,
     ) -> Result<(), PresetError> {
-        encode(&records)?;
+        if let Err(error) = encode(&records) {
+            return Err(error);
+        }
         if self.version.owner == 0 {
             return Err(PresetError::Exhausted);
         }
@@ -715,7 +776,7 @@ impl PresetStore {
         snapshot: AppearanceSnapshot,
     ) -> Result<(), PresetError> {
         let name = name(text)?;
-        snapshot.validate().map_err(PresetError::Snapshot)?;
+        snapshot.check().map_err(PresetError::Snapshot)?;
         if self.records.iter().any(|r| r.name == name) {
             return Err(PresetError::DuplicateName);
         }
@@ -734,10 +795,13 @@ impl PresetStore {
         index: usize,
         snapshot: AppearanceSnapshot,
     ) -> Result<(), PresetError> {
-        self.record(version, index)?;
-        snapshot.validate().map_err(PresetError::Snapshot)?;
+        let record = self.record(version, index)?;
+        snapshot.check().map_err(PresetError::Snapshot)?;
         let mut records = self.records.clone();
-        records[index].snapshot = snapshot;
+        records[index] = PresetRecord {
+            name: record.name.clone(),
+            snapshot,
+        };
         self.publish(records)
     }
 
@@ -747,9 +811,9 @@ impl PresetStore {
         version: PresetVersion,
         index: usize,
     ) -> Result<(), PresetError> {
-        self.record(version, index)?;
+        let record = self.record(version, index)?;
         let mut records = self.records.clone();
-        records.remove(index);
+        records.retain(|candidate| candidate.name != record.name);
         self.publish(records)
     }
 
@@ -987,7 +1051,7 @@ mod exhaustion_tests {
         assert_eq!(store.active, None);
         assert_eq!(store.status(), PresetStatus::Dirty);
         let mut session = AppearanceSession {
-            revision: u64::MAX,
+            revisions: u64::MAX..u64::MAX,
             ..AppearanceSession::default()
         };
         assert_eq!(

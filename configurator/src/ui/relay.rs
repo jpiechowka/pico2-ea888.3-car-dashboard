@@ -4,13 +4,12 @@ use std::time::Duration;
 use dashboard_configurator::diagnostic_relay::Queue;
 use dashboard_helper_protocol::decode;
 use dashboard_helper_protocol::diagnostics::Response;
-use leptos::leptos_dom::helpers::{TimeoutHandle, set_timeout_with_handle};
 use wasm_bindgen_futures::spawn_local;
 
 use super::*;
 #[derive(Clone, Copy)]
 /// Mount-owned optional helper relay resources; one abortable request and deadline at a time.
-pub struct State {
+pub(super) struct State {
     /// Session-only explicit relay opt-in.
     enabled: RwSignal<bool>,
     /// Pure bounded queue and dispatched-lease accounting.
@@ -26,7 +25,7 @@ pub struct State {
 }
 impl State {
     /// Returns disabled relay state in the current Leptos owner; installation attaches lifecycle cleanup separately.
-    pub fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             enabled: RwSignal::new(false),
             queue: StoredValue::new(Queue::default()),
@@ -66,16 +65,17 @@ impl State {
 
     /// Attaches `ui` helper/opt-in effects and mount cleanup; changes flush admitted queued work.
     /// Cleanup aborts fetch, clears deadline and disables/discards queued events without claiming delivery.
-    pub fn install(
+    pub(super) fn install(
         self,
         ui: Ui,
     ) {
-        Effect::new(move |_| {
+        let effect = Effect::new(move |_| {
             let epoch = helper::relay_epoch(ui);
             let enabled = self.enabled.get();
             self.synchronize(epoch, enabled);
             flush(ui);
         });
+        on_cleanup(move || effect.stop());
         on_cleanup(move || {
             if let Some(Some(abort)) = self.abort.try_get_value() {
                 abort.abort();
@@ -84,14 +84,16 @@ impl State {
                 timer.clear();
             }
             let _ = self.queue.try_update_value(|q| {
-                q.synchronize(None, false);
+                if q.synchronize(None, false) {
+                    self.changed();
+                };
             });
         });
     }
 }
 /// Offers local `event` using `ui`'s accepted revision/workspace and current helper epoch, then attempts one flush.
 /// Queue policy admits only bounded allowlisted Warn/Error context; local message/subject text is not sent.
-pub fn offer(
+pub(super) fn offer(
     ui: Ui,
     event: &dashboard_configurator::events::Event,
 ) {
@@ -118,7 +120,8 @@ fn flush(ui: Ui) {
     };
     let Ok(abort) = web_sys::AbortController::new() else {
         state.queue.update_value(|q| {
-            q.settle(lease, None);
+            let current = q.settle(lease, None);
+            debug_assert!(current, "fresh relay lease lost before dispatch");
         });
         state
             .message
@@ -129,7 +132,8 @@ fn flush(ui: Ui) {
     let cancel = abort.clone();
     let Ok(timer) = set_timeout_with_handle(move || cancel.abort(), Duration::from_secs(2)) else {
         state.queue.update_value(|q| {
-            q.settle(lease, None);
+            let current = q.settle(lease, None);
+            debug_assert!(current, "fresh relay lease lost before dispatch");
         });
         state
             .message
@@ -156,7 +160,9 @@ fn flush(ui: Ui) {
         {
             return;
         }
-        let _ = state.abort.try_set_value(None);
+        if !state.abort.is_disposed() {
+            state.abort.set_value(None);
+        };
         let _ = state.timer.try_set_value(None);
         if current {
             state.message.set(if result.is_some() {
@@ -171,7 +177,7 @@ fn flush(ui: Ui) {
 }
 #[component]
 /// Returns relay opt-in, disclosure and queue/admission/drop status controls for `ui`.
-pub fn Controls(
+fn Controls(
     /// Persistent Studio owner containing relay state and helper connection.
     ui: Ui
 ) -> impl IntoView {
@@ -179,6 +185,11 @@ pub fn Controls(
     view! {<div class="event-console">
         <label><input type="checkbox" prop:checked=move||state.enabled.get() on:change=move|event|state.enabled.set(event_target_checked(&event))/><span>"Forward Warn/Error context to local helper terminal (this session)"</span></label>
         <p class="hint">"Sends only severity, category, approved code, workspace, event sequence, client time and accepted revision. Messages, subjects, configuration and artwork stay in the browser. The Trunk terminal cannot receive browser events directly."</p>
-        <p class="hint" role="status">{move||{state.changed.get();state.queue.with_value(|q|format!("{} · {} queued · {} admitted · {} dropped{}",state.message.get(),q.queued(),q.admitted,q.dropped,if q.busy(){" · one request pending"}else{""}))}}</p>
+        <p class="hint" role="status">{move||{state.changed.track();state.queue.with_value(|q|format!("{} · {} queued · {} admitted · {} dropped{}",state.message.get(),q.queued(),q.admitted,q.dropped,if q.busy(){" · one request pending"}else{""}))}}</p>
     </div>}
+}
+
+/// Return the Controls view with `ui` bound to this mount.
+pub(super) fn controls(ui: Ui) -> impl IntoView {
+    view! { <Controls ui/> }
 }

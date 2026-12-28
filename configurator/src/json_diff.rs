@@ -167,7 +167,9 @@ fn summary(value: &Value) -> ValueSummary {
         bytes: Vec::with_capacity(SUMMARY_BYTES),
         truncated: false,
     };
-    let _ = serde_json::to_writer(&mut sink, value);
+    if serde_json::to_writer(&mut sink, value).is_err() {
+        sink.truncated = true;
+    }
     // A serializer write can end inside a multibyte scalar; retain only UTF-8.
     let len = std::str::from_utf8(&sink.bytes).map_or_else(|error| error.valid_up_to(), str::len);
     sink.bytes.truncate(len);

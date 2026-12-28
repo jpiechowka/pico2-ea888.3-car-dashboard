@@ -32,6 +32,26 @@ pub struct AcceptedInput {
     /// Lowercase SHA-256 of canonical dashboard bytes.
     config_digest: String,
 }
+
+impl std::fmt::Debug for AcceptedInput {
+    /// Write bounded state metadata for `AcceptedInput` to `formatter`.
+    ///
+    /// # Errors
+    ///
+    /// Return the first formatting error from `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        formatter
+            .debug_struct("AcceptedInput")
+            .field("revision", &self.revision)
+            .field("eav_bytes", &self.eav.len())
+            .field("project_bytes", &self.project.len())
+            .finish_non_exhaustive()
+    }
+}
 impl AcceptedInput {
     /// Returns dashboard-only input from validated `request`, binding its digest and requiring exact current canonical
     /// EAV. Schema/hex/digest/codec/options failures reject admission; startup defaults and no artwork/project are
@@ -75,7 +95,7 @@ impl AcceptedInput {
 /// Owned source/input snapshot retained against Windows writes/relocation and verified by content inventory.
 pub struct FrozenInput {
     /// Source/input file and ancestor handles retained for this snapshot's lifetime.
-    _locks: Vec<std::fs::File>,
+    _locks: Vec<fs::File>,
     /// Generated attempt directory supplied by the storage reservation owner.
     attempt: PathBuf,
     /// Isolated source checkout beneath the attempt.
@@ -86,6 +106,25 @@ pub struct FrozenInput {
     inputs: BTreeMap<String, String>,
     /// SHA-256 of deterministic serialized source path/hash inventory.
     source_digest: String,
+}
+
+impl std::fmt::Debug for FrozenInput {
+    /// Write file counts without paths or source contents to `formatter`.
+    ///
+    /// # Errors
+    ///
+    /// Return the first formatting error from `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        formatter
+            .debug_struct("FrozenInput")
+            .field("files_count", &self.files.len())
+            .field("inputs_count", &self.inputs.len())
+            .finish_non_exhaustive()
+    }
 }
 impl FrozenInput {
     /// Returns the isolated source root; callers must not substitute the live repository after capture.
@@ -162,7 +201,9 @@ fn add_file(
         return Err("Source snapshot exceeds byte bound".into());
     }
     *total += bytes.len();
-    files.insert(name, bytes);
+    if files.insert(name, bytes).is_some() {
+        return Err("Duplicate source path".into());
+    }
     Ok(())
 }
 /// Traverses directory `path` beneath inventory `root`, adding bounded source bytes to `files`/`total`.
@@ -266,7 +307,9 @@ pub(crate) fn freeze_at(
     let mut files = BTreeMap::new();
     for (name, data) in bytes {
         write_new(&source.join(&name), &data)?;
-        files.insert(name, digest(&data));
+        if files.insert(name, digest(&data)).is_some() {
+            return Err("Duplicate source digest".into());
+        }
     }
     let manifest_bytes = serde_json::to_vec(&files).map_err(|e| e.to_string())?;
     let source_digest = digest(&manifest_bytes);
@@ -283,7 +326,9 @@ pub(crate) fn freeze_at(
         ),
     ] {
         write_new(&attempt.join(name), &bytes)?;
-        inputs.insert(name.to_string(), digest(&bytes));
+        if inputs.insert(name.to_string(), digest(&bytes)).is_some() {
+            return Err("Duplicate input digest".into());
+        }
     }
     let admission = serde_json::json!({"schema_version":1,"editor_revision":input.revision,"config_sha256":input.config_digest,"source_manifest_sha256":source_digest,"scope":"frozen_build_input_only","artifact_admitted":false});
     write_new(
@@ -316,12 +361,12 @@ pub(crate) fn freeze_at(
 /// follows paths.
 fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
-    fs::File::open(path)
+    let read = fs::File::open(path)
         .map_err(|e| e.to_string())?
         .take((MAX_SOURCE_FILE + 1) as u64)
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
-    if bytes.len() > MAX_SOURCE_FILE {
+    if read > MAX_SOURCE_FILE {
         return Err("File exceeds bound".into());
     }
     Ok(bytes)
@@ -333,6 +378,24 @@ pub struct UploadedProject {
     pub response: ProjectUploadResponse,
     /// Immutable admitted project bytes without original artwork.
     bytes: Vec<u8>,
+}
+
+impl std::fmt::Debug for UploadedProject {
+    /// Write bounded state metadata for `UploadedProject` to `formatter`.
+    ///
+    /// # Errors
+    ///
+    /// Return the first formatting error from `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        formatter
+            .debug_struct("UploadedProject")
+            .field("bytes_bytes", &self.bytes.len())
+            .finish_non_exhaustive()
+    }
 }
 impl UploadedProject {
     /// Returns an upload bound to `session` only if `bytes` satisfy upload size, complete project validation,

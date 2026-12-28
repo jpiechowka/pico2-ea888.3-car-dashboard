@@ -2,11 +2,6 @@
 use dashboard_configurator::event_adapters::{complete_simulation_pixels, consume_simulation_pixels};
 use dashboard_configurator::simulator::{CallbackToken, ControlSimulator, Scenario, SimulationInput, WarningFixture};
 use dashboard_core::input_model::EncoderBatch;
-use leptos::leptos_dom::helpers::{
-    request_animation_frame_with_handle,
-    set_interval_with_handle,
-    window_event_listener_untyped,
-};
 
 use super::*;
 
@@ -129,7 +124,7 @@ pub(super) fn install(ui: Ui) {
         // coalesce and leave the old, retired timer installed.
         (running, ui.dock.sim.with(ControlSimulator::source_key))
     });
-    Effect::new(move |_| {
+    let effect = Effect::new(move |_| {
         let (active, source) = active.get();
         if !active {
             return;
@@ -191,6 +186,7 @@ pub(super) fn install(ui: Ui) {
             }
         }
     });
+    on_cleanup(move || effect.stop());
 }
 
 /// Records `result` for `ui`'s simulation canvas: success publishes consumed/displayed lineage, failure retains exact
@@ -233,7 +229,9 @@ pub(super) fn submit(
     if manual {
         ui.dock.mode.set(PreviewMode::Simulation);
     }
-    ui.editor.with_untracked(|e| ui.dock.synchronize(ui, e));
+    if !ui.editor.with_untracked(|e| ui.dock.synchronize(ui, e)) {
+        return;
+    };
     if ui.inspection_active() {
         return;
     }
@@ -273,8 +271,10 @@ pub(super) fn submit(
         ui.simulate(|sim| {
             ui.dock.timing.update(|p| {
                 result = (|| {
-                    p.render_simulation_submitted(sim, token)
+                    let submitted = p
+                        .render_simulation_submitted(sim, token)
                         .map_err(RenderIssue::Preview)?;
+                    debug_assert_eq!(submitted.len(), 320 * 240 * 4);
                     ui.dock.sequence.set(next);
                     ui.dock.pending.set(Some(token));
                     let geometry = p.geometry();
@@ -340,7 +340,9 @@ fn schedule_completion(ui: Ui) {
 /// Inspection/no pending state is a no-op. Canvas failure keeps authority pending; after successful Off completion a
 /// separate draw projects black, whose failure is reported without undoing already completed metadata.
 pub(super) fn complete(ui: Ui) {
-    ui.editor.with_untracked(|e| ui.dock.synchronize(ui, e));
+    if !ui.editor.with_untracked(|e| ui.dock.synchronize(ui, e)) {
+        return;
+    };
     if ui.inspection_active() {
         return;
     }
@@ -403,7 +405,9 @@ pub(super) fn replay_startup(ui: Ui) {
             .set("Finish the current edit or import before startup replay.".into());
         return;
     };
-    ui.editor.with_untracked(|e| ui.dock.synchronize(ui, e));
+    if !ui.editor.with_untracked(|e| ui.dock.synchronize(ui, e)) {
+        return;
+    };
     cancel(ui);
     stage::cancel(ui);
     ui.playing.set(false);
@@ -432,7 +436,9 @@ fn source(
     ui: Ui,
     scenario: Scenario,
 ) {
-    ui.editor.with_untracked(|e| ui.dock.synchronize(ui, e));
+    if !ui.editor.with_untracked(|e| ui.dock.synchronize(ui, e)) {
+        return;
+    };
     if ui.inspection_active() {
         return;
     }
@@ -504,6 +510,18 @@ fn deliver_reset_token(ui: Ui) {
     }
 }
 
+/// Show an admission failure when `outcome` could not update a channel's
+/// normal status in `ui`. Never include the submitted value in the notice.
+fn report_refusal(
+    ui: Ui,
+    outcome: dashboard_configurator::simulator::InputOutcome,
+) {
+    use dashboard_configurator::simulator::InputOutcome;
+    if matches!(outcome, InputOutcome::Exhausted | InputOutcome::InspectionOnly) {
+        ui.notice.set(outcome.label().into());
+    }
+}
+
 /// Submits admitted raw text for `channel` in `ui` after cancelling playback; `diagnostic` bypasses only UI test-domain
 /// filtering. Oversize text is blocked, inspection is refused by accepted-only dispatch, and shared sample gates remain
 /// authoritative.
@@ -520,9 +538,9 @@ fn submit_channel_input(
         cancel(ui);
         ui.simulate_accepted(|sim| {
             if diagnostic {
-                sim.diagnostic_input(channel, &text);
+                report_refusal(ui, sim.diagnostic_input(channel, &text));
             } else {
-                sim.custom_input(channel, &text);
+                report_refusal(ui, sim.custom_input(channel, &text));
             }
         });
     }
@@ -532,7 +550,7 @@ fn submit_channel_input(
 /// Returns `ui`'s persistent synthetic control/data/presentation test panel with explicit delayed reset and completion
 /// actions. Candidate controls remain inspectable while accepted sample/reset/completion actions stay guarded; all
 /// observations are synthetic.
-pub(super) fn Panel(
+fn Panel(
     /// Shared accepted/candidate simulation sessions and pending presentation ownership.
     ui: Ui
 ) -> impl IntoView {
@@ -574,32 +592,37 @@ pub(super) fn Panel(
                 <button on:click=move |_|{cancel(ui);ui.simulate(|s|s.rotate(1));}>"Encoder +"</button>
                 <button on:click=move |_|{cancel(ui);ui.simulate(ControlSimulator::click);}>"Encoder click"</button>
                 <button disabled=move||ui.json_pending() on:click=move |_|ui.simulate_accepted(ControlSimulator::acknowledge_warnings)>"Acknowledge completed warning page"</button>
-                <button on:click=move |_|super::controls::recover(ui)>"Protected Y recovery (manual 2 s)"</button>
+                <button on:click=move |_|controls::recover(ui)>"Protected Y recovery (manual 2 s)"</button>
                 <button on:click=move |_|cancel(ui)>"Cancel physical inputs"</button>
             </div>
             <p class="hint">"Hold multiple keys with Press; Release samples the real edge. Cancel, pointer cancellation, blur and hiding the tab release trackers without a tap or hold. Y hold always recovers Dashboard Full."</p>
             <output aria-label="Statistics reset tokens">{move||sim.with(|s|format!("Reset requested {:?} · producer generation {}",s.pending_reset_token(),s.snapshot().reset_generation))}</output>
-            <label class="field"><span>"Exact reset acknowledgment token"</span><input aria-label="Reset acknowledgment token" type="text" inputmode="numeric" maxlength="20" prop:value=move||ui.dock.ack_text.with(|v|v.text().to_owned()) on:input=move|e|{let value=event_target_value(&e);ui.dock.ack_text.update(|v|{v.observe(&value);});}/></label>
+            <label class="field"><span>"Exact reset acknowledgment token"</span><input aria-label="Reset acknowledgment token" type="text" inputmode="numeric" maxlength="20" prop:value=move||ui.dock.ack_text.with(|v|v.text().to_owned()) on:input=move|e|{let value=event_target_value(&e);ui.dock.ack_text.update(|v|{let admitted = v.observe(&value); debug_assert_eq!(admitted, !v.is_blocked());});}/></label>
             <output role="status">{move||if ui.dock.ack_text.with(|v|v.is_blocked()){"Reset input exceeds 20 UTF-8 bytes; delivery blocked until corrected"}else{""}}</output>
             <div class="simulator-actions"><button disabled=move||ui.inspection_active()||ui.dock.ack_text.with(|v|v.is_blocked()) on:click=move |_|deliver_reset_token(ui)>"Deliver exact reset acknowledgment"</button><button disabled=move||ui.inspection_active() on:click=move |_|ui.simulate_accepted(ControlSimulator::acknowledge_reset)>"Acknowledge current reset"</button><button disabled=move||ui.inspection_active() on:click=move |_|ui.simulate_accepted(|s|s.producer_step(None))>"Process warning acknowledgment result"</button></div>
             <p class="hint">"Delayed reset: trigger Reset statistics using the configured button, then deliver its token. Dropped completion: playback retains one frame until explicit Complete. Warning acknowledgment uses the last completed accepted Dashboard only."</p>
             <h4>"Per-channel synthetic inputs"</h4>
             <div class="simulation-inputs">{Channel::ALL.into_iter().map(|channel|view!{
                 <details class="simulation-channel"><summary>{channel.label()}</summary>
-                    <label class="field"><span>{channel.label()}</span><input aria-label=format!("Synthetic {} input",channel.label()) type="text" maxlength="64" prop:value=move||ui.dock.inputs.with(|v|v[channel.index()].text().to_owned()) on:input=move|e|{let text=event_target_value(&e);ui.dock.inputs.update(|v|{v[channel.index()].observe(&text);});}/></label>
+                    <label class="field"><span>{channel.label()}</span><input aria-label=format!("Synthetic {} input",channel.label()) type="text" maxlength="64" prop:value=move||ui.dock.inputs.with(|v|v[channel.index()].text().to_owned()) on:input=move|e|{let text=event_target_value(&e);ui.dock.inputs.update(|v|{let admitted = v[channel.index()].observe(&text); debug_assert_eq!(admitted, !v[channel.index()].is_blocked());});}/></label>
                     <output role="status">{move||if ui.dock.inputs.with(|v|v[channel.index()].is_blocked()){"Input exceeds 64 UTF-8 bytes; submission blocked until corrected"}else{""}}</output>
                     <small>{format!("Synthetic testing range {}..{}; canonical units",channel.domain().0,channel.domain().1)}</small>
                     <button disabled=move||ui.inspection_active()||ui.dock.inputs.with(|v|v[channel.index()].is_blocked()) on:click=move |_|submit_channel_input(ui,channel,false)>"Submit channel"</button>
                     <button disabled=move||ui.inspection_active()||ui.dock.inputs.with(|v|v[channel.index()].is_blocked()) on:click=move |_|submit_channel_input(ui,channel,true)>"Inject diagnostic value (bypass UI range)"</button>
                     <output>{move||sim.with(|s|{let p=s.projection();let m=p.snapshot.metadata[channel.index()];format!("{} · last good {:?} · {:?} · sample time {:?}",p.outcomes[channel.index()].map_or("No custom outcome",|o|o.label()),p.snapshot.sensor(dashboard_core::samples::SensorId::from_channel(channel)).value(),p.snapshot.quality(dashboard_core::samples::SensorId::from_channel(channel),p.now_ms),m.received_at_ms)})}</output>
-                    <div class="simulator-actions">{[("Reject NaN",f32::NAN),("Reject Infinity",f32::INFINITY),("Reject magnitude",1_000_001.)].into_iter().map(|(label,value)|view!{<button disabled=move||ui.inspection_active() on:click=move |_|ui.simulate_accepted(|s|{if let Some(at_ms)=s.now_ms().checked_add(1){s.inject(SimulationInput::Channel{channel,value,at_ms});}})>{label}</button>}).collect_view()}<button disabled=move||ui.inspection_active() on:click=move |_|ui.simulate_accepted(|s|{let at_ms=s.now_ms().saturating_sub(1);s.inject(SimulationInput::Channel{channel,value:1.,at_ms});})>"Inject backdated"</button><button disabled=move||ui.inspection_active() on:click=move |_|ui.simulate_accepted(|s|{if let Some(at_ms)=s.now_ms().checked_add(1){s.inject(SimulationInput::Fault{sensor:dashboard_core::samples::SensorId::from_channel(channel),quality:dashboard_core::samples::Quality::TransportError,at_ms});}})>"Source fault"</button></div>
-                    <small>{move||ui.editor.with(|e|{let d=dashboard_configurator::config::definition(e.preview().config().sources[channel.index()].definition);format!("Configured catalogue: {} · {} · {:?}; synthetic values are not decoded ECU replies",d.name,d.interpretation,d.unavailable)})}</small>
+                    <div class="simulator-actions">{[("Reject NaN",f32::NAN),("Reject Infinity",f32::INFINITY),("Reject magnitude",1_000_001.)].into_iter().map(|(label,value)|view!{<button disabled=move||ui.inspection_active() on:click=move |_|ui.simulate_accepted(|s|{if let Some(at_ms)=s.now_ms().checked_add(1){report_refusal(ui, s.inject(SimulationInput::Channel{channel,value,at_ms}));}})>{label}</button>}).collect_view()}<button disabled=move||ui.inspection_active() on:click=move |_|ui.simulate_accepted(|s|{let at_ms=s.now_ms().saturating_sub(1);report_refusal(ui, s.inject(SimulationInput::Channel{channel,value:1.,at_ms}));})>"Inject backdated"</button><button disabled=move||ui.inspection_active() on:click=move |_|ui.simulate_accepted(|s|{if let Some(at_ms)=s.now_ms().checked_add(1){report_refusal(ui, s.inject(SimulationInput::Fault{sensor:dashboard_core::samples::SensorId::from_channel(channel),quality:dashboard_core::samples::Quality::TransportError,at_ms}));}})>"Source fault"</button></div>
+                    <small>{move||ui.editor.with(|e|{let d=definition(e.preview().config().sources[channel.index()].definition);format!("Configured catalogue: {} · {} · {:?}; synthetic values are not decoded ECU replies",d.name,d.interpretation,d.unavailable)})}</small>
                 </details>
             }).collect_view()}</div>
             <label class="field"><span>"Inspect shared history"</span><select aria-label="Simulation channel" on:change=move|e|{if let Ok(i)=event_target_value(&e).parse::<usize>()&&let Some(c)=Channel::ALL.get(i){ui.dock.channel.set(*c);}}>{Channel::ALL.into_iter().map(|c|view!{<option value=c.index().to_string()>{c.label()}</option>}).collect_view()}</select></label>
             <output aria-label="History gaps and duration">{move||sim.with(|s|{let c=ui.dock.channel.get();let snapshot=s.snapshot();let h=snapshot.sensor(dashboard_core::samples::SensorId::from_channel(c)).history();format!("{} · {} s · {} / 60 filled buckets; gaps remain blank",c.label(),h.duration_seconds(),h.count())})}</output>
-            <ul aria-label="Accepted warning episode state">{move||sim.with(|s|{let snap=s.snapshot();s.config().config().widgets.iter().enumerate().filter(|(_,w)|w.warning.enabled).map(|(i,w)|{let e=snap.warning_eligibility(dashboard_core::alarms::RuleIndex::new(i).unwrap(),s.now_ms());let witness=match s.warning_fixture(i){WarningFixture::Available(v)=>format!("witness {v}"),WarningFixture::Unavailable(reason)=>format!("Unavailable: {reason}"),WarningFixture::Disabled=>"Disabled".into()};view!{<li>{format!("Accepted {} · {} · {}{}{}",w.label,e.label(),witness,if e.snoozed{" · SNOOZED"}else{""},if e.latched{" · LATCHED"}else{""})}</li>}}).collect_view()})}</ul>
+            <ul aria-label="Accepted warning episode state">{move||sim.with(|s|{let snap=s.snapshot();s.config().config().widgets.iter().enumerate().filter(|(_,w)|w.warning.enabled).map(|(i,w)|{let e=snap.warning_eligibility(dashboard_core::alarms::RuleIndex::new(i).unwrap(),s.now_ms());let witness=match s.warning_fixture(i){WarningFixture::Available(witness)=>format!("witness {}", witness.value),WarningFixture::Unavailable(reason)=>format!("Unavailable: {reason}"),WarningFixture::Disabled=>"Disabled".into()};view!{<li>{format!("Accepted {} · {} · {}{}{}",w.label,e.label(),witness,if e.snoozed{" · SNOOZED"}else{""},if e.latched{" · LATCHED"}else{""})}</li>}}).collect_view()})}</ul>
             <output aria-label="Warning acknowledgment state">{move||sim.with(|s|if let Some(dashboard_core::popup::Popup::Warnings(_,feedback))=s.session().popup(){feedback.label()}else if s.pending_warning_command().is_some(){"ACK PENDING"}else{"No accepted warning acknowledgment pending"})}</output>
         </section>
     }
+}
+
+/// Return the Panel view with `ui` bound to this mount.
+pub(super) fn panel(ui: Ui) -> impl IntoView {
+    view! { <Panel ui/> }
 }

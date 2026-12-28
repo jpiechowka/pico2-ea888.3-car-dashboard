@@ -50,7 +50,8 @@ fn rolling_storage_reports_eviction_and_exact_filtered_omissions() {
     let mut store = EventStore::default();
     let anchor = store.record(input("old", Severity::Info, 0)).unwrap().seq;
     for n in 1..513 {
-        store.record(input(&format!("event {n}"), Severity::Info, n)).unwrap();
+        let receipt = store.record(input(&format!("event {n}"), Severity::Info, n)).unwrap();
+        assert!(store.get(receipt.seq).is_some());
     }
     let snapshot = store.snapshot(&EventFilter::new("event").limit(3));
     assert_eq!(snapshot.records().len(), 3);
@@ -120,9 +121,10 @@ fn exact_errors_coalesce_but_all_key_differences_remain_visible() {
 fn oldest_coalescer_key_is_evicted_and_event_eviction_removes_keys() {
     let mut store = EventStore::default();
     for n in 0..65 {
-        store
+        let receipt = store
             .record(input(&format!("failure {n}"), Severity::Error, n))
             .unwrap();
+        assert!(store.get(receipt.seq).is_some());
     }
     assert_eq!(
         store.record(input("failure 0", Severity::Error, 70)).unwrap().kind,
@@ -133,9 +135,10 @@ fn oldest_coalescer_key_is_evicted_and_event_eviction_removes_keys() {
         RecordKind::Repeated
     );
     for n in 0..512 {
-        store
+        let receipt = store
             .record(input(&format!("routine {n}"), Severity::Info, 80))
             .unwrap();
+        assert!(store.get(receipt.seq).is_some());
     }
     assert_eq!(
         store.record(input("failure 64", Severity::Error, 90)).unwrap().kind,
@@ -235,7 +238,8 @@ fn backward_elapsed_and_wall_clocks_cannot_rewind_history_or_reopen_console() {
     let mut store = EventStore::default();
     store.set_debug_console(true);
     for _ in 0..10 {
-        store.record(input("debug", Severity::Debug, 1000)).unwrap();
+        let receipt = store.record(input("debug", Severity::Debug, 1000)).unwrap();
+        assert!(store.get(receipt.seq).is_some());
     }
     assert_eq!(
         store.record(input("debug", Severity::Debug, 0)).unwrap().console,
@@ -244,7 +248,8 @@ fn backward_elapsed_and_wall_clocks_cannot_rewind_history_or_reopen_console() {
     let first = store.record(input("cause", Severity::Error, 2000)).unwrap().seq;
     let mut next = input("cause", Severity::Error, 1);
     next.wall_clock_ms = Some(-1);
-    store.record(next).unwrap();
+    let receipt = store.record(next).unwrap();
+    assert!(store.get(receipt.seq).is_some());
     assert_eq!(store.get(first).unwrap().last_elapsed_ms, 2000);
     assert_eq!(store.get(first).unwrap().last_wall_clock_ms, Some(-1));
 }
@@ -272,8 +277,10 @@ fn jsonl_escapes_control_data_and_keeps_exact_integer_and_optional_timestamps() 
     let message = "<script>\"\\\n\r\0🦀";
     let mut event = input(message, Severity::Info, u64::MAX);
     event.wall_clock_ms = Some(i64::MIN);
-    store.record(event).unwrap();
-    store.record(input("absent clock", Severity::Info, u64::MAX)).unwrap();
+    let receipt = store.record(event).unwrap();
+    assert!(store.get(receipt.seq).is_some());
+    let receipt = store.record(input("absent clock", Severity::Info, u64::MAX)).unwrap();
+    assert!(store.get(receipt.seq).is_some());
     let bytes = store.snapshot(&EventFilter::default()).jsonl().unwrap();
     let lines = std::str::from_utf8(&bytes).unwrap().lines().collect::<Vec<_>>();
     assert_eq!(lines.len(), 2);
@@ -292,7 +299,8 @@ fn jsonl_escapes_control_data_and_keeps_exact_integer_and_optional_timestamps() 
 fn severity_category_and_bounded_search_filter_retained_records() {
     let mut store = EventStore::default();
     for severity in [Severity::Info, Severity::Warn, Severity::Error] {
-        store.record(input("Mixed CASE", severity, 0)).unwrap();
+        let receipt = store.record(input("Mixed CASE", severity, 0)).unwrap();
+        assert!(store.get(receipt.seq).is_some());
     }
     let snapshot = store.snapshot(
         &EventFilter::new("mixed case")
@@ -315,7 +323,8 @@ fn escape_expansion_can_exceed_jsonl_limit_and_returns_no_partial_success() {
         let mut event = input(&message, Severity::Info, u64::MAX);
         event.subject = Some(&subject);
         event.wall_clock_ms = Some(i64::MIN);
-        store.record(event).unwrap();
+        let receipt = store.record(event).unwrap();
+        assert!(store.get(receipt.seq).is_some());
     }
     assert_eq!(
         store.snapshot(&EventFilter::default()).jsonl(),
@@ -347,16 +356,21 @@ impl ConsoleSink for CapturedConsole {
 fn adapter_emits_only_current_store_admission_and_disabled_console_is_quiet() {
     let mut store = EventStore::default();
     let mut console = CapturedConsole::default();
-    emit(&mut store, &mut console, false, input("off", Severity::Error, 0)).unwrap();
+    let receipt = emit(&mut store, &mut console, false, input("off", Severity::Error, 0)).unwrap();
+    assert!(store.get(receipt.seq).is_some());
     assert!(console.0.is_empty());
-    emit(&mut store, &mut console, true, input("info", Severity::Info, 1)).unwrap();
-    emit(&mut store, &mut console, true, input("warn", Severity::Warn, 2)).unwrap();
-    emit(&mut store, &mut console, true, input("warn", Severity::Warn, 3)).unwrap();
+    let receipt = emit(&mut store, &mut console, true, input("info", Severity::Info, 1)).unwrap();
+    assert!(store.get(receipt.seq).is_some());
+    let receipt = emit(&mut store, &mut console, true, input("warn", Severity::Warn, 2)).unwrap();
+    assert!(store.get(receipt.seq).is_some());
+    let receipt = emit(&mut store, &mut console, true, input("warn", Severity::Warn, 3)).unwrap();
+    assert!(store.get(receipt.seq).is_some());
     assert_eq!(console.0.len(), 1);
     assert_eq!(store.counters().repeated.value, 1);
     store.set_debug_console(true);
     for n in 0..12 {
-        emit(&mut store, &mut console, true, input("debug", Severity::Debug, 4 + n)).unwrap();
+        let receipt = emit(&mut store, &mut console, true, input("debug", Severity::Debug, 4 + n)).unwrap();
+        assert!(store.get(receipt.seq).is_some());
     }
     assert_eq!(console.0.len(), 11);
     assert_eq!(store.counters().console_suppressed.value, 2);
@@ -368,13 +382,14 @@ fn adapter_emits_only_current_store_admission_and_disabled_console_is_quiet() {
 fn console_control_characters_cannot_forge_another_row() {
     let mut store = EventStore::default();
     let mut console = CapturedConsole::default();
-    emit(
+    let receipt = emit(
         &mut store,
         &mut console,
         true,
         input("<script>%s\n\r\u{1b} λ", Severity::Error, 0),
     )
     .unwrap();
+    assert!(store.get(receipt.seq).is_some());
     let text = &console.0[0].1;
     assert!(text.contains("<script>%s"));
     assert!(text.contains("λ"));
@@ -453,24 +468,27 @@ fn repeated_invalid_keystrokes_and_navigation_emit_no_acceptance() {
     let mut editor = Editor::default();
     let before = editor.has_invalid_draft();
     let token = editor.field_token();
-    editor
-        .set_raw(token, RawField::ControlHoldMilliseconds, "bad".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(token, RawField::ControlHoldMilliseconds, "bad".into()),
+        Ok(editor.revision())
+    );
     assert!(validation_transition(before, editor.has_invalid_draft()).is_some());
     let token = editor.field_token();
-    editor
-        .set_raw(token, RawField::ControlHoldMilliseconds, "bad again".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(token, RawField::ControlHoldMilliseconds, "bad again".into()),
+        Ok(editor.revision())
+    );
     assert!(validation_transition(true, editor.has_invalid_draft()).is_none());
-    editor.discard_raw().unwrap();
+    assert_eq!(editor.discard_raw(), Ok(editor.revision()));
     assert!(validation_transition(true, editor.has_invalid_draft()).is_some());
     let accepted = editor.accepted_config_key();
-    editor
-        .select(Selection {
+    assert_eq!(
+        editor.select(Selection {
             view: editor.selection().view,
             widget: None,
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     assert_eq!(editor.accepted_config_key(), accepted);
     assert!(validation_transition(false, false).is_none());
 }
@@ -487,7 +505,7 @@ fn simulator_changes_use_shared_quality_control_and_reset_state() {
     let before = SimulationObservation::capture(&sim);
     sim.advance_to(sim.now_ms() + 250, Some([1., 90., 95., 80., 30., 700., 13.8, 1.]));
     let normal = SimulationObservation::capture(&sim);
-    let _ = simulation_changes(&before, &normal);
+    assert!(!simulation_changes(&before, &normal).is_empty());
     sim.advance_to(sim.now_ms() + 250, Some([1., 90., 95., 80., 30., 700., 13.8, 1.]));
     assert!(simulation_changes(&normal, &SimulationObservation::capture(&sim)).is_empty());
     let before = SimulationObservation::capture(&sim);
@@ -499,7 +517,7 @@ fn simulator_changes_use_shared_quality_control_and_reset_state() {
             .any(|e| e.code == "simulation.quality" && e.subject == Some("OIL"))
     );
     let before = SimulationObservation::capture(&sim);
-    sim.tap(ButtonId::A);
+    sim.tap(ButtonId::AGp12);
     assert!(!simulation_changes(&before, &SimulationObservation::capture(&sim)).is_empty());
     let before = SimulationObservation::capture(&sim);
     sim.advance(10);
@@ -523,11 +541,13 @@ fn routine_renderer_success_is_quiet_and_failure_recovers_once() {
 /// Paused history counts new insertions and reports an evicted anchor; resuming or clearing does not reuse sequences.
 fn paused_log_counts_insertions_and_reports_anchor_eviction_without_identity_reset() {
     let mut store = EventStore::default();
-    store.record(input("anchor", Severity::Info, 0)).unwrap();
+    let receipt = store.record(input("anchor", Severity::Info, 0)).unwrap();
+    assert!(store.get(receipt.seq).is_some());
     let mut pause = PauseState::default();
     pause.pause(&store.snapshot(&EventFilter::default()));
     for n in 0..512 {
-        store.record(input("new", Severity::Info, n + 1)).unwrap();
+        let receipt = store.record(input("new", Severity::Info, n + 1)).unwrap();
+        assert!(store.get(receipt.seq).is_some());
     }
     let report = pause.report(&store);
     assert!(report.gap);
@@ -574,23 +594,29 @@ fn field_commit_is_deferred_and_external_replacement_cannot_claim_the_field() {
     let mut commit = FieldCommit::begin(&editor);
     for text in ["600", "700", "800"] {
         let before = editor.accepted_config_key();
-        editor
-            .set_raw(editor.field_token(), RawField::ControlHoldMilliseconds, text.into())
-            .unwrap();
+        assert_eq!(
+            editor.set_raw(editor.field_token(), RawField::ControlHoldMilliseconds, text.into()),
+            Ok(editor.revision())
+        );
         commit.observe(before, &editor);
     }
     assert_eq!(commit.finish(&editor), Some(editor.accepted_revision()));
     assert_eq!(commit.finish(&editor), None);
     let mut commit = FieldCommit::begin(&editor);
     let before = editor.accepted_config_key();
-    editor
-        .set_raw(editor.field_token(), RawField::ControlHoldMilliseconds, "900".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), RawField::ControlHoldMilliseconds, "900".into()),
+        Ok(editor.revision())
+    );
     commit.observe(before, &editor);
-    editor.apply(Edit::SetBootView(editor.selection().view)).unwrap();
-    editor
-        .set_raw(editor.field_token(), RawField::ControlHoldMilliseconds, "1000".into())
-        .unwrap();
+    assert_eq!(
+        editor.apply(Edit::SetBootView(editor.selection().view)),
+        Ok(editor.revision())
+    );
+    assert_eq!(
+        editor.set_raw(editor.field_token(), RawField::ControlHoldMilliseconds, "1000".into()),
+        Ok(editor.revision())
+    );
     assert_eq!(commit.finish(&editor), None);
 }
 
@@ -608,7 +634,12 @@ fn mapped_completion_rejection_preserves_real_presented_state() {
         buffer: BufferId::A,
         sequence: 1,
     };
-    preview.render_simulation_submitted(&mut sim, submitted).unwrap();
+    assert_eq!(
+        preview
+            .render_simulation_submitted(&mut sim, submitted)
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     let before = (sim.completed_warning(), sim.led_duty());
     let rejected = complete_simulation_frame(
         &mut sim,
@@ -633,7 +664,7 @@ fn mapped_reset_request_and_acknowledgment_follow_real_owner() {
     let editor = Editor::default();
     let mut sim = ControlSimulator::new(editor.preview().clone());
     let before = SimulationObservation::capture(&sim);
-    sim.tap(ButtonId::B);
+    sim.tap(ButtonId::BGp13);
     let pending = SimulationObservation::capture(&sim);
     assert!(
         simulation_changes(&before, &pending)
@@ -706,13 +737,17 @@ fn draft_conflict_replacement_reports_actual_failure_then_one_recovery() {
         });
         assert!(conflict.is_conflict());
         assert!(conflict.storage_result().is_none()); // conflict has its own once-only hook
-        editor
-            .acknowledge_save(request.token(), conflict.acknowledgment())
-            .unwrap_err();
+        assert_eq!(
+            editor
+                .acknowledge_save(request.token(), conflict.acknowledgment())
+                .unwrap_err(),
+            dashboard_configurator::editor::EditorError::Storage(StorageFailure::Denied)
+        );
         let notice = adapter
             .storage(StorageArea::Draft, Err(StorageIssue::Conflict))
             .unwrap();
-        emit(&mut events, &mut console, true, notice.input(0, None)).unwrap();
+        let receipt = emit(&mut events, &mut console, true, notice.input(0, None)).unwrap();
+        assert!(events.get(receipt.seq).is_some());
 
         let request = editor.begin_save().unwrap();
         let observation = if failure == StorageFailure::Unavailable {
@@ -725,15 +760,19 @@ fn draft_conflict_replacement_reports_actual_failure_then_one_recovery() {
             Err(failure)
         });
         assert!(!failed.is_conflict()); // the old conflict is not this operation's outcome
-        editor
-            .acknowledge_save(request.token(), failed.acknowledgment())
-            .unwrap_err();
+        assert_eq!(
+            editor
+                .acknowledge_save(request.token(), failed.acknowledgment())
+                .unwrap_err(),
+            dashboard_configurator::editor::EditorError::Storage(failure)
+        );
         assert_eq!(editor.save_status(), SaveStatus::Failed(failure));
         let notice = adapter
             .storage(StorageArea::Draft, failed.storage_result().unwrap())
             .unwrap();
         assert_eq!(notice.code, "storage.failed");
-        emit(&mut events, &mut console, true, notice.input(1, None)).unwrap();
+        let receipt = emit(&mut events, &mut console, true, notice.input(1, None)).unwrap();
+        assert!(events.get(receipt.seq).is_some());
         assert_eq!(events.snapshot(&EventFilter::new("recovered")).matching, 0);
         assert_eq!(console.0.len(), 2);
 
@@ -747,7 +786,8 @@ fn draft_conflict_replacement_reports_actual_failure_then_one_recovery() {
             .storage(StorageArea::Draft, saved.storage_result().unwrap())
             .unwrap();
         assert_eq!(notice.code, "storage.recovered");
-        emit(&mut events, &mut console, true, notice.input(2, None)).unwrap();
+        let receipt = emit(&mut events, &mut console, true, notice.input(2, None)).unwrap();
+        assert!(events.get(receipt.seq).is_some());
         assert!(
             adapter
                 .storage(StorageArea::Draft, saved.storage_result().unwrap())
@@ -785,7 +825,8 @@ fn preset_reload_reports_read_failure_and_recovery_without_recovering_failed_wri
         let notice = adapter
             .storage(StorageArea::Presets, Err(StorageIssue::Failure(StorageFailure::Quota)))
             .unwrap();
-        emit(&mut events, &mut console, true, notice.input(0, None)).unwrap();
+        let receipt = emit(&mut events, &mut console, true, notice.input(0, None)).unwrap();
+        assert!(events.get(receipt.seq).is_some());
 
         let (result, read) = reload_preset_attempt(&mut presets, Err(failure));
         assert_eq!(result, Err(PresetError::Storage(failure)));
@@ -794,7 +835,8 @@ fn preset_reload_reports_read_failure_and_recovery_without_recovering_failed_wri
         let notice = adapter.storage_read(StorageArea::Presets, read).unwrap();
         assert_eq!(notice.code, "storage.failed");
         assert!(notice.message.starts_with("Read:"));
-        emit(&mut events, &mut console, true, notice.input(1, None)).unwrap();
+        let receipt = emit(&mut events, &mut console, true, notice.input(1, None)).unwrap();
+        assert!(events.get(receipt.seq).is_some());
 
         let (result, read) = reload_preset_attempt(&mut presets, Ok(saved.clone()));
         assert_eq!(result, Ok(()));
@@ -802,7 +844,8 @@ fn preset_reload_reports_read_failure_and_recovery_without_recovering_failed_wri
         let notice = adapter.storage_read(StorageArea::Presets, read).unwrap();
         assert_eq!(notice.code, "storage.recovered");
         assert!(notice.message.starts_with("Read:"));
-        emit(&mut events, &mut console, true, notice.input(2, None)).unwrap();
+        let receipt = emit(&mut events, &mut console, true, notice.input(2, None)).unwrap();
+        assert!(events.get(receipt.seq).is_some());
         let (result, read) = reload_preset_attempt(&mut presets, Ok(saved.clone()));
         assert_eq!(result, Ok(()));
         assert!(adapter.storage_read(StorageArea::Presets, read).is_none());
@@ -813,7 +856,8 @@ fn preset_reload_reports_read_failure_and_recovery_without_recovering_failed_wri
         presets.finish_save(&write, Ok(())).unwrap();
         let notice = adapter.storage(StorageArea::Presets, Ok(())).unwrap();
         assert!(notice.message.starts_with("Write:"));
-        emit(&mut events, &mut console, true, notice.input(3, None)).unwrap();
+        let receipt = emit(&mut events, &mut console, true, notice.input(3, None)).unwrap();
+        assert!(events.get(receipt.seq).is_some());
         assert!(adapter.storage(StorageArea::Presets, Ok(())).is_none());
         let snapshot = events.snapshot(&EventFilter::default());
         assert_eq!(snapshot.records().len(), 4);
@@ -829,7 +873,10 @@ fn synthetic_input_and_inspection_outcomes_are_bounded_quiet_and_distinct_from_d
     use dashboard_configurator::simulator::{ControlSimulator, SimulationInput};
     let mut sim = ControlSimulator::new(validate(default_config()).unwrap());
     let before = SimulationObservation::capture(&sim);
-    sim.custom_input(Channel::Boost, "1.5");
+    assert_eq!(
+        sim.custom_input(Channel::Boost, "1.5"),
+        dashboard_configurator::simulator::InputOutcome::Accepted
+    );
     let after = SimulationObservation::capture(&sim);
     assert!(
         simulation_changes(&before, &after)
@@ -837,14 +884,20 @@ fn synthetic_input_and_inspection_outcomes_are_bounded_quiet_and_distinct_from_d
             .any(|n| n.code == "simulation.input")
     );
     let before = SimulationObservation::capture(&sim);
-    sim.custom_input(Channel::Boost, "1.6");
+    assert_eq!(
+        sim.custom_input(Channel::Boost, "1.6"),
+        dashboard_configurator::simulator::InputOutcome::Accepted
+    );
     assert!(simulation_changes(&before, &SimulationObservation::capture(&sim)).is_empty());
     let before = SimulationObservation::capture(&sim);
-    sim.inject(SimulationInput::Channel {
-        channel: Channel::Boost,
-        value: f32::NAN,
-        at_ms: sim.now_ms() + 1,
-    });
+    assert_eq!(
+        sim.inject(SimulationInput::Channel {
+            channel: Channel::Boost,
+            value: f32::NAN,
+            at_ms: sim.now_ms() + 1,
+        }),
+        dashboard_configurator::simulator::InputOutcome::Rejected(dashboard_core::samples::SampleError::InvalidValue)
+    );
     assert!(
         simulation_changes(&before, &SimulationObservation::capture(&sim))
             .iter()

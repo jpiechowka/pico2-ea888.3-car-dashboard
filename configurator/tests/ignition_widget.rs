@@ -26,7 +26,7 @@ fn empty_editor() -> Editor {
     let mut editor = Editor::default();
     let ids: Vec<_> = editor.preview().config().widgets.iter().map(|w| w.id).collect();
     for id in ids {
-        editor.apply(Edit::DeleteWidget(id)).unwrap();
+        assert_eq!(editor.apply(Edit::DeleteWidget(id)), Ok(editor.revision()));
     }
     editor
 }
@@ -34,8 +34,8 @@ fn empty_editor() -> Editor {
 /// Adds a default group to `editor`'s first view and returns its fresh widget ID.
 /// Panics if the fixture cannot admit the same reducer edit used by the library button.
 fn add_group(editor: &mut Editor) -> u16 {
-    editor
-        .apply(Edit::AddWidget {
+    assert_eq!(
+        editor.apply(Edit::AddWidget {
             view: 1,
             channel: WidgetChannel::IgnitionRetard,
             placement: Placement {
@@ -43,8 +43,9 @@ fn add_group(editor: &mut Editor) -> u16 {
                 row: 0,
                 span: Span::OneByOne,
             },
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     editor.selection().widget.unwrap()
 }
 
@@ -70,16 +71,17 @@ fn grouped_modes_roundtrip_and_undo_preserve_all_cylinders() {
         let mut widget = before.clone();
         widget.advanced.readout = mode;
         widget.display.decimals = 3;
-        editor.apply(Edit::UpdateWidget(widget.clone())).unwrap();
-        editor.undo().unwrap();
+        assert_eq!(editor.apply(Edit::UpdateWidget(widget.clone())), Ok(editor.revision()));
+        assert_eq!(editor.undo(), Ok(editor.revision()));
         assert_eq!(editor.preview().config().widgets[0], before);
-        editor.redo().unwrap();
+        assert_eq!(editor.redo(), Ok(editor.revision()));
         assert_eq!(editor.preview().config().widgets[0], widget);
         let bytes = editor.export_json().unwrap();
         let import = editor.begin_import().unwrap();
-        editor
-            .complete_import(import, ImportFormat::Json, bytes.as_bytes())
-            .unwrap();
+        assert_eq!(
+            editor.complete_import(import, ImportFormat::Json, bytes.as_bytes()),
+            Ok(editor.revision())
+        );
         assert_eq!(editor.preview().config().widgets[0], widget);
     }
     assert_eq!(editor.preview().config().widgets[0].id, id);
@@ -90,10 +92,10 @@ fn grouped_modes_roundtrip_and_undo_preserve_all_cylinders() {
 /// Rejected scalar graph/smoothing options remain editable and block exports until repaired.
 fn grouped_scalar_options_remain_repairable_without_losing_mode() {
     let mut editor = empty_editor();
-    add_group(&mut editor);
+    assert_eq!(Some(add_group(&mut editor)), editor.selection().widget);
     let mut widget = editor.preview().config().widgets[0].clone();
     widget.advanced.readout = Readout::IgnitionStatusAndNumber;
-    editor.apply(Edit::UpdateWidget(widget.clone())).unwrap();
+    assert_eq!(editor.apply(Edit::UpdateWidget(widget.clone())), Ok(editor.revision()));
     widget.display.graph = true;
     widget.advanced.smoothing_ms = 250;
     assert!(editor.apply(Edit::UpdateWidget(widget)).is_err());
@@ -105,7 +107,7 @@ fn grouped_scalar_options_remain_repairable_without_losing_mode() {
     let mut repair = editor.editing_config().widgets[0].clone();
     repair.display.graph = false;
     repair.advanced.smoothing_ms = 0;
-    editor.apply(Edit::UpdateWidget(repair)).unwrap();
+    assert_eq!(editor.apply(Edit::UpdateWidget(repair)), Ok(editor.revision()));
     assert!(editor.export_binary().is_ok());
     assert_eq!(
         editor.preview().config().widgets[0].advanced.readout,
@@ -117,30 +119,31 @@ fn grouped_scalar_options_remain_repairable_without_losing_mode() {
 /// Shared warning threshold/message and global versus cylinder lines survive edits, undo and JSON import.
 fn ignition_warning_settings_and_presentation_roundtrip_without_scalar_leakage() {
     let mut editor = empty_editor();
-    add_group(&mut editor);
+    assert_eq!(Some(add_group(&mut editor)), editor.selection().widget);
     let before = editor.preview().config().widgets[0].clone();
     let mut widget = before.clone();
     widget.advanced.ignition_warning = IgnitionWarningPresentation::CylinderLines;
     widget.warning.trigger = -2.0;
     widget.warning.clear = -1.0;
     widget.warning.message = "Check ignition".try_into().unwrap();
-    editor.apply(Edit::UpdateWidget(widget.clone())).unwrap();
+    assert_eq!(editor.apply(Edit::UpdateWidget(widget.clone())), Ok(editor.revision()));
     assert_eq!(
         Registry::validation_key(Field::IgnitionWarningPresentation),
         Some(FieldKey::IgnitionWarningPresentation)
     );
-    editor.undo().unwrap();
+    assert_eq!(editor.undo(), Ok(editor.revision()));
     assert_eq!(editor.preview().config().widgets[0], before);
-    editor.redo().unwrap();
+    assert_eq!(editor.redo(), Ok(editor.revision()));
     let text = editor.export_json().unwrap();
     let import = editor.begin_import().unwrap();
-    editor
-        .complete_import(import, ImportFormat::Json, text.as_bytes())
-        .unwrap();
+    assert_eq!(
+        editor.complete_import(import, ImportFormat::Json, text.as_bytes()),
+        Ok(editor.revision())
+    );
     assert_eq!(editor.preview().config().widgets[0], widget);
     let bytes = editor.export_project(ExportMode::Complete).unwrap();
     let import = editor.begin_import().unwrap();
-    editor.complete_project_import(import, &bytes).unwrap();
+    assert_eq!(editor.complete_project_import(import, &bytes), Ok(editor.revision()));
     assert_eq!(editor.preview().config().widgets[0], widget);
     assert_eq!(editor.preview().config().sources.len(), 8);
 }
@@ -152,8 +155,8 @@ fn group_library_pointer_placement_is_undoable_and_uses_shared_defaults() {
     let pointer = editor
         .begin_pointer(17, PointerTarget::Library(WidgetChannel::IgnitionRetard))
         .unwrap();
-    editor
-        .commit_pointer(
+    assert_eq!(
+        editor.commit_pointer(
             pointer,
             17,
             Placement {
@@ -161,15 +164,16 @@ fn group_library_pointer_placement_is_undoable_and_uses_shared_defaults() {
                 row: 1,
                 span: Span::OneByOne,
             },
-        )
-        .unwrap();
+        ),
+        Ok(editor.revision())
+    );
     let widget = &editor.preview().config().widgets[0];
     assert_eq!(widget.channel, WidgetChannel::IgnitionRetard);
     assert_eq!(widget.placement.column, 1);
     assert_eq!(widget.warning.message, "Ignition retarded");
-    editor.undo().unwrap();
+    assert_eq!(editor.undo(), Ok(editor.revision()));
     assert!(editor.preview().config().widgets.is_empty());
-    editor.redo().unwrap();
+    assert_eq!(editor.redo(), Ok(editor.revision()));
     assert_eq!(
         editor.preview().config().widgets[0].channel,
         WidgetChannel::IgnitionRetard
@@ -186,14 +190,14 @@ fn grouped_layout_history_preserves_widget_identity() {
         Orientation::PortraitInverted,
     ] {
         let mut editor = empty_editor();
-        editor.apply(Edit::SetOrientation(orientation)).unwrap();
+        assert_eq!(editor.apply(Edit::SetOrientation(orientation)), Ok(editor.revision()));
         let id = add_group(&mut editor);
         for span in [Span::TwoByOne, Span::TwoByTwo, Span::OneByOne] {
-            editor.apply(Edit::ResizeWidget { id, span }).unwrap();
+            assert_eq!(editor.apply(Edit::ResizeWidget { id, span }), Ok(editor.revision()));
             assert_eq!(editor.preview().config().widgets[0].placement.span, span);
         }
-        editor
-            .apply(Edit::DuplicateWidget {
+        assert_eq!(
+            editor.apply(Edit::DuplicateWidget {
                 id,
                 view: 1,
                 placement: Placement {
@@ -201,12 +205,13 @@ fn grouped_layout_history_preserves_widget_identity() {
                     row: 0,
                     span: Span::OneByOne,
                 },
-            })
-            .unwrap();
+            }),
+            Ok(editor.revision())
+        );
         let duplicate = editor.selection().widget.unwrap();
         assert_ne!(duplicate, id);
-        editor.apply(Edit::DeleteWidget(duplicate)).unwrap();
-        editor.undo().unwrap();
+        assert_eq!(editor.apply(Edit::DeleteWidget(duplicate)), Ok(editor.revision()));
+        assert_eq!(editor.undo(), Ok(editor.revision()));
         assert_eq!(editor.preview().config().widgets.len(), 2);
         assert!(
             editor
@@ -223,7 +228,7 @@ fn grouped_layout_history_preserves_widget_identity() {
 /// Live samples populate every cylinder, and timer-only advancement lets them expire independently of scalar UI.
 fn live_demo_populates_group_and_silence_expires_it() {
     let mut editor = empty_editor();
-    add_group(&mut editor);
+    assert_eq!(Some(add_group(&mut editor)), editor.selection().widget);
     let mut simulator = ControlSimulator::new(editor.preview().clone());
     let now = simulator.now_ms();
     simulator.advance_to(now, Some(dashboard_core::demo::values(now)));
@@ -251,11 +256,14 @@ fn live_demo_populates_group_and_silence_expires_it() {
 /// Appearance reconstruction admits the final cylinder sample after the replay window, avoiding stale placeholders.
 fn appearance_final_sample_keeps_every_cylinder_fresh() {
     let mut editor = empty_editor();
-    add_group(&mut editor);
+    assert_eq!(Some(add_group(&mut editor)), editor.selection().widget);
     let mut preview = Preview::new();
-    preview
-        .render_appearance(editor.preview(), 1, PreviewOptions::default())
-        .unwrap();
+    assert_eq!(
+        preview
+            .render_appearance(editor.preview(), 1, PreviewOptions::default())
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     let snapshot = preview.snapshot().unwrap();
     for cylinder in Cylinder::ALL {
         assert_eq!(
@@ -297,27 +305,33 @@ fn portrait_ignition_extremes_fit_actual_pixels_and_have_no_scalar_advisory() {
     raw.widgets.push(widget).unwrap();
     let config = validate(raw).unwrap();
     let mut preview = Preview::new();
-    preview
-        .render_appearance(
-            &config,
-            1,
-            PreviewOptions {
-                ignition_values: SampleSet::WidthStress.ignition_values(),
-                ..PreviewOptions::default()
-            },
-        )
-        .unwrap();
+    assert_eq!(
+        preview
+            .render_appearance(
+                &config,
+                1,
+                PreviewOptions {
+                    ignition_values: SampleSet::WidthStress.ignition_values(),
+                    ..PreviewOptions::default()
+                },
+            )
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     // Check actual glyph pixels independently of the fit-advisory implementation.
     for number in ["-327.680°", "327.670°"] {
         let mut glyphs = embedded_graphics::mock_display::MockDisplay::new();
-        Text::with_baseline(
-            number,
-            Point::zero(),
-            MonoTextStyle::new(&FONT_6X10, embedded_graphics::pixelcolor::BinaryColor::On),
-            Baseline::Top,
-        )
-        .draw(&mut glyphs)
-        .unwrap();
+        assert_eq!(
+            Text::with_baseline(
+                number,
+                Point::zero(),
+                MonoTextStyle::new(&FONT_6X10, embedded_graphics::pixelcolor::BinaryColor::On),
+                Baseline::Top,
+            )
+            .draw(&mut glyphs)
+            .map(|cursor| cursor.y),
+            Ok(0)
+        );
         let points: Vec<_> = glyphs
             .affected_area()
             .points()
@@ -374,17 +388,20 @@ fn ignition_fit_advisory_matrix_preserves_scalar_slot_indices() {
                         widget.warning.enabled = warnings;
                         raw.widgets.push(widget).unwrap();
                         let config = validate(raw).unwrap();
-                        preview
-                            .render_appearance(
-                                &config,
-                                1,
-                                PreviewOptions {
-                                    warnings,
-                                    ignition_values: SampleSet::WidthStress.ignition_values(),
-                                    ..PreviewOptions::default()
-                                },
-                            )
-                            .unwrap();
+                        assert_eq!(
+                            preview
+                                .render_appearance(
+                                    &config,
+                                    1,
+                                    PreviewOptions {
+                                        warnings,
+                                        ignition_values: SampleSet::WidthStress.ignition_values(),
+                                        ..PreviewOptions::default()
+                                    },
+                                )
+                                .map(<[u8]>::len),
+                            Ok(320 * 240 * 4)
+                        );
                         assert!(
                             preview.fit_issues().is_empty(),
                             "{orientation:?}/{span:?}/{readout:?}/{decimals}/{warnings}"
@@ -425,9 +442,12 @@ fn ignition_fit_advisory_matrix_preserves_scalar_slot_indices() {
         values: SampleSet::WidthStress.values(),
         ..PreviewOptions::default()
     };
-    preview
-        .render_appearance(&validate(raw.clone()).unwrap(), 1, options)
-        .unwrap();
+    assert_eq!(
+        preview
+            .render_appearance(&validate(raw.clone()).unwrap(), 1, options)
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     let scalar_issues = preview.fit_issues().to_vec();
     assert_eq!(scalar_issues, [8], "fixture must exercise a real scalar fit advisory");
     raw.widgets
@@ -444,7 +464,12 @@ fn ignition_fit_advisory_matrix_preserves_scalar_slot_indices() {
             ),
         )
         .unwrap();
-    preview.render_appearance(&validate(raw).unwrap(), 1, options).unwrap();
+    assert_eq!(
+        preview
+            .render_appearance(&validate(raw).unwrap(), 1, options)
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert_eq!(preview.fit_issues(), scalar_issues);
 }
 
@@ -452,7 +477,7 @@ fn ignition_fit_advisory_matrix_preserves_scalar_slot_indices() {
 /// Mode search/navigation owns the group widget and rejects callbacks after a subsequent edit.
 fn group_mode_registry_targets_and_stale_edits_keep_revision_authority() {
     let mut editor = empty_editor();
-    add_group(&mut editor);
+    assert_eq!(Some(add_group(&mut editor)), editor.selection().widget);
     let target = Registry::target(&editor, FieldKey::Readout, TargetOwner::Widget(0)).unwrap();
     assert!(Registry::resolve(&editor, target).unwrap().capability.is_active());
     for key in [FieldKey::Graph, FieldKey::Smoothing, FieldKey::GaugeStyle] {
@@ -462,7 +487,7 @@ fn group_mode_registry_targets_and_stale_edits_keep_revision_authority() {
     let token = editor.field_token();
     let mut widget = editor.preview().config().widgets[0].clone();
     widget.advanced.readout = Readout::IgnitionStatus;
-    editor.apply(Edit::UpdateWidget(widget.clone())).unwrap();
+    assert_eq!(editor.apply(Edit::UpdateWidget(widget.clone())), Ok(editor.revision()));
     widget.advanced.readout = Readout::IgnitionStatusAndNumber;
     assert_eq!(
         editor.apply_if_current(token, Edit::UpdateWidget(widget)),
@@ -479,7 +504,7 @@ fn group_mode_registry_targets_and_stale_edits_keep_revision_authority() {
 /// Typed scenario paths seed independent cylinders too; faulting cylinder two never erases its siblings.
 fn nonnormal_demo_scenarios_preserve_independent_cylinder_quality() {
     let mut editor = empty_editor();
-    add_group(&mut editor);
+    assert_eq!(Some(add_group(&mut editor)), editor.selection().widget);
     let mut simulator = ControlSimulator::new(editor.preview().clone());
     simulator.set_scenario(Scenario::MinMax).unwrap();
     let now = simulator.now_ms();
@@ -519,7 +544,7 @@ fn nonnormal_demo_scenarios_preserve_independent_cylinder_quality() {
 /// An invalid group still produces a bounded diagnostic scene while accepted bytes remain unchanged.
 fn invalid_group_projection_retains_raw_settings_and_inspectable_pixels() {
     let mut editor = empty_editor();
-    add_group(&mut editor);
+    assert_eq!(Some(add_group(&mut editor)), editor.selection().widget);
     let accepted = editor.export_binary().unwrap();
     let mut widget = editor.preview().config().widgets[0].clone();
     widget.display.graph = true;
@@ -527,12 +552,15 @@ fn invalid_group_projection_retains_raw_settings_and_inspectable_pixels() {
     assert!(editor.apply(Edit::UpdateWidget(widget)).is_err());
     let draft = editor.diagnostic().unwrap();
     let mut preview = Preview::new();
-    preview
-        .render_diagnostic(editor.preview(), &draft, 1, PreviewOptions::default())
-        .unwrap();
+    assert_eq!(
+        preview
+            .render_diagnostic(editor.preview(), &draft, 1, PreviewOptions::default())
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert!(editor.editing_config().widgets[0].display.graph);
     assert_eq!(editor.editing_config().widgets[0].advanced.readout, Readout::Psi);
-    editor.discard_raw().unwrap();
+    assert_eq!(editor.discard_raw(), Ok(editor.revision()));
     assert_eq!(editor.export_binary().unwrap(), accepted);
 }
 
@@ -540,23 +568,26 @@ fn invalid_group_projection_retains_raw_settings_and_inspectable_pixels() {
 /// Appearance stress choices cover group endpoints/zero, while invalid overrides preserve the previous pixels.
 fn group_appearance_overrides_are_bounded_and_atomic() {
     let mut editor = empty_editor();
-    add_group(&mut editor);
+    assert_eq!(Some(add_group(&mut editor)), editor.selection().widget);
     let mut preview = Preview::new();
     for (set, expected) in [
         (SampleSet::Minimum, -327.68),
         (SampleSet::Maximum, 327.67),
         (SampleSet::Zero, 0.0),
     ] {
-        preview
-            .render_appearance(
-                editor.preview(),
-                1,
-                PreviewOptions {
-                    ignition_values: set.ignition_values(),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
+        assert_eq!(
+            preview
+                .render_appearance(
+                    editor.preview(),
+                    1,
+                    PreviewOptions {
+                        ignition_values: set.ignition_values(),
+                        ..Default::default()
+                    },
+                )
+                .map(<[u8]>::len),
+            Ok(320 * 240 * 4)
+        );
         let snapshot = preview.snapshot().unwrap();
         for cylinder in Cylinder::ALL {
             assert_eq!(

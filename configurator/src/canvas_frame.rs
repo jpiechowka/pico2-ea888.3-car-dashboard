@@ -53,7 +53,7 @@ impl CanvasFrame {
     }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, Debug)]
 /// Last successful pixel publication plus a sticky failure gate for interactions.
 pub struct PublishedCanvas {
     /// Last successfully written frame; absent before the first success.

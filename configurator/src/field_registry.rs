@@ -302,7 +302,7 @@ impl Capability {
     }
 }
 /// Discovery or lineage failure; no editor state is mutated by registry operations.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Copy)]
 pub enum RegistryError {
     /// Query exceeds 128 UTF-8 bytes.
     QueryTooLong,
@@ -332,6 +332,24 @@ pub struct SearchQuery(
     /// At most 128 UTF-8 bytes; default is empty.
     String,
 );
+
+impl std::fmt::Debug for SearchQuery {
+    /// Write the query byte count without user text to `formatter`.
+    ///
+    /// # Errors
+    ///
+    /// Return the first formatting error from `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        formatter
+            .debug_struct("SearchQuery")
+            .field("query_bytes", &self.0.len())
+            .finish_non_exhaustive()
+    }
+}
 impl SearchQuery {
     /// Returns the retained query without normalization.
     pub fn text(&self) -> &str { &self.0 }
@@ -376,6 +394,7 @@ pub struct ResolvedField {
     pub inspection: ResolvedInspection,
 }
 /// Stateless mapping between schema fields, candidate locations and browser controls.
+#[derive(Clone, Copy, Debug)]
 pub struct Registry;
 
 /// Persistent control properties resolve their current DOM position on each
@@ -548,8 +567,7 @@ impl Registry {
             owner,
             inspection: editor.raw_inspection_target(index)?,
         };
-        Self::resolve(editor, target)?;
-        Ok(target)
+        Self::resolve(editor, target).map(|_| target)
     }
 
     /// Returns a target for `location` in `editor` after checking its mapped `key`,
@@ -728,8 +746,7 @@ impl Registry {
             owner,
             inspection: editor.object_inspection_target(owner.inspection())?,
         };
-        Self::resolve(editor, target)?;
-        Ok(target)
+        Self::resolve(editor, target).map(|_| target)
     }
 
     /// Calls `visit` for each descriptor/owner in `config`, retaining duplicate object
@@ -771,7 +788,7 @@ impl Registry {
                 Scope::ButtonTap | Scope::ButtonHold => {
                     for p in ControlPage::ALL {
                         for b in ButtonId::ALL {
-                            if d.scope == Scope::ButtonTap || b != ButtonId::Y {
+                            if d.scope == Scope::ButtonTap || b != ButtonId::YGp15 {
                                 visit(d, TargetOwner::Button(p, b));
                             }
                         }
@@ -849,16 +866,17 @@ impl Registry {
         editor: &Editor,
         target: FieldTarget,
     ) -> Result<String, RegistryError> {
-        Self::resolve(editor, target)?;
-        Ok(editor.with_inspection_config(|c| {
-            match target.owner {
-                TargetOwner::Widget(i) | TargetOwner::Band(i, _) => {
-                    format!("Widget [{i}] {} · view {}", c.widgets[i].label, c.widgets[i].view)
+        Self::resolve(editor, target).map(|_| {
+            editor.with_inspection_config(|c| {
+                match target.owner {
+                    TargetOwner::Widget(i) | TargetOwner::Band(i, _) => {
+                        format!("Widget [{i}] {} · view {}", c.widgets[i].label, c.widgets[i].view)
+                    }
+                    TargetOwner::View(i) => format!("View [{i}] {}", c.views[i].name),
+                    other => other.display_label(),
                 }
-                TargetOwner::View(i) => format!("View [{i}] {}", c.views[i].name),
-                other => other.display_label(),
-            }
-        }))
+            })
+        })
     }
 
     /// Returns current navigation/capability metadata for `target` in `editor`.
@@ -889,7 +907,7 @@ impl Registry {
                 TargetOwner::Led(_) => Scope::Led,
                 TargetOwner::Button(_, b) => {
                     if !matches!(d.scope, Scope::ButtonTap | Scope::ButtonHold)
-                        || (d.scope == Scope::ButtonHold && b == ButtonId::Y)
+                        || (d.scope == Scope::ButtonHold && b == ButtonId::YGp15)
                     {
                         return Err(RegistryError::Unavailable);
                     }
@@ -994,8 +1012,8 @@ impl Registry {
             Graph | GraphMode | Trend => c.history,
             GraphMinimum | GraphMaximum => c.history && matches!(w.display.graph_range, GraphRange::Fixed { .. }),
             Average | Extrema => c.statistics,
-            PeakMode | PeakHold | ReferenceMode | Reference | BandMinimum | BandMaximum | BandColor => c.markers,
-            BandLabel => c.band_labels,
+            PeakMode | PeakHold | ReferenceMode | Reference | BandMinimum | BandMaximum | BandColor => c.markers(),
+            BandLabel => c.band_labels(),
             Secondary => w.channel == WidgetChannel::Boost && c.secondary,
             WarningLoad => w.channel == WidgetChannel::Lambda,
             WarningTriggerHigh | WarningClearHigh => {

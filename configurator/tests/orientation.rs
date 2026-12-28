@@ -24,7 +24,10 @@ fn default_repack_preserves_order_settings_and_exact_history() {
         .export_project(dashboard_config_tools::project::ExportMode::Complete)
         .unwrap();
     let before = editor.preview().config().clone();
-    editor.apply(Edit::SetOrientation(Orientation::Portrait)).unwrap();
+    assert_eq!(
+        editor.apply(Edit::SetOrientation(Orientation::Portrait)),
+        Ok(editor.revision())
+    );
     let after = editor.preview().config();
     assert_eq!(after.orientation, Orientation::Portrait);
     for (old, new) in before.widgets.iter().zip(after.widgets.iter()) {
@@ -34,14 +37,14 @@ fn default_repack_preserves_order_settings_and_exact_history() {
         assert_eq!(&expected, new);
         assert!(new.placement.rect_in(Geometry::Portrait).is_some());
     }
-    editor.undo().unwrap();
+    assert_eq!(editor.undo(), Ok(editor.revision()));
     assert_eq!(
         editor
             .export_project(dashboard_config_tools::project::ExportMode::Complete)
             .unwrap(),
         original
     );
-    editor.redo().unwrap();
+    assert_eq!(editor.redo(), Ok(editor.revision()));
     assert_eq!(editor.preview().config().orientation, Orientation::Portrait);
 }
 
@@ -49,21 +52,26 @@ fn default_repack_preserves_order_settings_and_exact_history() {
 /// Explicit landscape views ignore default portrait changes, and mounting inversion keeps placement unchanged.
 fn explicit_override_is_unchanged_and_flip_does_not_repack() {
     let mut editor = Editor::default();
-    editor
-        .apply(Edit::SetViewOrientation {
+    assert_eq!(
+        editor.apply(Edit::SetViewOrientation {
             id: 1,
             orientation: Some(Orientation::Landscape),
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     let before = editor.preview().config().widgets.clone();
-    editor.apply(Edit::SetOrientation(Orientation::Portrait)).unwrap();
+    assert_eq!(
+        editor.apply(Edit::SetOrientation(Orientation::Portrait)),
+        Ok(editor.revision())
+    );
     assert_eq!(editor.preview().config().widgets, before);
-    editor
-        .apply(Edit::SetViewOrientation {
+    assert_eq!(
+        editor.apply(Edit::SetViewOrientation {
             id: 1,
             orientation: Some(Orientation::LandscapeInverted),
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     assert_eq!(editor.preview().config().widgets, before);
 }
 
@@ -154,7 +162,7 @@ fn mixed_layout_repacking_is_complete_and_retains_overridden_views() {
     let baseline = e.export_binary().unwrap();
     let pointer = e.begin_pointer(7, PointerTarget::Widget(1)).unwrap();
     let field = e.field_token();
-    e.apply(Edit::SetOrientation(Orientation::Portrait)).unwrap();
+    assert_eq!(e.apply(Edit::SetOrientation(Orientation::Portrait)), Ok(e.revision()));
     assert_eq!(e.active_pointer(), None);
     assert_eq!(
         e.commit_pointer(pointer, 7, placements[0]),
@@ -173,7 +181,7 @@ fn mixed_layout_repacking_is_complete_and_retains_overridden_views() {
         .filter(|w| w.view == 1)
         .fold(0, |mask, w| mask | w.placement.occupied_in(Geometry::Portrait).unwrap());
     assert_eq!(mask, 255);
-    e.undo().unwrap();
+    assert_eq!(e.undo(), Ok(e.revision()));
     assert_eq!(e.export_binary().unwrap(), baseline);
 }
 
@@ -218,7 +226,14 @@ fn every_admissible_span_multiset_fits_both_shapes() {
                             ))
                             .unwrap();
                     }
-                    dashboard_configurator::orientation::repack_changed_views(&before, &mut next).unwrap();
+                    assert_eq!(
+                        dashboard_configurator::orientation::repack_changed_views(&before, &mut next),
+                        Ok(next
+                            .widgets
+                            .iter()
+                            .filter(|widget| widget.placement.column != 0 || widget.placement.row != 0)
+                            .count())
+                    );
                     assert!(validate(next).is_ok());
                 }
             }
@@ -232,14 +247,20 @@ fn published_pixels_and_rejected_render_keep_their_own_geometry() {
     use dashboard_configurator::preview::{Preview, PreviewOptions};
     let mut e = Editor::default();
     let mut p = Preview::new();
-    p.render(e.preview(), 1, PreviewOptions::default()).unwrap();
+    assert_eq!(
+        p.render(e.preview(), 1, PreviewOptions::default()).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert_eq!(p.geometry(), Geometry::Landscape);
-    e.apply(Edit::SetOrientation(Orientation::Portrait)).unwrap();
+    assert_eq!(e.apply(Edit::SetOrientation(Orientation::Portrait)), Ok(e.revision()));
     let old = p.rgba().to_vec();
     assert!(p.render(e.preview(), 255, PreviewOptions::default()).is_err());
     assert_eq!(p.geometry(), Geometry::Landscape);
     assert_eq!(p.rgba(), old);
-    p.render(e.preview(), 1, PreviewOptions::default()).unwrap();
+    assert_eq!(
+        p.render(e.preview(), 1, PreviewOptions::default()).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert_eq!(p.geometry(), Geometry::Portrait);
     assert_eq!(p.rgba().len(), 320 * 240 * 4);
 }
@@ -259,8 +280,11 @@ fn invalid_portrait_draft_projects_candidate_geometry() {
         raw: vec![],
         error: EditorError::InvalidDraft,
     };
-    p.render_diagnostic(e.preview(), &draft, 1, PreviewOptions::default())
-        .unwrap();
+    assert_eq!(
+        p.render_diagnostic(e.preview(), &draft, 1, PreviewOptions::default())
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert_eq!(p.geometry(), Geometry::Portrait);
     assert!(p.rgb565()[246 * 240 * 2..].iter().any(|&b| b != 0));
 }
@@ -287,7 +311,10 @@ fn pending_pixels_keep_shape_through_startup_transition() {
         buffer: BufferId::A,
         sequence: 1,
     };
-    preview.render_simulation_submitted(&mut sim, token).unwrap();
+    assert_eq!(
+        preview.render_simulation_submitted(&mut sim, token).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     let pixels = preview.rgba().to_vec();
     assert_eq!(preview.geometry(), Geometry::Portrait);
     sim.advance_to(sim.now_ms() + 1000, None);
@@ -296,7 +323,7 @@ fn pending_pixels_keep_shape_through_startup_transition() {
     assert!(sim.complete_frame(token));
     assert!(preview.finish_pending(token));
     sim.advance_to(sim.now_ms() + 100, None);
-    preview.render_simulation(&sim).unwrap();
+    assert_eq!(preview.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
     assert_eq!(preview.geometry(), Geometry::Landscape);
 }
 
@@ -310,18 +337,18 @@ fn debug_and_logs_inherit_default_while_dashboard_override_keeps_its_shape() {
     raw.views[0].orientation = Some(Orientation::Landscape);
     let mut sim = ControlSimulator::new(validate(raw).unwrap());
     let mut p = Preview::new();
-    p.render_simulation(&sim).unwrap();
+    assert_eq!(p.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
     assert_eq!(p.geometry(), Geometry::Landscape);
-    sim.tap(ButtonId::Y);
+    sim.tap(ButtonId::YGp15);
     assert_eq!(sim.session().page(), ControlPage::Debug);
-    p.render_simulation(&sim).unwrap();
+    assert_eq!(p.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
     assert_eq!(p.geometry(), Geometry::Portrait);
-    sim.tap(ButtonId::Y);
+    sim.tap(ButtonId::YGp15);
     assert_eq!(sim.session().page(), ControlPage::Logs);
-    p.render_simulation(&sim).unwrap();
+    assert_eq!(p.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
     assert_eq!(p.geometry(), Geometry::Portrait);
-    sim.tap(ButtonId::Y);
-    p.render_simulation(&sim).unwrap();
+    sim.tap(ButtonId::YGp15);
+    assert_eq!(p.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
     assert_eq!(p.geometry(), Geometry::Landscape);
 }
 
@@ -401,18 +428,27 @@ fn renamed_invalid_candidate_keeps_its_portrait_view_and_widgets() {
     };
     let mut p = Preview::new();
     // The preferred accepted selection has been renamed in the candidate.
-    p.render_diagnostic(accepted.preview(), &draft, 1, PreviewOptions::default())
-        .unwrap();
+    assert_eq!(
+        p.render_diagnostic(accepted.preview(), &draft, 1, PreviewOptions::default())
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert_eq!(p.geometry(), Geometry::Portrait);
     assert!(
         p.rgb565()[246 * 240 * 2..].iter().any(|&byte| byte != 0),
         "candidate widget must remain inspectable"
     );
-    p.render_diagnostic(accepted.preview(), &draft, 99, PreviewOptions::default())
-        .unwrap();
+    assert_eq!(
+        p.render_diagnostic(accepted.preview(), &draft, 99, PreviewOptions::default())
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert_eq!(p.geometry(), Geometry::Portrait);
     let sim = ControlSimulator::new(accepted.preview().clone());
-    p.render_inspection(&sim, Some(&draft)).unwrap();
+    assert_eq!(
+        p.render_inspection(&sim, Some(&draft)).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert_eq!(p.geometry(), Geometry::Portrait);
     assert!(p.rgb565()[246 * 240 * 2..].iter().any(|&byte| byte != 0));
     assert!(validate(draft.config).is_err());

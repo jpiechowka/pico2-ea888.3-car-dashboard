@@ -46,6 +46,25 @@ pub struct StreamFramer {
     /// finish completed; further pushes, registrations and finish calls are rejected.
     closed: bool,
 }
+
+impl std::fmt::Debug for StreamFramer {
+    /// Write the pending byte count and close state without log text or secrets to `formatter`.
+    ///
+    /// # Errors
+    ///
+    /// Return the first formatting error from `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        formatter
+            .debug_struct("StreamFramer")
+            .field("utf8_bytes", &self.utf8.len())
+            .field("closed", &self.closed)
+            .finish_non_exhaustive()
+    }
+}
 impl StreamFramer {
     /// Register on every associated stream before delivering a newly generated nonce.
     /// Existing decoder/redactor state is retained; patterns live through output closure.
@@ -127,7 +146,7 @@ impl StreamFramer {
                         match e.error_len() {
                             None => break,
                             Some(n) => {
-                                self.utf8.drain(..n);
+                                drop(self.utf8.drain(..n));
                                 self.sanitize('\u{fffd}', &mut emit);
                                 if self.utf8.is_empty() {
                                     break;
@@ -210,13 +229,13 @@ impl StreamFramer {
         self.lookbehind.push(c);
         while self.lookbehind.len() >= 64 {
             if self.secrets.iter().any(|p| self.lookbehind.as_bytes().starts_with(p)) {
-                self.lookbehind.drain(..64);
+                self.lookbehind.replace_range(..64, "");
                 for c in "[redacted]".chars() {
                     self.frame(c, emit);
                 }
             } else {
                 let c = self.lookbehind.chars().next().expect("nonempty bounded lookbehind");
-                self.lookbehind.drain(..c.len_utf8());
+                self.lookbehind.replace_range(..c.len_utf8(), "");
                 self.frame(c, emit);
             }
         }

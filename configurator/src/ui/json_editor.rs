@@ -1,14 +1,6 @@
 //! One mounted textarea for the Editor-owned draft; browser undo remains native.
 use dashboard_configurator::json_diff::{DiffKind, DiffReport, diff_configs};
-use dashboard_configurator::json_draft::{
-    JsonDraftHandle,
-    JsonParseToken,
-    JsonPhase,
-    JsonPreviewProof,
-    JsonProjection,
-    JsonState,
-};
-use leptos::leptos_dom::helpers::set_timeout_with_handle;
+use dashboard_configurator::json_draft::{JsonPhase, JsonPreviewProof, JsonProjection, JsonState};
 
 use super::*;
 
@@ -19,13 +11,7 @@ pub(super) struct State {
     area: NodeRef<leptos::html::Textarea>,
     /// Exact projection/parse token plus optional 250 ms timer; a missing handle
     /// retains authority for explicit Apply after browser scheduling failure.
-    timer: StoredValue<
-        Option<(
-            JsonProjection,
-            JsonParseToken,
-            Option<leptos::leptos_dom::helpers::TimeoutHandle>,
-        )>,
-    >,
+    timer: StoredValue<Option<(JsonProjection, JsonParseToken, Option<TimeoutHandle>)>>,
     /// Draft identity currently represented by the mounted textarea.
     binding: StoredValue<Option<JsonDraftHandle>>,
     /// Last pre-input selection/scroll snapshot for rejected input restoration.
@@ -53,7 +39,7 @@ struct Caret {
 }
 impl State {
     /// Returns empty owner-local handles, no timer/draft/proof and no published JSON pixels.
-    pub fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             area: NodeRef::new(),
             timer: StoredValue::new(None),
@@ -131,7 +117,12 @@ impl State {
             if let Some(draft) = e.json_draft() {
                 area.set_value(draft.text());
                 if caret.handle == Some(draft.handle()) {
-                    let _ = area.set_selection_range_with_direction(caret.start, caret.end, caret.direction);
+                    if area
+                        .set_selection_range_with_direction(caret.start, caret.end, caret.direction)
+                        .is_err()
+                    {
+                        browser_warning("Text selection unavailable");
+                    };
                     area.set_scroll_top(caret.scroll);
                 }
             }
@@ -303,7 +294,7 @@ fn diff_view(report: DiffReport) -> impl IntoView {
 /// DOM text only when needed, preserving native undo during ordinary input. Cleanup
 /// cancels the timer; phase logging excludes keystrokes and document payloads.
 #[component]
-pub(super) fn JsonEditor(
+fn JsonEditor(
     /// Shared JSON draft, parser scheduling and read-only inspection state.
     ui: Ui
 ) -> impl IntoView {
@@ -311,7 +302,7 @@ pub(super) fn JsonEditor(
     let wrap_lines = RwSignal::new(true);
     let key = Memo::new(move |_| projection(ui));
     let last_phase = StoredValue::new(None::<JsonPhase>);
-    Effect::new(move |_| {
+    let effect = Effect::new(move |_| {
         let current = key.get();
         let Some(area) = state.area.get() else {
             return;
@@ -351,9 +342,10 @@ pub(super) fn JsonEditor(
             }
         });
     });
+    on_cleanup(move || effect.stop());
     on_cleanup(move || state.cancel());
     let diff = Memo::new(move |_| {
-        key.get();
+        key.track();
         ui.editor.with_untracked(|e| {
             match e.json_draft().map(|draft| draft.state()) {
                 Some(JsonState::Candidate { config, .. }) => diff_configs(e.preview().config(), config).ok(),
@@ -379,4 +371,9 @@ pub(super) fn JsonEditor(
             </div>
         </section>
     }
+}
+
+/// Return the JsonEditor view with `ui` bound to this mount.
+pub(super) fn json_editor(ui: Ui) -> impl IntoView {
+    view! { <JsonEditor ui/> }
 }

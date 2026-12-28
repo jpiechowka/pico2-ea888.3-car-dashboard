@@ -112,11 +112,11 @@ fn WidgetChoice(
         disabled_values=Signal::derive(move ||if matches!(setting,Setting::Readout) && !ui.invalid() && ui.widget(id).is_some_and(|w|!w.capabilities().secondary) {vec!["LambdaAndAfr".into()]}else{Vec::new()})
         disabled=Signal::derive(move || !ui.invalid() && ui.widget(id).is_some_and(|w| match setting {
             Setting::Secondary=>!w.capabilities().secondary,
-            Setting::Peak | Setting::Reference=>!w.capabilities().markers,
+            Setting::Peak | Setting::Reference=>!w.capabilities().markers(),
             _=>false,
         }))
         on_change=Callback::new(move |(token,value):(FieldToken,String)|ui.update_widget(token,id,|w| match setting {
-            Setting::Readout=>if let Some(r)=readouts.into_iter().find(|r|format!("{r:?}")==value){w.advanced.readout=r;w.display.afr=r.includes_afr();},
+            Setting::Readout=>if let Some(r)=readouts.into_iter().find(|r|format!("{r:?}")==value){w.advanced.readout=r;w.display.afr=r.includes_afr().into();},
             Setting::Secondary=>w.advanced.secondary=match value.as_str(){"Bar"=>Secondary::Bar,"Psi"=>Secondary::Psi,"Kpa"=>Secondary::Kpa,_=>Secondary::None},
             Setting::Peak=>w.advanced.peak_mode=match value.as_str(){"Maximum"=>PeakSelection::Maximum,"Minimum"=>PeakSelection::Minimum,_=>PeakSelection::Off},
             Setting::Reference=>w.advanced.reference_mode=match value.as_str(){"Zero"=>ReferenceMode::Zero,"Manual"=>ReferenceMode::Manual,_=>ReferenceMode::Off},
@@ -147,14 +147,14 @@ fn Preset(
         let raw=ui.editor.with(|e|fields::raw_value(e,field));
         if known.contains(&raw) {raw}else{"custom".into()}
     }) on_change=Callback::new(move |(token,value):(FieldToken,String)|{
-        if value!="custom" {fields::preset_raw(ui,token,field,value);}else if let Some(input)=web_sys::window().and_then(|w|w.document()).and_then(|d|d.get_element_by_id(&ui.raw_dom(field))).and_then(|e|e.dyn_into::<web_sys::HtmlInputElement>().ok()){let _=input.focus();input.select();}
+        if value!="custom" {fields::preset_raw(ui,token,field,value);}else if let Some(input)=web_sys::window().and_then(|w|w.document()).and_then(|d|d.get_element_by_id(&ui.raw_dom(field))).and_then(|e|e.dyn_into::<web_sys::HtmlInputElement>().ok()){if input.focus().is_err() { super::browser_warning("Browser focus unavailable"); };input.select();}
     })/> }
 }
 
 /// Returns readout and smoothing controls for widget `id` in `ui`, retaining canonical
 /// thresholds/history while changing presentation. Panics if the widget is absent on mount.
 #[component]
-pub fn DisplayControls(
+fn DisplayControls(
     /// Shared candidate editor and guarded widget/raw repair adapters.
     ui: Ui,
     /// Stable widget ID resolved through current selection or candidate inspection authority.
@@ -181,7 +181,7 @@ pub fn DisplayControls(
 /// Returns marker/reference/band controls for widget `id` in `ui`; inactive values
 /// remain retained and bounded for repair, and manual references are not ECU targets.
 #[component]
-pub fn GaugeControls(
+fn GaugeControls(
     /// Shared candidate editor and guarded widget/raw repair adapters.
     ui: Ui,
     /// Stable widget ID resolved through current selection or candidate inspection authority.
@@ -193,7 +193,7 @@ pub fn GaugeControls(
         <TextField ui field=RawField::Widget(id,WidgetField::PeakHoldMilliseconds) label="Peak hold (ms)" hint="100–60000; default 750. At expiry the next fresh sample starts a new hold; stale/fault clears the marker."/>
         <WidgetChoice ui id label="Reference marker" setting=Setting::Reference/>
         <TextField ui field=RawField::Widget(id,WidgetField::Reference) label="Manual reference (canonical units)" hint="Finite; when Manual is selected, use the channel domain. This is your reference, not an ECU target. Off/Zero retain a finite manual value."/>
-        <p class="hint">{move ||if ui.widget(id).is_some_and(|w|w.capabilities().markers){"Markers clip to the gauge interior and never expand its scale. Zero uses actual zero when inside the scale."}else{"Peak, reference and bands are unavailable in Numeric style. Stored values remain bounded and editable for repair."}}</p>
+        <p class="hint">{move ||if ui.widget(id).is_some_and(|w|w.capabilities().markers()){"Markers clip to the gauge interior and never expand its scale. Zero uses actual zero when inside the scale."}else{"Peak, reference and bands are unavailable in Numeric style. Stored values remain bounded and editable for repair."}}</p>
         <BandControls ui id/>
     }
 }
@@ -219,7 +219,7 @@ fn BandControls(
                     <button on:click=move |_|ui.apply(Edit::RemoveBand{id,index:i})>"Remove band"</button>
                 </fieldset>
             }/>
-            <button disabled=move ||ui.widget(id).is_none_or(|w|w.advanced.bands().len()>=3 || (!w.capabilities().bands && !ui.invalid())) on:click=move |_|{
+            <button disabled=move ||ui.widget(id).is_none_or(|w|w.advanced.bands().len()>=3 || (!w.capabilities().bands() && !ui.invalid())) on:click=move |_|{
                 let token=ui.editor.with_untracked(Editor::field_token);
                 ui.update_widget(token,id,|w|{
                     let mut bands=w.advanced.bands().to_vec();
@@ -236,7 +236,7 @@ fn BandControls(
 /// Invalid drafts expose high-bound repair fields; shared validation requires reachable
 /// onboard acknowledgement and canonical thresholds independent of presentation units.
 #[component]
-pub fn WarningControls(
+fn WarningControls(
     /// Shared candidate editor and guarded widget/raw repair adapters.
     ui: Ui,
     /// Stable widget ID resolved through current selection or candidate inspection authority.
@@ -260,4 +260,28 @@ pub fn WarningControls(
             format!("Threshold units: {} · canonical domain {} to {}. Display units and smoothing never change these thresholds.",match w.channel{WidgetChannel::Boost=>"relative bar",WidgetChannel::Battery=>"volts",WidgetChannel::Lambda=>"lambda deviation",WidgetChannel::IgnitionRetard=>"signed degrees",_=>"°C"},low,high)
         }).unwrap_or_default()}</p>
     }
+}
+
+/// Return the DisplayControls view with `ui`, `id` bound to this mount.
+pub(super) fn display_controls(
+    ui: Ui,
+    id: u16,
+) -> impl IntoView {
+    view! { <DisplayControls ui id/> }
+}
+
+/// Return the GaugeControls view with `ui`, `id` bound to this mount.
+pub(super) fn gauge_controls(
+    ui: Ui,
+    id: u16,
+) -> impl IntoView {
+    view! { <GaugeControls ui id/> }
+}
+
+/// Return the WarningControls view with `ui`, `id` bound to this mount.
+pub(super) fn warning_controls(
+    ui: Ui,
+    id: u16,
+) -> impl IntoView {
+    view! { <WarningControls ui id/> }
 }

@@ -1,6 +1,6 @@
 //! Browser runtime with one immutable configuration and one acquisition lifetime.
 use dashboard_config::ValidatedConfig;
-use dashboard_core::acquisition::{DashboardSnapshot, OwnedAcquisitionModel};
+use dashboard_core::acquisition::{AcquisitionOwner, DashboardSnapshot};
 use dashboard_core::control_session::ControlSession;
 use dashboard_core::render::FpsMode;
 use dashboard_core::status_led::{LedController, PresentedLed, PresentedScene};
@@ -23,7 +23,7 @@ pub(crate) struct Simulation {
     /// Optional captured startup replay; completed replay retains its exit evidence.
     pub(crate) startup: Option<StartupReplay>,
     /// Shared configured synthetic acquisition, statistics and qualified warning state.
-    pub(crate) model: OwnedAcquisitionModel,
+    pub(crate) model: AcquisitionOwner<Box<ValidatedConfig>>,
     /// Accepted controls/page/view/backlight session.
     pub(crate) session: ControlSession,
     /// Monotonic retained simulation milliseconds, not browser wall time.
@@ -34,6 +34,9 @@ pub(crate) struct Simulation {
     pub(crate) led: LedController,
     /// Submitted/completed scene identities used for warning acknowledgement and LED visibility.
     pub(crate) presented: PresentedLed,
+    /// Count of synthetic submissions admitting no sample, including repeated
+    /// timestamps. One batch counts once regardless of channel count.
+    pub(crate) rejected_submissions: u64,
     /// Checked warning command issuer and pending/result correlation.
     pub(crate) requests: WarningRequests,
     /// Single-thread capacity-one producer handoff; no blocking sends/receives.
@@ -63,12 +66,13 @@ impl Simulation {
             startup: None,
             visible,
             presentation_epoch: Some(0),
-            model: OwnedAcquisitionModel::demo_configured(Box::new(config)),
+            model: AcquisitionOwner::demo_configured(Box::new(config)),
             session,
             now_ms,
             pager: WarningPager::new(),
             led: LedController::new(),
             presented: PresentedLed::new(),
+            rejected_submissions: 0,
             requests: WarningRequests::new(),
             queue: Channel::new(),
             start_ms: now_ms,
@@ -84,6 +88,17 @@ impl Simulation {
             .expect("simulation always has a configuration")
     }
 
+    /// Preserve rejected simulation work in diagnostics without changing the
+    /// producer clock. `accepted` indicates at least one admitted entry.
+    pub(crate) const fn record_submission(
+        &mut self,
+        accepted: bool,
+    ) {
+        if !accepted {
+            self.rejected_submissions = self.rejected_submissions.saturating_add(1);
+        }
+    }
+
     /// Processes at most one canonical Channel::ALL `values` batch, one shared synthetic cylinder batch and one
     /// queued warning command at `now_ms` milliseconds, then ticks state and prepares presentation. None advances
     /// timers/results without inventing samples. Backdated sample admission follows the shared gate; retained time
@@ -96,12 +111,18 @@ impl Simulation {
         // At most one real sample per call. No replay proportional to elapsed time.
         // Preserve the shared model's rejection semantics for backdated readings.
         if let Some(values) = values {
-            self.model.ingest_batch(values, now_ms);
-            self.model
+            let scalar = self.model.ingest_batch(values, now_ms);
+            self.record_submission(scalar);
+            let ignition = self
+                .model
                 .ingest_ignition_demo(dashboard_core::demo::ignition_values(now_ms), now_ms);
+            self.record_submission(ignition);
         }
         if let Ok(command) = self.queue.try_receive() {
-            self.model.apply_warning_command(command, now_ms);
+            let result = self.model.apply_warning_command(command, now_ms);
+            debug_assert_eq!(result.request_id, command.request_id);
+            debug_assert_eq!(result.accepted | result.rejected, command.rules);
+            debug_assert_eq!(result.accepted & result.rejected, 0);
         }
         self.model.tick(now_ms);
         self.advance_startup(now_ms);
@@ -198,13 +219,14 @@ impl Simulation {
     /// hardware I/O.
     pub(crate) fn update_led(&mut self) {
         let config = self.model.configuration().expect("simulation config").config();
-        self.led.update(
+        let duty = self.led.update(
             &config.led,
             self.presented.visible(),
             self.session.backlight().compare() != 0,
             self.now_ms,
             config.reduced_motion,
         );
+        debug_assert!(duty.red <= 10_000 && duty.green <= 10_000 && duty.blue <= 10_000);
     }
 
     /// Returns the shared blink phase at saturating elapsed milliseconds since this owner's origin.

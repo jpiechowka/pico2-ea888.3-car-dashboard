@@ -8,7 +8,7 @@ use super::*;
 /// current report and records the user's genuine-Pico-2-W assertion, not measured capacity.
 /// No enumeration, inspection or flashing starts merely by rendering the panel.
 #[component]
-pub fn Panel(
+fn Panel(
     /// Shared helper device observations and explicit physical-board confirmation state.
     ui: Ui
 ) -> impl IntoView {
@@ -51,4 +51,9 @@ pub fn Panel(
             </section>
         })}
     }
+}
+
+/// Return the Panel view with `ui` bound to this mount.
+pub(super) fn panel(ui: Ui) -> impl IntoView {
+    view! { <Panel ui/> }
 }

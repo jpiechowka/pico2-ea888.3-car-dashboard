@@ -5,7 +5,7 @@ use super::*;
 /// Returns prerequisite summaries from `report`, rendering evidence as escaped text.
 /// Missing fields use explicit fallback labels; long evidence remains expandable.
 /// This presentation does not admit a build or prove installed-tool availability.
-pub fn Results(
+fn Results(
     /// Helper prerequisite JSON whose checks were fetched by the connection adapter.
     report: serde_json::Value
 ) -> impl IntoView {
@@ -29,4 +29,9 @@ pub fn Results(
             }).collect_view()}</div>
         </details>
     }
+}
+
+/// Return the Results view with `report` bound to this mount.
+pub(super) fn results(report: serde_json::Value) -> impl IntoView {
+    view! { <Results report/> }
 }

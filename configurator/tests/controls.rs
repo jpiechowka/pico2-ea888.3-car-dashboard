@@ -35,7 +35,7 @@ fn broken_routes_remain_editable_until_repaired() {
     assert!(editor.export_binary().is_err());
     assert_eq!(editor.editing_config().controls, map);
     map.screens[0].buttons[3].tap = ControlAction::NextScreen;
-    editor.apply(Edit::SetControls(map)).unwrap();
+    assert_eq!(editor.apply(Edit::SetControls(map)), Ok(editor.revision()));
     assert_eq!(editor.export_binary().unwrap(), accepted);
 }
 
@@ -47,27 +47,29 @@ fn hold_repairs_preserve_rejected_bindings_and_stale_tokens_are_blocked() {
     map.screens[0].buttons[0].tap = ControlAction::ScrollOlder;
     assert!(editor.apply(Edit::SetControls(map)).is_err());
     let stale = editor.field_token();
-    editor
-        .set_raw(stale, RawField::ControlHoldMilliseconds, "bad".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(stale, RawField::ControlHoldMilliseconds, "bad".into()),
+        Ok(editor.revision())
+    );
     assert_eq!(
         editor.apply_if_current(stale, Edit::SetControls(map)),
         Err(EditorError::StaleToken)
     );
-    editor
-        .set_raw(editor.field_token(), RawField::ControlHoldMilliseconds, "900".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), RawField::ControlHoldMilliseconds, "900".into()),
+        Ok(editor.revision())
+    );
     assert_eq!(
         editor.editing_config().controls.screens[0].buttons[0].tap,
         ControlAction::ScrollOlder
     );
     map.hold_ms = 900;
     map.screens[0].buttons[0].tap = ControlAction::ToggleBoostUnits;
-    editor.apply(Edit::SetControls(map)).unwrap();
+    assert_eq!(editor.apply(Edit::SetControls(map)), Ok(editor.revision()));
     assert_eq!(editor.preview().config().controls, map);
-    editor.undo().unwrap();
+    assert_eq!(editor.undo(), Ok(editor.revision()));
     assert_eq!(editor.preview().config().controls, ControlMap::default());
-    editor.redo().unwrap();
+    assert_eq!(editor.redo(), Ok(editor.revision()));
     assert_eq!(editor.preview().config().controls, map);
 }
 
@@ -103,7 +105,10 @@ fn every_rejected_control_kind_can_be_repaired_and_never_serialized() {
         assert!(editor.export_json().is_err());
         assert!(editor.export_binary().is_err());
         assert!(editor.begin_save().is_err());
-        editor.apply(Edit::SetControls(ControlMap::default())).unwrap();
+        assert_eq!(
+            editor.apply(Edit::SetControls(ControlMap::default())),
+            Ok(editor.revision())
+        );
         assert!(!editor.has_invalid_draft());
     }
 }
@@ -112,9 +117,10 @@ fn every_rejected_control_kind_can_be_repaired_and_never_serialized() {
 /// Map/hold repairs preserve unrelated raw warning failures; final repair admits all changes in one history step.
 fn mapping_repairs_preserve_unrelated_invalid_edits_and_explain_parse_blockers() {
     let mut editor = Editor::default();
-    editor
-        .set_raw(editor.field_token(), RawField::WarningPageMilliseconds, "bad".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), RawField::WarningPageMilliseconds, "bad".into()),
+        Ok(editor.revision())
+    );
     assert_exports_blocked(&mut editor);
     let mut map = editor.editing_config().controls;
     map.screens[0].buttons[0].tap = ControlAction::CycleFps;
@@ -125,18 +131,20 @@ fn mapping_repairs_preserve_unrelated_invalid_edits_and_explain_parse_blockers()
     assert_eq!(editor.raw_fields()[0].text, "bad");
     assert_eq!(editor.editing_config().controls, map);
     assert_exports_blocked(&mut editor);
-    editor
-        .set_raw(editor.field_token(), RawField::WarningPageMilliseconds, "0".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), RawField::WarningPageMilliseconds, "0".into()),
+        Ok(editor.revision())
+    );
     assert_exports_blocked(&mut editor);
     assert!(editor.apply(Edit::SetControls(map)).is_err());
     assert_eq!(editor.editing_config().controls, map);
     assert_eq!(editor.raw_fields()[0].text, "0");
     assert_exports_blocked(&mut editor);
     // Hold repairs preserve this parsed, rejected unrelated warning edit.
-    editor
-        .set_raw(editor.field_token(), RawField::ControlHoldMilliseconds, "1000".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), RawField::ControlHoldMilliseconds, "1000".into()),
+        Ok(editor.revision())
+    );
     assert_eq!(editor.editing_config().warnings.page_ms, 0);
     assert_eq!(
         editor.editing_config().controls.screens[0].buttons[0].tap,
@@ -146,9 +154,10 @@ fn mapping_repairs_preserve_unrelated_invalid_edits_and_explain_parse_blockers()
     assert!(editor.export_binary().is_err());
     assert!(editor.begin_save().is_err());
     let stale = editor.field_token();
-    editor
-        .set_raw(stale, RawField::WarningPageMilliseconds, "2500".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(stale, RawField::WarningPageMilliseconds, "2500".into()),
+        Ok(editor.revision())
+    );
     assert!(!editor.has_invalid_draft());
     assert_eq!(editor.preview().config().warnings.page_ms, 2500);
     assert_eq!(
@@ -163,9 +172,9 @@ fn mapping_repairs_preserve_unrelated_invalid_edits_and_explain_parse_blockers()
         editor.set_raw(stale, RawField::WarningPageMilliseconds, "3000".into()),
         Err(EditorError::StaleToken)
     );
-    editor.undo().unwrap();
+    assert_eq!(editor.undo(), Ok(editor.revision()));
     assert_eq!(editor.preview().config(), &default_config());
-    editor.redo().unwrap();
+    assert_eq!(editor.redo(), Ok(editor.revision()));
     assert_eq!(editor.preview().config().warnings.page_ms, 2500);
     assert_eq!(
         editor.preview().config().controls.screens[0].buttons[0].tap,
@@ -177,9 +186,10 @@ fn mapping_repairs_preserve_unrelated_invalid_edits_and_explain_parse_blockers()
 /// Repair can add existing fields to a rejected map, while missing IDs leave its draft unchanged.
 fn rejected_map_allows_new_existing_fields_but_rejects_missing_targets() {
     let mut editor = Editor::default();
-    editor
-        .set_raw(editor.field_token(), RawField::WarningPageMilliseconds, "0".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), RawField::WarningPageMilliseconds, "0".into()),
+        Ok(editor.revision())
+    );
     let mut map = editor.editing_config().controls;
     map.screens[0].buttons[0].tap = ControlAction::CycleFps;
     assert!(editor.apply(Edit::SetControls(map)).is_err());
@@ -188,24 +198,27 @@ fn rejected_map_allows_new_existing_fields_but_rejects_missing_targets() {
         assert!(editor.set_raw(editor.field_token(), field, "2500".into()).is_err());
         assert_eq!(editor.editing_config(), &before);
     }
-    editor
-        .set_raw(
+    assert_eq!(
+        editor.set_raw(
             editor.field_token(),
             RawField::WarningColor { foreground: true },
             "#FFFFFF".into(),
-        )
-        .unwrap();
+        ),
+        Ok(editor.revision())
+    );
     assert_eq!(editor.editing_config().controls, before.controls);
-    editor
-        .set_raw(editor.field_token(), RawField::WarningPageMilliseconds, "bad".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), RawField::WarningPageMilliseconds, "bad".into()),
+        Ok(editor.revision())
+    );
     assert_eq!(editor.raw_fields()[0].text, "bad");
     assert_eq!(editor.editing_config().controls, map);
     assert!(editor.export_binary().is_err());
     assert!(editor.begin_save().is_err());
-    editor
-        .set_raw(editor.field_token(), RawField::WarningPageMilliseconds, "2500".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), RawField::WarningPageMilliseconds, "2500".into()),
+        Ok(editor.revision())
+    );
     assert_eq!(editor.preview().config().controls, map);
     assert!(editor.export_binary().is_ok());
 }
@@ -214,25 +227,27 @@ fn rejected_map_allows_new_existing_fields_but_rejects_missing_targets() {
 /// Repairing warning text or hold time preserves separate invalid map/fuel settings until those are repaired.
 fn retained_raw_repair_does_not_drop_another_rejected_setting() {
     let mut editor = Editor::default();
-    editor
-        .set_raw(editor.field_token(), RawField::WarningPageMilliseconds, "0".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), RawField::WarningPageMilliseconds, "0".into()),
+        Ok(editor.revision())
+    );
     let mut map = editor.editing_config().controls;
     map.screens[0].buttons[0].tap = ControlAction::ScrollOlder;
     assert!(editor.apply(Edit::SetControls(map)).is_err());
-    editor
-        .set_raw(editor.field_token(), RawField::WarningPageMilliseconds, "2500".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), RawField::WarningPageMilliseconds, "2500".into()),
+        Ok(editor.revision())
+    );
     assert_eq!(editor.editing_config().controls, map);
     assert_eq!(editor.editing_config().warnings.page_ms, 2500);
     assert!(editor.export_json().is_err());
     assert!(editor.export_binary().is_err());
     assert!(editor.begin_save().is_err());
     map.screens[0].buttons[0].tap = ControlAction::CycleFps;
-    editor.apply(Edit::SetControls(map)).unwrap();
+    assert_eq!(editor.apply(Edit::SetControls(map)), Ok(editor.revision()));
     assert_eq!(editor.preview().config().warnings.page_ms, 2500);
     assert_eq!(editor.preview().config().controls, map);
-    editor.undo().unwrap();
+    assert_eq!(editor.undo(), Ok(editor.revision()));
     assert_eq!(editor.preview().config(), &default_config());
 
     // A distinct typed rejection also survives control and hold-text repairs.
@@ -243,20 +258,23 @@ fn retained_raw_repair_does_not_drop_another_rejected_setting() {
             .is_err()
     );
     assert!(editor.apply(Edit::SetControls(map)).is_err());
-    editor
-        .set_raw(editor.field_token(), RawField::ControlHoldMilliseconds, "bad".into())
-        .unwrap();
-    editor
-        .set_raw(editor.field_token(), RawField::ControlHoldMilliseconds, "1000".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), RawField::ControlHoldMilliseconds, "bad".into()),
+        Ok(editor.revision())
+    );
+    assert_eq!(
+        editor.set_raw(editor.field_token(), RawField::ControlHoldMilliseconds, "1000".into()),
+        Ok(editor.revision())
+    );
     assert_eq!(editor.editing_config().fuel, Fuel::Stoichiometric { ratio: 0.0 });
     assert_eq!(
         editor.editing_config().controls.screens[0].buttons[0].tap,
         ControlAction::CycleFps
     );
-    editor
-        .set_raw(editor.field_token(), RawField::Fuel(FuelField::Ratio), "14.7".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), RawField::Fuel(FuelField::Ratio), "14.7".into()),
+        Ok(editor.revision())
+    );
     assert!(!editor.has_invalid_draft());
     assert_eq!(editor.preview().config().fuel, Fuel::Stoichiometric { ratio: 14.7 });
 }
@@ -273,11 +291,14 @@ fn historical_imports_receive_default_controls_in_the_editor() {
             hold_ms: 1000,
             ..ControlMap::default()
         };
-        editor.apply(Edit::SetControls(map)).unwrap();
+        assert_eq!(editor.apply(Edit::SetControls(map)), Ok(editor.revision()));
         let token = editor.begin_import().unwrap();
-        editor.complete_import(token, ImportFormat::Json, bytes).unwrap();
+        assert_eq!(
+            editor.complete_import(token, ImportFormat::Json, bytes),
+            Ok(editor.revision())
+        );
         assert_eq!(editor.editing_config().controls, ControlMap::default());
-        editor.undo().unwrap();
+        assert_eq!(editor.undo(), Ok(editor.revision()));
         assert_eq!(editor.editing_config().controls, map);
     }
 }
@@ -286,12 +307,8 @@ fn historical_imports_receive_default_controls_in_the_editor() {
 fn callback_lifecycle_retires_hidden_cleanup_and_source_changed_work() {
     use dashboard_configurator::simulator::CallbackGate;
     let mut gate = CallbackGate::new();
-    let sim = dashboard_configurator::simulator::ControlSimulator::new(
-        dashboard_configurator::config::validate(dashboard_configurator::config::default_config()).unwrap(),
-    );
-    let other = dashboard_configurator::simulator::ControlSimulator::new(
-        dashboard_configurator::config::validate(dashboard_configurator::config::default_config()).unwrap(),
-    );
+    let sim = dashboard_configurator::simulator::ControlSimulator::new(validate(default_config()).unwrap());
+    let other = dashboard_configurator::simulator::ControlSimulator::new(validate(default_config()).unwrap());
     let token = gate.capture(sim.source_key()).unwrap();
     assert!(gate.is_current(token, sim.source_key()));
     assert!(!gate.is_current(token, other.source_key()));
@@ -315,7 +332,7 @@ fn callback_admission_rejects_changed_editor_before_reactive_source_sync() {
         .unwrap();
     assert!(gate.is_current_for_editor(token, sim.source_key(), editor.accepted_config_key()));
     // The actual Editor changed; the reactive source observer has not run yet.
-    editor.apply(Edit::SetReducedMotion(true)).unwrap();
+    assert_eq!(editor.apply(Edit::SetReducedMotion(true)), Ok(editor.revision()));
     assert!(!gate.is_current_for_editor(token, sim.source_key(), editor.accepted_config_key()));
 }
 
@@ -327,29 +344,38 @@ fn rejected_visible_utf8_text_cannot_dispatch_previous_channel_or_reset_value() 
     let mut sim = ControlSimulator::new(validate(default_config()).unwrap());
     let mut channel = BoundedText::<64>::default();
     assert!(channel.observe("2"));
-    sim.custom_input(Channel::Boost, channel.admitted().unwrap());
+    assert_eq!(
+        sim.custom_input(Channel::Boost, channel.admitted().unwrap()),
+        dashboard_configurator::simulator::InputOutcome::Accepted
+    );
     let before = sim.snapshot();
     assert!(!channel.observe(&"é".repeat(64)));
     assert!(channel.is_blocked());
     assert!(channel.admitted().is_none());
     if let Some(text) = channel.admitted() {
-        sim.custom_input(Channel::Boost, text);
+        assert_eq!(
+            sim.custom_input(Channel::Boost, text),
+            dashboard_configurator::simulator::InputOutcome::Accepted
+        );
     }
     assert_eq!(sim.snapshot(), before);
     assert!(channel.text().len() <= 64);
     assert!(channel.observe("3"));
-    sim.custom_input(Channel::Boost, channel.admitted().unwrap());
+    assert_eq!(
+        sim.custom_input(Channel::Boost, channel.admitted().unwrap()),
+        dashboard_configurator::simulator::InputOutcome::Accepted
+    );
     assert_eq!(
         sim.snapshot().sensor(dashboard_core::samples::SensorId::Boost).value(),
         Some(3.)
     );
-    sim.tap(ButtonId::B);
+    sim.tap(ButtonId::BGp13);
     let token = sim.pending_reset_token().unwrap();
     let mut ack = BoundedText::<20>::default();
     assert!(ack.observe(&token.to_string()));
     assert!(!ack.observe(&"é".repeat(20)));
     if let Some(text) = ack.admitted() {
-        sim.acknowledge_reset_token(text.parse().unwrap());
+        assert!(sim.acknowledge_reset_token(text.parse().unwrap()));
     }
     assert_eq!(sim.pending_reset_token(), Some(token));
     assert_eq!(sim.snapshot().reset_generation, 0);

@@ -372,8 +372,10 @@ pub fn drop_placement_in(
     let column = nearest(x, geometry.columns(), &|c| geometry.column_edge(c).unwrap());
     let row = nearest(y, geometry.rows(), &|r| geometry.row_edge(r).unwrap());
     let placement = Placement { column, row, span };
-    placement.rect_in(geometry).ok_or(GeometryError::OutsideGrid)?;
-    Ok(placement)
+    placement
+        .rect_in(geometry)
+        .map(|_| placement)
+        .ok_or(GeometryError::OutsideGrid)
 }
 
 /// Guide validity uses the same validator as import, reducer commits and boot.

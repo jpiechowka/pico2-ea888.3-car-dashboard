@@ -42,7 +42,9 @@ impl ProjectMessage {
             .editor
             .try_with_untracked(|e| dashboard_configurator::artwork_draft::ProjectFeedback::new(e, text))
         {
-            let _ = self.value.try_set(value);
+            if !self.value.is_disposed() {
+                self.value.set(value);
+            };
         }
     }
 
@@ -52,7 +54,7 @@ impl ProjectMessage {
 
 #[derive(Clone, Copy)]
 /// Startup UI projection and preview-only controls; accepted settings live in the editor.
-pub struct State {
+pub(super) struct State {
     /// Reactive accepted startup profile shared with complete-project history.
     pub profile: Signal<StartupProfile>,
     /// Preview-only reduced-motion toggle, initially false; does not rewrite the profile.
@@ -62,7 +64,7 @@ pub struct State {
 }
 impl State {
     /// Returns startup projections for `editor`, preview defaults and project-bound guidance.
-    pub fn new(editor: RwSignal<Editor>) -> Self {
+    pub(super) fn new(editor: RwSignal<Editor>) -> Self {
         Self {
             profile: Signal::derive(move || editor.with(Editor::startup_profile)),
             reduced: RwSignal::new(false),
@@ -261,7 +263,7 @@ fn TimingInput(
     on:input=move |event| {
         let input=event_target::<web_sys::HtmlInputElement>(&event);
         let text=io::bounded_input(&input,32).unwrap_or_else(||"[input exceeds 32-character limit]".into());
-        ui.run(|e|e.set_startup_number(e.stamp(),field,&text));
+        ui.confirm_feedback(ui.run(|e|e.set_startup_number(e.stamp(),field,&text)));
     }/></label>}
 }
 /// Build the timing card once for `ui` using the existing draft and profile signals.
@@ -280,7 +282,7 @@ fn timing_card(ui: Ui) -> AnyView {
         <p class="hint">"Status: 0–2000 ms. Splash: 0–10000 ms; 0 skips the animation independently of the system check."</p>
         <Show when=move ||ui.editor.with(Editor::has_startup_draft)>
             <p role="status">{move ||ui.editor.with(Editor::startup_draft_label).unwrap_or_default()}</p>
-            <div class="startup-actions"><button disabled=move ||!ui.editor.with(Editor::startup_draft_valid) on:click=move |_|{ui.run(|e|e.apply_startup_timing(e.stamp()));}>"Apply timing"</button><button on:click=move |_|{ui.run(|e|e.discard_startup_timing(e.stamp()));}>"Discard timing"</button></div>
+            <div class="startup-actions"><button disabled=move ||!ui.editor.with(Editor::startup_draft_valid) on:click=move |_|{ui.confirm_feedback(ui.run(|e|e.apply_startup_timing(e.stamp())));}>"Apply timing"</button><button on:click=move |_|{ui.confirm_feedback(ui.run(|e|e.discard_startup_timing(e.stamp())));}>"Discard timing"</button></div>
             <p class="hint">"Preview keeps the last accepted settings. Apply or discard timing before saving, exporting, building or changing other project settings."</p>
         </Show>
         </section>
@@ -292,7 +294,7 @@ fn timing_card(ui: Ui) -> AnyView {
 /// authority; conversions retain originals before publication. Geometry mismatch stays
 /// visible and blocks save/export/build until repaired, without dropping artwork.
 #[component]
-pub fn Panel(
+fn Panel(
     /// Shared startup draft, artwork, history and synthetic playback state.
     ui: Ui
 ) -> impl IntoView {
@@ -302,7 +304,7 @@ pub fn Panel(
     view! {
         <details class="workspace-group startup-panel" id="studio-startup" open><summary>"Startup"</summary><div class="startup-body">
             <p class="hint startup-intro">"A brief system check, your animation, then the dashboard. Acquisition keeps running throughout."</p>
-            <orientation::Picker ui scope=orientation::Scope::Status/><orientation::Picker ui scope=orientation::Scope::Splash/>
+            {orientation::picker(ui, orientation::Scope::Status)}{orientation::picker(ui, orientation::Scope::Splash)}
             {timing_card(ui)}
             <section class="startup-card"><h3>"During startup"</h3><div class="startup-behavior"><div><label class="startup-toggle"><input type="checkbox" prop:checked=move ||state.profile.get().loop_animation on:change=move |e|state.edit(ui, |p|p.loop_animation=event_target_checked(&e))/>{" Loop animation"}</label>
             <p class="hint">"With looping off, the animation plays once and holds its last frame until the splash duration ends."</p>
@@ -329,7 +331,7 @@ pub fn Panel(
                 }
             }/></label>
             <Show when=move ||ui.editor.with(Editor::artwork_geometry_mismatch)><div class="draft-alert" role="alert"><strong>"Splash artwork needs conversion"</strong><p>"The retained pixels have a different shape from the effective Splash orientation. Save, export and build are blocked. Convert the retained original below, or reimport it if this project contains converted artwork only. Undo restores the complete previous project."</p></div></Show>
-            <startup_artwork::Panel ui=ui on_accept=on_accept retained=retained/>
+            {startup_artwork::panel(ui, on_accept, retained)}
             <p role="status" class="startup-status">{move ||state.message.get()}</p>
             <p class="hint">"Save a complete .eavp project to keep dashboard, startup and artwork together. Dashboard-only .eav and JSON omit startup. Choosing a procedural theme replaces custom artwork in the current state; Undo restores it."</p>
         </div></details>
@@ -339,7 +341,7 @@ pub fn Panel(
 /// motion. Seek timestamps are milliseconds; preview pixels/status do not establish
 /// physical display completion, LED timing or ECU qualification.
 #[component]
-pub fn Playback(
+fn Playback(
     /// Shared startup draft, artwork, history and synthetic playback state.
     ui: Ui
 ) -> impl IntoView {
@@ -352,4 +354,14 @@ pub fn Playback(
         <label><input type="checkbox" prop:checked=move ||ui.startup.reduced.get() on:change=move |e|ui.startup.reduced.set(event_target_checked(&e))/>{" Reduced-motion preview"}</label>
         <p class="hint">"Shared Rust pixels with synthetic OBD status. Preview timing does not qualify physical display, controls or LED behavior."</p>
     </div>}
+}
+
+/// Return the Panel view with `ui` bound to this mount.
+pub(super) fn panel(ui: Ui) -> impl IntoView {
+    view! { <Panel ui/> }
+}
+
+/// Return the Playback view with `ui` bound to this mount.
+pub(super) fn playback(ui: Ui) -> impl IntoView {
+    view! { <Playback ui/> }
 }

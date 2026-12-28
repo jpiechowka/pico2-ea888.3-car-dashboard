@@ -38,9 +38,14 @@ fn exercise_runtime(config: &ValidatedConfig) {
     let mut owner = AcquisitionModel::demo_configured(config);
     let mut display = PresentationState::new();
     let samples = |boost| [boost, 90., 95., 80., 30., 700., 13.8, 1.];
-    owner.ingest_batch(samples(0.), 1000);
-    display.prepare(config, &owner.snapshot(), config.config().boot_view, 1000, false);
-    owner.ingest_batch(samples(3.), 1100);
+    assert!(owner.ingest_batch(samples(0.), 1000));
+    assert!(
+        display
+            .prepare(config, &owner.snapshot(), config.config().boot_view, 1000, false)
+            .widget(0)
+            .is_some()
+    );
+    assert!(owner.ingest_batch(samples(3.), 1100));
     let snapshot = owner.snapshot();
     let readings = display.prepare(config, &snapshot, config.config().boot_view, 1100, false);
     let value = readings.widget(0).unwrap();
@@ -52,7 +57,7 @@ fn exercise_runtime(config: &ValidatedConfig) {
     }
     assert_eq!(snapshot.peak_at(RuleIndex::new(0).unwrap(), 1100), Some(3.));
     assert_eq!(snapshot.sensor(SensorId::Boost).history().duration_seconds(), 30);
-    owner.ingest_batch(samples(3.), 1200);
+    assert!(owner.ingest_batch(samples(3.), 1200));
     let active = owner.snapshot();
     let rule = RuleIndex::new(0).unwrap();
     assert_eq!(active.rule_status_at(rule, 1200), Status::Active);
@@ -157,7 +162,7 @@ fn all_supported_legacy_json_and_binary_inputs_reach_current_boot_with_defaults(
     ] {
         let mut editor = Editor::default();
         let import = editor.begin_import().unwrap();
-        editor.complete_import(import, format, bytes).unwrap();
+        assert_eq!(editor.complete_import(import, format, bytes), Ok(editor.revision()));
         let save = editor.begin_save().unwrap();
         let restored = Editor::from_saved_state(save.json().as_bytes()).unwrap();
         let binary = restored.export_binary().unwrap();

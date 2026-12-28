@@ -33,40 +33,46 @@ fn run(
 ) -> u128 {
     let mut editor = Editor::default();
     if large {
-        editor
-            .set_artwork_if_current(editor.stamp(), fixture::artwork("performance", 1))
-            .unwrap();
+        assert_eq!(
+            editor.set_artwork_if_current(editor.stamp(), fixture::artwork("performance", 1)),
+            Ok(editor.revision())
+        );
     }
     let mut selection = BuildSelection::default();
     let mut cache = ArtifactDisplayCache::default();
     // Warm both paths outside timing; every measured action uses the same real reducer.
-    black_box(cache.inspect(&editor, &selection).unwrap());
-    black_box(PreparedBuild::capture(&editor, &selection, 0).unwrap());
+    let warm_identity = black_box(cache.inspect(&editor, &selection).unwrap());
+    assert_eq!(
+        warm_identity,
+        black_box(PreparedBuild::capture(&editor, &selection, 0).unwrap()).display_identity()
+    );
     let widget = editor.preview().config().widgets[0].id;
     let started = Instant::now();
     for index in 0..count {
         match workload {
             "selection" => {
-                editor
-                    .select(Selection {
+                assert_eq!(
+                    editor.select(Selection {
                         view: 1,
                         widget: if index % 2 == 0 { Some(widget) } else { None },
-                    })
-                    .unwrap();
+                    }),
+                    Ok(editor.revision())
+                );
             }
             "options" => selection.options.full_frame = index % 2 == 0,
             "miss" => {
                 let mut profile = editor.startup_profile();
                 profile.duration_ms = 2501 + (index % 2) as u16;
-                editor.set_startup_profile(profile).unwrap();
+                assert_eq!(editor.set_startup_profile(profile), Ok(editor.revision()));
             }
             "blocked" => {
                 if index % 2 == 0 {
-                    editor
-                        .set_startup_number(editor.stamp(), StartupNumber::SplashMilliseconds, "bad")
-                        .unwrap();
+                    assert_eq!(
+                        editor.set_startup_number(editor.stamp(), StartupNumber::SplashMilliseconds, "bad"),
+                        Ok(editor.revision())
+                    );
                 } else {
-                    editor.discard_startup_timing(editor.stamp()).unwrap();
+                    assert_eq!(editor.discard_startup_timing(editor.stamp()), Ok(editor.revision()));
                 }
             }
             _ => unreachable!(),
@@ -76,7 +82,7 @@ fn run(
         } else {
             PreparedBuild::capture(&editor, &selection, 0).map(|p| p.display_identity())
         };
-        black_box(result.ok());
+        assert_eq!(black_box(result).is_err(), workload == "blocked" && index % 2 == 0);
     }
     started.elapsed().as_nanos()
 }
@@ -92,9 +98,10 @@ fn main() {
     for large in [false, true] {
         let mut editor = Editor::default();
         if large {
-            editor
-                .set_artwork_if_current(editor.stamp(), fixture::artwork("performance", 1))
-                .unwrap();
+            assert_eq!(
+                editor.set_artwork_if_current(editor.stamp(), fixture::artwork("performance", 1)),
+                Ok(editor.revision())
+            );
         }
         let prepared = PreparedBuild::capture(&editor, &BuildSelection::default(), 0).unwrap();
         println!(

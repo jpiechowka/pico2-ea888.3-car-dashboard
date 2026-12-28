@@ -50,9 +50,7 @@ fn reject_reparse(path: &Path) -> Result<(), String> {
 pub(crate) fn ancestors(paths: &[PathBuf]) -> Result<Vec<File>, String> {
     let mut parents = BTreeSet::new();
     for path in paths {
-        for parent in path.ancestors().skip(1) {
-            parents.insert(parent.to_path_buf());
-        }
+        parents.extend(path.ancestors().skip(1).map(Path::to_path_buf));
     }
     #[cfg(windows)]
     let mut files = Vec::new();
@@ -174,11 +172,11 @@ impl DeleteFile {
     ) -> Result<Vec<u8>, String> {
         use std::io::Read;
         let mut bytes = Vec::new();
-        (&self.0)
+        let read = (&self.0)
             .take((limit + 1) as u64)
             .read_to_end(&mut bytes)
             .map_err(|e| e.to_string())?;
-        if bytes.len() > limit {
+        if read > limit {
             return Err("Flash record bound".into());
         }
         Ok(bytes)
@@ -205,8 +203,8 @@ impl DeleteFile {
                 SetFileInformationByHandle(
                     self.0.as_raw_handle(),
                     FileDispositionInfo,
-                    &info as *const _ as *const _,
-                    std::mem::size_of_val(&info) as u32,
+                    (&raw const info).cast(),
+                    u32::try_from(size_of_val(&info)).map_err(|_size| "Disposition structure too large")?,
                 )
             } == 0
             {

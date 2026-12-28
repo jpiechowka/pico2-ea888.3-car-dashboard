@@ -39,8 +39,8 @@ fn candidate_observation_readings_never_address_accepted_rule_peaks_or_warnings(
     raw.controls.screens[0].buttons[0].tap = ControlAction::AcknowledgeWarnings;
     let accepted = validate(raw.clone()).unwrap();
     let mut model = AcquisitionModel::demo_configured(&accepted);
-    model.ingest_batch([3., 90., 95., 80., 30., 700., 13.8, 1.], 1000);
-    model.ingest_batch([4., 90., 95., 80., 30., 700., 13.8, 1.], 1001);
+    assert!(model.ingest_batch([3., 90., 95., 80., 30., 700., 13.8, 1.], 1000));
+    assert!(model.ingest_batch([4., 90., 95., 80., 30., 700., 13.8, 1.], 1001));
     let snapshot = model.snapshot();
     let before = snapshot;
     let mut ordinary = PresentationState::new();
@@ -94,7 +94,10 @@ fn canvas_failures_retry_exact_pending_bytes_and_never_complete_new_scratch() {
         buffer: BufferId::A,
         sequence: 1,
     };
-    p.render_simulation_submitted(&mut sim, token).unwrap();
+    assert_eq!(
+        p.render_simulation_submitted(&mut sim, token).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     let retained = p.rgba().to_vec();
     let old = sim.completed_warning();
     for failure in [
@@ -127,7 +130,10 @@ fn canvas_failures_retry_exact_pending_bytes_and_never_complete_new_scratch() {
         buffer: BufferId::A,
         sequence: 2,
     };
-    p.render_simulation_submitted(&mut sim, next).unwrap();
+    assert_eq!(
+        p.render_simulation_submitted(&mut sim, next).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     sim.restart(fixture());
     let mut called = false;
     assert!(
@@ -152,7 +158,10 @@ fn same_content_new_simulator_cannot_consume_previous_owners_pending_pixels() {
         buffer: BufferId::A,
         sequence: 1,
     };
-    preview.render_simulation_submitted(&mut old, token).unwrap();
+    assert_eq!(
+        preview.render_simulation_submitted(&mut old, token).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     let replacement = ControlSimulator::new(fixture());
     let mut called = false;
     assert!(
@@ -179,18 +188,21 @@ fn scenario_minmax_retains_raw_extrema_while_elapsed_display_is_smoothed() {
     let start = sim.now_ms();
     let mut p = Preview::new();
     sim.scenario_step(start).unwrap();
-    p.render_simulation(&sim).unwrap();
-    sim.inject(SimulationInput::Channel {
-        channel: Channel::Boost,
-        value: 10.,
-        at_ms: start + 250,
-    });
-    p.render_simulation(&sim).unwrap();
+    assert_eq!(p.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
+    assert_eq!(
+        sim.inject(SimulationInput::Channel {
+            channel: Channel::Boost,
+            value: 10.,
+            at_ms: start + 250,
+        }),
+        dashboard_configurator::simulator::InputOutcome::Accepted
+    );
+    assert_eq!(p.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
     let snap = sim.snapshot();
     assert_eq!(snap.sensor(SensorId::Boost).minimum(), Some(-1.));
     assert_eq!(snap.sensor(SensorId::Boost).maximum(), Some(10.));
     let mut fresh = Preview::new();
-    fresh.render_simulation(&sim).unwrap();
+    assert_eq!(fresh.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
     assert!(
         p.rgb565() != fresh.rgb565(),
         "retained elapsed smoothing must differ from a fresh raw display"
@@ -208,20 +220,26 @@ fn all_page_round_trips_equal_fresh_full_raster_and_inspection_reads_live_sample
     let snapshot = sim.snapshot();
     let mut reused = Preview::new();
     for _ in 0..6 {
-        reused.render_simulation(&sim).unwrap();
+        assert_eq!(reused.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
         let mut full = Preview::new();
-        full.render_simulation(&sim).unwrap();
+        assert_eq!(full.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
         assert!(reused.rgb565() == full.rgb565());
-        sim.tap(ButtonId::Y);
+        sim.tap(ButtonId::YGp15);
     }
     let mut editor = Editor::default();
-    editor
-        .set_raw(editor.field_token(), RawField::ControlHoldMilliseconds, "bad".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), RawField::ControlHoldMilliseconds, "bad".into()),
+        Ok(editor.revision())
+    );
     sim.inspect_invalid(editor.preview().config().controls);
     let accepted = sim.snapshot();
     let mut scratch = Preview::new();
-    scratch.render_inspection(&sim, editor.diagnostic().as_ref()).unwrap();
+    assert_eq!(
+        scratch
+            .render_inspection(&sim, editor.diagnostic().as_ref())
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert_eq!(
         scratch.snapshot().unwrap().sensor(SensorId::Boost).value(),
         snapshot.sensor(SensorId::Boost).value()
@@ -229,9 +247,9 @@ fn all_page_round_trips_equal_fresh_full_raster_and_inspection_reads_live_sample
     assert_eq!(sim.snapshot(), accepted);
     assert!(scratch.warning_page().is_none());
     sim.resume_accepted_bindings();
-    reused.render_simulation(&sim).unwrap();
+    assert_eq!(reused.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
     let mut full = Preview::new();
-    full.render_simulation(&sim).unwrap();
+    assert_eq!(full.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
     assert!(reused.rgb565() == full.rgb565());
 }
 
@@ -261,30 +279,37 @@ fn invalid_dashboard_off_masks_diagnostics_and_recovery_preserves_accepted_pendi
     };
     let pending_bytes = timing.render_simulation_submitted(&mut sim, token).unwrap().to_vec();
 
-    editor
-        .set_raw(editor.field_token(), RawField::ControlHoldMilliseconds, "bad".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), RawField::ControlHoldMilliseconds, "bad".into()),
+        Ok(editor.revision())
+    );
     let mut draft = editor.diagnostic().unwrap();
     // Also exercise the optional warning-palette paint after the widget pass.
     draft.config.warning_colors.foreground = Color(0x07E0);
     draft.config.warning_colors.background = Color(0x001F);
     sim.inspect_invalid(draft.config.controls);
     let mut scratch = Preview::new();
-    scratch.render_inspection(&sim, Some(&draft)).unwrap();
+    assert_eq!(
+        scratch.render_inspection(&sim, Some(&draft)).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert_eq!(
         &scratch.rgb565()[..2],
         &[0xF8, 0x00],
         "visible invalid watermark before Off"
     );
 
-    sim.hold(ButtonId::X); // Full -> Dim
-    sim.hold(ButtonId::X); // Dim -> Off, with feedback still visible
+    sim.hold(ButtonId::XGp14); // Full -> Dim
+    sim.hold(ButtonId::XGp14); // Dim -> Off, with feedback still visible
     assert_eq!(sim.display_session().page(), ControlPage::Dashboard);
     assert_eq!(sim.display_session().backlight().brightness(), Brightness::Off);
     assert!(sim.display_session().backlight().compare() > 0);
     sim.advance(2100);
     assert_eq!(sim.display_session().backlight().compare(), 0);
-    scratch.render_inspection(&sim, Some(&draft)).unwrap();
+    assert_eq!(
+        scratch.render_inspection(&sim, Some(&draft)).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert!(
         scratch.rgb565().iter().all(|byte| *byte == 0),
         "Off must mask widgets, palette and watermark"
@@ -301,7 +326,10 @@ fn invalid_dashboard_off_masks_diagnostics_and_recovery_preserves_accepted_pendi
     sim.recover(); // Protected held Y restores candidate Full.
     assert_eq!(sim.display_session().backlight().brightness(), Brightness::Full);
     assert!(sim.display_session().backlight().compare() > 0);
-    scratch.render_inspection(&sim, Some(&draft)).unwrap();
+    assert_eq!(
+        scratch.render_inspection(&sim, Some(&draft)).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert_eq!(
         &scratch.rgb565()[..2],
         &[0xF8, 0x00],
@@ -349,7 +377,7 @@ fn simulator_fps_modes_show_unavailable_without_device_transfer_measurements() {
 
     for orientation in [Orientation::Landscape, Orientation::Portrait] {
         let mut editor = Editor::default();
-        editor.apply(Edit::SetOrientation(orientation)).unwrap();
+        assert_eq!(editor.apply(Edit::SetOrientation(orientation)), Ok(editor.revision()));
         let mut sim = ControlSimulator::new(editor.preview().clone());
         let mut preview = Preview::new();
         let geometry = orientation.geometry();
@@ -365,33 +393,36 @@ fn simulator_fps_modes_show_unavailable_without_device_transfer_measurements() {
             (FpsMode::Combined, "--/-- AVG"),
             (FpsMode::Off, ""),
         ] {
-            sim.tap(ButtonId::X);
+            sim.tap(ButtonId::XGp14);
             sim.advance(2100);
             assert_eq!(sim.session().fps(), mode);
-            preview.render_simulation(&sim).unwrap();
+            assert_eq!(preview.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
             assert_eq!(preview.geometry(), geometry);
             let mut expected = Box::new(FrameBuffer::new());
             let mut display = St7789Renderer::with_geometry(&mut expected, geometry);
             display.fill_solid(&area, RED).unwrap();
-            Text::with_text_style(
-                label,
-                if portrait {
-                    Point::new(235, 7)
-                } else {
-                    Point::new(315, 17)
-                },
-                MonoTextStyle::new(
+            assert_eq!(
+                Text::with_text_style(
+                    label,
                     if portrait {
-                        &FONT_4X6
+                        Point::new(235, 7)
                     } else {
-                        dashboard_core::ui::LABEL_FONT
+                        Point::new(315, 17)
                     },
-                    WHITE,
-                ),
-                dashboard_core::ui::RIGHT_ALIGNED,
-            )
-            .draw(&mut display.clipped(&area))
-            .unwrap();
+                    MonoTextStyle::new(
+                        if portrait {
+                            &FONT_4X6
+                        } else {
+                            dashboard_core::ui::LABEL_FONT
+                        },
+                        WHITE,
+                    ),
+                    dashboard_core::ui::RIGHT_ALIGNED,
+                )
+                .draw(&mut display.clipped(&area))
+                .map(|cursor| cursor.y),
+                Ok(if portrait { 7 } else { 17 })
+            );
             for point in area.points() {
                 let index = (point.y as usize * usize::from(geometry.width()) + point.x as usize) * 2;
                 assert_eq!(
@@ -463,22 +494,25 @@ fn unapplied_candidate_simulation_matches_control_units_popup_fps_view_and_time(
     let candidate = proof.config();
     sim.inspect_candidate(proof.clone());
     assert_eq!(sim.display_session().view_id(), 9);
-    sim.tap(ButtonId::Y);
-    sim.tap(ButtonId::Y);
-    sim.tap(ButtonId::Y);
-    sim.tap(ButtonId::A);
+    sim.tap(ButtonId::YGp15);
+    sim.tap(ButtonId::YGp15);
+    sim.tap(ButtonId::YGp15);
+    sim.tap(ButtonId::AGp12);
     assert!(sim.display_session().boost_psi());
     assert!(matches!(sim.display_session().popup(), Some(Popup::BoostUnit(_))));
     let mut scratch = Preview::new();
     for transition in 0..5 {
         match transition {
-            1 => sim.advance(2100),    // Unit popup expires; PSI still applies.
-            2 => sim.tap(ButtonId::X), // Candidate FPS feedback/header.
-            3 => sim.rotate(1),        // Candidate selected view/name feedback.
-            4 => sim.advance(3100),    // View popup expires; time remains candidate time.
+            1 => sim.advance(2100),        // Unit popup expires; PSI still applies.
+            2 => sim.tap(ButtonId::XGp14), // Candidate FPS feedback/header.
+            3 => sim.rotate(1),            // Candidate selected view/name feedback.
+            4 => sim.advance(3100),        // View popup expires; time remains candidate time.
             _ => {}
         }
-        scratch.render_candidate_simulation(&sim, &proof).unwrap();
+        assert_eq!(
+            scratch.render_candidate_simulation(&sim, &proof).map(<[u8]>::len),
+            Ok(320 * 240 * 4)
+        );
         let session = sim.display_session();
         let snapshot = sim.snapshot();
         let now = sim.display_now_ms();
@@ -535,8 +569,8 @@ fn unapplied_candidate_simulation_matches_control_units_popup_fps_view_and_time(
 /// shared-page parity.
 fn borrowed_debug_data_and_actual_map_draw_into_existing_preview_without_simulator_submission() {
     use dashboard_core::debug_view::{DebugData, DebugPage};
-    let mut map = dashboard_config::ControlMap::default();
-    map.screens[dashboard_config::ControlPage::Debug.index()].buttons[0].tap = dashboard_config::ControlAction::Logs;
+    let mut map = ControlMap::default();
+    map.screens[ControlPage::Debug.index()].buttons[0].tap = ControlAction::Logs;
     let data = DebugData {
         source_status: Some("synthetic"),
         config_fault: Some(false),
@@ -592,7 +626,10 @@ fn dense_gauge_markers_and_legends_reach_the_browser_with_shared_framebuffer_par
             values: Some([1., 90., 80., 80., 30., 600., 12., 0.95]),
             ..Default::default()
         };
-        preview.render_appearance(&config, 1, options).unwrap();
+        assert_eq!(
+            preview.render_appearance(&config, 1, options).map(<[u8]>::len),
+            Ok(320 * 240 * 4)
+        );
         assert_exact_shared_scene(&preview, &config, 1, options);
         for color in [0x07E0_u16, 0x07FF, 0xF81F] {
             assert_eq!(
@@ -625,16 +662,19 @@ fn preview_observed_extrema_only_expand_until_rewind_or_sample_source_changes() 
     let mut preview = Preview::new();
     let mut bounds = [(f32::INFINITY, f32::NEG_INFINITY); 8];
     for sample_ms in (0..240_000).step_by(3_001) {
-        preview
-            .render(
-                &config,
-                1,
-                PreviewOptions {
-                    sample_ms,
-                    ..Default::default()
-                },
-            )
-            .unwrap();
+        assert_eq!(
+            preview
+                .render(
+                    &config,
+                    1,
+                    PreviewOptions {
+                        sample_ms,
+                        ..Default::default()
+                    },
+                )
+                .map(<[u8]>::len),
+            Ok(320 * 240 * 4)
+        );
         for (i, id) in SensorId::ALL.into_iter().enumerate() {
             let sensor = preview.snapshot().unwrap().sensor(id);
             let current = (sensor.minimum().unwrap(), sensor.maximum().unwrap());
@@ -645,17 +685,20 @@ fn preview_observed_extrema_only_expand_until_rewind_or_sample_source_changes() 
             bounds[i] = current;
         }
     }
-    preview
-        .render(
-            &config,
-            1,
-            PreviewOptions {
-                sample_ms: 0,
-                values: Some([1.0; 8]),
-                ..Default::default()
-            },
-        )
-        .unwrap();
+    assert_eq!(
+        preview
+            .render(
+                &config,
+                1,
+                PreviewOptions {
+                    sample_ms: 0,
+                    values: Some([1.0; 8]),
+                    ..Default::default()
+                },
+            )
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert_eq!(preview.snapshot().unwrap().sensor(SensorId::Boost).maximum(), Some(1.0));
 }
 
@@ -674,16 +717,19 @@ fn browser_samples_match_the_firmware_demo_generator_at_the_actual_rendered_time
         30 * 24 * 60 * 60 * 1000,
         u64::MAX - 118_001,
     ] {
-        preview
-            .render(
-                &config,
-                1,
-                PreviewOptions {
-                    sample_ms,
-                    ..Default::default()
-                },
-            )
-            .unwrap();
+        assert_eq!(
+            preview
+                .render(
+                    &config,
+                    1,
+                    PreviewOptions {
+                        sample_ms,
+                        ..Default::default()
+                    },
+                )
+                .map(<[u8]>::len),
+            Ok(320 * 240 * 4)
+        );
         let now = preview.rendered_at_ms().unwrap();
         let expected = dashboard_core::demo::values(now);
         for (sensor, value) in SensorId::ALL.into_iter().zip(expected) {
@@ -715,7 +761,7 @@ fn stress_sets_have_bounded_values_and_recover_to_the_shared_demo() {
                 boost_psi: psi,
                 ..Default::default()
             };
-            preview.render(&config, 1, options).unwrap();
+            assert_eq!(preview.render(&config, 1, options).map(<[u8]>::len), Ok(320 * 240 * 4));
             assert_exact_shared_scene(&preview, &config, 1, options);
         }
     }
@@ -825,7 +871,7 @@ fn assert_exact_shared_scene(
                 BLACK
             }
         }),
-        overlay: preview.warning_page().map(Overlay::Warnings),
+        overlay: preview.warning_page().map(Overlay::warnings),
     };
     let mut expected = Box::new(FrameBuffer::new());
     scene.draw_full(&mut St7789Renderer::new(&mut expected));
@@ -860,7 +906,7 @@ fn pixels_match_the_shared_renderer_for_both_units_and_warning_phases() {
             ..Default::default()
         },
     ] {
-        preview.render(&config, 1, options).unwrap();
+        assert_eq!(preview.render(&config, 1, options).map(<[u8]>::len), Ok(320 * 240 * 4));
         assert_exact_shared_scene(&preview, &config, 1, options);
     }
 }
@@ -875,19 +921,22 @@ fn psi_only_changes_boost_presentation_and_custom_samples_remain_canonical() {
         values: Some([1.8, 97.0, 89.0, 90.0, 32.0, 700.0, 13.8, 0.91]),
         ..Default::default()
     };
-    preview.render(&config, 1, options).unwrap();
+    assert_eq!(preview.render(&config, 1, options).map(<[u8]>::len), Ok(320 * 240 * 4));
     let bar = preview.rgba().to_vec();
     let snapshot = *preview.snapshot().unwrap();
-    preview
-        .render(
-            &config,
-            1,
-            PreviewOptions {
-                boost_psi: true,
-                ..options
-            },
-        )
-        .unwrap();
+    assert_eq!(
+        preview
+            .render(
+                &config,
+                1,
+                PreviewOptions {
+                    boost_psi: true,
+                    ..options
+                },
+            )
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert_ne!(preview.rgba(), bar);
     assert_eq!(preview.snapshot().unwrap(), &snapshot);
     assert_eq!(
@@ -916,7 +965,10 @@ fn psi_only_changes_boost_presentation_and_custom_samples_remain_canonical() {
 fn invalid_view_samples_and_time_preserve_the_last_complete_preview() {
     let config = fixture();
     let mut preview = Preview::new();
-    preview.render(&config, 1, PreviewOptions::default()).unwrap();
+    assert_eq!(
+        preview.render(&config, 1, PreviewOptions::default()).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     let bytes = preview.rgba().to_vec();
     let frame = preview.rgb565().to_vec();
     let snapshot = *preview.snapshot().unwrap();
@@ -996,16 +1048,19 @@ fn immediate_warning_demo_compresses_dwell_without_changing_the_export_document(
     let config = validate(config).unwrap();
     let before = config.clone();
     let mut preview = Preview::new();
-    preview
-        .render(
-            &config,
-            1,
-            PreviewOptions {
-                warnings: true,
-                ..Default::default()
-            },
-        )
-        .unwrap();
+    assert_eq!(
+        preview
+            .render(
+                &config,
+                1,
+                PreviewOptions {
+                    warnings: true,
+                    ..Default::default()
+                },
+            )
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     let snapshot = preview.snapshot().unwrap();
     let now = preview.rendered_at_ms().unwrap();
     for index in 0..4 {
@@ -1042,17 +1097,20 @@ fn warning_pages_use_configured_messages_modes_intervals_and_scope() {
         (0, 1, vec!["Warning 1", "Warning 2", "Warning 3"]),
         (500, 2, vec!["Warning 4"]),
     ] {
-        preview
-            .render(
-                &config,
-                1,
-                PreviewOptions {
-                    sample_ms,
-                    warnings: true,
-                    ..Default::default()
-                },
-            )
-            .unwrap();
+        assert_eq!(
+            preview
+                .render(
+                    &config,
+                    1,
+                    PreviewOptions {
+                        sample_ms,
+                        warnings: true,
+                        ..Default::default()
+                    },
+                )
+                .map(<[u8]>::len),
+            Ok(320 * 240 * 4)
+        );
         let page = preview.warning_page().unwrap();
         assert_eq!((page.number, page.total), (number, 2));
         assert_eq!(page.lines().iter().map(|s| s.as_str()).collect::<Vec<_>>(), names);
@@ -1060,30 +1118,36 @@ fn warning_pages_use_configured_messages_modes_intervals_and_scope() {
     let mut edit = config.config().clone();
     edit.warnings.scope = WarningScope::CurrentView;
     config = validate(edit).unwrap();
-    preview
-        .render(
-            &config,
-            1,
-            PreviewOptions {
-                sample_ms: 501,
-                warnings: true,
-                ..Default::default()
-            },
-        )
-        .unwrap();
+    assert_eq!(
+        preview
+            .render(
+                &config,
+                1,
+                PreviewOptions {
+                    sample_ms: 501,
+                    warnings: true,
+                    ..Default::default()
+                },
+            )
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     let page = preview.warning_page().unwrap();
     assert_eq!((page.number, page.total, page.lines().len()), (1, 1, 3));
-    preview
-        .render(
-            &config,
-            2,
-            PreviewOptions {
-                sample_ms: 502,
-                warnings: true,
-                ..Default::default()
-            },
-        )
-        .unwrap();
+    assert_eq!(
+        preview
+            .render(
+                &config,
+                2,
+                PreviewOptions {
+                    sample_ms: 502,
+                    warnings: true,
+                    ..Default::default()
+                },
+            )
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert_eq!(preview.warning_page().unwrap().lines()[0].as_str(), "Warning 4");
 }
 
@@ -1102,16 +1166,19 @@ fn warning_demo_preserves_threshold_enablement_and_synthetic_context_gates() {
     }
     let config = validate(config).unwrap();
     let mut preview = Preview::new();
-    preview
-        .render(
-            &config,
-            1,
-            PreviewOptions {
-                warnings: true,
-                ..Default::default()
-            },
-        )
-        .unwrap();
+    assert_eq!(
+        preview
+            .render(
+                &config,
+                1,
+                PreviewOptions {
+                    warnings: true,
+                    ..Default::default()
+                },
+            )
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert_eq!(
         preview.warning_page(),
         None,
@@ -1132,33 +1199,39 @@ fn warning_toggle_rewind_and_document_replacement_restart_paging() {
         (4002, true, Some(2)),
         (0, true, Some(1)),
     ] {
-        preview
-            .render(
-                &config,
-                1,
-                PreviewOptions {
-                    sample_ms,
-                    warnings,
-                    ..Default::default()
-                },
-            )
-            .unwrap();
+        assert_eq!(
+            preview
+                .render(
+                    &config,
+                    1,
+                    PreviewOptions {
+                        sample_ms,
+                        warnings,
+                        ..Default::default()
+                    },
+                )
+                .map(<[u8]>::len),
+            Ok(320 * 240 * 4)
+        );
         assert_eq!(preview.warning_page().map(|page| page.number), expected);
     }
     let mut changed = config.config().clone();
     changed.widgets[0].warning.message = "New message".try_into().unwrap();
     let changed = validate(changed).unwrap();
-    preview
-        .render(
-            &changed,
-            1,
-            PreviewOptions {
-                sample_ms: 2000,
-                warnings: true,
-                ..Default::default()
-            },
-        )
-        .unwrap();
+    assert_eq!(
+        preview
+            .render(
+                &changed,
+                1,
+                PreviewOptions {
+                    sample_ms: 2000,
+                    warnings: true,
+                    ..Default::default()
+                },
+            )
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert_eq!(preview.warning_page().unwrap().lines()[0].as_str(), "New message");
 }
 
@@ -1167,11 +1240,17 @@ fn warning_toggle_rewind_and_document_replacement_restart_paging() {
 fn clearing_view_removes_old_pixels_and_wide_layout_uses_exact_shared_scene() {
     let mut preview = Preview::new();
     let config = fixture();
-    preview.render(&config, 1, PreviewOptions::default()).unwrap();
+    assert_eq!(
+        preview.render(&config, 1, PreviewOptions::default()).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     let mut empty = config.config().clone();
     empty.widgets.clear();
     let empty = validate(empty).unwrap();
-    preview.render(&empty, 1, PreviewOptions::default()).unwrap();
+    assert_eq!(
+        preview.render(&empty, 1, PreviewOptions::default()).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert!(preview.rgb565()[26 * 320 * 2..].iter().all(|&byte| byte == 0));
     assert_exact_shared_scene(&preview, &empty, 1, PreviewOptions::default());
     let mut wide = empty.config().clone();
@@ -1200,7 +1279,10 @@ fn clearing_view_removes_old_pixels_and_wide_layout_uses_exact_shared_scene() {
         ))
         .unwrap();
     let wide = validate(wide).unwrap();
-    preview.render(&wide, 1, PreviewOptions::default()).unwrap();
+    assert_eq!(
+        preview.render(&wide, 1, PreviewOptions::default()).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert_exact_shared_scene(&preview, &wide, 1, PreviewOptions::default());
 }
 
@@ -1261,7 +1343,7 @@ fn simulation_preview_borrows_persistent_samples_and_uses_real_dwell() {
     let mut preview = Preview::new();
     for (elapsed, expected) in [(0, Status::Pending), (250, Status::Pending), (500, Status::Active)] {
         sim.advance_to(start + elapsed, Some([2., 90., 95., 80., 30., 700., 13.8, 1.]));
-        preview.render_simulation(&sim).unwrap();
+        assert_eq!(preview.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
         assert_eq!(preview.mode(), PreviewMode::Simulation);
         assert_eq!(preview.snapshot(), Some(&sim.snapshot()));
         assert_eq!(
@@ -1275,12 +1357,15 @@ fn simulation_preview_borrows_persistent_samples_and_uses_real_dwell() {
     assert!(preview.warning_page().is_some());
     assert_eq!(preview.snapshot().unwrap().sensors[0].history().count(), 1);
     sim.advance_to(start + 1_000_000, None);
-    preview.render_simulation(&sim).unwrap();
+    assert_eq!(preview.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
     assert_eq!(preview.snapshot().unwrap().sequence, 6);
     assert_eq!(preview.warning_page(), None);
-    preview
-        .render_appearance(sim.config(), 1, PreviewOptions::default())
-        .unwrap();
+    assert_eq!(
+        preview
+            .render_appearance(sim.config(), 1, PreviewOptions::default())
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert_eq!(preview.mode(), PreviewMode::Appearance);
 }
 
@@ -1294,10 +1379,15 @@ fn appearance_history_stays_fixed_work_for_every_duration_and_has_its_own_origin
         raw.history_seconds = [seconds; 8];
         let cfg = validate(raw).unwrap();
         let mut live = AcquisitionModel::demo_configured(&cfg);
-        live.ingest_batch([1.; 8], 0);
+        assert!(live.ingest_batch([1.; 8], 0));
         let live_snapshot = live.snapshot();
         let mut preview = Preview::new();
-        preview.render_appearance(&cfg, 1, PreviewOptions::default()).unwrap();
+        assert_eq!(
+            preview
+                .render_appearance(&cfg, 1, PreviewOptions::default())
+                .map(<[u8]>::len),
+            Ok(320 * 240 * 4)
+        );
         assert_eq!(preview.mode(), PreviewMode::Appearance);
         let generated = preview.snapshot().unwrap();
         assert_eq!(generated.sequence, 122, "fixed 60+1 scalar and cylinder batches");
@@ -1324,21 +1414,30 @@ fn appearance_history_stays_fixed_work_for_every_duration_and_has_its_own_origin
 /// Appearance smoothing survives reconstruction, rejects invalid samples atomically, preserves equal-time output and
 /// resets on time reversal.
 fn appearance_smoothing_continues_across_synthetic_owners_and_rejection_is_atomic() {
-    let mut raw = dashboard_config::default_config();
+    let mut raw = default_config();
     raw.widgets[0].advanced.smoothing_ms = 1000;
-    let config = dashboard_config::validate(raw).unwrap();
+    let config = validate(raw).unwrap();
     let mut preview = Preview::new();
     let mut options = PreviewOptions {
         values: Some([0., 90., 80., 80., 30., 600., 12., 1.]),
         ..Default::default()
     };
-    preview.render_appearance(&config, 1, options).unwrap();
+    assert_eq!(
+        preview.render_appearance(&config, 1, options).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     options.sample_ms = 100;
     options.values.as_mut().unwrap()[0] = 1.;
-    preview.render_appearance(&config, 1, options).unwrap();
+    assert_eq!(
+        preview.render_appearance(&config, 1, options).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     let smooth = preview.rgb565().to_vec();
     let mut fresh = Preview::new();
-    fresh.render_appearance(&config, 1, options).unwrap();
+    assert_eq!(
+        fresh.render_appearance(&config, 1, options).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert!(smooth != fresh.rgb565(), "appearance reconstruction reset the filter");
     let rgba = preview.rgba().to_vec();
     let before_revision = preview.snapshot().unwrap().publication_identity();
@@ -1350,12 +1449,21 @@ fn appearance_smoothing_continues_across_synthetic_owners_and_rejection_is_atomi
     assert!(preview.rgba() == rgba);
     assert_eq!(preview.snapshot().unwrap().publication_identity(), before_revision);
     // Duplicate-time successful rendering is still the same prepared value.
-    preview.render_appearance(&config, 1, options).unwrap();
+    assert_eq!(
+        preview.render_appearance(&config, 1, options).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert!(preview.rgb565() == smooth);
     // Backward visual time starts a new trajectory at the fresh input.
     options.sample_ms = 50;
-    preview.render_appearance(&config, 1, options).unwrap();
-    fresh.render_appearance(&config, 1, options).unwrap();
+    assert_eq!(
+        preview.render_appearance(&config, 1, options).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
+    assert_eq!(
+        fresh.render_appearance(&config, 1, options).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert!(preview.rgb565() == fresh.rgb565());
 }
 
@@ -1370,30 +1478,33 @@ fn simulation_owner_replacement_and_mode_config_view_reset_never_adopt_old_filte
     let mut sim = ControlSimulator::new(cfg.clone());
     let mut preview = Preview::new();
     sim.advance_to(SAMPLE_START_MS + 1, Some([0., 90., 80., 80., 30., 600., 12., 1.]));
-    preview.render_simulation(&sim).unwrap();
+    assert_eq!(preview.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
     sim.advance_to(SAMPLE_START_MS + 101, Some([1., 90., 80., 80., 30., 600., 12., 1.]));
-    preview.render_simulation(&sim).unwrap();
+    assert_eq!(preview.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
     let filtered = preview.rgb565().to_vec();
     let mut fresh = Preview::new();
-    fresh.render_simulation(&sim).unwrap();
+    assert_eq!(fresh.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
     assert!(filtered != fresh.rgb565());
     sim.restart(cfg.clone());
     sim.advance_to(SAMPLE_START_MS + 101, Some([1., 90., 80., 80., 30., 600., 12., 1.]));
-    preview.render_simulation(&sim).unwrap();
-    fresh.render_simulation(&sim).unwrap();
+    assert_eq!(preview.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
+    assert_eq!(fresh.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
     assert!(preview.rgb565() == fresh.rgb565());
     // Switching through appearance cannot lend its trajectory back to Simulation.
-    preview
-        .render_appearance(
-            &cfg,
-            1,
-            PreviewOptions {
-                values: Some([0., 90., 80., 80., 30., 600., 12., 1.]),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-    preview.render_simulation(&sim).unwrap();
+    assert_eq!(
+        preview
+            .render_appearance(
+                &cfg,
+                1,
+                PreviewOptions {
+                    values: Some([0., 90., 80., 80., 30., 600., 12., 1.]),
+                    ..Default::default()
+                },
+            )
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
+    assert_eq!(preview.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
     assert!(preview.rgb565() == fresh.rgb565());
     // Changing immutable config at the same time also starts at raw current.
     raw.widgets[0].advanced.readout = Readout::Kpa;
@@ -1403,9 +1514,15 @@ fn simulation_owner_replacement_and_mode_config_view_reset_never_adopt_old_filte
         values: Some([1., 90., 80., 80., 30., 600., 12., 1.]),
         ..Default::default()
     };
-    preview.render_appearance(&changed, 1, options).unwrap();
+    assert_eq!(
+        preview.render_appearance(&changed, 1, options).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     fresh = Preview::new();
-    fresh.render_appearance(&changed, 1, options).unwrap();
+    assert_eq!(
+        fresh.render_appearance(&changed, 1, options).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert!(preview.rgb565() == fresh.rgb565());
 }
 
@@ -1419,21 +1536,21 @@ fn hidden_control_page_round_trip_without_intermediate_render_snaps_same_view() 
     let mut sim = ControlSimulator::new(validate(raw).unwrap());
     let mut preview = Preview::new();
     sim.advance_to(SAMPLE_START_MS + 1, Some([0., 90., 80., 80., 30., 600., 12., 1.]));
-    preview.render_simulation(&sim).unwrap();
+    assert_eq!(preview.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
     sim.advance_to(SAMPLE_START_MS + 101, Some([1., 90., 80., 80., 30., 600., 12., 1.]));
-    preview.render_simulation(&sim).unwrap();
-    sim.tap(ButtonId::Y);
+    assert_eq!(preview.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
+    sim.tap(ButtonId::YGp15);
     assert_eq!(sim.session().page(), Page::Debug);
-    sim.tap(ButtonId::Y);
+    sim.tap(ButtonId::YGp15);
     assert_eq!(sim.session().page(), Page::Logs);
-    sim.tap(ButtonId::Y);
+    sim.tap(ButtonId::YGp15);
     assert_eq!(sim.session().page(), Page::Dashboard);
     assert_eq!(sim.session().view_id(), 1);
     assert!(sim.now_ms() - SAMPLE_START_MS < 5000);
     sim.advance_to(sim.now_ms() + 1, Some([1., 90., 80., 80., 30., 600., 12., 1.]));
-    preview.render_simulation(&sim).unwrap();
+    assert_eq!(preview.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
     let mut fresh = Preview::new();
-    fresh.render_simulation(&sim).unwrap();
+    assert_eq!(fresh.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
     assert!(
         preview.rgb565() == fresh.rgb565(),
         "hidden cells resumed their old trajectory"
@@ -1460,17 +1577,17 @@ fn hidden_view_round_trip_without_intermediate_render_snaps_original_widgets() {
     let mut sim = ControlSimulator::new(validate(raw).unwrap());
     let mut preview = Preview::new();
     sim.advance_to(SAMPLE_START_MS + 1, Some([0., 90., 80., 80., 30., 600., 12., 1.]));
-    preview.render_simulation(&sim).unwrap();
+    assert_eq!(preview.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
     sim.advance_to(SAMPLE_START_MS + 101, Some([1., 90., 80., 80., 30., 600., 12., 1.]));
-    preview.render_simulation(&sim).unwrap();
+    assert_eq!(preview.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
     sim.rotate(1);
     assert_eq!(sim.session().view_id(), 2);
     sim.rotate(-1);
     assert_eq!(sim.session().view_id(), 1);
     sim.advance_to(sim.now_ms() + 1, Some([1., 90., 80., 80., 30., 600., 12., 1.]));
-    preview.render_simulation(&sim).unwrap();
+    assert_eq!(preview.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
     let mut fresh = Preview::new();
-    fresh.render_simulation(&sim).unwrap();
+    assert_eq!(fresh.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
     assert!(
         preview.rgb565() == fresh.rgb565(),
         "hidden widgets resumed an old trajectory"
@@ -1484,7 +1601,7 @@ fn same_batch_view_round_trip_snaps_existing_trajectory_without_changing_acquisi
     use dashboard_configurator::simulator::{ControlSimulator, SAMPLE_START_MS};
     let mut raw = default_config();
     raw.widgets[0].advanced.smoothing_ms = 5000;
-    raw.controls.screens[0].encoder_click = dashboard_config::ControlAction::NextView;
+    raw.controls.screens[0].encoder_click = ControlAction::NextView;
     raw.views
         .push(View {
             orientation: None,
@@ -1499,11 +1616,11 @@ fn same_batch_view_round_trip_snaps_existing_trajectory_without_changing_acquisi
     let mut sim = ControlSimulator::new(validate(raw).unwrap());
     let mut preview = Preview::new();
     sim.advance_to(SAMPLE_START_MS + 1, Some([0., 90., 80., 80., 30., 600., 12., 1.]));
-    preview.render_simulation(&sim).unwrap();
+    assert_eq!(preview.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
     sim.advance_to(SAMPLE_START_MS + 101, Some([1., 90., 80., 80., 30., 600., 12., 1.]));
-    preview.render_simulation(&sim).unwrap();
+    assert_eq!(preview.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
     let mut fresh = Preview::new();
-    fresh.render_simulation(&sim).unwrap();
+    assert_eq!(fresh.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
     assert!(
         preview.rgb565() != fresh.rgb565(),
         "must establish a filtered trajectory"
@@ -1531,8 +1648,8 @@ fn same_batch_view_round_trip_snaps_existing_trajectory_without_changing_acquisi
         );
     }
     assert!(sim.now_ms() - SAMPLE_START_MS < 5000);
-    preview.render_simulation(&sim).unwrap();
-    fresh.render_simulation(&sim).unwrap();
+    assert_eq!(preview.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
+    assert_eq!(fresh.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
     assert!(
         preview.rgb565() == fresh.rgb565(),
         "same-batch view round trip retained smoothing"
@@ -1551,23 +1668,26 @@ fn shared_blink_boundaries_match_appearance_simulation_and_palette() {
     let mut preview = Preview::new();
     let mut sim = ControlSimulator::new(config.clone());
     let start = sim.now_ms();
-    sim.advance_to(start, Some(dashboard_configurator::preview::WARNING_VALUES));
+    sim.advance_to(start, Some(WARNING_VALUES));
     for elapsed in [1, 199, 200, 201, 399, 400, 401, 599, 600] {
         let expected = dashboard_core::animations::blink_on(elapsed);
-        sim.advance_to(start + elapsed, Some(dashboard_configurator::preview::WARNING_VALUES));
-        preview.render_simulation(&sim).unwrap();
+        sim.advance_to(start + elapsed, Some(WARNING_VALUES));
+        assert_eq!(preview.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
         assert_eq!(preview.warning_page().unwrap().blink, expected);
-        preview
-            .render_appearance(
-                &config,
-                1,
-                PreviewOptions {
-                    sample_ms: elapsed,
-                    warnings: true,
-                    ..Default::default()
-                },
-            )
-            .unwrap();
+        assert_eq!(
+            preview
+                .render_appearance(
+                    &config,
+                    1,
+                    PreviewOptions {
+                        sample_ms: elapsed,
+                        warnings: true,
+                        ..Default::default()
+                    },
+                )
+                .map(<[u8]>::len),
+            Ok(320 * 240 * 4)
+        );
         assert_eq!(preview.warning_page().unwrap().blink, expected);
         assert_exact_shared_scene(
             &preview,
@@ -1580,17 +1700,20 @@ fn shared_blink_boundaries_match_appearance_simulation_and_palette() {
             },
         );
     }
-    preview
-        .render_appearance(
-            &config,
-            1,
-            PreviewOptions {
-                warnings: false,
-                sample_ms: 400,
-                ..Default::default()
-            },
-        )
-        .unwrap();
+    assert_eq!(
+        preview
+            .render_appearance(
+                &config,
+                1,
+                PreviewOptions {
+                    warnings: false,
+                    sample_ms: 400,
+                    ..Default::default()
+                },
+            )
+            .map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert!(preview.warning_page().is_none());
 }
 
@@ -1611,17 +1734,20 @@ fn diagnostic_palette_uses_shared_phase_at_boundaries_and_long_skip() {
     };
     let mut preview = Preview::new();
     for elapsed in [199, 200, 399, 400, 120_599, 120_600] {
-        preview
-            .render_diagnostic(
-                &c,
-                &draft,
-                1,
-                PreviewOptions {
-                    sample_ms: elapsed,
-                    ..Default::default()
-                },
-            )
-            .unwrap();
+        assert_eq!(
+            preview
+                .render_diagnostic(
+                    &c,
+                    &draft,
+                    1,
+                    PreviewOptions {
+                        sample_ms: elapsed,
+                        ..Default::default()
+                    },
+                )
+                .map(<[u8]>::len),
+            Ok(320 * 240 * 4)
+        );
         let color = if dashboard_core::animations::blink_on(elapsed) {
             colors.background
         } else {
@@ -1642,21 +1768,21 @@ fn simulation_feedback_expiry_selects_warning_in_the_same_preparation() {
     }
     let mut sim = ControlSimulator::new(validate(raw).unwrap());
     let start = sim.now_ms();
-    sim.advance_to(start, Some(dashboard_configurator::preview::WARNING_VALUES));
-    sim.advance_to(start + 1, Some(dashboard_configurator::preview::WARNING_VALUES));
-    sim.tap(ButtonId::A);
+    sim.advance_to(start, Some(WARNING_VALUES));
+    sim.advance_to(start + 1, Some(WARNING_VALUES));
+    sim.tap(ButtonId::AGp12);
     let expires = sim.session().popup().unwrap().start_time() + 3000;
-    sim.advance_to(expires, Some(dashboard_configurator::preview::WARNING_VALUES));
-    sim.advance_to(expires + 1, Some(dashboard_configurator::preview::WARNING_VALUES));
+    sim.advance_to(expires, Some(WARNING_VALUES));
+    sim.advance_to(expires + 1, Some(WARNING_VALUES));
     // A second action creates feedback with all alarms freshly active.
-    sim.tap(ButtonId::A);
+    sim.tap(ButtonId::AGp12);
     let expires = sim.session().popup().unwrap().start_time() + 3000;
     for now in (sim.now_ms() + 100..expires).step_by(100) {
-        sim.advance_to(now, Some(dashboard_configurator::preview::WARNING_VALUES));
+        sim.advance_to(now, Some(WARNING_VALUES));
     }
-    sim.advance_to(expires, Some(dashboard_configurator::preview::WARNING_VALUES));
+    sim.advance_to(expires, Some(WARNING_VALUES));
     assert!(sim.session().popup().is_none());
     let mut preview = Preview::new();
-    preview.render_simulation(&sim).unwrap();
+    assert_eq!(preview.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
     assert!(preview.warning_page().is_some());
 }

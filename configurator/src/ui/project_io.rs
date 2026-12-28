@@ -11,7 +11,7 @@ use super::idb::{CURRENT, PROJECTS as STORE, database, request, settled};
 use super::*;
 /// Per-UI restore/save serialization and optimistic stored-record conflict state.
 #[derive(Clone, Copy)]
-pub struct State {
+pub(super) struct State {
     /// Initial restore finished, including unavailable/corrupt outcomes; saves may now start.
     pub ready: RwSignal<bool>,
     /// This UI currently owns one restore/save operation.
@@ -23,7 +23,7 @@ pub struct State {
 }
 impl State {
     /// Returns unready, idle storage state with no queued save or expected stored envelope.
-    pub fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             ready: RwSignal::new(false),
             busy: RwSignal::new(false),
@@ -58,7 +58,7 @@ fn envelope(record: &JsValue) -> Result<Option<String>, JsValue> {
 /// and ready; corrupt/late records retain current edits and expose a replacement conflict.
 /// Storage failure reports unavailability, marks initialization ready and may service a
 /// queued save. Disposed UI suppresses completion; persistent bytes are never repaired here.
-pub fn restore(ui: Ui) {
+pub(super) fn restore(ui: Ui) {
     let stamp = ui.editor.with_untracked(Editor::stamp);
     ui.project_store.busy.set(true);
     spawn_local(async move {
@@ -190,23 +190,29 @@ async fn write(
     let read = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
         if ui.editor.try_with_untracked(|e| e.save_is_current(token)) != Some(true) {
             result.set(WriteOutcome::Stale);
-            let _ = transaction.abort();
+            if transaction.abort().is_err() {
+                browser_warning("Browser transaction abort unavailable");
+            };
             return;
         }
         let previous = observed.result().and_then(|r| envelope(&r));
         if !replace && previous.as_ref().ok() != Some(&base) {
             result.set(WriteOutcome::Conflict);
-            let _ = transaction.abort();
+            if transaction.abort().is_err() {
+                browser_warning("Browser transaction abort unavailable");
+            };
             return;
         }
         match put_store.put_with_key(&record, &CURRENT.into()) {
             Ok(_) => result.set(WriteOutcome::Written),
             Err(_) => {
-                let _ = transaction.abort();
+                if transaction.abort().is_err() {
+                    browser_warning("Browser transaction abort unavailable");
+                };
             }
         }
     });
-    let _read = super::idb::SuccessHandler::new(get, read);
+    let _read = idb::SuccessHandler::new(get, read);
     let completed = settled(&tx).await;
     if completed.is_err() && outcome.get() == WriteOutcome::Written {
         outcome.set(WriteOutcome::Failed);
@@ -219,7 +225,7 @@ async fn write(
 /// references pinned through transaction completion and acknowledges only the captured token.
 /// Failure retains current/stored work as observed and requests export/reload; completion
 /// may queue the newest save unless a cross-tab conflict blocks it.
-pub fn save(
+pub(super) fn save(
     ui: Ui,
     replace: bool,
 ) {
@@ -248,10 +254,16 @@ pub fn save(
                 .encode(ExportMode::ConvertedOnly)
                 .map_err(|_| JsValue::NULL)?;
             let record = js_sys::Object::new();
-            js_sys::Reflect::set(&record, &"envelope".into(), &text.clone().into())?;
-            js_sys::Reflect::set(&record, &"project".into(), &js_sys::Uint8Array::from(bytes.as_slice()))?;
+            if !js_sys::Reflect::set(&record, &"envelope".into(), &text.clone().into())? {
+                return Err("Browser rejected property assignment".into());
+            };
+            if !js_sys::Reflect::set(&record, &"project".into(), &js_sys::Uint8Array::from(bytes.as_slice()))? {
+                return Err("Browser rejected property assignment".into());
+            };
             if let Some(reference) = snapshot.project().artwork().and_then(|a| a.original_reference()) {
-                js_sys::Reflect::set(&record, &"original".into(), &reference.key().into())?;
+                if !js_sys::Reflect::set(&record, &"original".into(), &reference.key().into())? {
+                    return Err("Browser rejected property assignment".into());
+                };
             }
             originals::locked(async move {
                 // Keep this immutable capture pinned through the transaction completion.
@@ -317,7 +329,7 @@ pub fn save(
 /// converted-only mode excludes originals without removing them from Studio. Later edits
 /// do not change the captured export. Admission, source and download failures show notices;
 /// a started browser download is not proof the user saved the file.
-pub fn export(
+pub(super) fn export(
     ui: Ui,
     mode: ExportMode,
 ) {
@@ -403,9 +415,11 @@ pub(super) async fn browser_cases(ui: Ui) -> Result<(), JsValue> {
     use super::browser_tests::until;
     let db = database().await?;
     let record = js_sys::Object::new();
-    js_sys::Reflect::set(&record, &"envelope".into(), &"external-writer".into())?;
+    if !js_sys::Reflect::set(&record, &"envelope".into(), &"external-writer".into())? {
+        return Err("Browser rejected property assignment".into());
+    };
     let tx = db.transaction_with_str_and_mode(STORE, web_sys::IdbTransactionMode::Readwrite)?;
-    tx.object_store(STORE)?.put_with_key(&record, &CURRENT.into())?;
+    drop(tx.object_store(STORE)?.put_with_key(&record, &CURRENT.into())?);
     settled(&tx).await?;
     let snapshot = Editor::default().begin_save().unwrap();
     let outcome = write(&db, ui, snapshot.token(), None, false, record.clone().into()).await?;
@@ -435,7 +449,9 @@ pub(super) async fn browser_cases(ui: Ui) -> Result<(), JsValue> {
                 .into(),
         )
     });
-    js_sys::Reflect::set(&prototype, &"put".into(), fail.as_ref())?;
+    if !js_sys::Reflect::set(&prototype, &"put".into(), fail.as_ref())? {
+        return Err("Browser rejected property assignment".into());
+    };
     let failed = write(
         &db,
         ui,
@@ -445,7 +461,9 @@ pub(super) async fn browser_cases(ui: Ui) -> Result<(), JsValue> {
         js_sys::Object::new().into(),
     )
     .await;
-    js_sys::Reflect::set(&prototype, &"put".into(), &old_put)?;
+    if !js_sys::Reflect::set(&prototype, &"put".into(), &old_put)? {
+        return Err("Browser rejected property assignment".into());
+    };
     if failed? != WriteOutcome::Failed {
         return Err("quota failure reported saved".into());
     }
@@ -462,27 +480,34 @@ pub(super) async fn browser_cases(ui: Ui) -> Result<(), JsValue> {
         return Err("invalid restore replaced accepted editor or hid conflict".into());
     }
     let tx = db.transaction_with_str_and_mode(STORE, web_sys::IdbTransactionMode::Readwrite)?;
-    tx.object_store(STORE)?.delete(&CURRENT.into())?;
+    drop(tx.object_store(STORE)?.delete(&CURRENT.into())?);
     settled(&tx).await?;
     // A valid restore finishing after a user edit must keep that newer edit.
     let mut saved = None;
     ui.editor.update(|e| saved = Some(e.begin_save().unwrap()));
     let saved = saved.unwrap();
     let valid = js_sys::Object::new();
-    js_sys::Reflect::set(&valid, &"envelope".into(), &saved.json().into())?;
+    if !js_sys::Reflect::set(&valid, &"envelope".into(), &saved.json().into())? {
+        return Err("Browser rejected property assignment".into());
+    };
     let bytes = saved.project().encode(ExportMode::ConvertedOnly).unwrap();
-    js_sys::Reflect::set(&valid, &"project".into(), &js_sys::Uint8Array::from(bytes.as_slice()))?;
+    if !js_sys::Reflect::set(&valid, &"project".into(), &js_sys::Uint8Array::from(bytes.as_slice()))? {
+        return Err("Browser rejected property assignment".into());
+    };
     let tx = db.transaction_with_str_and_mode(STORE, web_sys::IdbTransactionMode::Readwrite)?;
-    tx.object_store(STORE)?.put_with_key(&valid, &CURRENT.into())?;
+    drop(tx.object_store(STORE)?.put_with_key(&valid, &CURRENT.into())?);
     settled(&tx).await?;
     restore(ui);
     ui.editor.update(|e| {
-        e.set_raw(
-            e.field_token(),
-            RawField::ViewName(e.selection().view),
-            "Newer edit".into(),
-        )
-        .unwrap();
+        assert_eq!(
+            e.set_raw(
+                e.field_token(),
+                RawField::ViewName(e.selection().view),
+                "Newer edit".into(),
+            )
+            .unwrap(),
+            e.revision()
+        );
     });
     let newer = ui.editor.with_untracked(Editor::accepted_config_key);
     until(|| !ui.project_store.busy.get_untracked()).await;
@@ -490,7 +515,7 @@ pub(super) async fn browser_cases(ui: Ui) -> Result<(), JsValue> {
         return Err("late restore replaced current edits".into());
     }
     let tx = db.transaction_with_str_and_mode(STORE, web_sys::IdbTransactionMode::Readwrite)?;
-    tx.object_store(STORE)?.delete(&CURRENT.into())?;
+    drop(tx.object_store(STORE)?.delete(&CURRENT.into())?);
     settled(&tx).await?;
     db.close();
     ui.conflict.set(false);

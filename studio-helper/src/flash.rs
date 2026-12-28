@@ -132,12 +132,12 @@ pub(crate) fn run(
     let mut journal = None;
     let mut outcome = WriteOutcome::NotStarted;
     let mut exit = None;
-    let result = (|| {
+    let mut result = (|| {
         cancellation(process)?;
         let lease = artifact.verify_lease()?;
         transition(FirmwareStage::Prerequisites, StageState::Succeeded)?;
         transition(FirmwareStage::Validation, StageState::Running)?;
-        artifact.verify_lease()?;
+        artifact.check_lease()?;
         transition(FirmwareStage::Validation, StageState::Succeeded)?;
         transition(FirmwareStage::DeviceSelection, StageState::Running)?;
         fresh(process, repo, session, device, inspection)?;
@@ -167,7 +167,7 @@ pub(crate) fn run(
                 fresh(process, repo, session, device, inspection)?;
                 cancellation(process)?;
             }
-            artifact.verify_lease()?;
+            artifact.check_lease()?;
             if command == Command::Reboot {
                 journal.as_mut().unwrap().publish("reboot_armed", outcome, exit)?;
             }
@@ -225,10 +225,12 @@ pub(crate) fn run(
             }
         }))
     })();
-    if result.is_err()
+    if let Err(reason) = &mut result
         && let Some(journal) = &mut journal
+        && let Err(journal_error) = journal.publish("interrupted", outcome, exit)
     {
-        let _ = journal.publish("interrupted", outcome, exit);
+        reason.push_str("; failed to retain interruption evidence: ");
+        reason.push_str(&journal_error);
     }
     result.map_err(|reason| {
         Failure {

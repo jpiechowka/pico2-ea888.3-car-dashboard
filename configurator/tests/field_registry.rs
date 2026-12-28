@@ -48,7 +48,12 @@ fn query_overflow_preserves_previous_unicode_query_and_stale_result_rejects() {
     let stamp = editor.stamp();
     let handle = editor.open_json().unwrap();
     let text = editor.json_draft().unwrap().text().to_string();
-    editor.set_json_text(handle, text).unwrap();
+    let parse_token = editor.set_json_text(handle, text).unwrap();
+    assert!(
+        editor
+            .json_draft()
+            .is_some_and(|draft| draft.is_current_parse(parse_token))
+    );
     assert_eq!(editor.stamp(), stamp);
     assert!(Registry::resolve(&editor, target).is_err());
 }
@@ -105,10 +110,10 @@ fn registry_has_each_editable_descriptor_once_and_unique_numeric_dom_ids() {
         WidgetField::WarningClearHigh,
         WidgetField::WarningSnoozeSeconds,
     ] {
-        expected.insert(Registry::raw_key(RawField::Widget(1, field)));
+        assert!(expected.insert(Registry::raw_key(RawField::Widget(1, field))));
     }
     for role in ColorRole::ALL {
-        expected.insert(Registry::raw_key(RawField::Widget(1, WidgetField::Color(role))));
+        assert!(expected.insert(Registry::raw_key(RawField::Widget(1, WidgetField::Color(role)))));
     }
     for field in [
         FuelField::Ratio,
@@ -119,7 +124,7 @@ fn registry_has_each_editable_descriptor_once_and_unique_numeric_dom_ids() {
         FuelField::EthanolDensity,
         FuelField::ReferenceCelsius,
     ] {
-        expected.insert(Registry::raw_key(RawField::Fuel(field)));
+        assert!(expected.insert(Registry::raw_key(RawField::Fuel(field))));
     }
     for field in [
         SourceField::Request,
@@ -127,7 +132,7 @@ fn registry_has_each_editable_descriptor_once_and_unique_numeric_dom_ids() {
         SourceField::PollMilliseconds,
         SourceField::FreshnessMilliseconds,
     ] {
-        expected.insert(Registry::raw_key(RawField::Source(Channel::Boost, field)));
+        assert!(expected.insert(Registry::raw_key(RawField::Source(Channel::Boost, field))));
     }
     for field in [
         LedField::Color,
@@ -135,7 +140,7 @@ fn registry_has_each_editable_descriptor_once_and_unique_numeric_dom_ids() {
         LedField::Period,
         LedField::OnPercent,
     ] {
-        expected.insert(Registry::raw_key(RawField::Led { warning: false, field }));
+        assert!(expected.insert(Registry::raw_key(RawField::Led { warning: false, field })));
     }
     for field in [
         RawField::ViewName(0),
@@ -145,7 +150,7 @@ fn registry_has_each_editable_descriptor_once_and_unique_numeric_dom_ids() {
         RawField::WarningColor { foreground: true },
         RawField::WarningColor { foreground: false },
     ] {
-        expected.insert(Registry::raw_key(field));
+        assert!(expected.insert(Registry::raw_key(field)));
     }
     for field in [
         BleField::Address,
@@ -153,7 +158,7 @@ fn registry_has_each_editable_descriptor_once_and_unique_numeric_dom_ids() {
         BleField::ResponseTimeout,
         BleField::PollGap,
     ] {
-        expected.insert(Registry::raw_key(RawField::Ble(field)));
+        assert!(expected.insert(Registry::raw_key(RawField::Ble(field))));
     }
     for key in [
         FieldKey::BleEnabled,
@@ -206,7 +211,7 @@ fn registry_has_each_editable_descriptor_once_and_unique_numeric_dom_ids() {
         FieldKey::LedLogs,
         FieldKey::LedBacklight,
     ] {
-        expected.insert(key);
+        assert!(expected.insert(key));
     }
     assert_eq!(keys, expected, "complete raw and typed binding inventory");
     // Independent families: typed settings, raw fields, D2-D7 and all palette roles.
@@ -279,7 +284,7 @@ fn forged_scope_and_absent_band_never_resolve_and_raw_target_stays_authentic() {
         Registry::target(
             &editor,
             FieldKey::LedSync,
-            TargetOwner::Button(ControlPage::Dashboard, ButtonId::A)
+            TargetOwner::Button(ControlPage::Dashboard, ButtonId::AGp12)
         )
         .is_err()
     );
@@ -287,14 +292,15 @@ fn forged_scope_and_absent_band_never_resolve_and_raw_target_stays_authentic() {
         Registry::target(
             &editor,
             FieldKey::ControlHold,
-            TargetOwner::Button(ControlPage::Logs, ButtonId::Y)
+            TargetOwner::Button(ControlPage::Logs, ButtonId::YGp15)
         )
         .is_err()
     );
     assert!(Registry::target(&editor, FieldKey::BandLabel, TargetOwner::Band(0, 0)).is_err());
-    editor
-        .set_raw(editor.field_token(), RawField::ControlHoldMilliseconds, "bad".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), RawField::ControlHoldMilliseconds, "bad".into()),
+        Ok(editor.revision())
+    );
     let target = Registry::retained_raw_target(&editor, 0, TargetOwner::Root).unwrap();
     let resolved = Registry::resolve(&editor, target).unwrap();
     assert_eq!(resolved.inspection.raw_index, Some(0));
@@ -325,9 +331,10 @@ fn variant_inactive_fields_explain_actual_absent_input_controls() {
 fn semantic_locations_cannot_be_relabelled_as_an_unrelated_registry_field() {
     let mut editor = Editor::new(default_config()).unwrap();
     let root = editor.object_inspection_target(InspectionOwner::Root).unwrap();
-    editor
-        .set_located_raw(root, RawField::ControlHoldMilliseconds, "bad".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_located_raw(root, RawField::ControlHoldMilliseconds, "bad".into()),
+        Ok(editor.revision())
+    );
     let mut malformed = default_config();
     malformed.widgets[0].label = "bad\n".try_into().unwrap();
     let issue = dashboard_configurator::diagnostic::collect_candidate(&malformed).issues[0];
@@ -416,7 +423,7 @@ fn capabilities_and_resolution_follow_real_style_span_and_candidate_lineage() {
             );
             assert_eq!(
                 Registry::widget_capability(FieldKey::PeakMode, &w).is_active(),
-                w.capabilities().markers
+                w.capabilities().markers()
             );
             assert_eq!(
                 Registry::widget_capability(FieldKey::Average, &w).is_active(),
@@ -424,7 +431,7 @@ fn capabilities_and_resolution_follow_real_style_span_and_candidate_lineage() {
             );
         }
     }
-    editor.apply(Edit::SetReducedMotion(true)).unwrap();
+    assert_eq!(editor.apply(Edit::SetReducedMotion(true)), Ok(editor.revision()));
     assert_eq!(
         Registry::resolve(&editor, target).unwrap_err(),
         RegistryError::Editor(EditorError::StaleToken)
@@ -437,12 +444,13 @@ fn capabilities_and_resolution_follow_real_style_span_and_candidate_lineage() {
 fn persistent_field_ids_follow_current_view_and_widget_positions_without_rebinding_objects() {
     let mut editor = Editor::new(default_config()).unwrap();
     let original = editor.preview().config().views[0].id;
-    editor
-        .apply(Edit::DuplicateView {
+    assert_eq!(
+        editor.apply(Edit::DuplicateView {
             id: original,
             name: "Copy".into(),
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     let copy = editor.selection().view;
     let view_binding = FieldId::Raw(RawField::ViewName(copy));
     assert_eq!(
@@ -450,7 +458,10 @@ fn persistent_field_ids_follow_current_view_and_widget_positions_without_rebindi
         Registry::dom_id(FieldKey::ViewName, TargetOwner::View(1))
     );
     let old_target = Registry::target(&editor, FieldKey::ViewName, TargetOwner::View(1)).unwrap();
-    editor.apply(Edit::ReorderView { id: copy, index: 0 }).unwrap();
+    assert_eq!(
+        editor.apply(Edit::ReorderView { id: copy, index: 0 }),
+        Ok(editor.revision())
+    );
     assert_eq!(editor.selection().view, copy);
     assert_eq!(
         view_binding.resolve(&editor).unwrap(),
@@ -465,8 +476,11 @@ fn persistent_field_ids_follow_current_view_and_widget_positions_without_rebindi
         Registry::resolve(&editor, old_target).unwrap_err(),
         RegistryError::Editor(EditorError::StaleToken)
     );
-    editor.apply(Edit::ReorderView { id: copy, index: 1 }).unwrap();
-    editor.apply(Edit::DeleteView(original)).unwrap();
+    assert_eq!(
+        editor.apply(Edit::ReorderView { id: copy, index: 1 }),
+        Ok(editor.revision())
+    );
+    assert_eq!(editor.apply(Edit::DeleteView(original)), Ok(editor.revision()));
     assert_eq!(
         view_binding.resolve(&editor).unwrap(),
         Registry::dom_id(FieldKey::ViewName, TargetOwner::View(0))
@@ -477,7 +491,10 @@ fn persistent_field_ids_follow_current_view_and_widget_positions_without_rebindi
     let preceding = editor.preview().config().widgets[0].id;
     let channel = editor.preview().config().widgets[1].channel;
     let view = editor.preview().config().widgets[1].view;
-    editor.select(Selection { view, widget: Some(id) }).unwrap();
+    assert_eq!(
+        editor.select(Selection { view, widget: Some(id) }),
+        Ok(editor.revision())
+    );
     let bindings = [
         FieldId::Raw(RawField::Widget(id, WidgetField::Label)),
         FieldId::Widget {
@@ -492,15 +509,21 @@ fn persistent_field_ids_follow_current_view_and_widget_positions_without_rebindi
     ];
     let before = bindings.map(|binding| binding.resolve(&editor).unwrap());
     let preset = bindings[3].preset(&editor).unwrap();
-    editor.apply(Edit::ReorderWidget { id, index: 0 }).unwrap();
+    assert_eq!(
+        editor.apply(Edit::ReorderWidget { id, index: 0 }),
+        Ok(editor.revision())
+    );
     for (binding, old) in bindings.into_iter().zip(before) {
         let current = binding.resolve(&editor).unwrap();
         assert_ne!(current, old);
         assert!(current.starts_with("studio-field-w-0-"));
     }
     assert_ne!(bindings[3].preset(&editor).unwrap(), preset);
-    editor.apply(Edit::ReorderWidget { id, index: 1 }).unwrap();
-    editor.apply(Edit::DeleteWidget(preceding)).unwrap();
+    assert_eq!(
+        editor.apply(Edit::ReorderWidget { id, index: 1 }),
+        Ok(editor.revision())
+    );
+    assert_eq!(editor.apply(Edit::DeleteWidget(preceding)), Ok(editor.revision()));
     for binding in bindings {
         assert!(binding.resolve(&editor).unwrap().starts_with("studio-field-w-0-"));
     }
@@ -514,18 +537,20 @@ fn persistent_field_ids_follow_current_view_and_widget_positions_without_rebindi
 fn inspecting_current_and_other_view_rules_leaves_all_canvas_objects_available() {
     let mut editor = Editor::new(default_config()).unwrap();
     let original = editor.selection().view;
-    editor
-        .apply(Edit::DuplicateView {
+    assert_eq!(
+        editor.apply(Edit::DuplicateView {
             id: original,
             name: "Other".into(),
-        })
-        .unwrap();
-    editor
-        .select(Selection {
+        }),
+        Ok(editor.revision())
+    );
+    assert_eq!(
+        editor.select(Selection {
             view: original,
             widget: None,
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     let current = editor
         .editing_config()
         .widgets
@@ -551,12 +576,13 @@ fn inspecting_current_and_other_view_rules_leaves_all_canvas_objects_available()
         assert_eq!(editor.selection(), selection);
     }
     // Normal hit/context actions still use the real current layout and reducer.
-    editor
-        .select(Selection {
+    assert_eq!(
+        editor.select(Selection {
             view: original,
             widget: Some(current[0].id),
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     let menu = dashboard_configurator::widget_actions::WidgetMenu::open(&mut editor, current[1].id, None).unwrap();
     assert_eq!(menu.target(), current[1].id);
     assert_eq!(editor.selection().widget, Some(current[1].id));
@@ -593,21 +619,27 @@ fn numeric_gauge_scale_fields_explain_absent_controls_and_retained_repair_still_
     let id = editor.preview().config().widgets[0].id;
     let view = editor.preview().config().widgets[0].view;
     let minimum = editor.preview().config().widgets[0].gauge.min.to_string();
-    editor.select(Selection { view, widget: Some(id) }).unwrap();
+    assert_eq!(
+        editor.select(Selection { view, widget: Some(id) }),
+        Ok(editor.revision())
+    );
     for key in [FieldKey::GaugeMinimum, FieldKey::GaugeMaximum, FieldKey::GaugeExpand] {
         let capability = Registry::widget_capability(key, &editor.preview().config().widgets[0]);
         assert!(!capability.is_active(), "{key:?} has no normal Numeric control");
         assert!(capability.reason().unwrap().contains("Numeric"));
     }
     let field = RawField::Widget(id, WidgetField::GaugeMinimum);
-    editor.set_raw(editor.field_token(), field, "bad".into()).unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), field, "bad".into()),
+        Ok(editor.revision())
+    );
     assert!(editor.widget_fields_need_repair(
         id,
         &[WidgetField::GaugeMinimum, WidgetField::GaugeMaximum],
         Field::GaugeRange
     ));
     let retained = editor.raw_inspection_target(0).unwrap();
-    editor.set_inspected_raw(retained, minimum).unwrap();
+    assert_eq!(editor.set_inspected_raw(retained, minimum), Ok(editor.revision()));
     assert!(!editor.has_invalid_draft());
     assert_eq!(editor.selection(), Selection { view, widget: Some(id) });
     let mut widget = editor.preview().config().widgets[0].clone();

@@ -132,7 +132,10 @@ fn elapsed_time_dropped_frames_pause_and_restart_do_not_depend_on_fps() {
         let mut clock = Playback::new(118_000);
         clock.start(10.0);
         for time in (10..3010).step_by(interval) {
-            clock.sample(f64::from(time));
+            assert_eq!(
+                clock.sample(f64::from(time)),
+                118_000 + u64::try_from(time - 10).unwrap()
+            );
         }
         assert_eq!(clock.pause(3010.75), 121_000);
         assert_eq!(clock.sample(99_000.0), 121_000);
@@ -166,10 +169,11 @@ fn jitter_repeated_start_and_invalid_pause_keep_deterministic_elapsed_time() {
         clock.start(100.25);
         for time in (101..10_000).step_by(step) {
             clock.start(time as f64); // repeated Play cannot re-anchor an active run
-            clock.sample(time as f64);
-            clock.sample(f64::NEG_INFINITY);
-            clock.sample(f64::NAN);
-            clock.sample(time as f64 - 50.0); // clock rewind never rewinds the sample
+            let expected = 42 + u64::try_from(time - 101).unwrap();
+            assert_eq!(clock.sample(time as f64), expected);
+            assert_eq!(clock.sample(f64::NEG_INFINITY), expected);
+            assert_eq!(clock.sample(f64::NAN), expected);
+            assert_eq!(clock.sample(time as f64 - 50.0), expected); // clock rewind never rewinds the sample
         }
         assert_eq!(clock.pause(10_100.25), 10_042);
         assert_eq!(clock.pause(f64::NAN), 10_042);

@@ -1,17 +1,16 @@
 //! Persistent workspace adapters. Studio owns every lifetime and the only dock.
-use dashboard_configurator::field_registry::{FieldKey, FieldTarget, Registry, TargetOwner};
 use dashboard_configurator::simulator::ControlSimulator;
 use dashboard_configurator::workspace::*;
 
 use super::*;
 
 /// Origin-local storage key for version-one workspace navigation preferences, separate from projects.
-pub const PREFERENCES_KEY: &str = "ea888-studio-workspaces-v1";
-pub use dashboard_configurator::canvas_frame::PreviewMode;
+pub(super) const PREFERENCES_KEY: &str = "ea888-studio-workspaces-v1";
+pub(super) use dashboard_configurator::canvas_frame::PreviewMode;
 #[derive(Clone, Copy)]
 /// Studio-lifetime preview/simulation owner shared across mounted workspaces; switching tabs does not replace
 /// acquisition.
-pub struct PreviewDockState {
+pub(super) struct PreviewDockState {
     /// Persistent accepted acquisition and isolated candidate-control simulator, local to the browser thread.
     pub sim: RwSignal<ControlSimulator, LocalStorage>,
     /// Shared renderer scratch retaining submitted simulation pixels until explicit consumption.
@@ -45,11 +44,7 @@ pub struct PreviewDockState {
     /// Bounded raw decimal reset-token input for delayed acknowledgement tests.
     pub ack_text: RwSignal<dashboard_configurator::simulator::BoundedText<20>>,
     /// Sole owned animation-frame reservation with checked scheduling/cancellation identity.
-    pub callbacks: StoredValue<
-        dashboard_configurator::frame_callbacks::FrameCallbacks<
-            leptos::leptos_dom::helpers::AnimationFrameRequestHandle,
-        >,
-    >,
+    pub callbacks: StoredValue<dashboard_configurator::frame_callbacks::FrameCallbacks<AnimationFrameRequestHandle>>,
     /// Active playback anchor plus exact simulator source identity; None after cancellation.
     pub playback_clock: StoredValue<
         Option<(
@@ -70,7 +65,7 @@ impl PreviewDockState {
     /// Returns owner-scoped dock signals seeded from accepted `editor` config, requiring explicit frame completion.
     /// Starts stopped in Appearance with no published pixels; requires a live Leptos owner and performs no
     /// render/device I/O.
-    pub fn new(editor: &Editor) -> Self {
+    pub(super) fn new(editor: &Editor) -> Self {
         let mut simulator = ControlSimulator::new(editor.preview().clone());
         simulator.require_frame_completion();
         Self {
@@ -106,7 +101,7 @@ impl PreviewDockState {
     /// Invalid/pending JSON installs isolated inspection before cancelling playback, while repair restores accepted
     /// controls without replacing acquisition. Called both reactively and at action time so stale callbacks cannot
     /// borrow new authority.
-    pub fn synchronize(
+    pub(super) fn synchronize(
         self,
         _ui: Ui,
         editor: &Editor,
@@ -125,7 +120,7 @@ impl PreviewDockState {
             .is_some_and(|stamp| stamp != editor.stamp());
         if accepted_key != key || stale_startup {
             let _ = self.startup_stamp.try_set_value(None);
-            super::simulation::cancel(_ui);
+            simulation::cancel(_ui);
             let _ = self.sim.try_update(|s| {
                 if accepted_key != key {
                     s.restart(editor.preview().clone());
@@ -136,14 +131,16 @@ impl PreviewDockState {
             let _ = self.accepted_key.try_set_value(key);
             let _ = self.pending.try_set(None);
             let _ = self.consumed.try_set(false);
-            let _ = self.notice.try_set(
-                if accepted_key != key {
-                    "Simulation restarted · accepted configuration changed; render a current frame"
-                } else {
-                    "Startup replay cancelled · project changed; acquisition retained"
-                }
-                .into(),
-            );
+            if !self.notice.is_disposed() {
+                self.notice.set(
+                    if accepted_key != key {
+                        "Simulation restarted · accepted configuration changed; render a current frame"
+                    } else {
+                        "Startup replay cancelled · project changed; acquisition retained"
+                    }
+                    .into(),
+                );
+            };
         }
         if editor.has_invalid_draft() || editor.has_pending_json() {
             let projection = editor.json_draft().map(|draft| draft.projection());
@@ -174,24 +171,25 @@ impl PreviewDockState {
                         None => s.inspect_invalid(map),
                     }
                 });
-                super::simulation::cancel(_ui);
+                simulation::cancel(_ui);
                 let _ = self.inspection_stamp.try_set(stamp);
             }
         } else if self.inspection_stamp.get_untracked().is_some() || self.sim.with_untracked(ControlSimulator::invalid)
         {
-            super::simulation::cancel(_ui);
+            simulation::cancel(_ui);
             let _ = self.sim.try_update(ControlSimulator::resume_accepted_bindings);
             let _ = self.inspection_stamp.try_set(None);
-            let _ = self
-                .notice
-                .try_set("Accepted bindings restored · simulation retained".into());
+            if !self.notice.is_disposed() {
+                self.notice
+                    .set("Accepted bindings restored · simulation retained".into());
+            };
         }
         true
     }
 
     /// Emits a bounded restart event through `ui` only when installed accepted lineage differs from the last reported
     /// lineage. Call at committed action boundaries; does not restart simulation or log every raw-input update.
-    pub fn report_restart(
+    pub(super) fn report_restart(
         self,
         ui: Ui,
     ) {
@@ -210,24 +208,28 @@ impl PreviewDockState {
 
     /// Installs owner-scoped cache/existing-editor synchronization effects and playback lifecycle handling for `ui`.
     /// Requires the Studio reactive owner; repeated installation would create duplicate observers/listeners.
-    pub fn install(
+    pub(super) fn install(
         self,
         ui: Ui,
     ) {
-        Effect::new(move |_| ui.observe_cache(self.sim.with(ControlSimulator::cache_exhaustion_status)));
-        Effect::new(move |_| {
+        let effect = Effect::new(move |_| ui.observe_cache(self.sim.with(ControlSimulator::cache_exhaustion_status)));
+        on_cleanup(move || effect.stop());
+        let effect = Effect::new(move |_| {
             ui.editor.with(|e| {
-                self.synchronize(ui, e);
+                if !self.synchronize(ui, e) {
+                    return;
+                };
             });
         });
-        super::simulation::install(ui);
+        on_cleanup(move || effect.stop());
+        simulation::install(ui);
     }
 }
 
 /// Returns origin-local preferences, display notice and read outcome; missing key uses defaults without error.
 /// Invalid JSON yields defaults/Corrupt, storage failure defaults/Failure; never writes or blocks in-session
 /// navigation.
-pub fn restore() -> (WorkspaceState, String, Result<(), StorageIssue>) {
+pub(super) fn restore() -> (WorkspaceState, String, Result<(), StorageIssue>) {
     let read = io::storage().and_then(|s| s.get_item(PREFERENCES_KEY).map_err(io::storage_error));
     match read {
         Ok(text) => {
@@ -254,7 +256,7 @@ pub fn restore() -> (WorkspaceState, String, Result<(), StorageIssue>) {
 /// Serializes `ui` workspace preferences and writes the fixed origin-local key; reports storage outcome and failure
 /// notice. Failure preserves active in-memory navigation; success clears read/write failure latches. Does not save
 /// project data.
-pub fn persist(ui: Ui) {
+pub(super) fn persist(ui: Ui) {
     let result = ui
         .workspace
         .with_untracked(WorkspaceState::preferences)
@@ -277,7 +279,7 @@ pub fn persist(ui: Ui) {
 }
 /// Activates/focuses `workspace` in `ui`, cancelling pending field focus, pointer interaction and context menu, then
 /// persists preferences. DOM focus and storage are best-effort; accepted project/acquisition remain intact.
-pub fn activate(
+pub(super) fn activate(
     ui: Ui,
     workspace: Workspace,
 ) {
@@ -291,12 +293,14 @@ pub fn activate(
         .and_then(|d| d.get_element_by_id(&format!("studio-tab-{}", workspace.id())))
         .and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok())
     {
-        let _ = element.focus();
+        if element.focus().is_err() {
+            browser_warning("Browser focus unavailable");
+        };
     }
 }
 /// Activates `workspace` in `ui`, expands `group`, and persists resulting navigation state; storage failure leaves
 /// memory usable.
-pub fn open(
+pub(super) fn open(
     ui: Ui,
     workspace: Workspace,
     group: GroupId,
@@ -307,7 +311,7 @@ pub fn open(
 }
 /// Delegates guarded field `target` inspection/focus to `ui`'s command-palette adapter, retaining its captured revision
 /// authority.
-pub fn inspect(
+pub(super) fn inspect(
     ui: Ui,
     target: FieldTarget,
 ) {
@@ -317,7 +321,7 @@ pub fn inspect(
 #[component]
 /// Returns manual-activation workspace tabs for `ui`: unmodified arrows/Home/End move focus, Enter/Space/click activate
 /// and persist.
-pub fn WorkspaceTabs(
+fn WorkspaceTabs(
     /// Shared workspace preferences, registry inspection and editor authority.
     ui: Ui
 ) -> impl IntoView {
@@ -331,28 +335,20 @@ pub fn WorkspaceTabs(
                 on:keydown=move |event| {
                     if event.alt_key()||event.ctrl_key()||event.meta_key()||event.shift_key(){return;}
                     let key=match event.key().as_str(){"ArrowLeft"=>Some(TabKey::Previous),"ArrowRight"=>Some(TabKey::Next),"Home"=>Some(TabKey::First),"End"=>Some(TabKey::Last),"Enter"|" "=>{event.prevent_default();let focused=ui.workspace.with_untracked(WorkspaceState::focused);activate(ui,focused);None},_=>None};
-                    if let Some(key)=key { event.prevent_default();ui.workspace.update(|s|s.focus(key));let focused=ui.workspace.with_untracked(WorkspaceState::focused);if let Some(element)=web_sys::window().and_then(|w|w.document()).and_then(|d|d.get_element_by_id(&format!("studio-tab-{}",focused.id()))).and_then(|e|e.dyn_into::<web_sys::HtmlElement>().ok()){let _=element.focus();} }
+                    if let Some(key)=key { event.prevent_default();ui.workspace.update(|s|s.focus(key));let focused=ui.workspace.with_untracked(WorkspaceState::focused);if let Some(element)=web_sys::window().and_then(|w|w.document()).and_then(|d|d.get_element_by_id(&format!("studio-tab-{}",focused.id()))).and_then(|e|e.dyn_into::<web_sys::HtmlElement>().ok()){if element.focus().is_err() { browser_warning("Browser focus unavailable"); };} }
                 }>{workspace.label()}</button>
         }).collect_view()}
     </nav> }
 }
-#[component]
-/// Returns persistent collapsible `group` for `ui` around `children`; native toggle changes update preferences only
-/// when state differs.
-pub fn Group(
-    /// Shared workspace preferences, registry inspection and editor authority.
-    ui: Ui,
-    /// Stable preference key and visible title for this collapsible section.
-    group: GroupId,
-    /// One-shot factory for the section body, invoked when the component is created.
-    children: Children,
-) -> impl IntoView {
+/// Return the Group view for the captured `props` and their owner-bound callbacks.
+pub(super) fn group(props: GroupProps) -> impl IntoView {
+    let GroupProps { ui, group, children } = props;
     view! { <details class="workspace-group" id=format!("studio-group-{}",group.id()) open=move ||ui.workspace.with(|s|s.expanded(group)) on:toggle=move |event|{let element=event_target::<web_sys::Element>(&event);let expanded=element.has_attribute("open");if ui.workspace.with_untracked(|s|s.expanded(group))!=expanded {ui.workspace.update(|s|s.set_expanded(group,expanded));persist(ui);}}><summary>{group.label()}</summary>{children()}</details> }
 }
 #[component]
 /// Returns shared per-channel history-duration raw editors for `ui`, preserving exact invalid text and shared timing
 /// bounds.
-pub fn ChannelHistory(
+fn ChannelHistory(
     /// Shared workspace preferences, registry inspection and editor authority.
     ui: Ui
 ) -> impl IntoView {
@@ -362,7 +358,7 @@ pub fn ChannelHistory(
 #[component]
 /// Returns candidate-aware warning summary for `ui`, with guarded per-row registry inspection targets and canonical
 /// threshold text.
-pub fn RuleSummary(
+fn RuleSummary(
     /// Shared workspace preferences, registry inspection and editor authority.
     ui: Ui
 ) -> impl IntoView {
@@ -378,7 +374,7 @@ pub fn RuleSummary(
 #[component]
 /// Returns current field/error inspection details for `ui`, re-resolving target authority and labelling stale/read-only
 /// candidates. Return-to-selection cancels pending focus and clears inspection without editing the project.
-pub fn InspectionDetail(
+fn InspectionDetail(
     /// Shared workspace preferences, registry inspection and editor authority.
     ui: Ui
 ) -> impl IntoView {
@@ -389,6 +385,26 @@ pub fn InspectionDetail(
 }
 
 /// Returns the first registry key whose exact visible label equals `label`, or None; no fuzzy or localized matching.
-pub fn key_by_label(label: &str) -> Option<FieldKey> {
+pub(super) fn key_by_label(label: &str) -> Option<FieldKey> {
     Registry::descriptors().iter().find(|d| d.label == label).map(|d| d.key)
+}
+
+/// Return the WorkspaceTabs view with `ui` bound to this mount.
+pub(super) fn workspace_tabs(ui: Ui) -> impl IntoView {
+    view! { <WorkspaceTabs ui/> }
+}
+
+/// Return the ChannelHistory view with `ui` bound to this mount.
+pub(super) fn channel_history(ui: Ui) -> impl IntoView {
+    view! { <ChannelHistory ui/> }
+}
+
+/// Return the RuleSummary view with `ui` bound to this mount.
+pub(super) fn rule_summary(ui: Ui) -> impl IntoView {
+    view! { <RuleSummary ui/> }
+}
+
+/// Return the InspectionDetail view with `ui` bound to this mount.
+pub(super) fn inspection_detail(ui: Ui) -> impl IntoView {
+    view! { <InspectionDetail ui/> }
 }

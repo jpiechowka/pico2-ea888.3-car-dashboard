@@ -41,6 +41,24 @@ pub struct ArtifactDisplayCache {
     /// Most recent accepted-content identity and ordered digests; no payload is retained.
     content: Option<(ContentKey, [String; 4])>,
 }
+
+impl std::fmt::Debug for ArtifactDisplayCache {
+    /// Write bounded state metadata for `ArtifactDisplayCache` to `formatter`.
+    ///
+    /// # Errors
+    ///
+    /// Return the first formatting error from `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        formatter
+            .debug_struct("ArtifactDisplayCache")
+            .field("has_content", &self.content.is_some())
+            .finish_non_exhaustive()
+    }
+}
 impl ArtifactDisplayCache {
     /// Returns display identity for `editor` and normalized `selection`, reusing
     /// digests only when accepted content matches. Readiness/options/capture failures
@@ -102,20 +120,25 @@ mod tests {
         let mut editor = Editor::default();
         let mut selection = BuildSelection::default();
         let mut cache = ArtifactDisplayCache::default();
-        cache.inspect(&editor, &selection).unwrap();
+        let initial = cache.inspect(&editor, &selection).unwrap();
         let ptr = cache.content.as_ref().unwrap().1[0].as_ptr();
-        editor
-            .select(Selection {
-                view: 1,
-                widget: Some(editor.preview().config().widgets[0].id),
-            })
-            .unwrap();
+        assert_eq!(
+            editor
+                .select(Selection {
+                    view: 1,
+                    widget: Some(editor.preview().config().widgets[0].id),
+                })
+                .unwrap(),
+            editor.revision()
+        );
         selection.options.full_frame = true;
-        cache.inspect(&editor, &selection).unwrap();
+        let changed = cache.inspect(&editor, &selection).unwrap();
+        assert_eq!(initial.hashes, changed.hashes);
+        assert_ne!(initial.options, changed.options);
         assert_eq!(cache.content.as_ref().unwrap().1[0].as_ptr(), ptr);
         let old = cache.content.as_ref().unwrap().0.config;
         let replacement = Editor::default();
-        cache.inspect(&replacement, &selection).unwrap();
+        assert_eq!(cache.inspect(&replacement, &selection).unwrap(), changed);
         assert_ne!(cache.content.as_ref().unwrap().0.config, old);
     }
 }

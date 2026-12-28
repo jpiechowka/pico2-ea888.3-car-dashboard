@@ -53,7 +53,7 @@ fn Pattern(
 /// repairs. Text explains completed-presentation synchronization and off-screen policy;
 /// these controls do not access GPIO or establish physical LED behavior.
 #[component]
-pub fn LedPanel(
+fn LedPanel(
     /// Shared accepted/candidate LED policy and guarded editing authority.
     ui: Ui
 ) -> impl IntoView {
@@ -67,10 +67,15 @@ pub fn LedPanel(
             <Pattern ui warning=false/><Pattern ui warning=true/>
             <Toggle ui repair_invalid_draft=true label="Synchronize warning Blink with popup" value=Signal::derive(move ||ui.editor.with(|e|e.editing_config().led.sync_warning_blink)) on_change=Callback::new(move |(token,value)|change(ui,token,|s|s.sync_warning_blink=value))/>
             <Toggle ui repair_invalid_draft=true label="Indicate warnings during Dashboard feedback" value=Signal::derive(move ||ui.editor.with(|e|e.editing_config().led.during_feedback)) on_change=Callback::new(move |(token,value)|change(ui,token,|s|s.during_feedback=value))/>
-            <Toggle ui repair_invalid_draft=true label="Indicate warnings on Debug" value=Signal::derive(move ||ui.editor.with(|e|e.editing_config().led.on_debug)) on_change=Callback::new(move |(token,value)|change(ui,token,|s|s.on_debug=value))/>
-            <Toggle ui repair_invalid_draft=true label="Indicate warnings on Logs" value=Signal::derive(move ||ui.editor.with(|e|e.editing_config().led.on_logs)) on_change=Callback::new(move |(token,value)|change(ui,token,|s|s.on_logs=value))/>
+            <Toggle ui repair_invalid_draft=true label="Indicate warnings on Debug" value=Signal::derive(move ||ui.editor.with(|e|e.editing_config().led.on_debug.enabled())) on_change=Callback::new(move |(token,value):(FieldToken, bool)|change(ui,token,|s|s.on_debug=value.into()))/>
+            <Toggle ui repair_invalid_draft=true label="Indicate warnings on Logs" value=Signal::derive(move ||ui.editor.with(|e|e.editing_config().led.on_logs.enabled())) on_change=Callback::new(move |(token,value):(FieldToken, bool)|change(ui,token,|s|s.on_logs=value.into()))/>
             <Toggle ui repair_invalid_draft=true label="Allow warning indication with backlight off" value=Signal::derive(move ||ui.editor.with(|e|e.editing_config().led.backlight_off)) on_change=Callback::new(move |(token,value)|change(ui,token,|s|s.backlight_off=value))/>
             <p class="hint">"With the backlight off, this switch and the applicable Debug, Logs or feedback switch must both allow the warning. Source qualification, freshness and warning view scope still apply."</p>
         </div></div>
     }
+}
+
+/// Return the LedPanel view with `ui` bound to this mount.
+pub(super) fn led_panel(ui: Ui) -> impl IntoView {
+    view! { <LedPanel ui/> }
 }

@@ -2,7 +2,7 @@
 //! Ownership follows [Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects)
 //! and the [Rust attribute-list API](https://doc.rust-lang.org/std/os/windows/process/struct.ProcThreadAttributeList.html).
 use std::io::{self, Read};
-use std::mem::{size_of, zeroed};
+use std::mem::zeroed;
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::{CommandExt, ProcThreadAttributeList};
 use std::path::Path;
@@ -26,8 +26,8 @@ impl Drop for Job {
     /// Closes the Job handle, requesting termination of remaining associated processes; explicit join is separate.
     fn drop(&mut self) {
         // SAFETY: Job exclusively owns a non-null handle created by CreateJobObjectW.
-        unsafe {
-            CloseHandle(self.0);
+        if unsafe { CloseHandle(self.0) } == 0 {
+            super::CLEANUP_FAILED.store(true, std::sync::atomic::Ordering::SeqCst);
         }
     }
 }
@@ -48,7 +48,7 @@ impl Job {
             SetInformationJobObject(
                 handle,
                 JobObjectExtendedLimitInformation,
-                (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                (&raw const info).cast(),
                 size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
             )
         } == 0
@@ -67,7 +67,7 @@ impl Job {
             QueryInformationJobObject(
                 self.0,
                 JobObjectBasicAccountingInformation,
-                (&mut info as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(),
+                (&raw mut info).cast(),
                 size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
                 null_mut(),
             )
@@ -261,19 +261,19 @@ pub(super) fn run_stream(
         .finish()
         .map_err(io_failure)?;
     let mut command = Command::new(path);
-    command
+    let mut child = command
         .args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .creation_flags(CREATE_NO_WINDOW);
-    command
+        .creation_flags(CREATE_NO_WINDOW)
         .env("RUSTUP_AUTO_INSTALL", "0")
         .env("NO_COLOR", "true")
         .env("PYTHONDONTWRITEBYTECODE", "1")
-        .env("CARGO_NET_OFFLINE", "true");
-    let mut child = command.spawn_with_attributes(&attributes).map_err(io_failure)?;
+        .env("CARGO_NET_OFFLINE", "true")
+        .spawn_with_attributes(&attributes)
+        .map_err(io_failure)?;
     let mut stdout = child.stdout.take().unwrap();
     let mut stderr = child.stderr.take().unwrap();
     let mut out = Pipe::new();
@@ -453,6 +453,8 @@ mod tests {
             &cmd(),
             &[
                 "-I",
+                // Use only built-in sys/time. Site hooks would consume the child deadline.
+                "-S",
                 "-u",
                 "-c",
                 "import sys,time; sys.stdout.buffer.write(b'important diagnostic\\x1b[31m\\xe2'); sys.stdout.flush(); \
@@ -517,6 +519,8 @@ mod tests {
             &cmd(),
             &[
                 "-I",
+                // Use only built-in sys/time. Site hooks would consume the child deadline.
+                "-S",
                 "-u",
                 "-c",
                 "import sys,time; print('private-machine-report'); print('public-diagnostic',file=sys.stderr); \
@@ -568,9 +572,8 @@ mod tests {
             /// Closes an observed non-null process handle once.
             fn drop(&mut self) {
                 if !self.0.is_null() {
-                    unsafe {
-                        CloseHandle(self.0);
-                    }
+                    // SAFETY: this test owns the observed, non-null query handle.
+                    assert_ne!(unsafe { CloseHandle(self.0) }, 0);
                 }
             }
         }
@@ -589,7 +592,11 @@ mod tests {
         );
         impl Drop for Marker {
             /// Best-effort removes only this test's marker file.
-            fn drop(&mut self) { let _ = std::fs::remove_file(&self.0); }
+            fn drop(&mut self) {
+                if let Err(error) = std::fs::remove_file(&self.0) {
+                    assert_eq!(error.kind(), io::ErrorKind::NotFound, "marker cleanup: {error}");
+                }
+            }
         }
         let _marker = Marker(marker.clone());
         // The parent waits for our live-process observation before triggering the

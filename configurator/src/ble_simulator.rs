@@ -17,6 +17,25 @@ pub struct BleSimulator {
     /// Display evidence and cumulative completion/loss counters, independent of physical BLE status.
     snapshot: LinkSnapshot,
 }
+
+impl std::fmt::Debug for BleSimulator {
+    /// Write bounded state metadata for `BleSimulator` to `formatter`.
+    ///
+    /// # Errors
+    ///
+    /// Return the first formatting error from `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        formatter
+            .debug_struct("BleSimulator")
+            .field("now_ms", &self.now_ms)
+            .field("sequence", &self.sequence)
+            .finish_non_exhaustive()
+    }
+}
 impl BleSimulator {
     /// Returns a disconnected fixture using `settings`; TestPeer permits synthetic reads, other profiles identity only.
     /// Does not validate settings or simulate radio pairing/encryption/reconnect; callers supply accepted
@@ -129,10 +148,14 @@ impl BleSimulator {
             self.snapshot.state = LinkState::Identifying;
             for init in INITIALIZATION {
                 self.start(Command::Initialize(init))?;
-                self.fragment(b"OK\r>")?;
+                if !self.fragment(b"OK\r>")? {
+                    return Err(Error::Reply);
+                }
             }
             self.start(Command::Identity)?;
-            self.fragment(b"ELM327 synthetic\r>")?;
+            if !self.fragment(b"ELM327 synthetic\r>")? {
+                return Err(Error::Reply);
+            }
             self.snapshot.state = if self.settings.profile == BleProfile::TestPeer {
                 LinkState::SyntheticReady
             } else {
@@ -167,7 +190,9 @@ impl BleSimulator {
         };
         let result = (|| {
             for bytes in fragments {
-                self.fragment(bytes)?;
+                if self.fragment(bytes)? != (*bytes == b">") {
+                    return Err(Error::Reply);
+                }
             }
             Ok(())
         })();

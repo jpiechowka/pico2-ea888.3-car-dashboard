@@ -388,7 +388,7 @@ fn real_drag_uses_original_anchor_and_library_uses_pointed_cell() {
             .unwrap()
             .unwrap();
         assert_eq!(position, place(1, 0, span));
-        editor.commit_pointer(token, 7, position).unwrap();
+        assert_eq!(editor.commit_pointer(token, 7, position), Ok(editor.revision()));
         assert_eq!(editor.preview().config().widgets[0].placement, position);
     }
     let (x, y) = client(RECT, 0.0, 26.0);
@@ -418,28 +418,34 @@ fn drag_threshold_is_css_distance_latches_and_rejects_nonfinite_samples() {
         (2.9, 2.9, true),
     ] {
         let mut gesture = DragGesture::new(100.0, 200.0).unwrap();
-        gesture
-            .placement(
-                RECT,
-                100.0 + dx,
-                200.0 + dy,
-                PointerTarget::Library(Channel::Oil.into()),
-                Span::OneByOne,
-                GrabOffset::TOP_LEFT,
-            )
-            .unwrap();
-        assert_eq!(gesture.is_dragging(), active);
-        if active {
+        assert_eq!(
             gesture
                 .placement(
                     RECT,
-                    100.0,
-                    200.0,
+                    100.0 + dx,
+                    200.0 + dy,
                     PointerTarget::Library(Channel::Oil.into()),
                     Span::OneByOne,
                     GrabOffset::TOP_LEFT,
                 )
-                .unwrap();
+                .map(|placement| placement.is_some()),
+            Ok(active)
+        );
+        assert_eq!(gesture.is_dragging(), active);
+        if active {
+            assert_eq!(
+                gesture
+                    .placement(
+                        RECT,
+                        100.0,
+                        200.0,
+                        PointerTarget::Library(Channel::Oil.into()),
+                        Span::OneByOne,
+                        GrabOffset::TOP_LEFT,
+                    )
+                    .map(|placement| placement.is_some()),
+                Ok(true)
+            );
             assert!(gesture.is_dragging());
         }
     }
@@ -487,7 +493,7 @@ fn moved_gesture_does_not_bypass_wrong_pointer_cancel_or_stale_token() {
     assert_eq!(editor.commit_pointer(token, 7, position), Err(EditorError::StaleToken));
     assert_eq!(editor.revision(), selected);
     let token = editor.begin_pointer(7, PointerTarget::Widget(1)).unwrap();
-    editor.apply(Edit::SetReducedMotion(true)).unwrap();
+    assert_eq!(editor.apply(Edit::SetReducedMotion(true)), Ok(editor.revision()));
     let revision = editor.revision();
     assert_eq!(editor.commit_pointer(token, 7, position), Err(EditorError::StaleToken));
     assert_eq!(editor.revision(), revision);

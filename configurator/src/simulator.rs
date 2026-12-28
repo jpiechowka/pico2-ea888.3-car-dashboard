@@ -33,7 +33,7 @@ pub struct SourceSessionKey {
     generation: u64,
 }
 mod scenarios;
-pub use scenarios::*;
+pub use self::scenarios::*;
 
 /// Separate candidate controls/time without authority over accepted acquisition, statistics or completed warnings.
 struct Inspection {
@@ -97,6 +97,27 @@ pub struct ControlSimulator {
     outcomes: [Option<InputOutcome>; 8],
     /// Last exact synthetically completed frame, absent after source/startup replacement.
     completed_frame: Option<dashboard_core::display::pipeline::FrameToken>,
+}
+
+impl std::fmt::Debug for ControlSimulator {
+    /// Write bounded state metadata for `ControlSimulator` to `formatter`.
+    ///
+    /// # Errors
+    ///
+    /// Return the first formatting error from `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        formatter
+            .debug_struct("ControlSimulator")
+            .field("ignored", &self.ignored)
+            .field("rejected_submissions", &self.simulation.rejected_submissions)
+            .field("invalid", &self.invalid)
+            .field("scenario", &self.scenario)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ControlSimulator {
@@ -196,8 +217,10 @@ impl ControlSimulator {
         self.retire_startup_delivery()?;
         self.simulation.replay_startup(project);
         self.gestures = ControlGestures::new();
-        self.gestures
+        let baseline = self
+            .gestures
             .update_startup(&self.map, self.session().page(), self.held, self.now_ms());
+        debug_assert!(baseline.actions.is_empty() && baseline.recovery.is_none());
         Ok(())
     }
 
@@ -336,9 +359,10 @@ impl ControlSimulator {
             ignored: 0,
             outcome: None,
         };
-        inspection
+        let baseline = inspection
             .gestures
             .update(&map, inspection.session.page(), [false; 4], inspection.now_ms);
+        debug_assert!(baseline.actions.is_empty() && baseline.recovery.is_none());
         self.inspection = Some(inspection);
     }
 
@@ -432,15 +456,17 @@ impl ControlSimulator {
     pub fn cancel_inputs(&mut self) {
         self.held = [false; 4];
         self.gestures.reset();
-        self.gestures.update(
+        let baseline = self.gestures.update(
             &self.map,
             self.simulation.session.page(),
             [false; 4],
             self.simulation.now_ms,
         );
+        debug_assert!(baseline.actions.is_empty() && baseline.recovery.is_none());
         if let Some(i) = &mut self.inspection {
             i.gestures.reset();
-            i.gestures.update(&i.map, i.session.page(), [false; 4], i.now_ms);
+            let baseline = i.gestures.update(&i.map, i.session.page(), [false; 4], i.now_ms);
+            debug_assert!(baseline.actions.is_empty() && baseline.recovery.is_none());
         }
     }
 
@@ -710,7 +736,8 @@ impl ControlSimulator {
         quality: dashboard_core::samples::Quality,
         now_ms: u64,
     ) {
-        self.simulation.model.mark_fault(sensor, quality, now_ms);
+        let accepted = self.simulation.model.mark_fault(sensor, quality, now_ms);
+        self.simulation.record_submission(accepted);
         self.advance_acquisition(now_ms, None);
     }
 
@@ -778,7 +805,7 @@ impl ControlSimulator {
     ) {
         self.press(
             button,
-            if button == ButtonId::Y {
+            if button == ButtonId::YGp15 {
                 2000
             } else {
                 u64::from(self.display_map().hold_ms.clamp(400, 1500))
@@ -787,7 +814,7 @@ impl ControlSimulator {
     }
 
     /// Simulates reserved two-second Y recovery to Dashboard/Full, including debounced press/release margins.
-    pub fn recover(&mut self) { self.hold(ButtonId::Y); }
+    pub fn recover(&mut self) { self.hold(ButtonId::YGp15); }
 
     /// Dispatches one bounded encoder batch of signed `delta` detents and `presses` clicks after one simulated
     /// millisecond. Converts observation time to microseconds with checked arithmetic; missing representable timing
@@ -830,7 +857,8 @@ impl ControlSimulator {
     /// Attempts acknowledgement of the current reset token when present; no pending request is a no-op.
     pub fn acknowledge_reset(&mut self) {
         if let Some(token) = self.reset_token {
-            self.acknowledge_reset_token(token);
+            let applied = self.acknowledge_reset_token(token);
+            debug_assert_eq!(applied, self.reset_token.is_none());
         }
     }
 
@@ -932,11 +960,11 @@ mod lifecycle_limits {
     fn exhausted_reset_counter_cannot_publish_phantom_session_request() {
         let mut sim = ControlSimulator::new(dashboard_config::validate(dashboard_config::default_config()).unwrap());
         sim.reset_requested = u64::MAX;
-        sim.tap(ButtonId::B);
+        sim.tap(ButtonId::BGp13);
         sim.simulation.session.statistics_acknowledged(sim.now_ms());
         assert!(sim.session().popup().is_none());
         assert!(!sim.reset_pending());
-        sim.tap(ButtonId::Y);
+        sim.tap(ButtonId::YGp15);
         sim.recover();
         assert_eq!(sim.session().page(), dashboard_config::ControlPage::Dashboard);
     }

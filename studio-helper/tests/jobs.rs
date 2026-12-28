@@ -21,7 +21,10 @@ use studio_helper::jobs::*;
 /// and refusing terminal sealing until retained logs drain.
 fn saturated_ingress_drops_only_logs_and_requires_drain_before_seal() {
     let mut s = store();
-    s.start(id(1), OperationKind::PrerequisiteCheck, None).unwrap();
+    assert_eq!(
+        s.start(id(1), OperationKind::PrerequisiteCheck, None).unwrap().job_id,
+        id(1)
+    );
     for _ in 0..256 {
         assert!(s.enqueue(&id(1), log("x")).unwrap());
     }
@@ -94,7 +97,10 @@ fn poll(
 /// summary; sealed jobs reject append and future cursors return no records.
 fn rolling_records_do_not_lose_terminal_summary_and_poll_cursor() {
     let mut s = store();
-    s.start(id(1), OperationKind::PrerequisiteCheck, None).unwrap();
+    assert_eq!(
+        s.start(id(1), OperationKind::PrerequisiteCheck, None).unwrap().job_id,
+        id(1)
+    );
     for _ in 0..1100 {
         s.append(&id(1), log("line")).unwrap();
     }
@@ -128,7 +134,10 @@ fn rolling_records_do_not_lose_terminal_summary_and_poll_cursor() {
 fn seventeen_jobs_retain_sixteen_and_active_rejection_is_atomic() {
     let mut s = store();
     for n in 1..=17 {
-        s.start(id(n), OperationKind::PrerequisiteCheck, None).unwrap();
+        assert_eq!(
+            s.start(id(n), OperationKind::PrerequisiteCheck, None).unwrap().job_id,
+            id(n)
+        );
         let before = s.summaries();
         assert!(matches!(s.start(id(100), OperationKind::Setup, None), Err(Error::Busy)));
         assert_eq!(s.summaries(), before);
@@ -149,7 +158,7 @@ fn seventeen_jobs_retain_sixteen_and_active_rejection_is_atomic() {
 /// Out-of-order/wrong-operation stages and unjoined closure fail atomically; failed stages skip successors.
 fn illegal_transitions_and_unjoined_seal_preserve_state() {
     let mut s = store();
-    s.start(id(1), OperationKind::Build, None).unwrap();
+    assert_eq!(s.start(id(1), OperationKind::Build, None).unwrap().job_id, id(1));
     let before = s.summaries();
     assert!(
         s.transition(
@@ -188,7 +197,7 @@ fn illegal_transitions_and_unjoined_seal_preserve_state() {
 fn transfer_cancel_waits_boundary_and_verified_reboot_failure_remains_verified() {
     for cancel in [true, false] {
         let mut s = store();
-        s.start(id(1), OperationKind::Flash, None).unwrap();
+        assert_eq!(s.start(id(1), OperationKind::Flash, None).unwrap().job_id, id(1));
         for stage in [
             FirmwareStage::Prerequisites,
             FirmwareStage::Validation,
@@ -242,7 +251,7 @@ fn setup_aggregates_are_ledger_owned_and_cancellation_cannot_seal_active_step() 
     )
     .unwrap();
     let mut s = store();
-    s.start_setup(id(1), plan, None).unwrap();
+    assert_eq!(s.start_setup(id(1), plan, None).unwrap().job_id, id(1));
     assert_eq!(s.summaries()[0].stages[0].state, StageState::Skipped);
     assert!(
         s.transition(&id(1), StageId::Setup(SetupStage::Check), StageState::Running, None)
@@ -275,7 +284,7 @@ fn setup_aggregates_are_ledger_owned_and_cancellation_cannot_seal_active_step() 
 /// A skipped build with forged success and no artifact fails protocol serialization.
 fn summaries_reject_forged_success_and_terminal_write_facts() {
     let mut s = store();
-    s.start(id(1), OperationKind::Build, None).unwrap();
+    assert_eq!(s.start(id(1), OperationKind::Build, None).unwrap().job_id, id(1));
     let mut summary = s.summaries().remove(0);
     summary.terminal_cause = Some(TerminalCause::Succeeded);
     summary.events_closed = true;
@@ -295,7 +304,10 @@ fn summaries_reject_forged_success_and_terminal_write_facts() {
 /// Long mixed Unicode/escaped text splits losslessly; bounded expiry tombstones eventually become unavailable.
 fn event_utf8_split_and_tombstone_expiry_are_exact() {
     let mut s = store();
-    s.start(id(1), OperationKind::PrerequisiteCheck, None).unwrap();
+    assert_eq!(
+        s.start(id(1), OperationKind::PrerequisiteCheck, None).unwrap().job_id,
+        id(1)
+    );
     let input = "界\"".repeat(256);
     s.append(&id(1), log(&input)).unwrap();
     let p = poll(&s, 1);
@@ -308,7 +320,10 @@ fn event_utf8_split_and_tombstone_expiry_are_exact() {
     s.finish(&id(1), TerminalCause::Cancelled, closure(), None, None)
         .unwrap();
     for n in 2..=34 {
-        s.start(id(n), OperationKind::PrerequisiteCheck, None).unwrap();
+        assert_eq!(
+            s.start(id(n), OperationKind::PrerequisiteCheck, None).unwrap().job_id,
+            id(n)
+        );
         s.cancel(&id(n)).unwrap();
         s.finish(&id(n), TerminalCause::Cancelled, closure(), None, None)
             .unwrap();
@@ -328,7 +343,7 @@ fn event_utf8_split_and_tombstone_expiry_are_exact() {
 /// maximum reasons exceed summary admission rather than silently truncate.
 fn public_summary_list_and_poll_bounds_use_independent_envelopes() {
     let mut s = store();
-    s.start(id(1), OperationKind::Build, None).unwrap();
+    assert_eq!(s.start(id(1), OperationKind::Build, None).unwrap().job_id, id(1));
     let mut summary = s.summaries().remove(0);
     summary.operation = OperationKind::Setup;
     summary.stages = BoundedVec::new(
@@ -429,7 +444,7 @@ fn public_summary_list_and_poll_bounds_use_independent_envelopes() {
 /// and open events until output closure is proven.
 fn immutable_flash_binding_and_unjoined_cleanup_fatal_survive_polling() {
     let mut s = store();
-    s.start(id(1), OperationKind::Flash, None).unwrap();
+    assert_eq!(s.start(id(1), OperationKind::Flash, None).unwrap().job_id, id(1));
     let artifact = ArtifactId::new("a".repeat(64)).unwrap();
     let device = DeviceId::new("b".repeat(32)).unwrap();
     s.bind_flash(&id(1), artifact.clone(), device.clone()).unwrap();
@@ -481,7 +496,7 @@ fn setup_ledger_cleanup_fatal_cannot_be_downgraded_at_finalization() {
         DelegationShape::Cold,
     )
     .unwrap();
-    s.start_setup(id(1), plan, None).unwrap();
+    assert_eq!(s.start_setup(id(1), plan, None).unwrap().job_id, id(1));
     s.setup_start_next(&id(1), SetupExecutor::OriginalOwner, steps[0])
         .unwrap();
     s.cancel(&id(1)).unwrap();

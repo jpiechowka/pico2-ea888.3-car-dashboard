@@ -36,31 +36,33 @@ fn seeded_editor_transactions_preserve_snapshots_and_retire_async_callbacks() {
         match rng % 5 {
             0 => {
                 let orientation = Orientation::ALL[(rng as usize / 5) % 4];
-                editor.apply(Edit::SetOrientation(orientation)).unwrap();
+                assert_eq!(editor.apply(Edit::SetOrientation(orientation)), Ok(editor.revision()));
                 assert_eq!(editor.preview().config().orientation, orientation);
                 let after = editor.export_binary().unwrap();
                 if before != after {
-                    editor.undo().unwrap();
+                    assert_eq!(editor.undo(), Ok(editor.revision()));
                     assert_eq!(editor.export_binary().unwrap(), before);
-                    editor.redo().unwrap();
+                    assert_eq!(editor.redo(), Ok(editor.revision()));
                     assert_eq!(editor.export_binary().unwrap(), after);
                 }
             }
             1 => {
-                editor
-                    .set_raw(editor.field_token(), RawField::ViewName(1), "".into())
-                    .unwrap();
+                assert_eq!(
+                    editor.set_raw(editor.field_token(), RawField::ViewName(1), "".into()),
+                    Ok(editor.revision())
+                );
                 assert!(editor.has_invalid_draft());
                 assert!(editor.export_binary().is_err());
                 let mut bytes = [0; MAX_FILE_BYTES];
                 assert_eq!(encode(editor.preview(), &mut bytes).unwrap(), before);
-                editor
-                    .set_raw(editor.field_token(), RawField::ViewName(1), format!("View{step}"))
-                    .unwrap();
+                assert_eq!(
+                    editor.set_raw(editor.field_token(), RawField::ViewName(1), format!("View{step}")),
+                    Ok(editor.revision())
+                );
                 let repaired = editor.export_binary().unwrap();
-                editor.undo().unwrap();
+                assert_eq!(editor.undo(), Ok(editor.revision()));
                 assert_eq!(editor.export_binary().unwrap(), before);
-                editor.redo().unwrap();
+                assert_eq!(editor.redo(), Ok(editor.revision()));
                 assert_eq!(editor.export_binary().unwrap(), repaired);
             }
             2 => {
@@ -93,18 +95,22 @@ fn seeded_editor_transactions_preserve_snapshots_and_retire_async_callbacks() {
                 assert_eq!(editor.export_binary().unwrap(), before);
             }
             _ => {
-                editor
-                    .apply(Edit::SetReducedMotion(!editor.preview().config().reduced_motion))
-                    .unwrap();
+                assert_eq!(
+                    editor.apply(Edit::SetReducedMotion(!editor.preview().config().reduced_motion)),
+                    Ok(editor.revision())
+                );
                 let after = editor.export_binary().unwrap();
                 assert_ne!(before, after);
-                editor.undo().unwrap();
+                assert_eq!(editor.undo(), Ok(editor.revision()));
                 assert_eq!(editor.export_binary().unwrap(), before);
-                editor.redo().unwrap();
+                assert_eq!(editor.redo(), Ok(editor.revision()));
                 assert_eq!(editor.export_binary().unwrap(), after);
             }
         }
-        validate(editor.preview().config().clone()).unwrap();
+        assert_eq!(
+            validate(editor.preview().config().clone()).as_ref(),
+            Ok(editor.preview())
+        );
         assert!(editor.history_len().0 <= 32, "seed={SEED:x} step={step}");
         let bytes = editor.export_binary().unwrap();
         assert_eq!(decode(&bytes).unwrap(), *editor.preview());

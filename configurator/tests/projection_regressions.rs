@@ -72,7 +72,7 @@ fn debug_pixels(
 /// Debug output matches independent shared rendering through brightness feedback, expiry, off and restore.
 fn accepted_debug_composes_rotation_toggle_and_expired_feedback() {
     let mut sim = ControlSimulator::new(validate(default_config()).unwrap());
-    sim.tap(ButtonId::Y);
+    sim.tap(ButtonId::YGp15);
     assert_eq!(sim.session().page(), ControlPage::Debug);
     let mut preview = Preview::new();
     for step in 0..5 {
@@ -90,7 +90,7 @@ fn accepted_debug_composes_rotation_toggle_and_expired_feedback() {
         } else {
             assert_eq!(sim.session().overlay(sim.config()), None);
         }
-        preview.render_simulation(&sim).unwrap();
+        assert_eq!(preview.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
         assert!(
             preview.rgb565() == &debug_pixels(&sim, false, false)[..],
             "Debug composition step {step}"
@@ -109,7 +109,7 @@ fn inspection_debug_overlay_preserves_accepted_pending_bytes_and_metadata() {
     let mut editor = Editor::default();
     let mut sim = ControlSimulator::new(editor.preview().clone());
     sim.require_frame_completion();
-    sim.tap(ButtonId::Y);
+    sim.tap(ButtonId::YGp15);
     sim.rotate(-1);
     let token = FrameToken {
         buffer: BufferId::A,
@@ -143,7 +143,7 @@ fn inspection_debug_overlay_preserves_accepted_pending_bytes_and_metadata() {
         } else {
             sim.inspect_invalid(raw.controls);
         }
-        sim.tap(ButtonId::Y);
+        sim.tap(ButtonId::YGp15);
         assert_eq!(sim.display_session().page(), ControlPage::Debug);
         for step in 0..4 {
             match step {
@@ -153,9 +153,15 @@ fn inspection_debug_overlay_preserves_accepted_pending_bytes_and_metadata() {
                 _ => unreachable!(),
             }
             if candidate {
-                scratch.render_candidate_simulation(&sim, &proof).unwrap();
+                assert_eq!(
+                    scratch.render_candidate_simulation(&sim, &proof).map(<[u8]>::len),
+                    Ok(320 * 240 * 4)
+                );
             } else {
-                scratch.render_inspection(&sim, None).unwrap();
+                assert_eq!(
+                    scratch.render_inspection(&sim, None).map(<[u8]>::len),
+                    Ok(320 * 240 * 4)
+                );
             }
             assert!(
                 scratch.rgb565() == &debug_pixels(&sim, true, candidate)[..],
@@ -189,8 +195,8 @@ fn inspection_debug_overlay_preserves_accepted_pending_bytes_and_metadata() {
 fn accepted_logs_keep_history_anchor_during_invalid_json_and_discard() {
     let mut editor = Editor::default();
     let mut sim = ControlSimulator::new(editor.preview().clone());
-    sim.tap(ButtonId::Y);
-    sim.tap(ButtonId::Y);
+    sim.tap(ButtonId::YGp15);
+    sim.tap(ButtonId::YGp15);
     sim.rotate(-8);
     let accepted_anchor = sim.session().log_anchor();
     assert!(accepted_anchor.is_some());
@@ -200,7 +206,7 @@ fn accepted_logs_keep_history_anchor_during_invalid_json_and_discard() {
     accepted_page.draw_full(&mut display);
     accepted_page.draw_hint(&mut display, &editor.preview().config().controls);
     let mut preview = Preview::new();
-    preview.render_simulation(&sim).unwrap();
+    assert_eq!(preview.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
     assert!(preview.rgb565() == &expected[..]);
 
     let handle = editor.open_json().unwrap();
@@ -212,8 +218,8 @@ fn accepted_logs_keep_history_anchor_during_invalid_json_and_discard() {
     editor.finish_json_parse(parse).unwrap();
     let proof = editor.json_draft().unwrap().preview_proof().unwrap();
     sim.inspect_candidate(proof.clone());
-    sim.tap(ButtonId::Y);
-    sim.tap(ButtonId::Y);
+    sim.tap(ButtonId::YGp15);
+    sim.tap(ButtonId::YGp15);
     sim.rotate(-2);
     assert_ne!(sim.display_session().log_anchor(), accepted_anchor);
     let candidate_page = sim.log_page();
@@ -221,7 +227,10 @@ fn accepted_logs_keep_history_anchor_during_invalid_json_and_discard() {
     let mut display = St7789Renderer::new(&mut candidate_expected);
     candidate_page.draw_full(&mut display);
     candidate_page.draw_hint(&mut display, &raw.controls);
-    preview.render_candidate_simulation(&sim, &proof).unwrap();
+    assert_eq!(
+        preview.render_candidate_simulation(&sim, &proof).map(<[u8]>::len),
+        Ok(320 * 240 * 4)
+    );
     assert!(preview.rgb565() == &candidate_expected[..]);
     assert!(candidate_expected[..] != expected[..]);
 
@@ -229,14 +238,14 @@ fn accepted_logs_keep_history_anchor_during_invalid_json_and_discard() {
     editor.finish_json_parse(parse).unwrap();
     sim.inspect_invalid(editor.preview().config().controls);
     assert_eq!(sim.display_session().log_anchor(), None);
-    preview.render_simulation(&sim).unwrap();
+    assert_eq!(preview.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
     assert!(
         preview.rgb565() == &expected[..],
         "invalid JSON must display accepted HISTORY"
     );
     editor.discard_json().unwrap();
     sim.resume_accepted_bindings();
-    preview.render_simulation(&sim).unwrap();
+    assert_eq!(preview.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
     assert_eq!(sim.session().log_anchor(), accepted_anchor);
     assert!(
         preview.rgb565() == &expected[..],

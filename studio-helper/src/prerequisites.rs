@@ -523,7 +523,7 @@ pub fn cli(args: impl IntoIterator<Item = OsString>) -> i32 {
              inspection and board acknowledgement."
         );
     }
-    if crate::process::cleanup_failed() {
+    if process::cleanup_failed() {
         70
     } else if report["ready"] == true {
         0

@@ -199,7 +199,7 @@ fn flash_request_binds_complete_project_artifact_options_and_confirmed_device() 
     }
     let mut profile = editor.startup_profile();
     profile.duration_ms += 1;
-    editor.set_startup_profile(profile).unwrap();
+    assert_eq!(editor.set_startup_profile(profile), Ok(editor.revision()));
     let changed = PreparedBuild::capture(&editor, &selection, 0).unwrap();
     assert!(
         changed

@@ -1,13 +1,12 @@
 //! Canvas-current context-menu adapter with snapshot authority and deferred focus restoration.
 use dashboard_configurator::geometry::{ContentRect, panel_point_in};
 use dashboard_configurator::widget_actions::{Direction, WidgetMenu, menu_position};
-use leptos::leptos_dom::helpers::request_animation_frame;
 
 use super::*;
 
 #[derive(Clone)]
 /// Open browser popup with reducer-owned actions and viewport-relative anchor.
-pub struct Menu {
+pub(super) struct Menu {
     /// Revision/selection-bound move/delete/overlap-selection authority.
     pub actions: WidgetMenu,
     /// Client CSS-pixel origin, measured from pointer or widget centre.
@@ -25,7 +24,7 @@ fn widget_element(id: u16) -> Option<web_sys::HtmlElement> {
 
 /// Clears `ui`'s menu; when `restore_focus` is true, best-effort focuses its former target if still mounted.
 /// Missing nodes/focus failures are ignored; does nothing when no menu is open.
-pub fn close(
+pub(super) fn close(
     ui: Ui,
     restore_focus: bool,
 ) {
@@ -33,7 +32,9 @@ pub fn close(
     if let Some(menu) = menu {
         ui.menu.set(None);
         if restore_focus && let Some(element) = widget_element(menu.actions.target()) {
-            let _ = element.focus();
+            if element.focus().is_err() {
+                browser_warning("Browser focus unavailable");
+            };
         }
     }
 }
@@ -68,10 +69,12 @@ fn open(
         .ok()
     });
     let mut actions = None;
-    ui.run(|editor| {
+    if !ui.run(|editor| {
         actions = Some(WidgetMenu::open(editor, id, point)?);
         Ok(editor.revision())
-    });
+    }) {
+        return;
+    };
     if let Some(actions) = actions {
         ui.canvas_selection(pixels_before);
         ui.menu.set(Some(Menu { actions, anchor }));
@@ -80,7 +83,7 @@ fn open(
 
 /// Consumes context-menu `event` defaults/propagation and opens `ui` widget `id` at its client coordinates if
 /// canvas-current.
-pub fn open_pointer(
+pub(super) fn open_pointer(
     ui: Ui,
     id: u16,
     event: web_sys::MouseEvent,
@@ -91,7 +94,7 @@ pub fn open_pointer(
 }
 
 /// Opens `ui` widget `id`'s menu at its mounted element centre; missing elements or stale canvas leave it closed.
-pub fn open_keyboard(
+pub(super) fn open_keyboard(
     ui: Ui,
     id: u16,
 ) {
@@ -103,10 +106,10 @@ pub fn open_keyboard(
 
 /// Installs `ui` menu invalidation on stale editor/canvas, resize, scroll and blur, with owner-cleanup listener
 /// removal. Requires an active reactive owner; invalidation closes without stealing focus.
-pub fn install(ui: Ui) {
+pub(super) fn install(ui: Ui) {
     // A menu is a snapshot of one editor revision. File import, undo, a field
     // edit or another selection must never redirect an old menu action.
-    Effect::new(move |_| {
+    let effect = Effect::new(move |_| {
         let current = ui.editor.with(|editor| {
             ui.menu
                 .with(|menu| menu.as_ref().is_none_or(|m| m.actions.is_current(editor)))
@@ -115,6 +118,7 @@ pub fn install(ui: Ui) {
             close(ui, false);
         }
     });
+    on_cleanup(move || effect.stop());
     let resize = window_event_listener(leptos::ev::resize, move |_| close(ui, false));
     let scroll = window_event_listener(leptos::ev::scroll, move |_| close(ui, false));
     let blur = window_event_listener(leptos::ev::blur, move |_| close(ui, false));
@@ -147,7 +151,9 @@ fn focus_target(
                 .ok()
         });
         if let Some(element) = element {
-            let _ = element.focus();
+            if element.focus().is_err() {
+                browser_warning("Browser focus unavailable");
+            };
         }
     });
 }
@@ -164,7 +170,7 @@ fn move_widget(
         return;
     }
     close(ui, false);
-    ui.run(|editor| menu.move_widget(editor, direction));
+    ui.confirm_feedback(ui.run(|editor| menu.move_widget(editor, direction)));
     focus_target(ui, Some(menu.target()));
 }
 
@@ -219,7 +225,9 @@ fn keyboard(
                 .item(next)
                 .and_then(|item| item.dyn_into::<web_sys::HtmlElement>().ok())
             {
-                let _ = item.focus();
+                if item.focus().is_err() {
+                    browser_warning("Browser focus unavailable");
+                };
             }
         }
         _ => {}
@@ -228,7 +236,7 @@ fn keyboard(
 
 #[component]
 /// Returns the reactive popup for `ui`'s current menu, or no menu content when closed.
-pub fn Popup(
+fn Popup(
     /// Shared popup identity, pointer state and guarded widget-action reducer.
     ui: Ui
 ) -> impl IntoView {
@@ -257,7 +265,7 @@ fn MenuContents(
         .unwrap_or_default();
     let actions = StoredValue::new(menu.actions);
     let accessible_name = format!("Actions for {name} widget");
-    Effect::new(move |_| {
+    let effect = Effect::new(move |_| {
         if node.get().is_none() {
             return;
         }
@@ -301,11 +309,14 @@ fn MenuContents(
                 if let Ok(Some(first)) = element.query_selector("[role=menuitem]")
                     && let Some(first) = first.dyn_ref::<web_sys::HtmlElement>()
                 {
-                    let _ = first.focus();
+                    if first.focus().is_err() {
+                        browser_warning("Browser focus unavailable");
+                    };
                 }
             });
         });
     });
+    on_cleanup(move || effect.stop());
     view! {
         <div class="widget-menu-backdrop" on:pointerdown=move |e| { e.prevent_default(); e.stop_propagation(); close(ui, true); }
             on:contextmenu=move |e| { e.prevent_default(); close(ui, true); }></div>
@@ -322,7 +333,7 @@ fn MenuContents(
             <button class="danger-text" role="menuitem" tabindex="-1" on:click=move |_|{
                 if !ui.canvas_current() {return;}
                 close(ui,false);
-                actions.with_value(|m|{ui.run(|e|m.delete(e));});
+                actions.with_value(|m|{ui.confirm_feedback(ui.run(|e|m.delete(e)));});
                 let next=ui.editor.with_untracked(|e|e.editing_config().widgets.iter().find(|w|w.view==e.selection().view).map(|w|w.id));
                 focus_target(ui,next);
             }><span aria-hidden="true">"×"</span>"Delete widget"</button>
@@ -332,11 +343,16 @@ fn MenuContents(
                     <button role="menuitem" tabindex="-1" class:current=id==target on:click=move |_|{
                         if !ui.canvas_current() {return;}
                         close(ui,false);
-                        actions.with_value(|m|{let mut selection=m.clone();ui.run(|e|selection.select(e,id));});
+                        actions.with_value(|m|{let mut selection=m.clone();ui.confirm_feedback(ui.run(|e|selection.select(e,id)));});
                         focus_target(ui,Some(id));
                     }><span aria-hidden="true">{if id==target{"✓"}else{"▧"}}</span>{text}</button>
                 }}).collect_view()}
             }))}
         </div>
     }
+}
+
+/// Return the Popup view with `ui` bound to this mount.
+pub(super) fn popup(ui: Ui) -> impl IntoView {
+    view! { <Popup ui/> }
 }

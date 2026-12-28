@@ -51,7 +51,9 @@ async fn text(
     check(!input.disabled(), "BLE repair field unexpectedly disabled")?;
     input.focus()?;
     input.set_value(value);
-    input.dispatch_event(&web_sys::Event::new("input")?)?;
+    if !input.dispatch_event(&web_sys::Event::new("input")?)? {
+        return Err("Browser test event was cancelled".into());
+    };
     input.blur()?;
     tick().await;
     Ok(())
@@ -65,7 +67,9 @@ async fn choice(
     let select = by_id(&Registry::dom_id(key, TargetOwner::Root))?.dyn_into::<web_sys::HtmlSelectElement>()?;
     check(!select.disabled(), "BLE choice unexpectedly disabled")?;
     select.set_value(value);
-    select.dispatch_event(&web_sys::Event::new("change")?)?;
+    if !select.dispatch_event(&web_sys::Event::new("change")?)? {
+        return Err("Browser test event was cancelled".into());
+    };
     tick().await;
     Ok(())
 }
@@ -108,7 +112,9 @@ pub(super) async fn run(ui: Ui) -> Result<(), JsValue> {
     let before = ui.editor.with_untracked(Editor::accepted_config_key);
     let enable = input(FieldKey::BleEnabled)?;
     enable.set_checked(true);
-    enable.dispatch_event(&web_sys::Event::new("change")?)?;
+    if !enable.dispatch_event(&web_sys::Event::new("change")?)? {
+        return Err("Browser test event was cancelled".into());
+    };
     tick().await;
     check(
         ui.invalid() && ui.snapshot_blocked(),
@@ -232,7 +238,9 @@ pub(super) async fn run(ui: Ui) -> Result<(), JsValue> {
     tick().await;
     let area = by_id("studio-json-text")?.dyn_into::<web_sys::HtmlTextAreaElement>()?;
     area.set_value(&(area.value() + " "));
-    area.dispatch_event(&web_sys::Event::new("input")?)?;
+    if !area.dispatch_event(&web_sys::Event::new("input")?)? {
+        return Err("Browser test event was cancelled".into());
+    };
     tick().await;
     check(
         ui.snapshot_blocked() && button("Connect synthetic peer")?.has_attribute("disabled"),

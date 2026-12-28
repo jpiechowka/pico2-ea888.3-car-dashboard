@@ -10,7 +10,7 @@ use super::*;
 
 #[derive(Default, Serialize)]
 /// Browser-only local trace export, with operation summaries and bounded interaction evidence.
-pub struct Trace {
+pub(super) struct Trace {
     /// Most recent startup/file operation observations, outside interaction-run resets.
     operations: Operations,
     /// Whether this browser successfully installed the long-task observer.
@@ -60,14 +60,14 @@ struct FileTiming {
 /// Schedule first-preview opportunity evidence for `ui` only while absent.
 /// The later callback publishes at most once and tolerates disposed trace signals;
 /// scheduling does not prove browser presentation or hardware scanout.
-pub fn first_frame(ui: Ui) {
+pub(super) fn first_frame(ui: Ui) {
     if ui.trace.with_untracked(|t| t.operations.startup.is_some()) {
         return;
     }
     let (widgets, views) = ui
         .editor
         .with_untracked(|e| (e.preview().config().widgets.len(), e.preview().config().views.len()));
-    leptos::leptos_dom::helpers::request_animation_frame(move || {
+    request_animation_frame(move || {
         let boundary = now();
         let _ = ui.trace.try_update(|t| {
             if t.operations.startup.is_none() {
@@ -86,7 +86,7 @@ pub fn first_frame(ui: Ui) {
 /// otherwise `format` selects JSON versus binary/project export. `bytes` is encoded
 /// length and `started` is browser performance milliseconds. Clamps negative elapsed
 /// time to zero; requires live signals and performs no file operation itself.
-pub fn file_operation(
+pub(super) fn file_operation(
     ui: Ui,
     import: bool,
     format: ImportFormat,
@@ -115,7 +115,7 @@ pub fn file_operation(
 
 /// Returns a trace permit for browser `input` milliseconds in `ui`, or `None` when
 /// run admission rejects it. Callers must finish/abandon returned permits exactly once.
-pub fn begin(
+pub(super) fn begin(
     ui: Ui,
     input: f64,
 ) -> Option<TracePermit> {
@@ -159,7 +159,7 @@ impl Drop for PendingTrace {
 /// `dimensions` is `(widget_count, view_count)`, and `warnings` marks synthetic
 /// warning preview. `None` `permit` is a no-op. Scheduling failure abandons the
 /// permit and reports through `ui`; completion consumes it even if timing is invalid.
-pub fn schedule_record(
+pub(super) fn schedule_record(
     ui: Ui,
     permit: Option<TracePermit>,
     input: f64,
@@ -176,7 +176,7 @@ pub fn schedule_record(
         permit: Some(permit),
     }));
     let callback_pending = Rc::clone(&pending);
-    let result = leptos::leptos_dom::helpers::request_animation_frame_with_handle(move || {
+    let result = request_animation_frame_with_handle(move || {
         let Some(mut permit) = callback_pending.borrow_mut().permit.take() else {
             return;
         };
@@ -197,9 +197,9 @@ pub fn schedule_record(
     if result.is_err() {
         ui.render_outcome(RenderLane::Timing, false);
         pending.borrow_mut().abandon();
-        let _ = ui
-            .notice
-            .try_set("Could not schedule browser performance timing".into());
+        if !ui.notice.is_disposed() {
+            ui.notice.set("Could not schedule browser performance timing".into());
+        };
     }
 }
 
@@ -228,7 +228,7 @@ fn drain(ui: Ui) {
 /// Install a long-task observer for `ui` only when the browser advertises support.
 /// Retains callback ownership until Leptos cleanup, which disconnects and disposes
 /// it. Unsupported/constructor failure leaves observation unavailable, not zero.
-pub fn install(ui: Ui) {
+pub(super) fn install(ui: Ui) {
     let observer_type = js_sys::Reflect::get(&js_sys::global(), &"PerformanceObserver".into()).ok();
     let supported = observer_type
         .and_then(|t| js_sys::Reflect::get(&t, &"supportedEntryTypes".into()).ok())
@@ -244,8 +244,7 @@ pub fn install(ui: Ui) {
     let Ok(observer) = web_sys::PerformanceObserver::new(callback.as_ref().unchecked_ref()) else {
         return;
     };
-    let types = js_sys::Array::new();
-    types.push(&"longtask".into());
+    let types = js_sys::Array::of1(&"longtask".into());
     observer.observe(&web_sys::PerformanceObserverInit::new(&types));
     ui.trace.update(|t| t.long_tasks_supported = true);
     ui.observer.set(Some(observer.clone()));
@@ -287,7 +286,7 @@ fn summary(trace: &Trace) -> String {
 #[component]
 /// Returns local trace start/stop/export controls for `ui`; export waits for stopped
 /// collection, consumed permits and no pending input. No telemetry is transmitted.
-pub fn Measurements(
+fn Measurements(
     /// Live Studio owner of browser trace, observer and download state.
     ui: Ui
 ) -> impl IntoView {
@@ -310,4 +309,9 @@ pub fn Measurements(
             }>"Export performance trace"</button>
         </details>
     }
+}
+
+/// Return the Measurements view with `ui` bound to this mount.
+pub(super) fn measurements(ui: Ui) -> impl IntoView {
+    view! { <Measurements ui/> }
 }

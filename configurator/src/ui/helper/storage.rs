@@ -24,7 +24,7 @@ fn remove(
 /// Protected/incomplete attempts stay read-only; deletion requires explicit confirmation
 /// and a fresh cleanup check. Rendering the panel does not fetch inventory or remove files.
 #[component]
-pub fn Panel(
+fn Panel(
     /// Shared helper storage inspection, cleanup selection and confirmation state.
     ui: Ui
 ) -> impl IntoView {
@@ -58,4 +58,9 @@ pub fn Panel(
         })}
         <small class="build-note">"Limits: 16 successful attempts / 8 GiB and four failed records. A new build reserves up to 4 GiB of scratch space plus free-space headroom, so admission can stop before the retained limit is full. Unknown files are kept for manual review."</small>
     </details>}
+}
+
+/// Return the Panel view with `ui` bound to this mount.
+pub(super) fn panel(ui: Ui) -> impl IntoView {
+    view! { <Panel ui/> }
 }

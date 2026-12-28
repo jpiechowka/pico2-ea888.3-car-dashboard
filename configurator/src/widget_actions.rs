@@ -35,7 +35,9 @@ impl Direction {
         geometry: Geometry,
         old: Placement,
     ) -> Option<Placement> {
-        old.rect_in(geometry)?;
+        if old.rect_in(geometry).is_none() {
+            return None;
+        }
         let mut next = old;
         match self {
             Self::Left => next.column = next.column.checked_sub(1)?,
@@ -43,8 +45,7 @@ impl Direction {
             Self::Up => next.row = next.row.checked_sub(1)?,
             Self::Down => next.row = next.row.checked_add(1)?,
         }
-        next.rect_in(geometry)?;
-        Some(next)
+        next.rect_in(geometry).map(|_| next)
     }
 }
 
@@ -78,10 +79,12 @@ impl WidgetMenu {
             .find(|w| w.id == target)
             .ok_or(EditorError::MissingWidget(target))?
             .view;
-        editor.select(Selection {
+        if let Err(error) = editor.select(Selection {
             view,
             widget: Some(target),
-        })?;
+        }) {
+            return Err(error);
+        }
         let geometry = editor
             .editing_config()
             .view_orientation(view)

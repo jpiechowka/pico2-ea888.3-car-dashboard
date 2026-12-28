@@ -1,7 +1,5 @@
 //! Widget, warning, fuel and source controls backed by revision-checked editor edits.
 
-use dashboard_configurator::workspace::Command;
-
 use super::*;
 
 /// Reports `result` from an in-memory preset mutation through `ui` events and notice;
@@ -76,9 +74,9 @@ fn AppearancePanel(
                 let offer=command_palette::offer(ui,stamp);
                 let copy=Command::CopyAppearance;
                 view! {<div class="appearance-actions"><button disabled=move ||command_palette::availability(ui,copy,stamp,offer).is_some()
-                    on:click=move |_|{command_palette::execute(ui,copy,stamp,offer);}>"Copy selected appearance"</button>
+                    on:click=move |_|{ui.confirm_feedback(command_palette::execute(ui,copy,stamp,offer));}>"Copy selected appearance"</button>
                     {AppearanceScope::ALL.into_iter().map(move |scope|{let command=Command::ApplyAppearance(scope);view!{<button id=scope.preview_control_id() disabled=move ||command_palette::availability(ui,command,stamp,offer).is_some()
-                        on:click=move |_|{command_palette::execute(ui,command,stamp,offer);}>{format!("Preview: {}",scope.label())}</button>}}).collect_view()}
+                        on:click=move |_|{ui.confirm_feedback(command_palette::execute(ui,command,stamp,offer));}>{format!("Preview: {}",scope.label())}</button>}}).collect_view()}
                     <p class="hint">{if offer.snapshot().is_none(){"Choose a clean selected widget, usable copied appearance or named preset."}else{"Preview shows all settings and omissions before Apply."}}</p>
                 </div>}
             }}
@@ -154,7 +152,7 @@ fn AppearancePanel(
 /// Returns the Views inspector for `ui`, remounting widget fields when inspected ID
 /// or channel changes; empty selection retains appearance tools and placement guidance.
 #[component]
-pub fn Inspector(
+fn Inspector(
     /// Shared selected/candidate objects and token-checked inspection/edit adapters.
     ui: Ui
 ) -> impl IntoView {
@@ -185,7 +183,7 @@ fn flag(
         let previous_afr=w.display.afr;
         set(&mut w.display,value);
         if w.channel == WidgetChannel::Lambda && w.display.afr!=previous_afr {
-            w.advanced.readout=if w.display.afr {Readout::LambdaAndAfr}else{Readout::Lambda};
+            w.advanced.readout=if w.display.afr.enabled() {Readout::LambdaAndAfr}else{Readout::Lambda};
         }
     }))/> }
 }
@@ -236,12 +234,12 @@ fn WidgetInspector(
                 <p class="hint">"Limits use canonical units (boost in bar), at least 0.001 apart. Expansion lasts until statistics reset. Fixed scales clamp the indicator; numbers still show the actual reading."</p>
                 <p class="hint">"Gauges replace history and trend. Average and extrema are available at 2 × 2. Numeric-view preferences are preserved."</p>
             </Show>
-            <super::advanced::GaugeControls ui id/>
+            {advanced::gauge_controls(ui, id)}
             </Group>
             </Show>
             <Group ui group=GroupId::Readout>
             <TextField ui field=RawField::Widget(id,WidgetField::Decimals) label="Decimal places" hint="0–3; units stay canonical in rules"/>
-            <super::advanced::DisplayControls ui id/>
+            {advanced::display_controls(ui, id)}
             </Group>
             <Show when=move ||channel.scalar().is_some() || ui.inspection_active()>
             <Group ui group=GroupId::HistoryStatistics>
@@ -253,7 +251,7 @@ fn WidgetInspector(
             {flag(ui,id,"Minimum & maximum",|d|d.extrema,|d,v|d.extrema=v)}
             </Show>
             <Show when=move ||ui.widget(id).is_some_and(|w|w.capabilities().history) || ui.inspection_active()>
-            {flag(ui,id,"Trend arrow",|d|d.trend,|d,v|d.trend=v)}
+            {flag(ui,id,"Trend arrow",|d|d.trend.enabled(),|d,v|d.trend=v.into())}
             </Show>
             <Show when=move ||ui.widget(id).is_some_and(|w|w.capabilities().history) || ui.editor.with(|e|e.widget_fields_need_repair(id,&[WidgetField::GraphMinimum,WidgetField::GraphMaximum],Field::GraphRange))>
             <Show when=move ||ui.widget(id).is_some_and(|w|!w.capabilities().history)><p class="hint">"Stored graph limits remain visible to repair this edit. This gauge style does not draw history."</p></Show>
@@ -291,7 +289,7 @@ fn WidgetInspector(
                 <TextField ui field=RawField::Widget(id,WidgetField::WarningLoad) label="Minimum load (%)" hint=if channel.scalar().is_none(){"Ignition uses no load gate; repair this stored value to 0."}else{"0–100; required lambda context stays enforced"}/>
             </Show>
             <div class="field-pair"><TextField ui field=RawField::Widget(id,WidgetField::WarningOn) label="On dwell (ms)" hint="1–30000"/><TextField ui field=RawField::Widget(id,WidgetField::WarningOff) label="Off dwell (ms)" hint="1–30000"/></div>
-            <super::advanced::WarningControls ui id/>
+            {advanced::warning_controls(ui, id)}
             <TextField ui field=RawField::Widget(id,WidgetField::WarningMessage) label="Warning message" hint=format!("1–{MAX_WARNING_MESSAGE_BYTES} ASCII characters; one line per warning")/>
             <div class="field"><span>"Warning order within this view"</span><div class="field-pair">
                 <button disabled=move ||ui.invalid() on:click=move |_|reorder(ui,id,false)>"↑ Earlier"</button>
@@ -338,7 +336,7 @@ fn reorder(
 /// Returns shared warning scope, paging and combined-palette fields for `ui`;
 /// milliseconds and color contrast are validated by the common editor/schema.
 #[component]
-pub fn WarningSettingsPanel(
+fn WarningSettingsPanel(
     /// Shared selected/candidate objects and token-checked inspection/edit adapters.
     ui: Ui
 ) -> impl IntoView {
@@ -362,7 +360,7 @@ pub fn WarningSettingsPanel(
 /// Returns fuel-assumption fields for `ui` with the accepted preview stoichiometry;
 /// candidate edits and the accepted ratio can differ until admission succeeds.
 #[component]
-pub fn FuelSettings(
+fn FuelSettings(
     /// Shared selected/candidate objects and token-checked inspection/edit adapters.
     ui: Ui
 ) -> impl IntoView {
@@ -414,7 +412,7 @@ fn BlendSettings(
 /// Returns channel-shared source settings for `ui`; pending JSON disables channel
 /// selection and changing channel remounts its source controls.
 #[component]
-pub fn SourceSettings(
+fn SourceSettings(
     /// Shared selected/candidate objects and token-checked inspection/edit adapters.
     ui: Ui
 ) -> impl IntoView {
@@ -463,4 +461,24 @@ fn SourcePanel(
             <TextField ui field=RawField::Source(channel,SourceField::FreshnessMilliseconds) label="Freshness limit (ms)" hint="May tighten the channel cap; cannot extend it"/>
         </div>
     }
+}
+
+/// Return the Inspector view with `ui` bound to this mount.
+pub(super) fn inspector(ui: Ui) -> impl IntoView {
+    view! { <Inspector ui/> }
+}
+
+/// Return the WarningSettingsPanel view with `ui` bound to this mount.
+pub(super) fn warning_settings_panel(ui: Ui) -> impl IntoView {
+    view! { <WarningSettingsPanel ui/> }
+}
+
+/// Return the FuelSettings view with `ui` bound to this mount.
+pub(super) fn fuel_settings(ui: Ui) -> impl IntoView {
+    view! { <FuelSettings ui/> }
+}
+
+/// Return the SourceSettings view with `ui` bound to this mount.
+pub(super) fn source_settings(ui: Ui) -> impl IntoView {
+    view! { <SourceSettings ui/> }
 }

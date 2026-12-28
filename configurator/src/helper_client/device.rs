@@ -14,6 +14,26 @@ pub struct DeviceSelection {
     /// User-confirmed genuine Pico 2 W contract bound to the inspection information hash.
     acknowledgement: Option<BoardAcknowledgement>,
 }
+
+impl std::fmt::Debug for DeviceSelection {
+    /// Write bounded state metadata for `DeviceSelection` to `formatter`.
+    ///
+    /// # Errors
+    ///
+    /// Return the first formatting error from `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        formatter
+            .debug_struct("DeviceSelection")
+            .field("has_selected", &self.selected.is_some())
+            .field("has_inspection", &self.inspection.is_some())
+            .field("has_acknowledgement", &self.acknowledgement.is_some())
+            .finish_non_exhaustive()
+    }
+}
 impl DeviceSelection {
     /// Returns the selected descriptor, or `None` after reset/failed selection.
     pub fn selected(&self) -> Option<&DeviceSummary> { self.selected.as_ref() }

@@ -30,7 +30,7 @@ fn remove(
 /// Returns persisted flash-attempt observations and per-record confirmation controls
 /// for `ui`. Historical verification is labelled as past evidence, never current
 /// device state; removal requires the separate confirmation click.
-pub fn Panel(
+fn Panel(
     /// Connected Studio helper state containing validated recovery-history observations.
     ui: Ui
 ) -> impl IntoView {
@@ -58,4 +58,9 @@ pub fn Panel(
             }).collect_view()}
         </details>
     })} }
+}
+
+/// Return the Panel view with `ui` bound to this mount.
+pub(super) fn panel(ui: Ui) -> impl IntoView {
+    view! { <Panel ui/> }
 }

@@ -362,15 +362,19 @@ pub fn dispatch_with_appearance(
             let request = appearance
                 .and_then(AppearanceOffer::copy_request)
                 .ok_or(CommandError::Unavailable("Select a current clean widget to copy"))?;
-            editor.check_appearance_request(request).map_err(CommandError::Editor)?;
-            Ok(CommandEffect::CopiedAppearance(request.snapshot()))
+            editor
+                .check_appearance_request(request)
+                .map(|_| CommandEffect::CopiedAppearance(request.snapshot()))
+                .map_err(CommandError::Editor)
         }
         Command::ApplyAppearance(scope) => {
             let request = appearance
                 .and_then(|offer| offer.request(scope))
                 .ok_or(CommandError::Unavailable("Choose an appearance source"))?;
-            editor.check_appearance_request(request).map_err(CommandError::Editor)?;
-            Ok(CommandEffect::PreviewAppearance(request))
+            editor
+                .check_appearance_request(request)
+                .map(|_| CommandEffect::PreviewAppearance(request))
+                .map_err(CommandError::Editor)
         }
         Command::Navigate(w) => {
             workspace.activate(w);
@@ -460,20 +464,29 @@ pub struct FocusRequest(
     /// Nonzero issued counter; never wraps.
     u64,
 );
-#[derive(Default)]
+#[derive(Debug)]
 /// Single outstanding deferred-focus request with permanent exhaustion refusal.
 pub struct FocusRequests {
-    /// Last issued value, initially zero and checked before increment.
-    next: u64,
+    /// Remaining nonzero request identifiers.
+    remaining: core::ops::RangeInclusive<u64>,
     /// Sole admitted focus callback token, or None after cancellation/exhaustion.
     active: Option<FocusRequest>,
+}
+impl Default for FocusRequests {
+    /// Return a fresh queue with every nonzero identifier available.
+    #[inline]
+    fn default() -> Self {
+        Self {
+            remaining: 1..=u64::MAX,
+            active: None,
+        }
+    }
 }
 impl FocusRequests {
     /// Retires the prior request and returns a fresh token, or None at counter exhaustion; never reuses authority.
     pub fn issue(&mut self) -> Option<FocusRequest> {
         self.cancel();
-        self.next = self.next.checked_add(1)?;
-        let token = FocusRequest(self.next);
+        let token = FocusRequest(self.remaining.next()?);
         self.active = Some(token);
         Some(token)
     }
@@ -736,7 +749,7 @@ impl WorkspaceState {
         group: GroupId,
     ) {
         self.activate(workspace);
-        self.expanded.insert(group);
+        self.expanded.extend([group]);
     }
 
     /// Sets `group` membership to `expanded` without changing active workspace or focus.
@@ -746,9 +759,9 @@ impl WorkspaceState {
         expanded: bool,
     ) {
         if expanded {
-            self.expanded.insert(group);
+            self.expanded.extend([group]);
         } else {
-            self.expanded.remove(&group);
+            self.expanded.retain(|candidate| *candidate != group);
         }
     }
 
@@ -802,12 +815,16 @@ mod focus_tests {
     #[test]
     /// Issuing at MAX returns None and invalidates the prior MAX token.
     fn exhausted_request_retires_previous_without_wrapping() {
-        let old = FocusRequest(u64::MAX);
+        let old = FocusRequest(u64::MAX - 1);
         let mut state = FocusRequests {
-            next: u64::MAX,
+            remaining: u64::MAX..=u64::MAX,
             active: Some(old),
         };
+        let last = FocusRequest(u64::MAX);
+        assert_eq!(state.issue(), Some(last));
+        assert!(state.is_current(last));
         assert_eq!(state.issue(), None);
+        assert!(!state.is_current(last));
         assert!(!state.is_current(old));
     }
 }

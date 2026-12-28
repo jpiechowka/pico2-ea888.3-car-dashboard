@@ -93,6 +93,7 @@ pub struct Entry {
     pub definition: Option<DefinitionId>,
 }
 /// Text projection of the authoritative runtime catalogue, never a request constructor.
+#[derive(Debug)]
 pub struct BindingDetail {
     /// Printable service/identifier bytes without CAN/ISO-TP framing, or unavailable text.
     pub request: String,
@@ -118,7 +119,7 @@ impl Entry {
             Access::DidMapMinusAmbient { map_did, ambient_did } => format!("{} + {}", did(map_did), did(ambient_did)),
             Access::Unresolved => "No qualified request mapping".into(),
         };
-        let availability = if d.id == DefinitionId::Disabled {
+        let availability = if d.id == Disabled {
             "Disabled; no acquisition"
         } else {
             match d.unavailable {
@@ -194,8 +195,8 @@ impl ReferenceState {
         &mut self,
         id: DefinitionId,
     ) {
-        if let Some(entry) = ENTRIES.iter().find(|e| e.definition == Some(id)) {
-            self.select(entry.id);
+        if let Some(index) = ENTRIES.iter().position(|entry| entry.definition == Some(id)) {
+            self.selected = index;
         }
         self.query.clear();
         self.section = None;
@@ -283,7 +284,7 @@ macro_rules! card {
         }
     };
 }
-use DefinitionId::*;
+use self::DefinitionId::*;
 /// Fixed reviewed dataset: no runtime import, remote fetch or executable expressions.
 pub static ENTRIES: &[Entry] = &[
     card!("identity", "Historical ECU identity", Vehicle, Reference, "Historical scan, February 2026; owner statements separately identified", "Observed software 8V0906259R / 0002; hardware 06K907425J / H13; ODX EV_ECM20TFS0208V0906259R / 001002; CAN: UDS. Owner identifies a 2019 EU FWD SEAT Leon Cupra 290, DNUC EA888 Gen3 / IS38 / DQ381, Shell 100 RON E5. Simos 18.10 is owner/vendor stated and independently corroborated by a public exact-box-code record. Current post-tune binary, TCU identity, routes and hardware remain unverified. The public record's 300 PS label does not override the owner's 290 PS identity.", "Technical identity only", "No live identity or measurement claim", &["https://files.vehical.net/Project/Seat_Leon_5F_2.0T_8V0906259R_0002_SCG00A1000000/167"], None),

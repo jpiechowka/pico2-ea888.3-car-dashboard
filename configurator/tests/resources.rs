@@ -43,12 +43,13 @@ fn actual_serializations_and_read_only_saved_envelope_share_bytes() {
 
     // Selection changes persisted envelope bytes and stamp, not EAV bytes.
     let eav = editor.export_binary().unwrap();
-    editor
-        .select(Selection {
+    assert_eq!(
+        editor.select(Selection {
             view: 1,
             widget: Some(1),
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     let selected = cache.inspect(&editor).unwrap().accepted.unwrap();
     assert_eq!(editor.export_binary().unwrap(), eav);
     assert_ne!(selected.stamp, current.stamp);
@@ -93,14 +94,15 @@ fn blocked_json_rechecks_readiness_even_with_unchanged_editor_stamp() {
 fn invalid_pointer_import_and_storage_failure_are_distinct() {
     let mut editor = Editor::default();
     let mut cache = ResourceCache::default();
-    editor
-        .set_raw(editor.field_token(), RawField::ViewName(1), "".into())
-        .unwrap();
+    assert_eq!(
+        editor.set_raw(editor.field_token(), RawField::ViewName(1), "".into()),
+        Ok(editor.revision())
+    );
     assert_eq!(
         cache.inspect(&editor).unwrap().availability,
         ResourceAvailability::NotExportable(ActionBlock::InvalidDraft)
     );
-    editor.discard_raw().unwrap();
+    assert_eq!(editor.discard_raw(), Ok(editor.revision()));
     let pointer = editor.begin_pointer(7, PointerTarget::Widget(1)).unwrap();
     assert_eq!(
         cache.inspect(&editor).unwrap().availability,
@@ -716,8 +718,10 @@ fn every_option_family_and_required_provenance_mismatch_is_stale() {
 /// Host summaries enter bounded HostTools events with contextual severity, without embedding raw process stdout.
 fn helper_summaries_enter_only_the_existing_bounded_common_event_sink() {
     let mut events = EventStore::default();
-    record_host_summary(&mut events, HostSummary::Connected, None, 1, None).unwrap();
-    record_host_summary(&mut events, HostSummary::StageFailed, Some("redacted job 7"), 2, None).unwrap();
+    let receipt = record_host_summary(&mut events, HostSummary::Connected, None, 1, None).unwrap();
+    assert!(events.get(receipt.seq).is_some());
+    let receipt = record_host_summary(&mut events, HostSummary::StageFailed, Some("redacted job 7"), 2, None).unwrap();
+    assert!(events.get(receipt.seq).is_some());
     let records = events.snapshot(&EventFilter::default());
     assert_eq!(records.records().len(), 2);
     assert!(
@@ -736,22 +740,24 @@ fn helper_summaries_enter_only_the_existing_bounded_common_event_sink() {
 fn occupancy_reports_each_views_resolved_grid_after_override_and_undo() {
     let mut editor = Editor::default();
     let mut cache = ResourceCache::default();
-    editor
-        .apply(Edit::AddView {
+    assert_eq!(
+        editor.apply(Edit::AddView {
             name: "Portrait".into(),
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     let view = editor.selection().view;
-    editor
-        .apply(Edit::SetViewOrientation {
+    assert_eq!(
+        editor.apply(Edit::SetViewOrientation {
             id: view,
             orientation: Some(Orientation::Portrait),
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     let report = cache.inspect(&editor).unwrap().accepted.unwrap();
     assert_eq!(report.views[0].geometry, Geometry::Landscape);
     assert_eq!(report.views[1].geometry, Geometry::Portrait);
-    editor.undo().unwrap();
+    assert_eq!(editor.undo(), Ok(editor.revision()));
     assert_eq!(
         cache.inspect(&editor).unwrap().accepted.unwrap().views[1].geometry,
         Geometry::Landscape

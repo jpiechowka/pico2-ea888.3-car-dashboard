@@ -192,7 +192,7 @@ pub(super) async fn start_check(
                 observed.reason = Text::new("Inspection cancelled; no device qualification retained").unwrap();
             }
             let text = observed.reason.as_str().to_owned();
-            inner.inspections.insert(observed.device_id.clone(), observed);
+            inner.inspections.extend([(observed.device_id.clone(), observed)]);
             let _ = inner.jobs.append(
                 &id,
                 LogInput {
@@ -469,7 +469,7 @@ pub(super) async fn start_build(
             && let Some(artifact) = admitted
         {
             if inner.artifacts.len() == 2 {
-                inner.artifacts.remove(0);
+                drop(inner.artifacts.remove(0));
             }
             inner.artifacts.push(artifact);
         }
@@ -507,9 +507,10 @@ pub(super) async fn start_flash(
         .ok_or(Error::NotFoundOrUnavailable)?;
     crate::flash::admit(&request, &state.session, &artifact, &device, &inspection)?;
     let id = JobId::new(random_hex::<16>().map_err(|_| Error::InvalidState)?)?;
-    inner
+    let id = inner
         .jobs
-        .start(id.clone(), OperationKind::Flash, request.retry_of.clone())?;
+        .start(id, OperationKind::Flash, request.retry_of.clone())?
+        .job_id;
     inner
         .jobs
         .bind_flash(&id, request.artifact_id.clone(), request.device_id.clone())?;
@@ -628,7 +629,7 @@ pub(super) async fn start_flash(
             .jobs
             .finish(&id, cause, process.closure(dropped_bytes, dropped_chunks), None, exit);
         // Every completed attempt invalidates selection evidence; qualification is never sticky.
-        inner.inspections.remove(&request.device_id);
+        drop(inner.inspections.remove(&request.device_id));
     }));
     Ok(summary)
 }
@@ -786,7 +787,10 @@ mod diagnostics_tests {
         let id = JobId::new("f".repeat(32)).unwrap();
         {
             let mut inner = state.inner.lock().unwrap();
-            inner.jobs.start(id.clone(), OperationKind::Build, None).unwrap();
+            assert_eq!(
+                inner.jobs.start(id.clone(), OperationKind::Build, None).unwrap().job_id,
+                id
+            );
             let worker = tokio::task::spawn_blocking(|| panic!("injected worker failure"));
             while !worker.is_finished() {
                 std::thread::yield_now();
@@ -836,12 +840,12 @@ mod diagnostics_tests {
     /// Retained logs reserve footer/validation space and never split a UTF-8 scalar at the prefix bound.
     fn bounded_prefix_reserves_footer_and_validation_space() {
         let mut bytes = Vec::new();
-        assert_eq!(super::retain_diagnostic(&mut bytes, 1024, &"x".repeat(512)), 0);
-        assert_eq!(super::retain_diagnostic(&mut bytes, 1024, "overflow"), 8);
-        assert_eq!(super::retain_diagnostic(&mut bytes, 2048, "validation failure"), 0);
+        assert_eq!(retain_diagnostic(&mut bytes, 1024, &"x".repeat(512)), 0);
+        assert_eq!(retain_diagnostic(&mut bytes, 1024, "overflow"), 8);
+        assert_eq!(retain_diagnostic(&mut bytes, 2048, "validation failure"), 0);
         assert!(std::str::from_utf8(&bytes).unwrap().ends_with("validation failure"));
         let mut unicode = vec![b'x'; 511];
-        assert_eq!(super::retain_diagnostic(&mut unicode, 1024, "é"), 2);
+        assert_eq!(retain_diagnostic(&mut unicode, 1024, "é"), 2);
         assert_eq!(unicode.len(), 511);
     }
 }

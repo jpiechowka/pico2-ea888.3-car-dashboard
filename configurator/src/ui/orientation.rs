@@ -3,7 +3,7 @@ use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 /// Orientation setting targeted by a staged, revision-bound proposal.
-pub enum Scope {
+pub(super) enum Scope {
     /// Mandatory device default inherited by Debug/Logs and unset overrides.
     Device,
     /// Optional orientation of the view with this stored ID.
@@ -67,7 +67,7 @@ fn description(orientation: Orientation) -> String {
 /// Apply cancels pointer/menu state, rechecks the token and dispatches one project edit.
 /// Failed repacking blocks Apply; artwork bytes remain retained across shape mismatch.
 #[component]
-pub fn Picker(
+fn Picker(
     /// Shared editor and layout interaction state.
     ui: Ui,
     /// Device, view or startup override to propose.
@@ -91,12 +91,13 @@ pub fn Picker(
             Scope::Splash => Registry::dom_id(FieldKey::SplashOrientation, TargetOwner::Root),
         }
     };
-    Effect::new(move |_| {
+    let effect = Effect::new(move |_| {
         let token = ui.editor.with(Editor::field_token);
         if proposed.get_untracked().is_some_and(|p| p.0 != token) {
             proposed.set(None);
         }
     });
+    on_cleanup(move || effect.stop());
     view! { <section class="orientation-card" aria-label=label(scope)>
         <div class="orientation-heading"><strong>{label(scope)}</strong><span class="orientation-effective">{move ||format!("{}{}",if current().is_none(){"Inherited · "}else{""}, description(effective()))}</span></div>
         <select id=id aria-label=label(scope) disabled=move ||ui.inspection_active()
@@ -142,4 +143,12 @@ pub fn Picker(
             </div>}
         })}</Show>
     </section> }
+}
+
+/// Return the Picker view with `ui`, `scope` bound to this mount.
+pub(super) fn picker(
+    ui: Ui,
+    scope: Scope,
+) -> impl IntoView {
+    view! { <Picker ui scope/> }
 }

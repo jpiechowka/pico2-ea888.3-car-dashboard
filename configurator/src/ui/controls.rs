@@ -45,7 +45,9 @@ pub(super) fn write_timing_canvas(
         if let Some(previous) = previous {
             canvas.set_width(old_size.0);
             canvas.set_height(old_size.1);
-            let _ = context.put_image_data(&previous, 0., 0.);
+            if context.put_image_data(&previous, 0., 0.).is_err() {
+                browser_warning("Canvas rollback failed");
+            };
         }
         return Err(RenderIssue::CanvasDraw);
     }
@@ -71,7 +73,7 @@ fn binding_id(
 fn error_target(error: ControlError) -> String {
     match error {
         ControlError::HoldDuration => Registry::dom_id(FieldKey::ControlDuration, TargetOwner::Root),
-        ControlError::ReservedRecovery { page } => binding_id(page, ButtonId::Y, true),
+        ControlError::ReservedRecovery { page } => binding_id(page, ButtonId::YGp15, true),
         ControlError::IncompatibleButton { page, button, hold } => {
             Registry::dom_id(
                 if hold {
@@ -135,11 +137,11 @@ fn change_map(
     token: FieldToken,
     change: impl FnOnce(&mut ControlMap),
 ) {
-    ui.run_quiet(move |editor| {
+    ui.confirm_feedback(ui.run_quiet(move |editor| {
         let mut map = editor.editing_config().controls;
         change(&mut map);
         editor.apply_if_current(token, Edit::SetControls(map))
-    });
+    }));
 }
 
 /// Returns a repairable action picker in `ui` for `page` and optional physical `button`.
@@ -233,7 +235,7 @@ fn RotationPicker(
 /// onboard reachability diagnostics and a fixed Y recovery repair path. Mapping changes
 /// use shared validation and do not send physical input to hardware.
 #[component]
-pub fn DeviceControls(
+fn DeviceControls(
     /// Shared control-map editor and synthetic input simulation owner.
     ui: Ui
 ) -> impl IntoView {
@@ -269,7 +271,7 @@ pub fn DeviceControls(
                     {ButtonId::ALL.into_iter().map(move |button| view! {
                         <div class="control-binding"><strong class="keycap">{button.label()}</strong>
                             <ActionPicker ui page button=Some(button)/>
-                            {if button==ButtonId::Y {view!{
+                            {if button==ButtonId::YGp15 {view!{
                                 <div class="locked-recovery" id=binding_id(page,button,true) tabindex="-1">
                                     <b>"Hold · locked recovery"</b><small>"2 seconds → Dashboard · last view · Full brightness"</small>
                                     <button hidden=move || ui.editor.with(|e|e.editing_config().controls.screens[page.index()].buttons[3].hold==ControlAction::None)
@@ -294,16 +296,16 @@ pub fn DeviceControls(
 
 /// Returns the persistent simulation control panel owned by `ui`.
 #[component]
-pub fn SimulationControls(
+fn SimulationControls(
     /// Shared control-map editor and synthetic input simulation owner.
     ui: Ui
 ) -> impl IntoView {
-    view! { <super::simulation::Panel ui/> }
+    view! { {simulation::panel(ui)} }
 }
 /// Cancels `ui`'s playback callbacks, invokes the persistent protected recovery path
 /// and records Dashboard/Full feedback. Palette and visible Y hold share this operation.
 pub(super) fn recover(ui: Ui) {
-    super::simulation::cancel(ui);
+    simulation::cancel(ui);
     ui.simulate(ControlSimulator::recover);
     ui.event(Notice::info(
         Category::Simulation,
@@ -311,4 +313,14 @@ pub(super) fn recover(ui: Ui) {
         None,
         "Protected recovery: Dashboard Full",
     ));
+}
+
+/// Return the DeviceControls view with `ui` bound to this mount.
+pub(super) fn device_controls(ui: Ui) -> impl IntoView {
+    view! { <DeviceControls ui/> }
+}
+
+/// Return the SimulationControls view with `ui` bound to this mount.
+pub(super) fn simulation_controls(ui: Ui) -> impl IntoView {
+    view! { <SimulationControls ui/> }
 }

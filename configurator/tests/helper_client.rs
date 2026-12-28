@@ -79,7 +79,7 @@ fn build_upload_binds_editor_options_session_and_all_component_hashes() {
     }
     let mut profile = editor.startup_profile();
     profile.duration_ms += 1;
-    editor.set_startup_profile(profile).unwrap();
+    assert_eq!(editor.set_startup_profile(profile), Ok(editor.revision()));
     assert!(
         prepared
             .authorize(&reply, &connection(), &editor, &selection, 4)

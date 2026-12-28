@@ -33,16 +33,18 @@ fn duplicate_widget_copies_advanced_settings_with_independent_identity_and_warni
     raw.widgets[0].warning.on_ms = 1;
     let mut e = Editor::new(raw).unwrap();
     let original = e.preview().config().widgets[0].clone();
-    e.apply(Edit::DuplicateWidget {
-        id: 1,
-        view: 1,
-        placement: Placement {
-            column: 1,
-            row: 0,
-            span: Span::OneByOne,
-        },
-    })
-    .unwrap();
+    assert_eq!(
+        e.apply(Edit::DuplicateWidget {
+            id: 1,
+            view: 1,
+            placement: Placement {
+                column: 1,
+                row: 0,
+                span: Span::OneByOne,
+            },
+        }),
+        Ok(e.revision())
+    );
     let mut copy = e.preview().config().widgets[1].clone();
     assert_ne!(copy.id, original.id);
     assert_eq!(copy.advanced, original.advanced);
@@ -51,7 +53,7 @@ fn duplicate_widget_copies_advanced_settings_with_independent_identity_and_warni
     copy.advanced.peak_mode = PeakSelection::Minimum;
     copy.warning.trigger = 3.;
     copy.warning.clear = 2.8;
-    e.apply(Edit::UpdateWidget(copy)).unwrap();
+    assert_eq!(e.apply(Edit::UpdateWidget(copy)), Ok(e.revision()));
     assert_eq!(e.preview().config().widgets[0], original);
     let mut sim = ControlSimulator::new(e.preview().clone());
     let start = sim.now_ms();
@@ -133,7 +135,7 @@ fn menu_can_pick_a_fully_covered_widget_then_repair_the_rejected_layout() {
     let mut menu = WidgetMenu::open(&mut editor, 1, Some(PanelPoint { x: 90.0, y: 40.0 })).unwrap();
     assert_eq!(menu.widgets().iter().map(|w| w.0).collect::<Vec<_>>(), [2, 1]);
     assert!(!menu.can_move(&editor, Direction::Left));
-    menu.select(&mut editor, 2).unwrap();
+    assert_eq!(menu.select(&mut editor, 2), Ok(editor.revision()));
     assert_eq!(menu.target(), 2);
     assert_eq!(editor.selection().widget, Some(2));
     assert_eq!(editor.export_binary(), Err(EditorError::InvalidDraft));
@@ -150,12 +152,12 @@ fn menu_can_pick_a_fully_covered_widget_then_repair_the_rejected_layout() {
         )
         .is_ok()
     );
-    menu.move_widget(&mut editor, Direction::Right).unwrap();
+    assert_eq!(menu.move_widget(&mut editor, Direction::Right), Ok(editor.revision()));
     assert!(!editor.has_invalid_draft());
     assert_eq!(editor.preview().config().widgets[0].placement.span, Span::TwoByTwo);
     assert_eq!(editor.preview().config().widgets[1].placement.column, 2);
     assert_eq!(menu.delete(&mut editor), Err(EditorError::StaleToken));
-    editor.undo().unwrap();
+    assert_eq!(editor.undo(), Ok(editor.revision()));
     assert_eq!(editor.export_binary().unwrap(), before);
 }
 
@@ -171,7 +173,10 @@ fn menu_commands_reject_replaced_editors_old_revisions_and_unlisted_targets() {
     let mut replacement = pair();
     assert_eq!(menu.delete(&mut replacement), Err(EditorError::StaleToken));
     let token = editor.field_token();
-    editor.set_raw(token, RawField::ViewName(1), "".into()).unwrap();
+    assert_eq!(
+        editor.set_raw(token, RawField::ViewName(1), "".into()),
+        Ok(editor.revision())
+    );
     assert!(editor.has_invalid_draft());
     assert!(!menu.is_current(&editor));
     assert_eq!(menu.delete(&mut editor), Err(EditorError::StaleToken));
@@ -179,7 +184,7 @@ fn menu_commands_reject_replaced_editors_old_revisions_and_unlisted_targets() {
         WidgetMenu::open(&mut editor, 1, None),
         Err(EditorError::InvalidDraft)
     ));
-    editor.discard_raw().unwrap();
+    assert_eq!(editor.discard_raw(), Ok(editor.revision()));
     assert_eq!(
         menu.move_widget(&mut editor, Direction::Right),
         Err(EditorError::StaleToken)
@@ -205,10 +210,13 @@ fn hit_list_is_half_open_view_scoped_and_ignores_nonfinite_points() {
     }
     let menu = WidgetMenu::open(&mut editor, 1, Some(PanelPoint { x: 80.0, y: 26.0 })).unwrap();
     assert_eq!(menu.widgets().iter().map(|w| w.0).collect::<Vec<_>>(), [2, 1]);
-    editor.apply(Edit::AddView { name: "Second".into() }).unwrap();
+    assert_eq!(
+        editor.apply(Edit::AddView { name: "Second".into() }),
+        Ok(editor.revision())
+    );
     let view = editor.selection().view;
-    editor
-        .apply(Edit::AddWidget {
+    assert_eq!(
+        editor.apply(Edit::AddWidget {
             view,
             channel: Channel::Egt.into(),
             placement: Placement {
@@ -216,8 +224,9 @@ fn hit_list_is_half_open_view_scoped_and_ignores_nonfinite_points() {
                 row: 0,
                 span: Span::OneByOne,
             },
-        })
-        .unwrap();
+        }),
+        Ok(editor.revision())
+    );
     let id = editor.selection().widget.unwrap();
     let menu = WidgetMenu::open(&mut editor, id, Some(PanelPoint { x: 20.0, y: 30.0 })).unwrap();
     assert_eq!(menu.widgets().iter().map(|w| w.0).collect::<Vec<_>>(), [id]);
@@ -243,7 +252,7 @@ fn menu_delete_repairs_overlap_and_can_delete_rejected_new_widgets() {
     );
     let id = editor.selection().widget.unwrap();
     let menu = WidgetMenu::open(&mut editor, id, None).unwrap();
-    menu.delete(&mut editor).unwrap();
+    assert_eq!(menu.delete(&mut editor), Ok(editor.revision()));
     assert_eq!(editor.export_binary().unwrap(), before);
     assert!(editor.selection().widget.is_none());
     assert!(!menu.is_current(&editor));

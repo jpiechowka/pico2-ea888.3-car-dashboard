@@ -1,10 +1,8 @@
 //! Browser presentation of accepted serialization and separate build evidence.
-use dashboard_configurator::config::{Readout, Secondary};
 use dashboard_configurator::resources::{
     ConfigResources,
     ResourceAvailability,
     ResourceLimits,
-    ResourceReport,
     SourceSelectionStatus,
     canonical_unit,
 };
@@ -126,7 +124,7 @@ fn accepted_view(
             <p class="hint">{format!("Canonical boost is bar and temperature is °C; widget readouts can use other units. Lambda is dimensionless; displayed AFR = lambda × {:.4} from the configured {:?} basis. Fuel composition is not measured by this report.",accepted.stoich_ratio,accepted.fuel)}</p>
             <h3>"Widget capabilities"</h3>
             <div class="workspace-scroll" role="region" aria-label="Widget capabilities" tabindex="0"><table><thead><tr><th>"Widget"</th><th>"View"</th><th>"Canonical"</th><th>"Configured readout"</th><th>"Secondary setting"</th><th>"Capabilities"</th></tr></thead><tbody>
-                {widgets.into_iter().map(|widget|view!{<tr><td>{widget.label}</td><td>{widget.view}</td><td>{widget.channel.scalar().map(canonical_unit).unwrap_or("° (synthetic correction)")}</td><td>{readout_label(widget.readout)}</td><td>{secondary_label(widget.secondary,widget.capabilities.secondary)}</td><td>{format!("history {} · markers {} · bands {} · statistics {}",widget.capabilities.history,widget.capabilities.markers,widget.capabilities.bands,widget.capabilities.statistics)}</td></tr>}).collect_view()}
+                {widgets.into_iter().map(|widget|view!{<tr><td>{widget.label}</td><td>{widget.view}</td><td>{widget.channel.scalar().map(canonical_unit).unwrap_or("° (synthetic correction)")}</td><td>{readout_label(widget.readout)}</td><td>{secondary_label(widget.secondary,widget.capabilities.secondary)}</td><td>{format!("history {} · markers {} · bands {} · statistics {}",widget.capabilities.history,widget.capabilities.markers(),widget.capabilities.bands(),widget.capabilities.statistics)}</td></tr>}).collect_view()}
             </tbody></table></div>
         </div>
     }
@@ -136,7 +134,7 @@ fn accepted_view(
 /// Report errors remain explicit and no draft serialization or physical measurement
 /// is substituted for unavailable accepted measurements.
 #[component]
-pub fn Resources(
+fn Resources(
     /// Shared accepted project and bounded resource-admission observations.
     ui: Ui
 ) -> impl IntoView {
@@ -164,4 +162,9 @@ pub fn Resources(
             <p class="hint">"Software build evidence requires matching source, compiler, tools, profile, effective options and successful gates. Physical panel speed, voltage accuracy, long-duration stability and ECU qualification require separate hardware evidence."</p>
         </section>
     </div> }
+}
+
+/// Return the Resources view with `ui` bound to this mount.
+pub(super) fn resources(ui: Ui) -> impl IntoView {
+    view! { <Resources ui/> }
 }

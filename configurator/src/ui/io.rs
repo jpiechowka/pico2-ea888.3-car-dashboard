@@ -12,7 +12,7 @@ use wasm_bindgen_futures::{JsFuture, spawn_local};
 use super::*;
 
 /// Legacy localStorage dashboard envelope key, superseded by complete-project IDB storage.
-pub const STORAGE_KEY: &str = "ea888-view-studio-v1";
+pub(super) const STORAGE_KEY: &str = "ea888-view-studio-v1";
 
 /// Returns quota/permission/unavailable classification for native `error`; unknown
 /// exceptions remain unavailable instead of being treated as empty storage.
@@ -154,7 +154,7 @@ pub(super) fn reload_presets(ui: Ui) {
 /// Invalid/unavailable data falls back to defaults without overwriting storage. Migrates
 /// a bounded separate startup profile only when the envelope has no startup property.
 /// Legacy getItem reads allocate the browser string before codec bounds are checked.
-pub fn restore() -> (Editor, String, Option<String>, Result<(), StorageIssue>) {
+pub(super) fn restore() -> (Editor, String, Option<String>, Result<(), StorageIssue>) {
     let (mut editor, mut notice, saved, status) =
         match storage().and_then(|s| s.get_item(STORAGE_KEY).map_err(storage_error)) {
             Ok(Some(json)) => {
@@ -228,14 +228,16 @@ fn preset_abort() -> Result<js_sys::Object, JsValue> {
     js_sys::Reflect::construct(&constructor, &js_sys::Array::new())?.dyn_into()
 }
 /// Invalidates preset-save authority in `ui` and aborts any queued lock request;
-/// native abort lookup/call failures are ignored and the controller slot is cleared.
+/// a failed abort call emits a bounded warning and the controller slot is cleared.
 pub(super) fn cancel_presets(ui: Ui) {
     let _ = ui.presets.try_update(PresetStore::cancel);
     if let Some(Some(controller)) = ui.preset_abort.try_get_value()
         && let Ok(method) =
             js_sys::Reflect::get(&controller, &"abort".into()).and_then(|v| v.dyn_into::<js_sys::Function>())
     {
-        let _ = method.call0(&controller);
+        if method.call0(&controller).is_err() {
+            browser_warning("Browser callback unavailable");
+        };
     }
     let _ = ui.preset_abort.try_update_value(|slot| *slot = None);
 }
@@ -312,7 +314,9 @@ pub(super) fn save_presets(
     let promise = (|| {
         let options = js_sys::Object::new();
         let signal = js_sys::Reflect::get(&controller, &"signal".into())?;
-        js_sys::Reflect::set(&options, &"signal".into(), &signal)?;
+        if !js_sys::Reflect::set(&options, &"signal".into(), &signal)? {
+            return Err("Browser rejected property assignment".into());
+        };
         let navigator = web_sys::window().ok_or(JsValue::NULL)?.navigator();
         let locks = js_sys::Reflect::get(navigator.as_ref(), &"locks".into())?;
         if locks.is_null() || locks.is_undefined() {
@@ -335,11 +339,13 @@ pub(super) fn save_presets(
                 rejected = store.reject_lock(&request);
             });
             if rejected {
-                let _ = ui.notice.try_set(
-                    "Preset saving needs Web Locks and storage permission. Memory presets remain usable; export a \
-                     backup."
-                        .into(),
-                );
+                if !ui.notice.is_disposed() {
+                    ui.notice.set(
+                        "Preset saving needs Web Locks and storage permission. Memory presets remain usable; export a \
+                         backup."
+                            .into(),
+                    );
+                };
                 report_preset_status(ui, false);
             }
         }
@@ -394,7 +400,9 @@ pub(super) fn import_presets(
                 let text: js_sys::JsString = value.unchecked_into();
                 if text.length() as usize > MAX_PRESET_BYTES {
                     preset_import_notice(ui, Err(PresetError::TooLarge));
-                    let _ = ui.notice.try_set(PresetError::TooLarge.message().into());
+                    if !ui.notice.is_disposed() {
+                        ui.notice.set(PresetError::TooLarge.message().into());
+                    };
                     return;
                 }
                 let Some(text) = text.as_string() else {
@@ -403,10 +411,12 @@ pub(super) fn import_presets(
                 let mut result = Ok(());
                 let _ = ui.presets.try_update(|store| result = store.import(&text));
                 preset_import_notice(ui, result);
-                let _ = ui.notice.try_set(match result {
-                    Ok(()) => "Presets imported into memory. Save or export explicitly.".into(),
-                    Err(error) => error.message().into(),
-                });
+                if !ui.notice.is_disposed() {
+                    ui.notice.set(match result {
+                        Ok(()) => "Presets imported into memory. Save or export explicitly.".into(),
+                        Err(error) => error.message().into(),
+                    });
+                };
             }
             Err(_) => {
                 ui.event(Notice {
@@ -416,9 +426,10 @@ pub(super) fn import_presets(
                     subject: Some("Presets"),
                     message: "Preset file could not be read; previous list retained".into(),
                 });
-                let _ = ui
-                    .notice
-                    .try_set("Preset file could not be read; previous list retained".into());
+                if !ui.notice.is_disposed() {
+                    ui.notice
+                        .set("Preset file could not be read; previous list retained".into());
+                };
             }
         }
     });
@@ -471,7 +482,7 @@ fn conflict(
 
 /// Before complete-project storage is ready, compares actual legacy bytes with `ui`
 /// observations and reports conflict/failure. After readiness, legacy events are ignored.
-pub fn storage_changed(ui: Ui) {
+pub(super) fn storage_changed(ui: Ui) {
     if ui.project_store.ready.get_untracked() {
         return;
     }
@@ -485,11 +496,11 @@ pub fn storage_changed(ui: Ui) {
 
 /// Delegates `ui`'s complete-project save with explicit overwrite authority `replace`;
 /// serialization, coalescing and transaction acknowledgement belong to project_io.
-pub fn save(
+pub(super) fn save(
     ui: Ui,
     replace: bool,
 ) {
-    super::project_io::save(ui, replace);
+    project_io::save(ui, replace);
 }
 
 /// Starts a browser download in `ui` named `name`, with MIME `mime` and copied `bytes`.
@@ -506,8 +517,7 @@ pub(super) fn download(
     if ui.downloads.try_with_value(|pool| pool.0.len() < 16) != Some(true) {
         return Err(JsValue::from_str("Download capacity unavailable"));
     }
-    let array = js_sys::Array::new();
-    array.push(&js_sys::Uint8Array::from(bytes));
+    let array = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
     let options = web_sys::BlobPropertyBag::new();
     options.set_type(mime);
     let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&array, &options)?;
@@ -531,7 +541,9 @@ pub(super) fn download(
         anchor.set_href(&owned.url);
         anchor.set_download(name);
         let body = doc.body().ok_or_else(|| JsValue::from_str("Body unavailable"))?;
-        body.append_child(&anchor)?;
+        if !body.append_child(&anchor)?.is_same_node(Some(&anchor)) {
+            return Err("Browser attached a different element".into());
+        };
         anchor.click();
         anchor.remove();
         Ok(())
@@ -543,7 +555,7 @@ pub(super) fn download(
     // The bounded pool revokes on owner disposal too. A failed timer must not
     // leak the URL until browser GC; release its resource immediately.
     let delayed = owned.clone();
-    let timer = leptos::leptos_dom::helpers::set_timeout_with_handle(
+    let timer = set_timeout_with_handle(
         move || {
             release_download(ui, &delayed);
         },
@@ -564,10 +576,12 @@ struct DownloadUrl {
     revoked: std::cell::Cell<bool>,
 }
 impl DownloadUrl {
-    /// Marks revoked and attempts native URL release once, ignoring browser errors.
+    /// Marks revoked and attempts native URL release once, reporting a failed release.
     fn revoke(&self) {
         if !self.revoked.replace(true) {
-            let _ = web_sys::Url::revoke_object_url(&self.url);
+            if web_sys::Url::revoke_object_url(&self.url).is_err() {
+                browser_warning("Download URL cleanup unavailable");
+            };
         }
     }
 }
@@ -603,7 +617,7 @@ fn release_download(
 /// Exports `ui`'s admitted dashboard as JSON when `json`, otherwise binary EAV.
 /// Startup/artwork are omitted and the notice says so. Readiness/codec/download failures
 /// preserve state and report an event; success records host timing and initiated download.
-pub fn export(
+pub(super) fn export(
     ui: Ui,
     json: bool,
 ) {
@@ -817,7 +831,7 @@ fn complete_import(
 /// Readiness locks snapshots while repairs remain in the JSON editor; file input is
 /// cleared after selection so the same file can be retried. No I/O starts on render.
 #[component]
-pub fn Files(
+fn Files(
     /// Shared accepted project, persistence state and guarded import/export operations.
     ui: Ui
 ) -> impl IntoView {
@@ -825,9 +839,9 @@ pub fn Files(
         <div class="settings-content"><div class="settings-copy"><h3>"Studio project files"</h3><p>"Keep a complete project to preserve dashboard views, startup settings and original artwork. Only the converted animation enters firmware."</p>
 
         </div><div class="settings-form">
-            <button class="primary" disabled=move ||ui.snapshot_blocked() on:click=move |_|super::project_io::export(ui,dashboard_config_tools::project::ExportMode::Complete)>"Export complete project (.eavp)"</button>
+            <button class="primary" disabled=move ||ui.snapshot_blocked() on:click=move |_|project_io::export(ui,dashboard_config_tools::project::ExportMode::Complete)>"Export complete project (.eavp)"</button>
             <p class="hint">"Includes original artwork when available, so it can be converted again later. An imported smaller project cannot restore an omitted original."</p>
-            <button disabled=move ||ui.snapshot_blocked() on:click=move |_|super::project_io::export(ui,dashboard_config_tools::project::ExportMode::ConvertedOnly)>"Smaller project: converted animation only"</button>
+            <button disabled=move ||ui.snapshot_blocked() on:click=move |_|project_io::export(ui,dashboard_config_tools::project::ExportMode::ConvertedOnly)>"Smaller project: converted animation only"</button>
             <p class="hint">"Keeps exact pixels and settings. Reimport the original to change crop or conversion later. This export does not remove the original from your current project."</p>
             <button disabled=move ||ui.snapshot_blocked() on:click=move |_|export(ui,false)>"Export dashboard-only .eav"</button>
             <button disabled=move ||ui.snapshot_blocked() on:click=move |_|export(ui,true)>"Export dashboard-only JSON"</button>
@@ -835,9 +849,14 @@ pub fn Files(
                 let input=event_target::<web_sys::HtmlInputElement>(&event);
                 if let Some(file)=input.files().and_then(|files|files.get(0)){import_file(ui,file);}input.set_value("");
             }/><small>"Maximum 9 MiB project, 128 KiB JSON or 16 KiB .eav. Dashboard-only import keeps current startup and artwork."</small></label>
-            <super::json_editor::JsonEditor ui/>
+            {json_editor::json_editor(ui)}
             <p class="hint">"Local saving is per browser and origin. Export a file for a portable backup. Unknown fields, bad checksums and invalid limits are rejected."</p>
-            <super::metrics::Measurements ui/>
+            {metrics::measurements(ui)}
         </div></div>
     }
+}
+
+/// Return the Files view with `ui` bound to this mount.
+pub(super) fn files(ui: Ui) -> impl IntoView {
+    view! { <Files ui/> }
 }

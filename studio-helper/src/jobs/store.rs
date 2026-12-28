@@ -38,6 +38,25 @@ pub struct JobStore {
     /// Last 16 evicted identities distinguishing Expired from unknown.
     tombstones: VecDeque<JobId>,
 }
+
+impl std::fmt::Debug for JobStore {
+    /// Write job and eviction counts without identities or logs to `formatter`.
+    ///
+    /// # Errors
+    ///
+    /// Return the first formatting error from `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        formatter
+            .debug_struct("JobStore")
+            .field("jobs_count", &self.jobs.len())
+            .field("tombstones_count", &self.tombstones.len())
+            .finish_non_exhaustive()
+    }
+}
 impl JobStore {
     /// Returns an empty store bound to `session`; no process or worker is started.
     pub fn new(session: SessionId) -> Self {
@@ -198,7 +217,7 @@ impl JobStore {
         if self.jobs.len() == 16 {
             let old = self.jobs.pop_front().ok_or(Error::InvalidState)?;
             if self.tombstones.len() == 16 {
-                self.tombstones.pop_front();
+                drop(self.tombstones.pop_front());
             }
             self.tombstones.push_back(old.summary.job_id);
         }
@@ -308,8 +327,7 @@ impl JobStore {
         delta.summary.validate()?;
         let current = &mut self.jobs[i];
         for event in delta.records {
-            if current.records.len() == 1024 {
-                current.records.pop_front();
+            if current.records.len() == 1024 && current.records.pop_front().is_some() {
                 current.dropped = checked_count(current.dropped, 1, &mut delta.summary.anomalies.counter_overflow);
             }
             current.records.push_back(event);
@@ -354,7 +372,9 @@ impl JobStore {
         }
         while let Some(input) = self.jobs[i].pending.front().cloned() {
             self.append(id, input)?;
-            self.jobs[i].pending.pop_front();
+            if self.jobs[i].pending.pop_front().is_none() {
+                return Err(Error::InvalidState);
+            }
         }
         Ok(())
     }
@@ -805,8 +825,7 @@ impl Job {
             if self.next == u64::MAX {
                 self.summary.anomalies.event_sequence_exhausted = true;
             }
-            if self.records.len() == 1024 {
-                self.records.pop_front();
+            if self.records.len() == 1024 && self.records.pop_front().is_some() {
                 self.dropped = checked_count(self.dropped, 1, &mut self.summary.anomalies.counter_overflow);
             }
             self.records.push_back(e);
@@ -852,6 +871,7 @@ fn checked_count(
 }
 /// Internal producer facts; never deserialized from HTTP. The native owner proves
 /// process-tree and output closure before sealing an operation.
+#[derive(Clone, Copy, Debug)]
 pub struct OutputClosure {
     /// Every owned producer/reader worker was joined, not merely signalled.
     pub workers_joined: bool,
@@ -874,7 +894,7 @@ mod tests {
     fn exhausted_sequence_keeps_mutable_summary_until_real_close() {
         let mut s = JobStore::new(SessionId::new("a".repeat(32)).unwrap());
         let id = JobId::new("b".repeat(32)).unwrap();
-        s.start(id.clone(), OperationKind::DeviceScan, None).unwrap();
+        assert_eq!(s.start(id.clone(), OperationKind::DeviceScan, None).unwrap().job_id, id);
         s.jobs[0].next = u64::MAX - 1;
         let stage = StageId::Probe(ProbeStage::DeviceDetection);
         let input = LogInput {

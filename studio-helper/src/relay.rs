@@ -29,6 +29,24 @@ pub struct Relay {
     /// Saturating count of actual stderr write failures, separate from mailbox drops.
     failures: Arc<AtomicU64>,
 }
+
+impl std::fmt::Debug for Relay {
+    /// Write bounded state metadata for `Relay` to `formatter`.
+    ///
+    /// # Errors
+    ///
+    /// Return the first formatting error from `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        formatter
+            .debug_struct("Relay")
+            .field("failed_writes", &self.failed_writes())
+            .finish_non_exhaustive()
+    }
+}
 impl Default for Relay {
     /// Returns a new relay and attempts to start its detached terminal sink.
     fn default() -> Self { Self::new() }
@@ -42,7 +60,7 @@ impl Relay {
         let failures = Arc::new(AtomicU64::new(0));
         let failed = failures.clone();
         let color = std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none();
-        let _ = std::thread::Builder::new()
+        if let Err(error) = std::thread::Builder::new()
             .name("studio-diagnostic-relay".into())
             .spawn(move || {
                 while let Ok(line) = receiver.recv() {
@@ -61,7 +79,14 @@ impl Relay {
                         let _ = failed.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| Some(n.saturating_add(1)));
                     }
                 }
-            });
+            })
+        {
+            crate::terminal::event(
+                true,
+                "relay",
+                &format!("Failed to start diagnostic sink: {}", error.kind()),
+            );
+        }
         Self {
             sender,
             gate: Mutex::new(RateGate::default()),
@@ -188,9 +213,9 @@ mod tests {
         let line = receiver.try_recv().unwrap();
         assert!(line.text.contains("client#9007199254740993"));
         assert!(!line.text.contains('\x1b'));
-        relay.admit_at(&bytes(), 0).unwrap();
-        relay.admit_at(&bytes(), 0).unwrap();
-        receiver.try_recv().unwrap();
+        assert_eq!(relay.admit_at(&bytes(), 0).unwrap().admitted, 1);
+        assert_eq!(relay.admit_at(&bytes(), 0).unwrap().dropped, 4);
+        assert_eq!(receiver.try_recv().unwrap().text, line.text);
         assert_eq!(relay.admit_at(&bytes(), 999).unwrap().dropped, 4);
         assert_eq!(relay.admit_at(&bytes(), 1000).unwrap().admitted, 1);
     }

@@ -25,11 +25,11 @@ fn read(
     max: usize,
 ) -> Result<Value, String> {
     let mut b = Vec::new();
-    crate::file_locks::read_file(path)?
+    let read = crate::file_locks::read_file(path)?
         .take((max + 1) as u64)
         .read_to_end(&mut b)
         .map_err(|e| e.to_string())?;
-    if b.len() > max {
+    if read > max {
         return Err("Storage metadata bound".into());
     }
     serde_json::from_slice(&b).map_err(|_| "Invalid storage metadata".into())
@@ -189,19 +189,21 @@ fn records(repo: &Path) -> Result<Vec<Value>, String> {
             if !std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?.is_file() {
                 return Err("Invalid storage manifest".into());
             }
-            manifests.insert(
+            if !manifests.insert(
                 path.file_stem()
                     .and_then(|s| s.to_str())
                     .ok_or("Invalid storage manifest")?
                     .to_string(),
-            );
+            ) {
+                return Err("Duplicate storage manifest".into());
+            }
             continue;
         }
         if path.extension().and_then(|s| s.to_str()) != Some("json") {
             return Err("Interrupted storage metadata publication; review cached files".into());
         }
         let id = path.file_stem().and_then(|s| s.to_str()).ok_or("Invalid storage ID")?;
-        AttemptId::new(id).map_err(|_| "Invalid storage ID")?;
+        let identity = AttemptId::new(id).map_err(|_| "Invalid storage ID")?;
         let record = read(&path, 4096)?;
         if record["schema"] != 1
             || record["id"] != id
@@ -209,7 +211,9 @@ fn records(repo: &Path) -> Result<Vec<Value>, String> {
         {
             return Err("Storage ownership changed; quarantined".into());
         }
-        ids.insert(id.to_string());
+        if !ids.insert(identity.as_str().to_owned()) {
+            return Err("Duplicate storage ID".into());
+        }
         records.push(record);
     }
     if !manifests.is_subset(&ids) {
@@ -333,7 +337,8 @@ pub(crate) fn reserve(repo: &Path) -> Result<Reservation, String> {
         if !path.exists() {
             std::fs::create_dir(&path).map_err(|e| e.to_string())?;
         }
-        crate::file_locks::ancestors(&[path.join("sentinel")])?;
+        // Validation only. The reservation below owns the final directory locks.
+        drop(crate::file_locks::ancestors(&[path.join("sentinel")])?);
     }
     let mut random = [0; 16];
     getrandom::fill(&mut random).map_err(|_| "Entropy unavailable")?;
@@ -388,11 +393,11 @@ impl Reservation {
         }
         let _parents = crate::file_locks::ancestors(std::slice::from_ref(&source))?;
         let mut bytes = Vec::new();
-        crate::file_locks::read_file(&source)?
+        let read = crate::file_locks::read_file(&source)?
             .take(256 * 1024 + 1)
             .read_to_end(&mut bytes)
             .map_err(|e| e.to_string())?;
-        if bytes.len() > 256 * 1024 {
+        if read > 256 * 1024 {
             return Err("Cargo failure diagnostics exceed 256 KiB; quarantined".into());
         }
         let mut output = std::fs::OpenOptions::new()

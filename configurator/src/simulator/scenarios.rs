@@ -172,6 +172,32 @@ impl InputOutcome {
         }
     }
 }
+/// A synthetic warning candidate with the channel defining its units.
+/// The simulator produces only finite values within the selected test domain.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::WidgetChannel;
+/// use dashboard_configurator::simulator::WarningWitness;
+///
+/// let witness = WarningWitness {
+///     channel: WidgetChannel::Oil,
+///     value: 120.0,
+/// };
+/// assert_eq!(
+///     witness.channel.scalar(),
+///     Some(dashboard_config::Channel::Oil)
+/// );
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WarningWitness {
+    /// Channel to receive this synthetic sample.
+    pub channel: WidgetChannel,
+    /// Canonical value in the captured channel's units.
+    pub value: f32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 /// Availability of one synthetic warning witness, never a vehicle operating recommendation.
 pub enum WarningFixture {
@@ -179,8 +205,8 @@ pub enum WarningFixture {
     Disabled,
     /// Finite candidate inside the channel test domain; actual warning still needs shared context/dwell admission.
     Available(
-        /// Canonical channel-unit witness value.
-        f32,
+        /// Candidate used to select the scalar or cylinder injection path.
+        WarningWitness,
     ),
     /// Required context or a finite bounded witness is unavailable.
     Unavailable(
@@ -216,11 +242,12 @@ pub struct SimulatorProjection {
 }
 
 /// Checked callback identity, separate from source and optimization cache identities.
+#[derive(Debug)]
 pub struct CallbackGate {
-    /// Checked callback lifetime, None permanently after overflow.
-    epoch: Option<u64>,
+    /// Retirable epochs, with the current epoch at the start. None permanently after overflow.
+    epoch: Option<core::ops::Range<u64>>,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 /// Captured callback epoch and exact source, optionally bound to accepted editor lineage.
 pub struct CallbackToken {
     /// Gate lifetime at capture.
@@ -236,7 +263,11 @@ impl Default for CallbackGate {
 }
 impl CallbackGate {
     /// Returns a live epoch-zero gate with no callback allocation or scheduling.
-    pub const fn new() -> Self { Self { epoch: Some(0) } }
+    pub const fn new() -> Self {
+        Self {
+            epoch: Some(0..u64::MAX),
+        }
+    }
 
     /// Returns a callback capability for available `source`, or None if source/gate identity is exhausted.
     /// Does not schedule work or retire prior captures in the same epoch.
@@ -245,7 +276,7 @@ impl CallbackGate {
         source: Option<super::SourceSessionKey>,
     ) -> Option<CallbackToken> {
         Some(CallbackToken {
-            epoch: self.epoch?,
+            epoch: self.epoch.as_ref()?.start,
             source: source?,
             editor: None,
         })
@@ -281,11 +312,17 @@ impl CallbackGate {
         token: CallbackToken,
         source: Option<super::SourceSessionKey>,
     ) -> bool {
-        self.epoch == Some(token.epoch) && source == Some(token.source)
+        self.epoch.as_ref().is_some_and(|epochs| epochs.start == token.epoch) && source == Some(token.source)
     }
 
     /// Invalidates previous callbacks with checked increment; exhaustion permanently disables capture/admission.
-    pub fn retire(&mut self) { self.epoch = self.epoch.and_then(|e| e.checked_add(1)); }
+    pub fn retire(&mut self) {
+        if let Some(epochs) = &mut self.epoch
+            && epochs.next().is_none()
+        {
+            self.epoch = None;
+        }
+    }
 }
 
 /// Returns typed canonical quantity for `channel` containing `value`; performs no range/finite validation.
@@ -492,7 +529,10 @@ impl ControlSimulator {
             }
         };
         if witness.is_finite() && (low..=high).contains(&witness) {
-            WarningFixture::Available(witness)
+            WarningFixture::Available(WarningWitness {
+                channel: widget.channel,
+                value: witness,
+            })
         } else {
             WarningFixture::Unavailable("No finite witness in the synthetic testing range")
         }
@@ -522,16 +562,18 @@ impl ControlSimulator {
             Scenario::Missing => false,
             Scenario::Stale => !self.scenario_seeded,
             Scenario::SourceFault if self.scenario_seeded => {
-                self.inject(SimulationInput::Fault {
+                let outcome = self.inject(SimulationInput::Fault {
                     sensor: SensorId::Water,
                     quality: Quality::TransportError,
                     at_ms,
                 });
-                self.simulation.model.mark_ignition_fault(
+                self.simulation.record_submission(outcome == InputOutcome::Accepted);
+                let fault = self.simulation.model.mark_ignition_fault(
                     dashboard_core::ignition::Cylinder::Two,
                     Quality::TransportError,
                     at_ms,
                 );
+                self.simulation.record_submission(fault);
                 false
             }
             Scenario::MinMax | Scenario::WidthStress => {
@@ -559,8 +601,8 @@ impl ControlSimulator {
                 for (i, w) in widgets.iter().enumerate() {
                     let span = u64::from(w.warning.on_ms) + u64::from(w.warning.off_ms) + 4000;
                     if phase < span {
-                        if let WarningFixture::Available(value) = self.warning_fixture(i) {
-                            if let Some(channel) = w.channel.scalar() {
+                        if let WarningFixture::Available(WarningWitness { channel, value }) = self.warning_fixture(i) {
+                            if let Some(channel) = channel.scalar() {
                                 values[channel.index()] = value;
                             } else {
                                 ignition = [value; 4];
@@ -579,13 +621,15 @@ impl ControlSimulator {
             // operating context; custom/diagnostic/witness inputs remain typed.
             self.advance_to(at_ms, Some(values));
         } else if ingest {
-            self.simulation.model.ingest_ignition_demo(ignition, at_ms);
+            let accepted = self.simulation.model.ingest_ignition_demo(ignition, at_ms);
+            self.simulation.record_submission(accepted);
             for channel in Channel::ALL {
-                self.inject(SimulationInput::Channel {
+                let outcome = self.inject(SimulationInput::Channel {
                     channel,
                     value: values[channel.index()],
                     at_ms,
                 });
+                self.simulation.record_submission(outcome == InputOutcome::Accepted);
             }
         }
         self.scenario_seeded = true;
@@ -602,7 +646,9 @@ mod callback_limits {
     /// Gate exhaustion rejects old token and every subsequent capture, including repeated retire calls.
     fn exhausted_callback_epoch_never_reissues_an_old_capability() {
         let sim = ControlSimulator::new(dashboard_config::validate(dashboard_config::default_config()).unwrap());
-        let mut gate = CallbackGate { epoch: Some(u64::MAX) };
+        let mut gate = CallbackGate {
+            epoch: Some(u64::MAX..u64::MAX),
+        };
         let token = gate.capture(sim.source_key()).unwrap();
         gate.retire();
         assert!(!gate.is_current(token, sim.source_key()));

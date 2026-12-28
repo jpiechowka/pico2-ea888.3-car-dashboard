@@ -74,17 +74,19 @@ use dashboard_configurator::events::{Category, EventStore};
 use dashboard_configurator::field_registry::{FieldId, FieldKey, FieldTarget, Registry, TargetOwner};
 use dashboard_configurator::resources::{ResourceCache, ResourceReport};
 use dashboard_configurator::workspace::{Command, GroupId, Workspace, WorkspaceState};
-use fields::{Choice, ColorField, TextField, Toggle, choices, error_text};
-use inspector::{FuelSettings, Inspector, SourceSettings, WarningSettingsPanel};
 use leptos::leptos_dom::helpers::{event_target_checked, event_target_value};
 use leptos::prelude::*;
-use stage::Library;
 use wasm_bindgen::JsCast;
-use workspaces::{Group, PreviewDockState, PreviewMode};
 
+use self::fields::{choices, error_text};
+use self::workspaces::{PreviewDockState, PreviewMode};
+
+// Component bodies stay private because Leptos also emits a public implementation
+// function for visible components. Sibling modules expose scoped view constructors.
+// Shared field components live here so their props are available to all descendants.
 /// Copyable handles to one mounted editor/session; copying does not clone project assets.
 #[derive(Clone, Copy)]
-pub struct Ui {
+pub(crate) struct Ui {
     /// Performance timestamp in milliseconds captured before initial restore.
     mount_started: f64,
     /// Deduplicates each cache-identity exhaustion cause for this mount.
@@ -347,7 +349,9 @@ impl Ui {
                 Some(subject),
                 format!("Accepted configuration revision {revision}"),
             ));
-            self.editor.with_untracked(|e| self.dock.synchronize(self, e));
+            if !self.editor.with_untracked(|e| self.dock.synchronize(self, e)) {
+                return;
+            };
             self.dock.report_restart(self);
         }
     }
@@ -358,7 +362,9 @@ impl Ui {
         self,
         action: impl FnOnce(&mut dashboard_configurator::simulator::ControlSimulator),
     ) {
-        self.editor.with_untracked(|e| self.dock.synchronize(self, e));
+        if !self.editor.with_untracked(|e| self.dock.synchronize(self, e)) {
+            return;
+        };
         self.dock.report_restart(self);
         let mut events = Vec::new();
         self.dock.sim.update(|sim| {
@@ -378,7 +384,9 @@ impl Ui {
         self,
         action: impl FnOnce(&mut dashboard_configurator::simulator::ControlSimulator),
     ) {
-        self.editor.with_untracked(|e| self.dock.synchronize(self, e));
+        if !self.editor.with_untracked(|e| self.dock.synchronize(self, e)) {
+            return;
+        };
         if self.inspection_active() {
             return;
         }
@@ -606,6 +614,18 @@ impl Ui {
         }
     }
 
+    /// Ensure rejected one-shot UI actions remain visible even if the
+    /// originating adapter supplied no detail. `accepted` never authorizes a retry.
+    fn confirm_feedback(
+        self,
+        accepted: bool,
+    ) {
+        if !accepted && self.notice.try_with_untracked(String::is_empty) == Some(true) {
+            self.notice
+                .set("Action could not be applied. Review the current selection and draft.".into());
+        }
+    }
+
     /// Captures the first pending input timestamp until a successful render consumes it.
     fn input_started(self) {
         if self.pending_at.get_untracked().is_none() {
@@ -618,7 +638,7 @@ impl Ui {
         self,
         edit: Edit,
     ) {
-        self.run(move |editor| editor.apply(edit));
+        self.confirm_feedback(self.run(move |editor| editor.apply(edit)));
     }
 
     /// Submits `edit` only under current `token` and unambiguous inspection authority;
@@ -744,7 +764,7 @@ impl Ui {
 /// persistent preview and explicit helper controls. Registers owned listeners/timers
 /// and cleanup; native helper connection, device operations and flashing require actions.
 #[component]
-pub fn Studio() -> impl IntoView {
+fn Studio() -> impl IntoView {
     let mount_started = now();
     let (editor, initial_notice, saved_bytes, draft_storage) = io::restore();
     let (workspace, preference_notice, preference_storage) = workspaces::restore();
@@ -839,8 +859,8 @@ pub fn Studio() -> impl IntoView {
             on:lostpointercapture=move |e| {stage::cancel_event(ui,e);simulation::cancel(ui);}
             on:keydown=move |e| { if e.key() == "Escape" { stage::cancel(ui); widget_menu::close(ui, true); } }>
             {masthead(ui)}
-            <workspaces::WorkspaceTabs ui/>
-            <fields::DiagnosticFocus ui/>
+            {workspaces::workspace_tabs(ui)}
+            {fields::diagnostic_focus(ui)}
             {workspace_layout(ui)}
             <footer class="statusbar"><div><span class="dot" class:error=move || ui.inspection_active()></span><span>{move || ui.save_label()}</span><span>{move ||json_editor::label(ui)}</span>
                 <button disabled=move || ui.snapshot_blocked() on:click=move |_| io::save(ui,true)>"Save here"</button></div>
@@ -850,7 +870,7 @@ pub fn Studio() -> impl IntoView {
                 }}</span>
             </footer>
             <div class="notice" role="status" hidden=move || ui.notice.get().is_empty()><span>{move || ui.notice.get()}</span><button aria-label="Dismiss notice" on:click=move |_| ui.notice.set(String::new())>"×"</button></div>
-            <widget_menu::Popup ui/>
+            {widget_menu::popup(ui)}
         </div>
     }
 }
@@ -862,9 +882,9 @@ fn masthead(ui: Ui) -> AnyView {
             <a class="brand" href="./" aria-label="EA888 View Studio"><b>"EA"<span>"888"</span></b><div>"VIEW STUDIO"<small>"PICO 2 W / DNUC"</small></div></a>
             <div class="device-spec"><span class="dot"></span>{move ||format!("{} × {}",ui.pixel_geometry.get().width(),ui.pixel_geometry.get().height())}<span>{move ||format!("{} × {} GRID",ui.pixel_geometry.get().columns(),ui.pixel_geometry.get().rows())}</span></div>
             <div class="header-actions">
-                <command_palette::CommandPalette ui/>
-                <button title="Undo accepted edit" disabled=move || ui.editor.with(|e| Command::Undo.availability(e, e.stamp()).is_some()) on:click=move |_| { command_palette::execute_current(ui, Command::Undo); }>"↶ Undo"</button>
-                <button title="Redo accepted edit" disabled=move || ui.editor.with(|e| Command::Redo.availability(e, e.stamp()).is_some()) on:click=move |_| { command_palette::execute_current(ui, Command::Redo); }>"↷ Redo"</button>
+                {command_palette::command_palette(ui)}
+                <button title="Undo accepted edit" disabled=move || ui.editor.with(|e| Command::Undo.availability(e, e.stamp()).is_some()) on:click=move |_| { ui.confirm_feedback(command_palette::execute_current(ui, Command::Undo)); }>"↶ Undo"</button>
+                <button title="Redo accepted edit" disabled=move || ui.editor.with(|e| Command::Redo.availability(e, e.stamp()).is_some()) on:click=move |_| { ui.confirm_feedback(command_palette::execute_current(ui, Command::Redo)); }>"↷ Redo"</button>
                 <button class="primary" disabled=move || ui.snapshot_blocked() on:click=move |_| project_io::export(ui,dashboard_config_tools::project::ExportMode::Complete)>"Export project"<span>"↗"</span></button>
             </div>
         </header>
@@ -888,7 +908,7 @@ fn workspace_layout(ui: Ui) -> AnyView {
             {ecu_panel(ui)}
             {build_panel(ui)}
             {preview_dock(ui)}
-            <Inspector ui/>
+            {inspector::inspector(ui)}
         </div>
     }
     .into_any()
@@ -898,7 +918,7 @@ fn workspace_layout(ui: Ui) -> AnyView {
 fn views_panel(ui: Ui) -> AnyView {
     view! {
         <section class="workspace-panel views-panel" id="studio-panel-views" role="tabpanel" aria-labelledby="studio-tab-views" tabindex="0" hidden=move ||ui.workspace.with(|s|s.active()!=Workspace::Views)>
-            <Library ui/>
+            {stage::library(ui)}
             <main class="view-settings">
                 <div class="section-heading"><div><p class="eyebrow">"YOUR DASHBOARD"</p><h1>"Build your view."</h1></div><span class="chip">{move ||ui.editor.with(|e|format!("{} / 8 views",e.preview().config().views.len()))}</span></div>
                 <Views ui/>
@@ -908,7 +928,7 @@ fn views_panel(ui: Ui) -> AnyView {
                 <p>"Rejected labels, styles and sizes are shown, including overlaps. Outside-grid positions project to the nearest valid position. Invalid numbers use safe bounds; source and fuel use the last valid settings. Parsed widget and band colours are shown even when unreadable. Edited warning colours show a sample popup. Live warning simulation is suspended. Unsupported glyphs appear as ? and long text is clipped. Exact rejected inputs and fallbacks are listed below."</p>
                 <p>{move ||if ui.layout_locked(){"Repair highlighted values or change the affected option, reference mode, band or control binding. Unrelated raw text stays visible; saving and export unlock only when every error is resolved. Discard returns to the accepted configuration."}else{"Repair fields or options, drag, resize or remove widgets. Right-click an overlap to select a covered widget. Save and export unlock once every error is resolved."}}</p>
                 <ul class="draft-details">{move ||ui.editor.with(|e|e.diagnostic().map(|draft|draft.descriptions(e.preview()).into_iter().map(|line|view!{<li>{line}</li>}).collect_view()))}</ul>
-                <button on:click=move |_| { ui.run(Editor::discard_raw); }>"Discard invalid edits"</button>
+                <button on:click=move |_| { ui.confirm_feedback(ui.run(Editor::discard_raw)); }>"Discard invalid edits"</button>
             </div>
             </main>
         </section>
@@ -919,10 +939,10 @@ fn views_panel(ui: Ui) -> AnyView {
 fn device_panel(ui: Ui) -> AnyView {
     view! {
         <section class="workspace-panel settings-panel" id="studio-panel-device" role="tabpanel" aria-labelledby="studio-tab-device" tabindex="0" hidden=move ||ui.workspace.with(|s|s.active()!=Workspace::Device)>
-            <Group ui group=GroupId::Bindings><orientation::Picker ui scope=orientation::Scope::Device/><controls::DeviceControls ui/></Group>
-            <Group ui group=GroupId::Ble><ble::BlePanel ui/></Group>
-            <Group ui group=GroupId::Indicator><led::LedPanel ui/></Group>
-            <startup::Panel ui/>
+            <Group ui group=GroupId::Bindings>{orientation::picker(ui, orientation::Scope::Device)}{controls::device_controls(ui)}</Group>
+            <Group ui group=GroupId::Ble>{ble::ble_panel(ui)}</Group>
+            <Group ui group=GroupId::Indicator>{led::led_panel(ui)}</Group>
+            {startup::panel(ui)}
             <div class="resource-navigation"><p>"Review configuration resources in Diagnostics and firmware artifacts in Build & Flash."</p><button on:click=move |_|workspaces::activate(ui,Workspace::BuildFlash)>"Open Build & Flash"</button></div>
         </section>
     }.into_any()
@@ -933,10 +953,10 @@ fn data_panel(ui: Ui) -> AnyView {
     view! {
         <section class="workspace-panel settings-panel" id="studio-panel-data-warnings" role="tabpanel" aria-labelledby="studio-tab-data-warnings" tabindex="0" hidden=move ||ui.workspace.with(|s|s.active()!=Workspace::DataWarnings)>
             <h1>"Data & warnings"</h1>
-            <Group ui group=GroupId::Channels><workspaces::ChannelHistory ui/></Group>
-            <Group ui group=GroupId::Sources><SourceSettings ui/></Group>
-            <Group ui group=GroupId::Fuel><FuelSettings ui/></Group>
-            <Group ui group=GroupId::CombinedWarnings><WarningSettingsPanel ui/><workspaces::RuleSummary ui/></Group>
+            <Group ui group=GroupId::Channels>{workspaces::channel_history(ui)}</Group>
+            <Group ui group=GroupId::Sources>{inspector::source_settings(ui)}</Group>
+            <Group ui group=GroupId::Fuel>{inspector::fuel_settings(ui)}</Group>
+            <Group ui group=GroupId::CombinedWarnings>{inspector::warning_settings_panel(ui)}{workspaces::rule_summary(ui)}</Group>
         </section>
     }.into_any()
 }
@@ -946,10 +966,10 @@ fn diagnostics_panel(ui: Ui) -> AnyView {
     view! {
         <section class="workspace-panel settings-panel" id="studio-panel-diagnostics" role="tabpanel" aria-labelledby="studio-tab-diagnostics" tabindex="0" hidden=move ||ui.workspace.with(|s|s.active()!=Workspace::Diagnostics)>
             <h1>"Diagnostics"</h1>
-            <event_log::EventLog ui/>
-            <Group ui group=GroupId::Simulation><controls::SimulationControls ui/><ble::BleSimulationPanel ui/></Group>
-            <Group ui group=GroupId::Files><io::Files ui/></Group>
-            <Group ui group=GroupId::Measurements><resources::Resources ui/></Group>
+            {event_log::event_log(ui)}
+            <Group ui group=GroupId::Simulation>{controls::simulation_controls(ui)}{ble::ble_simulation_panel(ui)}</Group>
+            <Group ui group=GroupId::Files>{io::files(ui)}</Group>
+            <Group ui group=GroupId::Measurements>{resources::resources(ui)}</Group>
         </section>
     }.into_any()
 }
@@ -957,14 +977,14 @@ fn diagnostics_panel(ui: Ui) -> AnyView {
 /// Return the offline reference panel for `ui` without changing the persistent preview.
 fn ecu_panel(ui: Ui) -> AnyView {
     view! {
-        <section class="workspace-panel settings-panel" id="studio-panel-ecu-reference" role="tabpanel" aria-labelledby="studio-tab-ecu-reference" tabindex="0" hidden=move ||ui.workspace.with(|s|s.active()!=Workspace::EcuReference)><ecu_reference::ReferenceWorkspace ui/></section>
+        <section class="workspace-panel settings-panel" id="studio-panel-ecu-reference" role="tabpanel" aria-labelledby="studio-tab-ecu-reference" tabindex="0" hidden=move ||ui.workspace.with(|s|s.active()!=Workspace::EcuReference)>{ecu_reference::reference_workspace(ui)}</section>
     }.into_any()
 }
 
 /// Return `ui`'s Build & Flash panel. Mounting it does not start a build or device operation.
 fn build_panel(ui: Ui) -> AnyView {
     view! {
-        <section class="workspace-panel settings-panel" id="studio-panel-build-flash" role="tabpanel" aria-labelledby="studio-tab-build-flash" tabindex="0" hidden=move ||ui.workspace.with(|s|s.active()!=Workspace::BuildFlash)><build_flash::BuildFlash ui/></section>
+        <section class="workspace-panel settings-panel" id="studio-panel-build-flash" role="tabpanel" aria-labelledby="studio-tab-build-flash" tabindex="0" hidden=move ||ui.workspace.with(|s|s.active()!=Workspace::BuildFlash)>{build_flash::build_flash(ui)}</section>
     }.into_any()
 }
 
@@ -972,7 +992,7 @@ fn build_panel(ui: Ui) -> AnyView {
 fn preview_dock(ui: Ui) -> AnyView {
     view! {
         <section class="preview-dock" id="studio-preview-dock" aria-label="Persistent display preview">
-            <workspaces::InspectionDetail ui/>
+            {workspaces::inspection_detail(ui)}
             <div class="preview-mode"><button id="studio-mode-appearance" class:active=move ||ui.dock.mode.get()==PreviewMode::Appearance on:click=move |_|{stage::cancel(ui);simulation::cancel(ui);ui.dock.mode.set(PreviewMode::Appearance);}>"Appearance"</button><button id="studio-mode-simulation" class:active=move ||ui.dock.mode.get()==PreviewMode::Simulation on:click=move |_|{stage::cancel(ui);simulation::cancel(ui);ui.dock.mode.set(PreviewMode::Simulation);workspaces::open(ui,Workspace::Diagnostics,GroupId::Simulation);}>"Simulation"</button></div>
             <div hidden=move ||ui.dock.mode.get()!=PreviewMode::Appearance>
             <div class="preview-toolbar"><span><i class="status-light"></i>"SYNTHETIC PREVIEW"</span><div>
@@ -991,8 +1011,8 @@ fn preview_dock(ui: Ui) -> AnyView {
                 </select><span>"Synthetic only · not operating limits"</span>
             </label>
             </div>
-            <startup::Playback ui/>
-            <stage::Canvas ui/>
+            {startup::playback(ui)}
+            {stage::canvas(ui)}
             <div class="canvas-caption"><span>{move ||if ui.dock.mode.get()==PreviewMode::Appearance && ui.workspace.with(|s|s.active()==Workspace::Views){"Drag to place · right-click for actions · arrows to move · Esc to cancel"}else{"Synthetic device display · controls in Diagnostics"}}</span><span>{move ||if ui.dock.mode.get()==PreviewMode::Appearance{format!("Appearance preview render {:.1} ms",ui.render_ms.get())}else{"Synthetic frame · no physical timing measurement".into()}}</span></div>
         </section>
     }.into_any()
@@ -1009,7 +1029,7 @@ fn Views(
         <div class="view-tabs" role="navigation" aria-label="Dashboard views">
             <For each=move || ui.editor.with(|e| e.preview().config().views.iter().map(|v| v.id).collect::<Vec<_>>()) key=|id| *id children=move |id| {
                 view! { <button class:active=move || ui.editor.with(|e| e.selection().view==id) disabled=move || ui.inspection_active()
-                    on:click=move |_| { ui.run(move |e| e.select(Selection { view:id,widget:None })); }>
+                    on:click=move |_| { ui.confirm_feedback(ui.run(move |e| e.select(Selection { view:id,widget:None }))); }>
                     {move || ui.editor.with(|e| e.preview().config().views.iter().find(|v|v.id==id).map(|v|v.name.to_string()).unwrap_or_default())}
                     <small>{move || ui.editor.with(|e| if e.preview().config().boot_view==id { "BOOT" } else { "" })}</small>
                 </button> }
@@ -1019,7 +1039,7 @@ fn Views(
         </div>
         <For each=move || vec![ui.inspected_view()] key=|id| *id children=move |id| view! {
             <div class="view-controls">
-                <TextField ui field=RawField::ViewName(id) label="View name" hint=format!("1–{MAX_VIEW_NAME_BYTES} ASCII characters")/><orientation::Picker ui scope=orientation::Scope::View(id)/>
+                <TextField ui field=RawField::ViewName(id) label="View name" hint=format!("1–{MAX_VIEW_NAME_BYTES} ASCII characters")/>{orientation::picker(ui, orientation::Scope::View(id))}
                 <div class="view-tools">
                     <button id=Registry::dom_id(FieldKey::BootView,TargetOwner::Root) disabled=move || ui.inspection_active() on:click=move |_| ui.apply(Edit::SetBootView(id))>"Set as boot"</button>
                     <button disabled=move || ui.inspection_active() on:click=move |_| ui.apply(Edit::DuplicateView { id,name:"Copy".into() })>"Duplicate"</button>
@@ -1044,3 +1064,168 @@ mod browser_tests;
 #[cfg(feature = "browser-tests")]
 /// Real DOM BLE field and synthetic-fixture regressions.
 mod ble_browser_tests;
+
+/// Mount the root Studio component in the browser body.
+pub(super) fn mount() { mount_to_body(Studio); }
+
+/// Report a fixed, payload-free browser failure `message`. This remains
+/// available during reactive disposal, including cleanup of storage callbacks.
+fn browser_warning(message: &'static str) { web_sys::console::warn_1(&message.into()); }
+
+/// Returns a raw text control in `ui` for `field` with visible `label`/`hint`.
+/// `id` overrides the current registry ID when nonempty; `accessible_label` overrides
+/// screen-reader text and `disabled` adds a reactive lock. Input retains numeric prefixes
+/// only across its own acknowledged edits; external revisions replace local text.
+/// DOM length is 1024 characters; the reducer independently enforces byte/schema bounds.
+#[component]
+fn TextField(
+    /// Shared editor, diagnostics and inspection signals.
+    ui: Ui,
+    /// Raw parser field and stable object identity.
+    field: RawField,
+    /// Visible label and accepted-edit event context.
+    label: &'static str,
+    /// Owned supplemental field guidance, including formatted shared limits; empty by default.
+    #[prop(optional, into)]
+    hint: String,
+    /// Explicit DOM ID; empty resolves the registry binding each render.
+    #[prop(default = String::new())]
+    id: String,
+    /// Optional accessible label independent of visible text.
+    #[prop(optional)]
+    accessible_label: Option<String>,
+    /// Optional additional disabled condition; absence leaves binding guards in charge.
+    #[prop(optional)]
+    disabled: Option<Signal<bool>>,
+) -> impl IntoView {
+    fields::text_field(TextFieldProps {
+        ui,
+        field,
+        label,
+        hint,
+        id,
+        accessible_label,
+        disabled,
+    })
+}
+
+/// Returns a select control in `ui` with `label`, reactive `value`, and value/label
+/// `options`. `on_change` receives current field authority and selected text; the DOM
+/// is then restored from model state. `layout` selects layout locks, while
+/// `repair_invalid_draft` permits repair controls through the ordinary invalid guard.
+/// `dynamic_id` precedes nonempty `id` and inferred label binding; `accessible_label`,
+/// `disabled` and `disabled_values` add presentation/accessibility constraints.
+/// A retained value outside `options` remains visible as a disabled unsupported option for inspection and repair.
+#[component]
+fn Choice(
+    /// Shared editor and inspection state.
+    ui: Ui,
+    /// Visible text and inferred registry binding name.
+    label: &'static str,
+    /// Current model selection, restored after every callback.
+    value: Signal<String>,
+    /// Ordered (serialized value, visible label) choices.
+    options: Vec<(String, String)>,
+    /// Reducer callback responsible for validating captured authority and value.
+    on_change: Callback<(FieldToken, String)>,
+    /// Use layout readiness instead of the general invalid-state lock.
+    #[prop(default = false)]
+    layout: bool,
+    /// Allow invalid-draft repair; read-only inspection and explicit locks still apply.
+    #[prop(default = false)]
+    repair_invalid_draft: bool,
+    /// Static DOM ID; empty falls back to label binding.
+    #[prop(default = String::new())]
+    id: String,
+    /// Reactive DOM ID taking precedence over the static ID.
+    #[prop(optional)]
+    dynamic_id: Option<Signal<String>>,
+    /// Optional screen-reader label.
+    #[prop(optional)]
+    accessible_label: Option<String>,
+    /// Optional additional lock for the whole select.
+    #[prop(optional)]
+    disabled: Option<Signal<bool>>,
+    /// Values whose individual options cannot be selected in the browser.
+    #[prop(optional)]
+    disabled_values: Option<Signal<Vec<String>>>,
+) -> impl IntoView {
+    fields::choice(ChoiceProps {
+        ui,
+        label,
+        value,
+        options,
+        on_change,
+        layout,
+        repair_invalid_draft,
+        id,
+        dynamic_id,
+        accessible_label,
+        disabled,
+        disabled_values,
+    })
+}
+
+/// Returns a checkbox in `ui` with `label` and reactive `value`; `on_change` receives
+/// captured field authority and the new boolean. The DOM is restored from model state.
+/// `repair_invalid_draft` bypasses the ordinary invalid guard; `disabled` and read-only
+/// inspection still lock it. Nonempty `id` overrides the inferred registry binding.
+#[component]
+fn Toggle(
+    /// Shared editor and inspection state.
+    ui: Ui,
+    /// Visible text and inferred registry binding name.
+    label: &'static str,
+    /// Model boolean restored after callback completion.
+    value: Signal<bool>,
+    /// Reducer callback receiving current authority and requested value.
+    on_change: Callback<(FieldToken, bool)>,
+    /// Permit retained repairs while the draft is invalid.
+    #[prop(default = false)]
+    repair_invalid_draft: bool,
+    /// Explicit DOM ID, or empty for registry lookup.
+    #[prop(default = String::new())]
+    id: String,
+    /// Additional reactive lock independent of editor readiness.
+    #[prop(optional)]
+    disabled: Option<Signal<bool>>,
+) -> impl IntoView {
+    fields::toggle(ToggleProps {
+        ui,
+        label,
+        value,
+        on_change,
+        repair_invalid_draft,
+        id,
+        disabled,
+    })
+}
+
+/// Both picker and text entry use the same transactional raw-field path.
+/// Returns paired controls for `field` in `ui` with `label`; invalid colour text is
+/// retained while the picker displays black as a fallback. Accepted changes emit grouped feedback.
+#[component]
+fn ColorField(
+    /// Shared editor and inspection state.
+    ui: Ui,
+    /// RGB raw field used by both text entry and picker.
+    field: RawField,
+    /// Visible text and picker accessibility label.
+    label: &'static str,
+) -> impl IntoView {
+    fields::color_field(ColorFieldProps { ui, field, label })
+}
+
+#[component]
+/// Returns persistent collapsible `group` for `ui` around `children`; native toggle changes update preferences only
+/// when state differs.
+fn Group(
+    /// Shared workspace preferences, registry inspection and editor authority.
+    ui: Ui,
+    /// Stable preference key and visible title for this collapsible section.
+    group: GroupId,
+    /// One-shot factory for the section body, invoked when the component is created.
+    children: Children,
+) -> impl IntoView {
+    workspaces::group(GroupProps { ui, group, children })
+}

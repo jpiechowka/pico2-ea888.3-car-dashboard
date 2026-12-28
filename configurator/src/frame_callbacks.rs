@@ -10,6 +10,7 @@ pub struct DrawRequest(
 
 /// The gate and both RAF slots share one lifetime. Retirement invalidates
 /// callbacks and releases queue ownership even before a handle is installed.
+#[derive(Debug)]
 pub struct FrameCallbacks<H> {
     /// Generation gate shared with simulation frame completions.
     pub gate: CallbackGate,

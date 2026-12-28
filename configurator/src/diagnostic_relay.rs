@@ -40,6 +40,26 @@ pub struct Queue {
     /// Saturating count explicitly admitted by validated helper responses.
     pub admitted: u64,
 }
+
+impl std::fmt::Debug for Queue {
+    /// Write bounded state metadata for `Queue` to `formatter`.
+    ///
+    /// # Errors
+    ///
+    /// Return the first formatting error from `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        formatter
+            .debug_struct("Queue")
+            .field("enabled", &self.enabled)
+            .field("events_count", &self.events.len())
+            .field("has_inflight", &self.inflight.is_some())
+            .finish_non_exhaustive()
+    }
+}
 impl Queue {
     /// Synchronizes helper `epoch` and requested `enabled` opt-in; returns whether either requested state changed.
     /// Changes discard queued events and advance generation, retaining any outstanding lease until settlement.
@@ -137,7 +157,7 @@ impl Queue {
             events: BoundedVec::new(self.events.iter().take(count).cloned().collect()).ok()?,
         };
         let bytes = encode(&request).ok()?;
-        self.events.drain(..count);
+        drop(self.events.drain(..count));
         self.next = next;
         let lease = Lease {
             id: next,

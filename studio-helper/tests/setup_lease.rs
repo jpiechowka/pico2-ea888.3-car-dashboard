@@ -66,7 +66,7 @@ fn lease_control_updates_the_only_store_ledger_and_rejection_keeps_active_truth(
     .unwrap();
     let mut store = JobStore::new(SessionId::new("a".repeat(32)).unwrap());
     let id = JobId::new("b".repeat(32)).unwrap();
-    store.start_setup(id.clone(), plan, None).unwrap();
+    assert_eq!(store.start_setup(id.clone(), plan, None).unwrap().job_id, id);
     for (i, (direction, body)) in [
         (
             SetupDirection::PeerToOwner,
@@ -285,7 +285,7 @@ fn idle_lease() -> (JobStore, JobId, SetupLeasePeer, AttemptId) {
     .unwrap();
     let mut store = JobStore::new(SessionId::new("a".repeat(32)).unwrap());
     let id = JobId::new("b".repeat(32)).unwrap();
-    store.start_setup(id.clone(), plan, None).unwrap();
+    assert_eq!(store.start_setup(id.clone(), plan, None).unwrap().job_id, id);
     for (i, (direction, body)) in [
         (
             SetupDirection::PeerToOwner,

@@ -21,14 +21,16 @@ fn finish_field(
             Some(label),
             format!("Accepted configuration revision {}", revision.get()),
         ));
-        ui.editor.with_untracked(|e| ui.dock.synchronize(ui, e));
+        if !ui.editor.with_untracked(|e| ui.dock.synchronize(ui, e)) {
+            return;
+        };
         ui.dock.report_restart(ui);
     }
 }
 
 /// Returns a legacy ASCII control ID from `field`'s debug spelling; non-alphanumerics
 /// become hyphens. Registry bindings provide candidate-position IDs where available.
-pub fn field_id(field: RawField) -> String {
+pub(super) fn field_id(field: RawField) -> String {
     format!("field-{field:?}")
         .chars()
         .map(|c| {
@@ -108,7 +110,7 @@ fn validation_raw(error: ValidationError) -> Option<RawField> {
 /// Returns `ui`'s bounded issue navigation, preserving exact candidate/raw provenance.
 /// Unsupported locations remain read-only; JSON syntax errors offer the retained editor.
 #[component]
-pub fn DiagnosticFocus(
+fn DiagnosticFocus(
     /// Shared editor, diagnostic inspection and guarded field authority.
     ui: Ui
 ) -> impl IntoView {
@@ -245,7 +247,7 @@ pub(super) fn preset_raw(
         }
     });
     if let Some(binding) = binding {
-        dispatch_raw(ui, binding, field, text);
+        ui.confirm_feedback(dispatch_raw(ui, binding, field, text));
     } else {
         ui.notice.set("That field callback is stale or unavailable.".into());
     }
@@ -254,7 +256,7 @@ pub(super) fn preset_raw(
 /// Returns retained text for `field` in `editor` before formatting candidate values.
 /// Absent objects/bands and inactive optional values produce an empty string; numbers
 /// retain schema units, colours use RGB hex and physical CAN IDs use hexadecimal.
-pub fn raw_value(
+pub(super) fn raw_value(
     editor: &Editor,
     field: RawField,
 ) -> String {
@@ -401,38 +403,23 @@ pub fn raw_value(
     })
 }
 
-/// Returns a raw text control in `ui` for `field` with visible `label`/`hint`.
-/// `id` overrides the current registry ID when nonempty; `accessible_label` overrides
-/// screen-reader text and `disabled` adds a reactive lock. Input retains numeric prefixes
-/// only across its own acknowledged edits; external revisions replace local text.
-/// DOM length is 1024 characters; the reducer independently enforces byte/schema bounds.
-#[component]
-pub fn TextField(
-    /// Shared editor, diagnostics and inspection signals.
-    ui: Ui,
-    /// Raw parser field and stable object identity.
-    field: RawField,
-    /// Visible label and accepted-edit event context.
-    label: &'static str,
-    /// Owned supplemental field guidance, including formatted shared limits; empty by default.
-    #[prop(optional, into)]
-    hint: String,
-    /// Explicit DOM ID; empty resolves the registry binding each render.
-    #[prop(default = String::new())]
-    id: String,
-    /// Optional accessible label independent of visible text.
-    #[prop(optional)]
-    accessible_label: Option<String>,
-    /// Optional additional disabled condition; absence leaves binding guards in charge.
-    #[prop(optional)]
-    disabled: Option<Signal<bool>>,
-) -> impl IntoView {
+/// Return the TextField view for the captured `props` and their owner-bound callbacks.
+pub(super) fn text_field(props: TextFieldProps) -> impl IntoView {
+    let TextFieldProps {
+        ui,
+        field,
+        label,
+        hint,
+        id,
+        accessible_label,
+        disabled,
+    } = props;
     let id = move || if id.is_empty() { ui.raw_dom(field) } else { id.clone() };
     let text = RwSignal::new(ui.editor.with_untracked(|e| raw_value(e, field)));
     let focused = RwSignal::new(false);
     let focus_key = StoredValue::new(ui.editor.with_untracked(FieldCommit::begin));
     let binding = RwSignal::new(ui.editor.with_untracked(|e| raw_binding(ui, e, field)));
-    Effect::new(move |_| {
+    let effect = Effect::new(move |_| {
         ui.editor.with(|editor| {
             let current = raw_binding(ui, editor, field);
             // Keep a local numeric prefix ("0.") only for this field's own
@@ -444,6 +431,7 @@ pub fn TextField(
             binding.set(current);
         });
     });
+    on_cleanup(move || effect.stop());
     view! {
         <label class="field">
             <span>{label}</span>
@@ -472,47 +460,22 @@ pub fn TextField(
     }
 }
 
-/// Returns a select control in `ui` with `label`, reactive `value`, and value/label
-/// `options`. `on_change` receives current field authority and selected text; the DOM
-/// is then restored from model state. `layout` selects layout locks, while
-/// `repair_invalid_draft` permits repair controls through the ordinary invalid guard.
-/// `dynamic_id` precedes nonempty `id` and inferred label binding; `accessible_label`,
-/// `disabled` and `disabled_values` add presentation/accessibility constraints.
-/// A retained value outside `options` remains visible as a disabled unsupported option for inspection and repair.
-#[component]
-pub fn Choice(
-    /// Shared editor and inspection state.
-    ui: Ui,
-    /// Visible text and inferred registry binding name.
-    label: &'static str,
-    /// Current model selection, restored after every callback.
-    value: Signal<String>,
-    /// Ordered (serialized value, visible label) choices.
-    options: Vec<(String, String)>,
-    /// Reducer callback responsible for validating captured authority and value.
-    on_change: Callback<(FieldToken, String)>,
-    /// Use layout readiness instead of the general invalid-state lock.
-    #[prop(default = false)]
-    layout: bool,
-    /// Allow invalid-draft repair; read-only inspection and explicit locks still apply.
-    #[prop(default = false)]
-    repair_invalid_draft: bool,
-    /// Static DOM ID; empty falls back to label binding.
-    #[prop(default = String::new())]
-    id: String,
-    /// Reactive DOM ID taking precedence over the static ID.
-    #[prop(optional)]
-    dynamic_id: Option<Signal<String>>,
-    /// Optional screen-reader label.
-    #[prop(optional)]
-    accessible_label: Option<String>,
-    /// Optional additional lock for the whole select.
-    #[prop(optional)]
-    disabled: Option<Signal<bool>>,
-    /// Values whose individual options cannot be selected in the browser.
-    #[prop(optional)]
-    disabled_values: Option<Signal<Vec<String>>>,
-) -> impl IntoView {
+/// Return the Choice view for the captured `props` and their owner-bound callbacks.
+pub(super) fn choice(props: ChoiceProps) -> impl IntoView {
+    let ChoiceProps {
+        ui,
+        label,
+        value,
+        options,
+        on_change,
+        layout,
+        repair_invalid_draft,
+        id,
+        dynamic_id,
+        accessible_label,
+        disabled,
+        disabled_values,
+    } = props;
     let id = move || {
         dynamic_id.map(|id| id.get()).unwrap_or_else(|| {
             if id.is_empty() {
@@ -523,7 +486,8 @@ pub fn Choice(
         })
     };
     let binding = RwSignal::new(ui.editor.with_untracked(Editor::field_token));
-    Effect::new(move |_| binding.set(ui.editor.with(Editor::field_token)));
+    let effect = Effect::new(move |_| binding.set(ui.editor.with(Editor::field_token)));
+    on_cleanup(move || effect.stop());
     let known_values = options.iter().map(|(value, _)| value.clone()).collect::<Vec<_>>();
     view! {
         <label class="field"><span>{label}</span>
@@ -542,30 +506,17 @@ pub fn Choice(
     }
 }
 
-/// Returns a checkbox in `ui` with `label` and reactive `value`; `on_change` receives
-/// captured field authority and the new boolean. The DOM is restored from model state.
-/// `repair_invalid_draft` bypasses the ordinary invalid guard; `disabled` and read-only
-/// inspection still lock it. Nonempty `id` overrides the inferred registry binding.
-#[component]
-pub fn Toggle(
-    /// Shared editor and inspection state.
-    ui: Ui,
-    /// Visible text and inferred registry binding name.
-    label: &'static str,
-    /// Model boolean restored after callback completion.
-    value: Signal<bool>,
-    /// Reducer callback receiving current authority and requested value.
-    on_change: Callback<(FieldToken, bool)>,
-    /// Permit retained repairs while the draft is invalid.
-    #[prop(default = false)]
-    repair_invalid_draft: bool,
-    /// Explicit DOM ID, or empty for registry lookup.
-    #[prop(default = String::new())]
-    id: String,
-    /// Additional reactive lock independent of editor readiness.
-    #[prop(optional)]
-    disabled: Option<Signal<bool>>,
-) -> impl IntoView {
+/// Return the Toggle view for the captured `props` and their owner-bound callbacks.
+pub(super) fn toggle(props: ToggleProps) -> impl IntoView {
+    let ToggleProps {
+        ui,
+        label,
+        value,
+        on_change,
+        repair_invalid_draft,
+        id,
+        disabled,
+    } = props;
     let id = move || {
         if id.is_empty() {
             ui.control_id(label)
@@ -574,7 +525,8 @@ pub fn Toggle(
         }
     };
     let binding = RwSignal::new(ui.editor.with_untracked(Editor::field_token));
-    Effect::new(move |_| binding.set(ui.editor.with(Editor::field_token)));
+    let effect = Effect::new(move |_| binding.set(ui.editor.with(Editor::field_token)));
+    on_cleanup(move || effect.stop());
     view! {
         <label class="toggle"><span>{label}</span><input id=id type="checkbox"
             prop:checked=move || value.get() disabled=move || ui.inspect_read_only() || disabled.is_some_and(|d|d.get()) || (!repair_invalid_draft && ui.invalid())
@@ -588,7 +540,7 @@ pub fn Toggle(
 }
 
 /// Returns owned value/label pairs copied from `items`, preserving order and duplicates.
-pub fn choices(items: &[(&str, &str)]) -> Vec<(String, String)> {
+pub(super) fn choices(items: &[(&str, &str)]) -> Vec<(String, String)> {
     items
         .iter()
         .map(|(value, label)| (value.to_string(), label.to_string()))
@@ -597,7 +549,7 @@ pub fn choices(items: &[(&str, &str)]) -> Vec<(String, String)> {
 
 /// Returns concise repair guidance for `error`, retaining debug classification for
 /// unsupported cases. This formats diagnostics without changing accepted or draft state.
-pub fn error_text(error: EditorError) -> String {
+pub(super) fn error_text(error: EditorError) -> String {
     match error {
         EditorError::Validation(e) => {
             let reason = match e.code {
@@ -712,21 +664,13 @@ pub fn error_text(error: EditorError) -> String {
     }
 }
 
-/// Both picker and text entry use the same transactional raw-field path.
-/// Returns paired controls for `field` in `ui` with `label`; invalid colour text is
-/// retained while the picker displays black as a fallback. Accepted changes emit grouped feedback.
-#[component]
-pub fn ColorField(
-    /// Shared editor and inspection state.
-    ui: Ui,
-    /// RGB raw field used by both text entry and picker.
-    field: RawField,
-    /// Visible text and picker accessibility label.
-    label: &'static str,
-) -> impl IntoView {
+/// Return the ColorField view for the captured `props` and their owner-bound callbacks.
+pub(super) fn color_field(props: ColorFieldProps) -> impl IntoView {
+    let ColorFieldProps { ui, field, label } = props;
     let focus_key = StoredValue::new(ui.editor.with_untracked(FieldCommit::begin));
     let binding = RwSignal::new(ui.editor.with_untracked(|e| raw_binding(ui, e, field)));
-    Effect::new(move |_| binding.set(ui.editor.with(|e| raw_binding(ui, e, field))));
+    let effect = Effect::new(move |_| binding.set(ui.editor.with(|e| raw_binding(ui, e, field))));
+    on_cleanup(move || effect.stop());
     view! {
         <div class="colour-control">
             <TextField ui field label/>
@@ -738,10 +682,15 @@ pub fn ColorField(
                     if let Some(Some(token)) = binding.try_get_untracked() {
                         let value = event_target_value(&event);
                         let before=ui.editor.with_untracked(Editor::accepted_config_key);
-                        dispatch_raw(ui,token,field,value);
+                        ui.confirm_feedback(dispatch_raw(ui,token,field,value));
                         focus_key.update_value(|commit|ui.editor.with_untracked(|editor|commit.observe(before,editor)));
                     }
                 }/>
         </div>
     }
+}
+
+/// Return the DiagnosticFocus view with `ui` bound to this mount.
+pub(super) fn diagnostic_focus(ui: Ui) -> impl IntoView {
+    view! { <DiagnosticFocus ui/> }
 }

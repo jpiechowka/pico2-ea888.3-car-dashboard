@@ -82,13 +82,14 @@ fn reference_navigation_keeps_raw_and_pending_json_without_an_undo_entry() {
     use dashboard_configurator::editor::{Editor, RawField};
     use dashboard_configurator::workspace::{Command, dispatch};
     let mut editor = Editor::new(default_config()).unwrap();
-    editor
-        .set_raw(
+    assert_eq!(
+        editor.set_raw(
             editor.field_token(),
             RawField::ControlHoldMilliseconds,
             "not a number".into(),
-        )
-        .unwrap();
+        ),
+        Ok(editor.revision())
+    );
     let before = (
         editor.stamp(),
         editor.selection(),
@@ -98,13 +99,17 @@ fn reference_navigation_keeps_raw_and_pending_json_without_an_undo_entry() {
     );
     let mut workspace = WorkspaceState::default();
     let stamp = editor.stamp();
-    dispatch(
-        &mut editor,
-        &mut workspace,
-        Command::Navigate(Workspace::EcuReference),
-        stamp,
-    )
-    .unwrap();
+    assert!(matches!(
+        dispatch(
+            &mut editor,
+            &mut workspace,
+            Command::Navigate(Workspace::EcuReference),
+            stamp,
+        ),
+        Ok(dashboard_configurator::workspace::CommandEffect::Navigate(
+            Workspace::EcuReference
+        ))
+    ));
     assert_eq!(
         (
             editor.stamp(),
@@ -118,7 +123,12 @@ fn reference_navigation_keeps_raw_and_pending_json_without_an_undo_entry() {
     let mut editor = Editor::new(default_config()).unwrap();
     let handle = editor.open_json().unwrap();
     let pending = "{\n  deliberately unfinished".to_string();
-    editor.set_json_text(handle, pending.clone()).unwrap();
+    let parse_token = editor.set_json_text(handle, pending.clone()).unwrap();
+    assert!(
+        editor
+            .json_draft()
+            .is_some_and(|draft| draft.is_current_parse(parse_token))
+    );
     let before = (
         editor.stamp(),
         editor.selection(),
@@ -126,14 +136,23 @@ fn reference_navigation_keeps_raw_and_pending_json_without_an_undo_entry() {
         editor.accepted_config_key(),
     );
     let stamp = editor.stamp();
-    dispatch(
-        &mut editor,
-        &mut workspace,
-        Command::Navigate(Workspace::EcuReference),
-        stamp,
-    )
-    .unwrap();
-    dispatch(&mut editor, &mut workspace, Command::Navigate(Workspace::Views), stamp).unwrap();
+    assert!(matches!(
+        dispatch(
+            &mut editor,
+            &mut workspace,
+            Command::Navigate(Workspace::EcuReference),
+            stamp,
+        ),
+        Ok(dashboard_configurator::workspace::CommandEffect::Navigate(
+            Workspace::EcuReference
+        ))
+    ));
+    assert!(matches!(
+        dispatch(&mut editor, &mut workspace, Command::Navigate(Workspace::Views), stamp),
+        Ok(dashboard_configurator::workspace::CommandEffect::Navigate(
+            Workspace::Views
+        ))
+    ));
     assert_eq!(editor.json_draft().unwrap().text(), pending);
     assert_eq!(
         (

@@ -73,14 +73,14 @@ fn same_shape_view_and_revision_changes_wait_for_successful_publication() {
     canvas
         .publish(frame(&e, PreviewMode::Appearance), Ok::<(), ()>(()))
         .unwrap();
-    e.select(Selection { view: 2, widget: None }).unwrap();
+    assert_eq!(e.select(Selection { view: 2, widget: None }), Ok(e.revision()));
     let requested = frame(&e, PreviewMode::Appearance);
     assert!(!canvas.permits(requested));
     assert!(canvas.publish(requested, Err("putImageData")).is_err());
     assert!(!canvas.permits(requested));
     canvas.publish(requested, Ok::<(), ()>(())).unwrap();
     assert!(canvas.permits(requested));
-    e.apply(Edit::SetReducedMotion(true)).unwrap();
+    assert_eq!(e.apply(Edit::SetReducedMotion(true)), Ok(e.revision()));
     assert!(!canvas.permits(frame(&e, PreviewMode::Appearance)));
     canvas
         .publish(frame(&e, PreviewMode::Appearance), Ok::<(), ()>(()))
@@ -131,12 +131,12 @@ fn selecting_a_widget_preserves_drag_but_cannot_rebind_changed_view_or_config() 
     canvas.selected(before, selected);
     assert!(canvas.permits(selected));
     e.cancel_pointer(token).unwrap();
-    e.select(Selection { view: 2, widget: None }).unwrap();
+    assert_eq!(e.select(Selection { view: 2, widget: None }), Ok(e.revision()));
     canvas.selected(selected, frame(&e, PreviewMode::Appearance));
     assert!(!canvas.permits(frame(&e, PreviewMode::Appearance)));
     let before = frame(&e, PreviewMode::Appearance);
     canvas.publish(before, Ok::<(), ()>(())).unwrap();
-    e.apply(Edit::SetReducedMotion(true)).unwrap();
+    assert_eq!(e.apply(Edit::SetReducedMotion(true)), Ok(e.revision()));
     canvas.selected(before, frame(&e, PreviewMode::Appearance));
     assert!(!canvas.permits(frame(&e, PreviewMode::Appearance)));
 }
@@ -148,7 +148,7 @@ fn failed_resize_and_replaced_editor_cannot_reuse_old_pixel_authority() {
     let mut canvas = PublishedCanvas::default();
     let landscape = frame(&e, PreviewMode::Appearance);
     canvas.publish(landscape, Ok::<(), ()>(())).unwrap();
-    e.apply(Edit::SetOrientation(Orientation::Portrait)).unwrap();
+    assert_eq!(e.apply(Edit::SetOrientation(Orientation::Portrait)), Ok(e.revision()));
     let portrait = frame(&e, PreviewMode::Appearance);
     assert!(!canvas.permits(portrait));
     assert!(canvas.publish(portrait, Err("resize restoration")).is_err());

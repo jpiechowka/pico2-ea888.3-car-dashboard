@@ -170,6 +170,26 @@ pub struct EventInput<'a> {
     pub wall_clock_ms: Option<i64>,
 }
 
+impl std::fmt::Debug for EventInput<'_> {
+    /// Write event classification and time without message or subject to `formatter`.
+    ///
+    /// # Errors
+    ///
+    /// Return the first formatting error from `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        formatter
+            .debug_struct("EventInput")
+            .field("category", &self.category)
+            .field("severity", &self.severity)
+            .field("elapsed_ms", &self.elapsed_ms)
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 /// Owned bounded event record, possibly representing repeated exact Warn/Error inputs.
 pub struct Event {
@@ -269,6 +289,27 @@ pub struct EventFilter {
     limit: usize,
 }
 
+impl std::fmt::Debug for EventFilter {
+    /// Write filter limits without the query text to `formatter`.
+    ///
+    /// # Errors
+    ///
+    /// Return the first formatting error from `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        formatter
+            .debug_struct("EventFilter")
+            .field("category", &self.category)
+            .field("minimum", &self.minimum)
+            .field("query_bytes", &self.query.len())
+            .field("limit", &self.limit)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Default for EventFilter {
     /// Returns an unrestricted filter over all retained records.
     fn default() -> Self { Self::new("") }
@@ -353,6 +394,25 @@ pub struct EventSnapshot {
     pub omitted: usize,
 }
 
+impl std::fmt::Debug for EventSnapshot {
+    /// Write bounded state metadata for `EventSnapshot` to `formatter`.
+    ///
+    /// # Errors
+    ///
+    /// Return the first formatting error from `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        formatter
+            .debug_struct("EventSnapshot")
+            .field("records_count", &self.records.len())
+            .field("omitted", &self.omitted)
+            .finish_non_exhaustive()
+    }
+}
+
 impl EventSnapshot {
     /// Returns the snapshot's oldest-first matching retained records.
     pub fn records(&self) -> &[Event] { &self.records }
@@ -435,6 +495,26 @@ pub struct EventStore {
     emitted: VecDeque<u64>,
     /// Retained suppression summary identity, or `None` when absent/evicted/cleared.
     rate_summary: Option<EventSeq>,
+}
+
+impl std::fmt::Debug for EventStore {
+    /// Write bounded state metadata for `EventStore` to `formatter`.
+    ///
+    /// # Errors
+    ///
+    /// Return the first formatting error from `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        formatter
+            .debug_struct("EventStore")
+            .field("records_count", &self.records.len())
+            .field("next_seq", &self.next_seq)
+            .field("counters", &self.counters)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for EventStore {
@@ -661,7 +741,7 @@ impl EventSink for EventStore {
         let seq = self.insert(event)?;
         if coalescible {
             if self.keys.len() == COALESCER_CAPACITY {
-                self.keys.pop_front();
+                drop(self.keys.drain(..1));
             }
             self.keys.push_back(seq);
         }
@@ -673,7 +753,7 @@ impl EventSink for EventStore {
                     .front()
                     .is_some_and(|time| self.high_water_ms - *time >= 1000)
                 {
-                    self.emitted.pop_front();
+                    drop(self.emitted.drain(..1));
                 }
                 if self.emitted.len() < 10 {
                     self.emitted.push_back(self.high_water_ms);
@@ -697,7 +777,6 @@ impl EventSink for EventStore {
 #[cfg(test)]
 mod tests {
     //! Exhaustion, saturated count evidence and exact JSONL byte boundary regressions.
-    use std::io::Write;
 
     use super::*;
 
@@ -747,7 +826,7 @@ mod tests {
         let seq = store.record(error()).unwrap().seq;
         store.records.front_mut().unwrap().count = count;
         store.counters.repeated = count;
-        store.record(error()).unwrap();
+        assert_eq!(store.record(error()).unwrap().seq, seq);
         assert!(store.get(seq).unwrap().count.saturated);
         assert!(store.counters().repeated.saturated);
     }

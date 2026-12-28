@@ -1,5 +1,102 @@
 //! Bounded importer numbers. Invalid text never silently reuses older options.
-use dashboard_startup_tools::{ConvertError, Options};
+use dashboard_startup_tools::{ConvertError, Converted, Options};
+
+/// Seven-element JSON sequence transferred separately from the artwork buffer.
+/// Preserves the existing field order and integer widths. Decoding the summary
+/// alone does not validate the asset, its geometry or outstanding request.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_configurator::artwork_draft::WorkerSummary;
+///
+/// let summary: WorkerSummary = serde_json::from_str("[320,240,2,200,1,true,180]")?;
+/// let converted = summary.with_asset(vec![1, 2]);
+/// assert_eq!(converted.trim_end_ms, 180);
+/// assert_eq!(converted.zero_delay_frames, 1);
+/// assert_eq!(
+///     serde_json::to_string(&WorkerSummary::from(&converted))?,
+///     "[320,240,2,200,1,true,180]"
+/// );
+/// assert!(serde_json::from_str::<WorkerSummary>("[320,240,2]").is_err());
+/// # Ok::<(), serde_json::Error>(())
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WorkerSummary(
+    /// Original source width in pixels.
+    u32,
+    /// Original source height in pixels.
+    u32,
+    /// Source frame count before sampling.
+    u16,
+    /// Source duration in milliseconds.
+    u32,
+    /// Number of source frames using the zero-delay fallback.
+    u16,
+    /// Whether resampling changed frame timing.
+    bool,
+    /// Effective end of the selected clip in source milliseconds.
+    u32,
+);
+
+impl From<&Converted> for WorkerSummary {
+    /// Return the metadata of `converted` without copying the animation bytes.
+    #[inline]
+    fn from(converted: &Converted) -> Self {
+        Self(
+            converted.source_width,
+            converted.source_height,
+            converted.source_frames,
+            converted.source_duration_ms,
+            converted.zero_delay_frames,
+            converted.timing_changed,
+            converted.trim_end_ms,
+        )
+    }
+}
+
+impl WorkerSummary {
+    /// Return the worker result owning the separately transferred `asset`.
+    /// The caller still checks its size, parser result and captured geometry.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_configurator::artwork_draft::WorkerSummary;
+    ///
+    /// let summary: WorkerSummary = serde_json::from_str("[1,1,1,100,0,false,100]")?;
+    /// let result = summary.with_asset(vec![1, 2, 3]);
+    /// assert_eq!(result.asset, [1, 2, 3]);
+    /// assert_eq!(result.source_duration_ms, 100);
+    /// # Ok::<(), serde_json::Error>(())
+    /// ```
+    #[inline]
+    #[must_use = "validate the transferred asset before admitting the worker result"]
+    pub fn with_asset(
+        self,
+        asset: Vec<u8>,
+    ) -> Converted {
+        let Self(
+            source_width,
+            source_height,
+            source_frames,
+            source_duration_ms,
+            zero_delay_frames,
+            timing_changed,
+            trim_end_ms,
+        ) = self;
+        Converted {
+            asset,
+            source_width,
+            source_height,
+            source_frames,
+            source_duration_ms,
+            zero_delay_frames,
+            timing_changed,
+            trim_end_ms,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 /// Numeric importer control; discriminants index the six retained raw strings.
@@ -46,6 +143,24 @@ pub struct Numbers(
     /// Strings indexed by [`Number`]; malformed text remains visible.
     [String; 6],
 );
+
+impl std::fmt::Debug for Numbers {
+    /// Write field byte counts without the editable strings to `formatter`.
+    ///
+    /// # Errors
+    ///
+    /// Return the first formatting error from `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        formatter
+            .debug_struct("Numbers")
+            .field("field_bytes", &self.0.each_ref().map(String::len))
+            .finish_non_exhaustive()
+    }
+}
 impl Numbers {
     /// Returns editable decimal strings from `options`; absent sheet settings use 1×1/100 ms.
     pub fn new(options: &Options) -> Self {
@@ -118,6 +233,25 @@ pub struct ProjectFeedback {
     revision: crate::editor::Revision,
     /// Feedback retained for this exact project snapshot.
     text: String,
+}
+
+impl std::fmt::Debug for ProjectFeedback {
+    /// Write bounded state metadata for `ProjectFeedback` to `formatter`.
+    ///
+    /// # Errors
+    ///
+    /// Return the first formatting error from `formatter`.
+    #[inline]
+    fn fmt(
+        &self,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        formatter
+            .debug_struct("ProjectFeedback")
+            .field("revision", &self.revision)
+            .field("text_bytes", &self.text.len())
+            .finish_non_exhaustive()
+    }
 }
 impl ProjectFeedback {
     /// Returns owned feedback `text` bound to `editor`'s accepted identity/revision.

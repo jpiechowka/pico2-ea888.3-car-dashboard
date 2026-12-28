@@ -33,7 +33,20 @@ pub(crate) struct ArtifactLease {
 impl Artifact {
     /// Returns the native lease after rechecking frozen inputs, ELF/UF2/converter digests and range presence.
     /// Missing lease, file/source failures or identity mismatch return errors; this does not inspect a device.
-    pub fn verify_lease(&self) -> Result<&ArtifactLease, String> {
+    pub(crate) fn verify_lease(&self) -> Result<&ArtifactLease, String> {
+        self.check_lease()?;
+        self.lease
+            .as_deref()
+            .ok_or_else(|| "Artifact has no retained native lease".into())
+    }
+
+    /// Return success after checking snapshot and converter identities before publication
+    /// and at each explicit flash stage. No device operation occurs.
+    ///
+    /// # Errors
+    ///
+    /// Reject a missing lease, inaccessible input, changed digest or absent verification ranges.
+    pub(crate) fn check_lease(&self) -> Result<(), String> {
         let lease = self.lease.as_deref().ok_or("Artifact has no retained native lease")?;
         lease.frozen.verify()?;
         if digest(&bytes(&mut held(&lease.elf)?, 32 * 1024 * 1024)?) != self.summary.elf_sha256.as_str()
@@ -43,7 +56,7 @@ impl Artifact {
         {
             return Err("Retained artifact identity mismatch".into());
         }
-        Ok(lease)
+        Ok(())
     }
 }
 /// Pinned picotool executable held against replacement for the artifact's lifetime.
@@ -66,10 +79,11 @@ fn bytes(
     max: usize,
 ) -> Result<Vec<u8>, String> {
     let mut result = Vec::new();
-    file.take((max + 1) as u64)
+    let read = file
+        .take((max + 1) as u64)
         .read_to_end(&mut result)
         .map_err(|e| e.to_string())?;
-    if result.len() > max {
+    if read > max {
         return Err("Artifact byte bound".into());
     }
     Ok(result)
@@ -260,7 +274,7 @@ pub(crate) fn admit(
             _holds: holds,
         })),
     };
-    artifact.verify_lease()?;
+    artifact.check_lease()?;
     Ok(artifact)
 }
 
@@ -304,7 +318,7 @@ mod qualification_tests {
             "flash_ready",
         ] {
             let mut missing = valid.clone();
-            missing.as_object_mut().unwrap().remove(key);
+            assert!(missing.as_object_mut().unwrap().remove(key).is_some());
             assert!(validate_qualification(&missing).is_err(), "missing {key}");
         }
         for (key, value) in [
