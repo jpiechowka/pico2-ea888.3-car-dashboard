@@ -200,6 +200,7 @@ impl Startup {
     /// ```
     /// use dashboard_core::startup::{Exit, Startup, StartupProfile};
     /// let mut startup = Startup::new(StartupProfile::DEFAULT, 0);
+    /// assert_eq!(startup.exit(), None, "no exit while showing status");
     /// startup.finish(Exit::Skip);
     /// assert_eq!(startup.exit(), Some(Exit::Skip), "recorded user input");
     /// ```
@@ -275,10 +276,10 @@ impl Startup {
     /// # Examples
     ///
     /// ```
-    /// use dashboard_core::startup::{Exit, Startup, StartupProfile};
-    /// let mut startup = Startup::new(StartupProfile::DEFAULT, 0);
     /// use dashboard_core::controls::{ControlBatch, ControlGestures};
     /// use dashboard_core::input_model::EncoderBatch;
+    /// use dashboard_core::startup::{Exit, Startup, StartupProfile};
+    /// let mut startup = Startup::new(StartupProfile::DEFAULT, 0);
     /// let mut gestures = ControlGestures::new();
     /// let mut buttons = ControlBatch::default();
     /// let mut encoder = EncoderBatch {
@@ -287,7 +288,7 @@ impl Startup {
     /// };
     /// startup.consume_inputs(&mut gestures, &mut buttons, &mut encoder, 45);
     /// assert_eq!(startup.exit(), Some(Exit::Skip), "motion skips startup");
-    /// assert_eq!(encoder.delta, 0, "motion consumed");
+    /// assert_eq!(encoder.delta, 0_i32, "motion consumed");
     /// ```
     #[inline]
     pub fn consume_inputs(

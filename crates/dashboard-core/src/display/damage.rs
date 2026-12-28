@@ -97,6 +97,9 @@ const _: () = assert!(
 
 impl Region {
     /// Returns the native geometry encoded in the high origin bit.
+    ///
+    /// The portrait tag selects a stride of 480 bytes for the last row.
+    /// See [`every_region_origin_preserves_orientation_stride_and_inclusive_addresses`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/panel_damage.rs).
     const fn geometry(self) -> Geometry {
         if self.long_origin_and_geometry & PORTRAIT_BIT == 0 {
             Geometry::Landscape
@@ -106,9 +109,15 @@ impl Region {
     }
 
     /// Returns the 320-axis origin with its geometry tag removed.
+    ///
+    /// Portrait row 319 decodes to 319 without the tag bit.
+    /// See [`every_region_origin_preserves_orientation_stride_and_inclusive_addresses`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/panel_damage.rs).
     const fn long_origin(self) -> u16 { self.long_origin_and_geometry & !PORTRAIT_BIT }
 
     /// Returns logical leftmost pixel column for the encoded geometry.
+    ///
+    /// The bottom-right portrait pixel starts at column 239.
+    /// See [`every_region_origin_preserves_orientation_stride_and_inclusive_addresses`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/panel_damage.rs).
     fn x(self) -> u16 {
         match self.geometry() {
             Geometry::Landscape => self.long_origin(),
@@ -117,6 +126,9 @@ impl Region {
     }
 
     /// Returns logical topmost pixel row for the encoded geometry.
+    ///
+    /// The bottom-right landscape pixel starts at row 239.
+    /// See [`every_region_origin_preserves_orientation_stride_and_inclusive_addresses`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/panel_damage.rs).
     fn y(self) -> u16 {
         match self.geometry() {
             Geometry::Landscape => u16::from(self.short_origin),
@@ -125,6 +137,9 @@ impl Region {
     }
 
     /// Returns positive horizontal extent in pixels.
+    ///
+    /// From portrait column 239, the remaining width is one pixel.
+    /// See [`every_region_origin_preserves_orientation_stride_and_inclusive_addresses`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/panel_damage.rs).
     fn width(self) -> u16 {
         match self.geometry() {
             Geometry::Landscape => self.long_extent,
@@ -133,6 +148,9 @@ impl Region {
     }
 
     /// Returns positive vertical extent in pixels.
+    ///
+    /// From landscape row 239, the remaining height is one pixel.
+    /// See [`every_region_origin_preserves_orientation_stride_and_inclusive_addresses`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/panel_damage.rs).
     fn height(self) -> u16 {
         match self.geometry() {
             Geometry::Landscape => u16::from(self.short_extent),
@@ -142,6 +160,9 @@ impl Region {
 
     /// Return the rectangle after adding one tile row directly below this span.
     /// Return `None` if the extended height cannot fit the panel.
+    ///
+    /// Eight adjacent landscape bands merge into one 128-row window.
+    /// See [`narrow_band_transfer_limit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/display/damage.rs).
     fn extended(self) -> Option<Self> {
         Self::new_in(
             self.geometry(),
@@ -315,6 +336,7 @@ impl Region {
     ///
     /// ```
     /// use dashboard_core::display::damage::Region;
+    /// assert_eq!(Region::full().bytes(), 153_600, "full RGB565 frame");
     /// assert_eq!(
     ///     Region::new(0, 0, 16, 16).map(Region::bytes),
     ///     Some(512),
@@ -337,6 +359,9 @@ impl Region {
     ///
     /// ```
     /// use dashboard_core::display::damage::Region;
+    /// let mut ranges = Region::full().payload_ranges();
+    /// assert_eq!(ranges.next(), Some(0..153_600), "one contiguous frame");
+    /// assert_eq!(ranges.next(), None, "no additional writes");
     /// assert_eq!(
     ///     Region::new(319, 239, 1, 1).and_then(|pixel| pixel.payload_ranges().next()),
     ///     Some(153_598..153_600),
@@ -830,6 +855,9 @@ impl PanelHistory {
 
     /// Return the mounting recorded for the current generation of `buffer`.
     /// Callers must verify the generation before using it as a transfer base.
+    ///
+    /// A pending portrait B takes precedence over a completed landscape A.
+    /// See [`render_transition_follows_pending_orientation_before_old_completion`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/panel_damage.rs).
     const fn orientation(
         &self,
         buffer: BufferId,
@@ -888,6 +916,11 @@ impl PanelHistory {
     /// };
     /// assert_eq!(history.begin_render(token), Ok(()), "lease A");
     /// assert_eq!(history.queue(token, None), Ok(()), "full transfer");
+    /// assert_eq!(
+    ///     history.panel_orientation(),
+    ///     None,
+    ///     "queued but still pending"
+    /// );
     /// assert_eq!(history.complete(token), Ok(()), "transfer completed");
     /// assert_eq!(
     ///     history.panel_orientation(),

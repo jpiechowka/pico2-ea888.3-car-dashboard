@@ -37,7 +37,13 @@ use crate::pages::Page;
 ///
 /// # Errors
 ///
-/// Returns the decoder error or `Pixels` on premature end of the selected frame.
+/// Propagates row decoding errors, including a premature end (`Pixels`).
+/// Safe callers cannot construct such a frame with the current format.
+/// [`Asset::parse`] checks every frame checksum, raw length and encoded row
+/// before lending immutable bytes. This function always uses the asset's own
+/// dimensions, so each output row has the admitted width and the framebuffer
+/// holds exactly the admitted row count. The error return preserves the
+/// decoder's checks. For an independently selected geometry, see [`draw_custom_in`].
 ///
 /// # Examples
 ///
@@ -54,10 +60,15 @@ use crate::pages::Page;
 ///     Asset::parse(bytes).and_then(|asset| draw_custom(asset, 0, true, false, &mut frame));
 /// assert_eq!(result, Ok(()), "decode all rows");
 /// assert_eq!(frame.first(), Some(&0xF8), "red high byte");
-/// assert!(
-///     matches!(Asset::parse(&[]), Err(AssetError::Limit)),
-///     "reject empty source"
+/// // The parser rejects empty artwork before the renderer can touch the frame.
+/// let rejected =
+///     Asset::parse(&[]).and_then(|asset| draw_custom(asset, 0, true, false, &mut frame));
+/// assert_eq!(
+///     rejected,
+///     Err(AssetError::Limit),
+///     "reject empty source at admission"
 /// );
+/// assert_eq!(frame.first(), Some(&0xF8), "previous artwork retained");
 /// ```
 #[inline]
 pub fn draw_custom(
