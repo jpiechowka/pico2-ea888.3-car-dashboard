@@ -1,10 +1,34 @@
 //! Descriptor and explicit BOOTSEL inspection snapshots; neither authorizes a flash or measures capacity.
+//!
+//! # Examples
+//!
+//! ```rust
+//! use dashboard_helper_protocol::{DeviceCapacity, DeviceCapacityState};
+//! let unknown = DeviceCapacity {
+//!     state: DeviceCapacityState::Unverified,
+//!     bytes: None,
+//!     provenance: None,
+//! };
+//! assert!(
+//!     unknown.bytes.is_none(),
+//!     "descriptors do not establish capacity"
+//! );
+//! ```
 use serde::{Deserialize, Serialize};
 
-use crate::*;
+use crate::{BoundedVec, CapacityProvenance, DeviceId, Error, SessionId, Sha256, Text, Wire, serialized_bound};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 /// Selectability of a USB descriptor observation; not board authenticity or application health.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_helper_protocol::DeviceStatus;
+///
+/// let json = serde_json::to_string(&DeviceStatus::DescriptorOnly);
+/// assert!(matches!(json, Ok(text) if text == r#""descriptor_only""#), "wire spelling for DescriptorOnly");
+/// ```
 pub enum DeviceStatus {
     /// A unique supported serial was observed; chip/security/partition checks are still separate.
     DescriptorOnly,
@@ -16,6 +40,15 @@ pub enum DeviceStatus {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 /// Evidence available for flash capacity; USB descriptors cannot establish it.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_helper_protocol::DeviceCapacityState;
+///
+/// let json = serde_json::to_string(&DeviceCapacityState::UserConfirmed);
+/// assert!(matches!(json, Ok(text) if text == r#""user_confirmed""#), "wire spelling for UserConfirmed");
+/// ```
 pub enum DeviceCapacityState {
     /// No accepted size/provenance pair is present.
     Unverified,
@@ -25,6 +58,21 @@ pub enum DeviceCapacityState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 /// Capacity claim carried with its source; cross-field admission is enforced by its enclosing message.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_helper_protocol::{DeviceCapacity, DeviceCapacityState};
+/// let unknown = DeviceCapacity {
+///     state: DeviceCapacityState::Unverified,
+///     bytes: None,
+///     provenance: None,
+/// };
+/// assert!(
+///     unknown.bytes.is_none(),
+///     "descriptors do not establish capacity"
+/// );
+/// ```
 pub struct DeviceCapacity {
     /// Whether a user-confirmed claim is present.
     pub state: DeviceCapacityState,
@@ -36,6 +84,7 @@ pub struct DeviceCapacity {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 /// One bounded BOOTSEL descriptor observation, not a continuously held device handle.
+#[cfg_attr(doc, doc = include_str!("example-scan.md"))]
 pub struct DeviceSummary {
     /// Ephemeral scan selection token; not a serial number or stable chip identity.
     pub device_id: DeviceId,
@@ -61,6 +110,7 @@ pub struct DeviceSummary {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 /// At most 16 descriptor observations tied to one helper session.
+#[cfg_attr(doc, doc = include_str!("example-scan.md"))]
 pub struct DeviceScanReport {
     /// Wire revision; only 1 is admitted.
     pub schema_version: u16,
@@ -75,35 +125,47 @@ pub struct DeviceScanReport {
 }
 impl Wire for DeviceScanReport {
     /// Maximum encoded/decoded JSON size in bytes.
-    const MAX_BYTES: usize = 65536;
+    const MAX_BYTES: usize = 0x0001_0000;
 
     /// Return success for revision 1, unique IDs, supported VID/PID, bounded text and consistent capacity.
     /// Reject flash readiness, descriptor controls and inconsistent claims; this performs no USB I/O.
+    #[inline]
+    /// An empty scan and an incomplete inspection remain unverified in
+    /// [`retained_records_do_not_imply_readiness`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-helper-protocol/src/lib.rs).
     fn validate(&self) -> Result<(), Error> {
         if self.schema_version != 1 {
             return Err(Error::Schema);
         }
-        for (i, d) in self.devices.iter().enumerate() {
-            if d.vid != 0x2E8A
-                || d.pid != 0x000F
-                || d.flash_ready
-                || self.devices[..i].iter().any(|other| other.device_id == d.device_id)
+        for (i, device) in self.devices.iter().enumerate() {
+            if device.vid != 0x2E8A
+                || device.pid != 0x000F
+                || device.flash_ready
+                || self
+                    .devices
+                    .iter()
+                    .take(i)
+                    .any(|other| other.device_id == device.device_id)
             {
                 return Err(Error::Schema);
             }
-            if d.serial
+            if device
+                .serial
                 .as_ref()
-                .is_some_and(|s| s.is_empty() || s.chars().any(char::is_control))
-                || d.product.as_ref().is_some_and(|s| s.chars().any(char::is_control))
+                .is_some_and(|text| text.is_empty() || text.chars().any(char::is_control))
+                || device
+                    .product
+                    .as_ref()
+                    .is_some_and(|text| text.chars().any(char::is_control))
             {
                 return Err(Error::Schema);
             }
-            match d.capacity.state {
-                DeviceCapacityState::Unverified if d.capacity.bytes.is_none() && d.capacity.provenance.is_none() => {}
+            match device.capacity.state {
+                DeviceCapacityState::Unverified
+                    if device.capacity.bytes.is_none() && device.capacity.provenance.is_none() => {}
                 DeviceCapacityState::UserConfirmed
-                    if d.capacity.bytes == Some(4 * 1024 * 1024)
-                        && d.capacity.provenance == Some(CapacityProvenance::Manufacturer4MbUserConfirmed) => {}
-                _ => return Err(Error::Schema),
+                    if device.capacity.bytes == Some(4 * 1024 * 1024)
+                        && device.capacity.provenance == Some(CapacityProvenance::Manufacturer4MbUserConfirmed) => {}
+                DeviceCapacityState::Unverified | DeviceCapacityState::UserConfirmed => return Err(Error::Schema),
             }
         }
         serialized_bound(self, Self::MAX_BYTES)
@@ -114,6 +176,7 @@ impl Wire for DeviceScanReport {
 #[serde(deny_unknown_fields)]
 /// Admitted picotool information fields; an observation, not measured flash size or board authentication.
 /// See the pinned [picotool parser source](https://github.com/raspberrypi/picotool/blob/2.3.1/main.cpp).
+#[cfg_attr(doc, doc = include_str!("example-inspection.md"))]
 pub struct BootselFacts {
     /// Admitted RP2350 revision spelling: A2, A3 or A4.
     pub revision: Text<2>,
@@ -137,6 +200,7 @@ pub struct BootselFacts {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 /// Explicit selected-device inspection, bracketed by native descriptor checks and still unqualified for flashing.
+#[cfg_attr(doc, doc = include_str!("example-inspection.md"))]
 pub struct DeviceInspection {
     /// Helper session that ran the inspection.
     pub session_id: SessionId,
@@ -163,6 +227,9 @@ impl Wire for DeviceInspection {
 
     /// Return success for coherent completion, unverified capacity and supported fact grammar/security policy.
     /// Reject malformed identity, controls, unsupported revisions and size estimates; no physical claim is verified.
+    #[inline]
+    /// An empty scan and an incomplete inspection remain unverified in
+    /// [`retained_records_do_not_imply_readiness`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-helper-protocol/src/lib.rs).
     fn validate(&self) -> Result<(), Error> {
         if self.flash_ready
             || (self.complete != self.facts.is_some() || self.complete != self.information_sha256.is_some())
@@ -175,17 +242,11 @@ impl Wire for DeviceInspection {
         if self.reason.chars().any(char::is_control) {
             return Err(Error::Schema);
         }
-        if let Some(facts) = &self.facts {
-            let lower_hex = |s: &str| s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-            if facts.chip_id.len() != 18
-                || !facts.chip_id.starts_with("0x")
-                || !lower_hex(&facts.chip_id[2..])
+        if let Some(facts) = self.facts.as_ref() {
+            if !facts.chip_id.strip_prefix("0x").is_some_and(crate::exact_hex::<16>)
                 || facts.boot_random.len() != 35
                 || facts.boot_random.split(':').count() != 4
-                || !facts
-                    .boot_random
-                    .split(':')
-                    .all(|part| part.len() == 8 && lower_hex(part))
+                || !facts.boot_random.split(':').all(crate::exact_hex::<8>)
                 || !matches!(facts.available_cpus.as_str(), "ARM" | "ARM, RISC-V")
                 || facts.unpartitioned_families.chars().any(char::is_control)
                 || facts

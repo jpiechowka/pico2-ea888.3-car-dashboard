@@ -12,346 +12,425 @@
 #![doc(test(attr(deny(warnings))))]
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! CLI profile identity, closed option parsing and legacy capture replay coverage.
+#[cfg(test)]
+#[path = "../../dashboard-config/tests/support/mod.rs"]
+pub mod support;
 
-use std::process::Command;
+#[cfg(test)]
+mod tests {
+    //! Check each exported recipe and refusal using the actual CLI.
+    use std::process::{Command, Output};
 
-/// Invoke the built CLI with `args`; return captured output, panicking only on spawn/I/O failure.
-fn invoke(args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_dashboard-config"))
-        .args(args)
-        .output()
-        .unwrap()
-}
-/// Return successful CLI JSON for `args`; panic with stderr on rejection or invalid output.
-fn json(args: &[&str]) -> serde_json::Value {
-    let output = invoke(args);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    serde_json::from_slice(&output.stdout).unwrap()
-}
+    use serde_json::{Value, json};
 
-/// Catalogue export preserves failed legacy evidence and separate requested/actual clocks.
-#[test]
-fn profiles_export_requested_and_actual_legacy_identity() {
-    let data = json(&["profiles"]);
-    assert_eq!(data["schema_version"], 1);
-    assert_eq!(data["profiles"].as_array().unwrap().len(), 8);
-    let legacy = &data["profiles"][6];
-    assert_eq!(legacy["profile"]["aliases"][0], "290-72.5");
-    assert_eq!(legacy["profile"]["observation"], "failed");
-    assert_eq!(legacy["clock"]["requested_cpu_hz"], 290000000);
-    assert_eq!(legacy["clock"]["actual_cpu_hz"], 290400000);
-    assert_eq!(legacy["clock"]["actual_spi_hz"], 48400000);
-    assert!(data.to_string().len() < 65536);
-}
+    use super::support::{Checked as _, check, check_eq};
 
-/// Defaults and explicit false flags produce the exact shared feature set, including vehicle BLE.
-#[test]
-fn build_options_defaults_and_false_features_are_exact() {
-    let data = json(&["build-options"]);
-    assert_eq!(data["requested"]["clock"]["named"], "stock");
-    assert_eq!(
-        data["features"],
-        serde_json::json!(["cpu150-spi62-1v10", "demo", "frame-trace", "simple-outline", "te-trace"])
-    );
-    let data = json(&[
-        "build-options",
-        "--mode",
-        "vehicle",
-        "--profile",
-        "150-15",
-        "--simple-outline",
-        "false",
-        "--frame-trace",
-        "false",
-        "--te-trace",
-        "false",
-        "--serial-display",
-        "true",
-        "--full-frame",
-        "true",
-        "--optimization",
-        "s",
-    ]);
-    assert_eq!(
-        data["features"],
-        serde_json::json!(["ble-obd", "cpu150-spi15-1v10", "full-frame", "serial-display"])
-    );
-    assert_eq!(data["requested"]["optimization"], "size_s");
-}
+    /// Invoke the built CLI with `args`; return captured output, with the child exit status.
+    ///
+    /// # Errors
+    ///
+    /// Return process launch and capture failures.
+    fn invoke(args: &[&str]) -> Result<Output, String> {
+        Command::new(env!("CARGO_BIN_EXE_dashboard-config"))
+            .args(args)
+            .output()
+            .checked()
+    }
+    /// Return successful CLI JSON for `args`.
+    ///
+    /// # Errors
+    ///
+    /// Return child failures with stderr or a JSON decoding error.
+    fn json(args: &[&str]) -> Result<Value, String> {
+        let output = invoke(args)?;
+        check!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        serde_json::from_slice(&output.stdout).checked()
+    }
 
-/// Explicit 290 MHz custom input resolves exactly and carries no named legacy rounding flag.
-#[test]
-fn exact_custom_clock_is_not_legacy_rounding() {
-    let data = json(&[
-        "build-options",
-        "--cpu-hz",
-        "290000000",
-        "--spi-hz",
-        "72500000",
-        "--vsel-mv",
-        "1300",
-        "--expert",
-        "true",
-    ]);
-    assert_eq!(
-        data["clock"]["pll"],
-        serde_json::json!({"refdiv":2,"fbdiv":145,"postdiv1":3,"postdiv2":1})
-    );
-    assert_eq!(data["clock"]["actual_cpu_hz"], 290000000);
-    assert_eq!(data["clock"]["actual_spi_hz"], 72500000);
-    assert_eq!(data["clock"]["legacy_rounding"], false);
-    assert_eq!(
-        data["features"],
-        serde_json::json!(["demo", "frame-trace", "simple-outline", "te-trace"])
-    );
-}
+    /// Catalogue export preserves failed legacy evidence and separate requested/actual clocks.
+    #[test]
+    /// # Errors
+    ///
+    /// Return the first fixture failure or violated comparison with its source location.
+    fn profiles_export_requested_and_actual_legacy_identity() -> Result<(), String> {
+        let data = json(&["profiles"])?;
+        check_eq!(data.pointer("/schema_version").checked()?, &1_u32);
+        check_eq!(data.pointer("/profiles").checked()?.as_array().checked()?.len(), 8);
+        let legacy = data.pointer("/profiles/6").checked()?;
+        check_eq!(legacy.pointer("/profile/aliases/0").checked()?, "290-72.5");
+        check_eq!(legacy.pointer("/profile/observation").checked()?, "failed");
+        check_eq!(legacy.pointer("/clock/requested_cpu_hz").checked()?, &290_000_000_u32);
+        check_eq!(legacy.pointer("/clock/actual_cpu_hz").checked()?, &290_400_000_u32);
+        check_eq!(legacy.pointer("/clock/actual_spi_hz").checked()?, &48_400_000_u32);
+        check!(data.to_string().len() < 0x0001_0000);
+        Ok(())
+    }
 
-/// Invalid aliases, conflicts, unknown options, decimal forms and PLL requests emit no success JSON.
-#[test]
-fn bad_cli_requests_never_emit_success_json() {
-    for args in [
-        vec!["build-options", "--profile", "280-70"],
-        vec!["build-options", "--profile", "legacy290-72.5", "--expert", "true"],
-        vec![
+    /// Defaults and explicit false flags produce the exact shared feature set, including vehicle BLE.
+    #[test]
+    /// # Errors
+    ///
+    /// Return the first fixture failure or violated comparison with its source location.
+    fn build_options_defaults_and_false_features_are_exact() -> Result<(), String> {
+        let defaults = json(&["build-options"])?;
+        check_eq!(defaults.pointer("/requested/clock/named").checked()?, "stock");
+        check_eq!(
+            defaults.pointer("/features").checked()?,
+            &json!(["cpu150-spi62-1v10", "demo", "frame-trace", "simple-outline", "te-trace"])
+        );
+        let data = json(&[
             "build-options",
+            "--mode",
+            "vehicle",
             "--profile",
-            "stock",
-            "--cpu-hz",
-            "50000000",
-            "--spi-hz",
-            "25000000",
-            "--vsel-mv",
-            "1100",
-            "--expert",
-            "true",
-        ],
-        vec!["build-options", "--cpu-hz", "50000000", "--expert", "true"],
-        vec!["build-options", "--mode", "demo", "--mode", "vehicle"],
-        vec!["build-options", "--optimization", "1"],
-        vec!["build-options", "--features", "target-bench"],
-        vec!["build-options", "--env", "RUSTFLAGS=anything"],
-    ] {
-        let output = invoke(&args);
-        assert!(!output.status.success(), "{args:?}");
-        assert!(output.stdout.is_empty(), "{args:?}");
-    }
-    for bad in [
-        "",
-        "+50000000",
-        "-50000000",
-        "50.0",
-        "5e7",
-        "0x2faf080",
-        "50_000_000",
-        " 50000000",
-        "50000000\n",
-        "５０",
-        "4294967296",
-        "290000001",
-    ] {
-        let output = invoke(&[
-            "build-options",
-            "--cpu-hz",
-            bad,
-            "--spi-hz",
-            "25000000",
-            "--vsel-mv",
-            "1100",
-            "--expert",
-            "true",
-        ]);
-        assert!(!output.status.success(), "{bad:?}");
-        assert!(output.stdout.is_empty());
-    }
-}
-
-/// Capture-only benchmark flags stay outside normalized Studio recipes; Expert still gates clocks.
-#[test]
-fn capture_adapter_keeps_benchmark_separate_and_requires_expert() {
-    let unavailable = json(&["capture-options", "--features", "frame-trace"]);
-    assert_eq!(unavailable["legacy_unavailable_backend"], true);
-    assert_eq!(
-        unavailable["features"],
-        serde_json::json!(["frame-trace", "simple-outline"])
-    );
-    let data = json(&[
-        "capture-options",
-        "--features",
-        "target-bench,ble-obd,frame-trace,te-trace",
-        "--no-default-features",
-        "false",
-    ]);
-    assert_eq!(data["benchmark"], true);
-    assert_eq!(data["legacy_stock"], true);
-    assert_eq!(data["normalized"]["requested"]["mode"], "vehicle");
-    assert!(
-        data["features"]
-            .as_array()
-            .unwrap()
-            .contains(&serde_json::json!("target-bench"))
-    );
-    assert!(
-        !data["normalized"]["features"]
-            .as_array()
-            .unwrap()
-            .contains(&serde_json::json!("target-bench"))
-    );
-    assert!(
-        !invoke(&["capture-options", "--features", "cpu280-spi70-1v30,demo"])
-            .status
-            .success()
-    );
-    let data = json(&[
-        "capture-options",
-        "--features",
-        "cpu280-spi70-1v30,demo",
-        "--expert",
-        "true",
-        "--optimization",
-        "2",
-    ]);
-    assert_eq!(data["optimization"], "2");
-    assert_eq!(data["normalized"]["requested"]["expert"], true);
-}
-
-/// An absent historical backend remains absent; explicit normalized vehicle recipes retain BLE.
-#[test]
-fn legacy_unavailable_capture_never_enables_vehicle_transport() {
-    for features in ["", "target-bench"] {
-        for no_default in ["false", "true"] {
-            let result = json(&[
-                "capture-options",
-                "--features",
-                features,
-                "--no-default-features",
-                no_default,
-            ]);
-            assert_eq!(result["legacy_unavailable_backend"], true);
-            assert_eq!(result["normalized"]["requested"]["mode"], "vehicle");
-            assert!(
-                !result["features"]
-                    .as_array()
-                    .unwrap()
-                    .contains(&serde_json::json!("ble-obd"))
-            );
-            assert!(
-                !result["features"]
-                    .as_array()
-                    .unwrap()
-                    .contains(&serde_json::json!("demo"))
-            );
-        }
-    }
-    for features in ["demo", "ble-obd", "longan-rx12"] {
-        assert_eq!(
-            json(&["capture-options", "--features", features])["legacy_unavailable_backend"],
-            false
-        );
-    }
-    let n = json(&["build-options", "--mode", "vehicle"]);
-    let result = json(&["capture-options", "--normalized-json", &n.to_string()]);
-    assert_eq!(result["legacy_unavailable_backend"], false);
-    assert!(
-        result["features"]
-            .as_array()
-            .unwrap()
-            .contains(&serde_json::json!("ble-obd"))
-    );
-}
-
-/// All 32 feature-boolean combinations and four optimization modes survive CLI normalization.
-#[test]
-fn every_boolean_combination_and_optimization_survives_normalization() {
-    for mask in 0..32 {
-        let enabled: Vec<_> = (0..5)
-            .map(|i| if mask & (1 << i) == 0 { "false" } else { "true" })
-            .collect();
-        let n = json(&[
-            "build-options",
+            "150-15",
             "--simple-outline",
-            enabled[0],
-            "--serial-display",
-            enabled[1],
-            "--full-frame",
-            enabled[2],
+            "false",
             "--frame-trace",
-            enabled[3],
+            "false",
             "--te-trace",
-            enabled[4],
-        ]);
-        for (i, feature) in [
-            "simple-outline",
-            "serial-display",
-            "full-frame",
-            "frame-trace",
-            "te-trace",
-        ]
-        .iter()
-        .enumerate()
-        {
-            assert_eq!(
-                n["features"].as_array().unwrap().contains(&serde_json::json!(feature)),
-                mask & (1 << i) != 0
+            "false",
+            "--serial-display",
+            "true",
+            "--full-frame",
+            "true",
+            "--optimization",
+            "s",
+        ])?;
+        check_eq!(
+            data.pointer("/features").checked()?,
+            &json!(["ble-obd", "cpu150-spi15-1v10", "full-frame", "serial-display"])
+        );
+        check_eq!(data.pointer("/requested/optimization").checked()?, "size_s");
+        Ok(())
+    }
+
+    /// Explicit 290 MHz custom input resolves exactly and carries no named legacy rounding flag.
+    #[test]
+    /// # Errors
+    ///
+    /// Return the first fixture failure or violated comparison with its source location.
+    fn exact_custom_clock_is_not_legacy_rounding() -> Result<(), String> {
+        let data = json(&[
+            "build-options",
+            "--cpu-hz",
+            "290000000",
+            "--spi-hz",
+            "72500000",
+            "--vsel-mv",
+            "1300",
+            "--expert",
+            "true",
+        ])?;
+        check_eq!(
+            data.pointer("/clock/pll").checked()?,
+            &json!({"refdiv":2_u32,"fbdiv":145_u32,"postdiv1":3_u32,"postdiv2":1_u32})
+        );
+        check_eq!(data.pointer("/clock/actual_cpu_hz").checked()?, &290_000_000_u32);
+        check_eq!(data.pointer("/clock/actual_spi_hz").checked()?, &72_500_000_u32);
+        check_eq!(data.pointer("/clock/legacy_rounding").checked()?, &false);
+        check_eq!(
+            data.pointer("/features").checked()?,
+            &json!(["demo", "frame-trace", "simple-outline", "te-trace"])
+        );
+        Ok(())
+    }
+
+    /// Invalid aliases, conflicts, unknown options, decimal forms and PLL requests emit no success JSON.
+    #[test]
+    /// # Errors
+    ///
+    /// Return the first fixture failure or violated comparison with its source location.
+    fn bad_cli_requests_never_emit_success_json() -> Result<(), String> {
+        for args in [
+            vec!["build-options", "--profile", "280-70"],
+            vec!["build-options", "--profile", "legacy290-72.5", "--expert", "true"],
+            vec![
+                "build-options",
+                "--profile",
+                "stock",
+                "--cpu-hz",
+                "50000000",
+                "--spi-hz",
+                "25000000",
+                "--vsel-mv",
+                "1100",
+                "--expert",
+                "true",
+            ],
+            vec!["build-options", "--cpu-hz", "50000000", "--expert", "true"],
+            vec!["build-options", "--mode", "demo", "--mode", "vehicle"],
+            vec!["build-options", "--optimization", "1"],
+            vec!["build-options", "--features", "target-bench"],
+            vec!["build-options", "--env", "RUSTFLAGS=anything"],
+        ] {
+            let output = invoke(&args)?;
+            check!(!output.status.success(), "{args:?}");
+            check!(output.stdout.is_empty(), "{args:?}");
+        }
+        for bad in [
+            "",
+            "+50000000",
+            "-50000000",
+            "50.0",
+            "5e7",
+            "0x2faf080",
+            "50_000_000",
+            " 50000000",
+            "50000000\n",
+            "\u{ff15}\u{ff10}",
+            "4294967296",
+            "290000001",
+        ] {
+            let output = invoke(&[
+                "build-options",
+                "--cpu-hz",
+                bad,
+                "--spi-hz",
+                "25000000",
+                "--vsel-mv",
+                "1100",
+                "--expert",
+                "true",
+            ])?;
+            check!(!output.status.success(), "{bad:?}");
+            check!(output.stdout.is_empty());
+        }
+        Ok(())
+    }
+
+    /// Capture-only benchmark flags stay outside normalized Studio recipes; Expert still gates clocks.
+    #[test]
+    /// # Errors
+    ///
+    /// Return the first fixture failure or violated comparison with its source location.
+    fn capture_adapter_keeps_benchmark_separate_and_requires_expert() -> Result<(), String> {
+        let unavailable = json(&["capture-options", "--features", "frame-trace"])?;
+        check_eq!(unavailable.pointer("/legacy_unavailable_backend").checked()?, &true);
+        check_eq!(
+            unavailable.pointer("/features").checked()?,
+            &json!(["frame-trace", "simple-outline"])
+        );
+        let benchmark = json(&[
+            "capture-options",
+            "--features",
+            "target-bench,ble-obd,frame-trace,te-trace",
+            "--no-default-features",
+            "false",
+        ])?;
+        check_eq!(benchmark.pointer("/benchmark").checked()?, &true);
+        check_eq!(benchmark.pointer("/legacy_stock").checked()?, &true);
+        check_eq!(benchmark.pointer("/normalized/requested/mode").checked()?, "vehicle");
+        check!(
+            benchmark
+                .pointer("/features")
+                .checked()?
+                .as_array()
+                .checked()?
+                .contains(&json!("target-bench"))
+        );
+        check!(
+            !benchmark
+                .pointer("/normalized/features")
+                .checked()?
+                .as_array()
+                .checked()?
+                .contains(&json!("target-bench"))
+        );
+        check!(
+            !invoke(&["capture-options", "--features", "cpu280-spi70-1v30,demo"])?
+                .status
+                .success()
+        );
+        let data = json(&[
+            "capture-options",
+            "--features",
+            "cpu280-spi70-1v30,demo",
+            "--expert",
+            "true",
+            "--optimization",
+            "2",
+        ])?;
+        check_eq!(data.pointer("/optimization").checked()?, "2");
+        check_eq!(data.pointer("/normalized/requested/expert").checked()?, &true);
+        Ok(())
+    }
+
+    /// An absent historical backend remains absent; explicit normalized vehicle recipes retain BLE.
+    #[test]
+    /// # Errors
+    ///
+    /// Return the first fixture failure or violated comparison with its source location.
+    fn legacy_unavailable_capture_never_enables_vehicle_transport() -> Result<(), String> {
+        for features in ["", "target-bench"] {
+            for no_default in ["false", "true"] {
+                let result = json(&[
+                    "capture-options",
+                    "--features",
+                    features,
+                    "--no-default-features",
+                    no_default,
+                ])?;
+                check_eq!(result.pointer("/legacy_unavailable_backend").checked()?, &true);
+                check_eq!(result.pointer("/normalized/requested/mode").checked()?, "vehicle");
+                check!(
+                    !result
+                        .pointer("/features")
+                        .checked()?
+                        .as_array()
+                        .checked()?
+                        .contains(&json!("ble-obd"))
+                );
+                check!(
+                    !result
+                        .pointer("/features")
+                        .checked()?
+                        .as_array()
+                        .checked()?
+                        .contains(&json!("demo"))
+                );
+            }
+        }
+        for features in ["demo", "ble-obd", "longan-rx12"] {
+            check_eq!(
+                json(&["capture-options", "--features", features])?
+                    .pointer("/legacy_unavailable_backend")
+                    .checked()?,
+                &false
             );
         }
-    }
-    for (argument, wire) in [("3", "speed3"), ("2", "speed2"), ("s", "size_s"), ("z", "size_z")] {
-        assert_eq!(
-            json(&["build-options", "--optimization", argument])["requested"]["optimization"],
-            wire
+        let normalized = json(&["build-options", "--mode", "vehicle"])?;
+        let result = json(&["capture-options", "--normalized-json", &normalized.to_string()])?;
+        check_eq!(result.pointer("/legacy_unavailable_backend").checked()?, &false);
+        check!(
+            result
+                .pointer("/features")
+                .checked()?
+                .as_array()
+                .checked()?
+                .contains(&json!("ble-obd"))
         );
+        Ok(())
     }
-}
 
-/// Forged derived clocks and oversized normalized JSON cannot enter capture replay.
-#[test]
-fn capture_rejects_tampered_and_oversized_normalized_evidence() {
-    let mut n = json(&["build-options"]);
-    n["clock"]["actual_cpu_hz"] = serde_json::json!(140000000);
-    assert!(
-        !invoke(&["capture-options", "--normalized-json", &n.to_string()])
-            .status
-            .success()
-    );
-    let padded = format!("{}{}", json(&["build-options"]), " ".repeat(4096));
-    assert!(
-        !invoke(&["capture-options", "--normalized-json", &padded])
-            .status
-            .success()
-    );
-}
+    /// All 32 feature-boolean combinations and four optimization modes survive CLI normalization.
+    #[test]
+    /// # Errors
+    ///
+    /// Return the first fixture failure or violated comparison with its source location.
+    fn every_boolean_combination_and_optimization_survives_normalization() -> Result<(), String> {
+        for mask in 0_u8..32 {
+            let enabled: Vec<_> = (0_u32..5)
+                .map(|shift| if mask & (1_u8 << shift) == 0 { "false" } else { "true" })
+                .collect();
+            let normalized = json(&[
+                "build-options",
+                "--simple-outline",
+                *enabled.first().checked()?,
+                "--serial-display",
+                *enabled.get(1).checked()?,
+                "--full-frame",
+                *enabled.get(2).checked()?,
+                "--frame-trace",
+                *enabled.get(3).checked()?,
+                "--te-trace",
+                *enabled.get(4).checked()?,
+            ])?;
+            for (shift, feature) in [
+                "simple-outline",
+                "serial-display",
+                "full-frame",
+                "frame-trace",
+                "te-trace",
+            ]
+            .iter()
+            .enumerate()
+            {
+                check_eq!(
+                    normalized
+                        .pointer("/features")
+                        .checked()?
+                        .as_array()
+                        .checked()?
+                        .contains(&json!(feature)),
+                    mask & (1_u8 << shift) != 0
+                );
+            }
+        }
+        for (argument, wire) in [("3", "speed3"), ("2", "speed2"), ("s", "size_s"), ("z", "size_z")] {
+            check_eq!(
+                json(&["build-options", "--optimization", argument])?
+                    .pointer("/requested/optimization")
+                    .checked()?,
+                wire
+            );
+        }
+        Ok(())
+    }
 
-/// Longan stays explicit; conflicting backends and tampered normalized features are rejected.
-#[test]
-fn explicit_legacy_transport_is_preserved_and_backend_conflicts_rejected() {
-    let data = json(&["capture-options", "--features", "longan-rx12"]);
-    assert_eq!(data["schema_version"], 2);
-    assert_eq!(data["legacy_longan_backend"], true);
-    assert_eq!(data["legacy_unavailable_backend"], false);
-    assert_eq!(data["features"], serde_json::json!(["longan-rx12", "simple-outline"]));
-    for features in ["", "demo", "ble-obd"] {
-        assert_eq!(
-            json(&["capture-options", "--features", features])["legacy_longan_backend"],
-            false
+    /// Forged derived clocks and oversized normalized JSON cannot enter capture replay.
+    #[test]
+    /// # Errors
+    ///
+    /// Return the first fixture failure or violated comparison with its source location.
+    fn capture_rejects_tampered_and_oversized_normalized_evidence() -> Result<(), String> {
+        let mut normalized = json(&["build-options"])?;
+        *normalized.pointer_mut("/clock/actual_cpu_hz").checked()? = json!(140_000_000_u32);
+        check!(
+            !invoke(&["capture-options", "--normalized-json", &normalized.to_string()])?
+                .status
+                .success()
         );
+        let padded = format!("{}{}", json(&["build-options"])?, " ".repeat(4096));
+        check!(
+            !invoke(&["capture-options", "--normalized-json", &padded])?
+                .status
+                .success()
+        );
+        Ok(())
     }
-    for features in [
-        "demo,ble-obd",
-        "demo,longan-rx12",
-        "ble-obd,longan-rx12",
-        "demo,ble-obd,longan-rx12",
-    ] {
-        let output = invoke(&["capture-options", "--features", features]);
-        assert!(!output.status.success(), "{features}");
-        assert!(output.stdout.is_empty());
+
+    /// Longan stays explicit; conflicting backends and tampered normalized features are rejected.
+    #[test]
+    /// # Errors
+    ///
+    /// Return the first fixture failure or violated comparison with its source location.
+    fn explicit_legacy_transport_is_preserved_and_backend_conflicts_rejected() -> Result<(), String> {
+        let data = json(&["capture-options", "--features", "longan-rx12"])?;
+        check_eq!(data.pointer("/schema_version").checked()?, &2_u32);
+        check_eq!(data.pointer("/legacy_longan_backend").checked()?, &true);
+        check_eq!(data.pointer("/legacy_unavailable_backend").checked()?, &false);
+        check_eq!(
+            data.pointer("/features").checked()?,
+            &json!(["longan-rx12", "simple-outline"])
+        );
+        for features in ["", "demo", "ble-obd"] {
+            check_eq!(
+                json(&["capture-options", "--features", features])?
+                    .pointer("/legacy_longan_backend")
+                    .checked()?,
+                &false
+            );
+        }
+        for features in [
+            "demo,ble-obd",
+            "demo,longan-rx12",
+            "ble-obd,longan-rx12",
+            "demo,ble-obd,longan-rx12",
+        ] {
+            let output = invoke(&["capture-options", "--features", features])?;
+            check!(!output.status.success(), "{features}");
+            check!(output.stdout.is_empty());
+        }
+        let mut stale = json(&["build-options", "--mode", "vehicle"])?;
+        let features = stale.pointer_mut("/features").checked()?.as_array_mut().checked()?;
+        let index = features.iter().position(|name| name == "ble-obd").checked()?;
+        *features.get_mut(index).checked()? = json!("longan-rx12");
+        check!(
+            !invoke(&["capture-options", "--normalized-json", &stale.to_string()])?
+                .status
+                .success()
+        );
+        Ok(())
     }
-    let mut stale = json(&["build-options", "--mode", "vehicle"]);
-    let features = stale["features"].as_array_mut().unwrap();
-    let index = features.iter().position(|f| f == "ble-obd").unwrap();
-    features[index] = serde_json::json!("longan-rx12");
-    assert!(
-        !invoke(&["capture-options", "--normalized-json", &stale.to_string()])
-            .status
-            .success()
-    );
 }

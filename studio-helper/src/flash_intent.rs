@@ -313,7 +313,7 @@ fn unpublished(job: JobId) -> FlashAttemptSummary {
         exit: None,
         historical_observation: true,
         automatic_resume: false,
-        running_firmware_observed: false,
+        running_firmware_observed: FirmwareObservation::Unobserved,
         hardware_qualified: false,
     }
 }
@@ -494,7 +494,11 @@ mod recovery_tests {
         for attempt in recovered.attempts.iter() {
             assert!(!attempt.automatic_resume);
             assert!(!attempt.hardware_qualified);
-            assert!(!attempt.running_firmware_observed);
+            assert_eq!(
+                attempt.running_firmware_observed,
+                FirmwareObservation::Unobserved,
+                "a historical record cannot prove execution"
+            );
             assert!(attempt.historical_observation);
             assert_eq!(attempt.device_id.as_ref().unwrap().as_str(), "c".repeat(32));
             let expected = if attempt.job_id.as_str() == legacy_job {
@@ -556,7 +560,11 @@ mod recovery_tests {
             let recovered = history(&repo).unwrap();
             assert_eq!(recovered.attempts[0].recovery_write_outcome, WriteOutcome::Unknown);
             assert!(!recovered.attempts[0].automatic_resume);
-            assert!(!recovered.attempts[0].running_firmware_observed);
+            assert_eq!(
+                recovered.attempts[0].running_firmware_observed,
+                FirmwareObservation::Unobserved,
+                "recovery cannot certify execution"
+            );
             assert!(!recovered.attempts[0].hardware_qualified);
             assert!(
                 journal
@@ -692,7 +700,11 @@ mod recovery_tests {
             let summary = &result.attempts[0];
             assert_eq!(summary.phase, FlashPhase::Unpublished);
             assert_eq!(summary.recovery_write_outcome, WriteOutcome::NotStarted);
-            assert!(!summary.automatic_resume && !summary.running_firmware_observed && !summary.hardware_qualified);
+            assert!(
+                !summary.automatic_resume
+                    && summary.running_firmware_observed == FirmwareObservation::Unobserved
+                    && !summary.hardware_qualified
+            );
             assert!(summary.original_session.is_none() && summary.artifact_id.is_none() && summary.device_id.is_none());
         }
         drop(journal);

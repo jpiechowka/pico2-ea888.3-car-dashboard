@@ -47,11 +47,14 @@
 //!     "reject an explicit empty path"
 //! );
 //! ```
+extern crate alloc;
 pub mod build_options;
 pub mod clocks;
+use core::fmt;
 use std::ffi::OsStr;
-use std::fmt::Write;
-use std::io::Read;
+use std::fs::{File, write};
+use std::io;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use dashboard_config::{
@@ -67,62 +70,94 @@ use dashboard_config::{
 };
 use sha2_const_stable::Sha256;
 
-/// Host snapshot/import failure; invalid input never yields a validated configuration.
-#[derive(Debug)]
-pub enum Error {
+/// Host snapshot/import failure. Invalid input never yields a validated configuration.
+///
+/// # Examples
+///
+/// ```
+/// use std::ffi::OsStr;
+/// use std::path::Path;
+///
+/// use dashboard_config_tools::{Error, prepare};
+/// assert!(
+///     matches!(
+///         prepare(Some(OsStr::new("")), Path::new(".")),
+///         Err(Error::EmptySelection)
+///     ),
+///     "no fallback"
+/// );
+/// ```
+#[derive(Debug, thiserror::Error)]
+pub enum SnapshotError {
     /// Explicitly empty environment selection; absence has different default semantics.
+    #[error("DASHBOARD_CONFIG is explicitly empty")]
     EmptySelection,
     /// Non-file input or a path spelling unsafe for Cargo line directives.
+    #[error("configuration path must name a regular file and contain no control characters")]
     Path,
     /// Filesystem/open/read/write failure with the original operating-system cause.
+    #[error("configuration file: {0}")]
     Io(
         /// Underlying I/O error.
-        std::io::Error,
+        #[from]
+        io::Error,
     ),
     /// Read consumed the permitted byte limit plus its overflow sentinel.
+    #[error("configuration exceeds the format size limit")]
     TooLarge,
     /// Configuration decode, migration, validation or encode rejection.
+    #[error("invalid configuration: {0:?}")]
     Config(
         /// Shared format/validation failure.
         ConfigError,
     ),
 }
 
-impl From<std::io::Error> for Error {
-    /// Return `value` wrapped without dropping its original I/O category or message.
-    fn from(value: std::io::Error) -> Self { Self::Io(value) }
-}
-
-impl core::fmt::Display for Error {
-    /// Write a concise diagnostic to `f`; return only the formatter's write failure.
-    fn fmt(
-        &self,
-        f: &mut core::fmt::Formatter<'_>,
-    ) -> core::fmt::Result {
-        match self {
-            Self::EmptySelection => f.write_str("DASHBOARD_CONFIG is explicitly empty"),
-            Self::Path => f.write_str("configuration path must name a regular file and contain no control characters"),
-            Self::Io(error) => write!(f, "configuration file: {error}"),
-            Self::TooLarge => f.write_str("configuration exceeds the format size limit"),
-            Self::Config(error) => write!(f, "invalid configuration: {error:?}"),
-        }
-    }
-}
-
-impl std::error::Error for Error {}
+/// Compatibility name for host import and snapshot errors.
+pub use self::SnapshotError as Error;
 
 /// Return `bytes` as lowercase two-digit hexadecimal, with no separators or prefix.
 ///
 /// Empty input returns an empty string; output owns exactly two characters per byte.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config_tools::hex_bytes;
+/// assert_eq!(hex_bytes(&[0x01, 0xAF]), "01af", "two digits per byte");
+/// assert_eq!(hex_bytes(&[]), "", "no prefix");
+/// ```
+#[inline]
+#[must_use = "use the encoded bytes"]
 pub fn hex_bytes(bytes: &[u8]) -> String {
-    let mut text = String::with_capacity(bytes.len() * 2);
+    let mut text = String::with_capacity(bytes.len().saturating_mul(2));
     for byte in bytes {
-        write!(text, "{byte:02x}").expect("writing a String cannot fail");
+        for nibble in [byte >> 4_u32, byte & 15] {
+            let ascii = if nibble < 10 {
+                b'0'.saturating_add(nibble)
+            } else {
+                b'a'.saturating_add(nibble.saturating_sub(10))
+            };
+            text.push(char::from(ascii));
+        }
     }
     text
 }
 
 /// Return the SHA-256 of `bytes` as 64 lowercase hex characters, including empty input.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config_tools::sha256_hex;
+/// assert_eq!(
+///     sha256_hex(b"abc"),
+///     "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+///     "SHA-256 vector"
+/// );
+/// ```
+#[inline]
+#[must_use = "compare the digest with the expected identity"]
 pub fn sha256_hex(bytes: &[u8]) -> String { hex_bytes(&Sha256::new().update(bytes).finalize()) }
 
 /// Read regular file `path` with at most `limit` bytes; return owned bytes or an error.
@@ -131,6 +166,29 @@ pub fn sha256_hex(bytes: &[u8]) -> String { hex_bytes(&Sha256::new().update(byte
 /// limit. Zero accepts only an empty file. Checks path and opened-handle metadata;
 /// symlinks to regular files are allowed, and this is not a path-confinement API.
 /// Callers must select a practical allocation bound. I/O failure returns no bytes.
+///
+/// # Errors
+///
+/// Reject non-files, excessive lengths and I/O failures. No partial data is returned.
+///
+/// # Examples
+///
+/// ```
+/// use std::path::Path;
+///
+/// use dashboard_config_tools::{Error, read_bounded};
+/// let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+/// assert!(
+///     matches!(read_bounded(&manifest, 0), Err(Error::TooLarge)),
+///     "nonempty manifest"
+/// );
+/// assert!(
+///     read_bounded(&manifest, 65536)?.starts_with(b"[package]"),
+///     "manifest header"
+/// );
+/// # Ok::<(), dashboard_config_tools::Error>(())
+/// ```
+#[inline]
 pub fn read_bounded(
     path: &Path,
     limit: usize,
@@ -140,7 +198,7 @@ pub fn read_bounded(
     if !path.metadata()?.is_file() {
         return Err(Error::Path);
     }
-    let file = std::fs::File::open(path)?;
+    let file = File::open(path)?;
     if !file.metadata()?.is_file() {
         return Err(Error::Path);
     }
@@ -158,6 +216,23 @@ pub fn read_bounded(
 /// Encode validated `config`; return only its current-schema bytes, without buffer padding.
 ///
 /// Allocates at most the shared format capacity and propagates encoder errors.
+///
+/// # Errors
+///
+/// Return the shared encoder error if the bounded destination cannot hold the payload.
+///
+/// # Examples
+///
+/// ```
+/// use std::path::Path;
+///
+/// use dashboard_config_tools::{compile, import};
+/// let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../configs/default.eav");
+/// let bytes = compile(&import(&input)?)?;
+/// assert!(bytes.starts_with(b"EAV1"), "current binary envelope");
+/// # Ok::<(), dashboard_config_tools::Error>(())
+/// ```
+#[inline]
 pub fn compile(config: &ValidatedConfig) -> Result<Vec<u8>, Error> {
     let mut bytes = vec![0; MAX_FILE_BYTES];
     let len = encode(config, &mut bytes).map_err(Error::Config)?.len();
@@ -169,6 +244,27 @@ pub fn compile(config: &ValidatedConfig) -> Result<Vec<u8>, Error> {
 ///
 /// A case-insensitive `.json` extension selects bounded JSON; every other extension
 /// selects the bounded binary format. No content guessing or fallback occurs.
+///
+/// # Errors
+///
+/// Reject unreadable, oversized and invalid files without trying another decoder.
+///
+/// # Examples
+///
+/// ```
+/// use std::path::Path;
+///
+/// use dashboard_config_tools::import;
+/// let directory = Path::new(env!("CARGO_MANIFEST_DIR"));
+/// let config = import(&directory.join("../../configs/default.eav"))?;
+/// assert_eq!(config.config().views.len(), 1, "shipped dashboard");
+/// assert!(
+///     import(directory).is_err(),
+///     "directories are not configurations"
+/// );
+/// # Ok::<(), dashboard_config_tools::Error>(())
+/// ```
+#[inline]
 pub fn import(path: &Path) -> Result<ValidatedConfig, Error> {
     let json = path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json"));
     let bytes = read_bounded(path, if json { MAX_JSON_BYTES } else { MAX_FILE_BYTES })?;
@@ -176,8 +272,25 @@ pub fn import(path: &Path) -> Result<ValidatedConfig, Error> {
 }
 
 /// Owns the validated configuration re-encoded in the current binary schema.
+///
 /// Legacy input bytes may differ. Publication never reopens the input path,
 /// preventing validation/copy disagreement.
+///
+/// # Examples
+///
+/// ```
+/// use std::path::Path;
+///
+/// use dashboard_config_tools::prepare;
+/// let snapshot = prepare(None, Path::new("."))?;
+/// assert_eq!(snapshot.source(), None, "built-in defaults");
+/// assert_eq!(
+///     snapshot.sha256_hex(),
+///     dashboard_config_tools::sha256_hex(snapshot.bytes()),
+///     "fingerprint"
+/// );
+/// # Ok::<(), dashboard_config_tools::Error>(())
+/// ```
 pub struct Prepared {
     /// Requested path joined to the manifest directory; absent for built-in defaults.
     source: Option<PathBuf>,
@@ -189,7 +302,7 @@ pub struct Prepared {
     fingerprint: String,
 }
 
-impl core::fmt::Debug for Prepared {
+impl fmt::Debug for Prepared {
     /// Return the result of writing a summary to `f` without paths, data or fingerprints.
     ///
     /// # Errors
@@ -198,8 +311,8 @@ impl core::fmt::Debug for Prepared {
     #[inline]
     fn fmt(
         &self,
-        f: &mut core::fmt::Formatter<'_>,
-    ) -> core::fmt::Result {
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
         f.debug_struct("Prepared")
             .field("from_file", &self.source.is_some())
             .field("encoded_bytes", &self.bytes.len())
@@ -209,15 +322,71 @@ impl core::fmt::Debug for Prepared {
 
 impl Prepared {
     /// Return the requested source path, or `None` for built-in defaults.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::path::Path;
+    ///
+    /// use dashboard_config_tools::prepare;
+    /// let snapshot = prepare(None, Path::new("."))?;
+    /// assert_eq!(snapshot.source(), None, "no explicit input");
+    /// # Ok::<(), dashboard_config_tools::Error>(())
+    /// ```
+    #[inline]
+    #[must_use = "track the requested Cargo dependency"]
     pub fn source(&self) -> Option<&Path> { self.source.as_deref() }
 
     /// Return the canonical path observed during preparation; it may later change on disk.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::path::Path;
+    ///
+    /// use dashboard_config_tools::prepare;
+    /// let snapshot = prepare(None, Path::new("."))?;
+    /// assert_eq!(
+    ///     snapshot.canonical_source(),
+    ///     None,
+    ///     "no filesystem dependency"
+    /// );
+    /// # Ok::<(), dashboard_config_tools::Error>(())
+    /// ```
+    #[inline]
+    #[must_use = "track the resolved Cargo dependency"]
     pub fn canonical_source(&self) -> Option<&Path> { self.canonical_source.as_deref() }
 
     /// Return the immutable current-schema snapshot; no filesystem read is performed.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::path::Path;
+    ///
+    /// use dashboard_config_tools::prepare;
+    /// let snapshot = prepare(None, Path::new("."))?;
+    /// assert!(snapshot.bytes().starts_with(b"EAV1"), "binary envelope");
+    /// # Ok::<(), dashboard_config_tools::Error>(())
+    /// ```
+    #[inline]
+    #[must_use = "use the admitted snapshot for publication"]
     pub fn bytes(&self) -> &[u8] { &self.bytes }
 
     /// Return the stored 64-character fingerprint of the prepared binary snapshot.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::path::Path;
+    ///
+    /// use dashboard_config_tools::prepare;
+    /// let snapshot = prepare(None, Path::new("."))?;
+    /// assert_eq!(snapshot.sha256_hex().len(), 64, "hex digits");
+    /// # Ok::<(), dashboard_config_tools::Error>(())
+    /// ```
+    #[inline]
+    #[must_use = "compare the digest with the expected identity"]
     pub fn sha256_hex(&self) -> &str { &self.fingerprint }
 
     /// Write snapshot and fingerprint into existing directory `out`; return I/O failures.
@@ -225,12 +394,41 @@ impl Prepared {
     /// Writes `dashboard.eav` then `dashboard.sha256` with a trailing newline. This
     /// build-output pair is not transactional: a second-write failure can leave the
     /// binary replaced and an older fingerprint. Callers must fail the build on error.
+    ///
+    /// # Errors
+    ///
+    /// Propagate either write failure. A failed second write leaves the first file in place.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::path::Path;
+    ///
+    /// use dashboard_config_tools::prepare;
+    /// let snapshot = prepare(None, Path::new("."))?;
+    /// use std::{env, fs, process};
+    /// let dir = env::temp_dir().join(format!("config-example-{}", process::id()));
+    /// fs::DirBuilder::new().create(&dir)?;
+    /// snapshot.write_to(&dir)?;
+    /// assert_eq!(
+    ///     fs::read(dir.join("dashboard.eav"))?,
+    ///     snapshot.bytes(),
+    ///     "exact copy"
+    /// );
+    /// assert!(
+    ///     snapshot.write_to(&dir.join("dashboard.eav")).is_err(),
+    ///     "a file is not a directory"
+    /// );
+    /// fs::remove_dir_all(dir)?;
+    /// # Ok::<(), dashboard_config_tools::Error>(())
+    /// ```
+    #[inline]
     pub fn write_to(
         &self,
         out: &Path,
     ) -> Result<(), Error> {
-        std::fs::write(out.join("dashboard.eav"), &self.bytes)?;
-        std::fs::write(out.join("dashboard.sha256"), format!("{}\n", self.fingerprint))?;
+        write(out.join("dashboard.eav"), &self.bytes)?;
+        write(out.join("dashboard.sha256"), format!("{}\n", self.fingerprint))?;
         Ok(())
     }
 }
@@ -241,7 +439,28 @@ impl Prepared {
 /// selections are allowed. Reject non-Unicode/control-containing Cargo path spellings,
 /// then canonicalize, read once, decode and re-encode supported legacy formats.
 /// Errors never fall back to defaults. Returned bytes and hash stay coherent even if
-/// the source changes later. A broken compiled-in default is an internal panic.
+/// the source changes later. An invalid compiled-in default also fails admission.
+///
+/// # Errors
+///
+/// Reject invalid selections, unreadable input or failed migration, validation and encoding.
+///
+/// # Examples
+///
+/// ```
+/// use std::path::Path;
+///
+/// use dashboard_config_tools::prepare;
+/// let snapshot = prepare(None, Path::new("."))?;
+/// use std::ffi::OsStr;
+/// assert_eq!(snapshot.canonical_source(), None, "no path");
+/// assert!(
+///     prepare(Some(OsStr::new("")), Path::new(".")).is_err(),
+///     "empty is explicit"
+/// );
+/// # Ok::<(), dashboard_config_tools::Error>(())
+/// ```
+#[inline]
 pub fn prepare(
     selection: Option<&OsStr>,
     manifest_dir: &Path,
@@ -269,7 +488,9 @@ pub fn prepare(
         // Never reopen the source between validation and compilation.
         (Some(requested), Some(canonical), compile(&config)?)
     } else {
-        let default = validate(default_config()).expect("reviewed default configuration");
+        let default = validate(default_config())
+            .map_err(ConfigError::Validation)
+            .map_err(Error::Config)?;
         (None, None, compile(&default)?)
     };
     let fingerprint = sha256_hex(&bytes);

@@ -1,49 +1,112 @@
-//! Build-script clock generation, with no independent clock policy.
+//! Select and resolve clock inputs on the host without programming hardware.
+//!
+//! # Examples
+//!
+//! ```
+//! use dashboard_config_tools::clocks::{CUSTOM_KEYS, generate, selection};
+//!
+//! let absent = CUSTOM_KEYS.map(|_| None);
+//! let stock = selection(&[], &absent)?;
+//! let (source, _) = generate(stock, "3", Vec::new())?;
+//! let text = String::from_utf8(source).map_err(|error| error.to_string())?;
+//! assert!(
+//!     text.contains("ACTUAL_SPI_HZ: u32 = 37_500_000;"),
+//!     "stock divider"
+//! );
+//! assert!(
+//!     selection(&[], &[Some("1".into()), None, None]).is_err(),
+//!     "partial override"
+//! );
+//! # Ok::<(), String>(())
+//! ```
+
 use std::ffi::OsString;
 
 use dashboard_build_profiles::{ClockSelection, CustomClock, ProfileId, ResolvedClock, Voltage, catalogue, resolve};
 use serde::{Deserialize, Serialize};
 
-/// Ordered build-environment keys: core Hz, SPI upper-bound Hz, regulator mV.
+use crate::build_options::bounded_json;
+
+/// Ordered build-environment keys for core Hz, SPI upper-bound Hz and regulator mV.
 pub const CUSTOM_KEYS: [&str; 3] = ["DASHBOARD_CPU_HZ", "DASHBOARD_SPI_HZ", "DASHBOARD_VSEL_MV"];
-/// Parse `value` as ASCII unsigned decimal; return `u32` or a diagnostic string.
+
+/// Return `value` parsed as an ASCII unsigned decimal integer, accepting leading zeros.
 ///
-/// Empty, signed, spaced, non-ASCII and overflowing input is rejected; leading zeros
-/// are accepted. Frequency/setpoint admission belongs to the subsequent resolver.
+/// # Errors
+///
+/// Reject empty, signed, spaced, non-ASCII and overflowing input. The resolver
+/// checks the frequency range separately.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config_tools::clocks::decimal;
+///
+/// assert_eq!(decimal("001100")?, 1100, "leading zeros are decimal");
+/// assert!(decimal("4294967296").is_err(), "one past u32");
+/// # Ok::<(), String>(())
+/// ```
+#[inline]
 pub fn decimal(value: &str) -> Result<u32, String> {
-    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+    if value.is_empty() || !value.bytes().all(|digit| digit.is_ascii_digit()) {
         return Err("clock inputs require nonempty ASCII decimal integers".into());
     }
-    value.parse().map_err(|_| "clock integer exceeds u32".into())
+    value
+        .parse()
+        .map_err(|error| format!("clock integer exceeds u32: {error}"))
 }
-/// Return the integer mV setpoint of `v`, forwarding the shared voltage definition.
-pub fn voltage_mv(v: Voltage) -> u32 { v.millivolts() }
-/// Parse ordered `raw` environment values; return no selection when all are absent.
+
+/// Return the regulator setpoint for `voltage` in mV.
 ///
-/// Partial triples, non-Unicode/decimal values or unsupported voltage setpoints
-/// return an error. CPU/SPI ranges and representability are deferred to `resolve`.
+/// # Examples
+///
+/// ```
+/// use dashboard_build_profiles::Voltage;
+/// use dashboard_config_tools::clocks::voltage_mv;
+///
+/// assert_eq!(voltage_mv(Voltage::V1_25), 1250, "requested millivolts");
+/// ```
+#[inline]
+#[must_use = "use the requested setpoint for the build record"]
+pub const fn voltage_mv(voltage: Voltage) -> u32 { voltage.millivolts() }
+
+/// Parse `raw` in [`CUSTOM_KEYS`] order, returning no selection if every key is absent.
+///
+/// # Errors
+///
+/// Reject partial triples, non-Unicode or nondecimal text and unsupported voltage
+/// setpoints. CPU and SPI representability are checked later by [`resolve`].
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config_tools::clocks::custom_clock;
+///
+/// let raw = ["150000000", "62500000", "1100"].map(|value| Some(value.into()));
+/// assert!(custom_clock(&raw)?.is_some(), "complete custom clock");
+/// assert!(
+///     custom_clock(&[None, None, Some("1100".into())]).is_err(),
+///     "voltage alone"
+/// );
+/// # Ok::<(), String>(())
+/// ```
+#[inline]
 pub fn custom_clock(raw: &[Option<OsString>; 3]) -> Result<Option<ClockSelection>, String> {
-    let count = raw.iter().filter(|v| v.is_some()).count();
-    if count == 0 {
-        return Ok(None);
-    }
-    if count != 3 {
-        return Err(
-            "custom clock requires all three DASHBOARD_CPU_HZ/DASHBOARD_SPI_HZ/DASHBOARD_VSEL_MV values".into(),
-        );
-    }
-    let numbers = raw
-        .iter()
-        .map(|v| {
-            decimal(
-                v.as_ref()
-                    .unwrap()
-                    .to_str()
-                    .ok_or("clock inputs must be Unicode decimal")?,
-            )
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    let voltage = match numbers[2] {
+    let values = raw.each_ref().map(Option::as_deref);
+    let full = match values {
+        [None, None, None] => return Ok(None),
+        [Some(core), Some(limit), Some(setpoint)] => [core, limit, setpoint],
+        _ => {
+            return Err(
+                "custom clock requires all three DASHBOARD_CPU_HZ/DASHBOARD_SPI_HZ/DASHBOARD_VSEL_MV values".into(),
+            );
+        }
+    };
+    let [raw_cpu, raw_spi, raw_voltage] =
+        full.map(|value| decimal(value.to_str().ok_or("clock inputs must be Unicode decimal")?));
+    let cpu_hz = raw_cpu?;
+    let spi_max_hz = raw_spi?;
+    let voltage = match raw_voltage? {
         1100 => Voltage::V1_10,
         1150 => Voltage::V1_15,
         1200 => Voltage::V1_20,
@@ -52,37 +115,77 @@ pub fn custom_clock(raw: &[Option<OsString>; 3]) -> Result<Option<ClockSelection
         _ => return Err("voltage requires 1100, 1150, 1200, 1250 or 1300 mV".into()),
     };
     Ok(Some(ClockSelection::custom(CustomClock {
-        cpu_hz: numbers[0],
-        spi_max_hz: numbers[1],
+        cpu_hz,
+        spi_max_hz,
         voltage,
     })))
 }
+
 /// Return the clock selection from Cargo `features` and ordered custom `raw` values.
 ///
-/// Unknown/non-clock features are ignored; duplicate copies of one feature do not
-/// select two profiles. Multiple distinct clock features or any named/custom mix
-/// fail. No clock feature and no custom values selects Stock; resolution is separate.
+/// Unrelated features and repeated copies of one named profile are ignored.
+/// With all clock inputs absent, select Stock.
+///
+/// # Errors
+///
+/// Reject distinct profiles, any named/custom mix and invalid custom triples.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_build_profiles::{ClockSelection, ProfileId};
+/// use dashboard_config_tools::clocks::selection;
+///
+/// let features = ["cpu280-spi70-1v30".into(), "demo".into()];
+/// assert_eq!(
+///     selection(&features, &[None, None, None])?,
+///     ClockSelection::named(ProfileId::Cpu280Spi70),
+///     "named profile"
+/// );
+/// assert!(
+///     selection(&features, &[None, None, Some("1300".into())]).is_err(),
+///     "mixed"
+/// );
+/// # Ok::<(), String>(())
+/// ```
+#[inline]
 pub fn selection(
     features: &[String],
     raw: &[Option<OsString>; 3],
 ) -> Result<ClockSelection, String> {
-    let selected = catalogue()
+    let mut selected = catalogue()
         .iter()
-        .filter(|p| features.iter().any(|f| f == p.feature))
-        .collect::<Vec<_>>();
-    if selected.len() > 1 {
+        .filter(|profile| features.iter().any(|name| name == profile.feature));
+    let first = selected.next();
+    if selected.next().is_some() {
         return Err("Only one clock profile feature can be enabled".into());
     }
-    if !selected.is_empty() && raw.iter().any(Option::is_some) {
+    if first.is_some() && raw.iter().any(Option::is_some) {
         return Err("named profile cannot be combined with custom clock".into());
     }
     Ok(custom_clock(raw)?
-        .unwrap_or_else(|| ClockSelection::named(selected.first().map_or(ProfileId::Stock, |profile| profile.id))))
+        .unwrap_or_else(|| ClockSelection::named(first.map_or(ProfileId::Stock, |profile| profile.id))))
 }
-/// Build sidecar tying selected and resolved clocks to optimization/features.
+
+/// Build sidecar tying selected and resolved clocks to optimization and features.
 ///
-/// Deserialization enforces shape only. Consumers must recompute the selection and
-/// compare fields before trusting metadata supplied outside the checked build.
+/// Deserialization enforces shape only. Recompute the selection and compare
+/// fields before trusting metadata supplied outside the checked build.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_build_profiles::{ClockSelection, ProfileId};
+/// use dashboard_config_tools::clocks::{ClockMetadata, generate};
+///
+/// let request = ClockSelection::named(ProfileId::Legacy290Spi72);
+/// let (_, bytes) = generate(request, "3", vec!["demo".into(), "demo".into()])?;
+/// let record =
+///     serde_json::from_slice::<ClockMetadata>(&bytes).map_err(|error| error.to_string())?;
+/// assert_eq!(record.clock.actual_cpu_hz, 290_400_000, "legacy PLL");
+/// assert_eq!(record.features, ["demo"], "one entry per feature");
+/// # Ok::<(), String>(())
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ClockMetadata {
@@ -92,26 +195,64 @@ pub struct ClockMetadata {
     pub selection: ClockSelection,
     /// Resolved actual frequencies and divider registers for that request.
     pub clock: ResolvedClock,
-    /// Caller-supplied Cargo optimization description; generation does not validate it.
+    /// Caller-supplied Cargo optimization description, recorded verbatim.
     pub optimization: String,
-    /// Sorted, deduplicated caller feature names; not independent feature admission.
+    /// Sorted, deduplicated caller feature names, without independent feature admission.
     pub features: Vec<String>,
 }
-/// Resolve `selection`; return `(Rust source, JSON sidecar)` UTF-8 bytes.
+
+/// Return `hz` as a Rust decimal literal with groups of three ASCII digits.
 ///
-/// `optimization` is recorded verbatim; `features` are sorted/deduplicated. Only
-/// typed/resolved numeric values and a closed voltage identifier enter Rust source.
-/// Invalid clocks or a JSON sidecar over 4096 bytes fail; this function writes no
-/// files and cannot flash or program clocks. The generated constants carry docs.
+/// For example, the stock SPI rate becomes `37_500_000` as checked by the
+/// module example. Insertion proceeds from the right so earlier offsets stay valid.
+fn hz_literal(hz: u32) -> String {
+    let mut literal = hz.to_string();
+    let mut remaining = literal.len();
+    while remaining > 3 {
+        remaining = remaining.saturating_sub(3);
+        literal.insert(remaining, '_');
+    }
+    literal
+}
+
+/// Resolve `selection` and return UTF-8 bytes for the Rust source and JSON sidecar.
+///
+/// Record `optimization` verbatim and sort and deduplicate `features`. Only
+/// numeric values and closed voltage identifiers enter the generated source.
+///
+/// # Errors
+///
+/// Reject invalid clocks, JSON serialization failures and metadata over 4096 bytes.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_build_profiles::{ClockSelection, ProfileId};
+/// use dashboard_config_tools::clocks::generate;
+///
+/// let stock = ClockSelection::named(ProfileId::Stock);
+/// let (source, _) = generate(stock, "3", Vec::new())?;
+/// let text = String::from_utf8(source).map_err(|error| error.to_string())?;
+/// assert!(
+///     text.contains("ACTUAL_CPU_HZ: u32 = 150_000_000;"),
+///     "stock CPU"
+/// );
+/// assert!(
+///     generate(stock, &"s".repeat(4096), Vec::new()).is_err(),
+///     "metadata limit"
+/// );
+/// # Ok::<(), String>(())
+/// ```
+#[inline]
 pub fn generate(
     selection: ClockSelection,
     optimization: &str,
     mut features: Vec<String>,
 ) -> Result<(Vec<u8>, Vec<u8>), String> {
-    let r = resolve(selection).map_err(|e| format!("{e:?}"))?;
+    let resolved = resolve(selection).map_err(|error| format!("{error:?}"))?;
     features.sort();
     features.dedup();
-    let voltage = match r.voltage {
+    let voltage = match resolved.voltage {
         Voltage::V1_10 => "V1_10",
         Voltage::V1_15 => "V1_15",
         Voltage::V1_20 => "V1_20",
@@ -119,7 +260,7 @@ pub fn generate(
         Voltage::V1_30 => "V1_30",
     };
     let source = format!(
-        r#"// Generated from dashboard-build-profiles; do not edit.
+        "// Generated from dashboard-build-profiles (grouped Hz); do not edit.
 /// Requested core frequency, Hz; legacy rounding may change the actual rate.
 pub const REQUESTED_CPU_HZ: u32 = {};
 /// Exact resolved PLL/core frequency, Hz; not a runtime measurement.
@@ -140,30 +281,27 @@ pub const CPSDVSR: u8 = {};
 pub const SCR: u8 = {};
 /// True only for the named legacy 290 MHz request resolved to 290.4 MHz.
 pub const LEGACY_ROUNDING: bool = {};
-"#,
-        r.requested_cpu_hz,
-        r.actual_cpu_hz,
-        r.requested_spi_hz,
-        r.actual_spi_hz,
-        voltage_mv(r.voltage),
+",
+        hz_literal(resolved.requested_cpu_hz),
+        hz_literal(resolved.actual_cpu_hz),
+        hz_literal(resolved.requested_spi_hz),
+        hz_literal(resolved.actual_spi_hz),
+        voltage_mv(resolved.voltage),
         voltage,
-        r.pll.refdiv,
-        r.pll.fbdiv,
-        r.pll.postdiv1,
-        r.pll.postdiv2,
-        r.cpsdvsr,
-        r.scr,
-        r.legacy_rounding
+        resolved.pll.refdiv,
+        resolved.pll.fbdiv,
+        resolved.pll.postdiv1,
+        resolved.pll.postdiv2,
+        resolved.cpsdvsr,
+        resolved.scr,
+        resolved.legacy_rounding
     );
     let metadata = ClockMetadata {
         schema_version: 1,
         selection,
-        clock: r,
+        clock: resolved,
         optimization: optimization.into(),
         features,
     };
-    Ok((
-        source.into_bytes(),
-        crate::build_options::bounded_json(&metadata, 4096)?,
-    ))
+    Ok((source.into_bytes(), bounded_json(&metadata, 4096)?))
 }

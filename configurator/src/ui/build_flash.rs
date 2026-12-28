@@ -183,9 +183,9 @@ fn BuildFlash(
                     let v=match event_target_value(&e).as_str(){"3"=>Some(Optimization::Speed3),"2"=>Some(Optimization::Speed2),"s"=>Some(Optimization::SizeS),"z"=>Some(Optimization::SizeZ),_=>None};if let Some(v)=v{edit(ui,|s|s.options.optimization=v);}
                 }><option value="3">"3 · favor speed (default)"</option><option value="2">"2 · balanced optimization"</option><option value="s">"s · favor size"</option><option value="z">"z · minimize size"</option></select><small>"Compare performance with the same final firmware workload."</small></label>
                 <details class="build-disclosure"><summary>"Rendering and diagnostic options"</summary>
-                    <BuildToggle ui label="Simple outline" help="Use the reduced-cost widget outline." read=|o|o.simple_outline write=|o,v|o.simple_outline=v/>
-                    <BuildToggle ui label="Serial display path" help="Diagnostic alternative to the pipelined display path." read=|o|o.serial_display write=|o,v|o.serial_display=v/>
-                    <BuildToggle ui label="Full-frame transfer" help="Diagnostic mode: send all pixels instead of dirty regions." read=|o|o.full_frame write=|o,v|o.full_frame=v/>
+                    <BuildToggle ui label="Simple outline" help="Use the reduced-cost widget outline." read=|options|bool::from(options.simple_outline) write=|options,enabled|options.simple_outline=enabled.into()/>
+                    <BuildToggle ui label="Serial display path" help="Diagnostic alternative to the pipelined display path." read=|options|bool::from(options.serial_display) write=|options,enabled|options.serial_display=enabled.into()/>
+                    <BuildToggle ui label="Full-frame transfer" help="Diagnostic mode: send all pixels instead of dirty regions." read=|options|bool::from(options.full_frame) write=|options,enabled|options.full_frame=enabled.into()/>
                     <BuildToggle ui label="Frame timing trace" help="Include software frame timing diagnostics." read=|o|o.frame_trace write=|o,v|o.frame_trace=v/>
                     <BuildToggle ui label="TE timing trace" help="Include display synchronization diagnostics." read=|o|o.te_trace write=|o,v|o.te_trace=v/>
                 </details>

@@ -1,9 +1,37 @@
 //! Bounded complete Studio projects. Container integrity is not a signature.
-use std::sync::Arc;
+//!
+//! # Examples
+//!
+//! ```
+//! use dashboard_config_tools::project::{ExportMode, Project, ProjectError};
+//! let bytes = include_bytes!(concat!(
+//!     env!("CARGO_MANIFEST_DIR"),
+//!     "/tests/fixtures/v1-landscape.eavp"
+//! ));
+//! let migrated = Project::decode(bytes)?;
+//! let current = migrated.encode(ExportMode::Complete)?;
+//! assert_ne!(
+//!     current.as_slice(),
+//!     bytes,
+//!     "migration changes the wire schema"
+//! );
+//! assert_eq!(
+//!     Project::decode(&current)?.encode(ExportMode::Complete)?,
+//!     current,
+//!     "current encoding is stable"
+//! );
+//! # Ok::<(),ProjectError>(())
+//! ```
+use alloc::sync::Arc;
 
 use dashboard_config::startup::{StartupProfile, StartupTheme};
+use dashboard_config::startup_asset::{Asset, MAX_ASSET_BYTES, OwnedAsset};
 use dashboard_config::{Geometry, ValidatedConfig};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use sha2_const_stable::Sha256;
+
+pub use self::rejection::*;
 
 /// Complete container size ceiling, including original artwork and descriptors, bytes.
 pub const MAX_PROJECT_BYTES: usize = 9 * 1024 * 1024;
@@ -21,33 +49,57 @@ const LEGACY_CONVERTER: &str = "dashboard-startup-tools/1";
 pub const PROJECT_VERSION: u16 = 2;
 /// Current recipe shape, which explicitly records target geometry.
 pub const RECIPE_VERSION: u16 = 2;
-/// Rejection category; APIs construct replacements without mutating an existing project.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ProjectError {
-    /// Container/section sizes, offset arithmetic or trailing bytes violate limits.
-    Length,
-    /// Container magic or version is unsupported.
-    Version,
-    /// Descriptor order, reserved fields, section presence or offsets are invalid.
-    Structure,
-    /// CRC or SHA-256 disagrees with its referenced bytes; not an authenticity verdict.
-    Integrity,
-    /// Dashboard encoding, validation, migration or canonical form is invalid.
-    Dashboard,
-    /// Startup profile is invalid or Custom/artwork presence disagrees.
-    Profile,
-    /// Converted startup asset fails bounded format validation.
-    Asset,
-    /// Recipe shape, canonical JSON, conversion parameters or asset version mismatch.
-    Recipe,
-    /// Original identity/length/signature or reference disagrees with its recipe.
-    Source,
-    /// Complete export needs original bytes that currently exist only in external backing.
-    SourceUnavailable,
-    /// Converted artwork does not match the effective Splash geometry.
-    Orientation,
+mod rejection {
+    //! Failure codes shared across nested file and artwork validation.
+    /// Rejection category; APIs construct replacements without mutating an existing project.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config_tools::project::{Project, ProjectError};
+    /// assert!(
+    ///     matches!(Project::decode(&[]), Err(ProjectError::Length)),
+    ///     "truncated header"
+    /// );
+    /// ```
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum ProjectError {
+        /// Container/section sizes, offset arithmetic or trailing bytes violate limits.
+        Length,
+        /// Container magic or version is unsupported.
+        Version,
+        /// Descriptor order, reserved fields, section presence or offsets are invalid.
+        Structure,
+        /// CRC or SHA-256 disagrees with its referenced bytes; not an authenticity verdict.
+        Integrity,
+        /// Dashboard encoding, validation, migration or canonical form is invalid.
+        Dashboard,
+        /// Startup profile is invalid or Custom/artwork presence disagrees.
+        Profile,
+        /// Converted startup asset fails bounded format validation.
+        Asset,
+        /// Recipe shape, canonical JSON, conversion parameters or asset version mismatch.
+        Recipe,
+        /// Original identity/length/signature or reference disagrees with its recipe.
+        Source,
+        /// Complete export needs original bytes that currently exist only in external backing.
+        SourceUnavailable,
+        /// Converted artwork does not match the effective Splash geometry.
+        Orientation,
+    }
 }
 /// Explicit project export policy; source omission is never an implicit size fallback.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config_tools::project::{Project,ProjectError};
+/// # let data=include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/fixtures/v2-schema6-artwork.eavp"));
+/// let project=Project::decode(data)?;
+/// use dashboard_config_tools::project::ExportMode;
+/// assert!(project.encode(ExportMode::ConvertedOnly)?.len()<project.encode(ExportMode::Complete)?.len(),"source omitted");
+/// # Ok::<(), ProjectError>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExportMode {
     /// Include resident originals; external references must first be materialized.
@@ -56,6 +108,18 @@ pub enum ExportMode {
     ConvertedOnly,
 }
 /// Original artwork encoding recorded by the conversion recipe.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config_tools::project::{Project,ProjectError};
+/// # let data=include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/fixtures/v2-schema6-artwork.eavp"));
+/// let project=Project::decode(data)?;
+/// let art = project.artwork().ok_or(ProjectError::Asset)?;
+/// use dashboard_config_tools::project::SourceKind;
+/// assert_eq!(art.recipe().source_kind,SourceKind::Png,"recorded source");
+/// # Ok::<(), ProjectError>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceKind {
@@ -67,6 +131,18 @@ pub enum SourceKind {
     SpriteSheet,
 }
 /// Spatial mapping from source pixels into the selected startup geometry.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config_tools::project::{Project,ProjectError};
+/// # let data=include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/fixtures/v2-schema6-artwork.eavp"));
+/// let project=Project::decode(data)?;
+/// let art = project.artwork().ok_or(ProjectError::Asset)?;
+/// use dashboard_config_tools::project::Fit;
+/// assert_eq!(art.recipe().fit,Fit::Contain,"preserve the full image");
+/// # Ok::<(), ProjectError>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Fit {
@@ -78,6 +154,18 @@ pub enum Fit {
     Stretch,
 }
 /// GIF compositing background policy retained for reproducible reconversion.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config_tools::project::{Project,ProjectError};
+/// # let data=include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/fixtures/v2-schema6-artwork.eavp"));
+/// let project=Project::decode(data)?;
+/// let art = project.artwork().ok_or(ProjectError::Asset)?;
+/// use dashboard_config_tools::project::GifBackground;
+/// assert_eq!(art.recipe().gif_background,GifBackground::Logical,"stored compositing policy");
+/// # Ok::<(), ProjectError>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GifBackground {
@@ -87,6 +175,21 @@ pub enum GifBackground {
     Transparent,
 }
 /// Sprite-grid parameters; recipe validation bounds count and total duration.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config_tools::project::{Project,ProjectError};
+/// # let data=include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/fixtures/v2-schema6-artwork.eavp"));
+/// let project=Project::decode(data)?;
+/// let art = project.artwork().ok_or(ProjectError::Asset)?;
+/// use dashboard_config_tools::project::{Sheet, SourceKind, Artwork};
+/// let mut recipe=art.recipe().clone();
+/// recipe.source_kind=SourceKind::SpriteSheet;
+/// recipe.sheet=Some(Sheet { columns:2,rows:1,frame_ms:0 });
+/// assert!(matches!(Artwork::new(art.converted_arc(),recipe,art.original().cloned()),Err(ProjectError::Recipe)),"zero frame duration");
+/// # Ok::<(), ProjectError>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Sheet {
@@ -101,6 +204,17 @@ pub struct Sheet {
 ///
 /// Hashes bind recorded bytes; they do not prove those pixels were produced from the
 /// source by the claimed converter. Byte-identical compact JSON is required on import.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config_tools::project::{Project,ProjectError};
+/// # let data=include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/fixtures/v2-schema6-artwork.eavp"));
+/// let project=Project::decode(data)?;
+/// let art = project.artwork().ok_or(ProjectError::Asset)?;
+/// assert_eq!(art.recipe().sample_fps,20,"recorded sampling rate");
+/// # Ok::<(), ProjectError>(())
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Recipe {
@@ -175,6 +289,10 @@ struct LegacyRecipeV1 {
 impl LegacyRecipeV1 {
     /// Return the geometry-aware recipe with implicit legacy landscape made explicit.
     /// Reject unknown v1 producer/version; no pixels are reconverted or relabeled as v2.
+    ///
+    /// # Errors
+    ///
+    /// Reject an unrecognized original version or producer.
     fn upgrade(self) -> Result<Recipe, ProjectError> {
         if self.version != 1 || self.converter != LEGACY_CONVERTER {
             return Err(ProjectError::Recipe);
@@ -202,47 +320,126 @@ impl LegacyRecipeV1 {
 }
 /// Immutable backing identity. The browser tracks the registered `Arc` allocation.
 /// Copying this digest and length does not create a pin or retain source bytes.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config_tools::project::{OriginalReference, ProjectError};
+/// let reference = OriginalReference::new([0xAB; 32], 12)?;
+/// assert_eq!(reference.len(), 12, "original bytes");
+/// # Ok::<(), ProjectError>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OriginalReference {
     /// Original byte identity; lookup key is its lowercase hex encoding.
     sha256: [u8; 32],
     /// Nonzero original byte length, bounded at construction.
-    length: u32,
+    length: usize,
 }
 impl OriginalReference {
     /// Return a bounded reference for `sha256` and byte `length`; reject zero/oversized length.
     /// Hash possession does not prove backing bytes exist; the caller owns that guarantee.
-    pub fn new(
+    ///
+    /// # Errors
+    ///
+    /// Reject zero or a length above the original-source byte limit.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config_tools::project::{OriginalReference, ProjectError};
+    /// let reference = OriginalReference::new([0xAB; 32], 12)?;
+    /// assert_eq!(reference.sha256(), [0xAB; 32], "preserve digest");
+    /// assert!(OriginalReference::new([0; 32], 0).is_err(), "empty source");
+    /// # Ok::<(), ProjectError>(())
+    /// ```
+    #[inline]
+    pub const fn new(
         sha256: [u8; 32],
         length: usize,
     ) -> Result<Self, ProjectError> {
         if length == 0 || length > MAX_ORIGINAL_BYTES {
             return Err(ProjectError::Source);
         }
-        Ok(Self {
-            sha256,
-            length: length as u32,
-        })
+        Ok(Self { sha256, length })
     }
 
     /// Return the recorded 32-byte source digest without reading external backing.
-    pub fn sha256(&self) -> [u8; 32] { self.sha256 }
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config_tools::project::{OriginalReference, ProjectError};
+    /// let reference = OriginalReference::new([0xAB; 32], 12)?;
+    /// assert_eq!(reference.sha256(), [0xAB; 32], "source digest");
+    /// # Ok::<(), ProjectError>(())
+    /// ```
+    #[inline]
+    #[must_use = "verify the digest before restoring backed artwork"]
+    pub const fn sha256(&self) -> [u8; 32] { self.sha256 }
 
     /// Return the admitted nonzero source length in bytes.
-    pub fn len(&self) -> usize { self.length as usize }
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config_tools::project::{OriginalReference, ProjectError};
+    /// let reference = OriginalReference::new([0xAB; 32], 12)?;
+    /// assert_eq!(reference.len(), 12, "byte length");
+    /// # Ok::<(), ProjectError>(())
+    /// ```
+    #[inline]
+    #[must_use = "bound the original source read"]
+    pub const fn len(&self) -> usize { self.length }
 
     /// Return false; construction excludes empty original sources.
-    pub fn is_empty(&self) -> bool { false }
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config_tools::project::{OriginalReference, ProjectError};
+    /// let reference = OriginalReference::new([0xAB; 32], 12)?;
+    /// assert!(!reference.is_empty(), "length is positive");
+    /// # Ok::<(), ProjectError>(())
+    /// ```
+    #[inline]
+    #[must_use = "original references always identify a nonempty source"]
+    pub const fn is_empty(&self) -> bool { false }
 
     /// Return the 64-character lowercase content key used to locate immutable backing.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config_tools::project::{OriginalReference, ProjectError};
+    /// let reference = OriginalReference::new([0xAB; 32], 12)?;
+    /// assert_eq!(reference.key(), "ab".repeat(32), "lowercase backing key");
+    /// # Ok::<(), ProjectError>(())
+    /// ```
+    #[inline]
+    #[must_use = "use the content key for backing lookups"]
     pub fn key(&self) -> String { crate::hex_bytes(&self.sha256) }
 }
 /// Admitted converted pixels and recipe with resident or externally pinned originals.
+///
 /// Clones share large immutable byte buffers; they do not repeat pixel validation.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config_tools::project::{Project,ProjectError};
+/// # let data=include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/fixtures/v2-schema6-artwork.eavp"));
+/// let project=Project::decode(data)?;
+/// let art = project.artwork().ok_or(ProjectError::Asset)?;
+/// assert!(art.has_original(),"complete project");
+/// # Ok::<(), ProjectError>(())
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Artwork {
     /// Bounded validated asset; owns shared encoded pixels and parsed metadata.
-    converted: dashboard_config::startup_asset::OwnedAsset,
+    converted: OwnedAsset,
+    /// Digest of the admitted canonical recipe JSON, including original availability.
+    identity: [u8; 32],
     /// Admitted conversion parameters and source/asset identities.
     recipe: Recipe,
     /// Resident original bytes, if materialized; mutually exclusive with `reference`.
@@ -251,6 +448,16 @@ pub struct Artwork {
     reference: Option<Arc<OriginalReference>>,
 }
 /// Admitted complete project snapshot; cloning shares dashboard/artwork bytes.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config_tools::project::{Project,ProjectError};
+/// # let data=include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/fixtures/v2-schema6-artwork.eavp"));
+/// let project=Project::decode(data)?;
+/// assert!(project.dashboard_bytes().starts_with(b"EAV1"),"canonical dashboard");
+/// # Ok::<(), ProjectError>(())
+/// ```
 #[derive(Clone, Debug)]
 pub struct Project {
     /// Canonical current-schema dashboard binary, not original imported legacy bytes.
@@ -264,56 +471,103 @@ pub struct Project {
 }
 
 /// Return raw SHA-256 bytes for `bytes`; integrity identity is not an authentication signature.
-pub fn digest(bytes: &[u8]) -> [u8; 32] { sha2_const_stable::Sha256::new().update(bytes).finalize() }
-/// Reflected CRC-32 lookup table using polynomial 0xEDB88320.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config_tools::project::digest;
+/// assert!(
+///     digest(b"abc").starts_with(&[0xBA, 0x78, 0x16, 0xBF]),
+///     "SHA-256 vector"
+/// );
+/// ```
+#[inline]
+#[must_use = "compare the digest with the recorded identity"]
+pub const fn digest(bytes: &[u8]) -> [u8; 32] { Sha256::new().update(bytes).finalize() }
+/// Reflected CRC-32 lookup table using polynomial `0xEDB8_8320`.
 const CRC_TABLE: [u32; 256] = {
     let mut table = [0; 256];
-    let mut i = 0;
-    while i < 256 {
-        let mut n = i as u32;
-        let mut bit = 0;
-        while bit < 8 {
-            n = if n & 1 != 0 { (n >> 1) ^ 0xEDB88320 } else { n >> 1 };
-            bit += 1;
+    let mut entries = table.as_mut_slice();
+    let mut index = 0_u32;
+    while let Some((head, tail)) = entries.split_first_mut() {
+        let mut word = index;
+        let mut bit = 0_u32;
+        while bit < u8::BITS {
+            word = if word & 1 != 0 {
+                (word >> 1_u32) ^ 0xEDB8_8320
+            } else {
+                word >> 1_u32
+            };
+            bit = bit.saturating_add(1);
         }
-        table[i] = n;
-        i += 1;
+        *head = word;
+        entries = tail;
+        index = index.saturating_add(1);
     }
     table
 };
+
 /// Return reflected CRC-32 of `bytes`, with all-one initialization and final inversion.
-fn crc(bytes: &[u8]) -> u32 {
+///
+/// # Errors
+///
+/// An incomplete table would reject the container as an integrity failure.
+/// One entry per possible low byte is required by the table type.
+fn crc(bytes: &[u8]) -> Result<u32, ProjectError> {
     let mut value = u32::MAX;
     for byte in bytes {
-        value = (value >> 8) ^ CRC_TABLE[((value ^ u32::from(*byte)) & 255) as usize];
+        let [low, ..] = value.to_le_bytes();
+        let entry = CRC_TABLE.get(usize::from(low ^ byte)).ok_or(ProjectError::Integrity)?;
+        value = (value >> 8_u32) ^ entry;
     }
-    !value
+    Ok(!value)
 }
 impl Recipe {
+    /// Return a SHA-256 digest of this recipe's exact compact JSON representation.
+    ///
+    /// # Errors
+    ///
+    /// Reject serialization failure before admitting an immutable artwork snapshot.
+    fn identity(&self) -> Result<[u8; 32], ProjectError> {
+        Ok(digest(
+            &serde_json::to_vec(self).map_err(|_encoding| ProjectError::Recipe)?,
+        ))
+    }
+
     /// Return success only for bounded current/legacy producer, label, timing and sheet fields.
     /// Does not validate source/asset bytes or hashes; [`Artwork::new`] completes admission.
+    ///
+    /// # Errors
+    ///
+    /// Reject invalid producer, label, size, timing or sheet metadata.
     fn validate(&self) -> Result<(), ProjectError> {
         if self.version != RECIPE_VERSION
             || !(self.converter == CONVERTER
                 || (self.converter == LEGACY_CONVERTER && self.geometry == Geometry::Landscape))
             || self.label.len() > 128
-            || self.label.chars().any(|c| c.is_control() || matches!(c, '/' | '\\'))
+            || self
+                .label
+                .chars()
+                .any(|character| character.is_control() || matches!(character, '/' | '\\'))
             || self.source_length == 0
-            || self.source_length as usize > MAX_ORIGINAL_BYTES
+            || !usize::try_from(self.source_length).is_ok_and(|size| size <= MAX_ORIGINAL_BYTES)
             || !(1..=20).contains(&self.sample_fps)
             || self.trim_end_ms <= self.trim_start_ms
             || self.trim_end_ms > 60000
-            || self.trim_end_ms - self.trim_start_ms > 10000
+            || self.trim_end_ms.saturating_sub(self.trim_start_ms) > 10000
         {
             return Err(ProjectError::Recipe);
         }
-        match (&self.sheet, self.source_kind) {
+        match (self.sheet, self.source_kind) {
             (Some(sheet), SourceKind::SpriteSheet)
                 if sheet.columns > 0
                     && sheet.rows > 0
-                    && u32::from(sheet.columns) * u32::from(sheet.rows) <= 300
+                    && u32::from(sheet.columns).saturating_mul(u32::from(sheet.rows)) <= 300
                     && (1..=60000).contains(&sheet.frame_ms)
-                    && u32::from(sheet.columns) * u32::from(sheet.rows) * u32::from(sheet.frame_ms) <= 60000 => {}
+                    && u32::from(sheet.columns)
+                        .saturating_mul(u32::from(sheet.rows))
+                        .saturating_mul(u32::from(sheet.frame_ms))
+                        <= 60000 => {}
             (None, SourceKind::Png | SourceKind::Gif) => (),
             _ => return Err(ProjectError::Recipe),
         }
@@ -326,29 +580,48 @@ impl Artwork {
     /// Check bounded asset decoding, geometry/version, asset digest, original presence,
     /// length/digest and PNG/GIF signature. Full original decoding/reconversion is not
     /// performed here. Any mismatch returns its category without a partial object.
+    ///
+    /// # Errors
+    ///
+    /// Reject invalid artwork, mismatched source or geometry and recipe serialization failure.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config_tools::project::{Project,ProjectError};
+    /// # let data=include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/fixtures/v2-schema6-artwork.eavp"));
+    /// let project=Project::decode(data)?;
+    /// let art = project.artwork().ok_or(ProjectError::Asset)?;
+    /// use dashboard_config_tools::project::Artwork;
+    /// let copy=Artwork::new(art.converted_arc(),art.recipe().clone(),art.original().cloned())?;
+    /// assert_eq!(copy.converted(),art.converted(),"same encoded pixels");
+    /// assert!(Artwork::new(art.converted_arc(),art.recipe().clone(),None).is_err(),"missing original");
+    /// # Ok::<(), ProjectError>(())
+    /// ```
+    #[inline]
     pub fn new(
         converted: Arc<[u8]>,
         recipe: Recipe,
         original: Option<Arc<[u8]>>,
     ) -> Result<Self, ProjectError> {
         recipe.validate()?;
-        let converted = dashboard_config::startup_asset::OwnedAsset::new(converted).map_err(|_| ProjectError::Asset)?;
-        let asset = converted.as_asset();
+        let admitted = OwnedAsset::new(converted).map_err(|_format| ProjectError::Asset)?;
+        let asset = admitted.as_asset();
         if asset.geometry() != recipe.geometry
-            || u16le(converted.bytes(), 8) != if recipe.converter == LEGACY_CONVERTER { 1 } else { 2 }
+            || u16le(admitted.bytes(), 8)? != if recipe.converter == LEGACY_CONVERTER { 1 } else { 2 }
         {
             return Err(ProjectError::Recipe);
         }
-        if digest(converted.bytes()) != recipe.asset_sha256 {
+        if digest(admitted.bytes()) != recipe.asset_sha256 {
             return Err(ProjectError::Integrity);
         }
         if recipe.original_included != original.is_some() {
             return Err(ProjectError::Source);
         }
-        if let Some(source) = &original {
+        if let Some(source) = original.as_ref() {
             if source.is_empty()
                 || source.len() > MAX_ORIGINAL_BYTES
-                || source.len() != recipe.source_length as usize
+                || u32::try_from(source.len()) != Ok(recipe.source_length)
                 || digest(source) != recipe.source_sha256
             {
                 return Err(ProjectError::Source);
@@ -362,7 +635,8 @@ impl Artwork {
             }
         }
         Ok(Self {
-            converted,
+            converted: admitted,
+            identity: recipe.identity()?,
             recipe,
             original,
             reference: None,
@@ -371,20 +645,46 @@ impl Artwork {
 
     /// Return a clone using `reference` instead of resident original bytes.
     ///
-    /// The caller must have committed exact original bytes to immutable backing first;
-    /// only digest/length agreement is checked here. A mismatch returns `Source`.
+    /// This stages a candidate. Publish the replacement only after committing
+    /// the exact original bytes to immutable backing. Only digest and length
+    /// are checked here. A mismatch returns `Source`.
     /// Converted pixels stay shared and complete export waits for materialization.
+    ///
+    /// # Errors
+    ///
+    /// Reject a different source identity or recipe serialization failure.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config_tools::project::{Project,ProjectError};
+    /// # let data=include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/fixtures/v2-schema6-artwork.eavp"));
+    /// let project=Project::decode(data)?;
+    /// let art = project.artwork().ok_or(ProjectError::Asset)?;
+    /// let original=art.original().ok_or(ProjectError::Source)?;
+    /// use dashboard_config_tools::project::OriginalReference;
+    /// use std::sync::Arc;
+    /// let reference=OriginalReference::new(art.recipe().source_sha256,original.len())?;
+    /// let backed=art.externalized(Arc::new(reference))?;
+    /// assert!(backed.original().is_none(),"external owner");
+    /// assert!(art.externalized(Arc::new(OriginalReference::new([0;32],1)?)).is_err(),"wrong identity");
+    /// # Ok::<(), ProjectError>(())
+    /// ```
+    #[inline]
     pub fn externalized(
         &self,
         reference: Arc<OriginalReference>,
     ) -> Result<Self, ProjectError> {
-        if reference.sha256() != self.recipe.source_sha256 || reference.len() != self.recipe.source_length as usize {
+        if reference.sha256() != self.recipe.source_sha256
+            || u32::try_from(reference.len()) != Ok(self.recipe.source_length)
+        {
             return Err(ProjectError::Source);
         }
         let mut recipe = self.recipe.clone();
         recipe.original_included = true;
         Ok(Self {
             converted: self.converted.clone(),
+            identity: recipe.identity()?,
             recipe,
             original: None,
             reference: Some(reference),
@@ -393,6 +693,28 @@ impl Artwork {
 
     /// Return artwork with resident `source`, rechecking its signature, size and digest.
     /// Errors preserve this instance; success drops external-reference ownership in the new one.
+    ///
+    /// # Errors
+    ///
+    /// Reject the same mismatches as [`Self::new`], including source signature and digest.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config_tools::project::{Project,ProjectError};
+    /// # let data=include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/fixtures/v2-schema6-artwork.eavp"));
+    /// let project=Project::decode(data)?;
+    /// let art = project.artwork().ok_or(ProjectError::Asset)?;
+    /// let original=art.original().ok_or(ProjectError::Source)?;
+    /// use dashboard_config_tools::project::OriginalReference;
+    /// use std::sync::Arc;
+    /// let reference=OriginalReference::new(art.recipe().source_sha256,original.len())?;
+    /// let backed=art.externalized(Arc::new(reference))?;
+    /// assert_eq!(backed.materialized(Arc::clone(original))?.original(),Some(original),"resident again");
+    /// assert!(backed.materialized(Arc::from([])).is_err(),"wrong length");
+    /// # Ok::<(), ProjectError>(())
+    /// ```
+    #[inline]
     pub fn materialized(
         &self,
         source: Arc<[u8]>,
@@ -403,34 +725,172 @@ impl Artwork {
     }
 
     /// Return the external backing pin, or `None` for resident/omitted originals.
-    pub fn original_reference(&self) -> Option<&Arc<OriginalReference>> { self.reference.as_ref() }
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config_tools::project::{Project,ProjectError};
+    /// # let data=include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/fixtures/v2-schema6-artwork.eavp"));
+    /// let project=Project::decode(data)?;
+    /// let art = project.artwork().ok_or(ProjectError::Asset)?;
+    /// let original=art.original().ok_or(ProjectError::Source)?;
+    /// use dashboard_config_tools::project::OriginalReference;
+    /// use std::sync::Arc;
+    /// let reference=OriginalReference::new(art.recipe().source_sha256,original.len())?;
+    /// let backed=art.externalized(Arc::new(reference))?;
+    /// assert!(backed.original_reference().is_some(),"retain a pin");
+    /// # Ok::<(), ProjectError>(())
+    /// ```
+    #[inline]
+    #[must_use = "keep this pin live while the source is required"]
+    pub const fn original_reference(&self) -> Option<&Arc<OriginalReference>> { self.reference.as_ref() }
 
     /// Return whether an original is resident or externally referenced; not a backing-read check.
-    pub fn has_original(&self) -> bool { self.original.is_some() || self.reference.is_some() }
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config_tools::project::{Project,ProjectError};
+    /// # let data=include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/fixtures/v2-schema6-artwork.eavp"));
+    /// let project=Project::decode(data)?;
+    /// let art = project.artwork().ok_or(ProjectError::Asset)?;
+    /// assert!(art.has_original(),"embedded PNG");
+    /// # Ok::<(), ProjectError>(())
+    /// ```
+    #[inline]
+    #[must_use = "check availability before requesting export"]
+    pub const fn has_original(&self) -> bool { self.original.is_some() || self.reference.is_some() }
 
     /// Return SHA-256 of canonical recipe JSON, including parameters and original-presence state.
-    pub fn identity(&self) -> [u8; 32] { digest(&serde_json::to_vec(&self.recipe).expect("typed recipe serializes")) }
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config_tools::project::{Project,ProjectError};
+    /// # let data=include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/fixtures/v2-schema6-artwork.eavp"));
+    /// let project=Project::decode(data)?;
+    /// let art = project.artwork().ok_or(ProjectError::Asset)?;
+    /// use dashboard_config_tools::project::digest;
+    /// let bytes=serde_json::to_vec(art.recipe()).map_err(|_encoding|ProjectError::Recipe)?;
+    /// assert_eq!(art.identity(),digest(&bytes),"canonical recipe identity");
+    /// # Ok::<(), ProjectError>(())
+    /// ```
+    #[inline]
+    #[must_use = "compare the canonical conversion identity"]
+    pub const fn identity(&self) -> [u8; 32] { self.identity }
 
     /// Return admitted encoded asset bytes without reparsing or retaining original backing.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config_tools::project::{Project,ProjectError};
+    /// # let data=include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/fixtures/v2-schema6-artwork.eavp"));
+    /// let project=Project::decode(data)?;
+    /// let art = project.artwork().ok_or(ProjectError::Asset)?;
+    /// assert!(art.converted().starts_with(b"EASSET\0\0"),"asset header");
+    /// # Ok::<(), ProjectError>(())
+    /// ```
+    #[inline]
+    #[must_use = "use the admitted pixels"]
     pub fn converted(&self) -> &[u8] { self.converted.bytes() }
 
     /// Return shared firmware pixels without retaining an original-source pin.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config_tools::project::{Project,ProjectError};
+    /// # let data=include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/fixtures/v2-schema6-artwork.eavp"));
+    /// let project=Project::decode(data)?;
+    /// let art = project.artwork().ok_or(ProjectError::Asset)?;
+    /// use std::sync::Arc;
+    /// assert!(Arc::ptr_eq(&art.converted_arc(),&art.converted_arc()),"shared pixels");
+    /// # Ok::<(), ProjectError>(())
+    /// ```
+    #[inline]
+    #[must_use = "retain this handle for shared pixel access"]
     pub fn converted_arc(&self) -> Arc<[u8]> { self.converted.bytes_arc() }
 
     /// Return the borrowed admitted view without parsing or cloning its pixels.
-    pub fn asset(&self) -> dashboard_config::startup_asset::Asset<'_> { self.converted.as_asset() }
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config_tools::project::{Project,ProjectError};
+    /// # let data=include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/fixtures/v2-schema6-artwork.eavp"));
+    /// let project=Project::decode(data)?;
+    /// let art = project.artwork().ok_or(ProjectError::Asset)?;
+    /// assert_eq!(art.asset().geometry(),art.geometry(),"admitted shape");
+    /// # Ok::<(), ProjectError>(())
+    /// ```
+    #[inline]
+    #[must_use = "inspect the admitted asset"]
+    pub fn asset(&self) -> Asset<'_> { self.converted.as_asset() }
 
     /// Return shared validated pixels without retaining original-source pins.
-    pub fn owned_asset(&self) -> dashboard_config::startup_asset::OwnedAsset { self.converted.clone() }
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config_tools::project::{Project,ProjectError};
+    /// # let data=include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/fixtures/v2-schema6-artwork.eavp"));
+    /// let project=Project::decode(data)?;
+    /// let art = project.artwork().ok_or(ProjectError::Asset)?;
+    /// assert_eq!(art.owned_asset().bytes(),art.converted(),"same pixels");
+    /// # Ok::<(), ProjectError>(())
+    /// ```
+    #[inline]
+    #[must_use = "keep the returned shared pixel owner"]
+    pub fn owned_asset(&self) -> OwnedAsset { self.converted.clone() }
 
     /// Return the admitted immutable conversion recipe.
-    pub fn recipe(&self) -> &Recipe { &self.recipe }
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config_tools::project::{Project,ProjectError};
+    /// # let data=include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/fixtures/v2-schema6-artwork.eavp"));
+    /// let project=Project::decode(data)?;
+    /// let art = project.artwork().ok_or(ProjectError::Asset)?;
+    /// assert_eq!(art.recipe().label,"Example","retained original label");
+    /// # Ok::<(), ProjectError>(())
+    /// ```
+    #[inline]
+    #[must_use = "inspect conversion provenance"]
+    pub const fn recipe(&self) -> &Recipe { &self.recipe }
 
     /// Return the asset/recipe's common pixel geometry.
-    pub fn geometry(&self) -> Geometry { self.recipe.geometry }
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config_tools::project::{Project,ProjectError};
+    /// # let data=include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/fixtures/v2-schema6-artwork.eavp"));
+    /// let project=Project::decode(data)?;
+    /// let art = project.artwork().ok_or(ProjectError::Asset)?;
+    /// assert_eq!(art.geometry(),dashboard_config::Geometry::Landscape,"landscape pixels");
+    /// # Ok::<(), ProjectError>(())
+    /// ```
+    #[inline]
+    #[must_use = "check splash compatibility"]
+    pub const fn geometry(&self) -> Geometry { self.recipe.geometry }
 
     /// Return resident originals only; externally referenced originals return `None`.
-    pub fn original(&self) -> Option<&Arc<[u8]>> { self.original.as_ref() }
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config_tools::project::{Project,ProjectError};
+    /// # let data=include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/fixtures/v2-schema6-artwork.eavp"));
+    /// let project=Project::decode(data)?;
+    /// let art = project.artwork().ok_or(ProjectError::Asset)?;
+    /// assert!(art.original().is_some_and(|source|source.starts_with(b"\x89PNG")),"source PNG");
+    /// # Ok::<(), ProjectError>(())
+    /// ```
+    #[inline]
+    #[must_use = "read resident source bytes when available"]
+    pub const fn original(&self) -> Option<&Arc<[u8]>> { self.original.as_ref() }
 }
 /// Container header length, bytes; includes CRC over its first 28 bytes.
 const HEADER: usize = 32;
@@ -442,13 +902,34 @@ impl Project {
     /// Return a project from validated `config`, startup `profile` and optional `artwork`.
     /// Reject profile/artwork/geometry disagreement or dashboard encoding failure;
     /// serialize the dashboard once and share immutable artwork without reconversion.
+    ///
+    /// # Errors
+    ///
+    /// Reject invalid startup geometry, missing or surplus artwork, or a failed dashboard encoding.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config_tools::project::{Project,ProjectError};
+    /// # let data=include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/fixtures/v2-schema6-artwork.eavp"));
+    /// let project=Project::decode(data)?;
+    /// let art = project.artwork().ok_or(ProjectError::Asset)?;
+    /// let config=dashboard_config::decode(project.dashboard_bytes()).map_err(|_format|ProjectError::Dashboard)?;
+    /// let restored=Project::new(&config,project.profile(),Some(std::sync::Arc::clone(art)))?;
+    /// assert_eq!(restored.profile(),project.profile(),"retain startup");
+    /// assert!(Project::new(&config,project.profile(),None).is_err(),"custom requires artwork");
+    /// # Ok::<(), ProjectError>(())
+    /// ```
+    #[inline]
     pub fn new(
         config: &ValidatedConfig,
         profile: StartupProfile,
         artwork: Option<Arc<Artwork>>,
     ) -> Result<Self, ProjectError> {
         let splash_geometry = check_project(config, profile, artwork.as_deref())?;
-        let dashboard = crate::compile(config).map_err(|_| ProjectError::Dashboard)?.into();
+        let dashboard = crate::compile(config)
+            .map_err(|_configuration| ProjectError::Dashboard)?
+            .into();
         Ok(Self {
             dashboard,
             profile,
@@ -459,6 +940,24 @@ impl Project {
 
     /// Return a replacement snapshot sharing `artwork` and the existing dashboard.
     /// Require Custom theme and matching splash geometry; errors retain the original snapshot.
+    ///
+    /// # Errors
+    ///
+    /// Reject a non-Custom theme or a different effective splash shape.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config_tools::project::{Project,ProjectError};
+    /// # let data=include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/fixtures/v2-schema6-artwork.eavp"));
+    /// let project=Project::decode(data)?;
+    /// let art = project.artwork().ok_or(ProjectError::Asset)?;
+    /// use std::sync::Arc;
+    /// let replacement=project.with_artwork(Arc::clone(art))?;
+    /// assert_eq!(replacement.dashboard_bytes(),project.dashboard_bytes(),"dashboard retained");
+    /// # Ok::<(), ProjectError>(())
+    /// ```
+    #[inline]
     pub fn with_artwork(
         &self,
         artwork: Arc<Artwork>,
@@ -470,7 +969,7 @@ impl Project {
             return Err(ProjectError::Orientation);
         }
         Ok(Self {
-            dashboard: self.dashboard.clone(),
+            dashboard: Arc::clone(&self.dashboard),
             profile: self.profile,
             artwork: Some(artwork),
             splash_geometry: self.splash_geometry,
@@ -478,27 +977,87 @@ impl Project {
     }
 
     /// Return the admitted startup profile by value.
-    pub fn profile(&self) -> StartupProfile { self.profile }
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config_tools::project::{Project,ProjectError};
+    /// # let data=include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/fixtures/v2-schema6-artwork.eavp"));
+    /// let project=Project::decode(data)?;
+    /// assert_eq!(project.profile().duration_ms,7134,"startup duration in ms");
+    /// # Ok::<(), ProjectError>(())
+    /// ```
+    #[inline]
+    #[must_use = "apply the admitted startup policy"]
+    pub const fn profile(&self) -> StartupProfile { self.profile }
 
     /// Return shared artwork, or `None` for procedural startup themes.
-    pub fn artwork(&self) -> Option<&Arc<Artwork>> { self.artwork.as_ref() }
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config_tools::project::{Project,ProjectError};
+    /// # let data=include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/fixtures/v2-schema6-artwork.eavp"));
+    /// let project=Project::decode(data)?;
+    /// assert!(project.artwork().is_some(),"custom splash");
+    /// # Ok::<(), ProjectError>(())
+    /// ```
+    #[inline]
+    #[must_use = "inspect the optional custom artwork"]
+    pub const fn artwork(&self) -> Option<&Arc<Artwork>> { self.artwork.as_ref() }
 
     /// Return canonical dashboard binary bytes without decoding or copying.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config_tools::project::{Project,ProjectError};
+    /// # let data=include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/fixtures/v2-schema6-artwork.eavp"));
+    /// let project=Project::decode(data)?;
+    /// assert!(project.dashboard_bytes().starts_with(b"EAV1"),"dashboard header");
+    /// # Ok::<(), ProjectError>(())
+    /// ```
+    #[inline]
+    #[must_use = "decode these current-schema bytes"]
     pub fn dashboard_bytes(&self) -> &[u8] { &self.dashboard }
 
     /// Encode using explicit `mode`; return a bounded version-2 project container.
     ///
     /// Complete export refuses external-only originals with `SourceUnavailable`;
-    /// ConvertedOnly deliberately removes them and updates recipe presence. Sections
+    /// `ConvertedOnly` deliberately removes them and updates recipe presence. Sections
     /// are contiguous with length/CRC/SHA metadata. No existing snapshot is modified,
     /// and oversized content is rejected rather than dropping settings or artwork.
+    ///
+    /// # Errors
+    ///
+    /// Reject unavailable originals, failed recipe or profile encoding, and oversized output.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config_tools::project::{Project,ProjectError};
+    /// # let data=include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/fixtures/v2-schema6-artwork.eavp"));
+    /// let project=Project::decode(data)?;
+    /// let art = project.artwork().ok_or(ProjectError::Asset)?;
+    /// let original=art.original().ok_or(ProjectError::Source)?;
+    /// use dashboard_config_tools::project::OriginalReference;
+    /// use std::sync::Arc;
+    /// let reference=OriginalReference::new(art.recipe().source_sha256,original.len())?;
+    /// let backed=art.externalized(Arc::new(reference))?;
+    /// use dashboard_config_tools::project::ExportMode;
+    /// let pinned=project.with_artwork(Arc::new(backed))?;
+    /// assert_eq!(pinned.encode(ExportMode::Complete),Err(ProjectError::SourceUnavailable),"source not resident");
+    /// assert!(pinned.encode(ExportMode::ConvertedOnly)?.starts_with(b"EAVPROJ\0"),"portable export");
+    /// # Ok::<(), ProjectError>(())
+    /// ```
+    #[inline]
     pub fn encode(
         &self,
         mode: ExportMode,
     ) -> Result<Vec<u8>, ProjectError> {
         let profile = self.profile.encode().ok_or(ProjectError::Profile)?;
         let mut recipe_bytes = Vec::new();
-        let (converted, original) = if let Some(art) = &self.artwork {
+        let (converted, original) = if let Some(art) = self.artwork.as_ref() {
             if mode == ExportMode::Complete && art.reference.is_some() {
                 return Err(ProjectError::SourceUnavailable);
             }
@@ -509,13 +1068,13 @@ impl Project {
             };
             let mut recipe = art.recipe.clone();
             recipe.original_included = !source.is_empty();
-            recipe_bytes = serde_json::to_vec(&recipe).map_err(|_| ProjectError::Recipe)?;
+            recipe_bytes = serde_json::to_vec(&recipe).map_err(|_encoding| ProjectError::Recipe)?;
             if recipe_bytes.len() > MAX_RECIPE_BYTES {
                 return Err(ProjectError::Recipe);
             }
             (art.converted(), source)
         } else {
-            (&[][..], &[][..])
+            ([].as_slice(), [].as_slice())
         };
         let sections = [
             self.dashboard.as_ref(),
@@ -526,30 +1085,36 @@ impl Project {
         ];
         let size = sections
             .iter()
-            .try_fold(PREFIX, |n, part| n.checked_add(part.len()))
+            .try_fold(PREFIX, |total, part| total.checked_add(part.len()))
             .ok_or(ProjectError::Length)?;
         if size > MAX_PROJECT_BYTES || (original.is_empty() && size > MAX_REDUCED_BYTES) {
             return Err(ProjectError::Length);
         }
-        let mut out = vec![0; PREFIX];
-        out[..8].copy_from_slice(b"EAVPROJ\0");
-        out[8..10].copy_from_slice(&PROJECT_VERSION.to_le_bytes());
-        out[10..12].copy_from_slice(&5u16.to_le_bytes());
-        out[12..16].copy_from_slice(&(size as u32).to_le_bytes());
-        out[16..20].copy_from_slice(&(HEADER as u32).to_le_bytes());
-        let header_crc = crc(&out[..28]);
-        out[28..32].copy_from_slice(&header_crc.to_le_bytes());
-        for (index, part) in sections.into_iter().enumerate() {
-            let d = HEADER + index * DESCRIPTOR;
-            out[d..d + 2].copy_from_slice(&((index + 1) as u16).to_le_bytes());
-            if !part.is_empty() {
-                let offset = out.len() as u32;
-                out[d + 4..d + 8].copy_from_slice(&offset.to_le_bytes());
-                out[d + 8..d + 12].copy_from_slice(&(part.len() as u32).to_le_bytes());
-                out[d + 12..d + 16].copy_from_slice(&crc(part).to_le_bytes());
-                out[d + 16..d + 48].copy_from_slice(&digest(part));
-                out.extend_from_slice(part);
+        let mut out = Vec::with_capacity(size);
+        out.extend_from_slice(b"EAVPROJ\0");
+        out.extend_from_slice(&PROJECT_VERSION.to_le_bytes());
+        out.extend_from_slice(&5_u16.to_le_bytes());
+        out.extend_from_slice(&wire_size(size)?);
+        out.extend_from_slice(&wire_size(HEADER)?);
+        out.extend_from_slice(&[0; 8]);
+        let header_crc = crc(&out)?;
+        out.extend_from_slice(&header_crc.to_le_bytes());
+        let mut cursor = PREFIX;
+        for (tag, part) in (1_u16..=5).zip(sections) {
+            out.extend_from_slice(&tag.to_le_bytes());
+            out.extend_from_slice(&[0; 2]);
+            if part.is_empty() {
+                out.extend_from_slice(&[0; 44]);
+            } else {
+                out.extend_from_slice(&wire_size(cursor)?);
+                out.extend_from_slice(&wire_size(part.len())?);
+                out.extend_from_slice(&crc(part)?.to_le_bytes());
+                out.extend_from_slice(&digest(part));
+                cursor = cursor.checked_add(part.len()).ok_or(ProjectError::Length)?;
             }
+        }
+        for part in sections {
+            out.extend_from_slice(part);
         }
         Ok(out)
     }
@@ -560,95 +1125,73 @@ impl Project {
     /// lengths and hashes, canonical recipe JSON, dashboard/profile versions and splash
     /// geometry before publication. Version 1 migrates its v4 dashboard and v1 startup profile;
     /// version 2 accepts v5/v6/current dashboards. Trailing bytes and implicit omissions fail.
+    ///
+    /// # Errors
+    ///
+    /// Reject malformed, corrupt, noncanonical or inconsistent sections before publishing a project.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config_tools::project::{Project,ProjectError};
+    /// # let data=include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/fixtures/v2-schema6-artwork.eavp"));
+    /// let project=Project::decode(data)?;
+    /// assert!(project.artwork().is_some(),"admitted artwork");
+    /// assert!(Project::decode(&[]).is_err(),"truncated header");
+    /// # Ok::<(), ProjectError>(())
+    /// ```
+    #[inline]
     pub fn decode(bytes: &[u8]) -> Result<Self, ProjectError> {
         if bytes.len() < PREFIX || bytes.len() > MAX_PROJECT_BYTES {
             return Err(ProjectError::Length);
         }
-        let version = u16le(bytes, 8);
-        if &bytes[..8] != b"EAVPROJ\0" || !matches!(version, 1 | PROJECT_VERSION) {
+        let version = u16le(bytes, 8)?;
+        if !bytes.starts_with(b"EAVPROJ\0") || !matches!(version, 1 | PROJECT_VERSION) {
             return Err(ProjectError::Version);
         }
-        if u16le(bytes, 10) != 5
-            || u32le(bytes, 12) as usize != bytes.len()
-            || u32le(bytes, 16) != HEADER as u32
-            || bytes[20..28].iter().any(|b| *b != 0)
+        if u16le(bytes, 10)? != 5
+            || address(bytes, 12)? != bytes.len()
+            || address(bytes, 16)? != HEADER
+            || field::<8>(bytes, 20)? != [0; 8]
         {
             return Err(ProjectError::Structure);
         }
-        if crc(&bytes[..28]) != u32le(bytes, 28) {
+        if crc(&field::<28>(bytes, 0)?)? != u32le(bytes, 28)? {
             return Err(ProjectError::Integrity);
         }
-        let limits = [
-            dashboard_config::MAX_FILE_BYTES,
-            16,
-            524288,
-            MAX_RECIPE_BYTES,
-            MAX_ORIGINAL_BYTES,
-        ];
-        let mut cursor = PREFIX;
-        let mut sections = [&[][..]; 5];
-        for index in 0..5 {
-            let d = HEADER + index * DESCRIPTOR;
-            let offset = u32le(bytes, d + 4) as usize;
-            let length = u32le(bytes, d + 8) as usize;
-            if u16le(bytes, d) != (index + 1) as u16 || u16le(bytes, d + 2) != 0 || length > limits[index] {
-                return Err(ProjectError::Structure);
-            }
-            if length == 0 {
-                if index < 2 || bytes[d + 4..d + 48].iter().any(|b| *b != 0) {
-                    return Err(ProjectError::Structure);
-                }
-                continue;
-            }
-            if offset != cursor {
-                return Err(ProjectError::Structure);
-            }
-            let end = offset
-                .checked_add(length)
-                .filter(|end| *end <= bytes.len())
-                .ok_or(ProjectError::Length)?;
-            let part = &bytes[offset..end];
-            if crc(part) != u32le(bytes, d + 12) || digest(part) != bytes[d + 16..d + 48] {
-                return Err(ProjectError::Integrity);
-            }
-            sections[index] = part;
-            cursor = end;
-        }
-        if cursor != bytes.len() || (sections[4].is_empty() && bytes.len() > MAX_REDUCED_BYTES) {
-            return Err(ProjectError::Length);
-        }
-        let dashboard = dashboard_config::decode(sections[0]).map_err(|_| ProjectError::Dashboard)?;
-        let canonical = crate::compile(&dashboard).map_err(|_| ProjectError::Dashboard)?;
+        let [binary, startup, converted, recipe_bytes, original] = sections(bytes)?;
+        let dashboard = dashboard_config::decode(binary).map_err(|_configuration| ProjectError::Dashboard)?;
+        let canonical = crate::compile(&dashboard).map_err(|_configuration| ProjectError::Dashboard)?;
         // The old project writer emitted canonical EAVv4 and EASPv1 only.
         // decode() already checks the frozen EAV payload before upgrading it.
-        let schema = u16le(sections[0], 4);
+        let schema = u16le(binary, 4)?;
         let allowed_schema = if version == 1 {
             schema == 4
         } else {
             matches!(schema, 5 | 6) || schema == dashboard_config::VERSION
         };
-        if !allowed_schema || (schema == dashboard_config::VERSION && canonical != sections[0]) {
+        if !allowed_schema || (schema == dashboard_config::VERSION && canonical != binary) {
             return Err(ProjectError::Dashboard);
         }
-        let profile = StartupProfile::decode(sections[1]).ok_or(ProjectError::Profile)?;
-        if sections[1][4] != if version == 1 { 1 } else { 2 } {
+        let profile = StartupProfile::decode(startup).ok_or(ProjectError::Profile)?;
+        if startup.get(4).copied() != Some(if version == 1 { 1 } else { 2 }) {
             return Err(ProjectError::Profile);
         }
-        let artwork = if sections[2].is_empty() {
-            if !sections[3].is_empty() || !sections[4].is_empty() {
+        let artwork = if converted.is_empty() {
+            if !recipe_bytes.is_empty() || !original.is_empty() {
                 return Err(ProjectError::Structure);
             }
             None
         } else {
             let recipe = if version == 1 {
-                parse_canonical::<LegacyRecipeV1>(sections[3])?.upgrade()?
+                parse_canonical::<LegacyRecipeV1>(recipe_bytes)?.upgrade()?
             } else {
-                parse_canonical::<Recipe>(sections[3])?
+                parse_canonical::<Recipe>(recipe_bytes)?
             };
             Some(Arc::new(Artwork::new(
-                Arc::from(sections[2]),
+                Arc::from(converted),
                 recipe,
-                (!sections[4].is_empty()).then(|| Arc::from(sections[4])),
+                (!original.is_empty()).then(|| Arc::from(original)),
             )?))
         };
         let splash_geometry = check_project(&dashboard, profile, artwork.as_deref())?;
@@ -662,6 +1205,10 @@ impl Project {
 }
 /// Return effective splash geometry for `config`, `profile` and admitted `artwork`.
 /// Delegate presence/orientation checks to the same path used by direct build inputs.
+///
+/// # Errors
+///
+/// Reject mismatched artwork presence or geometry.
 fn check_project(
     config: &ValidatedConfig,
     profile: StartupProfile,
@@ -674,6 +1221,31 @@ fn check_project(
 ///
 /// Shared by project import and direct Cargo admission. Invalid profiles or Custom
 /// presence mismatch return `Profile`; incompatible asset geometry returns `Orientation`.
+///
+/// # Errors
+///
+/// Reject invalid profiles, mismatched artwork presence or incompatible artwork geometry.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::startup::StartupProfile;
+/// use dashboard_config::{Geometry, Orientation};
+/// use dashboard_config_tools::project::{ProjectError, validate_startup_geometry};
+/// let profile = StartupProfile::DEFAULT;
+/// assert_eq!(
+///     validate_startup_geometry(Orientation::Portrait, profile, None)?,
+///     Geometry::Portrait,
+///     "inherited shape"
+/// );
+/// assert!(
+///     validate_startup_geometry(Orientation::Portrait, profile, Some(Geometry::Portrait))
+///         .is_err(),
+///     "procedural theme"
+/// );
+/// # Ok::<(), ProjectError>(())
+/// ```
+#[inline]
 pub fn validate_startup_geometry(
     default: dashboard_config::Orientation,
     profile: StartupProfile,
@@ -692,26 +1264,130 @@ pub fn validate_startup_geometry(
 ///
 /// Whitespace, alternate field order/spellings and invalid JSON return `Recipe`;
 /// callers enforce outer byte limits and semantic validation separately.
-fn parse_canonical<T: serde::de::DeserializeOwned + Serialize>(bytes: &[u8]) -> Result<T, ProjectError> {
-    let value = serde_json::from_slice(bytes).map_err(|_| ProjectError::Recipe)?;
-    if serde_json::to_vec(&value).map_err(|_| ProjectError::Recipe)? != bytes {
+///
+/// # Errors
+///
+/// Reject invalid JSON or a different byte-for-byte representation after serialization.
+fn parse_canonical<T>(bytes: &[u8]) -> Result<T, ProjectError>
+where
+    T: DeserializeOwned + Serialize,
+{
+    let value = serde_json::from_slice(bytes).map_err(|_encoding| ProjectError::Recipe)?;
+    if serde_json::to_vec(&value).map_err(|_encoding| ProjectError::Recipe)? != bytes {
         return Err(ProjectError::Recipe);
     }
     Ok(value)
 }
-/// Return little-endian u16 from `b` at byte offset `o`; caller must prove two bytes exist.
-/// Panics on invalid offsets; used only after container/asset minimum-size admission.
-fn u16le(
-    b: &[u8],
-    o: usize,
-) -> u16 {
-    u16::from_le_bytes([b[o], b[o + 1]])
+/// Return the five contiguous and verified payloads of a header-checked `bytes` container.
+///
+/// # Errors
+///
+/// Reject unknown tags, oversized, missing or overlapping sections, changed
+/// checksums and data trailing the last admitted payload.
+fn sections(bytes: &[u8]) -> Result<[&[u8]; 5], ProjectError> {
+    let limits = [
+        dashboard_config::MAX_FILE_BYTES,
+        16,
+        MAX_ASSET_BYTES,
+        MAX_RECIPE_BYTES,
+        MAX_ORIGINAL_BYTES,
+    ];
+    let descriptors = bytes
+        .get(HEADER..PREFIX)
+        .ok_or(ProjectError::Length)?
+        .as_chunks::<DESCRIPTOR>()
+        .0;
+    let mut cursor = PREFIX;
+    let mut parts = [[].as_slice(); 5];
+    for (((tag, limit), descriptor), target) in (1_u16..=5).zip(limits).zip(descriptors).zip(parts.iter_mut()) {
+        let offset = address(descriptor, 4)?;
+        let length = address(descriptor, 8)?;
+        if u16le(descriptor, 0)? != tag || u16le(descriptor, 2)? != 0 || length > limit {
+            return Err(ProjectError::Structure);
+        }
+        if length == 0 {
+            if tag <= 2 || field::<44>(descriptor, 4)? != [0; 44] {
+                return Err(ProjectError::Structure);
+            }
+            continue;
+        }
+        if offset != cursor {
+            return Err(ProjectError::Structure);
+        }
+        let end = offset.checked_add(length).ok_or(ProjectError::Length)?;
+        let part = bytes.get(offset..end).ok_or(ProjectError::Length)?;
+        if crc(part)? != u32le(descriptor, 12)? || digest(part) != field::<32>(descriptor, 16)? {
+            return Err(ProjectError::Integrity);
+        }
+        *target = part;
+        cursor = end;
+    }
+    let [_, _, _, _, original] = parts;
+    if cursor != bytes.len() || (original.is_empty() && bytes.len() > MAX_REDUCED_BYTES) {
+        return Err(ProjectError::Length);
+    }
+    Ok(parts)
 }
-/// Return little-endian u32 from `b` at byte offset `o`; caller must prove four bytes exist.
-/// Panics on invalid offsets; descriptor iteration is bounded by the validated prefix.
+
+/// Return `size` as a four-byte little-endian descriptor value.
+///
+/// # Errors
+///
+/// Reject sizes exceeding the container's unsigned 32-bit wire width.
+fn wire_size(size: usize) -> Result<[u8; 4], ProjectError> {
+    u32::try_from(size)
+        .map(u32::to_le_bytes)
+        .map_err(|_capacity| ProjectError::Length)
+}
+
+/// Return a complete fixed-width copy from `bytes` at byte `offset`.
+///
+/// # Errors
+///
+/// Reject an out-of-range start or truncated field.
+fn field<const WIDTH: usize>(
+    bytes: &[u8],
+    offset: usize,
+) -> Result<[u8; WIDTH], ProjectError> {
+    bytes
+        .get(offset..)
+        .and_then(<[u8]>::first_chunk)
+        .copied()
+        .ok_or(ProjectError::Length)
+}
+
+/// Return the little-endian u16 in `bytes` at byte `offset`.
+///
+/// # Errors
+///
+/// Reject a missing or incomplete two-byte field.
+fn u16le(
+    bytes: &[u8],
+    offset: usize,
+) -> Result<u16, ProjectError> {
+    field(bytes, offset).map(u16::from_le_bytes)
+}
+
+/// Return the little-endian u32 in `bytes` at byte `offset`.
+///
+/// # Errors
+///
+/// Reject a missing or incomplete four-byte field.
 fn u32le(
-    b: &[u8],
-    o: usize,
-) -> u32 {
-    u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
+    bytes: &[u8],
+    offset: usize,
+) -> Result<u32, ProjectError> {
+    field(bytes, offset).map(u32::from_le_bytes)
+}
+
+/// Return the native size recorded as four little-endian `bytes` at byte `offset`.
+///
+/// # Errors
+///
+/// Reject a missing, truncated or unrepresentable size.
+fn address(
+    bytes: &[u8],
+    offset: usize,
+) -> Result<usize, ProjectError> {
+    usize::try_from(u32le(bytes, offset)?).map_err(|_width| ProjectError::Length)
 }

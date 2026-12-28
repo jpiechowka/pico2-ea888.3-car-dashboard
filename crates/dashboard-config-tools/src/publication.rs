@@ -1,14 +1,19 @@
 //! Publication of user-selected CLI outputs.
-use std::fs::File;
-use std::io::{self, Write};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write as _};
 use std::path::Path;
+use std::process;
 
 /// Publish `bytes` at selected `path`; return write/sync/rename/cleanup errors.
 ///
 /// Writes an exclusively created sibling and renames only after successful sync;
 /// failures before rename retain the old destination. This is not crash-durable
 /// directory metadata synchronization or a sandbox for attacker-controlled parents.
-pub(crate) fn publish(
+///
+/// # Errors
+///
+/// Return a failed destination check, sibling write, flush, replacement or cleanup.
+pub(super) fn publish(
     path: &Path,
     bytes: &[u8],
 ) -> io::Result<()> {
@@ -21,14 +26,21 @@ pub(crate) fn publish(
 /// sibling names. Preserve destination permissions when present. A cleanup failure
 /// reports the retained sibling path alongside the original error. No automatic retry
 /// follows a write/rename failure; callbacks must not panic if cleanup is required.
-fn publish_with(
+///
+/// # Errors
+///
+/// Propagate invalid metadata and I/O failures. Include the temporary name when cleanup fails.
+fn publish_with<Writer>(
     path: &Path,
-    write: impl FnOnce(&mut File) -> io::Result<()>,
-) -> io::Result<()> {
-    use std::sync::atomic::{AtomicU64, Ordering};
+    write: Writer,
+) -> io::Result<()>
+where
+    Writer: FnOnce(&mut File) -> io::Result<()>,
+{
+    use core::sync::atomic::{AtomicU64, Ordering};
     /// Best-effort unique suffix; exclusive creation, not this wrapping counter, prevents clobbering.
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let permissions = match std::fs::symlink_metadata(path) {
+    let permissions = match fs::symlink_metadata(path) {
         Ok(meta) => {
             if !meta.is_file() || meta.file_type().is_symlink() || meta.permissions().readonly() {
                 return Err(io::Error::new(
@@ -38,27 +50,23 @@ fn publish_with(
             }
             Some(meta.permissions())
         }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e),
+        Err(failure) if failure.kind() == io::ErrorKind::NotFound => None,
+        Err(failure) => return Err(failure),
     };
     let parent = path
         .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+        .filter(|directory| !directory.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     // Exclusive creation prevents a concurrent invocation or a preexisting file
     // from being truncated. Keep the sibling on the destination filesystem.
-    let (temporary, mut file) = (0..32)
+    let (temporary, mut file) = (0_u8..32)
         .find_map(|_| {
             let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
-            let temporary = parent.join(format!(".dashboard-config-{}-{sequence}.tmp", std::process::id()));
-            match std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&temporary)
-            {
+            let temporary = parent.join(format!(".dashboard-config-{}-{sequence}.tmp", process::id()));
+            match OpenOptions::new().write(true).create_new(true).open(&temporary) {
                 Ok(file) => Some(Ok((temporary, file))),
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => None,
-                Err(e) => Some(Err(e)),
+                Err(failure) if failure.kind() == io::ErrorKind::AlreadyExists => None,
+                Err(failure) => Some(Err(failure)),
             }
         })
         .unwrap_or_else(|| {
@@ -68,18 +76,18 @@ fn publish_with(
             ))
         })?;
     let result = (|| {
-        if let Some(permissions) = permissions {
-            file.set_permissions(permissions)?;
+        if let Some(original) = permissions {
+            file.set_permissions(original)?;
         }
         write(&mut file)?;
         file.sync_all()?;
         Ok(())
     })();
     drop(file);
-    let result = result.and_then(|()| std::fs::rename(&temporary, path));
-    if let Err(error) = result {
+    let publication = result.and_then(|()| fs::rename(&temporary, path));
+    if let Err(error) = publication {
         // Only this invocation's exclusively created sibling is eligible here.
-        if let Err(cleanup) = std::fs::remove_file(&temporary) {
+        if let Err(cleanup) = fs::remove_file(&temporary) {
             return Err(io::Error::other(format!(
                 "{}; temporary retained at {}: {cleanup}",
                 error,
@@ -95,52 +103,92 @@ fn publish_with(
 mod tests {
     //! Inject partial-write and Windows sharing failures at the publication boundary.
 
-    use super::*;
-    /// A failed callback may write a sibling prefix but cannot replace the old destination.
+    use std::env::temp_dir;
+    use std::io::Write as _;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use super::{fs, io, process, publish_with};
+
+    /// Check that a failed `result` retained `previous` bytes in `actual` without a temporary sibling.
+    ///
+    /// # Panics
+    ///
+    /// Unexpected publication, changed bytes or a directory `count` other than one fails the test.
+    fn verify_failure(
+        result: &io::Result<()>,
+        actual: &[u8],
+        previous: &[u8],
+        count: usize,
+    ) {
+        assert!(result.is_err(), "write must fail");
+        assert_eq!(actual, previous, "original bytes");
+        assert_eq!(count, 1, "temporary sibling must be removed");
+    }
+
+    /// Return success when a partially written sibling leaves the old destination intact.
+    ///
+    /// # Errors
+    ///
+    /// Return clock, setup, read and cleanup failures.
+    ///
+    /// # Panics
+    ///
+    /// Unexpected publication, changed bytes or retained siblings fail the test.
     #[test]
-    fn failed_write_preserves_existing_configuration() {
-        let dir = std::env::temp_dir().join(format!(
+    fn failed_write_preserves_existing_configuration() -> io::Result<()> {
+        let dir = temp_dir().join(format!(
             "config-publication-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
+            process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(io::Error::other)?
                 .as_nanos()
         ));
-        std::fs::create_dir(&dir).unwrap();
-        let target = dir.join("résumé config.eav");
-        std::fs::write(&target, b"previous configuration").unwrap();
+        fs::DirBuilder::new().create(&dir)?;
+        let target = dir.join("r\u{e9}sum\u{e9} config.eav");
+        fs::write(&target, b"previous configuration")?;
         let result = publish_with(&target, |file| {
             file.write_all(b"partial replacement")?;
             Err(io::Error::other("injected write failure"))
         });
-        let actual = std::fs::read(&target).unwrap();
-        std::fs::remove_file(target).unwrap();
-        std::fs::remove_dir(dir).unwrap();
-        assert!(result.is_err());
-        assert_eq!(actual, b"previous configuration");
+        verify_failure(
+            &result,
+            &fs::read(&target)?,
+            b"previous configuration",
+            fs::read_dir(&dir)?.count(),
+        );
+        fs::remove_file(target)?;
+        fs::remove_dir(dir)
     }
-    /// Windows sharing denial retains old output and cleans the sibling; explicit retry succeeds.
+
+    /// Return success after sharing denial retains old output and an explicit retry succeeds.
+    ///
+    /// # Errors
+    ///
+    /// Return setup, retry, read and cleanup errors.
+    ///
+    /// # Panics
+    ///
+    /// Unexpected publication, changed bytes or retained siblings fail the test.
     #[cfg(windows)]
     #[test]
-    fn denied_replace_keeps_original_then_explicit_retry_succeeds() {
-        use std::os::windows::fs::OpenOptionsExt;
-        let dir = std::env::temp_dir().join(format!("config-publication-replace-{}", std::process::id()));
-        std::fs::create_dir(&dir).unwrap();
+    fn denied_replace_keeps_original_then_explicit_retry_succeeds() -> io::Result<()> {
+        use std::os::windows::fs::OpenOptionsExt as _;
+
+        use super::{OpenOptions, publish};
+        let dir = temp_dir().join(format!("config-publication-replace-{}", process::id()));
+        fs::DirBuilder::new().create(&dir)?;
         let target = dir.join("configuration.eav");
-        std::fs::write(&target, b"old").unwrap();
-        let held = std::fs::OpenOptions::new()
-            .read(true)
-            .share_mode(1)
-            .open(&target)
-            .unwrap();
-        assert!(publish(&target, b"replacement").is_err());
-        assert_eq!(std::fs::read(&target).unwrap(), b"old");
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        fs::write(&target, b"old")?;
+        let held = OpenOptions::new().read(true).share_mode(1).open(&target)?;
+        let result = publish(&target, b"replacement");
+        verify_failure(&result, &fs::read(&target)?, b"old", fs::read_dir(&dir)?.count());
         drop(held);
-        publish(&target, b"replacement").unwrap();
-        assert_eq!(std::fs::read(&target).unwrap(), b"replacement");
-        std::fs::remove_file(target).unwrap();
-        std::fs::remove_dir(dir).unwrap();
+        publish(&target, b"replacement")?;
+        if fs::read(&target)? != b"replacement" {
+            return Err(io::Error::other("retry did not publish replacement bytes"));
+        }
+        fs::remove_file(target)?;
+        fs::remove_dir(dir)
     }
 }

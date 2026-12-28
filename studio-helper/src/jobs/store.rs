@@ -192,7 +192,7 @@ impl JobStore {
             terminal_cause: None,
             final_next: None,
             events_closed: false,
-            running_firmware_observed: false,
+            running_firmware_observed: FirmwareObservation::Unobserved,
             output_incomplete: false,
             output_dropped_chunks: 0,
             output_dropped_bytes: 0,
@@ -793,7 +793,7 @@ impl Job {
             }
             let utc_ms = utc_millis(SystemTime::now());
             if utc_ms.is_none() {
-                self.summary.anomalies.utc_unavailable = true;
+                self.summary.anomalies.utc_unavailable = UtcAvailability::Unavailable;
             }
             let mut e = Event {
                 sequence: self.next,

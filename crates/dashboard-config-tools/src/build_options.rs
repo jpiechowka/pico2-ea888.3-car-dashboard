@@ -1,15 +1,25 @@
-//! Fixed local CLI adapters; the protocol owns all build option policy.
-use std::collections::{BTreeMap, BTreeSet};
+//! Fixed local CLI adapters. The protocol owns all build option policy.
+//!
+//! # Examples
+//!
+//! ```
+//! use dashboard_config_tools::build_options::{build_options, normalized_json};
+//! let options = build_options(&[])?;
+//! let json = normalized_json(&options)?;
+//! assert!(json.starts_with(b"{"), "normalized JSON object");
+//! # Ok::<(), String>(())
+//! ```
+use alloc::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 
 use dashboard_build_profiles::{ClockSelection, Profile, ProfileId, ResolvedClock, catalogue, resolve};
 use dashboard_helper_protocol::{BuildOptions, Mode, NormalizedBuildOptions, Optimization, decode, encode, normalize};
 use serde::{Deserialize, Serialize};
 
-use crate::clocks::custom_clock;
+use crate::clocks::{custom_clock, voltage_mv};
 
 /// Maximum serialized profile catalogue bytes accepted by the CLI.
-pub const PROFILES_LIMIT: usize = 65_536;
+pub const PROFILES_LIMIT: usize = 0x0001_0000;
 /// Maximum serialized capture-options bytes accepted by the CLI.
 pub const CAPTURE_LIMIT: usize = 8192;
 
@@ -32,13 +42,30 @@ struct Profiles {
 
 /// Return bounded JSON for every profile and its freshly resolved clock recipe.
 /// Any resolver/serialization/length failure rejects the entire output.
+///
+/// # Errors
+///
+/// Report clock resolution failure, serialization failure or a catalogue over 65536 bytes.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config_tools::build_options::profiles_json;
+/// let bytes = profiles_json()?;
+/// assert!(
+///     bytes.starts_with(b"{\"schema_version\":1,"),
+///     "catalogue version"
+/// );
+/// # Ok::<(), String>(())
+/// ```
+#[inline]
 pub fn profiles_json() -> Result<Vec<u8>, String> {
     let profiles = catalogue()
         .iter()
-        .map(|p| {
+        .map(|profile| {
             Ok(ProfileRow {
-                profile: p,
-                clock: resolve(ClockSelection::named(p.id)).map_err(|e| format!("{e:?}"))?,
+                profile,
+                clock: resolve(ClockSelection::named(profile.id)).map_err(|error| format!("{error:?}"))?,
             })
         })
         .collect::<Result<_, String>>()?;
@@ -55,11 +82,28 @@ pub fn profiles_json() -> Result<Vec<u8>, String> {
 ///
 /// The limit is checked after serialization and is not an allocation-time bound;
 /// callers must supply already bounded typed data. Serializer errors propagate.
-pub fn bounded_json(
-    value: &impl Serialize,
+///
+/// # Errors
+///
+/// Reject serialization failure or a result longer than `limit` bytes.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config_tools::build_options::bounded_json;
+/// assert_eq!(bounded_json(&true, 4)?, b"true", "exact fit");
+/// assert!(bounded_json(&true, 3).is_err(), "over budget");
+/// # Ok::<(), String>(())
+/// ```
+#[inline]
+pub fn bounded_json<T>(
+    value: &T,
     limit: usize,
-) -> Result<Vec<u8>, String> {
-    let bytes = serde_json::to_vec(value).map_err(|e| e.to_string())?;
+) -> Result<Vec<u8>, String>
+where
+    T: Serialize,
+{
+    let bytes = serde_json::to_vec(value).map_err(|error| error.to_string())?;
     if bytes.len() > limit {
         return Err("JSON output exceeds bound".into());
     }
@@ -70,6 +114,10 @@ pub fn bounded_json(
 ///
 /// Reject odd counts, non-Unicode text, unknown/duplicate keys and values over
 /// 4096 UTF-8 bytes. Empty values remain available for option-specific validation.
+///
+/// # Errors
+///
+/// Reject missing values, invalid text, duplicate or unrecognized keys and oversized values.
 fn pairs(
     args: &[OsString],
     allowed: &[&str],
@@ -92,6 +140,10 @@ fn pairs(
 }
 /// Read `key` from `values`; return `default` when absent or exact lowercase booleans.
 /// Other spellings, including empty strings and numeric booleans, return an error.
+///
+/// # Errors
+///
+/// Reject any supplied value except lowercase `true` or `false`.
 fn boolean(
     values: &BTreeMap<String, String>,
     key: &str,
@@ -105,8 +157,12 @@ fn boolean(
     }
 }
 /// Return `--optimization` from `values`, defaulting to 3; reject anything but 3/2/s/z.
+///
+/// # Errors
+///
+/// Reject values outside the four supported Cargo spellings.
 fn optimization(values: &BTreeMap<String, String>) -> Result<Optimization, String> {
-    match values.get("--optimization").map(String::as_str).unwrap_or("3") {
+    match values.get("--optimization").map_or("3", String::as_str) {
         "3" => Ok(Optimization::Speed3),
         "2" => Ok(Optimization::Speed2),
         "s" => Ok(Optimization::SizeS),
@@ -115,6 +171,10 @@ fn optimization(values: &BTreeMap<String, String>) -> Result<Optimization, Strin
     }
 }
 /// Return the all-or-none custom clock triple in `values`; defer ranges to normalization.
+///
+/// # Errors
+///
+/// Reject incomplete, nondecimal and unsupported voltage selections.
 fn custom(values: &BTreeMap<String, String>) -> Result<Option<ClockSelection>, String> {
     let raw = ["--cpu-hz", "--spi-hz", "--vsel-mv"].map(|key| values.get(key).map(OsString::from));
     custom_clock(&raw)
@@ -125,6 +185,21 @@ fn custom(values: &BTreeMap<String, String>) -> Result<Option<ClockSelection>, S
 /// Defaults come from the shared protocol. Only catalogue aliases, typed modes,
 /// optimization and explicit booleans are admitted; named/custom conflicts and
 /// missing Expert acknowledgement fail. Arbitrary environment/features are excluded.
+///
+/// # Errors
+///
+/// Reject malformed options, incompatible requests and missing Expert acknowledgement.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config_tools::build_options::build_options;
+/// let options = build_options(&[])?;
+/// assert_eq!(options.clock.actual_cpu_hz, 150_000_000, "stock default");
+/// assert!(build_options(&["--mode".into()]).is_err(), "missing mode");
+/// # Ok::<(), String>(())
+/// ```
+#[inline]
 pub fn build_options(args: &[OsString]) -> Result<NormalizedBuildOptions, String> {
     let values = pairs(
         args,
@@ -156,25 +231,52 @@ pub fn build_options(args: &[OsString]) -> Result<NormalizedBuildOptions, String
         if clock.is_some() {
             return Err("named profile cannot be combined with custom clock".into());
         }
-        let p = catalogue()
+        let known = catalogue()
             .iter()
-            .find(|p| p.aliases.contains(&profile.as_str()))
+            .find(|entry| entry.aliases.contains(&profile.as_str()))
             .ok_or("unknown catalogue profile")?;
-        requested.clock = ClockSelection::named(p.id);
-    } else if let Some(clock) = clock {
-        requested.clock = clock;
+        requested.clock = ClockSelection::named(known.id);
+    } else {
+        requested.clock = clock.unwrap_or(requested.clock);
     }
     requested.optimization = optimization(&values)?;
-    requested.simple_outline = boolean(&values, "--simple-outline", requested.simple_outline)?;
-    requested.serial_display = boolean(&values, "--serial-display", requested.serial_display)?;
-    requested.full_frame = boolean(&values, "--full-frame", requested.full_frame)?;
+    requested.simple_outline = boolean(&values, "--simple-outline", bool::from(requested.simple_outline))?.into();
+    requested.serial_display = boolean(&values, "--serial-display", bool::from(requested.serial_display))?.into();
+    requested.full_frame = boolean(&values, "--full-frame", bool::from(requested.full_frame))?.into();
     requested.frame_trace = boolean(&values, "--frame-trace", requested.frame_trace)?;
     requested.te_trace = boolean(&values, "--te-trace", requested.te_trace)?;
     requested.expert = boolean(&values, "--expert", false)?;
-    normalize(&requested).map_err(|e| format!("invalid build options: {e:?}"))
+    normalize(&requested).map_err(|error| format!("invalid build options: {error:?}"))
 }
 
 /// Decimal environment values derived from an admitted custom clock recipe.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config_tools::build_options::capture_options;
+/// let args = [
+///     "--features",
+///     "demo",
+///     "--cpu-hz",
+///     "50000000",
+///     "--spi-hz",
+///     "25000000",
+///     "--vsel-mv",
+///     "1100",
+///     "--expert",
+///     "true",
+/// ]
+/// .map(Into::into);
+/// let record = capture_options(&args)?;
+/// assert!(
+///     record
+///         .custom_clock
+///         .is_some_and(|clock| clock.vsel_mv == "1100"),
+///     "millivolts"
+/// );
+/// # Ok::<(), String>(())
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CustomEnvironment {
@@ -185,9 +287,68 @@ pub struct CustomEnvironment {
     /// Regulator setpoint in ASCII decimal mV.
     pub vsel_mv: String,
 }
+/// State of one historical acquisition switch in a serialized capture.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config_tools::build_options::LegacySwitch;
+/// assert_eq!(
+///     LegacySwitch::from(true),
+///     LegacySwitch::Enabled,
+///     "explicit switch"
+/// );
+/// assert!(!bool::from(LegacySwitch::Disabled), "wire false");
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "bool", into = "bool")]
+pub enum LegacySwitch {
+    /// Preserve the normal acquisition route.
+    Disabled,
+    /// Apply this explicit legacy substitution.
+    Enabled,
+}
+
+impl From<bool> for LegacySwitch {
+    /// Return the historical switch selected by the recorded boolean `value`.
+    #[inline]
+    fn from(value: bool) -> Self { if value { Self::Enabled } else { Self::Disabled } }
+}
+
+impl From<LegacySwitch> for bool {
+    /// Return the original wire boolean for `value`.
+    #[inline]
+    fn from(value: LegacySwitch) -> Self { matches!(value, LegacySwitch::Enabled) }
+}
+
+/// Mutually exclusive capture backend adaptations.
+#[derive(Clone, Copy)]
+enum Backend {
+    /// Keep the normalized acquisition backend.
+    Normal,
+    /// Restore the historical unavailable backend.
+    Unavailable,
+    /// Restore the historical wired acquisition backend.
+    Longan,
+}
+
 /// Versioned capture/build replay options; raw legacy capture flags stay explicit.
 ///
 /// Deserialization checks shape only; obtain admitted values via [`capture_options`].
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config_tools::build_options::capture_options;
+/// let args = ["--features", "longan-rx12"].map(Into::into);
+/// let recorded = capture_options(&args)?;
+/// assert_eq!(recorded.schema_version, 2, "capture version");
+/// assert!(
+///     recorded.features.iter().any(|name| name == "longan-rx12"),
+///     "wired backend"
+/// );
+/// # Ok::<(), String>(())
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CaptureOptions {
@@ -208,33 +369,33 @@ pub struct CaptureOptions {
     /// Raw capture omitted a clock feature/custom triple; explicit stock feature is omitted.
     pub legacy_stock: bool,
     /// Raw capture selected no acquisition backend; do not silently enable BLE.
-    pub legacy_unavailable_backend: bool,
+    pub legacy_unavailable_backend: LegacySwitch,
     /// Raw capture explicitly selected historical `longan-rx12` instead of BLE.
-    pub legacy_longan_backend: bool,
+    pub legacy_longan_backend: LegacySwitch,
     /// Regulator setpoint in mV, derived from the normalized clock.
     pub voltage_mv: u32,
 }
 /// Return replay options from `normalized` plus explicitly identified capture exceptions.
 ///
-/// `benchmark` adds target measurements; `legacy_stock` omits a stock feature;
-/// `legacy_unavailable_backend` removes BLE and `legacy_longan_backend` substitutes
-/// Longan. Callers must validate mutually exclusive backend flags before this helper.
+/// `benchmark` adds target measurements and `legacy_stock` omits the stock
+/// feature. `backend` selects at most one historical acquisition substitution.
 fn capture(
     normalized: NormalizedBuildOptions,
     benchmark: bool,
     legacy_stock: bool,
-    legacy_unavailable_backend: bool,
-    legacy_longan_backend: bool,
+    backend: Backend,
 ) -> CaptureOptions {
+    let legacy_unavailable_backend = matches!(backend, Backend::Unavailable);
+    let legacy_longan_backend = matches!(backend, Backend::Longan);
     let mut features: Vec<String> = normalized.feature_names().into_iter().map(str::to_owned).collect();
     if legacy_stock {
-        features.retain(|f| f != "cpu150-spi62-1v10");
+        features.retain(|feature| feature != "cpu150-spi62-1v10");
     }
     if legacy_unavailable_backend {
-        features.retain(|f| f != "ble-obd");
+        features.retain(|feature| feature != "ble-obd");
     }
     if legacy_longan_backend {
-        features.retain(|f| f != "ble-obd");
+        features.retain(|feature| feature != "ble-obd");
         features.push("longan-rx12".into());
     }
     if benchmark {
@@ -247,11 +408,11 @@ fn capture(
         CustomEnvironment {
             cpu_hz: request.cpu_hz.to_string(),
             spi_hz: request.spi_max_hz.to_string(),
-            vsel_mv: crate::clocks::voltage_mv(request.voltage).to_string(),
+            vsel_mv: voltage_mv(request.voltage).to_string(),
         }
     });
     let optimization = normalized.requested.optimization.cargo_value().to_owned();
-    let voltage_mv = crate::clocks::voltage_mv(normalized.clock.voltage);
+    let voltage_mv = voltage_mv(normalized.clock.voltage);
     CaptureOptions {
         schema_version: 2,
         normalized,
@@ -261,8 +422,8 @@ fn capture(
         custom_clock,
         benchmark,
         legacy_stock,
-        legacy_unavailable_backend,
-        legacy_longan_backend,
+        legacy_unavailable_backend: legacy_unavailable_backend.into(),
+        legacy_longan_backend: legacy_longan_backend.into(),
         voltage_mv,
     }
 }
@@ -272,6 +433,25 @@ fn capture(
 /// reconstruct a recipe from a closed raw feature set. Reject mixed input forms,
 /// duplicate/unknown features, backend conflicts and unacknowledged Expert clocks.
 /// Preserve historical absent/Longan backends instead of inventing a BLE selection.
+///
+/// # Errors
+///
+/// Reject mixed modes, malformed options, backend conflicts and failed normalization.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config_tools::build_options::capture_options;
+/// let args = ["--features", "longan-rx12"].map(Into::into);
+/// let recorded = capture_options(&args)?;
+/// assert!(
+///     bool::from(recorded.legacy_longan_backend),
+///     "historical transport"
+/// );
+/// assert!(capture_options(&[]).is_err(), "capture needs a selection");
+/// # Ok::<(), String>(())
+/// ```
+#[inline]
 pub fn capture_options(args: &[OsString]) -> Result<CaptureOptions, String> {
     let values = pairs(
         args,
@@ -291,8 +471,8 @@ pub fn capture_options(args: &[OsString]) -> Result<CaptureOptions, String> {
             return Err("normalized options cannot be combined with raw capture options".into());
         }
         let normalized = decode::<NormalizedBuildOptions>(json.as_bytes())
-            .map_err(|e| format!("invalid normalized options: {e:?}"))?;
-        return Ok(capture(normalized, false, false, false, false));
+            .map_err(|error| format!("invalid normalized options: {error:?}"))?;
+        return Ok(capture(normalized, false, false, Backend::Normal));
     }
     let raw = values
         .get("--features")
@@ -320,7 +500,12 @@ pub fn capture_options(args: &[OsString]) -> Result<CaptureOptions, String> {
     let demo = features.remove("demo");
     let vehicle = features.remove("ble-obd");
     let legacy_longan = features.remove("longan-rx12");
-    if u8::from(demo) + u8::from(vehicle) + u8::from(legacy_longan) > 1 {
+    if [demo, vehicle, legacy_longan]
+        .into_iter()
+        .filter(|enabled| *enabled)
+        .count()
+        > 1
+    {
         return Err("Select exactly one acquisition backend: demo, ble-obd or longan-rx12".into());
     }
     let no_default = boolean(&values, "--no-default-features", false)?;
@@ -328,9 +513,9 @@ pub fn capture_options(args: &[OsString]) -> Result<CaptureOptions, String> {
         mode: if demo { Mode::Demo } else { Mode::Vehicle },
         clock: custom.unwrap_or_else(|| ClockSelection::named(selected.unwrap_or(ProfileId::Stock))),
         optimization: optimization(&values)?,
-        simple_outline: features.remove("simple-outline") || !no_default,
-        serial_display: features.remove("serial-display"),
-        full_frame: features.remove("full-frame"),
+        simple_outline: (features.remove("simple-outline") || !no_default).into(),
+        serial_display: features.remove("serial-display").into(),
+        full_frame: features.remove("full-frame").into(),
         frame_trace: features.remove("frame-trace"),
         te_trace: features.remove("te-trace"),
         expert: boolean(&values, "--expert", false)?,
@@ -339,14 +524,38 @@ pub fn capture_options(args: &[OsString]) -> Result<CaptureOptions, String> {
         return Err("unknown capture feature".into());
     }
     Ok(capture(
-        normalize(&requested).map_err(|e| format!("invalid build options: {e:?}"))?,
+        normalize(&requested).map_err(|error| format!("invalid build options: {error:?}"))?,
         benchmark,
         legacy_stock,
-        !demo && !vehicle && !legacy_longan,
-        legacy_longan,
+        if legacy_longan {
+            Backend::Longan
+        } else if demo || vehicle {
+            Backend::Normal
+        } else {
+            Backend::Unavailable
+        },
     ))
 }
 /// Validate and encode `options`; return bounded protocol JSON or its rejection diagnostic.
+///
+/// # Errors
+///
+/// Reject an invalid normalized recipe or oversized encoded output.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config_tools::build_options::{build_options, normalized_json};
+/// let mut options = build_options(&[])?;
+/// assert!(
+///     normalized_json(&options)?.starts_with(b"{"),
+///     "JSON envelope"
+/// );
+/// options.clock.actual_cpu_hz = 1;
+/// assert!(normalized_json(&options).is_err(), "stale derived clock");
+/// # Ok::<(), String>(())
+/// ```
+#[inline]
 pub fn normalized_json(options: &NormalizedBuildOptions) -> Result<Vec<u8>, String> {
-    encode(options).map_err(|e| format!("{e:?}"))
+    encode(options).map_err(|error| format!("{error:?}"))
 }

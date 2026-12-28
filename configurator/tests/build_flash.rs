@@ -238,9 +238,9 @@ $data | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $PSScriptRoot '../.
     let mut selection = BuildSelection::default();
     selection.options.mode = Mode::Vehicle;
     selection.options.optimization = Optimization::SizeS;
-    selection.options.simple_outline = false;
-    selection.options.serial_display = true;
-    selection.options.full_frame = true;
+    selection.options.simple_outline = false.into();
+    selection.options.serial_display = true.into();
+    selection.options.full_frame = true.into();
     selection.options.frame_trace = false;
     selection.options.te_trace = false;
     selection.options.expert = true;

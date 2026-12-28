@@ -6,6 +6,16 @@ bounded `.eav` format described in [configuration-format.md](configuration-forma
 All dashboard imports use the same Rust validator. Files cannot qualify an
 adapter, invent a decoder, or bypass ECU capability discovery.
 
+The [Rust field migration](configuration-format.md#rust-construction-and-wire-compatibility)
+preserves JSON flags and CLI values. The generated Rust clock file now groups
+frequency digits in threes. The capture verifier accepts the matching plain
+legacy or grouped format only, and still checks the exact generated file hash.
+A recipe must keep its own original source identity when replayed.
+
+Setup result admission checks the plan before comparing outcomes. A cold plan
+has only continuation slot 0. A native plan has bootstrap slot 0 and continuation
+slot 1. An empty step list cannot create a peer absent from the plan.
+
 From the repository root in PowerShell:
 
 ```powershell

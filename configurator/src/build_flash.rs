@@ -362,9 +362,9 @@ impl BuildRecipe {
             opts.optimization.cargo_value(),
             opts.frame_trace,
             opts.te_trace,
-            opts.serial_display,
-            !opts.simple_outline,
-            opts.full_frame,
+            bool::from(opts.serial_display),
+            !bool::from(opts.simple_outline),
+            bool::from(opts.full_frame),
             opts.expert,
         );
         match opts.clock.profile_id() {

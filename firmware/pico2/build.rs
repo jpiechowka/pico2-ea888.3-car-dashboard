@@ -14,12 +14,18 @@
 //! Build-time admission and immutable snapshots for clocks, configuration and artwork.
 //! Cargo environment paths are read on the host; this script never flashes hardware.
 
-mod build_support;
+use std::io;
 
-/// Run the same bounded worker used by the build admission tests.
+pub mod build_support;
+
+/// Return the result of the bounded worker shared with host build admission tests.
+///
+/// # Errors
+///
+/// A rejected input, worker launch failure or failed write stops Cargo. Discard
+/// any partial files and rerun after fixing the reported error.
 ///
 /// # Panics
 ///
-/// Propagates failure to start or complete the build worker so Cargo cannot
-/// publish an image with missing or rejected inputs.
-fn main() { build_support::main(); }
+/// Resume an unexpected worker panic after joining the worker thread.
+fn main() -> io::Result<()> { build_support::admit() }

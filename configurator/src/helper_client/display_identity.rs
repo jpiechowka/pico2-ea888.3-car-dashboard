@@ -131,7 +131,7 @@ mod tests {
                 .unwrap(),
             editor.revision()
         );
-        selection.options.full_frame = true;
+        selection.options.full_frame = true.into();
         let changed = cache.inspect(&editor, &selection).unwrap();
         assert_eq!(initial.hashes, changed.hashes);
         assert_ne!(initial.options, changed.options);

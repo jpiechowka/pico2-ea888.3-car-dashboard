@@ -362,29 +362,36 @@ def verify_clock_literals(source: bytes, options: Mapping[str, object]) -> None:
     Only LF-terminated ``/// `` lines from the generator are ignored before
     reading declarations. Other comments, attributes or executable syntax remain
     errors; the caller separately verifies the complete original bytes/hash.
-    This does not resolve clock policy or parse arbitrary Rust.
+    Legacy captures require plain digits. The grouped-Hz generator requires
+    three-digit groups on the four frequencies only. Neither accepts arbitrary Rust.
     """
     text = source.decode("utf-8")
-    expected_header = "// Generated from dashboard-build-profiles; do not edit.\n"
-    if not text.startswith(expected_header):
+    legacy = "// Generated from dashboard-build-profiles; do not edit.\n"
+    grouped = "// Generated from dashboard-build-profiles (grouped Hz); do not edit.\n"
+    if not text.startswith((legacy, grouped)):
         raise ValueError("unknown generated clock source schema")
+    expected_header = grouped if text.startswith(grouped) else legacy
     text = text[len(expected_header) :]
     text = re.sub(r"(?m)^/// [^\r\n]*\n", "", text)
-    scalar_pattern = r"pub const (\w+): (u32|u8|bool) = ([0-9]+|true|false);\n"
+    scalar_pattern = r"pub const (\w+): (u32|u8|bool) = ([0-9]+(?:_[0-9]{3})*|true|false);\n"
     matches = re.findall(scalar_pattern, text)
     scalars = {name: (kind, value) for name, kind, value in matches}
     if len(scalars) != len(matches):
         raise ValueError("duplicate generated clock literal")
+    if any("_" in value and not name.endswith("_HZ") for name, _, value in matches):
+        raise ValueError("only frequency literals may contain digit separators")
     clock = fields(fields(options["normalized"])["clock"])
-    expected = {
-        key: ("u32", str(clock[field]))
-        for key, field in [
-            ("REQUESTED_CPU_HZ", "requested_cpu_hz"),
-            ("ACTUAL_CPU_HZ", "actual_cpu_hz"),
-            ("REQUESTED_SPI_HZ", "requested_spi_hz"),
-            ("ACTUAL_SPI_HZ", "actual_spi_hz"),
-        ]
-    }
+    expected: dict[str, tuple[str, str]] = {}
+    for key, field in [
+        ("REQUESTED_CPU_HZ", "requested_cpu_hz"),
+        ("ACTUAL_CPU_HZ", "actual_cpu_hz"),
+        ("REQUESTED_SPI_HZ", "requested_spi_hz"),
+        ("ACTUAL_SPI_HZ", "actual_spi_hz"),
+    ]:
+        rate = clock[field]
+        if type(rate) is not int:
+            raise ValueError("expected integer frequency in Hz")
+        expected[key] = ("u32", f"{rate:_}" if expected_header == grouped else str(rate))
     expected.update(
         VOLTAGE_MV=("u32", str(options["voltage_mv"])),
         CPSDVSR=("u8", str(clock["cpsdvsr"])),

@@ -59,7 +59,7 @@ fn run(
                     Ok(editor.revision())
                 );
             }
-            "options" => selection.options.full_frame = index % 2 == 0,
+            "options" => selection.options.full_frame = index.is_multiple_of(2).into(),
             "miss" => {
                 let mut profile = editor.startup_profile();
                 profile.duration_ms = 2501 + (index % 2) as u16;

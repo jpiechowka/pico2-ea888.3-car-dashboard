@@ -60,7 +60,7 @@ fn build_upload_binds_editor_options_session_and_all_component_hashes() {
             .is_err()
     );
     let mut changed = selection.clone();
-    changed.options.full_frame = !changed.options.full_frame;
+    changed.options.full_frame = (!bool::from(changed.options.full_frame)).into();
     assert!(prepared.authorize(&reply, &connection(), &editor, &changed, 4).is_err());
     for index in 0..5 {
         let mut wrong = reply.clone();
@@ -176,7 +176,7 @@ fn summary() -> JobSummary {
         terminal_cause: None,
         final_next: None,
         events_closed: false,
-        running_firmware_observed: false,
+        running_firmware_observed: FirmwareObservation::Unobserved,
         output_incomplete: false,
         output_dropped_chunks: 0,
         output_dropped_bytes: 0,

@@ -26,6 +26,26 @@ shared by all consumers. See the current v7 contract below, [schema v2](schema-v
 
 ### Rust construction and wire compatibility
 
+The host protocol keeps the original JSON booleans. Native and Wasm Rust
+callers now use the following types, with `From<bool>` and `bool::from` at
+UI, command-line and serialization boundaries. This changes Rust struct
+literals and assignments. Existing projects and preferences need no rewrite.
+
+| Field | Type | `false` | `true` |
+| --- | --- | --- | --- |
+| `BuildOptions.simple_outline` | `OutlineStyle` | `Detailed` | `Simple` |
+| `BuildOptions.serial_display` | `DisplayTransfer` | `Pipelined` | `Serial` |
+| `BuildOptions.full_frame` | `RepaintPolicy` | `PartialAllowed` | `FullFrame` |
+| `Anomalies.utc_unavailable` | `UtcAvailability` | `Available` | `Unavailable` |
+| Live and historical summaries' `running_firmware_observed` | `FirmwareObservation` | `Unobserved` | `Observed` |
+| `CaptureOptions.legacy_unavailable_backend` and `legacy_longan_backend` | `LegacySwitch` | `Disabled` | `Enabled` |
+
+Both summary validators reject an `Observed` execution claim. `Available`
+means no UTC failure was recorded. It cannot establish a timestamp by itself.
+The build producer rejects mutually exclusive backend selections before
+emitting the legacy booleans. Continue to normalize requests before use.
+The command-line helper keeps PowerShell's inverse `FullOutline` spelling.
+
 Use `Fuel::ethanol_blend(blend)` to select `MassBlend` or `VolumeBlend` and
 `fuel.blend()` to restore the complete editable record. The latter returns
 `None` for equivalent gasoline and a supplied stoichiometric ratio. Construction

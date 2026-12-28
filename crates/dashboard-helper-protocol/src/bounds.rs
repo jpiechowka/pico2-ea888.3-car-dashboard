@@ -1,17 +1,34 @@
 //! Bounded JSON primitives. Bounds are UTF-8 bytes or element counts, not authentication.
+//!
 //! [`Wire`] admission checks semantic invariants after deserialization; callers must
 //! still bind messages to the current origin/session and authorize operations.
+//!
+//! # Examples
+//!
+//! ```rust
+//! use dashboard_helper_protocol::{Error,Text};
+//! assert_eq!(Text::<1>::new("\u{e9}"),Err(Error::Bounds),"a single scalar needs two UTF-8 bytes");
+//! assert!(matches!(Text::<2>::new("\u{e9}"),Ok(name) if name.as_str()=="\u{e9}"),"exact byte limit");
+//! ```
 
-use std::fmt;
-use std::marker::PhantomData;
-use std::ops::Deref;
+use core::error::Error as StdError;
+use core::fmt;
+use core::marker::PhantomData;
+use core::ops::Deref;
 
 use serde::de::{self, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// Stable local admission/state failures; wire endpoints choose their own status mapping.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Error {
+/// # Examples
+///
+/// ```rust
+/// use dashboard_helper_protocol::{Error,Text};
+/// assert_eq!(Text::<1>::new("\u{e9}"),Err(Error::Bounds),"a single scalar needs two UTF-8 bytes");
+/// assert!(matches!(Text::<2>::new("\u{e9}"),Ok(name) if name.as_str()=="\u{e9}"),"exact byte limit");
+/// ```
+pub enum ProtocolError {
     /// Malformed JSON, unsupported schema, or inconsistent derived fields.
     Schema,
     /// An encoded byte, string byte, or collection element limit was exceeded.
@@ -33,34 +50,101 @@ pub enum Error {
     /// Monotonic sequence space is exhausted; wrapping is forbidden.
     SequenceExhausted,
 }
-impl fmt::Display for Error {
+impl fmt::Display for ProtocolError {
     /// Write the variant name to `f`; return its formatting result without extra context.
+    #[inline]
+    /// An invalid transition displays the stable string `InvalidState` in
+    /// [`identifier_and_list_admission`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-helper-protocol/src/lib.rs).
     fn fmt(
         &self,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        write!(f, "{self:?}")
+        f.write_str(match *self {
+            Self::Schema => "Schema",
+            Self::Bounds => "Bounds",
+            Self::InvalidState => "InvalidState",
+            Self::Busy => "Busy",
+            Self::Expired => "Expired",
+            Self::NotFoundOrUnavailable => "NotFoundOrUnavailable",
+            Self::ExpertRequired => "ExpertRequired",
+            Self::Clock => "Clock",
+            Self::Closed => "Closed",
+            Self::SequenceExhausted => "SequenceExhausted",
+        })
     }
 }
-impl std::error::Error for Error {}
+impl StdError for ProtocolError {}
+/// Original short name for local protocol errors.
+pub use self::ProtocolError as Error;
 
 /// Owned UTF-8 text of at most `N` bytes; empty strings and control characters are allowed.
 /// This type bounds storage only. Context validators must reject unsafe path/URL content.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
+/// # Examples
+///
+/// ```rust
+/// use dashboard_helper_protocol::{Error,Text};
+/// assert_eq!(Text::<1>::new("\u{e9}"),Err(Error::Bounds),"a single scalar needs two UTF-8 bytes");
+/// assert!(matches!(Text::<2>::new("\u{e9}"),Ok(name) if name.as_str()=="\u{e9}"),"exact byte limit");
+/// ```
 pub struct Text<const N: usize>(
     /// Validated bytes, exposed only through immutable string access.
     String,
 );
 impl<const N: usize> Text<N> {
-    /// Consume `s` and return bounded text, or [`Error::Bounds`] after conversion if too long.
+    /// Consume `input` and return bounded text, or [`Error::Bounds`] after conversion if too long.
     /// Conversion may allocate before the byte limit is checked.
-    pub fn new(s: impl Into<String>) -> Result<Self, Error> {
-        let s = s.into();
-        if s.len() > N { Err(Error::Bounds) } else { Ok(Self(s)) }
+    ///
+    /// # Errors
+    ///
+    /// Returns `Bounds` if the converted string exceeds `N` UTF-8 bytes.
+    #[inline]
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_helper_protocol::{Error,Text};
+    /// assert_eq!(Text::<1>::new("\u{e9}"),Err(Error::Bounds),"a single scalar needs two UTF-8 bytes");
+    /// assert!(matches!(Text::<2>::new("\u{e9}"),Ok(name) if name.as_str()=="\u{e9}"),"exact byte limit");
+    /// ```
+    pub fn new<Input>(input: Input) -> Result<Self, Error>
+    where
+        Input: Into<String>,
+    {
+        let value = input.into();
+        if value.len() > N {
+            Err(Error::Bounds)
+        } else {
+            Ok(Self(value))
+        }
+    }
+
+    /// Return the fixed setup reason selected by `interrupted` for a failed or unnecessary step.
+    /// Both literals must fit at compile time. No command output is copied.
+    ///
+    /// Cancellation reports the fixed interruption marker in
+    /// [`setup_reason_projection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-helper-protocol/src/lib.rs).
+    pub(crate) fn setup_reason(interrupted: bool) -> Self {
+        /// Fixed failure marker without private command text.
+        const INTERRUPTED: &str = "setup interrupted";
+        /// Fixed successful omission marker.
+        const SKIPPED: &str = "not required";
+        const {
+            assert!(INTERRUPTED.len() <= N && SKIPPED.len() <= N, "setup reasons must fit");
+        }
+        Self(if interrupted { INTERRUPTED } else { SKIPPED }.to_owned())
     }
 
     /// Return the complete borrowed UTF-8 contents without normalization or truncation.
+    #[inline]
+    #[must_use = "Borrowing the validated text does not copy or publish it"]
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_helper_protocol::Text;
+    /// let name = Text::<8>::new("ready");
+    /// assert!(matches!(name, Ok(text) if Text::as_str(&text)=="ready"), "exact borrowed spelling");
+    /// ```
     pub fn as_str(&self) -> &str { &self.0 }
 }
 impl<const N: usize> Deref for Text<N> {
@@ -68,57 +152,139 @@ impl<const N: usize> Deref for Text<N> {
     type Target = str;
 
     /// Return the immutable validated string slice.
+    #[inline]
+    /// The bounded string `ab` borrows as two bytes in
+    /// [`identifier_and_list_admission`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-helper-protocol/src/lib.rs).
     fn deref(&self) -> &str { &self.0 }
 }
 impl<'de, const N: usize> Deserialize<'de> for Text<N> {
-    /// Read a string from `d`; return bounded owned text or a deserializer error.
-    /// The visitor checks length before copying; `d` may have buffered input already.
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+    /// Read a string from `deserializer`; return bounded owned text or a deserializer error.
+    /// The visitor checks length before copying; `deserializer` may have buffered input already.
+    #[inline]
+    /// Two bytes fit a two-byte text field in
+    /// [`identifier_and_list_admission`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-helper-protocol/src/lib.rs).
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
         /// Visitor carrying the compile-time UTF-8 byte limit.
-        struct V<const N: usize>;
-        impl<const N: usize> Visitor<'_> for V<N> {
+        struct TextVisitor<const N: usize>;
+        impl<const N: usize> Visitor<'_> for TextVisitor<N> {
             /// Validated owned text produced on success.
             type Value = Text<N>;
 
-            /// Describe the byte limit to `f`; return the formatter's result.
+            /// Describe the byte limit to `formatter`; return the formatter's result.
             fn expecting(
                 &self,
-                f: &mut fmt::Formatter<'_>,
+                formatter: &mut fmt::Formatter<'_>,
             ) -> fmt::Result {
-                write!(f, "at most {N} UTF-8 bytes")
+                write!(formatter, "at most {N} UTF-8 bytes")
             }
 
-            /// Copy `s` only within the byte limit; return bounded text or a length error.
-            fn visit_str<E: de::Error>(
+            /// Copy `v` only within the byte limit; return bounded text or a length error.
+            fn visit_str<E>(
                 self,
-                s: &str,
-            ) -> Result<Self::Value, E> {
-                if s.len() > N {
+                v: &str,
+            ) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                if v.len() > N {
                     return Err(E::custom("text bound"));
                 }
-                Ok(Text(s.to_owned()))
+                Ok(Text(v.to_owned()))
             }
         }
-        d.deserialize_str(V::<N>)
+        deserializer.deserialize_str(TextVisitor::<N>)
     }
 }
 
 /// Owned collection containing at most `N` elements; element byte sizes are not bounded here.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
+/// # Examples
+///
+/// ```rust
+/// use dashboard_helper_protocol::{BoundedVec, Error};
+/// let entries = BoundedVec::<_, 2>::new(vec![3_u8, 1]);
+/// assert_eq!(
+///     entries.map(BoundedVec::into_vec),
+///     Ok(vec![3, 1]),
+///     "order retained"
+/// );
+/// assert_eq!(
+///     BoundedVec::new(vec![3_u8, 1]),
+///     Err::<BoundedVec<u8, 1>, _>(Error::Bounds),
+///     "second entry rejected"
+/// );
+/// ```
 pub struct BoundedVec<T, const N: usize>(
     /// Validated elements; only immutable access preserves the count invariant.
     Vec<T>,
 );
 impl<T, const N: usize> BoundedVec<T, N> {
-    /// Consume `v`; return it wrapped without copying, or [`Error::Bounds`] if its length exceeds `N`.
-    pub fn new(v: Vec<T>) -> Result<Self, Error> { if v.len() > N { Err(Error::Bounds) } else { Ok(Self(v)) } }
+    /// Consume `values`; return it wrapped without copying, or [`Error::Bounds`] if its length exceeds `N`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Bounds` when the vector contains more than `N` entries.
+    #[inline]
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_helper_protocol::{BoundedVec, Error};
+    /// let entries = BoundedVec::<_, 2>::new(vec![3_u8, 1]);
+    /// assert_eq!(
+    ///     match entries {
+    ///         Ok(items) => Ok(BoundedVec::into_vec(items)),
+    ///         Err(error) => Err(error),
+    ///     },
+    ///     Ok(vec![3, 1]),
+    ///     "order retained"
+    /// );
+    /// assert_eq!(
+    ///     BoundedVec::new(vec![3_u8, 1]),
+    ///     Err::<BoundedVec<u8, 1>, _>(Error::Bounds),
+    ///     "second entry rejected"
+    /// );
+    /// ```
+    pub fn new(values: Vec<T>) -> Result<Self, Error> {
+        if values.len() > N {
+            Err(Error::Bounds)
+        } else {
+            Ok(Self(values))
+        }
+    }
 
     /// Return ownership of the underlying vector, relinquishing this wrapper's count invariant.
+    #[inline]
+    #[must_use = "This consumes the bounded collection"]
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_helper_protocol::{BoundedVec, Error};
+    /// let entries = BoundedVec::<_, 2>::new(vec![3_u8, 1]);
+    /// assert_eq!(
+    ///     match entries {
+    ///         Ok(items) => Ok(BoundedVec::into_vec(items)),
+    ///         Err(error) => Err(error),
+    ///     },
+    ///     Ok(vec![3, 1]),
+    ///     "order retained"
+    /// );
+    /// assert_eq!(
+    ///     BoundedVec::new(vec![3_u8, 1]),
+    ///     Err::<BoundedVec<u8, 1>, _>(Error::Bounds),
+    ///     "second entry rejected"
+    /// );
+    /// ```
     pub fn into_vec(self) -> Vec<T> { self.0 }
 }
 impl<T, const N: usize> Default for BoundedVec<T, N> {
     /// Return an empty collection, including when `N` is zero.
+    #[inline]
+    /// A zero-capacity collection starts empty in
+    /// [`identifier_and_list_admission`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-helper-protocol/src/lib.rs).
     fn default() -> Self { Self(Vec::new()) }
 }
 impl<T, const N: usize> Deref for BoundedVec<T, N> {
@@ -126,49 +292,61 @@ impl<T, const N: usize> Deref for BoundedVec<T, N> {
     type Target = [T];
 
     /// Return the validated elements in their original order.
+    #[inline]
+    /// The decoded one-element array exposes its first string in
+    /// [`identifier_and_list_admission`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-helper-protocol/src/lib.rs).
     fn deref(&self) -> &[T] { &self.0 }
 }
 impl<'de, T: Deserialize<'de>, const N: usize> Deserialize<'de> for BoundedVec<T, N> {
-    /// Read a sequence from `d`; return at most `N` decoded elements or an element/count error.
+    /// Read a sequence from `deserializer`; return at most `N` decoded elements or an element/count error.
     /// One additional element is consumed as `IgnoredAny` to detect overflow; use an outer byte cap.
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        /// Visitor retaining element type and compile-time count without allocating a bound-sized array.
-        struct V<T, const N: usize>(
+    #[inline]
+    /// A second element exceeds a one-item list in
+    /// [`identifier_and_list_admission`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-helper-protocol/src/lib.rs).
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        /// Visitor retaining element type and compile-time count without allocating seq bound-sized array.
+        struct CollectionVisitor<T, const N: usize>(
             /// Type-only marker for decoded elements.
             PhantomData<T>,
         );
-        impl<'de, T: Deserialize<'de>, const N: usize> Visitor<'de> for V<T, N> {
+        impl<'de, T: Deserialize<'de>, const N: usize> Visitor<'de> for CollectionVisitor<T, N> {
             /// Collection returned only after the terminating sequence has been checked.
             type Value = BoundedVec<T, N>;
 
-            /// Describe the element count to `f`; return the formatter's result.
+            /// Describe the element count to `formatter`; return the formatter's result.
             fn expecting(
                 &self,
-                f: &mut fmt::Formatter<'_>,
+                formatter: &mut fmt::Formatter<'_>,
             ) -> fmt::Result {
-                write!(f, "at most {N} entries")
+                write!(formatter, "at most {N} entries")
             }
 
-            /// Consume `a` in order; return bounded elements or reject the first excess entry.
+            /// Consume `seq` in order; return bounded elements or reject the first excess entry.
             /// A failed element or excess entry discards the partially collected vector.
-            fn visit_seq<A: SeqAccess<'de>>(
+            fn visit_seq<A>(
                 self,
-                mut a: A,
-            ) -> Result<Self::Value, A::Error> {
-                let mut v = Vec::new();
-                while v.len() < N {
-                    match a.next_element()? {
-                        Some(x) => v.push(x),
-                        None => return Ok(BoundedVec(v)),
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error>
+            where
+                A: SeqAccess<'de>,
+            {
+                let mut values = Vec::new();
+                while values.len() < N {
+                    match seq.next_element()? {
+                        Some(x) => values.push(x),
+                        None => return Ok(BoundedVec(values)),
                     }
                 }
-                if a.next_element::<de::IgnoredAny>()?.is_some() {
+                if seq.next_element::<de::IgnoredAny>()?.is_some() {
                     return Err(de::Error::custom("list bound"));
                 }
-                Ok(BoundedVec(v))
+                Ok(BoundedVec(values))
             }
         }
-        d.deserialize_seq(V::<T, N>(PhantomData))
+        deserializer.deserialize_seq(CollectionVisitor::<T, N>(PhantomData))
     }
 }
 
@@ -176,6 +354,9 @@ impl<'de, T: Deserialize<'de>, const N: usize> Deserialize<'de> for BoundedVec<T
 ///
 /// Private setup nonces share the syntax of a 64-digit hash without becoming
 /// ordinary, printable digest values.
+///
+/// An uppercase spelling fails at the exact required width in
+/// [`identifier_and_list_admission`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-helper-protocol/src/lib.rs).
 pub(crate) fn exact_hex<const N: usize>(text: &str) -> bool {
     text.len() == N
         && text
@@ -185,9 +366,13 @@ pub(crate) fn exact_hex<const N: usize>(text: &str) -> bool {
 
 /// Define a role-specific exact-width lowercase hexadecimal identifier and its strict decoder.
 /// `$name` is the Rust type, `$n` the ASCII byte count, and `$doc` its identity/authority contract.
+///
+/// All eight identifier types reject uppercase input in
+/// [`identifier_and_list_admission`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-helper-protocol/src/lib.rs).
 macro_rules! hex_id {
     ($name:ident, $n:expr, $doc:literal) => {
         #[doc = $doc]
+        #[doc=concat!("\n# Examples\n\n```rust\nuse dashboard_helper_protocol::{",stringify!($name),", Error};\nlet digits = \x22a\x22.repeat(",stringify!($n),");\nlet id = ",stringify!($name),"::new(digits.clone());\nassert!(matches!(id, Ok(value) if ",stringify!($name),"::as_str(&value) == digits), \x22exact lowercase spelling\x22);\nassert_eq!(",stringify!($name),"::new(digits.to_ascii_uppercase()), Err(Error::Schema), \x22uppercase is rejected\x22);\n```")]
         #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
         #[serde(transparent)]
         pub struct $name(
@@ -195,24 +380,42 @@ macro_rules! hex_id {
             String,
         );
         impl $name {
-            /// Consume `s`; return a validated identifier or [`Error::Schema`] for width/alphabet errors.
+            /// Consume `input`; return a validated identifier or [`Error::Schema`] for width/alphabet errors.
             /// Validation establishes syntax only, not existence, randomness, or authorization.
-            pub fn new(s: impl Into<String>) -> Result<Self, Error> {
-                let s = s.into();
-                if !exact_hex::<$n>(&s) {
+            ///
+            /// # Errors
+            ///
+            /// Returns `Schema` on wrong length, uppercase or nonhex input.
+            #[inline]
+            #[doc=concat!("\n# Examples\n\n```rust\nuse dashboard_helper_protocol::{",stringify!($name),", Error};\nlet digits = \x22a\x22.repeat(",stringify!($n),");\nlet id = ",stringify!($name),"::new(digits.clone());\nassert!(matches!(id, Ok(value) if ",stringify!($name),"::as_str(&value) == digits), \x22exact lowercase spelling\x22);\nassert_eq!(",stringify!($name),"::new(digits.to_ascii_uppercase()), Err(Error::Schema), \x22uppercase is rejected\x22);\n```")]
+            pub fn new<Input>(input: Input) -> Result<Self, Error>
+            where
+                Input: Into<String>,
+            {
+                let value = input.into();
+                if !exact_hex::<$n>(&value) {
                     return Err(Error::Schema);
                 }
-                Ok(Self(s))
+                Ok(Self(value))
             }
 
             /// Return the exact lowercase hexadecimal representation.
+            #[inline]
+            #[doc=concat!("\n# Examples\n\n```rust\nuse dashboard_helper_protocol::{",stringify!($name),", Error};\nlet digits = \x22a\x22.repeat(",stringify!($n),");\nlet id = ",stringify!($name),"::new(digits.clone());\nassert!(matches!(id, Ok(value) if ",stringify!($name),"::as_str(&value) == digits), \x22exact lowercase spelling\x22);\nassert_eq!(",stringify!($name),"::new(digits.to_ascii_uppercase()), Err(Error::Schema), \x22uppercase is rejected\x22);\n```")]
             pub fn as_str(&self) -> &str { &self.0 }
         }
         impl<'de> Deserialize<'de> for $name {
-            /// Decode bounded text from `d`; return the identifier or a width/alphabet error.
-            fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-                let s = Text::<$n>::deserialize(d)?;
-                Self::new(s.as_str()).map_err(de::Error::custom)
+            /// Decode bounded text from `deserializer`; return the identifier or a width/alphabet error.
+            #[inline]
+            ///
+            /// Canonical identifiers round-trip through the string visitor in
+            /// [`identifier_and_list_admission`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-helper-protocol/src/lib.rs).
+            fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+            where
+                D: Deserializer<'de>,
+            {
+                let value = Text::<$n>::deserialize(deserializer)?;
+                Self::new(value.as_str()).map_err(de::Error::custom)
             }
         }
     };
@@ -260,28 +463,143 @@ hex_id!(
 
 /// JSON message contract with an encoded byte cap and explicit semantic admission.
 /// Direct Serde use bypasses [`Wire::validate`]; untrusted ingress must call [`decode`].
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_helper_protocol::diagnostics::Response;
+/// use dashboard_helper_protocol::{Error, Wire};
+/// let mut reply = Response {
+///     version: 1,
+///     admitted: 3,
+///     dropped: 1,
+/// };
+/// assert_eq!(Wire::validate(&reply), Ok(()), "four events fit");
+/// reply.dropped = 2;
+/// assert_eq!(
+///     Wire::validate(&reply),
+///     Err(Error::Schema),
+///     "five events exceed the batch"
+/// );
+/// ```
 pub trait Wire: Serialize + for<'de> Deserialize<'de> {
     /// Maximum compact or received JSON bytes; incoming whitespace also counts.
     const MAX_BYTES: usize;
     /// Return success only for supported schema and state-independent field invariants.
     /// This check does not establish current-session authority or perform an operation.
+    ///
+    /// # Errors
+    ///
+    /// Rejects malformed fields or inconsistent combinations according to the message type.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_helper_protocol::diagnostics::Response;
+    /// use dashboard_helper_protocol::{Error, Wire};
+    /// let mut reply = Response {
+    ///     version: 1,
+    ///     admitted: 3,
+    ///     dropped: 1,
+    /// };
+    /// assert_eq!(Wire::validate(&reply), Ok(()), "four events fit");
+    /// reply.dropped = 2;
+    /// assert_eq!(
+    ///     Wire::validate(&reply),
+    ///     Err(Error::Schema),
+    ///     "five events exceed the batch"
+    /// );
+    /// ```
     fn validate(&self) -> Result<(), Error>;
 }
 /// Decode `bytes` only within `T`'s cap; return a semantically validated message.
 /// Reject oversized input before parsing; JSON errors map to `Schema`, then validation errors propagate.
-pub fn decode<T: Wire>(bytes: &[u8]) -> Result<T, Error> {
+///
+/// # Errors
+///
+/// Returns `Bounds` before parsing oversized input, `Schema` for invalid JSON and message-specific validation errors
+/// otherwise.
+#[inline]
+/// # Examples
+///
+/// ```rust
+/// use dashboard_helper_protocol::diagnostics::Response;
+/// use dashboard_helper_protocol::{Error, decode, encode};
+/// let reply = Response {
+///     version: 1,
+///     admitted: 3,
+///     dropped: 1,
+/// };
+/// let bytes = encode(&reply);
+/// assert_eq!(
+///     bytes.and_then(|data| decode::<Response>(&data)),
+///     Ok(reply),
+///     "valid reply"
+/// );
+/// assert_eq!(
+///     decode::<Response>(b"{}"),
+///     Err(Error::Schema),
+///     "missing counts"
+/// );
+/// let invalid = Response {
+///     version: 1,
+///     admitted: 4,
+///     dropped: 1,
+/// };
+/// assert_eq!(encode(&invalid), Err(Error::Schema), "overfull batch");
+/// ```
+pub fn decode<T>(bytes: &[u8]) -> Result<T, Error>
+where
+    T: Wire,
+{
     if bytes.len() > T::MAX_BYTES {
         return Err(Error::Bounds);
     }
-    let value: T = serde_json::from_slice(bytes).map_err(|_| Error::Schema)?;
+    let value: T = serde_json::from_slice(bytes).map_err(|_invalid| Error::Schema)?;
     value.validate()?;
     Ok(value)
 }
 /// Validate `value`, serialize compact JSON, then return bytes within `T`'s cap.
 /// Serialization allocates before the final byte check; failures publish no partial message.
-pub fn encode<T: Wire>(value: &T) -> Result<Vec<u8>, Error> {
+///
+/// # Errors
+///
+/// Propagates validation errors, returning `Schema` if serialization fails or `Bounds` if the result exceeds the cap.
+#[inline]
+/// # Examples
+///
+/// ```rust
+/// use dashboard_helper_protocol::diagnostics::Response;
+/// use dashboard_helper_protocol::{Error, decode, encode};
+/// let reply = Response {
+///     version: 1,
+///     admitted: 3,
+///     dropped: 1,
+/// };
+/// let bytes = encode(&reply);
+/// assert_eq!(
+///     bytes.and_then(|data| decode::<Response>(&data)),
+///     Ok(reply),
+///     "valid reply"
+/// );
+/// assert_eq!(
+///     decode::<Response>(b"{}"),
+///     Err(Error::Schema),
+///     "missing counts"
+/// );
+/// let invalid = Response {
+///     version: 1,
+///     admitted: 4,
+///     dropped: 1,
+/// };
+/// assert_eq!(encode(&invalid), Err(Error::Schema), "overfull batch");
+/// ```
+pub fn encode<T>(value: &T) -> Result<Vec<u8>, Error>
+where
+    T: Wire,
+{
     value.validate()?;
-    let bytes = serde_json::to_vec(value).map_err(|_| Error::Schema)?;
+    let bytes = serde_json::to_vec(value).map_err(|_invalid| Error::Schema)?;
     if bytes.len() > T::MAX_BYTES {
         Err(Error::Bounds)
     } else {
@@ -290,11 +608,30 @@ pub fn encode<T: Wire>(value: &T) -> Result<Vec<u8>, Error> {
 }
 /// Serialize `value` temporarily and return success if its compact JSON fits `max` bytes.
 /// Serialization errors map to `Schema`; excess maps to `Bounds`. This is not an allocation cap.
-pub fn serialized_bound<T: Serialize>(
+///
+/// # Errors
+///
+/// Returns `Schema` for serialization failure or `Bounds` when the encoded value exceeds `max` bytes.
+#[inline]
+/// # Examples
+///
+/// ```rust
+/// use dashboard_helper_protocol::{Error, serialized_bound};
+/// assert_eq!(serialized_bound(&"x", 3), Ok(()), "both quotes fit");
+/// assert_eq!(
+///     serialized_bound(&"x", 2),
+///     Err(Error::Bounds),
+///     "quotes count toward the cap"
+/// );
+/// ```
+pub fn serialized_bound<T>(
     value: &T,
     max: usize,
-) -> Result<(), Error> {
-    if serde_json::to_vec(value).map_err(|_| Error::Schema)?.len() > max {
+) -> Result<(), Error>
+where
+    T: Serialize,
+{
+    if serde_json::to_vec(value).map_err(|_invalid| Error::Schema)?.len() > max {
         Err(Error::Bounds)
     } else {
         Ok(())

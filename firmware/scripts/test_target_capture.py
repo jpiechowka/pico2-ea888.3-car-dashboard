@@ -453,6 +453,34 @@ pub const LEGACY_ROUNDING: bool = false;
             line = json.dumps(record)
             evidence = capture.generated_clock(line, build, "firmware-id", options)
             self.assertEqual(evidence["source"], source)
+            grouped = (
+                source.replace(
+                    b"dashboard-build-profiles;", b"dashboard-build-profiles (grouped Hz);"
+                )
+                .replace(b"150000000", b"150_000_000")
+                .replace(b"62500000", b"62_500_000")
+                .replace(b"37500000", b"37_500_000")
+            )
+            capture.verify_clock_literals(grouped, options)
+            with self.assertRaisesRegex(ValueError, "only frequency literals"):
+                capture.verify_clock_literals(
+                    grouped.replace(b"1100", b"1_100"), dict(options, voltage_mv="1_100")
+                )
+            with self.assertRaisesRegex(ValueError, "integer frequency"):
+                capture.verify_clock_literals(
+                    grouped,
+                    dict(options, normalized=dict(clock=dict(clock, actual_cpu_hz="150_000_000"))),
+                )
+            for fault, changed in {
+                "legacy_with_separators": source.replace(b"150000000", b"150_000_000"),
+                "missing_separator": grouped.replace(b"150_000_000", b"150000000", 1),
+                "misplaced_separator": grouped.replace(b"150_000_000", b"15_0000_000"),
+                "wrong_rate": grouped.replace(b"150_000_000", b"150_000_001"),
+                "double_separator": grouped.replace(b"37_500_000", b"37__500_000"),
+                "non_frequency_separator": grouped.replace(b"1100", b"1_100"),
+            }.items():
+                with self.subTest(clock_source=fault), self.assertRaises(ValueError):
+                    capture.verify_clock_literals(changed, options)
             capture.verify_clock_literals(
                 source.replace(b"/// Generated constant.\n", b""), options
             )

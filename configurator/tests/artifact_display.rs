@@ -85,7 +85,7 @@ fn display_identity_tracks_complete_content_and_live_readiness() {
     assert!(oracle(&mut c, &e, &s).is_some());
     assert_eq!(e.apply(Edit::SetReducedMotion(true)), Ok(e.revision()));
     assert!(oracle(&mut c, &e, &s).is_some());
-    s.options.full_frame = true;
+    s.options.full_frame = true.into();
     assert!(oracle(&mut c, &e, &s).is_some());
     s.select("custom").unwrap();
     assert!(oracle(&mut c, &e, &s).is_none());
