@@ -12,420 +12,526 @@
 #![doc(test(attr(deny(warnings))))]
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Exact pixel reconstruction and bounded damage planning across both display geometries.
-use dashboard_host_validation::display::damage::{DamagePlan, PanelHistory, Region};
-use dashboard_host_validation::display::pipeline::{BufferId, FrameToken};
-use dashboard_host_validation::display::{FrameBuffer, HEIGHT, WIDTH};
+#[cfg(test)]
+#[path = "../../crates/dashboard-config/tests/support/checks.rs"]
+pub mod checks;
+#[cfg(test)]
+mod tests {
+    //! Exact pixel reconstruction and bounded damage planning across both display geometries.
+    use dashboard_host_validation::display::damage::{DamagePlan, PanelHistory, Region};
+    use dashboard_host_validation::display::pipeline::{BufferId, FrameToken};
+    use dashboard_host_validation::display::{FrameBuffer, HEIGHT, WIDTH};
 
-/// Copies RGB565 pixels from `source` into modeled `panel` using `plan` windows and row strides.
-/// Panics on inconsistent payload lengths or out-of-buffer regions; untouched pixels remain unchanged.
-fn apply(
-    panel: &mut FrameBuffer,
-    source: &FrameBuffer,
-    plan: &DamagePlan,
-) {
-    // Emulate CASET/RASET/RAMWR, consuming the same stride iterator as the driver.
-    for region in plan.regions() {
-        let [x0, x1] = region.columns().map(u16::from_be_bytes);
-        let [y0, y1] = region.rows().map(u16::from_be_bytes);
-        let bytes: Vec<u8> = region
-            .payload_ranges()
-            .flat_map(|r| source[r].iter().copied())
-            .collect();
-        assert_eq!(bytes.len(), usize::from(x1 - x0 + 1) * usize::from(y1 - y0 + 1) * 2);
-        let mut pixels = bytes.as_chunks::<2>().0.iter();
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                let at = (usize::from(y) * usize::from(plan.geometry().width()) + usize::from(x)) * 2;
-                panel[at..at + 2].copy_from_slice(pixels.next().unwrap());
+    use super::checks::{Checked as _, check, check_eq};
+
+    /// Copies RGB565 pixels from `source` into modeled `panel` using `plan` windows and row strides.
+    /// Rejects inconsistent payload lengths or out-of-buffer regions; untouched pixels remain unchanged.
+    ///
+    /// # Errors
+    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    fn apply(
+        panel: &mut FrameBuffer,
+        source: &FrameBuffer,
+        plan: &DamagePlan,
+    ) -> Result<(), String> {
+        // Emulate CASET/RASET/RAMWR, consuming the same stride iterator as the driver.
+        for region in plan.regions() {
+            let [x0, x1] = region.columns().map(u16::from_be_bytes);
+            let [y0, y1] = region.rows().map(u16::from_be_bytes);
+            let mut bytes = Vec::new();
+            for range in region.payload_ranges() {
+                bytes.extend_from_slice(source.get(range).checked()?);
+            }
+            let columns = usize::from(x1.checked_sub(x0).checked()?) + 1;
+            let rows = usize::from(y1.checked_sub(y0).checked()?) + 1;
+            check_eq!(
+                bytes.len(),
+                columns.checked_mul(rows).checked()?.checked_mul(2).checked()?
+            );
+            let mut pixels = bytes.as_chunks::<2>().0.iter();
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let at = usize::from(y)
+                        .checked_mul(usize::from(plan.geometry().width()))
+                        .checked()?
+                        .checked_add(usize::from(x))
+                        .checked()?
+                        .checked_mul(2)
+                        .checked()?;
+                    panel
+                        .get_mut(at..at.checked_add(2).checked()?)
+                        .checked()?
+                        .copy_from_slice(pixels.next().checked()?);
+                }
+            }
+            check!(pixels.next().is_none());
+        }
+        Ok(())
+    }
+
+    /// Invalid extents reject; inclusive panel coordinates preserve row strides at the bottom-right edge.
+    ///
+    /// # Errors
+    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    #[test]
+    fn valid_regions_use_inclusive_panel_addresses_and_never_flatten_strided_rows() -> Result<(), String> {
+        for invalid in [
+            (0, 0, 0, 1),
+            (0, 0, 1, 0),
+            (319, 239, 2, 1),
+            (320, 0, 1, 1),
+            (u16::MAX, 1, u16::MAX, 1),
+        ] {
+            check!(Region::new(invalid.0, invalid.1, invalid.2, invalid.3).is_none());
+        }
+        let region = Region::new(319, 237, 1, 3).checked()?;
+        check_eq!(region.columns(), [319_u16.to_be_bytes(); 2]);
+        check_eq!(region.rows(), [237_u16.to_be_bytes(), 239_u16.to_be_bytes()]);
+        check_eq!(
+            region.payload_ranges().collect::<Vec<_>>(),
+            vec![152_318..152_320, 152_958..152_960, 153_598..153_600]
+        );
+        check_eq!(Region::full().payload_ranges().collect::<Vec<_>>(), vec![0..153_600]);
+        Ok(())
+    }
+
+    /// Identical frames produce no bytes; dense changes fall back to one full 153,600-byte transfer.
+    ///
+    /// # Errors
+    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    #[test]
+    fn stationary_panel_sends_nothing_and_dense_changes_fall_back_to_full() -> Result<(), String> {
+        let first = Box::new(FrameBuffer::new());
+        let mut second = Box::new(FrameBuffer::new());
+        let unchanged = DamagePlan::between(&first, &second);
+        check!(unchanged.is_empty());
+        check_eq!(unchanged.bytes(), 0);
+        second.fill(0x55);
+        let plan = DamagePlan::between(&first, &second);
+        check!(plan.is_full());
+        check_eq!(plan.bytes(), 153_600);
+        check_eq!(plan.transfer_count(), 1);
+        Ok(())
+    }
+
+    /// Sparse vertical stripes exceeding the transfer-start budget collapse to a single full transfer.
+    ///
+    /// # Errors
+    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    #[test]
+    fn thin_vertical_stripes_cannot_create_thousands_of_dma_starts() -> Result<(), String> {
+        let previous = Box::<FrameBuffer>::default();
+        let mut current = Box::<FrameBuffer>::default();
+        for y in 0..HEIGHT {
+            for x in (0..WIDTH).step_by(32) {
+                *current.get_mut((y * WIDTH + x) * 2).checked()? = 0xFF;
             }
         }
-        assert!(pixels.next().is_none());
+        let plan = DamagePlan::between(&previous, &current);
+        check!(plan.is_full());
+        check_eq!(plan.transfer_count(), 1);
+        Ok(())
     }
-}
 
-/// Invalid extents reject; inclusive panel coordinates preserve row strides at the bottom-right edge.
-#[test]
-fn valid_regions_use_inclusive_panel_addresses_and_never_flatten_strided_rows() {
-    for invalid in [
-        (0, 0, 0, 1),
-        (0, 0, 1, 0),
-        (319, 239, 2, 1),
-        (320, 0, 1, 1),
-        (u16::MAX, 1, u16::MAX, 1),
-    ] {
-        assert!(Region::new(invalid.0, invalid.1, invalid.2, invalid.3).is_none());
-    }
-    let region = Region::new(319, 237, 1, 3).unwrap();
-    assert_eq!(region.columns(), [319u16.to_be_bytes(); 2]);
-    assert_eq!(region.rows(), [237u16.to_be_bytes(), 239u16.to_be_bytes()]);
-    assert_eq!(
-        region.payload_ranges().collect::<Vec<_>>(),
-        vec![152318..152320, 152958..152960, 153598..153600]
-    );
-    assert_eq!(Region::full().payload_ranges().collect::<Vec<_>>(), vec![0..153600]);
-}
-
-/// Identical frames produce no bytes; dense changes fall back to one full 153,600-byte transfer.
-#[test]
-fn stationary_panel_sends_nothing_and_dense_changes_fall_back_to_full() {
-    let a = Box::new(FrameBuffer::new());
-    let mut b = Box::new(FrameBuffer::new());
-    let plan = DamagePlan::between(&a, &b);
-    assert!(plan.is_empty());
-    assert_eq!(plan.bytes(), 0);
-    b.fill(0x55);
-    let plan = DamagePlan::between(&a, &b);
-    assert!(plan.is_full());
-    assert_eq!(plan.bytes(), 153600);
-    assert_eq!(plan.transfer_count(), 1);
-}
-
-/// Sparse vertical stripes exceeding the transfer-start budget collapse to a single full transfer.
-#[test]
-fn thin_vertical_stripes_cannot_create_thousands_of_dma_starts() {
-    let previous = Box::<FrameBuffer>::default();
-    let mut current = Box::<FrameBuffer>::default();
-    for y in 0..HEIGHT {
-        for x in (0..WIDTH).step_by(32) {
-            current[(y * WIDTH + x) * 2] = 0xFF;
+    /// Corner and interior changes in both RGB565 bytes reconstruct exact panel contents through partial plans.
+    ///
+    /// # Errors
+    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    #[test]
+    fn every_corner_and_rgb565_byte_produces_exact_panel_content() -> Result<(), String> {
+        let mut panel = Box::new(FrameBuffer::new());
+        let mut next = Box::new(FrameBuffer::new());
+        for (x, y) in [(0, 0), (319, 0), (0, 239), (319, 239), (17, 29), (254, 128)] {
+            let at = (y * WIDTH + x) * 2;
+            *next.get_mut(at).checked()? = 0xA5;
+            *next.get_mut(at + 1).checked()? = 0x5A;
+            let plan = DamagePlan::between(&panel, &next);
+            check!(plan.bytes() < 153_600);
+            apply(&mut panel, &next, &plan)?;
+            check!(panel == next);
         }
+        Ok(())
     }
-    let plan = DamagePlan::between(&previous, &current);
-    assert!(plan.is_full());
-    assert_eq!(plan.transfer_count(), 1);
-}
 
-/// Corner and interior changes in both RGB565 bytes reconstruct exact panel contents through partial plans.
-#[test]
-fn every_corner_and_rgb565_byte_produces_exact_panel_content() {
-    let mut panel = Box::new(FrameBuffer::new());
-    let mut next = Box::new(FrameBuffer::new());
-    for (x, y) in [(0, 0), (319, 0), (0, 239), (319, 239), (17, 29), (254, 128)] {
-        let at = (y * WIDTH + x) * 2;
-        next[at] = 0xA5;
-        next[at + 1] = 0x5A;
-        let plan = DamagePlan::between(&panel, &next);
-        assert!(plan.bytes() < 153600);
-        apply(&mut panel, &next, &plan);
-        assert!(panel == next);
-    }
-}
-
-/// Deterministic randomized changes preserve every pixel within sixteen windows and full-frame byte limits.
-#[test]
-fn randomized_damage_union_and_window_budget_never_lose_a_pixel() {
-    let mut panel = Box::new(FrameBuffer::new());
-    let mut next = Box::new(FrameBuffer::new());
-    let mut seed = 0x1928_2350u32;
-    for frame in 0..250 {
-        for _ in 0..(frame % 71) {
-            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-            let at = seed as usize % (WIDTH * HEIGHT) * 2;
-            next[at] = (seed >> 16) as u8;
-            next[at + 1] = (seed >> 24) as u8;
-        }
-        let plan = DamagePlan::between(&panel, &next);
-        assert!(plan.regions().len() <= 16);
-        assert!(plan.bytes() <= 153600);
-        apply(&mut panel, &next, &plan);
-        assert!(panel == next, "frame {frame}");
-    }
-}
-
-/// Both bytes at every horizontal band's corner select exactly one 16-by-16 tile and reconstruct it.
-#[test]
-fn first_and_last_bytes_of_every_tile_band_reconstruct_exact_pixels() {
-    let previous = Box::<FrameBuffer>::default();
-    let mut next = Box::<FrameBuffer>::default();
-    let mut panel = Box::<FrameBuffer>::default();
-    for band_y in (0..HEIGHT).step_by(16) {
-        for (x, y) in [(0, band_y), (319, band_y), (0, band_y + 15), (319, band_y + 15)] {
-            for byte in 0..2 {
-                let at = (y * WIDTH + x) * 2 + byte;
-                next[at] = 0x80;
-                let plan = DamagePlan::between(&previous, &next);
-                assert_eq!(
-                    plan.regions(),
-                    &[Region::new((x / 16 * 16) as u16, band_y as u16, 16, 16).unwrap()]
-                );
-                apply(&mut panel, &next, &plan);
-                assert!(panel == next, "pixel ({x}, {y}), byte {byte}");
-                next[at] = 0;
-                panel[at] = 0;
+    /// Deterministic randomized changes preserve every pixel within sixteen windows and full-frame byte limits.
+    ///
+    /// # Errors
+    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    #[test]
+    fn randomized_damage_union_and_window_budget_never_lose_a_pixel() -> Result<(), String> {
+        let mut panel = Box::new(FrameBuffer::new());
+        let mut next = Box::new(FrameBuffer::new());
+        let mut seed = 0x1928_2350_u32;
+        for frame in 0_u16..250 {
+            for _ in 0..frame.checked_rem(71).checked()? {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let at = usize::try_from(seed).checked()?.checked_rem(WIDTH * HEIGHT).checked()? * 2;
+                *next.get_mut(at).checked()? = seed.to_le_bytes()[2];
+                *next.get_mut(at + 1).checked()? = seed.to_le_bytes()[3];
             }
+            let plan = DamagePlan::between(&panel, &next);
+            check!(plan.regions().len() <= 16);
+            check!(plan.bytes() <= 153_600);
+            apply(&mut panel, &next, &plan)?;
+            check!(panel == next, "frame {frame}");
         }
+        Ok(())
     }
-}
 
-/// Returns an unchecked fixture token combining physical `buffer` and monotonic `sequence` identity.
-fn token(
-    buffer: BufferId,
-    sequence: u64,
-) -> FrameToken {
-    FrameToken { buffer, sequence }
-}
-
-/// Partial updates require the exact completed, unmodified buffer generation; stale identities reject.
-#[test]
-fn partial_base_must_be_the_exact_completed_and_unmodified_generation() {
-    let (a1, b2, a3) = (
-        token(BufferId::First, 1),
-        token(BufferId::Second, 2),
-        token(BufferId::First, 3),
-    );
-    let mut history = PanelHistory::new();
-    assert_eq!(history.reference(), None);
-    history.begin_render(a1).unwrap();
-    assert!(history.queue(a1, Some(b2)).is_err());
-    history.queue(a1, None).unwrap();
-    assert!(history.complete(b2).is_err());
-    assert!(history.begin_render(a3).is_err()); // A is still DMA-owned.
-    history.complete(a1).unwrap();
-    assert_eq!(history.reference(), Some(a1));
-    assert!(history.complete(a1).is_err());
-    history.begin_render(b2).unwrap();
-    assert!(history.queue(b2, Some(a3)).is_err());
-    history.queue(b2, Some(a1)).unwrap();
-    history.begin_render(a3).unwrap(); // B is in flight, A may be rendered.
-    assert_eq!(history.reference(), None);
-    assert!(history.complete(a1).is_err());
-    history.complete(b2).unwrap();
-    assert_eq!(history.reference(), Some(b2));
-    history.queue(a3, Some(b2)).unwrap();
-    history.complete(a3).unwrap();
-    assert_eq!(history.reference(), Some(a3));
-    assert!(history.begin_render(a1).is_err());
-}
-
-/// Repeated unsubmitted renders on the other buffer retain the last completed panel generation.
-#[test]
-fn stationary_render_can_repeat_without_changing_the_panel_generation() {
-    let mut history = PanelHistory::new();
-    let a1 = token(BufferId::First, 1);
-    history.begin_render(a1).unwrap();
-    history.queue(a1, None).unwrap();
-    history.complete(a1).unwrap();
-    for sequence in 2..100 {
-        history.begin_render(token(BufferId::Second, sequence)).unwrap();
-        assert_eq!(history.reference(), Some(a1));
-    }
-    assert!(history.begin_render(token(BufferId::Second, 0)).is_err());
-    assert_eq!(history.reference(), Some(a1));
-}
-
-/// Only Ready storage can be discarded; rendering, queued, in-flight and already-free states reject.
-#[test]
-fn only_ready_frames_can_be_discarded_without_a_transfer() {
-    use dashboard_host_validation::display::pipeline::{BufferState, FrameLifecycle};
-    let mut lifecycle = FrameLifecycle::new();
-    let a = lifecycle.begin(BufferId::First).unwrap();
-    assert!(lifecycle.discard(a).is_err());
-    lifecycle.ready(a).unwrap();
-    lifecycle.discard(a).unwrap();
-    assert_eq!(lifecycle.state(BufferId::First), BufferState::Free);
-    assert!(lifecycle.discard(a).is_err());
-    let next = lifecycle.begin(BufferId::First).unwrap();
-    lifecycle.ready(next).unwrap();
-    lifecycle.queue(next).unwrap();
-    assert!(lifecycle.discard(next).is_err());
-    lifecycle.started(next).unwrap();
-    assert!(lifecycle.discard(next).is_err());
-}
-
-/// Portrait bottom-row changes use 240-pixel strides and stay inside the fixed framebuffer capacity.
-#[test]
-fn portrait_damage_covers_bottom_row_and_uses_bounded_stride() {
-    use dashboard_config::Geometry;
-    let geometry = Geometry::Portrait;
-    assert!(Region::new_in(geometry, 239, 319, 2, 1).is_none());
-    assert!(Region::new_in(geometry, 0, 320, 1, 1).is_none());
-    let region = Region::new_in(geometry, 239, 317, 1, 3).unwrap();
-    assert_eq!(
-        region.payload_ranges().collect::<Vec<_>>(),
-        vec![152638..152640, 153118..153120, 153598..153600]
-    );
-    let previous = Box::<FrameBuffer>::default();
-    let mut current = Box::<FrameBuffer>::default();
-    current[153599] = 1;
-    let plan = DamagePlan::between_in(geometry, &previous, &current);
-    assert_eq!(plan.geometry(), geometry);
-    assert_eq!(plan.regions(), &[Region::new_in(geometry, 224, 304, 16, 16).unwrap()]);
-    assert!(
-        plan.regions()
-            .iter()
-            .flat_map(|r| r.payload_ranges())
-            .all(|r| r.end <= 153600)
-    );
-    let full = DamagePlan::full_in(geometry);
-    assert!(full.is_full());
-    assert_eq!(full.transfer_count(), 1);
-    assert_eq!(full.bytes(), 153600);
-}
-
-/// Orientation changes invalidate partial bases even for identical pixels until a full frame completes.
-#[test]
-fn changed_orientation_requires_full_base_even_for_identical_black_pixels() {
-    use dashboard_config::Orientation;
-    use dashboard_host_validation::display::damage::GenerationError;
-    let mut history = PanelHistory::new();
-    let a = token(BufferId::First, 1);
-    let b = token(BufferId::Second, 2);
-    history.begin_render_in(a, Orientation::Landscape).unwrap();
-    history.queue(a, None).unwrap();
-    history.complete(a).unwrap();
-    history.begin_render_in(b, Orientation::Portrait).unwrap();
-    assert_eq!(history.reference_for(Orientation::Portrait), None);
-    assert_eq!(history.queue(b, Some(a)), Err(GenerationError::WrongBase));
-    history.queue(b, None).unwrap();
-    assert_eq!(history.panel_orientation(), Some(Orientation::Landscape));
-    assert!(history.complete(a).is_err());
-    history.complete(b).unwrap();
-    assert_eq!(history.panel_orientation(), Some(Orientation::Portrait));
-    assert_eq!(history.reference_for(Orientation::Portrait), Some(b));
-    assert_eq!(history.reference_for(Orientation::PortraitInverted), None);
-}
-
-/// Both geometries reconstruct tile boundaries and random unions within sixteen windows and 128 starts.
-#[test]
-fn both_geometries_reconstruct_every_tile_boundary_and_random_union() {
-    use dashboard_config::Geometry;
-    for geometry in Geometry::ALL {
-        let width = usize::from(geometry.width());
-        let height = usize::from(geometry.height());
+    /// Both bytes at every horizontal band's corner select exactly one 16-by-16 tile and reconstruct it.
+    ///
+    /// # Errors
+    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    #[test]
+    fn first_and_last_bytes_of_every_tile_band_reconstruct_exact_pixels() -> Result<(), String> {
         let previous = Box::<FrameBuffer>::default();
         let mut next = Box::<FrameBuffer>::default();
-        for y in (0..height).step_by(16) {
-            for x in (0..width).step_by(16) {
-                for (px, py) in [(x, y), (x + 15, y + 15)] {
-                    let at = (py * width + px) * 2;
-                    next[at + 1] = 0x91;
-                    let plan = DamagePlan::between_in(geometry, &previous, &next);
-                    assert_eq!(
+        let mut panel = Box::<FrameBuffer>::default();
+        for band_y in (0..HEIGHT).step_by(16) {
+            for (x, y) in [(0, band_y), (319, band_y), (0, band_y + 15), (319, band_y + 15)] {
+                for byte in 0..2 {
+                    let at = (y * WIDTH + x) * 2 + byte;
+                    *next.get_mut(at).checked()? = 0x80;
+                    let plan = DamagePlan::between(&previous, &next);
+                    check_eq!(
                         plan.regions(),
-                        &[Region::new_in(geometry, x as u16, y as u16, 16, 16).unwrap()]
+                        &[Region::new(
+                            u16::try_from(x & !15_usize).checked()?,
+                            u16::try_from(band_y).checked()?,
+                            16,
+                            16
+                        )
+                        .checked()?]
                     );
-                    let mut panel = Box::<FrameBuffer>::default();
-                    apply(&mut panel, &next, &plan);
-                    assert!(panel == next);
-                    next[at + 1] = 0;
+                    apply(&mut panel, &next, &plan)?;
+                    check!(panel == next, "pixel ({x}, {y}), byte {byte}");
+                    *next.get_mut(at).checked()? = 0;
+                    *panel.get_mut(at).checked()? = 0;
                 }
             }
         }
-        let mut panel = Box::<FrameBuffer>::default();
-        let mut seed = 0x2350u32;
-        for count in 0..100 {
-            for _ in 0..count {
-                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-                next[seed as usize % 153600] = (seed >> 24) as u8;
-            }
-            let plan = DamagePlan::between_in(geometry, &panel, &next);
-            assert!(plan.regions().len() <= 16 && plan.transfer_count() <= 128);
-            apply(&mut panel, &next, &plan);
-            assert!(panel == next);
-        }
-        let band = Region::new_in(geometry, 0, geometry.height() - 16, geometry.width(), 16).unwrap();
-        assert_eq!(
-            band.payload_ranges().collect::<Vec<_>>(),
-            vec![153600 - width * 16 * 2..153600]
-        );
+        Ok(())
     }
-}
 
-/// Target orientation follows the queued transfer while completed orientation awaits its acknowledgment.
-#[test]
-fn render_transition_follows_pending_orientation_before_old_completion() {
-    use dashboard_config::Orientation;
-    let mut history = PanelHistory::new();
-    let a = token(BufferId::First, 1);
-    let b = token(BufferId::Second, 2);
-    history.begin_render_in(a, Orientation::Landscape).unwrap();
-    history.queue(a, None).unwrap();
-    history.complete(a).unwrap();
-    history.begin_render_in(b, Orientation::Portrait).unwrap();
-    assert_eq!(history.target_orientation(), Some(Orientation::Landscape));
-    history.queue(b, None).unwrap();
-    assert_eq!(history.target_orientation(), Some(Orientation::Portrait));
-    let next = token(BufferId::First, 3);
-    history.begin_render_in(next, Orientation::Landscape).unwrap();
-    assert_eq!(history.target_orientation(), Some(Orientation::Portrait));
-    history.complete(b).unwrap();
-    assert_eq!(history.target_orientation(), Some(Orientation::Portrait));
-}
+    /// Returns an unchecked fixture token combining physical `buffer` and monotonic `sequence` identity.
+    fn token(
+        buffer: BufferId,
+        sequence: u64,
+    ) -> FrameToken {
+        FrameToken { buffer, sequence }
+    }
 
-/// Region storage remains six bytes, preserving the plan-copy size assumption used by image admission.
-#[test]
-fn oriented_regions_fit_the_vehicle_trace_storage_budget() {
-    // Plans are copied into the producer/consumer futures and channel slots.
-    // Six-byte rectangles meet the 64 KiB core0 headroom requirement with tracing.
-    assert_eq!(size_of::<Region>(), 6);
-}
+    /// Partial updates require the exact completed, unmodified buffer generation; stale identities reject.
+    ///
+    /// # Errors
+    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    #[test]
+    fn partial_base_must_be_the_exact_completed_and_unmodified_generation() -> Result<(), String> {
+        let (a1, b2, a3) = (
+            token(BufferId::First, 1),
+            token(BufferId::Second, 2),
+            token(BufferId::First, 3),
+        );
+        let mut history = PanelHistory::new();
+        check_eq!(history.reference(), None);
+        history.begin_render(a1).checked()?;
+        check!(history.queue(a1, Some(b2)).is_err());
+        history.queue(a1, None).checked()?;
+        check!(history.complete(b2).is_err());
+        check!(history.begin_render(a3).is_err()); // A is still DMA-owned.
+        history.complete(a1).checked()?;
+        check_eq!(history.reference(), Some(a1));
+        check!(history.complete(a1).is_err());
+        history.begin_render(b2).checked()?;
+        check!(history.queue(b2, Some(a3)).is_err());
+        history.queue(b2, Some(a1)).checked()?;
+        history.begin_render(a3).checked()?; // B is in flight, A may be rendered.
+        check_eq!(history.reference(), None);
+        check!(history.complete(a1).is_err());
+        history.complete(b2).checked()?;
+        check_eq!(history.reference(), Some(b2));
+        history.queue(a3, Some(b2)).checked()?;
+        history.complete(a3).checked()?;
+        check_eq!(history.reference(), Some(a3));
+        check!(history.begin_render(a1).is_err());
+        Ok(())
+    }
 
-/// Every origin preserves inclusive endpoints, exact byte counts and geometry-specific strides.
-#[test]
-fn every_region_origin_preserves_orientation_stride_and_inclusive_addresses() {
-    use dashboard_config::Geometry;
-    for geometry in [Geometry::Landscape, Geometry::Portrait] {
-        for y in 0..geometry.height() {
-            for x in 0..geometry.width() {
-                for (width, height) in [(1, 1), (geometry.width() - x, geometry.height() - y)] {
-                    let region = Region::new_in(geometry, x, y, width, height).unwrap();
-                    assert_eq!(region.columns().map(u16::from_be_bytes), [x, x + width - 1]);
-                    assert_eq!(region.rows().map(u16::from_be_bytes), [y, y + height - 1]);
-                    let ranges: Vec<_> = region.payload_ranges().collect();
-                    let start = (usize::from(y) * usize::from(geometry.width()) + usize::from(x)) * 2;
-                    assert_eq!(ranges[0].start, start);
-                    assert_eq!(ranges.iter().map(|range| range.len()).sum::<usize>(), region.bytes());
-                    if width == geometry.width() {
-                        assert_eq!(ranges, vec![start..start + region.bytes()]);
-                    } else {
-                        assert_eq!(ranges.len(), usize::from(height));
-                        for (row, range) in ranges.iter().enumerate() {
-                            assert_eq!(
-                                *range,
-                                start + row * usize::from(geometry.width()) * 2
-                                    ..start + row * usize::from(geometry.width()) * 2 + usize::from(width) * 2
-                            );
+    /// Repeated unsubmitted renders on the other buffer retain the last completed panel generation.
+    ///
+    /// # Errors
+    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    #[test]
+    fn stationary_render_can_repeat_without_changing_the_panel_generation() -> Result<(), String> {
+        let mut history = PanelHistory::new();
+        let a1 = token(BufferId::First, 1);
+        history.begin_render(a1).checked()?;
+        history.queue(a1, None).checked()?;
+        history.complete(a1).checked()?;
+        for sequence in 2..100 {
+            history.begin_render(token(BufferId::Second, sequence)).checked()?;
+            check_eq!(history.reference(), Some(a1));
+        }
+        check!(history.begin_render(token(BufferId::Second, 0)).is_err());
+        check_eq!(history.reference(), Some(a1));
+        Ok(())
+    }
+
+    /// Only Ready storage can be discarded; rendering, queued, in-flight and already-free states reject.
+    ///
+    /// # Errors
+    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    #[test]
+    fn only_ready_frames_can_be_discarded_without_a_transfer() -> Result<(), String> {
+        use dashboard_host_validation::display::pipeline::{BufferState, FrameLifecycle};
+        let mut lifecycle = FrameLifecycle::new();
+        let first = lifecycle.begin(BufferId::First).checked()?;
+        check!(lifecycle.discard(first).is_err());
+        lifecycle.ready(first).checked()?;
+        lifecycle.discard(first).checked()?;
+        check_eq!(lifecycle.state(BufferId::First), BufferState::Free);
+        check!(lifecycle.discard(first).is_err());
+        let next = lifecycle.begin(BufferId::First).checked()?;
+        lifecycle.ready(next).checked()?;
+        lifecycle.queue(next).checked()?;
+        check!(lifecycle.discard(next).is_err());
+        lifecycle.started(next).checked()?;
+        check!(lifecycle.discard(next).is_err());
+        Ok(())
+    }
+
+    /// Portrait bottom-row changes use 240-pixel strides and stay inside the fixed framebuffer capacity.
+    ///
+    /// # Errors
+    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    #[test]
+    fn portrait_damage_covers_bottom_row_and_uses_bounded_stride() -> Result<(), String> {
+        use dashboard_config::Geometry;
+        let geometry = Geometry::Portrait;
+        check!(Region::new_in(geometry, 239, 319, 2, 1).is_none());
+        check!(Region::new_in(geometry, 0, 320, 1, 1).is_none());
+        let region = Region::new_in(geometry, 239, 317, 1, 3).checked()?;
+        check_eq!(
+            region.payload_ranges().collect::<Vec<_>>(),
+            vec![152_638..152_640, 153_118..153_120, 153_598..153_600]
+        );
+        let previous = Box::<FrameBuffer>::default();
+        let mut current = Box::<FrameBuffer>::default();
+        *current.get_mut(153_599).checked()? = 1;
+        let plan = DamagePlan::between_in(geometry, &previous, &current);
+        check_eq!(plan.geometry(), geometry);
+        check_eq!(plan.regions(), &[Region::new_in(geometry, 224, 304, 16, 16).checked()?]);
+        check!(
+            plan.regions()
+                .iter()
+                .flat_map(|tile| tile.payload_ranges())
+                .all(|range| range.end <= 153_600)
+        );
+        let full = DamagePlan::full_in(geometry);
+        check!(full.is_full());
+        check_eq!(full.transfer_count(), 1);
+        check_eq!(full.bytes(), 153_600);
+        Ok(())
+    }
+
+    /// Orientation changes invalidate partial bases even for identical pixels until a full frame completes.
+    ///
+    /// # Errors
+    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    #[test]
+    fn changed_orientation_requires_full_base_even_for_identical_black_pixels() -> Result<(), String> {
+        use dashboard_config::Orientation;
+        use dashboard_host_validation::display::damage::GenerationError;
+        let mut history = PanelHistory::new();
+        let first = token(BufferId::First, 1);
+        let second = token(BufferId::Second, 2);
+        history.begin_render_in(first, Orientation::Landscape).checked()?;
+        history.queue(first, None).checked()?;
+        history.complete(first).checked()?;
+        history.begin_render_in(second, Orientation::Portrait).checked()?;
+        check_eq!(history.reference_for(Orientation::Portrait), None);
+        check_eq!(history.queue(second, Some(first)), Err(GenerationError::WrongBase));
+        history.queue(second, None).checked()?;
+        check_eq!(history.panel_orientation(), Some(Orientation::Landscape));
+        check!(history.complete(first).is_err());
+        history.complete(second).checked()?;
+        check_eq!(history.panel_orientation(), Some(Orientation::Portrait));
+        check_eq!(history.reference_for(Orientation::Portrait), Some(second));
+        check_eq!(history.reference_for(Orientation::PortraitInverted), None);
+        Ok(())
+    }
+
+    /// Both geometries reconstruct tile boundaries and random unions within sixteen windows and 128 starts.
+    ///
+    /// # Errors
+    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    #[test]
+    fn both_geometries_reconstruct_every_tile_boundary_and_random_union() -> Result<(), String> {
+        use dashboard_config::Geometry;
+        for geometry in Geometry::ALL {
+            let width = usize::from(geometry.width());
+            let height = usize::from(geometry.height());
+            let previous = Box::<FrameBuffer>::default();
+            let mut next = Box::<FrameBuffer>::default();
+            for y in (0..height).step_by(16) {
+                for x in (0..width).step_by(16) {
+                    for (px, py) in [(x, y), (x + 15, y + 15)] {
+                        let at = (py * width + px) * 2;
+                        *next.get_mut(at + 1).checked()? = 0x91;
+                        let plan = DamagePlan::between_in(geometry, &previous, &next);
+                        check_eq!(
+                            plan.regions(),
+                            &[Region::new_in(
+                                geometry,
+                                u16::try_from(x).checked()?,
+                                u16::try_from(y).checked()?,
+                                16,
+                                16
+                            )
+                            .checked()?]
+                        );
+                        let mut panel = Box::<FrameBuffer>::default();
+                        apply(&mut panel, &next, &plan)?;
+                        check!(panel == next);
+                        *next.get_mut(at + 1).checked()? = 0;
+                    }
+                }
+            }
+            let mut panel = Box::<FrameBuffer>::default();
+            let mut seed = 0x2350_u32;
+            for count in 0_i32..100_i32 {
+                for _ in 0_i32..count {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    *next
+                        .get_mut(usize::try_from(seed).checked()?.checked_rem(153_600).checked()?)
+                        .checked()? = seed.to_le_bytes()[3];
+                }
+                let plan = DamagePlan::between_in(geometry, &panel, &next);
+                check!(plan.regions().len() <= 16 && plan.transfer_count() <= 128);
+                apply(&mut panel, &next, &plan)?;
+                check!(panel == next);
+            }
+            let band = Region::new_in(geometry, 0, geometry.height() - 16, geometry.width(), 16).checked()?;
+            check_eq!(
+                band.payload_ranges().collect::<Vec<_>>(),
+                vec![153_600 - width * 16 * 2..153_600]
+            );
+        }
+        Ok(())
+    }
+
+    /// Target orientation follows the queued transfer while completed orientation awaits its acknowledgment.
+    ///
+    /// # Errors
+    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    #[test]
+    fn render_transition_follows_pending_orientation_before_old_completion() -> Result<(), String> {
+        use dashboard_config::Orientation;
+        let mut history = PanelHistory::new();
+        let first = token(BufferId::First, 1);
+        let second = token(BufferId::Second, 2);
+        history.begin_render_in(first, Orientation::Landscape).checked()?;
+        history.queue(first, None).checked()?;
+        history.complete(first).checked()?;
+        history.begin_render_in(second, Orientation::Portrait).checked()?;
+        check_eq!(history.target_orientation(), Some(Orientation::Landscape));
+        history.queue(second, None).checked()?;
+        check_eq!(history.target_orientation(), Some(Orientation::Portrait));
+        let next = token(BufferId::First, 3);
+        history.begin_render_in(next, Orientation::Landscape).checked()?;
+        check_eq!(history.target_orientation(), Some(Orientation::Portrait));
+        history.complete(second).checked()?;
+        check_eq!(history.target_orientation(), Some(Orientation::Portrait));
+        Ok(())
+    }
+
+    /// Region storage remains six bytes, preserving the plan-copy size assumption used by image admission.
+    ///
+    /// # Errors
+    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    #[test]
+    fn oriented_regions_fit_the_vehicle_trace_storage_budget() -> Result<(), String> {
+        // Plans are copied into the producer/consumer futures and channel slots.
+        // Six-byte rectangles meet the 64 KiB core0 headroom requirement with tracing.
+        check_eq!(size_of::<Region>(), 6);
+        Ok(())
+    }
+
+    /// Every origin preserves inclusive endpoints, exact byte counts and geometry-specific strides.
+    ///
+    /// # Errors
+    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    #[test]
+    fn every_region_origin_preserves_orientation_stride_and_inclusive_addresses() -> Result<(), String> {
+        use dashboard_config::Geometry;
+        for geometry in [Geometry::Landscape, Geometry::Portrait] {
+            for y in 0..geometry.height() {
+                for x in 0..geometry.width() {
+                    for (width, height) in [(1, 1), (geometry.width() - x, geometry.height() - y)] {
+                        let region = Region::new_in(geometry, x, y, width, height).checked()?;
+                        check_eq!(region.columns().map(u16::from_be_bytes), [x, x + width - 1]);
+                        check_eq!(region.rows().map(u16::from_be_bytes), [y, y + height - 1]);
+                        let ranges: Vec<_> = region.payload_ranges().collect();
+                        let start = (usize::from(y) * usize::from(geometry.width()) + usize::from(x)) * 2;
+                        check_eq!(ranges.first().checked()?.start, start);
+                        check_eq!(ranges.iter().map(ExactSizeIterator::len).sum::<usize>(), region.bytes());
+                        if width == geometry.width() {
+                            check_eq!(ranges, vec![start..start + region.bytes()]);
+                        } else {
+                            check_eq!(ranges.len(), usize::from(height));
+                            for (row, range) in ranges.iter().enumerate() {
+                                check_eq!(
+                                    *range,
+                                    start + row * usize::from(geometry.width()) * 2
+                                        ..start + row * usize::from(geometry.width()) * 2 + usize::from(width) * 2
+                                );
+                            }
                         }
                     }
                 }
             }
+            for x in [geometry.width(), 0x8000, u16::MAX] {
+                check!(Region::new_in(geometry, x, 0, 1, 1).is_none());
+            }
         }
-        for x in [geometry.width(), 0x8000, u16::MAX] {
-            assert!(Region::new_in(geometry, x, 0, 1, 1).is_none());
-        }
+        Ok(())
     }
-}
 
-/// Invalid wide extents reject before narrowing; tall merged stripes retain the full portrait tail.
-#[test]
-fn merged_native_height_and_rejected_extents_never_narrow_before_validation() {
-    use dashboard_config::Geometry;
-    for geometry in [Geometry::Landscape, Geometry::Portrait] {
-        for (x, y, width, height) in [
-            (0, 0, 0, 1),
-            (0, 0, 1, 0),
-            (0, 0, 256, 256),
-            (0, 0, u16::MAX, 1),
-            (0, 0, 1, u16::MAX),
-            (0, u16::MAX, 1, 1),
-        ] {
-            assert!(Region::new_in(geometry, x, y, width, height).is_none());
+    /// Invalid wide extents reject before narrowing; tall merged stripes retain the full portrait tail.
+    ///
+    /// # Errors
+    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    #[test]
+    fn merged_native_height_and_rejected_extents_never_narrow_before_validation() -> Result<(), String> {
+        use dashboard_config::Geometry;
+        for geometry in [Geometry::Landscape, Geometry::Portrait] {
+            for (x, y, width, height) in [
+                (0, 0, 0, 1),
+                (0, 0, 1, 0),
+                (0, 0, 256, 256),
+                (0, 0, u16::MAX, 1),
+                (0, 0, 1, u16::MAX),
+                (0, u16::MAX, 1, 1),
+            ] {
+                check!(Region::new_in(geometry, x, y, width, height).is_none());
+            }
+            let previous = Box::<FrameBuffer>::default();
+            let mut current = Box::<FrameBuffer>::default();
+            for y in 0..usize::from(geometry.height()) {
+                *current.get_mut(y * usize::from(geometry.width()) * 2).checked()? = 0xAB;
+            }
+            // A vertically merged narrow stripe exceeds the DMA-start budget.
+            // In portrait its height crosses 255; truncation would miss the tail.
+            let plan = DamagePlan::between_in(geometry, &previous, &current);
+            check!(plan.is_full());
+            check_eq!(
+                plan.regions().first().checked()?.rows().map(u16::from_be_bytes),
+                [0, geometry.height() - 1]
+            );
+            let mut panel = previous;
+            apply(&mut panel, &current, &plan)?;
+            check!(panel == current);
         }
-        let previous = Box::<FrameBuffer>::default();
-        let mut current = Box::<FrameBuffer>::default();
-        for y in 0..usize::from(geometry.height()) {
-            current[y * usize::from(geometry.width()) * 2] = 0xAB;
-        }
-        // A vertically merged narrow stripe exceeds the DMA-start budget.
-        // In portrait its height crosses 255; truncation would miss the tail.
-        let plan = DamagePlan::between_in(geometry, &previous, &current);
-        assert!(plan.is_full());
-        assert_eq!(
-            plan.regions()[0].rows().map(u16::from_be_bytes),
-            [0, geometry.height() - 1]
-        );
-        let mut panel = previous;
-        apply(&mut panel, &current, &plan);
-        assert!(panel == current);
+        Ok(())
     }
 }

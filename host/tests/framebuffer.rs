@@ -12,293 +12,393 @@
 #![doc(test(attr(deny(warnings))))]
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Production framebuffer byte order, bounded clipping and exact source-iterator consumption.
-use dashboard_host_validation::renderer::{FrameBuffer, HEIGHT, St7789Renderer, WIDTH};
-use embedded_graphics::pixelcolor::Rgb565;
-use embedded_graphics::prelude::*;
-use embedded_graphics::primitives::Rectangle;
+#[cfg(test)]
+#[path = "../../crates/dashboard-config/tests/support/checks.rs"]
+pub mod checks;
+#[cfg(test)]
+mod tests {
+    //! Production framebuffer byte order, bounded clipping and exact source-iterator consumption.
+    use super::checks::{Checked as _, check, check_eq};
+    extern crate alloc;
+    use core::iter;
 
-/// Fixed storage size/alignment and full clears preserve big-endian panel RGB565 for all primary colours.
-#[test]
-fn storage_is_fixed_size_aligned_and_clear_writes_big_endian_pixels() {
-    assert_eq!(size_of::<FrameBuffer>(), WIDTH * HEIGHT * 2);
-    assert!(align_of::<FrameBuffer>() >= 4);
-    let mut buffer = Box::new(FrameBuffer::new());
-    assert_eq!(buffer.as_ptr().align_offset(4), 0);
-    for color in [Rgb565::BLACK, Rgb565::RED, Rgb565::GREEN, Rgb565::BLUE, Rgb565::WHITE] {
-        St7789Renderer::new(&mut buffer).clear_buffer(color);
-        let expected = color.into_storage().to_be_bytes();
-        assert!(buffer.as_chunks::<2>().0.iter().all(|pixel| *pixel == expected));
+    use self::alloc::vec::IntoIter;
+    /// Finite source with an exact poll budget, including the first exhaustion.
+    struct CountedColors {
+        /// Unconsumed deterministic RGB565 source.
+        source: IntoIter<Rgb565>,
+        /// Permitted calls left before a renderer over-read.
+        remaining: usize,
     }
-}
+    impl Iterator for CountedColors {
+        /// One synthetic source pixel.
+        type Item = Rgb565;
 
-/// Deterministic random clipped rectangles and short sources match an independent per-coordinate colour oracle.
-#[test]
-fn clipped_contiguous_pixels_match_independent_coordinate_reference() {
-    let mut seed = 0x12345678u32;
-    for _ in 0..200 {
-        let mut next = || {
-            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-            seed
-        };
-        let x = (next() % 400) as i32 - 40;
-        let y = (next() % 320) as i32 - 40;
-        let w = next() % 60;
-        let h = next() % 60;
-        let count = next() % (w * h + 1);
-        let color = |i: u32| Rgb565::new((i % 32) as u8, (i % 64) as u8, ((i / 32) % 32) as u8);
-        let mut buffer = Box::new(FrameBuffer::new());
-        St7789Renderer::new(&mut buffer)
-            .fill_contiguous(
-                &Rectangle::new(Point::new(x, y), Size::new(w, h)),
-                (0..count).map(color),
-            )
-            .unwrap();
-        for py in 0..HEIGHT {
-            for px in 0..WIDTH {
-                let sx = px as i32 - x;
-                let sy = py as i32 - y;
-                let index = sy as i64 * w as i64 + sx as i64;
-                let expected = if sx >= 0 && sy >= 0 && sx < w as i32 && sy < h as i32 && index < count as i64 {
-                    color(index as u32).into_storage()
-                } else {
-                    0
-                };
-                let offset = (py * WIDTH + px) * 2;
-                assert_eq!(
-                    u16::from_be_bytes([buffer[offset], buffer[offset + 1]]),
-                    expected,
-                    "rect=({x},{y},{w},{h}), count={count}, pixel=({px},{py})"
-                );
-            }
+        /// Return the next pixel or the first permitted end of input.
+        ///
+        /// # Panics
+        /// Fails immediately if clipping requested a pixel beyond the allowed poll count.
+        fn next(&mut self) -> Option<Rgb565> {
+            assert!(self.remaining > 0, "renderer over-read its color source");
+            self.remaining = self.remaining.strict_sub(1);
+            self.source.next()
         }
     }
-}
+    use dashboard_host_validation::renderer::{FrameBuffer, HEIGHT, St7789Renderer, WIDTH};
+    use embedded_graphics::pixelcolor::Rgb565;
+    use embedded_graphics::prelude::*;
+    use embedded_graphics::primitives::Rectangle;
 
-/// Odd/even widths at the final panel row write only their clipped pixels, including zero-width spans.
-#[test]
-fn solid_fill_handles_odd_row_edges_without_touching_neighbours() {
-    for x in [0, 1, 2, 317, 318, 319] {
-        for width in [0, 1, 2, 3, 4, 5] {
+    /// Fixed storage size/alignment and full clears preserve big-endian panel RGB565 for all primary colours.
+    ///
+    /// # Errors
+    /// Returns the first drawing or framebuffer comparison failure.
+    #[test]
+    fn storage_is_fixed_size_aligned_and_clear_writes_big_endian_pixels() -> Result<(), String> {
+        check_eq!(size_of::<FrameBuffer>(), WIDTH * HEIGHT * 2);
+        check!(align_of::<FrameBuffer>() >= 4);
+        let mut buffer = Box::new(FrameBuffer::new());
+        check_eq!(buffer.as_ptr().align_offset(4), 0);
+        for color in [Rgb565::BLACK, Rgb565::RED, Rgb565::GREEN, Rgb565::BLUE, Rgb565::WHITE] {
+            St7789Renderer::new(&mut buffer).clear_buffer(color);
+            let expected = color.into_storage().to_be_bytes();
+            check!(buffer.as_chunks::<2>().0.iter().all(|pixel| *pixel == expected));
+        }
+        Ok(())
+    }
+
+    /// Deterministic random clipped rectangles and short sources match an independent per-coordinate colour oracle.
+    ///
+    /// # Errors
+    /// Returns the first drawing or framebuffer comparison failure.
+    #[test]
+    fn clipped_contiguous_pixels_match_independent_coordinate_reference() -> Result<(), String> {
+        let mut seed = 0x1234_5678_u32;
+        for _ in 0_i32..200_i32 {
+            let mut next = || {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                seed
+            };
+            let x = i32::try_from(next().checked_rem(400).checked()?).checked()? - 40_i32;
+            let y = i32::try_from(next().checked_rem(320).checked()?).checked()? - 40_i32;
+            let w = next().checked_rem(60).checked()?;
+            let height = next().checked_rem(60).checked()?;
+            let count = next().checked_rem(w * height + 1).checked()?;
+            let color = |index: u32| {
+                let low = index.to_le_bytes()[0];
+                Rgb565::new(low & 31, low & 63, (index >> 5_u8).to_le_bytes()[0] & 31)
+            };
             let mut buffer = Box::new(FrameBuffer::new());
             St7789Renderer::new(&mut buffer)
-                .fill_solid(&Rectangle::new(Point::new(x, 239), Size::new(width, 2)), Rgb565::WHITE)
-                .unwrap();
+                .fill_contiguous(
+                    &Rectangle::new(Point::new(x, y), Size::new(w, height)),
+                    (0..count).map(color),
+                )
+                .checked()?;
             for py in 0..HEIGHT {
                 for px in 0..WIDTH {
-                    let offset = (py * WIDTH + px) * 2;
-                    let value = u16::from_be_bytes([buffer[offset], buffer[offset + 1]]);
-                    assert_eq!(
-                        value,
-                        if py == 239 && px >= x as usize && px < x as usize + width as usize {
-                            65535
-                        } else {
-                            0
-                        }
-                    );
-                }
-            }
-        }
-    }
-}
-
-/// Solid fill handles row alignment, negative origins and overrun against a sentinel-filled independent reference.
-#[test]
-fn solid_spans_match_nonzero_pixels_across_rows_and_alignments() {
-    for (x, y, width, height) in [
-        (0, 0, 320, 1),
-        (0, 1, 320, 3),
-        (0, 239, 320, 2),
-        (-7, 238, 400, 9),
-        (-3, -2, 329, 245),
-        (1, 6, 1, 3),
-        (2, 6, 3, 3),
-        (317, 237, 9, 4),
-        (319, 0, 1, 1),
-        (3, 5, 126, 4),
-        (2, 9, 128, 3),
-    ] {
-        for color in [Rgb565::new(7, 41, 19), Rgb565::RED, Rgb565::BLUE] {
-            let mut buffer = Box::<FrameBuffer>::default();
-            buffer.fill(0xA5);
-            St7789Renderer::new(&mut buffer)
-                .fill_solid(&Rectangle::new(Point::new(x, y), Size::new(width, height)), color)
-                .unwrap();
-            for py in 0..HEIGHT {
-                for px in 0..WIDTH {
-                    let inside = px as i64 >= i64::from(x)
-                        && (px as i64) < i64::from(x) + i64::from(width)
-                        && py as i64 >= i64::from(y)
-                        && (py as i64) < i64::from(y) + i64::from(height);
-                    let expected = if inside {
-                        color.into_storage().to_be_bytes()
+                    let sx = i32::try_from(px).checked()? - x;
+                    let sy = i32::try_from(py).checked()? - y;
+                    let index = i64::from(sy) * i64::from(w) + i64::from(sx);
+                    let expected = if sx >= 0_i32
+                        && sy >= 0_i32
+                        && sx < i32::try_from(w).checked()?
+                        && sy < i32::try_from(height).checked()?
+                        && index < i64::from(count)
+                    {
+                        color(u32::try_from(index).checked()?).into_storage()
                     } else {
-                        [0xA5; 2]
+                        0
                     };
-                    let at = (py * WIDTH + px) * 2;
-                    assert_eq!(
-                        buffer[at..at + 2],
+                    let offset = (py * WIDTH + px) * 2;
+                    check_eq!(
+                        u16::from_be_bytes(buffer.get(offset..offset + 2).checked()?.try_into().checked()?),
                         expected,
-                        "rect=({x},{y},{width},{height}), pixel=({px},{py}), color={color:?}"
+                        "rect=({x},{y},{w},{height}), count={count}, pixel=({px},{py})"
                     );
                 }
             }
         }
+        Ok(())
     }
-}
 
-/// Extreme/unrepresentable geometry leaves bytes unchanged and cannot even poll the supplied colour iterator.
-#[test]
-fn unrepresentable_geometry_cannot_overflow_or_consume_unbounded_colors() {
-    for rect in [
-        Rectangle::new(Point::new(i32::MAX, 0), Size::new(1, 1)),
-        Rectangle::new(Point::new(0, i32::MAX), Size::new(1, 1)),
-        Rectangle::new(Point::new(i32::MAX, i32::MAX), Size::new(u32::MAX, u32::MAX)),
-        Rectangle::new(Point::new(i32::MIN, i32::MIN), Size::new(u32::MAX, u32::MAX)),
-        Rectangle::new(Point::new(-1, -1), Size::new(u32::MAX, u32::MAX)),
-    ] {
-        let mut buffer = Box::new(FrameBuffer::new());
-        let mut renderer = St7789Renderer::new(&mut buffer);
-        renderer.fill_solid(&rect, Rgb565::WHITE).unwrap();
-        renderer
-            .fill_contiguous(&rect, std::iter::from_fn(|| panic!("invalid geometry consumed colors")))
-            .unwrap();
-        assert!(buffer.iter().all(|byte| *byte == 0));
-    }
-}
-
-/// Clipped source consumption stops exactly after the final needed value or first exhaustion, without extra next calls.
-#[test]
-fn contiguous_fill_preserves_consumption_at_clipping_and_exhaustion_boundaries() {
-    // An extra next(), a missing row skip, or a write after exhaustion must fail.
-    for (x, y, width, height) in [
-        (-2, -1, 5, 4),
-        (318, 238, 5, 4),
-        (-2, 238, 324, 4),
-        (3, 7, 3, 2),
-        (320, 0, 3, 2),
-        (0, 240, 3, 2),
-        (0, 0, 0, 2),
-    ] {
-        let source_index = |px: usize, py: usize| {
-            let sx = px as i64 - i64::from(x);
-            let sy = py as i64 - i64::from(y);
-            (sx >= 0 && sy >= 0 && sx < i64::from(width) && sy < i64::from(height))
-                .then_some((sy * i64::from(width) + sx) as usize)
-        };
-        let required = (0..HEIGHT)
-            .flat_map(|py| (0..WIDTH).filter_map(move |px| source_index(px, py)))
-            .max()
-            .map_or(0, |last| last + 1);
-        let color = |index: usize| Rgb565::new((index % 32) as u8, ((index / 3) % 64) as u8, ((index / 7) % 32) as u8);
-        let first = (0..HEIGHT)
-            .flat_map(|py| (0..WIDTH).filter_map(move |px| source_index(px, py)))
-            .min()
-            .unwrap_or(0);
-        for available in [
-            0,
-            first.saturating_sub(1),
-            first,
-            first + 1,
-            first + 2,
-            first + 3,
-            width as usize - usize::from(width > 0),
-            width as usize,
-            width as usize + 1,
-            required.saturating_sub(1),
-            required,
-            required + 1,
-        ] {
-            let expected_calls = required.min(available + 1);
-            let mut calls = 0;
-            let mut buffer = Box::<FrameBuffer>::default();
-            buffer.fill(0xA5);
-            let colors = std::iter::from_fn(|| {
-                assert!(
-                    calls < expected_calls,
-                    "excess next: rect=({x},{y},{width},{height}), available={available}"
-                );
-                let index = calls;
-                calls += 1;
-                (index < available).then(|| color(index))
-            });
-            St7789Renderer::new(&mut buffer)
-                .fill_contiguous(&Rectangle::new(Point::new(x, y), Size::new(width, height)), colors)
-                .unwrap();
-            assert_eq!(calls, expected_calls, "source consumption for {available} colors");
-            for py in 0..HEIGHT {
-                for px in 0..WIDTH {
-                    let expected = source_index(px, py)
-                        .filter(|index| *index < available)
-                        .map_or([0xA5; 2], |index| color(index).into_storage().to_be_bytes());
-                    let at = (py * WIDTH + px) * 2;
-                    assert_eq!(buffer[at..at + 2], expected, "pixel=({px},{py}), available={available}");
+    /// Odd/even widths at the final panel row write only their clipped pixels, including zero-width spans.
+    ///
+    /// # Errors
+    /// Returns the first drawing or framebuffer comparison failure.
+    #[test]
+    fn solid_fill_handles_odd_row_edges_without_touching_neighbours() -> Result<(), String> {
+        for x in [0_i32, 1_i32, 2_i32, 317_i32, 318_i32, 319_i32] {
+            for width in [0, 1, 2, 3, 4, 5] {
+                let mut buffer = Box::new(FrameBuffer::new());
+                St7789Renderer::new(&mut buffer)
+                    .fill_solid(&Rectangle::new(Point::new(x, 239), Size::new(width, 2)), Rgb565::WHITE)
+                    .checked()?;
+                for py in 0..HEIGHT {
+                    for px in 0..WIDTH {
+                        let offset = (py * WIDTH + px) * 2;
+                        let value = u16::from_be_bytes(buffer.get(offset..offset + 2).checked()?.try_into().checked()?);
+                        check_eq!(
+                            value,
+                            if py == 239
+                                && px >= usize::try_from(x).checked()?
+                                && px < usize::try_from(x).checked()? + usize::try_from(width).checked()?
+                            {
+                                u16::MAX
+                            } else {
+                                0
+                            }
+                        );
+                    }
                 }
             }
         }
+        Ok(())
     }
-}
 
-/// Both orientations expose packed row widths and exactly bound final-row/final-pixel access in the same storage.
-#[test]
-fn both_geometries_use_packed_rows_and_bound_last_pixel() {
-    use dashboard_config::Geometry;
-    for geometry in Geometry::ALL {
-        let mut buffer = Box::<FrameBuffer>::default();
-        let mut renderer = St7789Renderer::with_geometry(&mut buffer, geometry);
-        assert_eq!(renderer.geometry(), geometry);
-        assert_eq!(
-            renderer.size(),
-            Size::new(geometry.width().into(), geometry.height().into())
-        );
-        assert_eq!(
-            renderer.row_bytes_mut(0).unwrap().len(),
-            usize::from(geometry.width()) * 2
-        );
-        renderer
-            .row_bytes_mut(usize::from(geometry.height()) - 1)
-            .unwrap()
-            .fill(0x55);
-        assert!(renderer.row_bytes_mut(usize::from(geometry.height())).is_none());
-        renderer
-            .draw_iter([Pixel(
-                Point::new(i32::from(geometry.width()) - 1, i32::from(geometry.height()) - 1),
-                Rgb565::RED,
-            )])
-            .unwrap();
-        assert_eq!(&buffer[buffer.len() - 2..], &Rgb565::RED.into_storage().to_be_bytes());
-        assert!(
-            buffer[..buffer.len() - usize::from(geometry.width()) * 2]
-                .iter()
-                .all(|byte| *byte == 0)
-        );
-    }
-}
-
-/// Solid and contiguous fills agree with independent clipping at portrait's bottom-right corner.
-#[test]
-fn portrait_clipped_bottom_rows_match_reference_for_solid_and_contiguous() {
-    use dashboard_config::Geometry;
-    for contiguous in [false, true] {
-        let mut buffer = Box::<FrameBuffer>::default();
-        let mut renderer = St7789Renderer::with_geometry(&mut buffer, Geometry::Portrait);
-        let area = Rectangle::new(Point::new(237, 318), Size::new(7, 5));
-        if contiguous {
-            renderer
-                .fill_contiguous(&area, core::iter::repeat(Rgb565::GREEN))
-                .unwrap();
-        } else {
-            renderer.fill_solid(&area, Rgb565::GREEN).unwrap();
-        }
-        for y in 0..320 {
-            for x in 0..240 {
-                let at = (y * 240 + x) * 2;
-                let expected = if y >= 318 && x >= 237 {
-                    Rgb565::GREEN
-                } else {
-                    Rgb565::BLACK
-                };
-                assert_eq!(&buffer[at..at + 2], &expected.into_storage().to_be_bytes());
+    /// Solid fill handles row alignment, negative origins and overrun against a sentinel-filled independent reference.
+    ///
+    /// # Errors
+    /// Returns the first drawing or framebuffer comparison failure.
+    #[test]
+    fn solid_spans_match_nonzero_pixels_across_rows_and_alignments() -> Result<(), String> {
+        for (x, y, width, height) in [
+            (0_i32, 0_i32, 320, 1),
+            (0_i32, 1_i32, 320, 3),
+            (0_i32, 239_i32, 320, 2),
+            (-7_i32, 238_i32, 400, 9),
+            (-3_i32, -2_i32, 329, 245),
+            (1_i32, 6_i32, 1, 3),
+            (2_i32, 6_i32, 3, 3),
+            (317_i32, 237_i32, 9, 4),
+            (319_i32, 0_i32, 1, 1),
+            (3_i32, 5_i32, 126, 4),
+            (2_i32, 9_i32, 128, 3),
+        ] {
+            for color in [Rgb565::new(7, 41, 19), Rgb565::RED, Rgb565::BLUE] {
+                let mut buffer = Box::<FrameBuffer>::default();
+                buffer.fill(0xA5);
+                St7789Renderer::new(&mut buffer)
+                    .fill_solid(&Rectangle::new(Point::new(x, y), Size::new(width, height)), color)
+                    .checked()?;
+                for py in 0..HEIGHT {
+                    for px in 0..WIDTH {
+                        let inside = i64::try_from(px).checked()? >= i64::from(x)
+                            && (i64::try_from(px).checked()?) < i64::from(x) + i64::from(width)
+                            && i64::try_from(py).checked()? >= i64::from(y)
+                            && (i64::try_from(py).checked()?) < i64::from(y) + i64::from(height);
+                        let expected = if inside {
+                            color.into_storage().to_be_bytes()
+                        } else {
+                            [0xA5; 2]
+                        };
+                        let at = (py * WIDTH + px) * 2;
+                        check_eq!(
+                            buffer.get(at..at + 2).checked()?,
+                            &expected,
+                            "rect=({x},{y},{width},{height}), pixel=({px},{py}), color={color:?}"
+                        );
+                    }
+                }
             }
         }
+        Ok(())
+    }
+
+    /// Extreme/unrepresentable geometry leaves bytes unchanged and cannot even poll the supplied colour iterator.
+    ///
+    /// # Errors
+    /// Returns the first drawing or framebuffer comparison failure.
+    #[test]
+    fn unrepresentable_geometry_cannot_overflow_or_consume_unbounded_colors() -> Result<(), String> {
+        for rect in [
+            Rectangle::new(Point::new(i32::MAX, 0), Size::new(1, 1)),
+            Rectangle::new(Point::new(0, i32::MAX), Size::new(1, 1)),
+            Rectangle::new(Point::new(i32::MAX, i32::MAX), Size::new(u32::MAX, u32::MAX)),
+            Rectangle::new(Point::new(i32::MIN, i32::MIN), Size::new(u32::MAX, u32::MAX)),
+            Rectangle::new(Point::new(-1, -1), Size::new(u32::MAX, u32::MAX)),
+        ] {
+            let mut buffer = Box::new(FrameBuffer::new());
+            let mut renderer = St7789Renderer::new(&mut buffer);
+            renderer.fill_solid(&rect, Rgb565::WHITE).checked()?;
+            let mut colors = CountedColors {
+                source: Vec::new().into_iter(),
+                remaining: 0,
+            };
+            renderer.fill_contiguous(&rect, &mut colors).checked()?;
+            check_eq!(colors.remaining, 0, "invalid geometry consumed colors");
+            check!(buffer.iter().all(|byte| *byte == 0));
+        }
+        Ok(())
+    }
+
+    /// Clipped source consumption stops exactly after the final needed value or first exhaustion, without extra next
+    /// calls.
+    ///
+    /// # Errors
+    /// Returns the first drawing or framebuffer comparison failure.
+    #[test]
+    fn contiguous_fill_preserves_consumption_at_clipping_and_exhaustion_boundaries() -> Result<(), String> {
+        // An extra next(), a missing row skip, or a write after exhaustion must fail.
+        for (x, y, width, height) in [
+            (-2_i32, -1_i32, 5, 4),
+            (318_i32, 238_i32, 5, 4),
+            (-2_i32, 238_i32, 324, 4),
+            (3_i32, 7_i32, 3, 2),
+            (320_i32, 0_i32, 3, 2),
+            (0_i32, 240_i32, 3, 2),
+            (0_i32, 0_i32, 0, 2),
+        ] {
+            let source_index = |px: usize, py: usize| -> Result<Option<usize>, String> {
+                let sx = i64::try_from(px).checked()? - i64::from(x);
+                let sy = i64::try_from(py).checked()? - i64::from(y);
+                if sx >= 0 && sy >= 0 && sx < i64::from(width) && sy < i64::from(height) {
+                    return Ok(Some(usize::try_from(sy * i64::from(width) + sx).checked()?));
+                }
+                Ok(None)
+            };
+            let mut first = usize::MAX;
+            let mut required = 0;
+            for py in 0..HEIGHT {
+                for px in 0..WIDTH {
+                    if let Some(position) = source_index(px, py)? {
+                        first = first.min(position);
+                        required = required.max(position + 1);
+                    }
+                }
+            }
+            if required == 0 {
+                first = 0;
+            }
+            let color = |index: usize| -> Result<Rgb565, String> {
+                Ok(Rgb565::new(
+                    index.to_le_bytes()[0] & 31,
+                    index.checked_div(3).checked()?.to_le_bytes()[0] & 63,
+                    index.checked_div(7).checked()?.to_le_bytes()[0] & 31,
+                ))
+            };
+            for available in [
+                0,
+                first.saturating_sub(1),
+                first,
+                first + 1,
+                first + 2,
+                first + 3,
+                usize::try_from(width).checked()? - usize::from(width > 0),
+                usize::try_from(width).checked()?,
+                usize::try_from(width).checked()? + 1,
+                required.saturating_sub(1),
+                required,
+                required + 1,
+            ] {
+                let expected_calls = required.min(available + 1);
+                let mut buffer = Box::<FrameBuffer>::default();
+                buffer.fill(0xA5);
+                let palette = (0..available).map(color).collect::<Result<Vec<_>, String>>()?;
+                let mut colors = CountedColors {
+                    source: palette.into_iter(),
+                    remaining: expected_calls,
+                };
+                St7789Renderer::new(&mut buffer)
+                    .fill_contiguous(&Rectangle::new(Point::new(x, y), Size::new(width, height)), &mut colors)
+                    .checked()?;
+                check_eq!(colors.remaining, 0, "source consumption for {available} colors");
+                for py in 0..HEIGHT {
+                    for px in 0..WIDTH {
+                        let expected = source_index(px, py)?
+                            .filter(|index| *index < available)
+                            .map(color)
+                            .transpose()?
+                            .map_or([0xA5; 2], |pixel| pixel.into_storage().to_be_bytes());
+                        let at = (py * WIDTH + px) * 2;
+                        check_eq!(
+                            buffer.get(at..at + 2).checked()?,
+                            &expected,
+                            "pixel=({px},{py}), available={available}"
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Both orientations expose packed row widths and exactly bound final-row/final-pixel access in the same storage.
+    ///
+    /// # Errors
+    /// Returns the first drawing or framebuffer comparison failure.
+    #[test]
+    fn both_geometries_use_packed_rows_and_bound_last_pixel() -> Result<(), String> {
+        use dashboard_config::Geometry;
+        for geometry in Geometry::ALL {
+            let mut buffer = Box::<FrameBuffer>::default();
+            let mut renderer = St7789Renderer::with_geometry(&mut buffer, geometry);
+            check_eq!(renderer.geometry(), geometry);
+            check_eq!(
+                renderer.size(),
+                Size::new(geometry.width().into(), geometry.height().into())
+            );
+            check_eq!(
+                renderer.row_bytes_mut(0).checked()?.len(),
+                usize::from(geometry.width()) * 2
+            );
+            renderer
+                .row_bytes_mut(usize::from(geometry.height()) - 1)
+                .checked()?
+                .fill(0x55);
+            check!(renderer.row_bytes_mut(usize::from(geometry.height())).is_none());
+            renderer
+                .draw_iter([Pixel(
+                    Point::new(i32::from(geometry.width()) - 1, i32::from(geometry.height()) - 1),
+                    Rgb565::RED,
+                )])
+                .checked()?;
+            check_eq!(
+                buffer.get(buffer.len() - 2..).checked()?,
+                &Rgb565::RED.into_storage().to_be_bytes()
+            );
+            check!(
+                buffer
+                    .get(..buffer.len() - usize::from(geometry.width()) * 2)
+                    .checked()?
+                    .iter()
+                    .all(|byte| *byte == 0)
+            );
+        }
+        Ok(())
+    }
+
+    /// Solid and contiguous fills agree with independent clipping at portrait's bottom-right corner.
+    ///
+    /// # Errors
+    /// Returns the first drawing or framebuffer comparison failure.
+    #[test]
+    fn portrait_clipped_bottom_rows_match_reference_for_solid_and_contiguous() -> Result<(), String> {
+        use dashboard_config::Geometry;
+        for contiguous in [false, true] {
+            let mut buffer = Box::<FrameBuffer>::default();
+            let mut renderer = St7789Renderer::with_geometry(&mut buffer, Geometry::Portrait);
+            let area = Rectangle::new(Point::new(237, 318), Size::new(7, 5));
+            if contiguous {
+                renderer.fill_contiguous(&area, iter::repeat(Rgb565::GREEN)).checked()?;
+            } else {
+                renderer.fill_solid(&area, Rgb565::GREEN).checked()?;
+            }
+            for y in 0..320 {
+                for x in 0..240 {
+                    let at = (y * 240 + x) * 2;
+                    let expected = if y >= 318 && x >= 237 {
+                        Rgb565::GREEN
+                    } else {
+                        Rgb565::BLACK
+                    };
+                    check_eq!(
+                        buffer.get(at..at + 2).checked()?,
+                        &expected.into_storage().to_be_bytes()
+                    );
+                }
+            }
+        }
+        Ok(())
     }
 }
