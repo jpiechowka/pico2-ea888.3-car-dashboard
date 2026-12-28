@@ -195,7 +195,10 @@ four other vtable targets, including the independent `usize` formatters.
 The first twelve Windows/Linux links and four clean Linux archive links
 yielded the same 5,048 B configuration sum. The hosted Longan run exposed
 one more complete tuple. All four entries must still match in type, owner,
-length and frame size. All 384 targeted deletion, duplicate, frame-growth and
+length and frame size. The BLE target benchmark has a separate linked batch
+marker. Its formatters can originate in the application or the radio library.
+The additional clean Linux benchmark image passes with the same bound.
+All 384 targeted deletion, duplicate, frame-growth and
 body-size mutations failed. Rebuild historical captures to produce receipts
 under the updated accounting. Do not edit their saved measurements.
 
@@ -203,7 +206,7 @@ The local symbol index must distinguish raw function entries before forming
 a dictionary. Repeated local ARM mapping symbols remain valid. Dropping both
 Longan formatter entries previously reduced the accepted boot bound by 32 B.
 The revised checks reject this mutation, duplicate function names and a
-disagreement between image and selected backend. All 94 focused image and
+disagreement between image and selected backend. All 95 focused image and
 boot tests passed in normal and optimized Python. These bounds describe the
 reviewed named paths. Physical high-water use, IRQ timing and instruction-level
 closure remain unverified.

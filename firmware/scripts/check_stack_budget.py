@@ -282,7 +282,7 @@ _DECEMBER_DEBUG = frozenset(
 # owners. Count it once at its actual address even when that owner is not
 # dashboard_config. Require a reviewed complete owner tuple in b/h/t/u order.
 _PRIMITIVE_FORMAT = re.compile(
-    r"_RNvXs1g_NtCs_4core3fmtR([bhtu])NtB6_5Debug3fmtCs_(5pico2|14dashboard_core|16dashboard_config)"
+    r"_RNvXs1g_NtCs_4core3fmtR([bhtu])NtB6_5Debug3fmtCs_(5pico2|12trouble_host|14dashboard_core|16dashboard_config)"
 )
 _PRIMITIVE_BOUNDS = {"b": (38, 0), "h": (288, 32), "t": (272, 32), "u": (16, 0)}
 # ConfigError and ValidationError also reference these four formatting
@@ -294,12 +294,20 @@ _SHARED_DEBUG_FRAMES = {
     "_RNvXsR_NtCs_4core6optionINtB5_6OptionhENtNtB7_3fmt5Debug3fmtCs_5pico2": (82, 24),
     "_RNvXsR_NtCs_4core6optionINtB5_6OptiontENtNtB7_3fmt5Debug3fmtCs_5pico2": (82, 24),
 }
-_FORMAT_OWNERS = {"5pico2": "p", "14dashboard_core": "c", "16dashboard_config": "d"}
+_FORMAT_OWNERS = {
+    "5pico2": "p",
+    "12trouble_host": "r",
+    "14dashboard_core": "c",
+    "16dashboard_config": "d",
+}
 # Separate archive paths and hosted LTO can select different copies even
 # for one backend. Each tuple still requires all four exact specializations
 # and all their body lengths and frame sizes. No missing entry is optional.
 _REVIEWED_OWNERS = {
     "ble-obd": {"pcpp", "dddd", "dcdd"},
+    # The benchmark also links the fixture and batch functions. The u8
+    # formatter can be emitted in trouble-host, but its body/frame are fixed.
+    "ble-bench": {"pcpp", "pppp", "prpp"},
     "longan-rx12": {"dcdc", "dddd", "pppc", "pcpc"},
     "local": {"pppd", "pcpd"},
 }
@@ -388,9 +396,14 @@ def _december_configuration_frames(functions: FunctionTable, sizes: FrameSizes) 
     backend = _configuration_backend(functions)
     require(shared == _SHARED_DEBUG_FRAMES.keys(), "missing shared config formatter")
     owners = "".join(primitive_owners.get(tag, "?") for tag in "bhtu")
+    profile = backend
+    if backend == "ble-obd" and any(
+        "5pico29profiling12target_bench5batch" in name for name in functions
+    ):
+        profile = "ble-bench"
     require(
-        owners in _REVIEWED_OWNERS[backend],
-        f"unreviewed or missing {backend} primitive formatters: {owners}",
+        owners in _REVIEWED_OWNERS[profile],
+        f"unreviewed or missing {profile} primitive formatters: {owners}",
     )
     require(debug == _DECEMBER_DEBUG, "unreviewed or missing config formatters for " + backend)
     startup_frames(functions, sizes)

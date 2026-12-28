@@ -110,7 +110,12 @@ class StackBudget(unittest.TestCase):
         for i, (tag, owner, length, frame) in enumerate(
             zip("bhtu", owners, (38, 288, 272, 16), (0, 32, 32, 0), strict=True)
         ):
-            crate = {"p": "5pico2", "c": "14dashboard_core", "d": "16dashboard_config"}[owner]
+            crate = {
+                "p": "5pico2",
+                "c": "14dashboard_core",
+                "d": "16dashboard_config",
+                "r": "12trouble_host",
+            }[owner]
             name = f"_RNvXs1g_NtCsLocal_4core3fmtR{tag}NtB6_5Debug3fmtCsTarget_{crate}"
             address = 0x30000000 + 512 * i
             functions[name] = (address | 1, length, 1)
@@ -202,6 +207,26 @@ class StackBudget(unittest.TestCase):
                 profile[radio] = (0x10000003, 2, 1)
                 with self.assertRaises(AssertionError):
                     configuration_frames(profile, metadata)
+
+    def test_ble_bench_debug_symbols_do_not_qualify_an_ordinary_ble_image(self) -> None:
+        """A bench-only emitter requires the linked batch and all four real bodies."""
+        functions, sizes = self.december_fixture()
+        for owners in ("pcpp", "prpp", "pppp"):
+            profile = {n: row for n, row in functions.items() if "CsTarget_" not in n}
+            tags = self.add_primitive_formatters(profile, sizes, owners)
+            if owners != "pcpp":
+                with self.assertRaisesRegex(AssertionError, "unreviewed or missing ble-obd"):
+                    configuration_frames(profile, sizes)
+            profile["_RNvNtNtCsTest_5pico29profiling12target_bench5batch"] = (0x10000009, 4, 1)
+            self.assertEqual(configuration_frames(profile, sizes), 5048)
+            for tag in tags:
+                with self.subTest(owners=owners, tag=tag), self.assertRaises(AssertionError):
+                    configuration_frames({n: row for n, row in profile.items() if n != tag}, sizes)
+                address, length, section = profile[tag]
+                with self.assertRaisesRegex(AssertionError, "primitive formatter changed"):
+                    configuration_frames(profile | {tag: (address, length + 2, section)}, sizes)
+                with self.assertRaisesRegex(AssertionError, "primitive formatter changed"):
+                    configuration_frames(profile, sizes | {address & ~1: sizes[address & ~1] + 4})
 
     def test_unreviewed_complete_formatter_set_still_fails(self) -> None:
         """Even equal total frame bytes cannot qualify a foreign formatter set."""
