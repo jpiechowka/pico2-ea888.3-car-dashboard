@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import NotRequired, TypeAlias, TypedDict
 from config_build_source import SourceContext, inspect_source_context
 from elf_image import InspectableImage
+import hashlib
 import re
 import struct
 from validation import require
@@ -475,6 +476,27 @@ _BENCH_SYMBOL = re.compile(
 )
 
 
+def _report_section(elf: InspectableImage) -> tuple[int, int, int]:
+    """Return unique section index, address and size of nonloaded log metadata."""
+    sections = [
+        (index, section) for index, name, section in elf.section_entries if name == ".defmt"
+    ]
+    require(len(sections) == 1, "missing or ambiguous defmt report section")
+    section_index, section = sections[0]
+    _, kind, flags, base, offset, length, *_ = section
+    require(
+        kind == 1 and not flags & 2 and offset + length <= len(elf.data),
+        "invalid defmt report section",
+    )
+    for segment, start, _, _, size, _, _, _ in elf.segments:
+        if segment == 1 and size:
+            require(
+                offset + length <= start or start + size <= offset,
+                "defmt report section overlaps a LOAD segment",
+            )
+    return section_index, base, length
+
+
 def _check_benchmark_reports(elf: InspectableImage) -> None:
     """Bind the compiled report set to the batch independently of any captured recipe."""
     batch = _benchmark_linked(elf.functions)
@@ -482,22 +504,7 @@ def _check_benchmark_reports(elf: InspectableImage) -> None:
     if batch is None:
         require(not records, "benchmark reports without a linked batch")
         return
-    sections = [
-        (index, section) for index, name, section in elf.section_entries if name == ".defmt"
-    ]
-    require(len(sections) == 1, "missing or ambiguous benchmark report section")
-    section_index, section = sections[0]
-    _, kind, flags, base, offset, length, *_ = section
-    require(
-        kind == 1 and not flags & 2 and offset + length <= len(elf.data),
-        "invalid benchmark report section",
-    )
-    for segment, start, _, _, size, _, _, _ in elf.segments:
-        if segment == 1 and size:
-            require(
-                offset + length <= start or start + size <= offset,
-                "benchmark report section overlaps a LOAD segment",
-            )
+    section_index, base, length = _report_section(elf)
     values: set[int] = set()
     seen: set[str] = set()
     for symbol, value, width, info, index in records:
@@ -542,11 +549,74 @@ _PAIRED_OWNERS = {
 # These are image identities, not additional terms in the stack sum. The task
 # and constructor paths below already count their own live frames. Keep the
 # full function tails to distinguish sibling poll and completion boundaries.
+_JOIN_POLL = "00E0NCNvB4e_4host0ENtNtNtCs_4core6future6future6Future4pollB4i_"
+# The poll and RX functions must come from the same logging configuration.
+# Index exact layouts by benchmark presence, .defmt size, and SHA-256 of
+# the linked debug/info/warn names with their numeric slots. A symbol move
+# changes log decoding even if all the strings themselves are unchanged.
+_FILTERED_RADIO = ((15428, 3488), (14452, 880))
+_DEBUG_RADIO = ((15812, 3480), (14796, 928))
+_RADIO_LAYOUTS = {
+    (
+        False,
+        262,
+        "4e649810432de0f99790d117201ba637a3542dc4bc985948c4fcbcb758b5c68d",
+    ): _FILTERED_RADIO,
+    (
+        True,
+        269,
+        "14dee2614807381a2d96ee5ef502b11332560e1584f033e63bbf32ef7d35fbb1",
+    ): _FILTERED_RADIO,
+    (False, 349, "11bb98f2ea7cf3adfb0c3a54f3fd331a37842b7748de6d33e838a9a9b031ab1e"): _DEBUG_RADIO,
+    (True, 355, "99709713a950dd03bb0cb6031839f578c3dbf4465162be7c84ea869a84985565"): _DEBUG_RADIO,
+}
+_RADIO_LOG = re.compile(r'^\{"package":"(?:cyw43|trouble-host)","tag":"defmt_(?:debug|info|warn)",')
+
+
+def _radio_log_identity(elf: InspectableImage) -> tuple[tuple[int, int], tuple[int, int]]:
+    """Bind the matching poll and RX pair to independently emitted one-byte records."""
+    index, base, length = _report_section(elf)
+    require(base == 0, "relocated radio report section")
+    slots: dict[int, str] = {}
+    names: set[str] = set()
+    for name, value, width, info, owner in elf.symbol_entries:
+        if not _RADIO_LOG.match(name):
+            continue
+        require(
+            len(names) < 140
+            and len(name) <= 256
+            and owner == index
+            and width == 1
+            and info == 17
+            and value not in slots
+            and base <= value < base + length
+            and name not in names
+            and name.isascii()
+            and "\n" not in name
+            and "\r" not in name,
+            "inconsistent radio report",
+        )
+        slots[value] = name
+        names.add(name)
+    require(len(names) in (70, 140), "missing or unexpected radio reports")
+    for name, start, width, _, owner in elf.symbol_entries:
+        if owner == index and width and name not in names:
+            require(
+                all(value < start or value >= start + width for value in slots),
+                "overlapping radio report",
+            )
+    encoded = "\n".join(f"{slot}:{name}" for slot, name in sorted(slots.items()))
+    digest = hashlib.sha256(encoded.encode("ascii")).hexdigest()
+    result = _RADIO_LAYOUTS.get((_benchmark_linked(elf.functions) is not None, length, digest))
+    if result is None:
+        raise AssertionError("unreviewed radio logging identity")
+    return result
+
+
 _RADIO_MARKERS = {
     "0E14write_in_placeNCNvB1a_10radio_task0EB1e_": (64, 80),
     "00E0E11take_outputB4k_": (50, 8),
     "0E4pollB1a_": (4374, 776),
-    "00E0NCNvB4e_4host0ENtNtNtCs_4core6future6future6Future4pollB4i_": (15428, 3488),
 }
 _LONGAN_MARKERS = {
     "E10boot_eventB1i_": (512, 56),
@@ -561,7 +631,12 @@ _LONGAN_MARKERS = {
 
 
 def _check_paired_emitters(
-    functions: FunctionTable, sizes: FrameSizes, backend: str, owners: str, batch: str | None
+    functions: FunctionTable,
+    sizes: FrameSizes,
+    backend: str,
+    owners: str,
+    batch: str | None,
+    image: InspectableImage | None,
 ) -> None:
     """Bind b/h/t/u copies to the linked publisher, backend and library crates."""
     snapshots = [m for name in functions if (m := _SNAPSHOT_OWNER.fullmatch(name))]
@@ -601,10 +676,16 @@ def _check_paired_emitters(
     require(len(core) == 1, "missing or ambiguous formatter core")
     boundary(f"_RNvNtNt{core[0]}3str8converts9from_utf8", (550, 32))
 
+    radio = backend == "ble-obd"
     if backend != "local":
-        radio = backend == "ble-obd"
         marker = _BLE_TASK if radio else _LONGAN_PORT
-        expected = _RADIO_MARKERS if radio else _LONGAN_MARKERS
+        # A standalone function-table replay has no independent report evidence.
+        # It can check the original filtered fixture only. Every ELF admission
+        # supplies its own image and must match its actual logging identity.
+        expected = _LONGAN_MARKERS
+        if radio:
+            poll, rx = _radio_log_identity(image) if image is not None else _FILTERED_RADIO
+            expected = _RADIO_MARKERS | {_JOIN_POLL: poll}
         token = pico + marker.removeprefix("5pico2")
         if radio:
             token += "32___radio_task_task_inner_function"
@@ -620,7 +701,7 @@ def _check_paired_emitters(
             boundary(name, expected[key])
             seen.add(key)
         require(seen == expected.keys(), "missing dashboard transport markers")
-    if backend == "ble-obd":
+    if radio:
         for crate in (
             "16embassy_executor",
             "15embassy_futures",
@@ -639,7 +720,7 @@ def _check_paired_emitters(
         trouble = re.search(r"Cs[A-Za-z0-9]+_12trouble_host4host", runner)
         if trouble is None:
             raise AssertionError("missing formatter radio owner")
-        boundary(runner, (14452, 880))
+        boundary(runner, rx)
         emitters["r"] = trouble[0].removesuffix("4host")
     for tag, owner in zip("bhtu", owners, strict=True):
         expected_name = f"_RNvXs1g_Nt{core[0]}3fmtR{tag}NtB6_5Debug3fmt{emitters[owner]}"
@@ -647,7 +728,10 @@ def _check_paired_emitters(
 
 
 def _december_configuration_frames(
-    functions: FunctionTable, sizes: FrameSizes, context: SourceContext | None
+    functions: FunctionTable,
+    sizes: FrameSizes,
+    context: SourceContext | None,
+    image: InspectableImage | None,
 ) -> int:
     """Sum every reviewed configuration, formatting and UTF-8 frame, even siblings.
 
@@ -779,7 +863,7 @@ def _december_configuration_frames(
         )
         captured_bench = True
     if paired and context is not None:
-        _check_paired_emitters(functions, sizes, backend, owners, batch)
+        _check_paired_emitters(functions, sizes, backend, owners, batch, image)
     require(
         owners in _REVIEWED_OWNERS[profile]
         or captured_ordinary
@@ -801,7 +885,11 @@ def _current_validator(functions: FunctionTable) -> bool:
 
 
 def configuration_frames(
-    functions: FunctionTable, sizes: FrameSizes, *, context: SourceContext | None = None
+    functions: FunctionTable,
+    sizes: FrameSizes,
+    *,
+    context: SourceContext | None = None,
+    image: InspectableImage | None = None,
 ) -> int:
     """Reviewed slot call tree, with sibling branches taking their maximum.
 
@@ -812,7 +900,7 @@ def configuration_frames(
     This is intentionally a named-path gate, not an instruction decoder.
     """
     if _current_validator(functions):
-        return _december_configuration_frames(functions, sizes, context)
+        return _december_configuration_frames(functions, sizes, context, image)
 
     covered: set[str] = set()
 
@@ -1358,7 +1446,7 @@ def check(elf: InspectableImage, headroom: int, source_context: object = None) -
     dashboard = task("dashboard_task_task")
     acquisition = task("acquisition_task_task")
     initializer = selected(lambda n: "view_config" in n and "initialize" in n, True)
-    configuration = configuration_frames(elf.functions, sizes, context=source_context)
+    configuration = configuration_frames(elf.functions, sizes, context=source_context, image=elf)
     constructor = constructor_frames(elf.functions, sizes)
     snapshots = publication_frames(elf.functions, sizes)
     # 1024 includes resident executor/entry frames, ordinary constructors'

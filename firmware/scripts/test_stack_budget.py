@@ -453,6 +453,10 @@ class StackBudget(unittest.TestCase):
                             configuration_frames(
                                 bench, frames | {entry & ~1: 0}, context=bench_context
                             )
+                if backend == "ble-obd":
+                    self.check_radio_layouts(profile, sizes, paired)
+                    if placement == "drdc":
+                        self.check_radio_layouts(bench, frames, bench_context)
                 for wrong in (
                     captured(features, None),
                     captured(features, True),
@@ -502,6 +506,92 @@ class StackBudget(unittest.TestCase):
                         configuration_frames(
                             profile, sizes | {entry & ~1: sizes[entry & ~1] + 8}, context=paired
                         )
+
+    def check_radio_layouts(
+        self,
+        profile: dict[str, tuple[int, int, int]],
+        sizes: dict[int, int],
+        recipe: SourceContext,
+    ) -> None:
+        """Neither poll, RX, nor log evidence can independently change the selected layout."""
+        from image_test_support import ImageFixture
+
+        # Substitute only the log decoder. The owner, frame, profile, workload
+        # and recipe checks below run unchanged for every combination.
+        debug = ((15812, 3480), (14796, 928))
+        filtered = ((15428, 3488), (14452, 880))
+        (poll,) = (name for name in profile if "radio_task_task" in name and "4Join" in name)
+        (rx,) = (name for name in profile if "8RxRunner" in name and "9run_inner" in name)
+        for mask in range(32):
+            functions = profile.copy()
+            frames_by_address = sizes.copy()
+            for field, name, length, frame in ((1, poll, 15812, 3480), (4, rx, 14796, 928)):
+                entry, old, section = functions[name]
+                if mask & field:
+                    functions[name] = (entry, length, section)
+                else:
+                    self.assertNotEqual(length, old)
+                if mask & (field << 1):
+                    frames_by_address[entry & ~1] = frame
+            image = ImageFixture(functions=functions)
+            with (
+                self.subTest(layout=mask),
+                patch(
+                    "check_stack_budget._radio_log_identity",
+                    return_value=debug if mask & 16 else filtered,
+                ) as labels,
+            ):
+                if mask in (0, 31):
+                    self.assertEqual(
+                        configuration_frames(
+                            functions, frames_by_address, context=recipe, image=image
+                        ),
+                        5048,
+                    )
+                else:
+                    with self.assertRaisesRegex(AssertionError, "changed formatter boundary"):
+                        configuration_frames(
+                            functions, frames_by_address, context=recipe, image=image
+                        )
+                labels.assert_called_once_with(image)
+
+    def test_radio_reports_are_independent_bounded_symbols(self) -> None:
+        """Bad tag sets, coincident addresses and foreign symbols cannot supply radio evidence."""
+        from check_stack_budget import _radio_log_identity
+        from image_test_support import ImageFixture
+
+        section = (0, 1, 0x200000, 0, 16, 300, 0, 0, 1, 0)
+        reports = [
+            (f'{{"package":"cyw43","tag":"defmt_warn","data":"test{n}"}}', n, 1, 17, 1)
+            for n in range(70)
+        ]
+        image = ImageFixture(
+            data=bytes(316), section_entries=[(1, ".defmt", section)], symbol_entries=reports
+        )
+        with self.assertRaisesRegex(AssertionError, "unreviewed radio logging identity"):
+            _radio_log_identity(image)
+        image.symbol_entries = reports[:-1]
+        with self.assertRaisesRegex(AssertionError, "missing or unexpected"):
+            _radio_log_identity(image)
+        tag = reports[0][0]
+        for altered in [
+            (tag, 1, 1, 17, 1),
+            (tag, 300, 1, 17, 1),
+            (tag, 0, 2, 17, 1),
+            (tag, 0, 1, 17, 2),
+            (tag, 0, 1, 16, 1),
+            (tag + "\n", 0, 1, 17, 1),
+            (reports[1][0], 0, 1, 17, 1),
+        ]:
+            image.symbol_entries = [altered, *reports[1:]]
+            with (
+                self.subTest(altered=altered),
+                self.assertRaisesRegex(AssertionError, "inconsistent radio report"),
+            ):
+                _radio_log_identity(image)
+        image.symbol_entries = [*reports, ("unrelated", 40, 2, 17, 1)]
+        with self.assertRaisesRegex(AssertionError, "overlapping radio report"):
+            _radio_log_identity(image)
 
     def test_paired_linux_benchmark_retains_trouble_host_byte_formatter(self) -> None:
         """A drdd benchmark needs the captured mode, matching publisher and all frame evidence."""
