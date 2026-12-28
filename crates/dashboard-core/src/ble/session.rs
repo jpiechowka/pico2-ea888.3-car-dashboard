@@ -21,6 +21,7 @@ use core::{fmt, mem};
 use heapless::Vec;
 
 use super::elm;
+use crate::diagnostics::obd::Payload;
 use crate::diagnostics::request::{Reply, Request};
 
 /// Maximum accepted bytes in one ingress notification.
@@ -168,12 +169,10 @@ impl QualifiedRead {
     /// ```
     #[inline]
     pub const fn synthetic_obd(pid: u8) -> Result<Self, Error> {
-        let width = match pid {
-            0 | 0x20 | 0x40 => 4,
-            5 | 0x0F | 0x5C => 1,
-            0x42 => 2,
-            _ => return Err(Error::Unqualified),
+        let Some(layout) = Payload::for_pid(pid) else {
+            return Err(Error::Unqualified);
         };
+        let width = layout.width();
         Ok(Self {
             request: Request::Obd(pid),
             width,
@@ -1321,6 +1320,47 @@ mod tests {
             Some((tx.token, true)),
             "acknowledged request must remain active until the prompt"
         );
+        Ok(())
+    }
+
+    /// Compare synthetic admission and the real bounded decoder for every PID and DLC-sized prefix.
+    ///
+    /// # Errors
+    ///
+    /// Return a diagnostic for a widened read scope, wrong reply width or changed error precedence.
+    #[test]
+    fn synthetic_reads_match_only_the_reviewed_payloads() -> Result<(), String> {
+        for pid in u8::MIN..=u8::MAX {
+            let expected = match pid {
+                0 | 0x20 | 0x40 => Some(4_u8),
+                5 | 0x0F | 0x5C => Some(1_u8),
+                0x42 => Some(2_u8),
+                _ => None,
+            };
+            let admitted = QualifiedRead::synthetic_obd(pid);
+            check_eq!(admitted.map(|read| read.width), expected.ok_or(Error::Unqualified));
+            for len in 0_u8..=8 {
+                let bytes = [0xAA; 8];
+                let data = bytes.get(..usize::from(len)).checked()?;
+                let outcome = obd::decode(pid, data);
+                match expected {
+                    None => check_eq!(outcome, Err(obd::DecodeError::UnqualifiedPid)),
+                    Some(required) if len == required => {
+                        check_eq!(admitted.checked()?.request(), Request::Obd(pid));
+                        match outcome.checked()? {
+                            Decoded::Quantity(value) => {
+                                check!(value.value().is_finite());
+                            }
+                            Decoded::Supported { base, bits } => {
+                                check_eq!(base, pid);
+                                check_eq!(bits, 0xAAAA_AAAA);
+                            }
+                        }
+                    }
+                    Some(_) => check_eq!(outcome, Err(obd::DecodeError::Length)),
+                }
+            }
+        }
         Ok(())
     }
 
