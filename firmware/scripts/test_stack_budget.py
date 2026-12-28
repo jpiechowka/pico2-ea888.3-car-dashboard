@@ -176,9 +176,11 @@ class StackBudget(unittest.TestCase):
             (radio, "pcpp"),
             (radio, "dddd"),
             (radio, "dcdd"),
+            (radio, "drdd"),
             (longan, "pppd"),
             (longan, "pppc"),
             (longan, "pcpc"),
+            (longan, "pcpd"),
             (longan, "dcdc"),
             (longan, "dddd"),
             ("", "pppd"),
@@ -214,6 +216,31 @@ class StackBudget(unittest.TestCase):
                 profile[radio] = (0x10000003, 2, 1)
                 with self.assertRaises(AssertionError):
                     configuration_frames(profile, metadata)
+
+    def test_linux_emission_does_not_transfer_between_backends(self) -> None:
+        """A Longan pcpd observation cannot admit the four ordinary BLE drdd bodies or vice versa."""
+        functions, sizes = self.december_fixture()
+        radio = "5pico25tasks3ble17___radio_task_task"
+        longan = "5pico27drivers6longan12HardwarePort"
+        marker = "_RNvNtNtCsTest_5pico29profiling12target_bench5batch"
+        shared = {n: row for n, row in functions.items() if "CsTarget_" not in n and n != radio}
+        for owners, transport, benchmark in (
+            ("pcpd", radio, False),
+            ("drdd", longan, False),
+            ("drdd", radio, True),
+            ("drdd", "", False),
+        ):
+            profile = shared.copy()
+            if transport:
+                profile[transport] = (0x10000003, 2, 1)
+            if benchmark:
+                profile[marker] = (0x10000009, 220, 1)
+            self.add_primitive_formatters(profile, sizes, owners)
+            with (
+                self.subTest(owners=owners, transport=transport, benchmark=benchmark),
+                self.assertRaisesRegex(AssertionError, "primitive formatters"),
+            ):
+                configuration_frames(profile, sizes)
 
     def test_ble_bench_debug_symbols_do_not_qualify_an_ordinary_ble_image(self) -> None:
         """A bench-only emitter requires the linked batch and all four real bodies."""

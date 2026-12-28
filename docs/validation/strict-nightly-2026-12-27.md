@@ -443,3 +443,25 @@ Static RAM 457,624 B, headroom 66,664 B. Named bounds in bytes were
 6,104 boot, 18,840 construction, 11,096 runtime, 27,864 dashboard and
 21,008 radio. The artifact tests rejected 98 modifications. No physical
 validation, firmware transfer or ECU interaction was performed.
+
+### Linux release follow-up
+
+[Run 52222437393](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/actions/runs/52222437393)
+passed the previously failing CPU280 profile and rejected Longan with
+`pcpd`. The latter reproduced from the Git archive at the hosted path.
+A second checkout emitted `drdd` in ordinary BLE. Pinned LLVM comparisons
+matched the four formatter bodies and the snapshot implementation for
+all 15 Linux links after resolving addresses. Each passed the practical
+check with offline source and feature pairings. Their boot bound stayed
+at 6,104 B. Comparing every formatter combination across the four profiles
+changed two of 1,024 decisions, precisely those observed cases. The tests
+also rejected 720 formatter mutations, 42 benchmark faults and 30 profile
+mismatches. All 58 stack tests passed under normal and optimized Python.
+Replaying the retained 280/70 dashboard with its original sidecar reproduced
+the entire admission record. No firmware or memory limit changed.
+
+At `584e153c`, 28 of 31 Windows prerequisites passed. The executed jobs
+reported 6,643 distinct Clippy locations and 825 missing example locations
+after grouping repeated diagnostics by package, message, lint and source spans.
+These counts cover executed configurations only. The remaining 49,485 jobs
+were unverified. No exception was granted.

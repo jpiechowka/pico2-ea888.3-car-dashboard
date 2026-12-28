@@ -351,11 +351,12 @@ _FORMAT_OWNERS = {
 # for one backend. Each tuple still requires all four exact specializations
 # and all their body lengths and frame sizes. No missing entry is optional.
 _REVIEWED_OWNERS = {
-    "ble-obd": {"pcpp", "dddd", "dcdd"},
-    # The benchmark also links the fixture and batch functions. The u8
-    # formatter can be emitted in trouble-host, but its body/frame are fixed.
+    # Both radio modes may place the u8 adapter in trouble-host. Keep the
+    # observed full tuples separate even when one specialization is shared.
+    "ble-obd": {"pcpp", "dddd", "dcdd", "drdd"},
+    # The benchmark additionally requires the corresponding batch function.
     "ble-bench": {"pcpp", "pppp", "prpp"},
-    "longan-rx12": {"dcdc", "dddd", "pppc", "pcpc", "pppd"},
+    "longan-rx12": {"dcdc", "dddd", "pppc", "pcpc", "pppd", "pcpd"},
     "local": {"pppd", "pcpd", "dcdd", "dddd"},
 }
 
