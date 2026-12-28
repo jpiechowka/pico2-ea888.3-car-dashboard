@@ -1,6 +1,11 @@
 //! Preserve actual and expected observations and return the first mismatch.
+extern crate alloc;
+
 use core::fmt::Debug;
 use core::panic::Location;
+
+use self::alloc::format;
+use self::alloc::string::String as FixtureMessage;
 
 /// Extract the value required by a fixture, retaining a diagnostic on failure.
 pub(crate) trait Checked {
@@ -13,7 +18,7 @@ pub(crate) trait Checked {
     /// # Errors
     /// Reports an absent value or the operation's original diagnostic at the caller.
     #[track_caller]
-    fn checked(self) -> Result<Self::Value, String>;
+    fn checked(self) -> Result<Self::Value, FixtureMessage>;
 }
 
 impl<Value, Failure> Checked for Result<Value, Failure>
@@ -30,7 +35,7 @@ where
     /// Formats a rejected operation with the location that required success.
     #[track_caller]
     #[inline]
-    fn checked(self) -> Result<Value, String> {
+    fn checked(self) -> Result<Value, FixtureMessage> {
         let caller = Location::caller();
         self.map_err(|error| format!("{caller}: fixture operation failed: {error:?}"))
     }
@@ -47,7 +52,7 @@ impl<Value> Checked for Option<Value> {
     /// Reports the caller location when the element is missing.
     #[track_caller]
     #[inline]
-    fn checked(self) -> Result<Value, String> {
+    fn checked(self) -> Result<Value, FixtureMessage> {
         let caller = Location::caller();
         self.ok_or_else(|| format!("{caller}: required fixture element is missing"))
     }

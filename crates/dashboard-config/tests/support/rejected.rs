@@ -1,6 +1,11 @@
 //! Preserve unexpected success details when testing rejection paths.
+extern crate alloc;
+
 use core::fmt::Debug;
 use core::panic::Location;
+
+use self::alloc::format;
+use self::alloc::string::String as FixtureMessage;
 
 /// Require a rejection before inspecting the diagnostic.
 pub(crate) trait Rejected {
@@ -13,7 +18,7 @@ pub(crate) trait Rejected {
     /// # Errors
     /// Reports the caller and unexpected successful value when admission succeeded.
     #[track_caller]
-    fn rejected(self) -> Result<Self::Failure, String>;
+    fn rejected(self) -> Result<Self::Failure, FixtureMessage>;
 }
 
 impl<Value, Failure> Rejected for Result<Value, Failure>
@@ -30,7 +35,7 @@ where
     /// Includes unexpected success and the caller that required failure.
     #[track_caller]
     #[inline]
-    fn rejected(self) -> Result<Failure, String> {
+    fn rejected(self) -> Result<Failure, FixtureMessage> {
         match self {
             Err(failure) => Ok(failure),
             Ok(value) => Err(format!("{}: expected rejection, got {value:?}", Location::caller())),
