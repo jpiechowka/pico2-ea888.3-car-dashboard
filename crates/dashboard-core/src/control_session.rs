@@ -52,7 +52,7 @@ pub struct ControlEffects {
 /// See [missing encoder metadata](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/control_session.rs).
 fn count(observation: Option<Observation>) -> u32 { observation.map_or(0, |event| event.events.max(1)) }
 
-/// Accept a nonempty `event` only through the end of the `now_ms` bucket.
+/// Return true for a nonempty ordered `event` through the end of the `now_ms` bucket.
 /// Sub-millisecond input and render clocks differ in precision. See
 /// [current bucket recovery](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/control_session.rs).
 const fn timely(
@@ -141,7 +141,7 @@ impl ControlSession {
     /// ```
     #[must_use = "retain the session for later observations"]
     #[inline]
-    pub fn new(
+    pub const fn new(
         config: &ValidatedConfig,
         fps: FpsMode,
         boost_psi: bool,
@@ -606,7 +606,8 @@ impl ControlSession {
     }
 
     /// Apply `delta` detents and `presses` at `now` ms for `page`. Publish a popup only
-    /// when the backlight accepted a change. See [saturated clicks](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/control_session.rs).
+    /// when the backlight accepted a change and return whether it did so.
+    /// See [saturated clicks](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/control_session.rs).
     fn brightness(
         &mut self,
         page: Page,

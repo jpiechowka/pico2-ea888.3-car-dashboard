@@ -22,6 +22,19 @@ future or return its lease. The application stops on a protocol/transfer fault;
 independent watchdog recovery is described in `progress-recovery.md`. The HAL's synchronous
 BSY and abort loops cannot be preempted by an async timeout.
 
+## Offline transfer checks
+
+`display::transfer::WireCapture` records the MOSI byte stream in a caller-supplied
+slice. A full landscape window uses 11 command/address bytes and 153,600 RGB565
+bytes. A mode change adds two bytes. Each call reserves its complete operation
+before copying. On a returned payload error, `flush_plan` deasserts selection and
+leaves the already recorded prefix available. `host/tests/panel_transfer.rs`
+checks capacity, framing, replay order, caller-visible cleanup and partial failures.
+The model records no pin timing and requires no new allocation in firmware.
+A [first poll](https://doc.rust-lang.org/core/future/trait.Future.html#tymethod.poll)
+can finish immediately. Only the synchronous replay tests may discard wakeups
+using [Waker::noop](https://doc.rust-lang.org/core/task/struct.Waker.html#method.noop).
+
 ## Source cross-check, 11 October 2026
 
 - PIM715 is a 320 x 240 ST7789V panel according to its

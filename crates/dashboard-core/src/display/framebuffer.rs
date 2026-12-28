@@ -107,7 +107,7 @@ impl DerefMut for FrameBuffer {
 ///
 /// A one-pixel rectangle starting at `i32::MAX` consumes no colors.
 /// See [`portrait_edges_preserve_neighbors_and_source_position`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/display/framebuffer.rs).
-fn representable_rectangle(area: &Rectangle) -> bool {
+const fn representable_rectangle(area: &Rectangle) -> bool {
     // embedded-graphics first adds size, then subtracts one for the inclusive
     // bottom-right corner. That intermediate must also fit in i32.
     // Reject invalid geometry before calling its intersection/row helpers.

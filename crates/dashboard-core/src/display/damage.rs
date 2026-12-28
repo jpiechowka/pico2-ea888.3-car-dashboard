@@ -118,7 +118,7 @@ impl Region {
     ///
     /// The bottom-right portrait pixel starts at column 239.
     /// See [`every_region_origin_preserves_orientation_stride_and_inclusive_addresses`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/panel_damage.rs).
-    fn x(self) -> u16 {
+    const fn x(self) -> u16 {
         match self.geometry() {
             Geometry::Landscape => self.long_origin(),
             Geometry::Portrait => u16::from(self.short_origin),
@@ -129,7 +129,7 @@ impl Region {
     ///
     /// The bottom-right landscape pixel starts at row 239.
     /// See [`every_region_origin_preserves_orientation_stride_and_inclusive_addresses`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/panel_damage.rs).
-    fn y(self) -> u16 {
+    const fn y(self) -> u16 {
         match self.geometry() {
             Geometry::Landscape => u16::from(self.short_origin),
             Geometry::Portrait => self.long_origin(),
@@ -140,7 +140,7 @@ impl Region {
     ///
     /// From portrait column 239, the remaining width is one pixel.
     /// See [`every_region_origin_preserves_orientation_stride_and_inclusive_addresses`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/panel_damage.rs).
-    fn width(self) -> u16 {
+    const fn width(self) -> u16 {
         match self.geometry() {
             Geometry::Landscape => self.long_extent,
             Geometry::Portrait => u16::from(self.short_extent),
@@ -151,7 +151,7 @@ impl Region {
     ///
     /// From landscape row 239, the remaining height is one pixel.
     /// See [`every_region_origin_preserves_orientation_stride_and_inclusive_addresses`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/panel_damage.rs).
-    fn height(self) -> u16 {
+    const fn height(self) -> u16 {
         match self.geometry() {
             Geometry::Landscape => u16::from(self.short_extent),
             Geometry::Portrait => self.long_extent,
@@ -302,7 +302,7 @@ impl Region {
     /// ```
     #[inline]
     #[must_use = "Supply both inclusive column addresses to the panel"]
-    pub fn columns(self) -> [[u8; 2]; 2] {
+    pub const fn columns(self) -> [[u8; 2]; 2] {
         [
             self.x().to_be_bytes(),
             self.x().strict_add(self.width()).strict_sub(1).to_be_bytes(),
@@ -323,7 +323,7 @@ impl Region {
     /// ```
     #[inline]
     #[must_use = "Supply both inclusive row addresses to the panel"]
-    pub fn rows(self) -> [[u8; 2]; 2] {
+    pub const fn rows(self) -> [[u8; 2]; 2] {
         [
             self.y().to_be_bytes(),
             self.y().strict_add(self.height()).strict_sub(1).to_be_bytes(),
@@ -345,7 +345,7 @@ impl Region {
     /// ```
     #[inline]
     #[must_use = "Account for the RGB565 payload"]
-    pub fn bytes(self) -> usize {
+    pub const fn bytes(self) -> usize {
         usize::from(self.width())
             .strict_mul(usize::from(self.height()))
             .strict_mul(2)

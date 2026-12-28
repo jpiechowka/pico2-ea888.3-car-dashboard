@@ -470,3 +470,91 @@ fn next_orientation_command_waits_for_previous_payload_return() {
             < events.iter().position(|event| *event == "madctl").unwrap()
     );
 }
+
+/// Capacity failure leaves the command prefix intact and no pixel half-written.
+///
+/// # Panics
+/// Fails if a replay diverges from ST7789 command order or retains selection on error.
+#[test]
+fn wire_capture_retains_only_complete_operations() {
+    use dashboard_host_validation::display::transfer::{WireCapture, WireError};
+    let frame = Box::<FrameBuffer>::default();
+    let mut storage = [0xA5; 12];
+    let mut bus = WireCapture::new(&mut storage);
+    let started = Cell::new(false);
+    assert_eq!(
+        run(flush_plan(&mut bus, &frame, &DamagePlan::full(), || started.set(true))),
+        Err(WireError::Capacity),
+        "only room for commands and half a pixel"
+    );
+    assert!(started.get(), "the payload future was polled");
+    assert!(!bus.selected(), "failed payload must release selection");
+    assert_eq!(
+        bus.bytes(),
+        [0x2A, 0, 0, 1, 0x3F, 0x2B, 0, 0, 0, 0xEF, 0x2C],
+        "landscape window"
+    );
+    assert_eq!(storage.last(), Some(&0xA5), "spare byte untouched");
+}
+
+/// An offline region write must contain complete pixels and respect chip selection.
+///
+/// # Panics
+/// Fails if malformed or out-of-sequence writes can alter the recording.
+#[test]
+fn wire_capture_rejects_bad_sequences_and_partial_pixels() {
+    use dashboard_host_validation::display::transfer::{WireCapture, WireError};
+    let mut storage = [0; 3];
+    let mut bus = WireCapture::new(&mut storage);
+    assert_eq!(
+        run(bus.pixels(&[1, 2], None::<fn()>)),
+        Err(WireError::Sequence),
+        "no RAMWR"
+    );
+    assert_eq!(run(bus.begin_pixels()), Ok(()), "RAMWR");
+    assert_eq!(
+        run(bus.command(0x36, &[0])),
+        Err(WireError::Sequence),
+        "cannot switch modes mid-transfer"
+    );
+    assert_eq!(run(bus.begin_pixels()), Err(WireError::Sequence), "already selected");
+    for invalid in [[].as_slice(), [1].as_slice()] {
+        assert_eq!(
+            run(bus.pixels(invalid, None::<fn()>)),
+            Err(WireError::Payload),
+            "whole pixels only"
+        );
+    }
+    assert_eq!(
+        run(bus.pixels(&[0xAA, 0x55], None::<fn()>)),
+        Ok(()),
+        "last complete pixel fits"
+    );
+    bus.end_pixels();
+    assert_eq!(bus.bytes(), [0x2C, 0xAA, 0x55], "no partial effects");
+}
+
+/// Dropping an unpolled write must have no observable effect on the recorder.
+///
+/// # Panics
+/// Fails if the recorder issues traffic, invokes the callback or changes selection.
+#[test]
+fn unpolled_writes_are_inert_in_offline_replay() {
+    use dashboard_host_validation::display::transfer::WireCapture;
+
+    let mut storage = [0; 8];
+    let mut bus = WireCapture::new(&mut storage);
+    let observed = Cell::new(false);
+    {
+        let _unpolled = bus.command(0x36, &[0x60]);
+    }
+    assert!(bus.bytes().is_empty(), "command has not started");
+    assert_eq!(run(bus.begin_pixels()), Ok(()), "RAMWR");
+    {
+        let _unpolled = bus.pixels(&[0xAA, 0x55], Some(|| observed.set(true)));
+    }
+    assert!(!observed.get(), "payload has not started");
+    assert!(bus.selected(), "RAMWR remains active");
+    bus.end_pixels();
+    assert_eq!(bus.bytes(), [0x2C], "only RAMWR");
+}
