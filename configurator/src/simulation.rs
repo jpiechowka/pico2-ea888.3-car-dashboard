@@ -1,72 +1,41 @@
-//! Browser runtime with one immutable configuration and one acquisition lifetime.
+//! Single-owner acquisition, startup, warning handoff and LED updates for Studio.
+use alloc::sync::Arc;
+
 use dashboard_config::ValidatedConfig;
+use dashboard_config_tools::project::Project;
 use dashboard_core::acquisition::{AcquisitionOwner, DashboardSnapshot};
 use dashboard_core::control_session::ControlSession;
+use dashboard_core::dashboard::Overlay;
+use dashboard_core::pages::Page;
 use dashboard_core::render::FpsMode;
+use dashboard_core::startup::Startup;
 use dashboard_core::status_led::{LedController, PresentedLed, PresentedScene};
-use dashboard_core::view_state::{WarningPage, WarningPager};
-use dashboard_core::warning_state::{WarningCommand, WarningFeedback, WarningRequests};
-use embassy_sync::blocking_mutex::raw::NoopRawMutex;
-use embassy_sync::channel::Channel;
+use dashboard_core::view_state::WarningPager;
+use dashboard_core::warning_state::{WarningFeedback, WarningRequests};
+use dashboard_core::{animations, demo};
+use embassy_sync::channel::{Channel, TrySendError};
 
-/// Captured startup presentation replay sharing acquisition but retaining only converted artwork.
-pub(crate) struct StartupReplay {
-    /// Captured timings, orientations, theme and warning policy.
-    pub(crate) profile: dashboard_core::startup::StartupProfile,
-    /// Completion-driven shared startup phase machine.
-    pub(crate) state: dashboard_core::startup::Startup,
-    /// Immutable converted pixels; absent for procedural themes, no original source payload.
-    pub(crate) artwork: Option<dashboard_config::startup_asset::OwnedAsset>,
-}
-/// Single-thread browser acquisition/control owner, with capacity-one warning handoff and completed-scene LED state.
-pub(crate) struct Simulation {
-    /// Optional captured startup replay; completed replay retains its exit evidence.
-    pub(crate) startup: Option<StartupReplay>,
-    /// Shared configured synthetic acquisition, statistics and qualified warning state.
-    pub(crate) model: AcquisitionOwner<Box<ValidatedConfig>>,
-    /// Accepted controls/page/view/backlight session.
-    pub(crate) session: ControlSession,
-    /// Monotonic retained simulation milliseconds, not browser wall time.
-    pub(crate) now_ms: u64,
-    /// Warning-page ordering/dwell paused outside visible Dashboard warning presentation.
-    pager: WarningPager,
-    /// Logical RGB duty driven by completed scene and current backlight.
-    pub(crate) led: LedController,
-    /// Submitted/completed scene identities used for warning acknowledgement and LED visibility.
-    pub(crate) presented: PresentedLed,
-    /// Count of synthetic submissions admitting no sample, including repeated
-    /// timestamps. One batch counts once regardless of channel count.
-    pub(crate) rejected_submissions: u64,
-    /// Checked warning command issuer and pending/result correlation.
-    pub(crate) requests: WarningRequests,
-    /// Single-thread capacity-one producer handoff; no blocking sends/receives.
-    queue: Channel<NoopRawMutex, WarningCommand, 1>,
-    /// Blink origin in simulation milliseconds.
-    start_ms: u64,
-    /// True requires explicit accepted-pixel completion instead of summary-only backlight completion.
-    pub(crate) render_transport: bool,
-    /// Last prepared page/view pair for continuity invalidation.
-    visible: (dashboard_core::pages::Page, u8),
-    /// Checked presentation continuity epoch; None permanently disables cache continuity after overflow.
-    pub(crate) presentation_epoch: Option<u64>,
-    /// Current eligible warning page, absent during startup, feedback or non-Dashboard pages.
-    pub(crate) warning: Option<WarningPage>,
-}
+use super::{Simulation, StartupReplay};
 impl Simulation {
     /// Returns a new shared synthetic owner for `config` at `now_ms` milliseconds, without startup replay or initial
     /// samples. Starts Dashboard controls, empty warning handoff and epoch zero; actual canvas completion remains
     /// caller-managed.
-    pub(crate) fn new(
+    ///
+    /// On restart both consumers share the replacement policy. See
+    /// [`restart_keeps_acquisition_and_control_policy_identical`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/simulator.rs).
+    pub(super) fn new(
         config: ValidatedConfig,
         now_ms: u64,
     ) -> Self {
-        let session = ControlSession::new(&config, FpsMode::Off, false);
+        let policy = Arc::new(config);
+        let session = ControlSession::new(&policy, FpsMode::Off, false);
         let visible = (session.page(), session.view_id());
         Self {
             startup: None,
             visible,
             presentation_epoch: Some(0),
-            model: AcquisitionOwner::demo_configured(Box::new(config)),
+            model: AcquisitionOwner::demo_configured(Arc::clone(&policy)),
+            policy,
             session,
             now_ms,
             pager: WarningPager::new(),
@@ -81,16 +50,18 @@ impl Simulation {
         }
     }
 
-    /// Returns the retained validated configuration; panics if the configured-model construction invariant is broken.
-    pub(crate) fn configuration(&self) -> &ValidatedConfig {
-        self.model
-            .configuration()
-            .expect("simulation always has a configuration")
-    }
+    /// Returns the immutable policy shared with acquisition.
+    ///
+    /// Control and acquisition still return the same reference after a restart. See
+    /// [`restart_keeps_acquisition_and_control_policy_identical`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/simulator.rs).
+    pub(super) fn configuration(&self) -> &ValidatedConfig { &self.policy }
 
     /// Preserve rejected simulation work in diagnostics without changing the
     /// producer clock. `accepted` indicates at least one admitted entry.
-    pub(crate) const fn record_submission(
+    ///
+    /// Rejected samples cannot fill gaps in the history. See
+    /// [`missing_stale_fault_and_rejected_samples_keep_factual_gaps_and_raw_extrema`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/simulator.rs).
+    pub(super) const fn record_submission(
         &mut self,
         accepted: bool,
     ) {
@@ -99,30 +70,35 @@ impl Simulation {
         }
     }
 
-    /// Processes at most one canonical Channel::ALL `values` batch, one shared synthetic cylinder batch and one
+    /// Processes at most one canonical `Channel::ALL` `values` batch, one shared synthetic cylinder batch and one
     /// queued warning command at `now_ms` milliseconds, then ticks state and prepares presentation. None advances
     /// timers/results without inventing samples. Backdated sample admission follows the shared gate; retained time
     /// never decreases and no elapsed-proportional replay runs.
-    pub(crate) fn advance_to(
+    ///
+    /// Advancing time without samples can still deliver a command result. See
+    /// [`capacity_one_queue_keeps_identity_and_publishes_result_without_samples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/simulation.rs).
+    pub(super) fn advance_to(
         &mut self,
         now_ms: u64,
         values: Option<[f32; 8]>,
     ) {
         // At most one real sample per call. No replay proportional to elapsed time.
         // Preserve the shared model's rejection semantics for backdated readings.
-        if let Some(values) = values {
-            let scalar = self.model.ingest_batch(values, now_ms);
+        if let Some(batch) = values {
+            let scalar = self.model.ingest_batch(batch, now_ms);
             self.record_submission(scalar);
-            let ignition = self
-                .model
-                .ingest_ignition_demo(dashboard_core::demo::ignition_values(now_ms), now_ms);
+            let ignition = self.model.ingest_ignition_demo(demo::ignition_values(now_ms), now_ms);
             self.record_submission(ignition);
         }
         if let Ok(command) = self.queue.try_receive() {
             let result = self.model.apply_warning_command(command, now_ms);
-            debug_assert_eq!(result.request_id, command.request_id);
-            debug_assert_eq!(result.accepted | result.rejected, command.rules);
-            debug_assert_eq!(result.accepted & result.rejected, 0);
+            debug_assert_eq!(result.request_id, command.request_id, "warning request identity");
+            debug_assert_eq!(
+                result.accepted | result.rejected,
+                command.rules,
+                "complete warning mask"
+            );
+            debug_assert_eq!(result.accepted & result.rejected, 0, "disjoint warning outcomes");
         }
         self.model.tick(now_ms);
         self.advance_startup(now_ms);
@@ -135,29 +111,38 @@ impl Simulation {
     /// Captures `project` startup/profile and converted artwork, resets controls/paging and retires pending
     /// presentation. Caller must ensure the project's dashboard matches this owner. Acquisition/history/warning
     /// episodes remain intact; checked continuity exhaustion becomes None rather than recycling identity.
-    pub(crate) fn replay_startup(
+    ///
+    /// A fresh replay resets the relative startup clock. See
+    /// [`replay_uses_a_fresh_relative_clock_and_reports_visible_startup_phase`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/startup_replay.rs).
+    pub(super) fn replay_startup(
         &mut self,
-        project: &dashboard_config_tools::project::Project,
+        project: &Project,
     ) {
         self.session = ControlSession::new(self.configuration(), FpsMode::Off, false);
         self.pager = WarningPager::new();
         self.warning = None;
         self.visible = (self.session.page(), self.session.view_id());
-        self.presentation_epoch = self.presentation_epoch.and_then(|n| n.checked_add(1));
+        self.presentation_epoch = self.presentation_epoch.and_then(|epoch| epoch.checked_add(1));
         self.presented.retire_pending();
         self.startup = Some(StartupReplay {
             profile: project.profile(),
-            state: dashboard_core::startup::Startup::new(project.profile(), self.now_ms),
-            artwork: project.artwork().map(|a| a.owned_asset()),
+            state: Startup::new(project.profile(), self.now_ms),
+            artwork: project.artwork().map(|artwork| artwork.owned_asset()),
         });
         self.prepare(false);
     }
 
     /// Returns whether a captured replay remains in an active startup phase.
-    pub(crate) fn startup_active(&self) -> bool { self.startup.as_ref().is_some_and(|s| s.state.active()) }
+    ///
+    /// Startup ends even if a pending frame stalls. See
+    /// [`stalled_startup_frames_expire_without_forging_completion_and_old_replay_is_retired`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/startup_replay.rs).
+    pub(super) fn startup_active(&self) -> bool { self.startup.as_ref().is_some_and(|replay| replay.state.active()) }
 
     /// Advances captured startup at `now` milliseconds using current qualified attention and no injected global fault.
     /// Phase changes retire continuity; this does not acknowledge a pending frame or advance acquisition.
+    ///
+    /// A stalled frame cannot manufacture a completion. See
+    /// [`stalled_startup_frames_expire_without_forging_completion_and_old_replay_is_retired`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/startup_replay.rs).
     fn advance_startup(
         &mut self,
         now: u64,
@@ -171,11 +156,11 @@ impl Simulation {
             now,
         )
         .attention;
-        if let Some(startup) = &mut self.startup {
+        if let Some(startup) = self.startup.as_mut() {
             let phase = startup.state.phase();
             startup.state.advance(startup.profile, now, false, attention);
             if phase != startup.state.phase() {
-                self.presentation_epoch = self.presentation_epoch.and_then(|n| n.checked_add(1));
+                self.presentation_epoch = self.presentation_epoch.and_then(|epoch| epoch.checked_add(1));
             }
         }
     }
@@ -183,7 +168,10 @@ impl Simulation {
     /// Prepares warning paging and LED state at retained time; sticky `view_changed` also retires same-batch round-trip
     /// continuity. Startup, button feedback and non-Dashboard pages pause warning paging. Epoch overflow
     /// permanently disables continuity.
-    pub(crate) fn prepare(
+    ///
+    /// Visibility exhaustion prevents reusing an old page trajectory. See
+    /// [`exhausted_visibility_epoch_never_recycles_old_continuity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/simulation.rs).
+    pub(super) fn prepare(
         &mut self,
         view_changed: bool,
     ) {
@@ -197,28 +185,29 @@ impl Simulation {
         }
         self.advance_startup(self.now_ms);
         let snapshot = self.model.snapshot();
-        self.warning = if !self.startup_active()
-            && self.session.page() == dashboard_core::pages::Page::Dashboard
-            && self.session.popup().is_none()
-        {
-            self.pager.select(
-                self.model.configuration().expect("simulation config"),
-                &snapshot,
-                self.session.view_id(),
-                self.now_ms,
-                self.blink_on(),
-            )
-        } else {
-            self.pager.pause(self.now_ms);
-            None
-        };
+        self.warning =
+            if !self.startup_active() && self.session.page() == Page::Dashboard && self.session.popup().is_none() {
+                self.pager.select(
+                    self.policy.as_ref(),
+                    &snapshot,
+                    self.session.view_id(),
+                    self.now_ms,
+                    self.blink_on(),
+                )
+            } else {
+                self.pager.pause(self.now_ms);
+                None
+            };
         self.update_led();
     }
 
     /// Updates logical RGB duty from last completed scene, backlight, reduced-motion policy and retained time; no
     /// hardware I/O.
-    pub(crate) fn update_led(&mut self) {
-        let config = self.model.configuration().expect("simulation config").config();
+    ///
+    /// A completed warning changes LED duty before shutdown. See
+    /// [`led_follows_completed_warning_and_actual_backlight_shutdown`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/simulator.rs).
+    pub(super) fn update_led(&mut self) {
+        let config = self.policy.as_ref().config();
         let duty = self.led.update(
             &config.led,
             self.presented.visible(),
@@ -226,18 +215,25 @@ impl Simulation {
             self.now_ms,
             config.reduced_motion,
         );
-        debug_assert!(duty.red <= 10_000 && duty.green <= 10_000 && duty.blue <= 10_000);
+        debug_assert!(
+            duty.red <= 10_000 && duty.green <= 10_000 && duty.blue <= 10_000,
+            "bounded LED duty"
+        );
     }
 
     /// Returns the shared blink phase at saturating elapsed milliseconds since this owner's origin.
-    pub(crate) fn blink_on(&self) -> bool {
-        dashboard_core::animations::blink_on(self.now_ms.saturating_sub(self.start_ms))
-    }
+    ///
+    /// An elapsed boundary flips phase in sync with the preview. See
+    /// [`shared_blink_boundaries_match_appearance_simulation_and_palette`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/preview.rs).
+    pub(super) const fn blink_on(&self) -> bool { animations::blink_on(self.now_ms.saturating_sub(self.start_ms)) }
 
     /// Requests acknowledgement only for the completed visible warning identity, publishes immediate request feedback
     /// and retries handoff. A full queue retains the pending request for retry; this does not directly mutate
     /// acquisition warning state.
-    pub(crate) fn request_acknowledgment(&mut self) {
+    ///
+    /// An unseen warning cannot be acknowledged. See
+    /// [`warnings_require_render_acceptance_and_matching_completion_before_ack`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/simulator.rs).
+    pub(super) fn request_acknowledgment(&mut self) {
         let result = self.requests.request_presented(self.presented.warning());
         self.session
             .warning_feedback(WarningFeedback::requested(result), self.now_ms);
@@ -246,15 +242,27 @@ impl Simulation {
 
     /// Tries to enqueue the same pending warning command without blocking; a full queue leaves ownership pending for
     /// later retry.
-    pub(crate) fn retry(&self) {
-        if let Some(command) = self.requests.pending() {
-            let _ = self.queue.try_send(command);
+    ///
+    /// A full slot does not replace the first command. See
+    /// [`capacity_one_queue_keeps_identity_and_publishes_result_without_samples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/simulation.rs).
+    pub(super) fn retry(&self) {
+        if let Some(command) = self.requests.pending()
+            && let Err(TrySendError::Full(deferred)) = self.queue.try_send(command)
+        {
+            debug_assert_eq!(
+                self.requests.pending(),
+                Some(deferred),
+                "a full queue retains the same request for retry"
+            );
         }
     }
 
     /// Consumes a matching published warning-command result and updates control feedback at retained time; unrelated
     /// results do nothing.
-    pub(crate) fn observe_result(&mut self) {
+    ///
+    /// Command completion is visible even on an empty sample tick. See
+    /// [`capacity_one_queue_keeps_identity_and_publishes_result_without_samples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/simulation.rs).
+    pub(super) fn observe_result(&mut self) {
         if let Some(feedback) = self.requests.observe(&self.model.snapshot()) {
             self.session.warning_feedback(feedback, self.now_ms);
         }
@@ -262,8 +270,11 @@ impl Simulation {
 
     /// Returns immutable current scene metadata, with startup warning-LED policy while replay is active; does not mark
     /// it completed.
-    pub(crate) fn scene(&self) -> PresentedScene {
-        let overlay = dashboard_core::dashboard::Overlay::configured_for_page(
+    ///
+    /// Only the matching completion can authorize an acknowledgment. See
+    /// [`warnings_require_render_acceptance_and_matching_completion_before_ack`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/simulator.rs).
+    pub(super) fn scene(&self) -> PresentedScene {
+        let overlay = Overlay::configured_for_page(
             self.session.page(),
             self.session.overlay(self.configuration()),
             self.warning,
@@ -276,139 +287,174 @@ impl Simulation {
             overlay,
             self.now_ms,
         );
-        if let Some(startup) = self.startup.as_ref().filter(|s| s.state.active()) {
-            scene.startup(startup.profile.warning_led)
-        } else {
-            scene
-        }
+        self.startup
+            .as_ref()
+            .filter(|replay| replay.state.active())
+            .map_or(scene, |replay| scene.startup(replay.profile.warning_led))
     }
 
     /// Returns one coherent acquisition publication, including sample quality, statistics and warning command result.
-    pub(crate) fn snapshot(&self) -> DashboardSnapshot { self.model.snapshot() }
+    ///
+    /// A restart begins a new sample history. See
+    /// [`persistent_samples_keep_history_and_restart_resets_origin`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/simulator.rs).
+    pub(super) fn snapshot(&self) -> DashboardSnapshot { self.model.snapshot() }
 }
 
 #[cfg(test)]
 /// Presentation continuity remains permanently unavailable after identity exhaustion.
 mod tests {
-    use dashboard_core::pages::Page;
+
+    use alloc::format;
+
+    use dashboard_config::{default_config, validate};
 
     use super::*;
-    #[test]
+    use crate::fixture_checks::{Checked as _, check_eq};
     /// Visibility changes at MAX retire continuity to None and subsequent changes never recycle an old epoch.
-    fn exhausted_visibility_epoch_never_recycles_old_continuity() {
-        let mut simulation = Simulation::new(
-            dashboard_config::validate(dashboard_config::default_config()).unwrap(),
-            0,
-        );
+    ///
+    /// # Errors
+    /// Returns an error for an invalid fixture or a reused presentation epoch.
+    #[test]
+    fn exhausted_visibility_epoch_never_recycles_old_continuity() -> Result<(), String> {
+        let mut simulation = Simulation::new(validate(default_config()).checked()?, 0);
         simulation.presentation_epoch = Some(u64::MAX);
         simulation.prepare(true);
-        assert_eq!(simulation.presentation_epoch, None);
+        check_eq!(simulation.presentation_epoch, None);
         simulation.visible = (Page::Logs, 1);
         simulation.prepare(false);
-        assert_eq!(simulation.presentation_epoch, None);
+        check_eq!(simulation.presentation_epoch, None);
+
+        Ok(())
     }
 }
 
 #[cfg(test)]
 /// Shared warning handoff ordering, retry identity and episode-sensitive acknowledgement regressions.
 mod warning_transport_tests {
+    use alloc::format;
+
+    use dashboard_config::{default_config, validate};
     use dashboard_core::status_led::PresentedWarning;
+    use embassy_sync::channel::TryReceiveError;
 
     use super::*;
-    #[test]
+    use crate::fixture_checks::{Checked as _, check, check_eq};
     /// A full one-slot queue retains command identity; result publication needs no sample and duplicate delivery is
     /// idempotent.
-    fn capacity_one_queue_keeps_identity_and_publishes_result_without_samples() {
-        let mut raw = dashboard_config::default_config();
+    ///
+    /// # Errors
+    /// Returns an error for a duplicate delivery, lost acknowledgment or changed sample count.
+    #[test]
+    fn capacity_one_queue_keeps_identity_and_publishes_result_without_samples() -> Result<(), String> {
+        let mut raw = default_config();
         raw.widgets.truncate(1);
-        raw.widgets[0].warning.enabled = true;
-        raw.widgets[0].warning.trigger = 2.;
-        raw.widgets[0].warning.clear = 1.;
-        raw.widgets[0].warning.on_ms = 1;
-        let mut s = Simulation::new(dashboard_config::validate(raw).unwrap(), 0);
-        s.advance_to(0, Some([3., 90., 95., 80., 30., 700., 13.8, 1.]));
-        s.advance_to(1, Some([3., 90., 95., 80., 30., 700., 13.8, 1.]));
-        let before = s.snapshot();
-        let cmd = s
+        let first = raw.widgets.first_mut().checked()?;
+        first.warning.enabled = true;
+        first.warning.trigger = 2.;
+        first.warning.clear = 1.;
+        first.warning.on_ms = 1;
+        let mut simulation = Simulation::new(validate(raw).checked()?, 0);
+        simulation.advance_to(0, Some([3., 90., 95., 80., 30., 700., 13.8, 1.]));
+        simulation.advance_to(1, Some([3., 90., 95., 80., 30., 700., 13.8, 1.]));
+        let before = simulation.snapshot();
+        let cmd = simulation
             .requests
             .request_presented(PresentedWarning {
                 rules: 1,
                 event_serial: before.warning_event_serial(),
-                run_id: before.warning_run_id().unwrap(),
+                run_id: before.warning_run_id().checked()?,
             })
-            .unwrap();
-        s.retry();
-        s.retry();
-        assert_eq!(s.queue.try_receive().unwrap(), cmd);
-        assert!(s.queue.try_receive().is_err());
-        s.retry();
-        s.advance_to(2, None);
-        let after = s.snapshot();
-        assert_eq!(after.sequence, before.sequence);
-        assert_ne!(after.publication_revision(), before.publication_revision());
-        assert_eq!(after.warning_command_result().request_id, cmd.request_id);
-        assert_eq!(after.warning_command_result().accepted, 1);
-        assert!(s.requests.pending().is_none());
+            .checked()?;
+        simulation.retry();
+        simulation.retry();
+        check_eq!(simulation.queue.try_receive().checked()?, cmd);
+        check!(matches!(simulation.queue.try_receive(), Err(TryReceiveError::Empty)));
+        simulation.retry();
+        simulation.advance_to(2, None);
+        let after = simulation.snapshot();
+        check_eq!(after.sequence, before.sequence);
+        check!(
+            after.publication_revision() != before.publication_revision(),
+            "command publishes a new revision"
+        );
+        check_eq!(after.warning_command_result().request_id, cmd.request_id);
+        check_eq!(after.warning_command_result().accepted, 1);
+        check!(simulation.requests.pending().is_none());
         // Delayed transport duplicate cannot reapply snooze or create a result revision.
-        s.queue.try_send(cmd).unwrap();
-        s.advance_to(2, None);
-        assert_eq!(s.snapshot().publication_revision(), after.publication_revision());
+        simulation.queue.try_send(cmd).checked()?;
+        simulation.advance_to(2, None);
+        check_eq!(
+            simulation.snapshot().publication_revision(),
+            after.publication_revision()
+        );
+
+        Ok(())
     }
-    #[test]
     /// Delayed acknowledgement accepts only the old still-current episode while a new warning episode remains
     /// unsnoozed.
-    fn new_episode_command_and_snooze_deadline_publish_coherent_state() {
+    ///
+    /// # Errors
+    /// Returns an error if the stale page acknowledges the new episode or alters snooze eligibility.
+    #[test]
+    fn new_episode_command_and_snooze_deadline_publish_coherent_state() -> Result<(), String> {
+        use dashboard_config::{Channel as Sensor, ControlAction, default_widget};
         use dashboard_core::alarms::RuleIndex;
-        let mut raw = dashboard_config::default_config();
+        let mut raw = default_config();
         raw.widgets.truncate(2);
-        raw.widgets[1] =
-            dashboard_config::default_widget(dashboard_config::Channel::Oil, 2, 1, raw.widgets[1].placement);
-        raw.controls.screens[0].buttons[0].tap = dashboard_config::ControlAction::AcknowledgeWarnings;
-        for w in &mut raw.widgets {
-            w.warning.enabled = true;
-            w.warning.on_ms = 1;
-            w.warning.off_ms = 1;
-            w.warning.advanced.snooze_s = 5;
+        let second = raw.widgets.get_mut(1).checked()?;
+        *second = default_widget(Sensor::Oil, 2, 1, second.placement);
+        raw.controls.screens[0].buttons[0].tap = ControlAction::AcknowledgeWarnings;
+        for widget in &mut raw.widgets {
+            widget.warning.enabled = true;
+            widget.warning.on_ms = 1;
+            widget.warning.off_ms = 1;
+            widget.warning.advanced.snooze_s = 5;
         }
-        let mut s = Simulation::new(dashboard_config::validate(raw).unwrap(), 0);
+        let mut simulation = Simulation::new(validate(raw).checked()?, 0);
         let values = |oil| [3., oil, 95., 80., 30., 700., 13.8, 1.];
-        s.advance_to(0, Some(values(150.)));
-        s.advance_to(1, Some(values(150.)));
-        let initial = s.snapshot();
+        simulation.advance_to(0, Some(values(150.)));
+        simulation.advance_to(1, Some(values(150.)));
+        let initial = simulation.snapshot();
         let page = PresentedWarning {
             rules: 3,
             event_serial: initial.warning_event_serial(),
-            run_id: initial.warning_run_id().unwrap(),
+            run_id: initial.warning_run_id().checked()?,
         };
-        let first = s.requests.request_presented(page).unwrap();
-        s.retry();
-        s.advance_to(1, None);
-        assert_eq!(s.snapshot().warning_command_result().accepted, 3);
+        let first = simulation.requests.request_presented(page).checked()?;
+        simulation.retry();
+        simulation.advance_to(1, None);
+        check_eq!(simulation.snapshot().warning_command_result().accepted, 3);
         for now in [100, 101] {
-            s.advance_to(now, Some(values(90.)));
+            simulation.advance_to(now, Some(values(90.)));
         }
         for now in (250..=4750).step_by(250) {
-            s.advance_to(now, Some(values(90.)));
+            simulation.advance_to(now, Some(values(90.)));
         }
-        s.advance_to(5000, Some(values(150.)));
-        let command = s.requests.request_presented(page).unwrap();
-        assert!(command.request_id > first.request_id);
-        s.retry();
-        s.advance_to(5001, Some(values(150.)));
-        let after = s.snapshot();
-        assert_eq!(after.warning_command_result().request_id, command.request_id);
-        assert_eq!(
+        simulation.advance_to(5000, Some(values(150.)));
+        let command = simulation.requests.request_presented(page).checked()?;
+        check!(command.request_id > first.request_id);
+        simulation.retry();
+        simulation.advance_to(5001, Some(values(150.)));
+        let after = simulation.snapshot();
+        check_eq!(
+            after.warning_command_result().request_id,
+            command.request_id,
+            "warning request identity"
+        );
+        check_eq!(
             (
                 after.warning_command_result().accepted,
                 after.warning_command_result().rejected
             ),
             (1, 2)
         );
-        assert!(after.warning_event_serial() > page.event_serial);
-        assert!(after.warning_eligibility(RuleIndex::new(0).unwrap(), 5001).snoozed);
-        let newcomer = after.warning_eligibility(RuleIndex::new(1).unwrap(), 5001);
-        assert!(newcomer.attention());
-        assert!(!newcomer.acknowledged);
-        assert!(!newcomer.snoozed);
+        check!(after.warning_event_serial() > page.event_serial);
+        check!(after.warning_eligibility(RuleIndex::new(0).checked()?, 5001).snoozed);
+        let newcomer = after.warning_eligibility(RuleIndex::new(1).checked()?, 5001);
+        check!(newcomer.attention());
+        check!(!newcomer.acknowledged);
+        check!(!newcomer.snoozed);
+
+        Ok(())
     }
 }

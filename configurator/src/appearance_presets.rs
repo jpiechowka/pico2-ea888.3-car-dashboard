@@ -1,10 +1,22 @@
 //! Positive appearance allowlist and bounded browser presets. No firmware schema.
-use std::sync::atomic::{AtomicUsize, Ordering};
+use core::fmt;
+use core::ops::Range;
+use core::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::*;
-use crate::editor::{EditorError, EditorStamp, InspectionTarget, StorageFailure};
+use crate::config::{
+    Color,
+    ColorRole,
+    ErrorCode,
+    Field,
+    GaugeKind,
+    ValidationError,
+    WarningColors,
+    Widget,
+    WidgetColors,
+};
+use crate::editor::{Editor, EditorError, EditorStamp, InspectionTarget, StorageFailure};
 use crate::field_registry::{FieldKey, Registry};
 
 /// Maximum named presets in one browser collection.
@@ -17,6 +29,7 @@ pub const PRESET_STORAGE_KEY: &str = "ea888-view-studio-appearance-v1";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 /// Portable appearance allowlist; excludes placement, units, thresholds, sources and acquisition settings.
+#[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-snapshot.md"))]
 pub struct AppearanceSnapshot {
     /// RGB565 role palette, subject to shared contrast validation.
     pub colors: WidgetColors,
@@ -35,7 +48,10 @@ pub struct AppearanceSnapshot {
 }
 impl AppearanceSnapshot {
     /// Returns the appearance allowlist from `widget` without validating or capturing destination authority.
-    pub fn from_widget(widget: &Widget) -> Self {
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-snapshot.md"))]
+    #[must_use = "Retain only portable visual choices."]
+    #[inline]
+    pub const fn from_widget(widget: &Widget) -> Self {
         Self {
             colors: widget.colors,
             gauge_style: widget.gauge.kind,
@@ -49,9 +65,17 @@ impl AppearanceSnapshot {
 
     /// Returns success for shared-valid contrast and precision through three decimals; otherwise the precise field
     /// error. Destination compatibility still requires editor validation after applying the snapshot.
+    ///
+    /// # Errors
+    /// Rejects excessive precision and unreadable color combinations.
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-snapshot.md"))]
+    #[inline]
     pub fn validate(self) -> Result<(), EditorError> { self.check().map_err(EditorError::from) }
 
     /// Return success for valid portable fields before binding them to a widget.
+    ///
+    /// Invalid precision is rejected before editing. See
+    /// [`invalid_typed_snapshot_and_empty_view_have_no_editor_effects`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/appearance_presets.rs).
     ///
     /// # Errors
     ///
@@ -77,7 +101,7 @@ impl AppearanceSnapshot {
 /// use dashboard_config::Field;
 ///
 /// let error = EditorError::from(SnapshotIssue::Precision);
-/// assert!(matches!(error, EditorError::Validation(issue) if issue.field == Field::Decimals));
+/// assert!(matches!(error, EditorError::Validation(issue) if issue.field == Field::Decimals),"precision field");
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SnapshotIssue {
@@ -109,6 +133,7 @@ impl From<SnapshotIssue> for EditorError {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Destination set captured by a checked editor appearance request.
+#[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-target.md"))]
 pub enum AppearanceScope {
     /// Only the currently selected widget.
     Selected,
@@ -122,6 +147,9 @@ impl AppearanceScope {
     pub const ALL: [Self; 3] = [Self::Selected, Self::ThisView, Self::AllWidgets];
 
     /// Returns the scope's user-facing destination label.
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-target.md"))]
+    #[must_use = "Display the selected appearance option."]
+    #[inline]
     pub const fn label(self) -> &'static str {
         match self {
             Self::Selected => "Selected widget",
@@ -131,6 +159,9 @@ impl AppearanceScope {
     }
 
     /// Returns the stable DOM ID of this scope's preview-opening control for focus restoration.
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-target.md"))]
+    #[must_use = "Return focus to the matching control."]
+    #[inline]
     pub const fn preview_control_id(self) -> &'static str {
         match self {
             Self::Selected => "studio-appearance-open-selected",
@@ -140,26 +171,66 @@ impl AppearanceScope {
     }
 }
 /// Minted by Editor from clean accepted destinations; callers cannot retarget it.
+#[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-preview.md"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AppearanceRequest {
     /// Accepted editor instance/action identity at capture.
-    pub(crate) stamp: EditorStamp,
+    stamp: EditorStamp,
     /// Indexed destination authority bound to the candidate epoch.
-    pub(crate) target: InspectionTarget,
+    target: InspectionTarget,
     /// Destination expansion selected at capture.
-    pub(crate) scope: AppearanceScope,
+    scope: AppearanceScope,
     /// Validated portable values; does not confer authority to a different target.
-    pub(crate) snapshot: AppearanceSnapshot,
+    snapshot: AppearanceSnapshot,
 }
 impl AppearanceRequest {
+    /// Returns an editor-issued request for validated `snapshot` at the accepted revision `stamp`.
+    ///
+    /// The editor resolves `target` before construction and applies `scope` relative to it.
+    ///
+    /// A request captured before import cannot edit the imported document. See
+    /// [`stale_owner_pending_json_raw_pointer_and_import_cannot_apply_or_copy`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/appearance_presets.rs).
+    pub(crate) const fn new(
+        stamp: EditorStamp,
+        target: InspectionTarget,
+        scope: AppearanceScope,
+        snapshot: AppearanceSnapshot,
+    ) -> Self {
+        Self {
+            stamp,
+            target,
+            scope,
+            snapshot,
+        }
+    }
+
+    /// Returns the action stamp to check before accepting this request.
+    ///
+    /// An old action stamp prevents applying the request. See
+    /// [`stale_owner_pending_json_raw_pointer_and_import_cannot_apply_or_copy`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/appearance_presets.rs).
+    pub(crate) const fn stamp(self) -> EditorStamp { self.stamp }
+
+    /// Returns the original inspection target for resolution against the current editor.
+    ///
+    /// A retired inspection target cannot be reused. See
+    /// [`parsed_valid_and_invalid_json_and_retired_inspection_epochs_reject_appearance`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/appearance_presets.rs).
+    pub(crate) const fn target(self) -> InspectionTarget { self.target }
+
     /// Returns captured portable values; editor identity is retained in the request.
-    pub fn snapshot(self) -> AppearanceSnapshot { self.snapshot }
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-preview.md"))]
+    #[must_use = "Inspect the captured portable values before applying."]
+    #[inline]
+    pub const fn snapshot(self) -> AppearanceSnapshot { self.snapshot }
 
     /// Returns the captured destination scope.
-    pub fn scope(self) -> AppearanceScope { self.scope }
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-preview.md"))]
+    #[must_use = "Check which widgets the request targets."]
+    #[inline]
+    pub const fn scope(self) -> AppearanceScope { self.scope }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 /// Read-only application summary; never a configuration proof or publication identity.
+#[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-preview.md"))]
 pub struct AppearancePreview {
     /// Number of visited destination widgets, including unchanged widgets.
     pub target_count: usize,
@@ -174,8 +245,12 @@ pub struct AppearancePreview {
 }
 /// Shared by preview and apply. Capability truth is the registry's actual
 /// predicate on the resulting style/span; unsupported preferences are retained.
+///
 /// Applies `snapshot` to candidate `widget`, accumulating counts/change flags in `preview`.
 /// Caller validates the snapshot and complete configuration; no failure is returned by this field copier.
+///
+/// Unsupported destination preferences survive the copy. See
+/// [`capabilities_use_the_resulting_style_and_preserve_unsupported_preferences`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/appearance_presets.rs).
 pub(crate) fn apply_snapshot(
     widget: &mut Widget,
     snapshot: AppearanceSnapshot,
@@ -187,7 +262,7 @@ pub(crate) fn apply_snapshot(
     widget.display.decimals = snapshot.decimals;
     let fields = [FieldKey::Graph, FieldKey::Average, FieldKey::Extrema, FieldKey::Trend];
     let values = [snapshot.graph, snapshot.average, snapshot.extrema, snapshot.trend];
-    for (i, (key, value)) in fields.into_iter().zip(values).enumerate() {
+    for (i, ((key, value), omitted)) in fields.into_iter().zip(values).zip(&mut preview.omissions).enumerate() {
         if Registry::widget_capability(key, widget).reason().is_none() {
             match i {
                 0 => widget.display.graph = value,
@@ -196,15 +271,16 @@ pub(crate) fn apply_snapshot(
                 _ => widget.display.trend = value.into(),
             }
         } else {
-            preview.omissions[i] += 1;
-            preview.omitted_fields += 1;
+            *omitted = omitted.strict_add(1);
+            preview.omitted_fields = preview.omitted_fields.strict_add(1);
         }
     }
-    preview.target_count += 1;
+    preview.target_count = preview.target_count.strict_add(1);
     preview.changed |= before != AppearanceSnapshot::from_widget(widget);
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Built-in RGB565 palette overrides for the selected appearance source.
+#[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-palette.md"))]
 pub enum ColorPalette {
     /// Shared default widget palette.
     Default,
@@ -218,6 +294,9 @@ impl ColorPalette {
     pub const ALL: [Self; 3] = [Self::Default, Self::Monochrome, Self::RedAccent];
 
     /// Returns the palette's user-facing name.
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-palette.md"))]
+    #[must_use = "Display the selected appearance option."]
+    #[inline]
     pub const fn label(self) -> &'static str {
         match self {
             Self::Default => "Default",
@@ -227,6 +306,9 @@ impl ColorPalette {
     }
 
     /// Returns a complete role palette; this does not alter existing widget state.
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-palette.md"))]
+    #[must_use = "Apply the resolved palette to the preview."]
+    #[inline]
     pub fn colors(self) -> WidgetColors {
         if self == Self::Default {
             return WidgetColors::default();
@@ -267,6 +349,7 @@ impl ColorPalette {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Portable value source used when producing a new appearance offer.
+#[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-choice.md"))]
 pub enum AppearanceSource {
     /// Read current selected widget when the offer is created.
     Selected,
@@ -280,6 +363,7 @@ pub enum AppearanceSource {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Immutable UI offer combining portable values with optional checked destination requests.
+#[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-offer.md"))]
 pub struct AppearanceOffer {
     /// Appearance-session choice generation, independent of editor revision.
     revision: u64,
@@ -292,26 +376,38 @@ pub struct AppearanceOffer {
 }
 impl AppearanceOffer {
     /// Returns effective portable values, or `None` for an unavailable source.
-    pub fn snapshot(self) -> Option<AppearanceSnapshot> { self.snapshot }
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-offer.md"))]
+    #[must_use = "Inspect the captured portable values before applying."]
+    #[inline]
+    pub const fn snapshot(self) -> Option<AppearanceSnapshot> { self.snapshot }
 
     /// Returns captured selected-widget copy authority, or `None` when editor admission failed.
-    pub fn copy_request(self) -> Option<AppearanceRequest> { self.copy }
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-offer.md"))]
+    #[must_use = "Check whether the selected widget can be copied."]
+    #[inline]
+    pub const fn copy_request(self) -> Option<AppearanceRequest> { self.copy }
 
     /// Returns captured authority for `scope`, or `None` when that destination could not be admitted.
-    pub fn request(
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-offer.md"))]
+    #[must_use = "Check the preview authority before applying."]
+    #[inline]
+    pub const fn request(
         self,
         scope: AppearanceScope,
     ) -> Option<AppearanceRequest> {
-        self.requests[match scope {
-            AppearanceScope::Selected => 0,
-            AppearanceScope::ThisView => 1,
-            AppearanceScope::AllWidgets => 2,
-        }]
+        match scope {
+            AppearanceScope::Selected => self.requests[0],
+            AppearanceScope::ThisView => self.requests[1],
+            AppearanceScope::AllWidgets => self.requests[2],
+        }
     }
 }
-/// Persistent Studio state. Choices invalidate old UI events and confirmation;
+/// Persistent Studio state.
+///
+/// Choices invalidate old UI events and confirmation;
 /// clipboard values remain portable while destination authority is captured in
 /// the offer and validated at activation without minting replacement authority.
+#[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-choice.md"))]
 #[derive(Debug)]
 pub struct AppearanceSession {
     /// Source selected for subsequently produced offers.
@@ -323,10 +419,11 @@ pub struct AppearanceSession {
     /// Currently staged preview request, cleared by choice/copy/cancel/close retirement.
     request: Option<AppearanceRequest>,
     /// Retirable generations. The current start remains valid at exhaustion.
-    revisions: core::ops::Range<u64>,
+    revisions: Range<u64>,
 }
 impl Default for AppearanceSession {
     /// Returns an empty session sourcing the selected widget with no palette override or preview.
+    #[inline]
     fn default() -> Self {
         Self {
             source: AppearanceSource::Selected,
@@ -339,16 +436,28 @@ impl Default for AppearanceSession {
 }
 impl AppearanceSession {
     /// Returns the source currently selected for new offers.
-    pub fn source(&self) -> AppearanceSource { self.source }
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-choice.md"))]
+    #[must_use = "Show the selected appearance source."]
+    #[inline]
+    pub const fn source(&self) -> AppearanceSource { self.source }
 
     /// Returns the selected palette override, or `None` to retain source colors.
-    pub fn palette(&self) -> Option<ColorPalette> { self.palette }
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-choice.md"))]
+    #[must_use = "Check whether a palette overrides the source."]
+    #[inline]
+    pub const fn palette(&self) -> Option<ColorPalette> { self.palette }
 
     /// Returns the staged preview request, or `None`; callers must still recheck editor authority.
-    pub fn request(&self) -> Option<AppearanceRequest> { self.request }
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-stage.md"))]
+    #[must_use = "Check the preview authority before applying."]
+    #[inline]
+    pub const fn request(&self) -> Option<AppearanceRequest> { self.request }
 
     /// Returns whether `offer` matches this session's choice generation; does not validate editor state.
-    pub fn is_current(
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-choice.md"))]
+    #[must_use = "Reject stale appearance offers."]
+    #[inline]
+    pub const fn is_current(
         &self,
         offer: AppearanceOffer,
     ) -> bool {
@@ -357,9 +466,12 @@ impl AppearanceSession {
 
     /// Returns source values and captured destination requests using `editor` at `stamp`.
     /// Individual stale/blocked/invalid captures become `None`; no replacement authority is minted on activation.
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-offer.md"))]
+    #[must_use = "Use only the captured destination requests."]
+    #[inline]
     pub fn offer(
         &self,
-        editor: &crate::editor::Editor,
+        editor: &Editor,
         stamp: EditorStamp,
     ) -> AppearanceOffer {
         let selected = editor.selected_appearance(stamp).ok();
@@ -368,25 +480,26 @@ impl AppearanceSession {
             AppearanceSource::Copied => self.copied,
             AppearanceSource::Preset(snapshot) => Some(snapshot),
         };
-        if let Some(snapshot) = &mut snapshot
+        if let Some(portable) = snapshot.as_mut()
             && let Some(palette) = self.palette
         {
-            snapshot.colors = palette.colors();
+            portable.colors = palette.colors();
         }
         AppearanceOffer {
             revision: self.revisions.start,
             snapshot,
-            copy: selected.and_then(|snapshot| {
-                editor
-                    .appearance_request(AppearanceScope::Selected, snapshot, stamp)
-                    .ok()
-            }),
-            requests: AppearanceScope::ALL
-                .map(|scope| snapshot.and_then(|snapshot| editor.appearance_request(scope, snapshot, stamp).ok())),
+            copy: selected.and_then(|source| editor.appearance_request(AppearanceScope::Selected, source, stamp).ok()),
+            requests: AppearanceScope::ALL.map(|scope| editor.appearance_request(scope, snapshot?, stamp).ok()),
         }
     }
 
     /// Advances choice identity and clears preview; returns exhaustion without mutation instead of wrapping.
+    ///
+    /// Replacing a source retires its confirmation. See
+    /// [`explicit_source_choices_retire_old_offers_and_confirmations`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/appearance_presets.rs).
+    ///
+    /// # Errors
+    /// Returns an exhaustion error if no new choice generation remains.
     fn retire(&mut self) -> Result<(), PresetError> {
         if self.revisions.next().is_none() {
             return Err(PresetError::Exhausted);
@@ -397,6 +510,11 @@ impl AppearanceSession {
 
     /// Selects `source` and optional `palette`, retiring old offers/preview; returns exhaustion without changing
     /// choices.
+    ///
+    /// # Errors
+    /// Rejects generation exhaustion before replacing either choice.
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-choice.md"))]
+    #[inline]
     pub fn choose(
         &mut self,
         source: AppearanceSource,
@@ -410,6 +528,11 @@ impl AppearanceSession {
 
     /// Validates and stores portable `snapshot`, retiring old offers/preview without changing source choice.
     /// Returns validation/exhaustion errors without changing the clipboard.
+    ///
+    /// # Errors
+    /// Rejects invalid appearance values or generation exhaustion before changing the clipboard.
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-copy.md"))]
+    #[inline]
     pub fn copy(
         &mut self,
         snapshot: AppearanceSnapshot,
@@ -422,6 +545,11 @@ impl AppearanceSession {
 
     /// Stages captured `request` only if current `offer` contains that exact scope request.
     /// Returns stale error without replacing preview; editor admission is rechecked separately by the caller.
+    ///
+    /// # Errors
+    /// Rejects a stale offer or a request absent from this offer.
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-stage.md"))]
+    #[inline]
     pub fn stage(
         &mut self,
         request: AppearanceRequest,
@@ -435,10 +563,20 @@ impl AppearanceSession {
     }
 
     /// Retires all offers and staged preview; returns exhaustion without changing session state.
+    ///
+    /// # Errors
+    /// Rejects generation exhaustion without discarding the active preview.
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-choice.md"))]
+    #[inline]
     pub fn cancel(&mut self) -> Result<(), PresetError> { self.retire() }
 
     /// Closes current `request` under current `offer` and returns its scope for focus restoration.
     /// Stale/exhaustion errors preserve session state.
+    ///
+    /// # Errors
+    /// Rejects an obsolete offer, a different preview or generation exhaustion.
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-stage.md"))]
+    #[inline]
     pub fn close_preview(
         &mut self,
         request: AppearanceRequest,
@@ -452,7 +590,10 @@ impl AppearanceSession {
     }
 
     /// Returns whether `offer` is still current and no preview has replaced the closed one.
-    pub fn can_return_focus(
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-stage.md"))]
+    #[must_use = "Do not move focus after another preview opens."]
+    #[inline]
+    pub const fn can_return_focus(
         &self,
         offer: AppearanceOffer,
     ) -> bool {
@@ -463,6 +604,7 @@ impl AppearanceSession {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 /// Named portable appearance values; schema rejects unknown fields.
+#[cfg_attr(doc, doc = include_str!("simulator/examples/preset-add.md"))]
 pub struct PresetRecord {
     /// Exact case-sensitive name: 1–32 printable ASCII bytes, not entirely spaces.
     name: heapless::String<32>,
@@ -471,6 +613,9 @@ pub struct PresetRecord {
 }
 impl PresetRecord {
     /// Returns the exact stored name without trimming or normalization.
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/preset-add.md"))]
+    #[must_use = "Use the case-sensitive preset name."]
+    #[inline]
     pub fn name(&self) -> &str { &self.name }
 }
 #[derive(Serialize, Deserialize)]
@@ -484,6 +629,7 @@ struct PresetFile {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Preset admission, persistence or stale-authority failure.
+#[cfg_attr(doc, doc = include_str!("simulator/examples/preset-status.md"))]
 pub enum PresetError {
     /// Serialized/input collection exceeds 32 KiB.
     TooLarge,
@@ -518,12 +664,15 @@ pub enum PresetError {
 }
 impl PresetError {
     /// Returns actionable bounded UI text without exposing stored content.
-    pub fn message(self) -> &'static str {
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/preset-status.md"))]
+    #[must_use = "Display the failure without exposing saved data."]
+    #[inline]
+    pub const fn message(self) -> &'static str {
         match self {
             Self::TooLarge => "Preset records are limited to 32 KiB",
             Self::InvalidData => "Preset data is invalid; previous presets retained",
             Self::Version => "Preset version is unavailable",
-            Self::Name => "Names need 1–32 printable ASCII bytes and a non-space character",
+            Self::Name => "Names need 1\u{2013}32 printable ASCII bytes and a non-space character",
             Self::DuplicateName => "That exact preset name already exists; use explicit Replace",
             Self::Capacity => "At most 16 named presets can be stored",
             Self::Snapshot(_) => "Preset colors or precision are invalid",
@@ -540,6 +689,7 @@ impl PresetError {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Persistence status of the preset collection, independent of project save status.
+#[cfg_attr(doc, doc = include_str!("simulator/examples/preset-status.md"))]
 pub enum PresetStatus {
     /// No stored collection was observed.
     Empty,
@@ -564,6 +714,7 @@ pub enum PresetStatus {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Owner and checked collection revision captured by record actions.
+#[cfg_attr(doc, doc = include_str!("simulator/examples/preset-add.md"))]
 pub struct PresetVersion {
     /// Globally issued owner; zero is the permanently exhausted sentinel.
     owner: usize,
@@ -572,6 +723,7 @@ pub struct PresetVersion {
 }
 #[derive(Debug)]
 /// Frozen compare-before-write request; browser adapter serializes access with Web Locks.
+#[cfg_attr(doc, doc = include_str!("simulator/examples/preset-save.md"))]
 pub struct PresetSaveRequest {
     /// Exact collection owner/content revision at preparation.
     version: PresetVersion,
@@ -584,11 +736,15 @@ pub struct PresetSaveRequest {
 }
 impl PresetSaveRequest {
     /// Returns exact prepared JSON; this borrow does not authorize an unchecked write.
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/preset-save.md"))]
+    #[must_use = "Write the frozen bytes only after checking the current request."]
+    #[inline]
     pub fn json(&self) -> &str { &self.bytes }
 }
 /// Monotonic process-local owner issuer; exhaustion produces unavailable stores rather than reusing IDs.
 static NEXT_PRESET_OWNER: AtomicUsize = AtomicUsize::new(1);
 /// Separate browser persistence owner; no Editor identity or save status here.
+#[cfg_attr(doc, doc = include_str!("simulator/examples/preset-status.md"))]
 pub struct PresetStore {
     /// Current admitted in-memory collection; preserved on failed import/reload/write.
     records: heapless::Vec<PresetRecord, MAX_PRESETS>,
@@ -608,19 +764,18 @@ pub struct PresetStore {
     status: PresetStatus,
 }
 
-impl std::fmt::Debug for PresetStore {
-    /// Write bounded state metadata for `PresetStore` to `formatter`.
+impl fmt::Debug for PresetStore {
+    /// Write bounded state metadata for `PresetStore` to `f`.
     ///
     /// # Errors
     ///
-    /// Return the first formatting error from `formatter`.
+    /// Return the first formatting error from `f`.
     #[inline]
     fn fmt(
         &self,
-        formatter: &mut std::fmt::Formatter<'_>,
-    ) -> std::fmt::Result {
-        formatter
-            .debug_struct("PresetStore")
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        f.debug_struct("PresetStore")
             .field("records_count", &self.records.len())
             .field("version", &self.version)
             .field("status", &self.status)
@@ -628,42 +783,60 @@ impl std::fmt::Debug for PresetStore {
     }
 }
 /// Returns exact bounded `text` as a name; rejects nonprintable/non-ASCII, empty or all-space names.
+///
+/// Invalid names cannot replace the library. See
+/// [`bounded_preset_import_names_capacity_duplicate_and_invalid_restore`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/appearance_presets.rs).
+///
+/// # Errors
+/// Rejects empty, nonprintable, overlong and all-space names.
 fn name(text: &str) -> Result<heapless::String<32>, PresetError> {
     if text.is_empty()
         || text.len() > 32
-        || !text.bytes().all(|b| (32..=126).contains(&b))
-        || text.bytes().all(|b| b == b' ')
+        || !text.bytes().all(|byte| (32..=126).contains(&byte))
+        || text.bytes().all(|byte| byte == b' ')
     {
         return Err(PresetError::Name);
     }
-    text.try_into().map_err(|_| PresetError::Name)
+    text.try_into().map_err(|_length| PresetError::Name)
 }
 /// Returns the complete collection from bounded `text` only after version/name/uniqueness/snapshot validation.
 /// Any malformed, oversized or invalid record rejects the entire import.
+///
+/// A duplicate wire field cannot partially replace the library. See
+/// [`exact_wire_limit_duplicate_fields_and_full_record_capacity_are_atomic`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/appearance_presets.rs).
+///
+/// # Errors
+/// Rejects oversized or malformed JSON, unknown versions and invalid or duplicate records.
 fn decode(text: &str) -> Result<heapless::Vec<PresetRecord, MAX_PRESETS>, PresetError> {
     if text.len() > MAX_PRESET_BYTES {
         return Err(PresetError::TooLarge);
     }
-    let file: PresetFile = serde_json::from_str(text).map_err(|_| PresetError::InvalidData)?;
+    let file: PresetFile = serde_json::from_str(text).map_err(|_json| PresetError::InvalidData)?;
     if file.version != 1 {
         return Err(PresetError::Version);
     }
     for (i, record) in file.records.iter().enumerate() {
         let valid_name = name(&record.name)?;
         record.snapshot.check().map_err(PresetError::Snapshot)?;
-        if file.records[..i].iter().any(|other| other.name == valid_name) {
+        if file.records.iter().take(i).any(|other| other.name == valid_name) {
             return Err(PresetError::DuplicateName);
         }
     }
     Ok(file.records)
 }
 /// Returns version-1 bounded JSON for already-admitted `records`, or serialization/size error.
+///
+/// A full library must still fit its wire limit. See
+/// [`exact_wire_limit_duplicate_fields_and_full_record_capacity_are_atomic`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/appearance_presets.rs).
+///
+/// # Errors
+/// Reports a serialization error or encoded output above 32 KiB.
 fn encode(records: &heapless::Vec<PresetRecord, MAX_PRESETS>) -> Result<String, PresetError> {
     let text = serde_json::to_string(&PresetFile {
         version: 1,
         records: records.clone(),
     })
-    .map_err(|_| PresetError::InvalidData)?;
+    .map_err(|_json| PresetError::InvalidData)?;
     if text.len() > MAX_PRESET_BYTES {
         return Err(PresetError::TooLarge);
     }
@@ -673,9 +846,11 @@ impl PresetStore {
     /// Returns a fresh owner initialized from storage `observation` (`None` means absent).
     /// Invalid/unavailable observations produce an empty usable collection with ordinary saves blocked;
     /// owner exhaustion produces owner zero and unavailable status instead of panicking.
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/preset-status.md"))]
+    #[inline]
     pub fn restore(observation: Result<Option<String>, StorageFailure>) -> Self {
         let owner = NEXT_PRESET_OWNER
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |version| version.checked_add(1))
             .unwrap_or(0);
         let mut store = Self {
             records: heapless::Vec::new(),
@@ -716,19 +891,38 @@ impl PresetStore {
     }
 
     /// Returns admitted in-memory records, including unsaved changes after storage failure/conflict.
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/preset-add.md"))]
+    #[must_use = "Read the current bounded preset list."]
+    #[inline]
     pub fn records(&self) -> &[PresetRecord] { &self.records }
 
     /// Returns owner/content identity to capture with indexed actions.
-    pub fn version(&self) -> PresetVersion { self.version }
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/preset-add.md"))]
+    #[must_use = "Capture the version for subsequent edits."]
+    #[inline]
+    pub const fn version(&self) -> PresetVersion { self.version }
 
     /// Returns collection persistence status; no browser storage read is performed.
-    pub fn status(&self) -> PresetStatus { self.status }
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/preset-status.md"))]
+    #[must_use = "Display the last persistence outcome."]
+    #[inline]
+    pub const fn status(&self) -> PresetStatus { self.status }
 
     /// Returns bounded versioned JSON for in-memory records, or encoding failure, even after persistence conflict.
+    ///
+    /// # Errors
+    /// Reports serialization or size failure without changing the store.
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/preset-json.md"))]
+    #[inline]
     pub fn export(&self) -> Result<String, PresetError> { encode(&self.records) }
 
     /// Returns record `index` only for matching `version`; exhausted owner, stale identity and missing index are
     /// errors.
+    ///
+    /// # Errors
+    /// Rejects an exhausted owner, a stale version or an out-of-range index.
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/preset-add.md"))]
+    #[inline]
     pub fn record(
         &self,
         version: PresetVersion,
@@ -746,13 +940,17 @@ impl PresetStore {
     /// Replaces the collection with already-admitted `records` after bounded encoding and revision preflight.
     /// Returns encoding/exhaustion errors without mutation; success retires active writes and preserves conflict
     /// status.
+    ///
+    /// Revision exhaustion prevents record replacement. See
+    /// [`preset_revision_request_and_source_exhaustion_never_wrap_or_publish`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/appearance_presets.rs).
+    ///
+    /// # Errors
+    /// Rejects encoding failure or identity exhaustion before committing the replacement.
     fn publish(
         &mut self,
         records: heapless::Vec<PresetRecord, MAX_PRESETS>,
     ) -> Result<(), PresetError> {
-        if let Err(error) = encode(&records) {
-            return Err(error);
-        }
+        drop(encode(&records)?);
         if self.version.owner == 0 {
             return Err(PresetError::Exhausted);
         }
@@ -770,6 +968,11 @@ impl PresetStore {
 
     /// Adds valid portable `snapshot` under exact `text` name and marks memory dirty/conflicted.
     /// Returns name, duplicate, snapshot, capacity or encoding/exhaustion error without changing records.
+    ///
+    /// # Errors
+    /// Rejects invalid or duplicate names, invalid snapshots, capacity, encoding or identity exhaustion.
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/preset-add.md"))]
+    #[inline]
     pub fn add(
         &mut self,
         text: &str,
@@ -777,18 +980,23 @@ impl PresetStore {
     ) -> Result<(), PresetError> {
         let name = name(text)?;
         snapshot.check().map_err(PresetError::Snapshot)?;
-        if self.records.iter().any(|r| r.name == name) {
+        if self.records.iter().any(|record| record.name == name) {
             return Err(PresetError::DuplicateName);
         }
         let mut records = self.records.clone();
         records
             .push(PresetRecord { name, snapshot })
-            .map_err(|_| PresetError::Capacity)?;
+            .map_err(|_full| PresetError::Capacity)?;
         self.publish(records)
     }
 
     /// Replaces only record `index`'s values with valid `snapshot` under current `version`, retaining its name.
     /// Returns stale/index/validation/encoding/exhaustion errors without changing records.
+    ///
+    /// # Errors
+    /// Rejects stale or missing records, invalid values, encoding errors or exhausted identities.
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/preset-edit.md"))]
+    #[inline]
     pub fn replace(
         &mut self,
         version: PresetVersion,
@@ -798,7 +1006,7 @@ impl PresetStore {
         let record = self.record(version, index)?;
         snapshot.check().map_err(PresetError::Snapshot)?;
         let mut records = self.records.clone();
-        records[index] = PresetRecord {
+        *records.get_mut(index).ok_or(PresetError::Index)? = PresetRecord {
             name: record.name.clone(),
             snapshot,
         };
@@ -806,6 +1014,11 @@ impl PresetStore {
     }
 
     /// Removes record `index` under current `version`; returns stale/index/encoding/exhaustion errors atomically.
+    ///
+    /// # Errors
+    /// Rejects a stale or missing record, encoding failure or exhausted identity.
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/preset-edit.md"))]
+    #[inline]
     pub fn remove(
         &mut self,
         version: PresetVersion,
@@ -819,6 +1032,11 @@ impl PresetStore {
 
     /// Replaces all in-memory records with bounded versioned `text`; returns admission/exhaustion errors atomically.
     /// Import does not overwrite browser storage or clear an external conflict.
+    ///
+    /// # Errors
+    /// Rejects invalid files and identity exhaustion without replacing the collection.
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/preset-json.md"))]
+    #[inline]
     pub fn import(
         &mut self,
         text: &str,
@@ -829,6 +1047,8 @@ impl PresetStore {
     /// Compares actual storage `observation` with the trusted baseline, retaining in-memory records.
     /// Changed/unavailable observations retire writes and set conflict/failure; identical trusted observations do
     /// nothing.
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/preset-status.md"))]
+    #[inline]
     pub fn observe(
         &mut self,
         observation: Result<Option<String>, StorageFailure>,
@@ -852,6 +1072,11 @@ impl PresetStore {
     /// Explicitly replaces memory from actual storage `observation` (`None` clears the collection).
     /// Returns admission/storage/exhaustion errors while retaining records; storage/decode failures retire write
     /// authority. Success advances version, clears conflict and marks the observed collection saved/empty.
+    ///
+    /// # Errors
+    /// Reports storage, admission and identity errors. Invalid observations retire write authority.
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/preset-json.md"))]
+    #[inline]
     pub fn reload(
         &mut self,
         observation: Result<Option<String>, StorageFailure>,
@@ -863,7 +1088,7 @@ impl PresetStore {
                 return Err(PresetError::Storage(failure));
             }
         };
-        let records = match &current {
+        let records = match current.as_ref() {
             Some(text) => {
                 match decode(text) {
                     Ok(records) => records,
@@ -889,6 +1114,11 @@ impl PresetStore {
 
     /// Returns frozen write bytes and trusted compare baseline; conflict/unavailable observation blocks ordinary save.
     /// Encoding/exhaustion errors preserve issuance; preparation itself performs no browser I/O.
+    ///
+    /// # Errors
+    /// Rejects unresolved storage state, serialization failure or exhausted identities.
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/preset-save.md"))]
+    #[inline]
     pub fn begin_save(&mut self) -> Result<PresetSaveRequest, PresetError> {
         if self.conflict || self.unavailable_observation {
             return Err(PresetError::Conflict);
@@ -900,6 +1130,11 @@ impl PresetStore {
     /// inside the lock; this never grants an unconditional overwrite.
     /// `current` is the actual storage text or absence. Returns a prepared request, or size/encoding/exhaustion error;
     /// oversized observation retires authority and marks storage unavailable.
+    ///
+    /// # Errors
+    /// Rejects oversized observations, encoding failure or exhausted identities.
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/preset-replace.md"))]
+    #[inline]
     pub fn begin_replace(
         &mut self,
         current: Option<&str>,
@@ -912,6 +1147,9 @@ impl PresetStore {
     }
 
     /// Retires write authority and trusted baseline, recording admission `error` while retaining records.
+    ///
+    /// A failed reload retires the previous write authority. See
+    /// [`failed_reload_observations_retire_saved_status_and_old_write_authority`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/appearance_presets.rs).
     fn failed_observation(
         &mut self,
         error: PresetError,
@@ -925,6 +1163,11 @@ impl PresetStore {
     /// The browser passes the actual read result to this producer; a failure
     /// retires persistence authority instead of being only a transient notice.
     /// Returns a compare-before-write request from fresh `observation`, or storage/size/encoding/exhaustion error.
+    ///
+    /// # Errors
+    /// Reports read failure, an oversized baseline, encoding failure or exhausted identities.
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/preset-replace.md"))]
+    #[inline]
     pub fn begin_replace_observation(
         &mut self,
         observation: Result<Option<String>, StorageFailure>,
@@ -940,6 +1183,12 @@ impl PresetStore {
 
     /// Returns a new frozen write with expected `observed` storage baseline; successful issuance replaces prior writes.
     /// Encoding/owner/request exhaustion leaves state unchanged. Caller must have admitted the baseline's bound.
+    ///
+    /// An exhausted request issuer cannot publish a save. See
+    /// [`preset_revision_request_and_source_exhaustion_never_wrap_or_publish`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/appearance_presets.rs).
+    ///
+    /// # Errors
+    /// Reports encoding failure or an unavailable owner or request identity.
     fn prepare(
         &mut self,
         observed: Option<String>,
@@ -961,6 +1210,9 @@ impl PresetStore {
     }
 
     /// Returns whether `request` matches both collection version and the sole active issuance number.
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/preset-save.md"))]
+    #[must_use = "Reject obsolete save completions."]
+    #[inline]
     pub fn save_is_current(
         &self,
         request: &PresetSaveRequest,
@@ -970,6 +1222,11 @@ impl PresetStore {
 
     /// Returns success only for current `request` and exact `current` storage text/absence matching its baseline.
     /// Stale/conflict errors prohibit writing; caller must hold the browser lock across read, check and write.
+    ///
+    /// # Errors
+    /// Rejects an obsolete request or a mismatched storage observation.
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/preset-save.md"))]
+    #[inline]
     pub fn check_write(
         &self,
         request: &PresetSaveRequest,
@@ -987,6 +1244,11 @@ impl PresetStore {
     /// Records actual write `result` for current `request`, clearing its authority and retaining memory records.
     /// Returns stale error for obsolete completion; returns success even when a storage failure is recorded in status.
     /// Successful writes replace the trusted observation and clear conflict/unavailability.
+    ///
+    /// # Errors
+    /// Rejects obsolete completions. Current storage failures are recorded in the store status.
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/preset-save.md"))]
+    #[inline]
     pub fn finish_save(
         &mut self,
         request: &PresetSaveRequest,
@@ -1012,6 +1274,8 @@ impl PresetStore {
     /// callback has resolved the same request. A later promise rejection must
     /// not report the callback's outcome a second time.
     /// Returns whether current `request` was completed as unavailable; false means another outcome already retired it.
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/preset-replace.md"))]
+    #[inline]
     pub fn reject_lock(
         &mut self,
         request: &PresetSaveRequest,
@@ -1020,46 +1284,72 @@ impl PresetStore {
     }
 
     /// Retires write authority without rewriting status or records; browser adapters own timer/promise cancellation.
-    pub fn cancel(&mut self) { self.active = None; }
+    #[cfg_attr(doc, doc = include_str!("simulator/examples/preset-replace.md"))]
+    #[inline]
+    pub const fn cancel(&mut self) { self.active = None; }
 }
 
 #[cfg(test)]
 mod exhaustion_tests {
     //! Checked-owner and counter boundaries must reject operations without partial publication.
+    use alloc::format;
+
     use super::*;
+    use crate::config::default_config;
+    use crate::fixture_checks::{Checked as _, check, check_eq};
     /// Returns a portable snapshot from the reviewed default widget.
-    fn snapshot() -> AppearanceSnapshot { AppearanceSnapshot::from_widget(&default_config().widgets[0]) }
-    #[test]
-    /// Sentinel owner zero cannot resolve records even when a caller presents the same sentinel version.
-    fn exhausted_unissued_owner_cannot_resolve_a_record_from_another_unissued_owner() {
-        let mut store = PresetStore::restore(Ok(None));
-        store.add("Existing", snapshot()).unwrap();
-        store.version.owner = 0;
-        assert_eq!(store.record(store.version(), 0), Err(PresetError::Exhausted));
+    ///
+    /// A valid captured style isolates the effect of exhausted counters. See
+    /// [`preset_revision_request_and_source_exhaustion_never_wrap_or_publish`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/appearance_presets.rs).
+    ///
+    /// # Errors
+    /// Returns a missing-fixture error if the defaults have no widgets.
+    fn snapshot() -> Result<AppearanceSnapshot, String> {
+        default_config()
+            .widgets
+            .first()
+            .map(AppearanceSnapshot::from_widget)
+            .checked()
     }
+    /// Sentinel owner zero cannot resolve records even when a caller presents the same sentinel version.
+    ///
+    /// # Errors
+    /// Returns the failed setup or an incorrect sentinel-owner disposition.
     #[test]
-    /// Collection/request/session exhaustion cannot wrap identities or overwrite records, clipboard or source choices.
-    fn preset_revision_request_and_source_exhaustion_never_wrap_or_publish() {
+    fn exhausted_unissued_owner_cannot_resolve_a_record_from_another_unissued_owner() -> Result<(), String> {
         let mut store = PresetStore::restore(Ok(None));
-        store.add("Existing", snapshot()).unwrap();
+        store.add("Existing", snapshot()?).checked()?;
+        store.version.owner = 0;
+        check_eq!(store.record(store.version(), 0), Err(PresetError::Exhausted));
+        Ok(())
+    }
+    /// Collection/request/session exhaustion cannot wrap identities or overwrite records, clipboard or source choices.
+    ///
+    /// # Errors
+    /// Returns a setup failure or reports a wrapped identity or changed record.
+    #[test]
+    fn preset_revision_request_and_source_exhaustion_never_wrap_or_publish() -> Result<(), String> {
+        let mut store = PresetStore::restore(Ok(None));
+        store.add("Existing", snapshot()?).checked()?;
         store.version.revision = u64::MAX;
-        let before = store.export().unwrap();
-        assert_eq!(store.add("New", snapshot()), Err(PresetError::Exhausted));
-        assert_eq!(store.export().unwrap(), before);
+        let before = store.export().checked()?;
+        check_eq!(store.add("New", snapshot()?), Err(PresetError::Exhausted));
+        check_eq!(store.export().checked()?, before);
         store.request = u64::MAX;
-        assert!(matches!(store.begin_save(), Err(PresetError::Exhausted)));
-        assert_eq!(store.active, None);
-        assert_eq!(store.status(), PresetStatus::Dirty);
+        check!(matches!(store.begin_save(), Err(PresetError::Exhausted)));
+        check_eq!(store.active, None);
+        check_eq!(store.status(), PresetStatus::Dirty);
         let mut session = AppearanceSession {
             revisions: u64::MAX..u64::MAX,
             ..AppearanceSession::default()
         };
-        assert_eq!(
+        check_eq!(
             session.choose(AppearanceSource::Copied, None),
             Err(PresetError::Exhausted)
         );
-        assert_eq!(session.source(), AppearanceSource::Selected);
-        assert_eq!(session.copy(snapshot()), Err(PresetError::Exhausted));
-        assert_eq!(session.copied, None);
+        check_eq!(session.source(), AppearanceSource::Selected);
+        check_eq!(session.copy(snapshot()?), Err(PresetError::Exhausted));
+        check_eq!(session.copied, None);
+        Ok(())
     }
 }

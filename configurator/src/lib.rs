@@ -45,13 +45,18 @@
 //! and `accepted_config_key` tracks canonical configuration transitions for the
 //! persistent acquisition owner. They are distinct identities.
 
+extern crate alloc;
+
+#[cfg(test)]
+#[path = "../../crates/dashboard-config/tests/support/checks.rs"]
+pub mod fixture_checks;
+
 /// Bounded reusable appearance snapshots, preview sessions and explicit preset persistence.
 pub mod appearance_presets;
 /// Raw conversion-number drafts and bounded option admission.
 pub mod artwork_draft;
 /// Prototype adapter/profile configuration with ECU requests disabled.
 pub mod ble;
-/// Synthetic BLE fixture state distinct from real adapter/vehicle data.
 pub mod ble_simulator;
 /// Normalized firmware options and command/artifact presentation.
 pub mod build_flash;
@@ -61,7 +66,6 @@ pub mod cache_reporting;
 pub mod diagnostic;
 /// Offline documentary evidence with current source-catalogue bindings.
 pub mod ecu_reference;
-/// Accepted projects, revisioned drafts, undo/redo and mutation authority.
 pub mod editor;
 /// Transition-based contextual diagnostics for editor and runtime adapters.
 pub mod event_adapters;
@@ -83,13 +87,8 @@ pub mod json_draft;
 pub mod orientation;
 /// Shared Rust rendering with admitted/diagnostic/synthetic pixel ownership.
 pub mod preview;
-/// Cached accepted-project resource estimates and build artifact identity.
 pub mod resources;
-/// Private producer bridge feeding shared acquisition state.
-mod simulation;
-/// Persistent synthetic controls, acquisition and completed-display state.
 pub mod simulator;
-/// Monotonic playback and bounded interaction measurement ownership.
 pub mod timing;
 /// Revision-bound overlap recovery and widget context actions.
 pub mod widget_actions;

@@ -1,9 +1,65 @@
 //! Bounded discovery of browser editing fields; labels are data, never selectors.
-use crate::config::*;
-use crate::editor::*;
-use crate::workspace::*;
+//!
+//! # Examples
+//!
+//! ```rust
+//! use dashboard_configurator::field_registry::{Registry,FieldKey,TargetOwner};
+//! use dashboard_configurator::editor::Editor;
+//! let editor=Editor::default();
+//! let target=Registry::target(&editor,FieldKey::ViewName,TargetOwner::View(0));
+//! assert!(matches!(target,Ok(field) if field.dom_id()=="studio-field-v-0-viewname"),"first view name");
+//! ```
+use core::fmt;
+
+use crate::config::{
+    BlendInputs,
+    ButtonId,
+    Channel,
+    ColorRole,
+    Config,
+    ControlError,
+    ControlPage,
+    DensityReference,
+    Field,
+    Fuel,
+    GraphRange,
+    LedPatternKind,
+    LimitMode,
+    Poll,
+    Route,
+    ValidationLocation,
+    Widget,
+    WidgetChannel,
+};
+use crate::diagnostic::Draft;
+use crate::editor::{
+    BleField,
+    Editor,
+    EditorError,
+    FuelField,
+    InspectionOwner,
+    InspectionTarget,
+    LedField,
+    RawField,
+    ResolvedInspection,
+    SourceField,
+    WidgetField,
+};
+use crate::json_draft::JsonDraft;
+use crate::workspace::{GroupId, Workspace};
 
 /// Object family over which a descriptor expands; indices refer to the inspected candidate.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::field_registry::{FieldKey, Registry, Scope};
+/// assert_eq!(
+///     Registry::descriptor(FieldKey::ViewName).scope,
+///     Scope::View,
+///     "one name per view"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
     /// One configuration-wide setting.
@@ -25,19 +81,86 @@ pub enum Scope {
     /// One encoder binding per control page.
     Encoder,
 }
+/// Capabilities used by widget controls, independent of validation and retained repairs.
+enum WidgetRequirement {
+    /// No widget-specific restriction.
+    Any,
+    /// Single numerical channel.
+    Scalar,
+    /// Per-cylinder ignition display.
+    Ignition,
+    /// A visible gauge scale.
+    Gauge,
+    /// A style with history.
+    History,
+    /// Visible history with manually configured bounds.
+    FixedGraph,
+    /// Statistics overlay.
+    Statistics,
+    /// Peak, reference or gauge-band markers.
+    Markers,
+    /// Space for band labels.
+    BandLabels,
+    /// Boost pressure with a secondary display.
+    Secondary,
+    /// Lambda load gating.
+    Lambda,
+    /// A warning with both low and high endpoints.
+    Window,
+}
 /// Defines keys and descriptors together so every key has exactly one lookup row.
+///
 /// Rows supply object scope, navigation destination, display label and search aliases;
 /// generated documentation carries the same binding metadata.
+///
+/// Each expanded key resolves to the same metadata as its catalogue row.
+/// See [`registry_inventory_preserves_numeric_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/field_registry.rs).
 macro_rules! registry {
-    ($($key:ident, $scope:ident, $workspace:ident, $group:ident, $label:literal, $aliases:literal;)*) => {
+    ($($key:ident, $scope:ident, $workspace:ident, $group:ident, $label:literal, $aliases:literal,$requirement:ident;)*) => {
         /// Stable field identity independent of candidate position or DOM lifetime.
+        ///
+        /// # Examples
+        ///
+        /// ```rust
+        /// use dashboard_configurator::field_registry::{FieldKey, Registry, Scope};
+        /// assert_eq!(
+        ///     Registry::descriptor(FieldKey::BootView).scope,
+        ///     Scope::Root,
+        ///     "one boot selection"
+        /// );
+        /// ```
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
         pub enum FieldKey { $(#[doc = concat!($label, ". Scope: `", stringify!($scope), "`; workspace/group: `", stringify!($workspace), "` / `", stringify!($group), "`. Resolve against current candidate before navigation or editing.")] $key,)* }
+        /// Returns the declared widget requirement for `key`, including unrestricted controls.
+        ///
+        /// Resolving all initial widget fields uses the compiled channel and style requirements.
+        /// See [`registry_inventory_preserves_numeric_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/field_registry.rs).
+        const fn widget_requirement(key: FieldKey)->WidgetRequirement{
+            match key { $(FieldKey::$key=>WidgetRequirement::$requirement,)* }
+        }
         /// Ordered discovery rows; order also determines capped search result order.
-        pub const DESCRIPTORS: &[Descriptor] = &[$(Descriptor { key:FieldKey::$key, scope:Scope::$scope, workspace:Workspace::$workspace, group:GroupId::$group, label:$label, aliases:$aliases, slug:stringify!($key) },)*];
+        pub const DESCRIPTORS: &[Descriptor] = &[$(*descriptor_for(FieldKey::$key),)*];
+
+        /// Returns the static metadata for `key`. Each variant is paired with its own row at expansion.
+        ///
+        /// Each generated descriptor maps back to its own key and label.
+        /// See [`registry_inventory_preserves_numeric_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/field_registry.rs).
+        const fn descriptor_for(key:FieldKey)->&'static Descriptor{
+          match key {
+            $(FieldKey::$key=>&Descriptor{key:FieldKey::$key,scope:Scope::$scope,workspace:Workspace::$workspace,group:GroupId::$group,label:$label,aliases:$aliases,slug:stringify!($key)},)*
+          }
+        }
     };
 }
 /// Static discovery/navigation metadata; neither validation proof nor edit authority.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::field_registry::{Descriptor, FieldKey, Registry};
+/// let descriptor: &Descriptor = Registry::descriptor(FieldKey::BootView);
+/// assert_eq!(descriptor.key, FieldKey::BootView, "resolve row by key");
+/// ```
 #[derive(Clone, Copy, Debug)]
 pub struct Descriptor {
     /// Typed identity used by raw/semantic field mappings.
@@ -56,121 +179,132 @@ pub struct Descriptor {
     slug: &'static str,
 }
 registry! {
-    BleEnabled, Root, Device, Ble, "Enable BLE prototype", "wireless adapter radio usb";
-    BleProfile, Root, Device, Ble, "BLE profile", "vlinker mc+ obdlink cx test peer";
-    BleAddress, Root, Device, Ble, "BLE peer address", "mac identity public random static";
-    BleAddressKind, Root, Device, Ble, "BLE address kind", "public random static pairing";
-    BleReconnect, Root, Device, Ble, "Reconnect automatically", "bluetooth ble";
-    BleConnectTimeout, Root, Device, Ble, "Connection timeout (ms)", "bluetooth ble deadline";
-    BleResponseTimeout, Root, Device, Ble, "Response timeout (ms)", "bluetooth ble deadline";
-    BlePollGap, Root, Device, Ble, "Minimum command gap (ms)", "bluetooth ble polling";
-    Orientation, Root, Device, Bindings, "Default screen orientation", "landscape portrait mounting flip rotation";
-    StatusOrientation, Root, Device, Bindings, "Boot info orientation", "startup system check inherit landscape portrait flip";
-    SplashOrientation, Root, Device, Bindings, "Splash orientation", "startup custom artwork inherit landscape portrait flip";
-    ViewOrientation, View, Views, Layout, "View orientation", "inherit landscape portrait mounting flip rotation";
-    BootView, Root, Views, Layout, "Boot view", "startup dashboard";
-    ViewName, View, Views, Layout, "View name", "dashboard title";
-    Label, Widget, Views, Layout, "Label", "widget name";
-    Span, Widget, Views, Layout, "Size", "span tile dimensions";
-    Column, Widget, Views, Layout, "Column", "placement position";
-    Row, Widget, Views, Layout, "Row", "placement position";
-    GaugeStyle, Widget, Views, Gauge, "Gauge style", "numeric circular dial horizontal vertical segmented";
-    GaugeMinimum, Widget, Views, Gauge, "Scale minimum", "gauge boost canonical range";
-    GaugeMaximum, Widget, Views, Gauge, "Scale maximum", "gauge boost canonical range";
-    GaugeExpand, Widget, Views, Gauge, "Expand with observed values", "gauge extrema";
-    Decimals, Widget, Views, Readout, "Decimal places", "precision";
-    Readout, Widget, Views, Readout, "Primary readout", "units boost psi bar kpa lambda afr celsius fahrenheit ignition cylinder numeric status ok ret";
-    Secondary, Widget, Views, Readout, "Secondary boost unit", "psi bar kpa companion";
-    Smoothing, Widget, Views, Readout, "Smoothing time (ms)", "current-value smoothing interpolation";
-    Graph, Widget, Views, HistoryStatistics, "History graph", "channel trend";
-    Average, Widget, Views, HistoryStatistics, "Average", "statistics";
-    Extrema, Widget, Views, HistoryStatistics, "Minimum & maximum", "extrema statistics";
-    Trend, Widget, Views, HistoryStatistics, "Trend arrow", "history";
-    GraphMode, Widget, Views, HistoryStatistics, "Graph range", "automatic fixed history";
-    GraphMinimum, Widget, Views, HistoryStatistics, "Graph minimum", "history range";
-    GraphMaximum, Widget, Views, HistoryStatistics, "Graph maximum", "history range";
-    PeakMode, Widget, Views, Gauge, "Peak marker", "maximum minimum hold";
-    PeakHold, Widget, Views, Gauge, "Peak hold (ms)", "duration";
-    ReferenceMode, Widget, Views, Gauge, "Reference marker", "zero manual";
-    Reference, Widget, Views, Gauge, "Manual reference (canonical units)", "gauge reference";
-    BandMinimum, Band, Views, Gauge, "Band minimum", "gauge interval";
-    BandMaximum, Band, Views, Gauge, "Band maximum", "gauge interval";
-    BandLabel, Band, Views, Gauge, "Band label", "gauge text";
-    BandColor, Band, Views, Gauge, "Band colour", "gauge color";
-    WarningEnabled, Widget, Views, Warnings, "Enable warning", "alarm";
-    IgnitionWarningPresentation, Widget, Views, Warnings, "Ignition warning popup", "cylinder lines global retard shared message threshold";
-    WarningApplicability, Widget, Views, Warnings, "Applies to", "warning vehicle demo";
-    WarningMode, Widget, Views, Warnings, "Rule type", "warning high low outside inside lambda";
-    WarningTrigger, Widget, Views, Warnings, "Trigger", "warning threshold low";
-    WarningClear, Widget, Views, Warnings, "Clear", "warning hysteresis low";
-    WarningTriggerHigh, Widget, Views, Warnings, "Trigger high", "warning window";
-    WarningClearHigh, Widget, Views, Warnings, "Clear high", "warning window";
-    WarningLoad, Widget, Views, Warnings, "Minimum load (%)", "lambda warning context";
-    WarningOn, Widget, Views, Warnings, "On dwell (ms)", "warning activation time";
-    WarningOff, Widget, Views, Warnings, "Off dwell (ms)", "warning clear time";
-    WarningMessage, Widget, Views, Warnings, "Warning message", "alarm text";
-    WarningPriority, Widget, Views, Warnings, "Warning priority", "critical high normal low";
-    WarningLatch, Widget, Views, Warnings, "Latch until acknowledged and cleared", "warning latch";
-    WarningSnooze, Widget, Views, Warnings, "Acknowledgment snooze (seconds)", "warning attention";
-    ColorBackground, Widget, Views, Appearance, "Background", "colour color";
-    ColorBorder, Widget, Views, Appearance, "Border", "colour color";
-    ColorLabel, Widget, Views, Appearance, "Label colour", "color";
-    ColorValue, Widget, Views, Appearance, "Primary value", "colour color";
-    ColorSecondary, Widget, Views, Appearance, "Units / AFR", "colour color lambda";
-    ColorGraph, Widget, Views, Appearance, "History line", "colour color";
-    ColorGauge, Widget, Views, Appearance, "Gauge indicator", "colour color";
-    ColorTrack, Widget, Views, Appearance, "Gauge track", "colour color";
-    ColorTicks, Widget, Views, Appearance, "Scale labels / ticks", "colour color";
-    ColorAverage, Widget, Views, Appearance, "Average colour", "color";
-    ColorMinimum, Widget, Views, Appearance, "Minimum", "colour color";
-    ColorMaximum, Widget, Views, Appearance, "Maximum", "colour color";
-    ColorTrend, Widget, Views, Appearance, "Trend arrow colour", "color";
-    ColorPeak, Widget, Views, Appearance, "New peak", "colour color";
-    ColorWarningForeground, Widget, Views, Appearance, "Warning text", "colour color";
-    ColorWarningBackground, Widget, Views, Appearance, "Warning background", "colour color";
-    HistorySeconds, Channel, DataWarnings, Channels, "Channel-shared history (seconds)", "duration smoothing trend";
-    SourceDefinition, Channel, DataWarnings, Sources, "Source definition", "ecu decoder channel";
-    SourceRoute, Channel, DataWarnings, Sources, "Route", "physical deployment";
-    SourceRequest, Channel, DataWarnings, Sources, "Request ID", "physical ecu";
-    SourceResponse, Channel, DataWarnings, Sources, "Response ID", "physical ecu";
-    SourcePoll, Channel, DataWarnings, Sources, "Polling requested", "source acquisition";
-    SourcePeriod, Channel, DataWarnings, Sources, "Poll period (ms)", "polling rate";
-    SourceFreshness, Channel, DataWarnings, Sources, "Freshness limit (ms)", "stale source";
-    FuelMode, Root, DataWarnings, Fuel, "AFR scale", "lambda stoichiometry fuel";
-    FuelRatio, Root, DataWarnings, Fuel, "Stoichiometric ratio", "afr lambda gasoline";
-    FuelPercent, Root, DataWarnings, Fuel, "Ethanol content (%)", "blend fuel";
-    FuelBasis, Root, DataWarnings, Fuel, "Percentage basis", "volume mass ethanol";
-    FuelOrigin, Root, DataWarnings, Fuel, "Composition input", "measured assumed fuel";
-    FuelDensityMode, Root, DataWarnings, Fuel, "Density reference", "temperature fuel";
-    FuelTemperature, Root, DataWarnings, Fuel, "Reference temperature (°C)", "fuel density";
-    FuelGasolineRatio, Root, DataWarnings, Fuel, "Gasoline ratio", "afr";
-    FuelEthanolRatio, Root, DataWarnings, Fuel, "Ethanol ratio", "afr";
-    FuelGasolineDensity, Root, DataWarnings, Fuel, "Gasoline kg/L", "density";
-    FuelEthanolDensity, Root, DataWarnings, Fuel, "Ethanol kg/L", "density";
-    WarningScope, Root, DataWarnings, CombinedWarnings, "Show warnings from", "scope";
-    WarningPresentation, Root, DataWarnings, CombinedWarnings, "Presentation", "warning cycle list";
-    WarningPage, Root, DataWarnings, CombinedWarnings, "Page interval (ms)", "warning dwell";
-    WarningForeground, Root, DataWarnings, CombinedWarnings, "Combined text", "warning color colour";
-    WarningBackground, Root, DataWarnings, CombinedWarnings, "Combined background", "warning color colour";
-    ControlDuration, Root, Device, Bindings, "Ordinary hold duration", "button timing recovery";
-    ControlTap, ButtonTap, Device, Bindings, "Tap", "button action";
-    ControlHold, ButtonHold, Device, Bindings, "Hold", "button action recovery";
-    EncoderRotation, Encoder, Device, Bindings, "Encoder rotation", "navigation";
-    EncoderClick, Encoder, Device, Bindings, "Encoder click", "action";
-    LedPattern, Led, Device, Indicator, "Pattern", "rgb indicator normal warning blink breathe";
-    LedColor, Led, Device, Indicator, "LED colour", "rgb color";
-    LedBrightness, Led, Device, Indicator, "LED brightness (%)", "rgb duty";
-    LedPeriod, Led, Device, Indicator, "LED period (ms)", "rgb blink breathe";
-    LedOnPercent, Led, Device, Indicator, "LED on-time (%)", "rgb blink duty";
-    ReducedMotion, Root, Device, Indicator, "Reduced motion", "smoothing breathe";
-    LedSync, Root, Device, Indicator, "Synchronize warning Blink with popup", "rgb sync";
-    LedFeedback, Root, Device, Indicator, "Indicate warnings during Dashboard feedback", "rgb policy";
-    LedDebug, Root, Device, Indicator, "Indicate warnings on Debug", "rgb policy";
-    LedLogs, Root, Device, Indicator, "Indicate warnings on Logs", "rgb policy";
-    LedBacklight, Root, Device, Indicator, "Allow warning indication with backlight off", "rgb policy";
+    BleEnabled, Root, Device, Ble, "Enable BLE prototype", "wireless adapter radio usb", Any;
+    BleProfile, Root, Device, Ble, "BLE profile", "vlinker mc+ obdlink cx test peer", Any;
+    BleAddress, Root, Device, Ble, "BLE peer address", "mac identity public random static", Any;
+    BleAddressKind, Root, Device, Ble, "BLE address kind", "public random static pairing", Any;
+    BleReconnect, Root, Device, Ble, "Reconnect automatically", "bluetooth ble", Any;
+    BleConnectTimeout, Root, Device, Ble, "Connection timeout (ms)", "bluetooth ble deadline", Any;
+    BleResponseTimeout, Root, Device, Ble, "Response timeout (ms)", "bluetooth ble deadline", Any;
+    BlePollGap, Root, Device, Ble, "Minimum command gap (ms)", "bluetooth ble polling", Any;
+    Orientation, Root, Device, Bindings, "Default screen orientation", "landscape portrait mounting flip rotation", Any;
+    StatusOrientation, Root, Device, Bindings, "Boot info orientation", "startup system check inherit landscape portrait flip", Any;
+    SplashOrientation, Root, Device, Bindings, "Splash orientation", "startup custom artwork inherit landscape portrait flip", Any;
+    ViewOrientation, View, Views, Layout, "View orientation", "inherit landscape portrait mounting flip rotation", Any;
+    BootView, Root, Views, Layout, "Boot view", "startup dashboard", Any;
+    ViewName, View, Views, Layout, "View name", "dashboard title", Any;
+    Label, Widget, Views, Layout, "Label", "widget name", Any;
+    Span, Widget, Views, Layout, "Size", "span tile dimensions", Any;
+    Column, Widget, Views, Layout, "Column", "placement position", Any;
+    Row, Widget, Views, Layout, "Row", "placement position", Any;
+    GaugeStyle, Widget, Views, Gauge, "Gauge style", "numeric circular dial horizontal vertical segmented", Scalar;
+    GaugeMinimum, Widget, Views, Gauge, "Scale minimum", "gauge boost canonical range", Gauge;
+    GaugeMaximum, Widget, Views, Gauge, "Scale maximum", "gauge boost canonical range", Gauge;
+    GaugeExpand, Widget, Views, Gauge, "Expand with observed values", "gauge extrema", Gauge;
+    Decimals, Widget, Views, Readout, "Decimal places", "precision", Any;
+    Readout, Widget, Views, Readout, "Primary readout", "units boost psi bar kpa lambda afr celsius fahrenheit ignition cylinder numeric status ok ret", Any;
+    Secondary, Widget, Views, Readout, "Secondary boost unit", "psi bar kpa companion", Secondary;
+    Smoothing, Widget, Views, Readout, "Smoothing time (ms)", "current-value smoothing interpolation", Scalar;
+    Graph, Widget, Views, HistoryStatistics, "History graph", "channel trend", History;
+    Average, Widget, Views, HistoryStatistics, "Average", "statistics", Statistics;
+    Extrema, Widget, Views, HistoryStatistics, "Minimum & maximum", "extrema statistics", Statistics;
+    Trend, Widget, Views, HistoryStatistics, "Trend arrow", "history", History;
+    GraphMode, Widget, Views, HistoryStatistics, "Graph range", "automatic fixed history", History;
+    GraphMinimum, Widget, Views, HistoryStatistics, "Graph minimum", "history range", FixedGraph;
+    GraphMaximum, Widget, Views, HistoryStatistics, "Graph maximum", "history range", FixedGraph;
+    PeakMode, Widget, Views, Gauge, "Peak marker", "maximum minimum hold", Markers;
+    PeakHold, Widget, Views, Gauge, "Peak hold (ms)", "duration", Markers;
+    ReferenceMode, Widget, Views, Gauge, "Reference marker", "zero manual", Markers;
+    Reference, Widget, Views, Gauge, "Manual reference (canonical units)", "gauge reference", Markers;
+    BandMinimum, Band, Views, Gauge, "Band minimum", "gauge interval", Markers;
+    BandMaximum, Band, Views, Gauge, "Band maximum", "gauge interval", Markers;
+    BandLabel, Band, Views, Gauge, "Band label", "gauge text", BandLabels;
+    BandColor, Band, Views, Gauge, "Band colour", "gauge color", Markers;
+    WarningEnabled, Widget, Views, Warnings, "Enable warning", "alarm", Any;
+    IgnitionWarningPresentation, Widget, Views, Warnings, "Ignition warning popup", "cylinder lines global retard shared message threshold", Ignition;
+    WarningApplicability, Widget, Views, Warnings, "Applies to", "warning vehicle demo", Any;
+    WarningMode, Widget, Views, Warnings, "Rule type", "warning high low outside inside lambda", Any;
+    WarningTrigger, Widget, Views, Warnings, "Trigger", "warning threshold low", Any;
+    WarningClear, Widget, Views, Warnings, "Clear", "warning hysteresis low", Any;
+    WarningTriggerHigh, Widget, Views, Warnings, "Trigger high", "warning window", Window;
+    WarningClearHigh, Widget, Views, Warnings, "Clear high", "warning window", Window;
+    WarningLoad, Widget, Views, Warnings, "Minimum load (%)", "lambda warning context", Lambda;
+    WarningOn, Widget, Views, Warnings, "On dwell (ms)", "warning activation time", Any;
+    WarningOff, Widget, Views, Warnings, "Off dwell (ms)", "warning clear time", Any;
+    WarningMessage, Widget, Views, Warnings, "Warning message", "alarm text", Any;
+    WarningPriority, Widget, Views, Warnings, "Warning priority", "critical high normal low", Any;
+    WarningLatch, Widget, Views, Warnings, "Latch until acknowledged and cleared", "warning latch", Any;
+    WarningSnooze, Widget, Views, Warnings, "Acknowledgment snooze (seconds)", "warning attention", Any;
+    ColorBackground, Widget, Views, Appearance, "Background", "colour color", Any;
+    ColorBorder, Widget, Views, Appearance, "Border", "colour color", Any;
+    ColorLabel, Widget, Views, Appearance, "Label colour", "color", Any;
+    ColorValue, Widget, Views, Appearance, "Primary value", "colour color", Any;
+    ColorSecondary, Widget, Views, Appearance, "Units / AFR", "colour color lambda", Any;
+    ColorGraph, Widget, Views, Appearance, "History line", "colour color", Any;
+    ColorGauge, Widget, Views, Appearance, "Gauge indicator", "colour color", Any;
+    ColorTrack, Widget, Views, Appearance, "Gauge track", "colour color", Any;
+    ColorTicks, Widget, Views, Appearance, "Scale labels / ticks", "colour color", Any;
+    ColorAverage, Widget, Views, Appearance, "Average colour", "color", Any;
+    ColorMinimum, Widget, Views, Appearance, "Minimum", "colour color", Any;
+    ColorMaximum, Widget, Views, Appearance, "Maximum", "colour color", Any;
+    ColorTrend, Widget, Views, Appearance, "Trend arrow colour", "color", Any;
+    ColorPeak, Widget, Views, Appearance, "New peak", "colour color", Any;
+    ColorWarningForeground, Widget, Views, Appearance, "Warning text", "colour color", Any;
+    ColorWarningBackground, Widget, Views, Appearance, "Warning background", "colour color", Any;
+    HistorySeconds, Channel, DataWarnings, Channels, "Channel-shared history (seconds)", "duration smoothing trend", Any;
+    SourceDefinition, Channel, DataWarnings, Sources, "Source definition", "ecu decoder channel", Any;
+    SourceRoute, Channel, DataWarnings, Sources, "Route", "physical deployment", Any;
+    SourceRequest, Channel, DataWarnings, Sources, "Request ID", "physical ecu", Any;
+    SourceResponse, Channel, DataWarnings, Sources, "Response ID", "physical ecu", Any;
+    SourcePoll, Channel, DataWarnings, Sources, "Polling requested", "source acquisition", Any;
+    SourcePeriod, Channel, DataWarnings, Sources, "Poll period (ms)", "polling rate", Any;
+    SourceFreshness, Channel, DataWarnings, Sources, "Freshness limit (ms)", "stale source", Any;
+    FuelMode, Root, DataWarnings, Fuel, "AFR scale", "lambda stoichiometry fuel", Any;
+    FuelRatio, Root, DataWarnings, Fuel, "Stoichiometric ratio", "afr lambda gasoline", Any;
+    FuelPercent, Root, DataWarnings, Fuel, "Ethanol content (%)", "blend fuel", Any;
+    FuelBasis, Root, DataWarnings, Fuel, "Percentage basis", "volume mass ethanol", Any;
+    FuelOrigin, Root, DataWarnings, Fuel, "Composition input", "measured assumed fuel", Any;
+    FuelDensityMode, Root, DataWarnings, Fuel, "Density reference", "temperature fuel", Any;
+    FuelTemperature, Root, DataWarnings, Fuel, "Reference temperature (\u{b0}C)", "fuel density", Any;
+    FuelGasolineRatio, Root, DataWarnings, Fuel, "Gasoline ratio", "afr", Any;
+    FuelEthanolRatio, Root, DataWarnings, Fuel, "Ethanol ratio", "afr", Any;
+    FuelGasolineDensity, Root, DataWarnings, Fuel, "Gasoline kg/L", "density", Any;
+    FuelEthanolDensity, Root, DataWarnings, Fuel, "Ethanol kg/L", "density", Any;
+    WarningScope, Root, DataWarnings, CombinedWarnings, "Show warnings from", "scope", Any;
+    WarningPresentation, Root, DataWarnings, CombinedWarnings, "Presentation", "warning cycle list", Any;
+    WarningPage, Root, DataWarnings, CombinedWarnings, "Page interval (ms)", "warning dwell", Any;
+    WarningForeground, Root, DataWarnings, CombinedWarnings, "Combined text", "warning color colour", Any;
+    WarningBackground, Root, DataWarnings, CombinedWarnings, "Combined background", "warning color colour", Any;
+    ControlDuration, Root, Device, Bindings, "Ordinary hold duration", "button timing recovery", Any;
+    ControlTap, ButtonTap, Device, Bindings, "Tap", "button action", Any;
+    ControlHold, ButtonHold, Device, Bindings, "Hold", "button action recovery", Any;
+    EncoderRotation, Encoder, Device, Bindings, "Encoder rotation", "navigation", Any;
+    EncoderClick, Encoder, Device, Bindings, "Encoder click", "action", Any;
+    LedPattern, Led, Device, Indicator, "Pattern", "rgb indicator normal warning blink breathe", Any;
+    LedColor, Led, Device, Indicator, "LED colour", "rgb color", Any;
+    LedBrightness, Led, Device, Indicator, "LED brightness (%)", "rgb duty", Any;
+    LedPeriod, Led, Device, Indicator, "LED period (ms)", "rgb blink breathe", Any;
+    LedOnPercent, Led, Device, Indicator, "LED on-time (%)", "rgb blink duty", Any;
+    ReducedMotion, Root, Device, Indicator, "Reduced motion", "smoothing breathe", Any;
+    LedSync, Root, Device, Indicator, "Synchronize warning Blink with popup", "rgb sync", Any;
+    LedFeedback, Root, Device, Indicator, "Indicate warnings during Dashboard feedback", "rgb policy", Any;
+    LedDebug, Root, Device, Indicator, "Indicate warnings on Debug", "rgb policy", Any;
+    LedLogs, Root, Device, Indicator, "Indicate warnings on Logs", "rgb policy", Any;
+    LedBacklight, Root, Device, Indicator, "Allow warning indication with backlight off", "rgb policy", Any;
 }
 
 /// Candidate-position owner; numeric IDs are deliberately insufficient for malformed drafts.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::field_registry::TargetOwner;
+/// assert_eq!(
+///     TargetOwner::View(1).display_label(),
+///     "View [1]",
+///     "zero-based index"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TargetOwner {
     /// Configuration-wide setting.
@@ -217,12 +351,25 @@ pub enum TargetOwner {
 }
 impl TargetOwner {
     /// Returns human context using zero-based object positions and one-based band numbers.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::field_registry::TargetOwner;
+    /// assert_eq!(
+    ///     TargetOwner::Root.display_label(),
+    ///     "Global settings",
+    ///     "root context"
+    /// );
+    /// ```
+    #[must_use = "use the human-readable owner label"]
+    #[inline]
     pub fn display_label(self) -> String {
         match self {
             Self::Root => "Global settings".into(),
             Self::View(i) => format!("View [{i}]"),
             Self::Widget(i) => format!("Widget [{i}]"),
-            Self::Channel(c) => c.label().into(),
+            Self::Channel(channel) => channel.label().into(),
             Self::Band(i, band) => format!("Widget [{i}] · band {}", usize::from(band) + 1),
             Self::Led(false) => "Normal operation".into(),
             Self::Led(true) => "Warning".into(),
@@ -232,30 +379,50 @@ impl TargetOwner {
     }
 
     /// Returns the enclosing inspection object; LED/control subowners share root authority.
-    fn inspection(self) -> InspectionOwner {
+    ///
+    /// A fuel setting is inspected at the root rather than a widget position.
+    /// See [`registry_inventory_preserves_numeric_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/field_registry.rs).
+    const fn inspection(self) -> InspectionOwner {
         match self {
             Self::View(index) => InspectionOwner::View { index },
             Self::Widget(index) | Self::Band(index, _) => InspectionOwner::Widget { index },
             Self::Channel(channel) => InspectionOwner::Channel(channel),
-            _ => InspectionOwner::Root,
+            Self::Root | Self::Led(_) | Self::Button(..) | Self::Encoder(_) => InspectionOwner::Root,
         }
     }
 
     /// Returns a label-independent ASCII DOM prefix from numeric positions and enum indices.
+    ///
+    /// The fuel ratio target uses the root prefix without user labels.
+    /// See [`registry_inventory_preserves_numeric_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/field_registry.rs).
     fn prefix(self) -> String {
         match self {
             Self::Root => "root".into(),
             Self::View(i) => format!("v-{i}"),
             Self::Widget(i) => format!("w-{i}"),
-            Self::Channel(c) => format!("c-{}", c.index()),
-            Self::Band(i, b) => format!("w-{i}-band-{b}"),
+            Self::Channel(channel) => format!("c-{}", channel.index()),
+            Self::Band(i, band) => format!("w-{i}-band-{band}"),
             Self::Led(w) => format!("led-{}", u8::from(w)),
-            Self::Button(p, b) => format!("control-{}-button-{}", p.index(), b.index()),
-            Self::Encoder(p) => format!("control-{}-encoder", p.index()),
+            Self::Button(page, button) => format!("control-{}-button-{}", page.index(), button.index()),
+            Self::Encoder(page) => format!("control-{}-encoder", page.index()),
         }
     }
 }
 /// Revision-bound inspection location, revalidated before focus or repair.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::editor::Editor;
+/// use dashboard_configurator::field_registry::{FieldKey, FieldTarget, Registry, TargetOwner};
+/// let editor = Editor::default();
+/// let target = Registry::target(&editor, FieldKey::ViewName, TargetOwner::View(0));
+/// assert_eq!(
+///     target.map(FieldTarget::key),
+///     Ok(FieldKey::ViewName),
+///     "captured key"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FieldTarget {
     /// Descriptor to resolve within the owner.
@@ -267,18 +434,77 @@ pub struct FieldTarget {
 }
 impl FieldTarget {
     /// Returns the captured descriptor identity without checking freshness.
-    pub fn key(self) -> FieldKey { self.key }
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::field_registry::{Registry,FieldKey,TargetOwner,FieldTarget};
+    /// use dashboard_configurator::editor::Editor;
+    /// let editor=Editor::default();
+    /// let target=Registry::target(&editor,FieldKey::ViewName,TargetOwner::View(0));
+    /// assert!(matches!(target,Ok(field) if FieldTarget::key(field)==FieldKey::ViewName),"first view name");
+    /// ```
+    #[must_use = "retain typed field identity"]
+    #[inline]
+    pub const fn key(self) -> FieldKey { self.key }
 
     /// Returns the captured candidate owner without checking freshness.
-    pub fn owner(self) -> TargetOwner { self.owner }
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::field_registry::{Registry,FieldKey,TargetOwner,FieldTarget};
+    /// use dashboard_configurator::editor::Editor;
+    /// let editor=Editor::default();
+    /// let target=Registry::target(&editor,FieldKey::ViewName,TargetOwner::View(0));
+    /// assert!(matches!(target,Ok(field) if FieldTarget::owner(field)==TargetOwner::View(0)),"first view name");
+    /// ```
+    #[must_use = "identify the exact candidate owner"]
+    #[inline]
+    pub const fn owner(self) -> TargetOwner { self.owner }
 
     /// Returns the editor-issued inspection authority, which callers must revalidate.
-    pub fn inspection(self) -> InspectionTarget { self.inspection }
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::field_registry::{Registry,FieldKey,TargetOwner,FieldTarget};
+    /// use dashboard_configurator::editor::Editor;
+    /// let editor=Editor::default();
+    /// let target=Registry::target(&editor,FieldKey::ViewName,TargetOwner::View(0));
+    /// assert!(matches!(target,Ok(field) if editor.inspect(FieldTarget::inspection(field)).is_ok_and(|location|location.view_index==Some(0))),"resolve captured view");
+    /// ```
+    #[must_use = "keep the captured capability"]
+    #[inline]
+    pub const fn inspection(self) -> InspectionTarget { self.inspection }
 
     /// Returns the captured DOM identifier; this does not establish that its control still exists.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::field_registry::{Registry,FieldKey,TargetOwner,FieldTarget};
+    /// use dashboard_configurator::editor::Editor;
+    /// let editor=Editor::default();
+    /// let target=Registry::target(&editor,FieldKey::ViewName,TargetOwner::View(0));
+    /// assert!(matches!(target,Ok(field) if FieldTarget::dom_id(&field)=="studio-field-v-0-viewname"),"stable numeric owner");
+    /// ```
+    #[must_use = "focus only the matching control"]
+    #[inline]
     pub fn dom_id(&self) -> String { Registry::dom_id(self.key, self.owner) }
 }
 /// Whether the current variant renders an ordinary control; retained invalid values remain repairable.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::field_registry::Capability;
+/// assert_eq!(
+///     Capability::Inactive("Requires a graph").reason(),
+///     Some("Requires a graph"),
+///     "retain explanation"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Capability {
     /// Current style/mode supports the control.
@@ -291,10 +517,36 @@ pub enum Capability {
 }
 impl Capability {
     /// Returns whether the ordinary control applies to the current variant.
-    pub fn is_active(self) -> bool { matches!(self, Self::Active) }
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::field_registry::Capability;
+    /// assert!(
+    ///     !Capability::Inactive("Needs history").is_active(),
+    ///     "inactive controls"
+    /// );
+    /// ```
+    #[must_use = "check applicability before editing"]
+    #[inline]
+    pub const fn is_active(self) -> bool { matches!(self, Self::Active) }
 
     /// Returns the inactivity explanation, or `None` for an active control.
-    pub fn reason(self) -> Option<&'static str> {
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::field_registry::Capability;
+    /// assert_eq!(Capability::Active.reason(), None, "ready");
+    /// assert_eq!(
+    ///     Capability::Inactive("No graph").reason(),
+    ///     Some("No graph"),
+    ///     "missing graph"
+    /// );
+    /// ```
+    #[must_use = "explain unavailable controls"]
+    #[inline]
+    pub const fn reason(self) -> Option<&'static str> {
         match self {
             Self::Active => None,
             Self::Inactive(reason) => Some(reason),
@@ -302,6 +554,18 @@ impl Capability {
     }
 }
 /// Discovery or lineage failure; no editor state is mutated by registry operations.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::field_registry::{RegistryError, SearchQuery};
+/// let mut query = SearchQuery::default();
+/// assert_eq!(
+///     query.set(&"x".repeat(129)),
+///     Err(RegistryError::QueryTooLong),
+///     "size limit"
+/// );
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Copy)]
 pub enum RegistryError {
     /// Query exceeds 128 UTF-8 bytes.
@@ -316,9 +580,22 @@ pub enum RegistryError {
 }
 impl From<EditorError> for RegistryError {
     /// Returns `error` wrapped without changing its editor failure classification.
+    ///
+    /// A different editor rejects the captured fuel target as stale.
+    /// See [`registry_inventory_preserves_numeric_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/field_registry.rs).
+    #[inline]
     fn from(error: EditorError) -> Self { Self::Editor(error) }
 }
 /// Deterministic bounded result page; omitted matches are counted, not retained.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::field_registry::{Registry,SearchResults};
+/// use dashboard_configurator::editor::Editor;
+/// let editor=Editor::default();
+/// assert!(matches!(Registry::search(&editor,""),Ok(SearchResults{results,omitted}) if results.len()==40 && omitted>0),"bounded inventory");
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchResults {
     /// First at most 40 matches in descriptor/owner enumeration order.
@@ -327,35 +604,74 @@ pub struct SearchResults {
     pub omitted: usize,
 }
 /// Retained query whose failed replacement leaves the previous text intact.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::field_registry::SearchQuery;
+/// let mut query = SearchQuery::default();
+/// assert_eq!(query.set("fuel"), Ok(()), "search term");
+/// assert_eq!(query.text(), "fuel", "retained text");
+/// ```
 #[derive(Default)]
 pub struct SearchQuery(
     /// At most 128 UTF-8 bytes; default is empty.
     String,
 );
 
-impl std::fmt::Debug for SearchQuery {
-    /// Write the query byte count without user text to `formatter`.
+impl fmt::Debug for SearchQuery {
+    /// Write the query byte count without user text to `f`.
     ///
     /// # Errors
     ///
-    /// Return the first formatting error from `formatter`.
+    /// Return the first formatting error from `f`.
+    ///
+    /// A private query contributes its length without printing the text.
+    /// See [`registry_inventory_preserves_numeric_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/field_registry.rs).
     #[inline]
     fn fmt(
         &self,
-        formatter: &mut std::fmt::Formatter<'_>,
-    ) -> std::fmt::Result {
-        formatter
-            .debug_struct("SearchQuery")
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        f.debug_struct("SearchQuery")
             .field("query_bytes", &self.0.len())
             .finish_non_exhaustive()
     }
 }
 impl SearchQuery {
     /// Returns the retained query without normalization.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::field_registry::SearchQuery;
+    /// assert_eq!(SearchQuery::default().text(), "", "empty search");
+    /// ```
+    #[must_use = "display the current text"]
+    #[inline]
     pub fn text(&self) -> &str { &self.0 }
 
     /// Replaces the query with `text`; returns `QueryTooLong` above 128 UTF-8 bytes,
     /// preserving the old query on error.
+    ///
+    /// # Errors
+    ///
+    /// Rejects overlong query text before changing the current query.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::field_registry::{RegistryError, SearchQuery};
+    /// let mut query = SearchQuery::default();
+    /// assert_eq!(query.set("oil"), Ok(()), "accepted");
+    /// assert_eq!(
+    ///     query.set(&"x".repeat(129)),
+    ///     Err(RegistryError::QueryTooLong),
+    ///     "oversized"
+    /// );
+    /// assert_eq!(query.text(), "oil", "preserve query");
+    /// ```
+    #[inline]
     pub fn set(
         &mut self,
         text: &str,
@@ -368,6 +684,25 @@ impl SearchQuery {
     }
 }
 /// One bounded validation/raw diagnostic with optional navigation authority.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::editor::{Editor, RawField};
+/// use dashboard_configurator::field_registry::{ErrorTarget, Registry};
+/// let mut editor = Editor::default();
+/// let invalid = editor.set_raw(
+///     editor.field_token(),
+///     RawField::ControlHoldMilliseconds,
+///     "?".into(),
+/// );
+/// assert_eq!(invalid, Ok(editor.revision()), "store malformed timing");
+/// let targets: Vec<ErrorTarget> = Registry::error_targets(&editor);
+/// assert!(
+///     targets.iter().any(|target| target.field.is_some()),
+///     "retained input is repairable"
+/// );
+/// ```
 #[derive(Clone, Debug)]
 pub struct ErrorTarget {
     /// Exact read-only location when still representable by the editor.
@@ -380,6 +715,16 @@ pub struct ErrorTarget {
     pub label: String,
 }
 /// Freshly resolved navigation destination and current variant capability.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::field_registry::{Registry,FieldKey,TargetOwner,ResolvedField};
+/// use dashboard_configurator::editor::Editor;
+/// let editor=Editor::default();
+/// let target=Registry::target(&editor,FieldKey::ViewName,TargetOwner::View(0));
+/// assert!(matches!(target.and_then(|field|Registry::resolve(&editor,field)),Ok(ResolvedField{workspace,group:_,dom_id:_,capability:_,inspection:_}) if workspace.id()=="views"),"destination panel");
+/// ```
 #[derive(Clone, Debug)]
 pub struct ResolvedField {
     /// Workspace containing the control.
@@ -394,11 +739,36 @@ pub struct ResolvedField {
     pub inspection: ResolvedInspection,
 }
 /// Stateless mapping between schema fields, candidate locations and browser controls.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::field_registry::{FieldKey, Registry};
+/// assert_eq!(
+///     Registry::descriptors().first().map(|row| row.key),
+///     Some(FieldKey::BleEnabled),
+///     "registry order"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug)]
 pub struct Registry;
 
 /// Persistent control properties resolve their current DOM position on each
 /// render. This is a display binding, never edit or inspection authority.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::editor::{Editor, RawField};
+/// use dashboard_configurator::field_registry::FieldId;
+/// let editor = Editor::default();
+/// let field = FieldId::Raw(RawField::ViewName(1));
+/// assert_eq!(
+///     field.resolve(&editor).as_deref(),
+///     Ok("studio-field-v-0-viewname"),
+///     "stable id to first position"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FieldId {
     /// Raw field whose stable object ID is looked up on each render.
@@ -417,6 +787,31 @@ pub enum FieldId {
 impl FieldId {
     /// Returns the current DOM ID in `editor`; missing/duplicate owners, wrong scopes
     /// and absent bands return `Unavailable`. This supplies no editing authority.
+    ///
+    /// # Errors
+    ///
+    /// Rejects stale, missing or mismatched field identities.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::editor::{Editor, RawField};
+    /// use dashboard_configurator::field_registry::{FieldId, RegistryError};
+    /// let editor = Editor::default();
+    /// let valid = FieldId::Raw(RawField::ViewName(1));
+    /// let absent = FieldId::Raw(RawField::ViewName(0));
+    /// assert_eq!(
+    ///     valid.resolve(&editor).as_deref(),
+    ///     Ok("studio-field-v-0-viewname"),
+    ///     "valid binding"
+    /// );
+    /// assert_eq!(
+    ///     absent.resolve(&editor),
+    ///     Err(RegistryError::Unavailable),
+    ///     "missing view"
+    /// );
+    /// ```
+    #[inline]
     pub fn resolve(
         self,
         editor: &Editor,
@@ -441,7 +836,7 @@ impl FieldId {
         };
         if let TargetOwner::Band(index, band) = owner
             && Registry::candidate_widget(editor, index)
-                .is_none_or(|widget| widget.advanced.bands().get(band as usize).is_none())
+                .is_none_or(|widget| widget.advanced.bands().get(usize::from(band)).is_none())
         {
             return Err(RegistryError::Unavailable);
         }
@@ -449,6 +844,31 @@ impl FieldId {
     }
 
     /// Returns the companion preset-control ID in `editor`, propagating binding failures.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a preset that cannot resolve to a current target.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::editor::{Editor, RawField};
+    /// use dashboard_configurator::field_registry::{FieldId, RegistryError};
+    /// let editor = Editor::default();
+    /// let valid = FieldId::Raw(RawField::ViewName(1));
+    /// let absent = FieldId::Raw(RawField::ViewName(0));
+    /// assert_eq!(
+    ///     valid.preset(&editor).as_deref(),
+    ///     Ok("studio-field-v-0-viewname-preset"),
+    ///     "valid binding"
+    /// );
+    /// assert_eq!(
+    ///     absent.preset(&editor),
+    ///     Err(RegistryError::Unavailable),
+    ///     "missing view"
+    /// );
+    /// ```
+    #[inline]
     pub fn preset(
         self,
         editor: &Editor,
@@ -461,37 +881,74 @@ impl Registry {
     /// Unsupported fields retain their actual JSON/list provenance read-only.
     /// Returns links from `editor`'s JSON candidate report in preference to its visual
     /// draft report, or an empty list without either report; unresolved targets stay `None`.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::editor::{Editor, RawField};
+    /// use dashboard_configurator::field_registry::Registry;
+    /// let mut editor = Editor::default();
+    /// let invalid = editor.set_raw(
+    ///     editor.field_token(),
+    ///     RawField::ControlHoldMilliseconds,
+    ///     "?".into(),
+    /// );
+    /// assert_eq!(invalid, Ok(editor.revision()), "store malformed timing");
+    /// assert!(
+    ///     !Registry::error_targets(&editor).is_empty(),
+    ///     "malformed timing needs repair"
+    /// );
+    /// ```
+    #[must_use = "route the reported issues"]
+    #[inline]
     pub fn error_targets(editor: &Editor) -> Vec<ErrorTarget> {
         let visual = editor.diagnostic();
-        let owned_report = visual.as_ref().map(|draft| draft.validation_report());
-        let report = match editor.json_draft().map(|draft| draft.state()) {
-            Some(crate::json_draft::JsonState::Candidate { report, .. }) => Some(report),
-            _ => owned_report.as_ref(),
-        };
-        let Some(report) = report else {
+        let owned_report = visual.as_ref().map(Draft::validation_report);
+        let source_report = editor
+            .json_draft()
+            .and_then(JsonDraft::report)
+            .or(owned_report.as_ref());
+        let Some(report) = source_report else {
             return Vec::new();
         };
         let mut links = Vec::new();
         for issue in &report.issues {
             let location = issue.location;
-            let inspection = editor.inspection_target(location).ok();
-            let owner = if let Some(index) = location.widget_index() {
-                match location.field() {
-                    Field::BandMinimum(b)
-                    | Field::BandMaximum(b)
-                    | Field::BandOrder(b)
-                    | Field::BandLabel(b)
-                    | Field::BandColor(b) => TargetOwner::Band(index, b),
-                    _ => TargetOwner::Widget(index),
+            let original = editor.inspection_target(location).ok();
+            let owner = match (location.widget_index(), location.view_index(), location.channel_index()) {
+                (Some(index), ..) => {
+                    if let Field::BandMinimum(band)
+                    | Field::BandMaximum(band)
+                    | Field::BandOrder(band)
+                    | Field::BandLabel(band)
+                    | Field::BandColor(band) = location.field()
+                    {
+                        TargetOwner::Band(index, band)
+                    } else {
+                        TargetOwner::Widget(index)
+                    }
                 }
-            } else if let Some(index) = location.view_index() {
-                TargetOwner::View(index)
-            } else if let Some(index) = location.channel_index() {
-                TargetOwner::Channel(Channel::ALL[index])
-            } else {
-                match location.field() {
-                    Field::LedBrightness(w) | Field::LedPeriod(w) | Field::LedOnPercent(w) => TargetOwner::Led(w),
-                    _ => TargetOwner::Root,
+                (None, Some(index), _) => TargetOwner::View(index),
+                (None, None, Some(index)) => {
+                    let Some(&channel) = Channel::ALL.get(index) else {
+                        links.push(ErrorTarget {
+                            inspection: None,
+                            field: None,
+                            path: location.to_string(),
+                            label: format!("{:?}", issue.error.code),
+                        });
+                        continue;
+                    };
+                    TargetOwner::Channel(channel)
+                }
+                (None, None, None) => {
+                    if let Field::LedBrightness(warning) | Field::LedPeriod(warning) | Field::LedOnPercent(warning) =
+                        location.field()
+                    {
+                        TargetOwner::Led(warning)
+                    } else {
+                        TargetOwner::Root
+                    }
                 }
             };
             let field = Self::validation_key(location.field()).and_then(|key| {
@@ -499,13 +956,13 @@ impl Registry {
                     .raw_fields()
                     .iter()
                     .enumerate()
-                    .find(|(_, raw)| {
+                    .find(|&(_, raw)| {
                         Self::raw_key(raw.field) == key && Self::raw_owner(editor, raw.field) == Some(owner)
                     })
                     .and_then(|(index, _)| Self::retained_raw_target(editor, index, owner).ok())
                     .or_else(|| Self::semantic_target(editor, location, key, owner).ok())
             });
-            let inspection = field.map(|target| target.inspection()).or(inspection);
+            let inspection = field.map(FieldTarget::inspection).or(original);
             links.push(ErrorTarget {
                 inspection,
                 field,
@@ -530,6 +987,21 @@ impl Registry {
     /// Canvas layout/hits use the ordinary editing layout, independently of
     /// any read-only inspected object. Reducers still check mutation authority.
     /// Returns the first widget with `id` in `editor`'s editing layout, or `None` if absent.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::editor::Editor;
+    /// use dashboard_configurator::field_registry::Registry;
+    /// let editor = Editor::default();
+    /// assert!(Registry::layout_widget(&editor, 0).is_none(), "missing ID");
+    /// assert!(
+    ///     Registry::layout_widget(&editor, 1).is_some(),
+    ///     "first widget"
+    /// );
+    /// ```
+    #[must_use = "resolve the current layout target"]
+    #[inline]
     pub fn layout_widget(
         editor: &Editor,
         id: u16,
@@ -544,6 +1016,20 @@ impl Registry {
 
     /// Synchronous read-only candidate access. A Config is data, never validation proof.
     /// Calls `read` with `editor`'s inspection candidate and returns its result unchanged.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::editor::Editor;
+    /// use dashboard_configurator::field_registry::Registry;
+    /// let editor = Editor::default();
+    /// assert_eq!(
+    ///     Registry::with_candidate(&editor, |config| config.boot_view),
+    ///     1,
+    ///     "boot view"
+    /// );
+    /// ```
+    #[inline]
     pub fn with_candidate<R>(
         editor: &Editor,
         read: impl FnOnce(&Config) -> R,
@@ -553,6 +1039,24 @@ impl Registry {
 
     /// Returns a target for retained raw row `index` in `editor` only when its current
     /// owner equals `owner`. Missing/mismatched rows or invalid inspection authority error.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a missing raw entry or an unresolved control owner.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::editor::Editor;
+    /// use dashboard_configurator::field_registry::{Registry, RegistryError, TargetOwner};
+    /// let editor = Editor::default();
+    /// assert_eq!(
+    ///     Registry::retained_raw_target(&editor, 0, TargetOwner::Root),
+    ///     Err(RegistryError::Unavailable),
+    ///     "no raw text"
+    /// );
+    /// ```
+    #[inline]
     pub fn retained_raw_target(
         editor: &Editor,
         index: usize,
@@ -573,6 +1077,37 @@ impl Registry {
     /// Returns a target for `location` in `editor` after checking its mapped `key`,
     /// exact `owner` indices and LED/band identity. Mismatches return `Unavailable`;
     /// editor inspection failures propagate without changing selection or drafts.
+    ///
+    /// # Errors
+    ///
+    /// Rejects stale or ambiguous validation locations.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_config::default_config;
+    /// use dashboard_configurator::diagnostic::collect_candidate;
+    /// use dashboard_configurator::editor::Editor;
+    /// use dashboard_configurator::field_registry::{FieldKey, Registry, RegistryError, TargetOwner};
+    /// let editor = Editor::default();
+    /// let mut config = default_config();
+    /// config.led.warning.brightness_percent = 101;
+    /// let report = collect_candidate(&config);
+    /// assert!(!report.issues.is_empty(), "invalid warning level");
+    /// if let Some(issue) = report.issues.first() {
+    ///     assert_eq!(
+    ///         Registry::semantic_target(
+    ///             &editor,
+    ///             issue.location,
+    ///             FieldKey::LedBrightness,
+    ///             TargetOwner::Led(false)
+    ///         ),
+    ///         Err(RegistryError::Unavailable),
+    ///         "normal pattern is a different target"
+    ///     );
+    /// }
+    /// ```
+    #[inline]
     pub fn semantic_target(
         editor: &Editor,
         location: ValidationLocation,
@@ -610,8 +1145,8 @@ impl Registry {
         if match owner {
             TargetOwner::Widget(i) | TargetOwner::Band(i, _) => resolved.inspection.widget_index != Some(i),
             TargetOwner::View(i) => resolved.inspection.view_index != Some(i),
-            TargetOwner::Channel(c) => resolved.inspection.channel_index != Some(c.index()),
-            _ => {
+            TargetOwner::Channel(channel) => resolved.inspection.channel_index != Some(channel.index()),
+            TargetOwner::Root | TargetOwner::Button(..) | TargetOwner::Led(_) | TargetOwner::Encoder(_) => {
                 resolved.inspection.widget_index.is_some()
                     || resolved.inspection.view_index.is_some()
                     || resolved.inspection.channel_index.is_some()
@@ -624,105 +1159,200 @@ impl Registry {
 
     /// Returns the representative control for validation `field`, or `None` when no
     /// editable mapping exists. Compound range/order errors focus their first boundary.
-    pub fn validation_key(field: Field) -> Option<FieldKey> {
-        use FieldKey::*;
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_config::Field;
+    /// use dashboard_configurator::field_registry::{FieldKey, Registry};
+    /// assert_eq!(
+    ///     Registry::validation_key(Field::ViewName),
+    ///     Some(FieldKey::ViewName),
+    ///     "editable name"
+    /// );
+    /// assert_eq!(
+    ///     Registry::validation_key(Field::Version),
+    ///     None,
+    ///     "no version field"
+    /// );
+    /// ```
+    #[must_use = "map the validation issue to a control"]
+    #[inline]
+    pub const fn validation_key(field: Field) -> Option<FieldKey> {
         Some(match field {
-            Field::BlePeer => BleAddress,
-            Field::BleConnectTimeout => BleConnectTimeout,
-            Field::BleResponseTimeout => BleResponseTimeout,
-            Field::BlePollGap => BlePollGap,
-            Field::BootView => BootView,
-            Field::ViewName => ViewName,
-            Field::Placement => Span,
-            Field::Label => Label,
-            Field::Decimals => Decimals,
-            Field::Graph => Graph,
-            Field::Average => Average,
-            Field::Extrema => Extrema,
-            Field::Trend => Trend,
-            Field::GaugeKind => GaugeStyle,
-            Field::WarningEnabled => WarningEnabled,
-            Field::WarningApplicability => WarningApplicability,
-            Field::IgnitionWarningPresentation => IgnitionWarningPresentation,
-            Field::PeakMode => PeakMode,
-            Field::ReferenceMode => ReferenceMode,
-            Field::Readout | Field::Afr => Readout,
-            Field::Secondary => Secondary,
-            Field::Smoothing => Smoothing,
-            Field::PeakHold => PeakHold,
-            Field::Reference => Reference,
-            Field::BandMinimum(_) | Field::BandOrder(_) => BandMinimum,
-            Field::BandMaximum(_) => BandMaximum,
-            Field::BandLabel(_) => BandLabel,
-            Field::BandColor(_) => BandColor,
-            Field::HistorySeconds(_) => HistorySeconds,
-            Field::WarningTriggerHigh => WarningTriggerHigh,
-            Field::WarningClearHigh => WarningClearHigh,
-            Field::WarningSnooze => WarningSnooze,
-            Field::LedBrightness(_) => LedBrightness,
-            Field::LedPeriod(_) => LedPeriod,
-            Field::LedOnPercent(_) => LedOnPercent,
-            Field::GraphRange => GraphMinimum,
-            Field::GaugeRange => GaugeMinimum,
+            Field::BlePeer => FieldKey::BleAddress,
+            Field::BleConnectTimeout => FieldKey::BleConnectTimeout,
+            Field::BleResponseTimeout => FieldKey::BleResponseTimeout,
+            Field::BlePollGap => FieldKey::BlePollGap,
+            Field::BootView => FieldKey::BootView,
+            Field::ViewName => FieldKey::ViewName,
+            Field::Placement => FieldKey::Span,
+            Field::Label => FieldKey::Label,
+            Field::Decimals => FieldKey::Decimals,
+            Field::Graph => FieldKey::Graph,
+            Field::Average => FieldKey::Average,
+            Field::Extrema => FieldKey::Extrema,
+            Field::Trend => FieldKey::Trend,
+            Field::GaugeKind => FieldKey::GaugeStyle,
+            Field::WarningEnabled => FieldKey::WarningEnabled,
+            Field::WarningApplicability => FieldKey::WarningApplicability,
+            Field::IgnitionWarningPresentation => FieldKey::IgnitionWarningPresentation,
+            Field::PeakMode => FieldKey::PeakMode,
+            Field::ReferenceMode => FieldKey::ReferenceMode,
+            Field::Readout | Field::Afr => FieldKey::Readout,
+            Field::Secondary => FieldKey::Secondary,
+            Field::Smoothing => FieldKey::Smoothing,
+            Field::PeakHold => FieldKey::PeakHold,
+            Field::Reference => FieldKey::Reference,
+            Field::BandMinimum(_) | Field::BandOrder(_) => FieldKey::BandMinimum,
+            Field::BandMaximum(_) => FieldKey::BandMaximum,
+            Field::BandLabel(_) => FieldKey::BandLabel,
+            Field::BandColor(_) => FieldKey::BandColor,
+            Field::HistorySeconds(_) => FieldKey::HistorySeconds,
+            Field::WarningTriggerHigh => FieldKey::WarningTriggerHigh,
+            Field::WarningClearHigh => FieldKey::WarningClearHigh,
+            Field::WarningSnooze => FieldKey::WarningSnooze,
+            Field::LedBrightness(_) => FieldKey::LedBrightness,
+            Field::LedPeriod(_) => FieldKey::LedPeriod,
+            Field::LedOnPercent(_) => FieldKey::LedOnPercent,
+            Field::GraphRange => FieldKey::GraphMinimum,
+            Field::GaugeRange => FieldKey::GaugeMinimum,
             Field::Color(role) => Self::raw_key(RawField::Widget(0, WidgetField::Color(role))),
-            Field::WarningColors => WarningForeground,
-            Field::WarningMode => WarningMode,
-            Field::WarningTrigger => WarningTrigger,
-            Field::WarningClear => WarningClear,
-            Field::WarningLoad => WarningLoad,
-            Field::WarningOn => WarningOn,
-            Field::WarningOff => WarningOff,
-            Field::WarningMessage => WarningMessage,
-            Field::WarningPage => WarningPage,
+            Field::WarningColors => FieldKey::WarningForeground,
+            Field::WarningMode => FieldKey::WarningMode,
+            Field::WarningTrigger => FieldKey::WarningTrigger,
+            Field::WarningClear => FieldKey::WarningClear,
+            Field::WarningLoad => FieldKey::WarningLoad,
+            Field::WarningOn => FieldKey::WarningOn,
+            Field::WarningOff => FieldKey::WarningOff,
+            Field::WarningMessage => FieldKey::WarningMessage,
+            Field::WarningPage => FieldKey::WarningPage,
             Field::SourceDefinition | Field::SourceAccess | Field::SourceDecoder | Field::SourceEvidence => {
-                SourceDefinition
+                FieldKey::SourceDefinition
             }
-            Field::SourceRoute => SourceRoute,
-            Field::SourcePoll => SourcePoll,
-            Field::SourceFreshness => SourceFreshness,
-            Field::FuelRatio => FuelRatio,
-            Field::FuelPercent => FuelPercent,
-            Field::FuelGasolineRatio => FuelGasolineRatio,
-            Field::FuelEthanolRatio => FuelEthanolRatio,
-            Field::FuelGasolineDensity => FuelGasolineDensity,
-            Field::FuelEthanolDensity => FuelEthanolDensity,
-            Field::FuelReference => FuelTemperature,
-            Field::Controls(ControlError::HoldDuration) => ControlDuration,
-            _ => return None,
+            Field::SourceRoute => FieldKey::SourceRoute,
+            Field::SourcePoll => FieldKey::SourcePoll,
+            Field::SourceFreshness => FieldKey::SourceFreshness,
+            Field::FuelRatio => FieldKey::FuelRatio,
+            Field::FuelPercent => FieldKey::FuelPercent,
+            Field::FuelGasolineRatio => FieldKey::FuelGasolineRatio,
+            Field::FuelEthanolRatio => FieldKey::FuelEthanolRatio,
+            Field::FuelGasolineDensity => FieldKey::FuelGasolineDensity,
+            Field::FuelEthanolDensity => FieldKey::FuelEthanolDensity,
+            Field::FuelReference => FieldKey::FuelTemperature,
+            Field::Controls(ControlError::HoldDuration) => FieldKey::ControlDuration,
+            Field::Controls(_)
+            | Field::Version
+            | Field::CatalogueVersion
+            | Field::Views
+            | Field::ViewId
+            | Field::WidgetId
+            | Field::WidgetView
+            | Field::BandCount
+            | Field::WarningAcknowledge => return None,
         })
     }
 
     /// Returns a clone at zero-based `index` in `editor`'s inspection candidate,
     /// or `None` when absent; malformed candidate values are intentionally retained.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::editor::Editor;
+    /// use dashboard_configurator::field_registry::Registry;
+    /// let editor = Editor::default();
+    /// assert!(
+    ///     Registry::candidate_widget(&editor, usize::MAX).is_none(),
+    ///     "index out of range"
+    /// );
+    /// ```
+    #[must_use = "use the inspected widget"]
+    #[inline]
     pub fn candidate_widget(
         editor: &Editor,
         index: usize,
     ) -> Option<Widget> {
-        editor.with_inspection_config(|c| c.widgets.get(index).cloned())
+        editor.with_inspection_config(|config| config.widgets.get(index).cloned())
     }
 
     /// Returns the stored ID at candidate view `index` in `editor`, or `None` if absent.
     /// The returned ID need not be unique in an invalid candidate.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::editor::Editor;
+    /// use dashboard_configurator::field_registry::Registry;
+    /// let editor = Editor::default();
+    /// assert_eq!(
+    ///     Registry::candidate_view_id(&editor, 0),
+    ///     Some(1),
+    ///     "first view"
+    /// );
+    /// assert_eq!(
+    ///     Registry::candidate_view_id(&editor, usize::MAX),
+    ///     None,
+    ///     "invalid index"
+    /// );
+    /// ```
+    #[must_use = "use the inspected view identity"]
+    #[inline]
     pub fn candidate_view_id(
         editor: &Editor,
         index: usize,
     ) -> Option<u8> {
-        editor.with_inspection_config(|c| c.views.get(index).map(|v| v.id))
+        editor.with_inspection_config(|config| config.views.get(index).map(|view| view.id))
     }
 
     /// Returns every descriptor in deterministic registry declaration order.
-    pub fn descriptors() -> &'static [Descriptor] { DESCRIPTORS }
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::field_registry::{FieldKey, Registry};
+    /// assert!(
+    ///     Registry::descriptors()
+    ///         .iter()
+    ///         .any(|row| row.key == FieldKey::BootView),
+    ///     "discover boot view"
+    /// );
+    /// ```
+    #[must_use = "retain descriptor order"]
+    #[inline]
+    pub const fn descriptors() -> &'static [Descriptor] { DESCRIPTORS }
 
-    /// Returns the unique row for `key`; panics only if the generated key/table invariant is broken.
-    pub fn descriptor(key: FieldKey) -> &'static Descriptor {
-        DESCRIPTORS
-            .iter()
-            .find(|d| d.key == key)
-            .expect("enumerated registry key")
-    }
+    /// Returns the unique row for `key` from the same declaration as the ordered inventory.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::field_registry::{FieldKey, Registry, Scope};
+    /// assert_eq!(
+    ///     Registry::descriptor(FieldKey::BandColor).scope,
+    ///     Scope::Band,
+    ///     "one target per band"
+    /// );
+    /// ```
+    #[must_use = "use the metadata for this key"]
+    #[inline]
+    pub const fn descriptor(key: FieldKey) -> &'static Descriptor { descriptor_for(key) }
 
     /// Returns the ASCII DOM identifier for `key` and numeric `owner`, without checking
     /// scope, candidate existence or control activity; labels never become selectors.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::field_registry::{FieldKey, Registry, TargetOwner};
+    /// assert_eq!(
+    ///     Registry::dom_id(FieldKey::Label, TargetOwner::Widget(2)),
+    ///     "studio-field-w-2-label",
+    ///     "position in ID"
+    /// );
+    /// ```
+    #[must_use = "focus only the matching control"]
+    #[inline]
     pub fn dom_id(
         key: FieldKey,
         owner: TargetOwner,
@@ -736,6 +1366,24 @@ impl Registry {
 
     /// Returns fresh inspection authority for `key` at `owner` in `editor`, or errors
     /// for inaccessible objects, mismatched scope, absent bands or the reserved Y hold.
+    ///
+    /// # Errors
+    ///
+    /// Rejects owner mismatches and invalid or unavailable inspection targets.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::editor::Editor;
+    /// use dashboard_configurator::field_registry::{FieldKey, Registry, RegistryError, TargetOwner};
+    /// let editor = Editor::default();
+    /// assert_eq!(
+    ///     Registry::target(&editor, FieldKey::ViewName, TargetOwner::Root),
+    ///     Err(RegistryError::Unavailable),
+    ///     "wrong owner scope"
+    /// );
+    /// ```
+    #[inline]
     pub fn target(
         editor: &Editor,
         key: FieldKey,
@@ -751,52 +1399,55 @@ impl Registry {
 
     /// Calls `visit` for each descriptor/owner in `config`, retaining duplicate object
     /// IDs by position and excluding Y hold. Work follows schema-bounded object/band counts.
+    ///
+    /// Enumerating the default configuration returns more rows than the search cap.
+    /// See [`registry_inventory_preserves_numeric_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/field_registry.rs).
     fn visit(
         config: &Config,
         mut visit: impl FnMut(&Descriptor, TargetOwner),
     ) {
-        for d in DESCRIPTORS {
-            match d.scope {
-                Scope::Root => visit(d, TargetOwner::Root),
+        for descriptor in DESCRIPTORS {
+            match descriptor.scope {
+                Scope::Root => visit(descriptor, TargetOwner::Root),
                 Scope::View => {
                     for i in 0..config.views.len() {
-                        visit(d, TargetOwner::View(i));
+                        visit(descriptor, TargetOwner::View(i));
                     }
                 }
                 Scope::Widget => {
                     for i in 0..config.widgets.len() {
-                        visit(d, TargetOwner::Widget(i));
+                        visit(descriptor, TargetOwner::Widget(i));
                     }
                 }
                 Scope::Channel => {
-                    for c in Channel::ALL {
-                        visit(d, TargetOwner::Channel(c));
+                    for channel in Channel::ALL {
+                        visit(descriptor, TargetOwner::Channel(channel));
                     }
                 }
                 Scope::Band => {
                     for (i, w) in config.widgets.iter().enumerate() {
-                        for b in 0..w.advanced.bands().len() {
-                            visit(d, TargetOwner::Band(i, b as u8));
+                        for (band, _) in (0..=u8::MAX).zip(w.advanced.bands()) {
+                            visit(descriptor, TargetOwner::Band(i, band));
                         }
                     }
                 }
                 Scope::Led => {
                     for warning in [false, true] {
-                        visit(d, TargetOwner::Led(warning));
+                        visit(descriptor, TargetOwner::Led(warning));
                     }
                 }
                 Scope::ButtonTap | Scope::ButtonHold => {
-                    for p in ControlPage::ALL {
-                        for b in ButtonId::ALL {
-                            if d.scope == Scope::ButtonTap || b != ButtonId::YGp15 {
-                                visit(d, TargetOwner::Button(p, b));
+                    for page in ControlPage::ALL {
+                        for button in ButtonId::ALL {
+                            if descriptor.scope == Scope::ButtonTap || button != ButtonId::YGp15 {
+                                visit(descriptor, TargetOwner::Button(page, button));
                             }
                         }
                     }
                 }
                 Scope::Encoder => {
-                    for p in ControlPage::ALL {
-                        visit(d, TargetOwner::Encoder(p));
+                    for page in ControlPage::ALL {
+                        visit(descriptor, TargetOwner::Encoder(page));
                     }
                 }
             }
@@ -805,14 +1456,37 @@ impl Registry {
 
     /// Returns all current targets in `editor` in declaration/owner order. Any resolution
     /// failure discards the accumulated vector and returns the last observed error.
+    ///
+    /// # Errors
+    ///
+    /// Propagates a field resolution failure without publishing a partial list.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::editor::Editor;
+    /// use dashboard_configurator::field_registry::{Registry, RegistryError};
+    /// let editor = Editor::default();
+    /// let rows = Registry::targets(&editor);
+    /// assert_ne!(
+    ///     rows,
+    ///     Err(RegistryError::Unavailable),
+    ///     "all initial owners resolve"
+    /// );
+    /// assert!(
+    ///     rows.is_ok_and(|targets| targets.len() > 40),
+    ///     "inventory exceeds search window"
+    /// );
+    /// ```
+    #[inline]
     pub fn targets(editor: &Editor) -> Result<Vec<FieldTarget>, RegistryError> {
-        editor.with_inspection_config(|c| {
+        editor.with_inspection_config(|config| {
             let mut result = Vec::new();
             let mut error = None;
-            Self::visit(c, |d, o| {
-                match Self::target(editor, d.key, o) {
-                    Ok(t) => result.push(t),
-                    Err(e) => error = Some(e),
+            Self::visit(config, |descriptor, owner| {
+                match Self::target(editor, descriptor.key, owner) {
+                    Ok(target) => result.push(target),
+                    Err(failure) => error = Some(failure),
                 }
             });
             error.map_or(Ok(result), Err)
@@ -822,6 +1496,26 @@ impl Registry {
     /// Returns at most 40 matches plus an exact omitted count for `query` in `editor`.
     /// All lowercased whitespace tokens must occur in label/alias/object context; an empty
     /// query matches everything. Rejects over 128 UTF-8 bytes and propagates target failures.
+    ///
+    /// # Errors
+    ///
+    /// Rejects oversized input or an unresolved matching target.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::editor::Editor;
+    /// use dashboard_configurator::field_registry::{Registry, RegistryError};
+    /// let editor = Editor::default();
+    /// assert!(
+    ///     matches!(
+    ///         Registry::search(&editor, &"x".repeat(129)),
+    ///         Err(RegistryError::QueryTooLong)
+    ///     ),
+    ///     "query too long"
+    /// );
+    /// ```
+    #[inline]
     pub fn search(
         editor: &Editor,
         query: &str,
@@ -829,30 +1523,42 @@ impl Registry {
         if query.len() > 128 {
             return Err(RegistryError::QueryTooLong);
         }
-        let query = query.to_lowercase();
-        let tokens = query.split_whitespace().collect::<Vec<_>>();
-        editor.with_inspection_config(|c| {
+        let normalized = query.to_lowercase();
+        let tokens = normalized.split_whitespace().collect::<Vec<_>>();
+        editor.with_inspection_config(|config| {
             let mut results = Vec::new();
-            let mut omitted = 0;
+            let mut omitted = 0_usize;
             let mut error = None;
-            Self::visit(c, |d, o| {
-                let label = match o {
+            Self::visit(config, |descriptor, owner| {
+                let label = match owner {
                     TargetOwner::Widget(i) | TargetOwner::Band(i, _) => {
-                        format!("{} {}", c.widgets[i].label, c.widgets[i].channel.label())
+                        let Some(widget) = config.widgets.get(i) else {
+                            error = Some(RegistryError::Unavailable);
+                            return;
+                        };
+                        format!("{} {}", widget.label, widget.channel.label())
                     }
-                    TargetOwner::View(i) => c.views[i].name.to_string(),
+                    TargetOwner::View(i) => {
+                        let Some(view) = config.views.get(i) else {
+                            error = Some(RegistryError::Unavailable);
+                            return;
+                        };
+                        view.name.to_string()
+                    }
                     TargetOwner::Channel(channel) => channel.label().into(),
-                    _ => String::new(),
+                    TargetOwner::Root | TargetOwner::Button(..) | TargetOwner::Led(_) | TargetOwner::Encoder(_) => {
+                        String::new()
+                    }
                 };
-                let hay = format!("{} {} {label}", d.label, d.aliases).to_lowercase();
-                if tokens.iter().all(|t| hay.contains(t)) {
+                let hay = format!("{} {} {label}", descriptor.label, descriptor.aliases).to_lowercase();
+                if tokens.iter().all(|token| hay.contains(token)) {
                     if results.len() < 40 {
-                        match Self::target(editor, d.key, o) {
-                            Ok(t) => results.push(t),
-                            Err(e) => error = Some(e),
+                        match Self::target(editor, descriptor.key, owner) {
+                            Ok(target) => results.push(target),
+                            Err(failure) => error = Some(failure),
                         }
                     } else {
-                        omitted += 1;
+                        omitted = omitted.strict_add(1);
                     }
                 }
             });
@@ -862,42 +1568,85 @@ impl Registry {
 
     /// Returns current human context for `target` in `editor` after revalidating its
     /// lineage/scope. Stale or unavailable targets error before candidate indexing.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a target that no longer resolves to the current candidate.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::field_registry::{Registry,FieldKey,TargetOwner,RegistryError};
+    /// use dashboard_configurator::editor::Editor;
+    /// let editor=Editor::default();
+    /// let target=Registry::target(&editor,FieldKey::ViewName,TargetOwner::View(0));
+    /// let other=Editor::default();
+    /// assert!(matches!(target,Ok(field) if matches!(Registry::search_context(&other,field),Err(RegistryError::Editor(_)))),"cannot use another editor's target");
+    /// ```
+    #[inline]
     pub fn search_context(
         editor: &Editor,
         target: FieldTarget,
     ) -> Result<String, RegistryError> {
-        Self::resolve(editor, target).map(|_| {
-            editor.with_inspection_config(|c| {
-                match target.owner {
-                    TargetOwner::Widget(i) | TargetOwner::Band(i, _) => {
-                        format!("Widget [{i}] {} · view {}", c.widgets[i].label, c.widgets[i].view)
-                    }
-                    TargetOwner::View(i) => format!("View [{i}] {}", c.views[i].name),
-                    other => other.display_label(),
+        Self::resolve(editor, target).map(|_| ())?;
+        editor.with_inspection_config(|config| {
+            let label = match target.owner {
+                TargetOwner::Widget(i) | TargetOwner::Band(i, _) => {
+                    let widget = config.widgets.get(i).ok_or(RegistryError::Unavailable)?;
+                    format!("Widget [{i}] {} \u{b7} view {}", widget.label, widget.view)
                 }
-            })
+                TargetOwner::View(i) => {
+                    format!(
+                        "View [{i}] {}",
+                        config.views.get(i).ok_or(RegistryError::Unavailable)?.name
+                    )
+                }
+                TargetOwner::Root
+                | TargetOwner::Button(..)
+                | TargetOwner::Led(_)
+                | TargetOwner::Encoder(_)
+                | TargetOwner::Channel(_) => target.owner.display_label(),
+            };
+            Ok(label)
         })
     }
 
     /// Returns current navigation/capability metadata for `target` in `editor`.
     /// Rejects stale authority, owner/scope mismatch, absent bands and reserved Y holds;
     /// inactive fields resolve with a reason and do not grant edit permission.
+    ///
+    /// # Errors
+    ///
+    /// Rejects stale, missing or mismatched field identities.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::field_registry::{Registry,FieldKey,TargetOwner,RegistryError};
+    /// use dashboard_configurator::editor::Editor;
+    /// let editor=Editor::default();
+    /// let target=Registry::target(&editor,FieldKey::ViewName,TargetOwner::View(0));
+    /// let other=Editor::default();
+    /// assert!(matches!(target,Ok(field) if matches!(Registry::resolve(&other,field),Err(RegistryError::Editor(_)))),"cannot use another editor's target");
+    /// ```
+    #[inline]
     pub fn resolve(
         editor: &Editor,
         target: FieldTarget,
     ) -> Result<ResolvedField, RegistryError> {
         let inspection = editor.inspect(target.inspection)?;
-        let d = Self::descriptor(target.key);
-        let capability = editor.with_inspection_config(|c| -> Result<Capability, RegistryError> {
+        let descriptor = Self::descriptor(target.key);
+        let capability = editor.with_inspection_config(|config| -> Result<Capability, RegistryError> {
             let scope = match target.owner {
                 TargetOwner::Root => Scope::Root,
                 TargetOwner::View(_) => Scope::View,
                 TargetOwner::Widget(_) => Scope::Widget,
                 TargetOwner::Channel(_) => Scope::Channel,
-                TargetOwner::Band(i, b) => {
-                    if c.widgets
+                TargetOwner::Band(i, band) => {
+                    if config
+                        .widgets
                         .get(i)
-                        .and_then(|w| w.advanced.bands().get(b as usize))
+                        .and_then(|w| w.advanced.bands().get(usize::from(band)))
                         .is_none()
                     {
                         return Err(RegistryError::Unavailable);
@@ -905,25 +1654,33 @@ impl Registry {
                     Scope::Band
                 }
                 TargetOwner::Led(_) => Scope::Led,
-                TargetOwner::Button(_, b) => {
-                    if !matches!(d.scope, Scope::ButtonTap | Scope::ButtonHold)
-                        || (d.scope == Scope::ButtonHold && b == ButtonId::YGp15)
+                TargetOwner::Button(_, button) => {
+                    if !matches!(descriptor.scope, Scope::ButtonTap | Scope::ButtonHold)
+                        || (descriptor.scope == Scope::ButtonHold && button == ButtonId::YGp15)
                     {
                         return Err(RegistryError::Unavailable);
                     }
-                    d.scope
+                    descriptor.scope
                 }
                 TargetOwner::Encoder(_) => Scope::Encoder,
             };
-            if scope != d.scope {
+            if scope != descriptor.scope {
                 return Err(RegistryError::Unavailable);
             }
             Ok(match target.owner {
-                TargetOwner::Widget(i) | TargetOwner::Band(i, _) => Self::widget_capability(target.key, &c.widgets[i]),
+                TargetOwner::Widget(i) | TargetOwner::Band(i, _) => {
+                    Self::widget_capability(target.key, config.widgets.get(i).ok_or(RegistryError::Unavailable)?)
+                }
                 TargetOwner::Channel(channel) => {
-                    let source = c.sources[channel.index()];
+                    let source = config.sources.get(channel.index()).ok_or(RegistryError::Unavailable)?;
                     if matches!(target.key, FieldKey::SourceRequest | FieldKey::SourceResponse)
-                        && !matches!(source.route, Route::Physical11 { .. })
+                        && !matches!(
+                            source.route,
+                            Route::Physical11 {
+                                request: _,
+                                response: _
+                            }
+                        )
                     {
                         Capability::Inactive("Choose an explicit physical route to edit request and response IDs")
                     } else if target.key == FieldKey::SourcePeriod && matches!(source.poll, Poll::Off) {
@@ -932,98 +1689,139 @@ impl Registry {
                         Capability::Active
                     }
                 }
-                TargetOwner::Root => {
-                    let active = match target.key {
-                        FieldKey::FuelRatio => matches!(c.fuel, Fuel::Stoichiometric { .. }),
-                        FieldKey::FuelTemperature => {
-                            matches!(
-                                c.fuel,
-                                Fuel::MassBlend {
-                                    inputs: BlendInputs {
-                                        density_reference: DensityReference::CommonCelsius(_),
-                                        ..
-                                    },
-                                    ..
-                                } | Fuel::VolumeBlend {
-                                    inputs: BlendInputs {
-                                        density_reference: DensityReference::CommonCelsius(_),
-                                        ..
-                                    },
-                                    ..
-                                }
-                            )
-                        }
-                        FieldKey::FuelPercent
-                        | FieldKey::FuelBasis
-                        | FieldKey::FuelOrigin
-                        | FieldKey::FuelDensityMode
-                        | FieldKey::FuelGasolineRatio
-                        | FieldKey::FuelEthanolRatio
-                        | FieldKey::FuelGasolineDensity
-                        | FieldKey::FuelEthanolDensity => {
-                            matches!(c.fuel, Fuel::MassBlend { .. } | Fuel::VolumeBlend { .. })
-                        }
-                        _ => true,
-                    };
-                    if active {
-                        Capability::Active
-                    } else {
-                        Capability::Inactive("Choose the applicable Fuel & AFR mode to edit this field")
-                    }
-                }
+                TargetOwner::Root => Self::root_capability(config, target.key),
                 TargetOwner::Led(w) => {
-                    let p = if w { c.led.warning } else { c.led.normal };
+                    let pattern = if w { config.led.warning } else { config.led.normal };
                     if (target.key == FieldKey::LedPeriod
-                        && (matches!(p.kind, LedPatternKind::Off | LedPatternKind::Solid)
-                            || (w && p.kind == LedPatternKind::Blink && c.led.sync_warning_blink)))
+                        && (matches!(pattern.kind, LedPatternKind::Off | LedPatternKind::Solid)
+                            || (w && pattern.kind == LedPatternKind::Blink && config.led.sync_warning_blink)))
                         || (target.key == FieldKey::LedOnPercent
-                            && (p.kind != LedPatternKind::Blink || (w && c.led.sync_warning_blink)))
+                            && (pattern.kind != LedPatternKind::Blink || (w && config.led.sync_warning_blink)))
                     {
                         Capability::Inactive("Stored timing is inactive for this pattern or synchronized Blink")
                     } else {
                         Capability::Active
                     }
                 }
-                _ => Capability::Active,
+                TargetOwner::View(_) | TargetOwner::Button(..) | TargetOwner::Encoder(_) => Capability::Active,
             })
         })?;
         Ok(ResolvedField {
-            workspace: d.workspace,
-            group: d.group,
+            workspace: descriptor.workspace,
+            group: descriptor.group,
             dom_id: target.dom_id(),
             capability,
             inspection,
         })
     }
 
+    /// Returns the applicability of root control `key` for the declared fuel model in `config`.
+    ///
+    /// The default model does not expose a manual fuel ratio.
+    /// See [`registry_inventory_preserves_numeric_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/field_registry.rs).
+    fn root_capability(
+        config: &Config,
+        key: FieldKey,
+    ) -> Capability {
+        let blend = matches!(
+            config.fuel,
+            Fuel::MassBlend { inputs: _, origin: _ } | Fuel::VolumeBlend { inputs: _, origin: _ }
+        );
+        let active = if key == FieldKey::FuelRatio {
+            matches!(config.fuel, Fuel::Stoichiometric { ratio: _ })
+        } else if key == FieldKey::FuelTemperature {
+            matches!(
+                config.fuel,
+                Fuel::MassBlend {
+                    inputs: BlendInputs {
+                        density_reference: DensityReference::CommonCelsius(_),
+                        percent: _,
+                        gasoline_stoich: _,
+                        ethanol_stoich: _,
+                        gasoline_density: _,
+                        ethanol_density: _
+                    },
+                    origin: _
+                } | Fuel::VolumeBlend {
+                    inputs: BlendInputs {
+                        density_reference: DensityReference::CommonCelsius(_),
+                        percent: _,
+                        gasoline_stoich: _,
+                        ethanol_stoich: _,
+                        gasoline_density: _,
+                        ethanol_density: _
+                    },
+                    origin: _
+                }
+            )
+        } else {
+            blend
+                || !matches!(
+                    key,
+                    FieldKey::FuelPercent
+                        | FieldKey::FuelBasis
+                        | FieldKey::FuelOrigin
+                        | FieldKey::FuelDensityMode
+                        | FieldKey::FuelGasolineRatio
+                        | FieldKey::FuelEthanolRatio
+                        | FieldKey::FuelGasolineDensity
+                        | FieldKey::FuelEthanolDensity
+                )
+        };
+        if active {
+            Capability::Active
+        } else {
+            Capability::Inactive("Choose the applicable Fuel & AFR mode to edit this field")
+        }
+    }
+
     /// Returns whether `key` has an ordinary control for widget `w`'s channel, style,
     /// span and option variants. Inactivity does not prevent repair of retained raw errors.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::editor::Editor;
+    /// use dashboard_configurator::field_registry::{FieldKey, Registry};
+    /// let editor = Editor::default();
+    /// let first = Registry::candidate_widget(&editor, 0);
+    /// assert!(
+    ///     first.is_some_and(|widget| {
+    ///         Registry::widget_capability(FieldKey::Label, &widget).is_active()
+    ///     }),
+    ///     "default label control"
+    /// );
+    /// ```
+    #[must_use = "respect widget-specific editing limits"]
+    #[inline]
     pub fn widget_capability(
         key: FieldKey,
         w: &Widget,
     ) -> Capability {
-        use FieldKey::*;
-        let c = w.capabilities();
+        let capabilities = w.capabilities();
         let scalar = w.channel.scalar().is_some();
-        let active = match key {
-            GaugeStyle | Smoothing => scalar,
-            IgnitionWarningPresentation => !scalar,
-            GaugeMinimum | GaugeMaximum | GaugeExpand => !w.gauge.kind.is_numeric(),
-            Graph | GraphMode | Trend => c.history,
-            GraphMinimum | GraphMaximum => c.history && matches!(w.display.graph_range, GraphRange::Fixed { .. }),
-            Average | Extrema => c.statistics,
-            PeakMode | PeakHold | ReferenceMode | Reference | BandMinimum | BandMaximum | BandColor => c.markers(),
-            BandLabel => c.band_labels(),
-            Secondary => w.channel == WidgetChannel::Boost && c.secondary,
-            WarningLoad => w.channel == WidgetChannel::Lambda,
-            WarningTriggerHigh | WarningClearHigh => {
-                matches!(w.warning.mode, LimitMode::OutsideWindow | LimitMode::InsideWindow)
+        let active = match widget_requirement(key) {
+            WidgetRequirement::Any => true,
+            WidgetRequirement::Scalar => scalar,
+            WidgetRequirement::Ignition => !scalar,
+            WidgetRequirement::Gauge => !w.gauge.kind.is_numeric(),
+            WidgetRequirement::History => capabilities.history,
+            WidgetRequirement::FixedGraph => {
+                capabilities.history && matches!(w.display.graph_range, GraphRange::Fixed { min: _, max: _ })
             }
-            _ => true,
+            WidgetRequirement::Statistics => capabilities.statistics,
+            WidgetRequirement::Markers => capabilities.markers(),
+            WidgetRequirement::BandLabels => capabilities.band_labels(),
+            WidgetRequirement::Secondary => w.channel == WidgetChannel::Boost && capabilities.secondary,
+            WidgetRequirement::Lambda => w.channel == WidgetChannel::Lambda,
+            WidgetRequirement::Window => matches!(w.warning.mode, LimitMode::OutsideWindow | LimitMode::InsideWindow),
         };
         if active {
             Capability::Active
-        } else if matches!(key, GaugeMinimum | GaugeMaximum | GaugeExpand) {
+        } else if matches!(
+            key,
+            FieldKey::GaugeMinimum | FieldKey::GaugeMaximum | FieldKey::GaugeExpand
+        ) {
             Capability::Inactive("Numeric style does not draw a gauge scale; retained invalid values remain repairable")
         } else {
             Capability::Inactive(
@@ -1032,95 +1830,108 @@ impl Registry {
         }
     }
 
-    /// Returns the descriptor for parser `field`, discarding its object/band identity.
-    pub fn raw_key(field: RawField) -> FieldKey {
-        use FieldKey::*;
-        match field {
+    /// Returns the descriptor for parser `raw`, discarding its object/band identity.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::editor::RawField;
+    /// use dashboard_configurator::field_registry::{FieldKey, Registry};
+    /// assert_eq!(
+    ///     Registry::raw_key(RawField::ViewName(7)),
+    ///     FieldKey::ViewName,
+    ///     "field independent of ID"
+    /// );
+    /// ```
+    #[must_use = "identify the exact pending control"]
+    #[inline]
+    pub const fn raw_key(raw: RawField) -> FieldKey {
+        match raw {
             RawField::Ble(field) => {
                 match field {
-                    BleField::Address => BleAddress,
-                    BleField::ConnectTimeout => BleConnectTimeout,
-                    BleField::ResponseTimeout => BleResponseTimeout,
-                    BleField::PollGap => BlePollGap,
+                    BleField::Address => FieldKey::BleAddress,
+                    BleField::ConnectTimeout => FieldKey::BleConnectTimeout,
+                    BleField::ResponseTimeout => FieldKey::BleResponseTimeout,
+                    BleField::PollGap => FieldKey::BlePollGap,
                 }
             }
-            RawField::ViewName(_) => ViewName,
-            RawField::ControlHoldMilliseconds => ControlDuration,
-            RawField::HistorySeconds(_) => HistorySeconds,
-            RawField::WarningPageMilliseconds => WarningPage,
-            RawField::WarningColor { foreground: true } => WarningForeground,
-            RawField::WarningColor { foreground: false } => WarningBackground,
-            RawField::Led { field, .. } => {
+            RawField::ViewName(_) => FieldKey::ViewName,
+            RawField::ControlHoldMilliseconds => FieldKey::ControlDuration,
+            RawField::HistorySeconds(_) => FieldKey::HistorySeconds,
+            RawField::WarningPageMilliseconds => FieldKey::WarningPage,
+            RawField::WarningColor { foreground: true } => FieldKey::WarningForeground,
+            RawField::WarningColor { foreground: false } => FieldKey::WarningBackground,
+            RawField::Led { field, warning: _ } => {
                 match field {
-                    LedField::Color => LedColor,
-                    LedField::Brightness => LedBrightness,
-                    LedField::Period => LedPeriod,
-                    LedField::OnPercent => LedOnPercent,
+                    LedField::Color => FieldKey::LedColor,
+                    LedField::Brightness => FieldKey::LedBrightness,
+                    LedField::Period => FieldKey::LedPeriod,
+                    LedField::OnPercent => FieldKey::LedOnPercent,
                 }
             }
-            RawField::Source(_, f) => {
-                match f {
-                    SourceField::Request => SourceRequest,
-                    SourceField::Response => SourceResponse,
-                    SourceField::PollMilliseconds => SourcePeriod,
-                    SourceField::FreshnessMilliseconds => SourceFreshness,
+            RawField::Source(_, property) => {
+                match property {
+                    SourceField::Request => FieldKey::SourceRequest,
+                    SourceField::Response => FieldKey::SourceResponse,
+                    SourceField::PollMilliseconds => FieldKey::SourcePeriod,
+                    SourceField::FreshnessMilliseconds => FieldKey::SourceFreshness,
                 }
             }
-            RawField::Fuel(f) => {
-                match f {
-                    FuelField::Ratio => FuelRatio,
-                    FuelField::Percent => FuelPercent,
-                    FuelField::GasolineRatio => FuelGasolineRatio,
-                    FuelField::EthanolRatio => FuelEthanolRatio,
-                    FuelField::GasolineDensity => FuelGasolineDensity,
-                    FuelField::EthanolDensity => FuelEthanolDensity,
-                    FuelField::ReferenceCelsius => FuelTemperature,
+            RawField::Fuel(property) => {
+                match property {
+                    FuelField::Ratio => FieldKey::FuelRatio,
+                    FuelField::Percent => FieldKey::FuelPercent,
+                    FuelField::GasolineRatio => FieldKey::FuelGasolineRatio,
+                    FuelField::EthanolRatio => FieldKey::FuelEthanolRatio,
+                    FuelField::GasolineDensity => FieldKey::FuelGasolineDensity,
+                    FuelField::EthanolDensity => FieldKey::FuelEthanolDensity,
+                    FuelField::ReferenceCelsius => FieldKey::FuelTemperature,
                 }
             }
-            RawField::Widget(_, f) => {
-                match f {
-                    WidgetField::Label => Label,
-                    WidgetField::Decimals => Decimals,
-                    WidgetField::GraphMinimum => GraphMinimum,
-                    WidgetField::GraphMaximum => GraphMaximum,
-                    WidgetField::GaugeMinimum => GaugeMinimum,
-                    WidgetField::GaugeMaximum => GaugeMaximum,
+            RawField::Widget(_, property) => {
+                match property {
+                    WidgetField::Label => FieldKey::Label,
+                    WidgetField::Decimals => FieldKey::Decimals,
+                    WidgetField::GraphMinimum => FieldKey::GraphMinimum,
+                    WidgetField::GraphMaximum => FieldKey::GraphMaximum,
+                    WidgetField::GaugeMinimum => FieldKey::GaugeMinimum,
+                    WidgetField::GaugeMaximum => FieldKey::GaugeMaximum,
                     WidgetField::Color(role) => {
                         match role {
-                            ColorRole::Background => ColorBackground,
-                            ColorRole::Border => ColorBorder,
-                            ColorRole::Label => ColorLabel,
-                            ColorRole::Value => ColorValue,
-                            ColorRole::Secondary => ColorSecondary,
-                            ColorRole::Graph => ColorGraph,
-                            ColorRole::Gauge => ColorGauge,
-                            ColorRole::Track => ColorTrack,
-                            ColorRole::Ticks => ColorTicks,
-                            ColorRole::Average => ColorAverage,
-                            ColorRole::Minimum => ColorMinimum,
-                            ColorRole::Maximum => ColorMaximum,
-                            ColorRole::Trend => ColorTrend,
-                            ColorRole::Peak => ColorPeak,
-                            ColorRole::WarningForeground => ColorWarningForeground,
-                            ColorRole::WarningBackground => ColorWarningBackground,
+                            ColorRole::Background => FieldKey::ColorBackground,
+                            ColorRole::Border => FieldKey::ColorBorder,
+                            ColorRole::Label => FieldKey::ColorLabel,
+                            ColorRole::Value => FieldKey::ColorValue,
+                            ColorRole::Secondary => FieldKey::ColorSecondary,
+                            ColorRole::Graph => FieldKey::ColorGraph,
+                            ColorRole::Gauge => FieldKey::ColorGauge,
+                            ColorRole::Track => FieldKey::ColorTrack,
+                            ColorRole::Ticks => FieldKey::ColorTicks,
+                            ColorRole::Average => FieldKey::ColorAverage,
+                            ColorRole::Minimum => FieldKey::ColorMinimum,
+                            ColorRole::Maximum => FieldKey::ColorMaximum,
+                            ColorRole::Trend => FieldKey::ColorTrend,
+                            ColorRole::Peak => FieldKey::ColorPeak,
+                            ColorRole::WarningForeground => FieldKey::ColorWarningForeground,
+                            ColorRole::WarningBackground => FieldKey::ColorWarningBackground,
                         }
                     }
-                    WidgetField::WarningMessage => WarningMessage,
-                    WidgetField::WarningTrigger => WarningTrigger,
-                    WidgetField::WarningClear => WarningClear,
-                    WidgetField::WarningLoad => WarningLoad,
-                    WidgetField::WarningOn => WarningOn,
-                    WidgetField::WarningOff => WarningOff,
-                    WidgetField::SmoothingMilliseconds => Smoothing,
-                    WidgetField::PeakHoldMilliseconds => PeakHold,
-                    WidgetField::Reference => Reference,
-                    WidgetField::BandMinimum(_) => BandMinimum,
-                    WidgetField::BandMaximum(_) => BandMaximum,
-                    WidgetField::BandLabel(_) => BandLabel,
-                    WidgetField::BandColor(_) => BandColor,
-                    WidgetField::WarningTriggerHigh => WarningTriggerHigh,
-                    WidgetField::WarningClearHigh => WarningClearHigh,
-                    WidgetField::WarningSnoozeSeconds => WarningSnooze,
+                    WidgetField::WarningMessage => FieldKey::WarningMessage,
+                    WidgetField::WarningTrigger => FieldKey::WarningTrigger,
+                    WidgetField::WarningClear => FieldKey::WarningClear,
+                    WidgetField::WarningLoad => FieldKey::WarningLoad,
+                    WidgetField::WarningOn => FieldKey::WarningOn,
+                    WidgetField::WarningOff => FieldKey::WarningOff,
+                    WidgetField::SmoothingMilliseconds => FieldKey::Smoothing,
+                    WidgetField::PeakHoldMilliseconds => FieldKey::PeakHold,
+                    WidgetField::Reference => FieldKey::Reference,
+                    WidgetField::BandMinimum(_) => FieldKey::BandMinimum,
+                    WidgetField::BandMaximum(_) => FieldKey::BandMaximum,
+                    WidgetField::BandLabel(_) => FieldKey::BandLabel,
+                    WidgetField::BandColor(_) => FieldKey::BandColor,
+                    WidgetField::WarningTriggerHigh => FieldKey::WarningTriggerHigh,
+                    WidgetField::WarningClearHigh => FieldKey::WarningClearHigh,
+                    WidgetField::WarningSnoozeSeconds => FieldKey::WarningSnooze,
                 }
             }
         }
@@ -1128,38 +1939,100 @@ impl Registry {
 
     /// Returns the candidate owner of raw `field` in `editor`; missing or duplicate
     /// widget/view IDs yield `None`. Band indices are carried here, checked by resolution.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::editor::{Editor, RawField};
+    /// use dashboard_configurator::field_registry::{Registry, TargetOwner};
+    /// let editor = Editor::default();
+    /// assert_eq!(
+    ///     Registry::raw_owner(&editor, RawField::ViewName(1)),
+    ///     Some(TargetOwner::View(0)),
+    ///     "first view"
+    /// );
+    /// assert_eq!(
+    ///     Registry::raw_owner(&editor, RawField::ViewName(0)),
+    ///     None,
+    ///     "missing ID"
+    /// );
+    /// ```
+    #[must_use = "resolve the draft owner before navigating"]
+    #[inline]
     pub fn raw_owner(
         editor: &Editor,
         field: RawField,
     ) -> Option<TargetOwner> {
-        editor.with_inspection_config(|c| {
+        editor.with_inspection_config(|config| {
             Some(match field {
-                RawField::Widget(id, f) => {
-                    let mut indices = c.widgets.iter().enumerate().filter(|(_, w)| w.id == id);
+                RawField::Widget(id, property) => {
+                    let mut indices = config.widgets.iter().enumerate().filter(|&(_, w)| w.id == id);
                     let (i, _) = indices.next()?;
                     if indices.next().is_some() {
                         return None;
                     }
-                    match f {
-                        WidgetField::BandMinimum(b)
-                        | WidgetField::BandMaximum(b)
-                        | WidgetField::BandLabel(b)
-                        | WidgetField::BandColor(b) => TargetOwner::Band(i, b),
-                        _ => TargetOwner::Widget(i),
+                    if let WidgetField::BandMinimum(band)
+                    | WidgetField::BandMaximum(band)
+                    | WidgetField::BandLabel(band)
+                    | WidgetField::BandColor(band) = property
+                    {
+                        TargetOwner::Band(i, band)
+                    } else {
+                        TargetOwner::Widget(i)
                     }
                 }
                 RawField::ViewName(id) => {
-                    let mut indices = c.views.iter().enumerate().filter(|(_, v)| v.id == id);
+                    let mut indices = config.views.iter().enumerate().filter(|&(_, view)| view.id == id);
                     let (i, _) = indices.next()?;
                     if indices.next().is_some() {
                         return None;
                     }
                     TargetOwner::View(i)
                 }
-                RawField::Source(c, _) | RawField::HistorySeconds(c) => TargetOwner::Channel(c),
-                RawField::Led { warning, .. } => TargetOwner::Led(warning),
-                _ => TargetOwner::Root,
+                RawField::Source(channel, _) | RawField::HistorySeconds(channel) => TargetOwner::Channel(channel),
+                RawField::Led { warning, field: _ } => TargetOwner::Led(warning),
+                RawField::Ble(_)
+                | RawField::ControlHoldMilliseconds
+                | RawField::Fuel(_)
+                | RawField::WarningPageMilliseconds
+                | RawField::WarningColor { foreground: _ } => TargetOwner::Root,
             })
         })
+    }
+}
+
+#[cfg(test)]
+/// Checks keys, metadata, query privacy and current-owner resolution together.
+mod tests {
+    use super::{Editor, FieldKey, Registry, RegistryError, SearchQuery, TargetOwner};
+    use crate::editor::EditorError;
+    use crate::fixture_checks::{Checked as _, check, check_eq};
+    /// Returns unit after resolving every declared descriptor and a default fuel control.
+    ///
+    /// # Errors
+    ///
+    /// Reports metadata drift, a stale target accepted, missing disclosure context or exposed query text.
+    #[test]
+    fn registry_inventory_preserves_numeric_owners() -> Result<(), String> {
+        let editor = Editor::default();
+        let mut query = SearchQuery::default();
+        query.set("private term").checked()?;
+        check!(!format!("{query:?}").contains("private term"));
+        for row in Registry::descriptors() {
+            let selected = Registry::descriptor(row.key);
+            check_eq!(selected.label, row.label);
+            check_eq!(selected.key, row.key);
+            check_eq!(selected.scope, row.scope);
+        }
+        let all = Registry::targets(&editor).checked()?;
+        check!(all.len() > 40);
+        let target = Registry::target(&editor, FieldKey::FuelRatio, TargetOwner::Root).checked()?;
+        check_eq!(target.dom_id(), "studio-field-root-fuelratio");
+        check!(!Registry::resolve(&editor, target).checked()?.capability.is_active());
+        check!(matches!(
+            Registry::resolve(&Editor::default(), target),
+            Err(RegistryError::Editor(EditorError::StaleToken))
+        ));
+        Ok(())
     }
 }
