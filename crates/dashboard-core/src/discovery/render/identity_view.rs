@@ -665,8 +665,7 @@ mod tests {
     fn omitted_bytes_suppress_derived_identity() -> Result<(), Message> {
         let raw = b"\x1f\x91\x00\x09v\nm\nh\ns\nf";
         let mut evidence = Evidence::new(0);
-        evidence.raw.get_mut(..raw.len()).checked()?.copy_from_slice(raw);
-        evidence.raw_len = u8::try_from(raw.len()).checked()?;
+        check!(evidence.restore_prefix(raw));
         evidence.observed_bytes = u64::try_from(raw.len()).checked()?;
         check!(rows(&evidence).iter().any(|entry| entry == "Vendor"));
         evidence.observed_bytes += 1;

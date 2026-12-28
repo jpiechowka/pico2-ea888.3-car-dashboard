@@ -1,4 +1,26 @@
 //! Bounded raw collection evidence; no transport permits, decoding qualification or I/O.
+//!
+//! # Examples
+//!
+//! ```
+//! use dashboard_core::discovery::collection::{Evidence, Update};
+//! let mut evidence = Evidence::new(4);
+//! assert!(
+//!     evidence.apply(Update::Voltage {
+//!         millivolts: 12_500,
+//!         at_ms: 5
+//!     }),
+//!     "first report"
+//! );
+//! assert_eq!(
+//!     evidence.summary.adapter_mv,
+//!     Some(12_500),
+//!     "adapter millivolts"
+//! );
+//! assert!(!evidence.successful(), "no diagnostic replies yet");
+//! ```
+use core::fmt;
+
 use super::Payload;
 use crate::ble::canyonero::CleanupOutcome;
 use crate::ble::canyonero::collection::{Error, EvidenceKind, ReadStatus, Submission};
@@ -8,6 +30,15 @@ use crate::ble::canyonero::reads::{ReadId, Reply};
 pub const RAW_MAX: usize = 67;
 
 /// Small capture metadata; raw responses remain separately borrowed records.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::collection::{Evidence, Summary};
+/// let summary: Summary = Evidence::new(7).summary;
+/// assert_eq!(summary.adapter_mv, None, "no voltage observation");
+/// assert!(!summary.valid(6), "cannot precede the start");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Summary {
     /// Collection authorization observation in boot-relative milliseconds.
@@ -37,8 +68,25 @@ pub struct Summary {
 }
 
 /// Borrowed row, independent of standard GATT read records; bytes never become live measurements.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::ble::canyonero::reads::ReadId;
+/// use dashboard_core::discovery::collection::RowRef;
+/// let row = RowRef::new(
+///     ReadId::ActiveSession,
+///     [Some(0), None, None],
+///     None,
+///     0,
+///     0,
+///     &[],
+/// );
+/// assert_eq!(row.attempted_at_ms(), Some(0), "attempt at boot");
+/// assert_eq!(row.submitted_at_ms(), None, "no write confirmation");
+/// ```
 #[derive(Clone, Copy, Debug)]
-pub struct RowRef<'a> {
+pub struct RowRef<'evidence> {
     /// Exact closed manifest entry; the capture also checks canonical ordering.
     pub id: ReadId,
     /// Attempt, local submission and reply times in boot-relative milliseconds.
@@ -52,11 +100,22 @@ pub struct RowRef<'a> {
     pub pending: u8,
     /// Full UDS response length announced before chunks, at most 67.
     pub declared_len: u8,
-    /// Exact retained UDS prefix; shorter than declared_len explicitly means incomplete evidence.
-    pub raw: &'a [u8],
+    /// Exact retained UDS prefix; shorter than `declared_len` explicitly means incomplete evidence.
+    pub raw: &'evidence [u8],
 }
 
 /// One bounded row; compact timestamps use explicit presence flags instead of sentinel zero.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::ble::canyonero::reads::ReadId;
+/// use dashboard_core::discovery::collection::Row;
+/// let empty = Row::EMPTY;
+/// let first = empty.view(ReadId::ActiveSession);
+/// assert_eq!(first.status, None, "no response");
+/// assert!(first.raw.is_empty(), "no measurement bytes");
+/// ```
 #[derive(Clone, Copy, Debug)]
 pub struct Row {
     /// Attempt, submission and result times in boot-relative milliseconds.
@@ -69,14 +128,14 @@ pub struct Row {
     pending: u8,
     /// Announced complete application length, at most 67.
     declared_len: u8,
-    /// Initialized raw prefix length, never larger than declared_len.
+    /// Initialized raw prefix length, never larger than `declared_len`.
     raw_len: u8,
     /// Exact UDS response prefix, never sanitized or decoded in place.
     raw: [u8; RAW_MAX],
 }
 impl Row {
-    /// Empty unattempted row, with no observable timestamp or value.
-    const EMPTY: Self = Self {
+    /// Unattempted row with no timestamps, measurements or authority to acquire data.
+    pub const EMPTY: Self = Self {
         times: [0; 3],
         flags: 0,
         status: None,
@@ -87,7 +146,23 @@ impl Row {
     };
 
     /// Returns a small borrowed view labelled by owning manifest `id`; performs no read.
-    #[inline(always)]
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::ble::canyonero::reads::ReadId;
+    /// use dashboard_core::discovery::collection::Row;
+    /// let row = Row::EMPTY;
+    /// let view = row.view(ReadId::OdxIdentifier);
+    /// assert_eq!(
+    ///     view.id,
+    ///     ReadId::OdxIdentifier,
+    ///     "caller selects the manifest identity"
+    /// );
+    /// assert_eq!(view.attempted_at_ms(), None, "no traffic");
+    /// ```
+    #[must_use = "Inspect the row and its retained reply bytes."]
+    #[inline]
     pub fn view(
         &self,
         id: ReadId,
@@ -99,12 +174,25 @@ impl Row {
             status: self.status,
             pending: self.pending,
             declared_len: self.declared_len,
-            raw: &self.raw[..usize::from(self.raw_len)],
+            raw: self.raw.get(..usize::from(self.raw_len)).unwrap_or_default(),
         }
     }
 }
 
 /// Small copied cross-core events; no whole evidence array is placed on an event queue.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::collection::{Evidence, Update};
+/// let mut evidence = Evidence::new(3);
+/// let opened = Update::Opened {
+///     handle: 1,
+///     at_ms: 4,
+/// };
+/// assert!(!evidence.apply(opened), "missing adapter voltage");
+/// assert_eq!(evidence.summary.handle, None, "no handle admitted");
+/// ```
 #[derive(Clone, Copy, Debug)]
 pub enum Update {
     /// Initialize exactly once before any collection command can be submitted.
@@ -171,7 +259,7 @@ pub enum Update {
     TerminalHeader {
         /// Prefix provenance; no interpretation as a complete transcript.
         kind: EvidenceKind,
-        /// Prefix length in 0..=245, or0..=67 for a diagnostic payload.
+        /// Prefix length in 0..=245, or 0..=67 for a diagnostic payload.
         length: u16,
     },
     /// Appends exact contiguous terminal prefix bytes before End.
@@ -198,20 +286,48 @@ pub enum Update {
 
 /// Optional evidence in one resident allocation; activation never moves the full row array.
 /// Borrowing accessors preserve absent/present semantics for renderers and capture serializers.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::collection::Storage;
+/// let mut storage = Storage::new();
+/// assert!(storage.start(10), "vacant slot");
+/// assert!(
+///     !storage.start(11),
+///     "live observations must survive duplicate starts"
+/// );
+/// assert_eq!(
+///     storage.as_ref().map(|value| value.summary.started_at_ms),
+///     Some(10),
+///     "original start"
+/// );
+/// ```
 pub struct Storage {
     /// Whether an explicit Start has initialized the resident evidence for this inspection.
     active: bool,
-    /// Resident capacity with no initialized rows while inactive; never exposed until all28 exist.
+    /// Resident capacity with no initialized rows while inactive; never exposed until all 28 exist.
     evidence: Evidence,
 }
 
 impl Default for Storage {
     /// Returns inactive initialized storage; runtime reuse should call clear rather than replace it.
+    #[inline]
     fn default() -> Self { Self::new() }
 }
 
 impl Storage {
     /// Returns inactive storage for initial construction; no collection is authorized or visible.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::collection::Storage;
+    /// let storage = Storage::new();
+    /// assert!(storage.is_none(), "no collection on boot");
+    /// ```
+    #[must_use = "Use the fresh evidence or row to retain observations."]
+    #[inline]
     pub const fn new() -> Self {
         Self {
             active: false,
@@ -220,25 +336,92 @@ impl Storage {
     }
 
     /// Returns whether an explicit collection Start has been accepted since the last clear.
-    #[inline(always)]
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::collection::Storage;
+    /// let mut storage = Storage::new();
+    /// assert!(!storage.is_some(), "inactive");
+    /// assert!(storage.start(4), "first activation");
+    /// assert!(storage.is_some(), "active even before any response");
+    /// ```
+    #[must_use = "Check whether a collection is active."]
+    #[inline]
     pub const fn is_some(&self) -> bool { self.active }
 
     /// Returns whether collection evidence is absent, including after clear.
-    #[inline(always)]
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::collection::Storage;
+    /// let mut storage = Storage::new();
+    /// assert!(storage.start(1), "start");
+    /// assert!(!storage.is_none(), "live collection");
+    /// storage.clear();
+    /// assert!(storage.is_none(), "no longer accessible");
+    /// ```
+    #[must_use = "Check whether the resident slot is vacant."]
+    #[inline]
     pub const fn is_none(&self) -> bool { !self.active }
 
     /// Returns borrowed evidence only while active; never copies the fixed row or terminal arrays.
-    #[inline(always)]
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::collection::Storage;
+    /// let mut storage = Storage::new();
+    /// assert!(storage.as_ref().is_none(), "no borrowed observations");
+    /// assert!(storage.start(9), "start");
+    /// assert_eq!(
+    ///     storage.as_ref().map(|entry| entry.summary.started_at_ms),
+    ///     Some(9),
+    ///     "resident metadata"
+    /// );
+    /// ```
+    #[must_use = "Inspect the active collection if present."]
+    #[inline]
     pub fn as_ref(&self) -> Option<&Evidence> { self.active.then_some(&self.evidence) }
 
     /// Returns exclusive borrowed evidence only while active; no implicit initialization occurs.
-    #[inline(always)]
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::collection::{Storage, Update};
+    /// let mut storage = Storage::new();
+    /// assert!(storage.as_mut().is_none(), "inactive");
+    /// assert!(storage.start(2), "first activation");
+    /// let accepted = storage.as_mut().map(|entry| {
+    ///     entry.apply(Update::Voltage {
+    ///         millivolts: 0,
+    ///         at_ms: 3,
+    ///     })
+    /// });
+    /// assert_eq!(accepted, Some(true), "an observed zero is present");
+    /// ```
+    #[must_use = "Use the borrowed slot to update active evidence."]
+    #[inline]
     pub fn as_mut(&mut self) -> Option<&mut Evidence> { self.active.then_some(&mut self.evidence) }
 
     /// Starts resident evidence at boot-relative `at_ms`; returns true after an in-place reset.
     /// Returns false without changing evidence when already active, even after terminal End.
     /// Inspection admission separately validates the timestamp against its own start.
-    #[inline(always)]
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::collection::Storage;
+    /// let mut storage = Storage::new();
+    /// assert!(storage.start(8), "first activation");
+    /// assert!(!storage.start(9), "cannot erase a resident result");
+    /// storage.clear();
+    /// assert!(storage.start(10), "explicitly cleared");
+    /// ```
+    #[must_use = "Check for duplicate starts before publishing observations."]
+    #[inline]
     pub fn start(
         &mut self,
         at_ms: u64,
@@ -246,13 +429,27 @@ impl Storage {
         if self.active {
             return false;
         }
-        self.evidence.reset(at_ms);
-        self.active = true;
-        true
+        self.active = self.evidence.reset(at_ms);
+        self.active
     }
 
     /// Clears all retained collection metadata and bytes in place and makes evidence absent.
     /// Repeated calls remain empty; this does not authorize traffic or acknowledge cleanup.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::collection::Storage;
+    /// let mut storage = Storage::new();
+    /// assert!(storage.start(0), "start");
+    /// storage.clear();
+    /// storage.clear();
+    /// assert!(
+    ///     storage.as_ref().is_none(),
+    ///     "repeated clears keep evidence inaccessible"
+    /// );
+    /// ```
+    #[inline]
     pub fn clear(&mut self) {
         self.active = false;
         self.evidence.clear();
@@ -260,10 +457,25 @@ impl Storage {
 }
 
 /// One explicit collection with a fixed row for every manifest entry, including unattempted reads.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::collection::{Evidence, Update};
+/// let mut evidence = Evidence::new(50);
+/// assert!(
+///     !evidence.apply(Update::Voltage {
+///         millivolts: 12_000,
+///         at_ms: 49
+///     }),
+///     "time reversed"
+/// );
+/// assert_eq!(evidence.summary.adapter_mv, None, "no observation retained");
+/// ```
 pub struct Evidence {
     /// Small lifecycle and adapter-local metadata, independent of raw rows.
     pub summary: Summary,
-    /// Capacity28, with exactly28 initialized rows whenever Evidence is publicly accessible.
+    /// Capacity 28, with exactly 28 initialized rows whenever Evidence is publicly accessible.
     /// Only private inactive Storage leaves this empty; callers cannot change its length.
     rows: heapless::Vec<Row, 28>,
     /// Latest terminal envelope/payload prefix, shared across failure and cleanup outcomes.
@@ -272,8 +484,19 @@ pub struct Evidence {
     terminal_len: u16,
 }
 impl Evidence {
-    /// Returns an empty collection authorized at boot-relative `at_ms`, with all28 rows available.
+    /// Returns an empty collection authorized at boot-relative `at_ms`, with all 28 rows available.
     /// Runtime Storage activation instead initializes resident rows individually, avoiding this large value.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::collection::Evidence;
+    /// let evidence = Evidence::new(0);
+    /// assert_eq!(evidence.summary.started_at_ms, 0, "boot-relative origin");
+    /// assert_eq!(evidence.summary.ended_at_ms, None, "still active");
+    /// ```
+    #[must_use = "Use the fresh evidence or row to retain observations."]
+    #[inline]
     pub const fn new(at_ms: u64) -> Self {
         Self {
             summary: Summary::new(at_ms),
@@ -284,7 +507,10 @@ impl Evidence {
     }
 
     /// Returns inaccessible inactive backing with reserved row capacity but no initialized rows.
-    /// Only Storage uses this constructor; public Evidence construction always includes all28 rows.
+    /// Only Storage uses this constructor; public Evidence construction always includes all 28 rows.
+    ///
+    /// An inactive slot exposes no resident rows. See
+    /// [`inactive_backing_initializes_rows_only_on_start`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/collection.rs).
     const fn vacant() -> Self {
         Self {
             summary: Summary::new(0),
@@ -296,6 +522,9 @@ impl Evidence {
 
     /// Wipes initialized rows/terminal bytes and metadata, then leaves the row capacity empty.
     /// Storage hides this private state before calling; no public borrow can observe missing rows.
+    ///
+    /// Clearing the first collection removes all initialized rows. See
+    /// [`inactive_backing_initializes_rows_only_on_start`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/collection.rs).
     #[inline(never)]
     fn clear(&mut self) {
         self.summary = Summary::new(0);
@@ -307,36 +536,103 @@ impl Evidence {
 
     /// Resets this resident buffer for boot-relative `at_ms`, clearing every row and terminal byte.
     /// Only small metadata or one row is assigned at a time; no whole Evidence temporary is formed.
+    /// Returns false if the resident rows cannot hold the full manifest.
+    ///
+    /// Each activation initializes all 28 entries without timestamps. See
+    /// [`inactive_backing_initializes_rows_only_on_start`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/collection.rs).
     #[inline(never)]
     fn reset(
         &mut self,
         at_ms: u64,
-    ) {
-        self.summary = Summary::new(at_ms);
+    ) -> bool {
         self.rows.clear();
-        self.rows.resize(28, Row::EMPTY).expect("fixed row capacity");
+        if self.rows.resize(ReadId::ALL.len(), Row::EMPTY).is_err() {
+            return false;
+        }
+        self.summary = Summary::new(at_ms);
         self.terminal.fill(0);
         self.terminal_len = 0;
+        true
     }
 
     /// Returns the immutable row for closed manifest `id`; no data is copied.
-    /// Public construction/Storage activation ensure all28 rows exist before access.
-    #[inline(always)]
+    /// Public construction/Storage activation ensure all 28 rows exist before access.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::ble::canyonero::reads::ReadId;
+    /// use dashboard_core::discovery::collection::Evidence;
+    /// let evidence = Evidence::new(0);
+    /// let row = evidence.row(ReadId::ActiveSession);
+    /// assert_eq!(row.id.did(), 0xF186, "session DID");
+    /// assert_eq!(row.attempted_at_ms(), None, "not attempted");
+    /// ```
+    #[must_use = "Inspect the requested manifest entry."]
+    #[inline]
     pub fn row(
         &self,
         id: ReadId,
     ) -> RowRef<'_> {
-        self.rows[id.index()].view(id)
+        self.rows.get(id.index()).unwrap_or(&Row::EMPTY).view(id)
     }
 
     /// Returns exact retained terminal bytes, possibly shorter than the declared prefix length.
-    #[inline(always)]
-    pub fn terminal(&self) -> &[u8] { &self.terminal[..usize::from(self.terminal_len)] }
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::ble::canyonero::collection::EvidenceKind;
+    /// use dashboard_core::discovery::Payload;
+    /// use dashboard_core::discovery::collection::{Evidence, Update};
+    /// let mut evidence = Evidence::new(0);
+    /// assert!(
+    ///     evidence.apply(Update::TerminalHeader {
+    ///         kind: EvidenceKind::Envelope,
+    ///         length: 3
+    ///     }),
+    ///     "announced three bytes"
+    /// );
+    /// assert!(
+    ///     evidence.apply(Update::TerminalChunk {
+    ///         offset: 0,
+    ///         bytes: Payload::new(&[1, 2])
+    ///     }),
+    ///     "two bytes retained"
+    /// );
+    /// assert_eq!(evidence.terminal(), &[1, 2], "no padding for missing tail");
+    /// ```
+    #[must_use = "Read the retained prefix before inferring completion."]
+    #[inline]
+    pub fn terminal(&self) -> &[u8] { self.terminal.get(..usize::from(self.terminal_len)).unwrap_or_default() }
 
     /// Returns clean collection completion only with all 28 positive, fully retained responses.
     /// Numeric schemas remain unqualified; negative replies, faults, incomplete terminal bytes
     /// and unavailable/failed physical cleanup never grant live green status.
-    #[inline(always)]
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::ble::canyonero::CleanupOutcome;
+    /// use dashboard_core::discovery::collection::{Evidence, Update};
+    /// let mut evidence = Evidence::new(0);
+    /// assert!(
+    ///     evidence.apply(Update::End {
+    ///         at_ms: 2,
+    ///         completed: false,
+    ///         fault: None,
+    ///         cleanup: CleanupOutcome::Clean,
+    ///         last_submission: None
+    ///     }),
+    ///     "record interrupted attempt"
+    /// );
+    /// assert!(
+    ///     !evidence.successful(),
+    ///     "cleanup alone cannot complete the manifest"
+    /// );
+    /// ```
+    #[must_use = "Check all replies and cleanup before indicating success."]
+    #[inline]
     pub fn successful(&self) -> bool {
         self.summary.ended_at_ms.is_some()
             && self.summary.completed
@@ -353,7 +649,25 @@ impl Evidence {
     /// Applies ordered bounded `update`; false rejects before mutation and never emits traffic.
     /// Returns true only after accepting the observation; false leaves evidence unchanged.
     // Permit scalar reducer state to share the caller's bounded scratch frame.
-    #[inline(always)]
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::collection::{Evidence, Update};
+    /// let mut evidence = Evidence::new(0);
+    /// let update = Update::Voltage {
+    ///     at_ms: 1,
+    ///     millivolts: 12_300,
+    /// };
+    /// assert!(evidence.apply(update), "first voltage");
+    /// assert!(!evidence.apply(update), "duplicate");
+    /// assert_eq!(
+    ///     evidence.summary.adapter_mv,
+    ///     Some(12_300),
+    ///     "original retained"
+    /// );
+    /// ```
+    #[must_use = "Check whether the observation was accepted."]
+    #[inline]
     pub fn apply(
         &mut self,
         update: Update,
@@ -361,24 +675,9 @@ impl Evidence {
         if self.summary.ended_at_ms.is_some() {
             return false;
         }
+        let previous = self.summary.updated_at_ms;
         let at = match update {
-            Update::Start { .. } => return false,
-            Update::Voltage { at_ms, .. }
-            | Update::Opened { at_ms, .. }
-            | Update::Configured { at_ms }
-            | Update::Attempt { at_ms, .. }
-            | Update::Submitted { at_ms, .. }
-            | Update::RowHeader { at_ms, .. }
-            | Update::End { at_ms, .. } => at_ms,
-            Update::Chunk { .. } | Update::TerminalHeader { .. } | Update::TerminalChunk { .. } => {
-                self.summary.updated_at_ms
-            }
-        };
-        if at < self.summary.updated_at_ms {
-            return false;
-        }
-        match update {
-            Update::Start { .. } => return false,
+            Update::Start { at_ms: _ } => return false,
             Update::TerminalHeader { kind, length } => {
                 if self.summary.terminal_kind.is_some()
                     || length > 245
@@ -388,47 +687,57 @@ impl Evidence {
                 }
                 self.summary.terminal_kind = Some(kind);
                 self.summary.terminal_len = length;
+                return true;
             }
-            Update::TerminalChunk { offset, ref bytes } => {
-                let end = usize::from(offset) + usize::from(bytes.len);
+            Update::TerminalChunk { offset, bytes } => {
+                let Some(end) = offset.checked_add(u16::from(bytes.len)) else {
+                    return false;
+                };
                 if self.summary.terminal_kind.is_none()
                     || offset != self.terminal_len
                     || bytes.len == 0
                     || bytes.len > 64
                     || bytes.truncated
-                    || end > usize::from(self.summary.terminal_len)
+                    || end > self.summary.terminal_len
                 {
                     return false;
                 }
-                self.terminal[usize::from(offset)..end].copy_from_slice(bytes.as_slice());
-                self.terminal_len = end as u16;
+                let Some(range) = self.terminal.get_mut(usize::from(offset)..usize::from(end)) else {
+                    return false;
+                };
+                range.copy_from_slice(bytes.as_slice());
+                self.terminal_len = end;
+                return true;
             }
-            Update::Voltage { millivolts, .. } => {
-                if self.summary.adapter_mv.is_some() || self.summary.handle.is_some() {
+            Update::Voltage { millivolts, at_ms } => {
+                if at_ms < previous || self.summary.adapter_mv.is_some() || self.summary.handle.is_some() {
                     return false;
                 }
                 self.summary.adapter_mv = Some(millivolts);
+                at_ms
             }
-            Update::Opened { handle, .. } => {
-                if self.summary.adapter_mv.is_none() || self.summary.handle.is_some() {
+            Update::Opened { handle, at_ms } => {
+                if at_ms < previous || self.summary.adapter_mv.is_none() || self.summary.handle.is_some() {
                     return false;
                 }
                 self.summary.handle = Some(handle);
+                at_ms
             }
-            Update::Configured { .. } => {
-                if self.summary.handle.is_none() || self.summary.configured {
+            Update::Configured { at_ms } => {
+                if at_ms < previous || self.summary.handle.is_none() || self.summary.configured {
                     return false;
                 }
                 self.summary.configured = true;
+                at_ms
             }
             Update::End {
+                at_ms,
                 completed,
                 fault,
                 cleanup,
                 last_submission,
-                ..
             } => {
-                if cleanup == CleanupOutcome::Pending {
+                if at_ms < previous || cleanup == CleanupOutcome::Pending {
                     return false;
                 }
                 let end = EndRef {
@@ -437,124 +746,181 @@ impl Evidence {
                     cleanup,
                     last_submission: last_submission.as_ref(),
                 };
-                if !self.summary.valid_state(at, at, Some(at), end) {
+                if !self.summary.valid_state(at_ms, at_ms, Some(at_ms), &end) {
                     return false;
                 }
-                self.summary.updated_at_ms = at;
-                self.summary.ended_at_ms = Some(at);
+                self.summary.ended_at_ms = Some(at_ms);
                 self.summary.completed = completed;
                 self.summary.fault = fault;
                 self.summary.cleanup = cleanup;
                 self.summary.last_submission = last_submission;
-                return true;
+                at_ms
             }
-            Update::Attempt { id, .. }
-            | Update::Submitted { id, .. }
-            | Update::RowHeader { id, .. }
-            | Update::Chunk { id, .. } => {
-                if !self.summary.configured {
-                    return false;
-                }
-                let index = id.index();
-                if index > 0
-                    && (self.row(ReadId::ActiveSession).raw != [0x62, 0xF1, 0x86, 1]
-                        || !self.row(ReadId::ALL[index - 1]).complete())
-                {
-                    return false;
-                }
-                if self.rows.iter().skip(index + 1).any(|r| r.flags != 0) {
-                    return false;
-                }
-                let row = &self.rows[index];
-                if let Update::Chunk { offset, ref bytes, .. } = update {
-                    let len = usize::from(bytes.len);
-                    let end = usize::from(offset) + len;
-                    if row.status.is_none()
-                        || offset != row.raw_len
-                        || len == 0
-                        || len > 64
-                        || bytes.truncated
-                        || end > usize::from(row.declared_len)
-                    {
-                        return false;
-                    }
-                    // Only raw updates need an assembled prospective response. Keep the
-                    // single existing classifier and never expose a rejected fragment.
-                    let mut raw = [0; RAW_MAX];
-                    let mut view = row.view(id);
-                    raw[..view.raw.len()].copy_from_slice(view.raw);
-                    raw[usize::from(offset)..end].copy_from_slice(bytes.as_slice());
-                    view.raw = &raw[..end];
-                    if !view.valid_at(&self.summary, at) {
-                        return false;
-                    }
-                    let row = &mut self.rows[index];
-                    row.raw[usize::from(offset)..end].copy_from_slice(bytes.as_slice());
-                    row.raw_len = end as u8;
-                } else {
-                    // Metadata updates borrow raw bytes; no complete Row or raw array
-                    // is copied while checking the prospective timestamps/status.
-                    let mut view = row.view(id);
-                    match update {
-                        Update::Attempt { .. } => {
-                            if row.flags != 0 {
-                                return false;
-                            }
-                            view.time_flags = 1 | (u8::from(view.status.is_some()) << 2);
-                            view.times[0] = at;
-                        }
-                        Update::Submitted { .. } => {
-                            if row.flags != 1 || row.status.is_some() {
-                                return false;
-                            }
-                            view.time_flags = 3;
-                            view.times[1] = at;
-                        }
-                        Update::RowHeader {
-                            status,
-                            length,
-                            pending,
-                            ..
-                        } => {
-                            if row.flags != 3 || row.status.is_some() || !(1..=67).contains(&length) || pending > 3 {
-                                return false;
-                            }
-                            view.status = Some(status);
-                            view.time_flags = 7;
-                            view.times[2] = at;
-                            view.declared_len = length;
-                            view.pending = pending;
-                        }
-                        _ => return false,
-                    }
-                    if !view.valid_at(&self.summary, at) {
-                        return false;
-                    }
-                    let RowRef {
-                        times,
-                        time_flags,
-                        status,
-                        pending,
-                        declared_len,
-                        ..
-                    } = view;
-                    let row = &mut self.rows[index];
-                    row.times = times;
-                    row.flags = time_flags & 3;
-                    row.status = status;
-                    row.pending = pending;
-                    row.declared_len = declared_len;
-                }
-            }
-        }
+            Update::Attempt { id, at_ms } => return self.publish(id, at_ms, None, false),
+            Update::Submitted { id, at_ms } => return self.publish(id, at_ms, None, true),
+            Update::RowHeader {
+                id,
+                at_ms,
+                status,
+                length,
+                pending,
+            } => return self.publish(id, at_ms, Some((status, length, pending)), true),
+            Update::Chunk { id, offset, bytes } => return self.append(id, offset, &bytes),
+        };
         self.summary.updated_at_ms = at;
+        true
+    }
+
+    /// Returns whether configured evidence can still accept data for manifest entry `id`.
+    /// Later entries require a default session and a complete previous reply.
+    ///
+    /// A two-byte session prefix cannot authorize the next read. See
+    /// [`row_publication_is_ordered_and_preserves_incomplete_evidence`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/collection.rs).
+    #[inline]
+    fn current(
+        &self,
+        id: ReadId,
+    ) -> bool {
+        let index = id.index();
+        if !self.summary.configured {
+            return false;
+        }
+        if let Some(previous) = index.checked_sub(1)
+            && (self.row(ReadId::ActiveSession).raw != [0x62, 0xF1, 0x86, 1]
+                || ReadId::ALL
+                    .get(previous)
+                    .is_none_or(|&prior| !self.row(prior).complete()))
+        {
+            return false;
+        }
+        !self.rows.iter().skip(index.strict_add(1)).any(|entry| entry.flags != 0)
+    }
+
+    /// Publishes an attempt or local submission (`submitted`) for `id` at boot time `at_ms`.
+    /// An optional reply `header` follows submission and contains status, length and pending count.
+    /// Returns false without mutation on ordering, bounds or timestamp errors.
+    ///
+    /// A second submission leaves a partially retained row unchanged. See
+    /// [`invalid_row_metadata_keeps_the_complete_resident_row`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/collection.rs).
+    #[inline]
+    fn publish(
+        &mut self,
+        id: ReadId,
+        at_ms: u64,
+        header: Option<(ReadStatus, u8, u8)>,
+        submitted: bool,
+    ) -> bool {
+        if at_ms < self.summary.updated_at_ms || !self.current(id) {
+            return false;
+        }
+        let Some(row) = self.rows.get_mut(id.index()) else {
+            return false;
+        };
+        let mut view = row.view(id);
+        if let Some((status, length, pending)) = header {
+            if row.flags != 3 || row.status.is_some() || !(1..=67).contains(&length) || pending > 3 {
+                return false;
+            }
+            view.status = Some(status);
+            view.time_flags = 7;
+            view.times[2] = at_ms;
+            view.declared_len = length;
+            view.pending = pending;
+        } else if submitted {
+            if row.flags != 1 || row.status.is_some() {
+                return false;
+            }
+            view.time_flags = 3;
+            view.times[1] = at_ms;
+        } else {
+            if row.flags != 0 {
+                return false;
+            }
+            view.time_flags = 1 | (u8::from(view.status.is_some()) << 2_u32);
+            view.times[0] = at_ms;
+        }
+        if !view.valid_at(&self.summary, at_ms) {
+            return false;
+        }
+        let RowRef {
+            times,
+            time_flags,
+            status,
+            pending,
+            declared_len,
+            id: _,
+            raw: _,
+        } = view;
+        row.times = times;
+        row.flags = time_flags & 3;
+        row.status = status;
+        row.pending = pending;
+        row.declared_len = declared_len;
+        self.summary.updated_at_ms = at_ms;
+        true
+    }
+
+    /// Appends contiguous `bytes` to the response for `id` at byte `offset`.
+    /// Returns false without publishing any bytes if bounds or classification fail.
+    ///
+    /// A wrong DID suffix cannot replace the two-byte prefix. See
+    /// [`invalid_completing_chunk_keeps_full_prior_row_and_summary`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/collection.rs).
+    #[inline]
+    fn append(
+        &mut self,
+        id: ReadId,
+        offset: u8,
+        bytes: &Payload<64>,
+    ) -> bool {
+        if !self.current(id) {
+            return false;
+        }
+        let Some(row) = self.rows.get_mut(id.index()) else {
+            return false;
+        };
+        let Some(end) = offset.checked_add(bytes.len) else {
+            return false;
+        };
+        if row.status.is_none()
+            || offset != row.raw_len
+            || bytes.len == 0
+            || bytes.len > 64
+            || bytes.truncated
+            || end > row.declared_len
+        {
+            return false;
+        }
+        // Validate the assembled prefix before publishing any part of the fragment.
+        let mut raw = [0; RAW_MAX];
+        let mut view = row.view(id);
+        let range = usize::from(offset)..usize::from(end);
+        let Some(prefix) = raw.get_mut(..usize::from(offset)) else {
+            return false;
+        };
+        prefix.copy_from_slice(view.raw);
+        let Some(fragment) = raw.get_mut(range.clone()) else {
+            return false;
+        };
+        fragment.copy_from_slice(bytes.as_slice());
+        let Some(candidate) = raw.get(..usize::from(end)) else {
+            return false;
+        };
+        view.raw = candidate;
+        if !view.valid(&self.summary) {
+            return false;
+        }
+        let Some(target) = row.raw.get_mut(range) else {
+            return false;
+        };
+        target.copy_from_slice(bytes.as_slice());
+        row.raw_len = end;
         true
     }
 }
 
 /// Borrowed prospective terminal fields; setup/raw metadata stays in its resident Summary.
 /// Absent submission remains absent and never implies that no bytes were sent.
-struct EndRef<'a> {
+struct EndRef<'evidence> {
     /// Matching CLOSE result, checked against the resident configuration observation.
     completed: bool,
     /// First terminal failure, or absent while no failure was recorded.
@@ -562,11 +928,14 @@ struct EndRef<'a> {
     /// Actual cleanup observation; Pending is valid only before a terminal timestamp.
     cleanup: CleanupOutcome,
     /// Optional borrowed latest command with unchanged unknown-send semantics.
-    last_submission: Option<&'a Submission>,
+    last_submission: Option<&'evidence Submission>,
 }
 
 impl Summary {
     /// Returns empty metadata at boot-relative `at_ms`; no timestamps imply transport submission.
+    ///
+    /// Starting at zero retains that exact boot time. See
+    /// [`inactive_backing_initializes_rows_only_on_start`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/collection.rs).
     pub(super) const fn new(at_ms: u64) -> Self {
         Self {
             started_at_ms: at_ms,
@@ -586,6 +955,17 @@ impl Summary {
 
     /// Returns whether summary timestamps, setup order and final submission are coherent at `captured_at_ms`.
     /// A true result preserves uncertainty; it does not establish default ECU session or clean completion.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::collection::{Evidence, Summary};
+    /// let summary: Summary = Evidence::new(10).summary;
+    /// assert!(summary.valid(10), "captured at start");
+    /// assert!(!summary.valid(9), "future observation");
+    /// ```
+    #[must_use = "Check consistency before admitting saved evidence."]
+    #[inline]
     pub fn valid(
         &self,
         captured_at_ms: u64,
@@ -594,7 +974,7 @@ impl Summary {
             captured_at_ms,
             self.updated_at_ms,
             self.ended_at_ms,
-            EndRef {
+            &EndRef {
                 completed: self.completed,
                 fault: self.fault,
                 cleanup: self.cleanup,
@@ -606,16 +986,19 @@ impl Summary {
     /// Checks resident setup/raw bounds with prospective `updated_at_ms`, `ended_at_ms`
     /// and borrowed terminal `end`, all against boot-relative `captured_at_ms`.
     /// Shared by stored-summary admission and End; returns false without changing evidence.
+    ///
+    /// Ending before cleanup finishes cannot publish the end time. See
+    /// [`invalid_end_keeps_summary_and_terminal_prefix_atomic`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/collection.rs).
     fn valid_state(
         &self,
         captured_at_ms: u64,
         updated_at_ms: u64,
         ended_at_ms: Option<u64>,
-        end: EndRef<'_>,
+        end: &EndRef<'_>,
     ) -> bool {
         if self.started_at_ms > updated_at_ms
             || updated_at_ms > captured_at_ms
-            || ended_at_ms.is_some_and(|t| t != updated_at_ms)
+            || ended_at_ms.is_some_and(|time| time != updated_at_ms)
             || (ended_at_ms.is_none()
                 && (end.cleanup != CleanupOutcome::Pending
                     || end.completed
@@ -631,19 +1014,25 @@ impl Summary {
         {
             return false;
         }
-        if let Some(s) = end.last_submission {
+        if let Some(submission) = end.last_submission {
             use crate::ble::canyonero::collection::SendState;
-            if s.attempted_at_ms
-                .is_some_and(|t| t < self.started_at_ms || t > updated_at_ms)
-                || s.completed_at_ms
-                    .is_some_and(|t| s.attempted_at_ms.is_none_or(|a| t < a) || t > updated_at_ms)
+            if submission
+                .attempted_at_ms
+                .is_some_and(|time| time < self.started_at_ms || time > updated_at_ms)
+                || submission.completed_at_ms.is_some_and(|time| {
+                    submission.attempted_at_ms.is_none_or(|attempted| time < attempted) || time > updated_at_ms
+                })
             {
                 return false;
             }
-            if !match s.state {
-                SendState::NotAttempted => s.attempted_at_ms.is_none() && s.completed_at_ms.is_none(),
-                SendState::InFlightUnknown => s.attempted_at_ms.is_some() && s.completed_at_ms.is_none(),
-                SendState::LocallyComplete => s.attempted_at_ms.is_some() && s.completed_at_ms.is_some(),
+            if !match submission.state {
+                SendState::NotAttempted => submission.attempted_at_ms.is_none() && submission.completed_at_ms.is_none(),
+                SendState::InFlightUnknown => {
+                    submission.attempted_at_ms.is_some() && submission.completed_at_ms.is_none()
+                }
+                SendState::LocallyComplete => {
+                    submission.attempted_at_ms.is_some() && submission.completed_at_ms.is_some()
+                }
             } {
                 return false;
             }
@@ -652,20 +1041,31 @@ impl Summary {
     }
 }
 
-impl<'a> RowRef<'a> {
+impl<'evidence> RowRef<'evidence> {
     /// Returns an unvalidated view of `id` and borrowed `raw` bytes without retaining parser storage.
     /// `times` independently records attempt, local submission and reply boot-relative milliseconds;
-    /// None differs from every Some value, including zero and u64::MAX. `status`, `pending` and
+    /// None differs from every Some value, including zero and `u64::MAX`. `status`, `pending` and
     /// `declared_len` retain the supplied reply result, NRC78 count and announced byte length.
     /// No bounds or chronology are inferred here; [`Self::valid`] performs semantic admission.
-    #[inline(always)]
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::ble::canyonero::reads::ReadId;
+    /// use dashboard_core::discovery::collection::RowRef;
+    /// let row = RowRef::new(ReadId::ActiveSession, [None; 3], None, 0, 0, &[]);
+    /// assert_eq!(row.id, ReadId::ActiveSession, "manifest identity");
+    /// assert!(!row.complete(), "no response yet");
+    /// ```
+    #[must_use = "Use the fresh evidence or row to retain observations."]
+    #[inline]
     pub fn new(
         id: ReadId,
         times: [Option<u64>; 3],
         status: Option<ReadStatus>,
         pending: u8,
         declared_len: u8,
-        raw: &'a [u8],
+        raw: &'evidence [u8],
     ) -> Self {
         Self {
             id,
@@ -681,25 +1081,130 @@ impl<'a> RowRef<'a> {
     }
 
     /// Returns attempt boot milliseconds, or None when no write began; Some(0) is present.
-    #[inline(always)]
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::ble::canyonero::reads::ReadId;
+    /// use dashboard_core::discovery::collection::RowRef;
+    /// let empty = RowRef::new(ReadId::ActiveSession, [None; 3], None, 0, 0, &[]);
+    /// let observed = RowRef::new(
+    ///     ReadId::ActiveSession,
+    ///     [Some(0), None, None],
+    ///     None,
+    ///     0,
+    ///     0,
+    ///     &[],
+    /// );
+    /// assert_eq!(empty.attempted_at_ms(), None, "not reported");
+    /// assert_eq!(
+    ///     observed.attempted_at_ms(),
+    ///     Some(0),
+    ///     "zero is a recorded attempt"
+    /// );
+    /// ```
+    #[must_use = "Distinguish an absent attempt from boot time zero."]
+    #[inline]
     pub fn attempted_at_ms(&self) -> Option<u64> { (self.time_flags & 1 != 0).then_some(self.times[0]) }
 
     /// Returns local submission boot milliseconds, or None when unconfirmed; not CAN acknowledgment.
-    #[inline(always)]
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::ble::canyonero::reads::ReadId;
+    /// use dashboard_core::discovery::collection::RowRef;
+    /// let empty = RowRef::new(ReadId::ActiveSession, [None; 3], None, 0, 0, &[]);
+    /// let observed = RowRef::new(
+    ///     ReadId::ActiveSession,
+    ///     [Some(0), Some(0), None],
+    ///     None,
+    ///     0,
+    ///     0,
+    ///     &[],
+    /// );
+    /// assert_eq!(empty.submitted_at_ms(), None, "not reported");
+    /// assert_eq!(observed.submitted_at_ms(), Some(0), "same-tick submission");
+    /// ```
+    #[must_use = "Distinguish a confirmed submission from an attempt."]
+    #[inline]
     pub fn submitted_at_ms(&self) -> Option<u64> { (self.time_flags & 2 != 0).then_some(self.times[1]) }
 
     /// Returns reply boot milliseconds, or None before a result; raw chunks may still be incomplete.
-    #[inline(always)]
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::ble::canyonero::collection::ReadStatus;
+    /// use dashboard_core::ble::canyonero::reads::ReadId;
+    /// use dashboard_core::discovery::collection::RowRef;
+    /// let empty = RowRef::new(ReadId::ActiveSession, [None; 3], None, 0, 0, &[]);
+    /// let observed = RowRef::new(
+    ///     ReadId::ActiveSession,
+    ///     [Some(0), Some(0), Some(0)],
+    ///     Some(ReadStatus::Positive),
+    ///     0,
+    ///     4,
+    ///     &[],
+    /// );
+    /// assert_eq!(empty.completed_at_ms(), None, "not reported");
+    /// assert_eq!(
+    ///     observed.completed_at_ms(),
+    ///     Some(0),
+    ///     "result metadata can precede bytes"
+    /// );
+    /// ```
+    #[must_use = "Check for a recorded response timestamp."]
+    #[inline]
     pub fn completed_at_ms(&self) -> Option<u64> { (self.time_flags & 4 != 0).then_some(self.times[2]) }
 
     /// Returns true only when a result exists and all declared response bytes were retained.
     /// This is evidence completeness, not numeric validity or vehicle qualification.
-    #[inline(always)]
-    pub fn complete(&self) -> bool { self.status.is_some() && self.raw.len() == usize::from(self.declared_len) }
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::ble::canyonero::collection::ReadStatus;
+    /// use dashboard_core::ble::canyonero::reads::ReadId;
+    /// use dashboard_core::discovery::collection::RowRef;
+    /// let mut row = RowRef::new(
+    ///     ReadId::ActiveSession,
+    ///     [Some(1); 3],
+    ///     Some(ReadStatus::Positive),
+    ///     0,
+    ///     4,
+    ///     &[0x62, 0xF1],
+    /// );
+    /// assert!(!row.complete(), "short prefix");
+    /// row.raw = &[0x62, 0xF1, 0x86, 1];
+    /// assert!(row.complete(), "all four bytes retained");
+    /// ```
+    #[must_use = "Check whether the full response was retained."]
+    #[inline]
+    pub const fn complete(&self) -> bool { self.status.is_some() && self.raw.len() == usize::from(self.declared_len) }
 
     /// Checks row timing and raw-result consistency against `summary`; no bytes are changed.
     /// Returns true for a consistent complete or interrupted row, not vehicle qualification;
     /// false indicates inconsistent bounds, ordering, timestamps or a complete reply/status mismatch.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::ble::canyonero::reads::ReadId;
+    /// use dashboard_core::discovery::collection::{Evidence, RowRef};
+    /// let summary = Evidence::new(0).summary;
+    /// let row = RowRef::new(
+    ///     ReadId::ActiveSession,
+    ///     [Some(0), None, None],
+    ///     None,
+    ///     0,
+    ///     0,
+    ///     &[],
+    /// );
+    /// assert!(!row.valid(&summary), "read attempt before configuration");
+    /// ```
+    #[must_use = "Check consistency before admitting saved evidence."]
+    #[inline]
     pub fn valid(
         &self,
         summary: &Summary,
@@ -710,6 +1215,9 @@ impl<'a> RowRef<'a> {
     /// Validates this row against borrowed `summary` using prospective `updated_at_ms` boot time.
     /// Returns the same consistency result as valid with that update time, without copying or
     /// changing metadata; the caller commits the row and summary timestamp only after true.
+    ///
+    /// An attempt at 2 ms is valid at 2 ms but premature at 1 ms. See
+    /// [`prospective_row_time_does_not_require_a_summary_copy`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/collection.rs).
     fn valid_at(
         &self,
         summary: &Summary,
@@ -732,7 +1240,10 @@ impl<'a> RowRef<'a> {
         if !summary.configured || attempt < summary.started_at_ms || attempt > updated_at_ms {
             return false;
         }
-        if self.submitted_at_ms().is_some_and(|t| t < attempt || t > updated_at_ms) {
+        if self
+            .submitted_at_ms()
+            .is_some_and(|time| time < attempt || time > updated_at_ms)
+        {
             return false;
         }
         if self.status.is_none() {
@@ -744,16 +1255,19 @@ impl<'a> RowRef<'a> {
         let Some(completed) = self.completed_at_ms() else {
             return false;
         };
-        if self.submitted_at_ms().is_none_or(|t| completed < t) || completed > updated_at_ms || self.declared_len == 0 {
+        if self.submitted_at_ms().is_none_or(|time| completed < time)
+            || completed > updated_at_ms
+            || self.declared_len == 0
+        {
             return false;
         }
         if !self.complete() {
             return true;
         }
         match (self.status, self.id.classify(self.raw)) {
-            (Some(ReadStatus::Positive), Ok(Reply::Positive { .. })) => true,
+            (Some(ReadStatus::Positive), Ok(Reply::Positive { data: _, schema: _ })) => true,
             (Some(ReadStatus::Negative(nrc)), Ok(Reply::Negative(&actual))) => nrc == actual,
-            (Some(ReadStatus::SessionNotDefault), Ok(Reply::Positive { data, .. })) => {
+            (Some(ReadStatus::SessionNotDefault), Ok(Reply::Positive { data, schema: _ })) => {
                 self.id == ReadId::ActiveSession && data != [1]
             }
             (Some(ReadStatus::SessionNotDefault), Ok(Reply::Negative(_))) => self.id == ReadId::ActiveSession,
@@ -762,21 +1276,110 @@ impl<'a> RowRef<'a> {
     }
 }
 
+impl fmt::Debug for Storage {
+    /// Only the activation flag is public evidence while storage may be vacant.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `f`.
+    #[inline]
+    fn fmt(
+        &self,
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        f.debug_struct("Storage")
+            .field("active", &self.active)
+            .finish_non_exhaustive()
+    }
+}
+
+impl fmt::Debug for Evidence {
+    /// Show accepted row and terminal lengths without dumping captured payload bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `f`.
+    #[inline]
+    fn fmt(
+        &self,
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        f.debug_struct("Evidence")
+            .field("rows_len", &self.rows.len())
+            .field("terminal_len", &self.terminal_len)
+            .finish_non_exhaustive()
+    }
+}
+
 #[cfg(test)]
 /// Ordered publication and uncertain-send regressions without hardware or filesystem effects.
 mod tests {
+    extern crate alloc;
+    use self::alloc::format;
+    use self::alloc::string::String as Message;
     use super::*;
+    use crate::ble::session::fixture_checks::{Checked as _, check, check_eq};
+
+    /// The public empty row carries no submission or observation for any manifest entry.
+    ///
+    /// # Errors
+    /// Returns an error for an incorrect ID, fabricated timestamp or nonempty response.
+    #[test]
+    fn empty_row_has_no_observations_for_any_id() -> Result<(), Message> {
+        for id in ReadId::ALL {
+            let view = Row::EMPTY.view(id);
+            check_eq!(view.id, id);
+            check_eq!(view.attempted_at_ms(), None);
+            check_eq!(view.submitted_at_ms(), None);
+            check_eq!(view.completed_at_ms(), None);
+            check_eq!(view.status, None);
+            check_eq!((view.pending, view.declared_len), (0, 0));
+            check!(view.raw.is_empty() && !view.complete());
+        }
+        Ok(())
+    }
+
+    /// Oversized public summary metadata cannot authorize a write beyond resident storage.
+    ///
+    /// # Errors
+    /// Returns an error for an accepted overflow or damage to the first 192 bytes.
+    #[test]
+    fn oversized_terminal_summary_cannot_overrun_resident_prefix() -> Result<(), Message> {
+        let mut evidence = Evidence::new(1);
+        check!(evidence.apply(Update::TerminalHeader {
+            kind: EvidenceKind::Envelope,
+            length: 245
+        }));
+        for offset in [0, 64, 128] {
+            check!(evidence.apply(Update::TerminalChunk {
+                offset,
+                bytes: Payload::new(&[1; 64])
+            }));
+        }
+        evidence.summary.terminal_len = u16::MAX;
+        check!(!evidence.apply(Update::TerminalChunk {
+            offset: 192,
+            bytes: Payload::new(&[2; 64])
+        }));
+        check_eq!(evidence.terminal(), &[1; 192]);
+        check_eq!(evidence.summary.terminal_len, u16::MAX);
+
+        Ok(())
+    }
 
     /// Rejected terminal updates must not advance time, hide raw prefixes or partially finish evidence.
+    ///
+    /// # Errors
+    /// Returns an error for unexpected finalization, timestamp drift or a changed prefix.
     #[test]
-    fn invalid_end_keeps_summary_and_terminal_prefix_atomic() {
+    fn invalid_end_keeps_summary_and_terminal_prefix_atomic() -> Result<(), Message> {
         use crate::ble::canyonero::collection::{Command, SendState};
         let mut evidence = Evidence::new(10);
-        assert!(evidence.apply(Update::TerminalHeader {
+        check!(evidence.apply(Update::TerminalHeader {
             kind: EvidenceKind::DiagnosticPayload,
             length: 4
         }));
-        assert!(evidence.apply(Update::TerminalChunk {
+        check!(evidence.apply(Update::TerminalChunk {
             offset: 0,
             bytes: Payload::new(&[0x62, 0xF1])
         }));
@@ -805,31 +1408,36 @@ mod tests {
                 }),
             ),
         ] {
-            assert!(!evidence.apply(Update::End {
+            check!(!evidence.apply(Update::End {
                 at_ms: 11,
                 completed,
                 fault: None,
                 cleanup,
                 last_submission
             }));
-            assert_eq!(evidence.summary, before);
-            assert_eq!(evidence.terminal(), &[0x62, 0xF1]);
+            check_eq!(evidence.summary, before);
+            check_eq!(evidence.terminal(), &[0x62, 0xF1]);
         }
-        assert!(evidence.apply(Update::End {
+        check!(evidence.apply(Update::End {
             at_ms: 11,
             completed: false,
             fault: Some(Error::Cancelled),
             cleanup: CleanupOutcome::Clean,
             last_submission: None
         }));
-        assert_eq!(evidence.summary.ended_at_ms, Some(11));
-        assert_eq!(evidence.summary.updated_at_ms, 11);
-        assert_eq!(evidence.terminal(), &[0x62, 0xF1]);
+        check_eq!(evidence.summary.ended_at_ms, Some(11));
+        check_eq!(evidence.summary.updated_at_ms, 11);
+        check_eq!(evidence.terminal(), &[0x62, 0xF1]);
+
+        Ok(())
     }
 
     /// A metadata rejection cannot advance timestamps or disturb a previously accepted partial row.
+    ///
+    /// # Errors
+    /// Returns an error for a missing row or lost metadata after a duplicate publication.
     #[test]
-    fn invalid_row_metadata_keeps_the_complete_resident_row() {
+    fn invalid_row_metadata_keeps_the_complete_resident_row() -> Result<(), Message> {
         let mut evidence = Evidence::new(0);
         let id = ReadId::ActiveSession;
         for update in [
@@ -854,9 +1462,9 @@ mod tests {
                 bytes: Payload::new(&[0x62, 0xF1]),
             },
         ] {
-            assert!(evidence.apply(update));
+            check!(evidence.apply(update));
         }
-        let before = evidence.rows[0];
+        let before = *evidence.rows.first().checked()?;
         let summary = evidence.summary;
         for update in [
             Update::Attempt { id, at_ms: 7 },
@@ -869,10 +1477,10 @@ mod tests {
                 pending: 3,
             },
         ] {
-            assert!(!evidence.apply(update));
-            assert_eq!(evidence.summary, summary);
-            let row = &evidence.rows[0];
-            assert_eq!(
+            check!(!evidence.apply(update));
+            check_eq!(evidence.summary, summary);
+            let row = evidence.rows.first().checked()?;
+            check_eq!(
                 (
                     row.times,
                     row.flags,
@@ -890,15 +1498,20 @@ mod tests {
                     before.raw_len
                 )
             );
-            assert_eq!(row.raw, before.raw);
+            check_eq!(row.raw, before.raw);
         }
+
+        Ok(())
     }
 
     /// Every legal split preserves exact maximum responses; invalid final classification leaves the prefix intact.
+    ///
+    /// # Errors
+    /// Returns an error for a missing split, unexpected admission or changed prior bytes.
     #[test]
-    fn chunk_splits_keep_classifier_results_and_rejected_prefixes() {
+    fn chunk_splits_keep_classifier_results_and_rejected_prefixes() -> Result<(), Message> {
         let mut maximum = [0xAB; RAW_MAX];
-        maximum[..3].copy_from_slice(&[0x62, 0xF1, 0x86]);
+        maximum.get_mut(..3).checked()?.copy_from_slice(&[0x62, 0xF1, 0x86]);
         let cases: &[(&[u8], ReadStatus, bool)] = &[
             (&maximum, ReadStatus::Positive, true),
             (&[0x62, 0xF1, 0x86, 1], ReadStatus::Positive, true),
@@ -927,75 +1540,91 @@ mod tests {
                         id,
                         at_ms: 6,
                         status,
-                        length: response.len() as u8,
+                        length: u8::try_from(response.len()).checked()?,
                         pending: 3,
                     },
                 ] {
-                    assert!(evidence.apply(update));
+                    check!(evidence.apply(update));
                 }
+                let (prefix, suffix) = response.split_at_checked(split).checked()?;
                 if split != 0 {
-                    assert!(evidence.apply(Update::Chunk {
+                    check!(evidence.apply(Update::Chunk {
                         id,
                         offset: 0,
-                        bytes: Payload::new(&response[..split])
+                        bytes: Payload::new(prefix)
                     }));
                 }
                 let summary = evidence.summary;
-                let before = evidence.rows[0];
-                assert_eq!(
+                let before = *evidence.rows.first().checked()?;
+                check_eq!(
                     evidence.apply(Update::Chunk {
                         id,
-                        offset: split as u8,
-                        bytes: Payload::new(&response[split..])
+                        offset: u8::try_from(split).checked()?,
+                        bytes: Payload::new(suffix)
                     }),
                     accepted,
                     "{response:?} split {split}"
                 );
                 if accepted {
-                    assert_eq!(evidence.row(id).raw, response);
-                    assert!(evidence.row(id).valid(&evidence.summary));
+                    check_eq!(evidence.row(id).raw, response);
+                    check!(evidence.row(id).valid(&evidence.summary));
                 } else {
-                    assert_eq!(evidence.row(id).raw, &response[..split]);
-                    assert_eq!(evidence.rows[0].raw, before.raw);
-                    assert_eq!(evidence.rows[0].raw_len, before.raw_len);
-                    assert_eq!(evidence.summary, summary);
+                    check_eq!(evidence.row(id).raw, prefix);
+                    check_eq!(evidence.rows.first().checked()?.raw, before.raw);
+                    check_eq!(evidence.rows.first().checked()?.raw_len, before.raw_len);
+                    check_eq!(evidence.summary, summary);
                 }
             }
         }
+
+        Ok(())
     }
 
     /// Every timestamp has independent presence, including real zero and maximum boot time.
+    ///
+    /// # Errors
+    /// Returns an error for a timestamp mismatch or a row exceeding its size budget.
     #[test]
-    fn compact_row_timestamps_preserve_all_presence_patterns_and_extrema() {
-        for mask in 0u8..8 {
+    fn compact_row_timestamps_preserve_all_presence_patterns_and_extrema() -> Result<(), Message> {
+        for mask in 0_u8..8 {
             for value in [0, u64::MAX] {
                 let expected = [1, 2, 4].map(|bit| (mask & bit != 0).then_some(value));
                 let row = RowRef::new(ReadId::ActiveSession, expected, None, 0, 0, &[]);
-                assert_eq!(
+                check_eq!(
                     [row.attempted_at_ms(), row.submitted_at_ms(), row.completed_at_ms()],
                     expected
                 );
             }
         }
-        assert!(size_of::<RowRef<'_>>() <= 48);
+        check!(size_of::<RowRef<'_>>() <= 48);
+
+        Ok(())
     }
 
     /// Prospective validation must use the incoming time without modifying the retained summary.
+    ///
+    /// # Errors
+    /// Returns an error for an incorrect timing decision or mutation of live metadata.
     #[test]
-    fn prospective_row_time_does_not_require_a_summary_copy() {
+    fn prospective_row_time_does_not_require_a_summary_copy() -> Result<(), Message> {
         let mut evidence = Evidence::new(0);
         evidence.summary.configured = true;
         let prior = evidence.summary;
         let row = RowRef::new(ReadId::ActiveSession, [Some(2), None, None], None, 0, 0, &[]);
-        assert!(!row.valid(&evidence.summary));
-        assert!(!row.valid_at(&evidence.summary, 1));
-        assert!(row.valid_at(&evidence.summary, 2));
-        assert_eq!(evidence.summary, prior);
+        check!(!row.valid(&evidence.summary));
+        check!(!row.valid_at(&evidence.summary, 1));
+        check!(row.valid_at(&evidence.summary, 2));
+        check_eq!(evidence.summary, prior);
+
+        Ok(())
     }
 
     /// A final chunk with a foreign DID must not overwrite the accepted raw prefix or any row metadata.
+    ///
+    /// # Errors
+    /// Returns an error for damage to the saved prefix or rejection of its correct continuation.
     #[test]
-    fn invalid_completing_chunk_keeps_full_prior_row_and_summary() {
+    fn invalid_completing_chunk_keeps_full_prior_row_and_summary() -> Result<(), Message> {
         let mut evidence = Evidence::new(0);
         let id = ReadId::ActiveSession;
         for update in [
@@ -1020,175 +1649,155 @@ mod tests {
                 bytes: Payload::new(&[0x62, 0xF1]),
             },
         ] {
-            assert!(evidence.apply(update));
+            check!(evidence.apply(update));
         }
-        let prior = evidence.rows[id.index()];
+        let prior = *evidence.rows.get(id.index()).checked()?;
         let summary = evidence.summary;
-        assert!(!evidence.apply(Update::Chunk {
+        check!(!evidence.apply(Update::Chunk {
             id,
             offset: 2,
             bytes: Payload::new(&[0x87, 1])
         }));
-        let after = &evidence.rows[id.index()];
-        assert_eq!(after.times, prior.times);
-        assert_eq!(after.flags, prior.flags);
-        assert_eq!(after.status, prior.status);
-        assert_eq!(after.pending, prior.pending);
-        assert_eq!(after.declared_len, prior.declared_len);
-        assert_eq!(after.raw_len, prior.raw_len);
-        assert_eq!(after.raw, prior.raw);
-        assert_eq!(evidence.summary, summary);
-        assert!(evidence.apply(Update::Chunk {
+        let after = evidence.rows.get(id.index()).checked()?;
+        check_eq!(after.times, prior.times);
+        check_eq!(after.flags, prior.flags);
+        check_eq!(after.status, prior.status);
+        check_eq!(after.pending, prior.pending);
+        check_eq!(after.declared_len, prior.declared_len);
+        check_eq!(after.raw_len, prior.raw_len);
+        check_eq!(after.raw, prior.raw);
+        check_eq!(evidence.summary, summary);
+        check!(evidence.apply(Update::Chunk {
             id,
             offset: 2,
             bytes: Payload::new(&[0x86, 1])
         }));
-        assert_eq!(evidence.row(id).raw, &[0x62, 0xF1, 0x86, 1]);
+        check_eq!(evidence.row(id).raw, &[0x62, 0xF1, 0x86, 1]);
+
+        Ok(())
     }
 
-    /// Inactive backing has no initialized rows; public construction and every activation expose all28.
+    /// Inactive backing has no initialized rows; public construction and every activation expose all 28.
     /// A repeated Start preserves existing evidence, and clear removes access before another start.
+    ///
+    /// # Errors
+    /// Returns an error for visible inactive rows, missing entries or a duplicate start.
     #[test]
-    fn inactive_backing_initializes_rows_only_on_start() {
+    fn inactive_backing_initializes_rows_only_on_start() -> Result<(), Message> {
+        /// Public constant with all 28 manifest rows at 20 ms.
+        const PUBLIC: Evidence = Evidence::new(20);
         let mut storage = Storage::new();
-        assert!(storage.evidence.rows.is_empty());
-        assert!(storage.as_ref().is_none() && storage.as_mut().is_none());
+        check!(storage.evidence.rows.is_empty());
+        check!(storage.as_ref().is_none() && storage.as_mut().is_none());
         storage.clear();
-        assert!(storage.evidence.rows.is_empty());
+        check!(storage.evidence.rows.is_empty());
         for at_ms in [0, 10] {
-            assert!(storage.start(at_ms));
-            assert_eq!(storage.evidence.rows.len(), ReadId::ALL.len());
-            assert!(!storage.start(at_ms + 1));
-            let evidence = storage.as_ref().unwrap();
-            assert_eq!(evidence.summary.started_at_ms, at_ms);
+            check!(storage.start(at_ms));
+            check_eq!(storage.evidence.rows.len(), ReadId::ALL.len());
+            check!(!storage.start(at_ms + 1));
+            let evidence = storage.as_ref().checked()?;
+            check_eq!(evidence.summary.started_at_ms, at_ms);
             for id in ReadId::ALL {
                 let row = evidence.row(id);
-                assert!(row.raw.is_empty() && row.status.is_none());
-                assert!(row.valid(&evidence.summary));
+                check!(row.raw.is_empty() && row.status.is_none());
+                check!(row.valid(&evidence.summary));
             }
             storage.clear();
-            assert!(storage.evidence.rows.is_empty() && storage.as_ref().is_none());
+            check!(storage.evidence.rows.is_empty() && storage.as_ref().is_none());
         }
-        /// Const-constructed public evidence at20ms must expose all28 initialized rows.
-        const PUBLIC: Evidence = Evidence::new(20);
-        assert_eq!(PUBLIC.rows.len(), ReadId::ALL.len());
+        check_eq!(PUBLIC.rows.len(), ReadId::ALL.len());
         for id in ReadId::ALL {
-            assert!(PUBLIC.row(id).valid(&PUBLIC.summary));
+            check!(PUBLIC.row(id).valid(&PUBLIC.summary));
         }
+
+        Ok(())
     }
 
-    #[test]
     /// Rejects out-of-order attempts and incomplete prefix reuse without losing accepted bytes.
-    fn row_publication_is_ordered_and_preserves_incomplete_evidence() {
-        let mut e = Evidence::new(0);
-        assert!(e.apply(Update::Voltage {
+    ///
+    /// # Errors
+    /// Returns an error for advancement before a full default-session reply or lost evidence.
+    #[test]
+    fn row_publication_is_ordered_and_preserves_incomplete_evidence() -> Result<(), Message> {
+        let mut evidence = Evidence::new(0);
+        check!(evidence.apply(Update::Voltage {
             millivolts: 0,
             at_ms: 1
         }));
-        assert!(e.apply(Update::Opened { handle: 7, at_ms: 2 }));
-        assert!(e.apply(Update::Configured { at_ms: 3 }));
-        assert!(!e.apply(Update::Attempt {
+        check!(evidence.apply(Update::Opened { handle: 7, at_ms: 2 }));
+        check!(evidence.apply(Update::Configured { at_ms: 3 }));
+        check!(!evidence.apply(Update::Attempt {
             id: ReadId::OdxIdentifier,
             at_ms: 4
         }));
         let id = ReadId::ActiveSession;
-        assert!(e.apply(Update::Attempt { id, at_ms: 4 }));
-        assert!(e.apply(Update::Submitted { id, at_ms: 5 }));
-        assert!(e.apply(Update::RowHeader {
+        check!(evidence.apply(Update::Attempt { id, at_ms: 4 }));
+        check!(evidence.apply(Update::Submitted { id, at_ms: 5 }));
+        check!(evidence.apply(Update::RowHeader {
             id,
             at_ms: 6,
             status: ReadStatus::Positive,
             length: 4,
             pending: 1
         }));
-        assert!(e.apply(Update::Chunk {
+        check!(evidence.apply(Update::Chunk {
             id,
             offset: 0,
             bytes: Payload::new(&[0x62, 0xF1])
         }));
-        assert!(!e.row(id).complete());
-        assert!(!e.apply(Update::Attempt {
+        check!(!evidence.row(id).complete());
+        check!(!evidence.apply(Update::Attempt {
             id: ReadId::OdxIdentifier,
             at_ms: 7
         }));
-        assert!(!e.apply(Update::Chunk {
+        check!(!evidence.apply(Update::Chunk {
             id,
             offset: 1,
             bytes: Payload::new(&[0x86, 1])
         }));
-        assert!(e.apply(Update::Chunk {
+        check!(evidence.apply(Update::Chunk {
             id,
             offset: 2,
             bytes: Payload::new(&[0x86, 1])
         }));
-        assert!(e.row(id).complete());
-        assert!(e.row(id).valid(&e.summary));
-        assert!(e.apply(Update::Attempt {
+        check!(evidence.row(id).complete());
+        check!(evidence.row(id).valid(&evidence.summary));
+        check!(evidence.apply(Update::Attempt {
             id: ReadId::OdxIdentifier,
             at_ms: 7
         }));
-        assert_eq!(e.row(id).raw, &[0x62, 0xF1, 0x86, 1]);
+        check_eq!(evidence.row(id).raw, &[0x62, 0xF1, 0x86, 1]);
+
+        Ok(())
     }
-    #[test]
     /// An interrupted local write remains attempted with no invented completion or raw reply.
-    fn interrupted_submission_and_nondefault_session_never_advance() {
-        let mut e = Evidence::new(0);
-        assert!(e.apply(Update::Voltage {
+    ///
+    /// # Errors
+    /// Returns an error for a spurious submission or post-cancellation update.
+    #[test]
+    fn interrupted_submission_and_nondefault_session_never_advance() -> Result<(), Message> {
+        let mut evidence = Evidence::new(0);
+        check!(evidence.apply(Update::Voltage {
             millivolts: 12000,
             at_ms: 1
         }));
-        assert!(e.apply(Update::Opened { handle: 0, at_ms: 2 }));
-        assert!(e.apply(Update::Configured { at_ms: 3 }));
+        check!(evidence.apply(Update::Opened { handle: 0, at_ms: 2 }));
+        check!(evidence.apply(Update::Configured { at_ms: 3 }));
         let id = ReadId::ActiveSession;
-        assert!(e.apply(Update::Attempt { id, at_ms: 4 }));
-        assert!(e.apply(Update::End {
+        check!(evidence.apply(Update::Attempt { id, at_ms: 4 }));
+        check!(evidence.apply(Update::End {
             at_ms: 5,
             completed: false,
             fault: Some(Error::Cancelled),
             cleanup: CleanupOutcome::Clean,
             last_submission: None
         }));
-        assert_eq!(e.row(id).attempted_at_ms(), Some(4));
-        assert_eq!(e.row(id).submitted_at_ms(), None);
-        assert!(!e.row(id).complete());
-        assert!(!e.apply(Update::Submitted { id, at_ms: 6 }));
-        assert!(e.row(id).valid(&e.summary));
-    }
-}
+        check_eq!(evidence.row(id).attempted_at_ms(), Some(4));
+        check_eq!(evidence.row(id).submitted_at_ms(), None);
+        check!(!evidence.row(id).complete());
+        check!(!evidence.apply(Update::Submitted { id, at_ms: 6 }));
+        check!(evidence.row(id).valid(&evidence.summary));
 
-impl core::fmt::Debug for Storage {
-    /// Only the activation flag is public evidence while storage may be vacant.
-    ///
-    /// # Errors
-    ///
-    /// Returns any error writing this summary to `formatter`.
-    #[inline]
-    fn fmt(
-        &self,
-        formatter: &mut core::fmt::Formatter<'_>,
-    ) -> core::fmt::Result {
-        formatter
-            .debug_struct("Storage")
-            .field("active", &self.active)
-            .finish_non_exhaustive()
-    }
-}
-
-impl core::fmt::Debug for Evidence {
-    /// Show accepted row and terminal lengths without dumping captured payload bytes.
-    ///
-    /// # Errors
-    ///
-    /// Returns any error writing this summary to `formatter`.
-    #[inline]
-    fn fmt(
-        &self,
-        formatter: &mut core::fmt::Formatter<'_>,
-    ) -> core::fmt::Result {
-        formatter
-            .debug_struct("Evidence")
-            .field("rows_len", &self.rows.len())
-            .field("terminal_len", &self.terminal_len)
-            .finish_non_exhaustive()
+        Ok(())
     }
 }

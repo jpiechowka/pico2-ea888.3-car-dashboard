@@ -1,7 +1,39 @@
 //! Generation-checked discovery UI state; returns radio requests without performing I/O.
-use super::*;
+use core::fmt;
+
+use super::{
+    Advertisement,
+    Catalog,
+    ConnectionFailureContext,
+    Device,
+    FailureReason,
+    FailureStage,
+    FaultLatch,
+    Inspection,
+    InspectionFailure,
+    InspectionItem,
+    Peer,
+    ProbeDiagnostics,
+    ReadResult,
+    ScanDiagnostics,
+};
+use crate::ble::termination::normal_reason;
+use crate::health::reset::BootEvidence;
 
 /// Last acknowledged radio-owner phase; UI requests initially enter `Stopping`.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::{Event, Probe, ProbeError, RadioPhase};
+/// let mut probe = Probe::new();
+/// probe.event(Event::State {
+///     revision: 1,
+///     phase: RadioPhase::Scanning,
+///     error: ProbeError::None,
+/// });
+/// assert_eq!(probe.phase, RadioPhase::Scanning, "active scan");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RadioPhase {
     /// Radio initialization has not yet acknowledged scanning.
@@ -22,6 +54,14 @@ pub enum RadioPhase {
     Fault,
 }
 /// Coarse UI error; detailed operation and termination evidence is stored separately.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::{Probe, ProbeError};
+/// let probe = Probe::new();
+/// assert_eq!(probe.error, ProbeError::None, "no initial error");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProbeError {
     /// No current operation error.
@@ -46,6 +86,18 @@ pub enum ProbeError {
     InvalidPeer,
 }
 /// Desired radio-owner operation, acted on only after prior work is stopped.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::{Action, Peer};
+/// let peer = Peer {
+///     address: [1; 6],
+///     random: true,
+/// };
+/// let inspect = Action::Inspect(peer);
+/// assert_eq!(inspect.peer(), Some(peer), "fixed peer");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     /// Start or pause advertising scans.
@@ -67,6 +119,22 @@ pub enum Action {
 impl Action {
     /// Returns the selected peer for either explicit connection action, or None for scans.
     /// This accessor does not authorize collection or turn saved evidence into a request.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::{Action, Peer};
+    /// let peer = Peer {
+    ///     address: [1; 6],
+    ///     random: true,
+    /// };
+    /// let scan = Action::Scan(true);
+    /// let read = Action::Inspect(peer);
+    /// assert_eq!(scan.peer(), None, "scan has no target");
+    /// assert_eq!(read.peer(), Some(peer), "preserved address type");
+    /// ```
+    #[must_use = "Use the exact peer address and type for the requested operation."]
+    #[inline]
     pub const fn peer(self) -> Option<Peer> {
         match self {
             Self::Inspect(peer) | Self::Collect(peer) => Some(peer),
@@ -75,6 +143,19 @@ impl Action {
     }
 }
 /// Monotonic request identity used to reject queued results from replaced operations.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::{Action, Request};
+/// let request = Request::INITIAL;
+/// assert_eq!(request.revision, 1, "first generation");
+/// assert_eq!(
+///     request.action,
+///     Action::Scan(true),
+///     "scan without connecting"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Request {
     /// Nonzero generation; checked increments never wrap or reuse an old generation.
@@ -90,6 +171,31 @@ impl Request {
     };
 }
 /// Radio-owner result; every variant carries the request generation that produced it.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::{Event, Probe, ProbeError, RadioPhase};
+/// let mut probe = Probe::new();
+/// let old = Event::State {
+///     revision: 0,
+///     phase: RadioPhase::Fault,
+///     error: ProbeError::Transport,
+/// };
+/// assert!(
+///     matches!(
+///         old,
+///         Event::State {
+///             revision: 0,
+///             phase: RadioPhase::Fault,
+///             error: ProbeError::Transport
+///         }
+///     ),
+///     "stale fault"
+/// );
+/// probe.event(old);
+/// assert_eq!(probe.phase, RadioPhase::Starting, "old events ignored");
+/// ```
 #[derive(Clone, Copy, Debug)]
 pub enum Event {
     /// Controller advertising report, admitted only while the matching request scans.
@@ -149,6 +255,14 @@ pub enum Event {
     },
 }
 /// Normalized UI input; physical hold/debounce recognition occurs outside this model.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::{Input, Probe};
+/// let mut probe = Probe::new();
+/// assert!(probe.input(Input::Click, 1).is_none(), "no peer");
+/// ```
 #[derive(Clone, Copy, Debug)]
 pub enum Input {
     /// Move selection/page with clamping, without wrapping.
@@ -171,6 +285,14 @@ pub enum Input {
     Recover,
 }
 /// Top-level probe display selection.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::{Probe, Screen};
+/// let probe = Probe::new();
+/// assert_eq!(probe.screen, Screen::List, "boot list");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
     /// Stable-order peer list.
@@ -181,6 +303,40 @@ pub enum Screen {
     CollectionConfirm,
 }
 /// Short-lived consent context, invalid after navigation, peer/revision change or clock reversal.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::{
+///     Advertisement,
+///     CollectionConfirmation,
+///     Input,
+///     Peer,
+///     Probe,
+///     RadioPhase,
+///     ReportKind,
+/// };
+/// let mut probe: Probe = {
+///     let mut scanner = Probe::new();
+///     scanner.collection_enabled = true;
+///     scanner.phase = RadioPhase::Scanning;
+///     scanner
+/// };
+/// # let peer = Peer {
+/// #     address: [1; 6],
+/// #     random: true,
+/// # };
+/// # probe.catalog.observe(Advertisement::new(
+/// #     peer,
+/// #     ReportKind::Connectable,
+/// #     -55,
+/// #     &[],
+/// #     1,
+/// # ));
+/// assert!(probe.input(Input::Collect, 2).is_none(), "prompt only");
+/// let confirmation: Option<CollectionConfirmation> = probe.collection_confirmation;
+/// assert!(confirmation.is_some(), "consent still required");
+/// ```
 #[derive(Clone, Copy, Debug)]
 pub struct CollectionConfirmation {
     /// Nonzero prompt instance, never reused within this model lifetime.
@@ -197,6 +353,18 @@ pub struct CollectionConfirmation {
     expires_at_ms: u64,
 }
 /// Single-owner discovery state shared by firmware controls and host tests/rendering.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::{Input, Probe};
+/// let mut probe = Probe::new();
+/// assert!(
+///     probe.input(Input::Rotate(1), 0).is_none(),
+///     "navigation only"
+/// );
+/// assert_eq!(probe.selected, 0, "empty list");
+/// ```
 pub struct Probe {
     /// True for the separately selected INFO or collector image. Display/evidence policy;
     /// this flag cannot authorize I/O, select a peer or qualify an adapter response.
@@ -228,7 +396,7 @@ pub struct Probe {
     /// Observed/configured radio bus frequency in hertz, or unavailable.
     pub radio_bus_hz: Option<u32>,
     /// Retained boot/reset evidence, or unavailable; not a proven reset cause.
-    pub boot: Option<crate::health::reset::BootEvidence>,
+    pub boot: Option<BootEvidence>,
     /// First detailed failure for the current request, if any.
     pub failure: Option<InspectionFailure>,
     /// First observed local receive failure and first termination reason.
@@ -248,11 +416,23 @@ pub struct Probe {
 }
 impl Default for Probe {
     /// Returns the initial scanning request with empty evidence and unavailable diagnostics.
+    #[inline]
     fn default() -> Self { Self::new() }
 }
 impl Probe {
     /// Returns boot state at generation one: empty list, starting phase, scan requested,
     /// no failures, and no fabricated hardware measurements. Performs no radio I/O.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::Probe;
+    /// let probe = Probe::new();
+    /// assert!(probe.catalog.devices().is_empty(), "no previous peer");
+    /// assert!(!probe.collection_enabled, "no collection by default");
+    /// ```
+    #[must_use = "Retain the probe for user input and radio observations."]
+    #[inline]
     pub const fn new() -> Self {
         Self {
             identity_mode: false,
@@ -290,10 +470,47 @@ impl Probe {
     }
 
     /// Returns `self`'s selected peer by bounds-checked index, or `None` for an empty/invalid selection.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::Probe;
+    /// let probe = Probe::new();
+    /// assert!(probe.selected_device().is_none(), "nothing discovered");
+    /// ```
+    #[must_use = "Check whether the current selection identifies a known peer."]
+    #[inline]
     pub fn selected_device(&self) -> Option<&Device> { self.catalog.devices().get(self.selected) }
 
     /// Revokes any pending collection prompt without changing radio intent or retained evidence.
     /// Returns unit; entering slots or navigation must call this before accepting later clicks.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::{Advertisement, Input, Peer, Probe, RadioPhase, ReportKind};
+    /// let mut probe: Probe = {
+    ///     let mut scanner = Probe::new();
+    ///     scanner.collection_enabled = true;
+    ///     scanner.phase = RadioPhase::Scanning;
+    ///     scanner
+    /// };
+    /// # let peer = Peer {
+    /// #     address: [1; 6],
+    /// #     random: true,
+    /// # };
+    /// # probe.catalog.observe(Advertisement::new(
+    /// #     peer,
+    /// #     ReportKind::Connectable,
+    /// #     -55,
+    /// #     &[],
+    /// #     1,
+    /// # ));
+    /// assert!(probe.input(Input::Collect, 2).is_none(), "prompt only");
+    /// probe.dismiss_collection();
+    /// assert!(probe.collection_confirmation.is_none(), "consent removed");
+    /// ```
+    #[inline]
     pub fn dismiss_collection(&mut self) {
         self.collection_confirmation = None;
         if self.screen == Screen::CollectionConfirm {
@@ -302,45 +519,167 @@ impl Probe {
     }
 
     /// Returns the current prompt instance for an immutable frame tag, or None outside confirmation.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::{Advertisement, Input, Peer, Probe, RadioPhase, ReportKind};
+    /// let mut probe: Probe = {
+    ///     let mut scanner = Probe::new();
+    ///     scanner.collection_enabled = true;
+    ///     scanner.phase = RadioPhase::Scanning;
+    ///     scanner
+    /// };
+    /// # let peer = Peer {
+    /// #     address: [1; 6],
+    /// #     random: true,
+    /// # };
+    /// # probe.catalog.observe(Advertisement::new(
+    /// #     peer,
+    /// #     ReportKind::Connectable,
+    /// #     -55,
+    /// #     &[],
+    /// #     1,
+    /// # ));
+    /// assert!(probe.input(Input::Collect, 2).is_none(), "prompt only");
+    /// assert_eq!(probe.collection_prompt_id(), Some(1), "first prompt");
+    /// probe.dismiss_collection();
+    /// assert_eq!(probe.collection_prompt_id(), None, "dismissed");
+    /// ```
+    #[must_use = "Use this identifier to acknowledge only the displayed prompt."]
+    #[inline]
     pub fn collection_prompt_id(&self) -> Option<u32> {
         self.collection_confirmation
             .as_ref()
             .filter(|_| self.screen == Screen::CollectionConfirm)
-            .map(|c| c.id)
+            .map(|prompt| prompt.id)
     }
 
     /// Records actual successful driver transfer for prompt `id` at boot-relative `at_ms`.
     /// Old/replaced/expired prompt frames grant no consent. This is not an LCD scanout measurement.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::{Advertisement, Input, Peer, Probe, RadioPhase, ReportKind};
+    /// let mut probe: Probe = {
+    ///     let mut scanner = Probe::new();
+    ///     scanner.collection_enabled = true;
+    ///     scanner.phase = RadioPhase::Scanning;
+    ///     scanner
+    /// };
+    /// # let peer = Peer {
+    /// #     address: [1; 6],
+    /// #     random: true,
+    /// # };
+    /// # probe.catalog.observe(Advertisement::new(
+    /// #     peer,
+    /// #     ReportKind::Connectable,
+    /// #     -55,
+    /// #     &[],
+    /// #     1,
+    /// # ));
+    /// assert!(probe.input(Input::Collect, 2).is_none(), "prompt only");
+    /// probe.collection_presented(2, 3);
+    /// assert!(!probe.collection_click_allowed(4), "stale receipt");
+    /// probe.collection_presented(1, 5);
+    /// assert!(probe.collection_click_allowed(6), "matching receipt");
+    /// ```
+    #[inline]
     pub fn collection_presented(
         &mut self,
         id: u32,
         at_ms: u64,
     ) {
         if self.screen == Screen::CollectionConfirm
-            && let Some(c) = self.collection_confirmation.as_mut()
-            && c.id == id
-            && at_ms >= c.started_at_ms
-            && at_ms < c.expires_at_ms
-            && c.presented_at_ms.is_none()
+            && let Some(prompt) = self.collection_confirmation.as_mut()
+            && prompt.id == id
+            && at_ms >= prompt.started_at_ms
+            && at_ms < prompt.expires_at_ms
+            && prompt.presented_at_ms.is_none()
         {
-            c.presented_at_ms = Some(at_ms);
+            prompt.presented_at_ms = Some(at_ms);
         }
     }
 
     /// Returns whether a click observed at `at_ms` strictly follows this prompt's transfer.
     /// Hardware queues preserve the edge timestamp so old queued clicks never authorize traffic.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::{Advertisement, Input, Peer, Probe, RadioPhase, ReportKind};
+    /// let mut probe: Probe = {
+    ///     let mut scanner = Probe::new();
+    ///     scanner.collection_enabled = true;
+    ///     scanner.phase = RadioPhase::Scanning;
+    ///     scanner
+    /// };
+    /// # let peer = Peer {
+    /// #     address: [1; 6],
+    /// #     random: true,
+    /// # };
+    /// # probe.catalog.observe(Advertisement::new(
+    /// #     peer,
+    /// #     ReportKind::Connectable,
+    /// #     -55,
+    /// #     &[],
+    /// #     1,
+    /// # ));
+    /// assert!(probe.input(Input::Collect, 2).is_none(), "prompt only");
+    /// probe.collection_presented(1, 3);
+    /// assert!(!probe.collection_click_allowed(3), "same tick");
+    /// assert!(probe.collection_click_allowed(4), "fresh click");
+    /// assert!(!probe.collection_click_allowed(15_002), "expired");
+    /// ```
+    #[must_use = "Confirm only with a fresh click after presentation."]
+    #[inline]
     pub fn collection_click_allowed(
         &self,
         at_ms: u64,
     ) -> bool {
-        self.collection_confirmation
-            .as_ref()
-            .is_some_and(|c| c.presented_at_ms.is_some_and(|shown| at_ms > shown) && at_ms < c.expires_at_ms)
+        self.collection_confirmation.as_ref().is_some_and(|prompt| {
+            prompt.presented_at_ms.is_some_and(|shown| at_ms > shown) && at_ms < prompt.expires_at_ms
+        })
     }
 
     /// Applies `input` observed at `observed_at_ms` using current boot time `now_ms`.
     /// A confirmation click queued before its exact frame completed, or from a future
-    /// timestamp, is ignored. Returns only the same checked intent changes as input().
+    /// timestamp, is ignored. Returns only the same checked intent changes as [`Self::input`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::{Advertisement, Input, Peer, Probe, RadioPhase, ReportKind};
+    /// let mut probe: Probe = {
+    ///     let mut scanner = Probe::new();
+    ///     scanner.collection_enabled = true;
+    ///     scanner.phase = RadioPhase::Scanning;
+    ///     scanner
+    /// };
+    /// # let peer = Peer {
+    /// #     address: [1; 6],
+    /// #     random: true,
+    /// # };
+    /// # probe.catalog.observe(Advertisement::new(
+    /// #     peer,
+    /// #     ReportKind::Connectable,
+    /// #     -55,
+    /// #     &[],
+    /// #     1,
+    /// # ));
+    /// assert!(probe.input(Input::Collect, 2).is_none(), "prompt only");
+    /// probe.collection_presented(1, 3);
+    /// assert!(
+    ///     probe.input_observed(Input::Click, 2, 4).is_none(),
+    ///     "queued before display"
+    /// );
+    /// assert!(
+    ///     probe.input_observed(Input::Click, 5, 5).is_some(),
+    ///     "fresh confirmation"
+    /// );
+    /// ```
+    #[inline]
     pub fn input_observed(
         &mut self,
         input: Input,
@@ -360,6 +699,40 @@ impl Probe {
     /// `now_ms` is boot-monotonic milliseconds. No radio request or storage operation is produced.
     /// Keeps the expired confirmation screen until deliberate navigation so clicks on an
     /// old physical frame cannot fall through to ordinary Inspect before a repaint.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::{Advertisement, Input, Peer, Probe, RadioPhase, ReportKind};
+    /// let mut probe: Probe = {
+    ///     let mut scanner = Probe::new();
+    ///     scanner.collection_enabled = true;
+    ///     scanner.phase = RadioPhase::Scanning;
+    ///     scanner
+    /// };
+    /// # let peer = Peer {
+    /// #     address: [1; 6],
+    /// #     random: true,
+    /// # };
+    /// # probe.catalog.observe(Advertisement::new(
+    /// #     peer,
+    /// #     ReportKind::Connectable,
+    /// #     -55,
+    /// #     &[],
+    /// #     1,
+    /// # ));
+    /// assert!(probe.input(Input::Collect, 2).is_none(), "prompt only");
+    /// probe.expire_collection(15_002);
+    /// assert!(
+    ///     probe.collection_confirmation.is_none(),
+    ///     "exact expiry revokes consent"
+    /// );
+    /// assert!(
+    ///     probe.input(Input::Click, 15_003).is_none(),
+    ///     "no fallback inspection"
+    /// );
+    /// ```
+    #[inline]
     pub fn expire_collection(
         &mut self,
         now_ms: u64,
@@ -380,7 +753,10 @@ impl Probe {
 
     /// Retains `failure` only if `self` has no earlier detailed failure, resetting its
     /// detail page then. Always invalidates inventory completion; returns unit.
-    fn record_failure(
+    ///
+    /// A late capacity error revokes a completed inventory. See
+    /// [`terminal_context_can_reveal_a_failure_after_inventory_completed`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/tests/discovery_failures.rs).
+    const fn record_failure(
         &mut self,
         failure: InspectionFailure,
     ) {
@@ -396,6 +772,9 @@ impl Probe {
     /// Returns a new checked generation for `action`, putting `self` into `Stopping`
     /// and clearing request-local errors. On generation exhaustion returns `None`
     /// and enters transport fault without reusing an identity or clearing earlier evidence.
+    ///
+    /// Recovery at the maximum revision faults without wrapping. See
+    /// [`request_exhaustion_never_reuses_old_generation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/tests/discovery.rs).
     fn issue(
         &mut self,
         action: Action,
@@ -414,6 +793,70 @@ impl Probe {
         Some(self.request)
     }
 
+    /// Opens a fresh 15-second confirmation at boot time `now_ms` without issuing a request.
+    /// A stale peer sets the error and exhausted IDs or timestamps leave the screen unchanged.
+    ///
+    /// Requesting collection shows prompt 1 without connecting. See
+    /// [`stale_prompt_receipt_does_not_authorize_collection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/model.rs).
+    #[inline]
+    fn prompt_collection(
+        &mut self,
+        now_ms: u64,
+    ) {
+        if !self.collection_enabled
+            || !matches!(self.phase, RadioPhase::Scanning | RadioPhase::Paused)
+            || self.collection_confirmation.is_some()
+        {
+            return;
+        }
+        let Some(device) = self.selected_device() else {
+            return;
+        };
+        if now_ms < device.last_seen_ms || device.age_ms(now_ms) > 30_000 {
+            self.error = ProbeError::InvalidPeer;
+            return;
+        }
+        let Some(id) = self.collection_prompt_sequence.checked_add(1) else {
+            return;
+        };
+        let Some(expires_at_ms) = now_ms.checked_add(15_000) else {
+            return;
+        };
+        let peer = device.peer;
+        self.collection_prompt_sequence = id;
+        self.collection_confirmation = Some(CollectionConfirmation {
+            id,
+            presented_at_ms: None,
+            peer,
+            revision: self.request.revision,
+            started_at_ms: now_ms,
+            expires_at_ms,
+        });
+        self.screen = Screen::CollectionConfirm;
+    }
+
+    /// Moves the selected device or details page by signed encoder `delta`.
+    /// Clamps at the last available row or page 4095 without changing radio intent.
+    ///
+    /// A positive step at a huge page number clamps to 4095. See
+    /// [`extreme_cursors_clamp_without_changing_radio_intent`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/model.rs).
+    fn rotate(
+        &mut self,
+        delta: i32,
+    ) {
+        let Ok(step) = isize::try_from(delta) else {
+            return;
+        };
+        if self.screen == Screen::List {
+            self.selected = self
+                .selected
+                .saturating_add_signed(step)
+                .min(self.catalog.devices().len().saturating_sub(1));
+        } else {
+            self.page = self.page.saturating_add_signed(step).min(4095);
+        }
+    }
+
     /// Applies normalized `input` at boot-relative `now_ms` milliseconds to `self`.
     /// Returns a radio request only when scan/inspection/confirmed collection intent changes; navigation,
     /// ignored busy inputs, missing selection and peers older than 30 seconds return `None`.
@@ -421,6 +864,16 @@ impl Probe {
     /// A fresh inspection clears old inventory;
     /// recovery clears catalogue/inspection but retains global diagnostics and fault latch.
     /// Request overflow faults without wrapping; preceding UI mutations remain applied.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::{Input, Probe};
+    /// let mut probe = Probe::new();
+    /// assert!(probe.input(Input::Click, 1).is_none(), "no selected peer");
+    /// assert!(probe.input(Input::Back, 2).is_some(), "pause scan");
+    /// ```
+    #[inline]
     pub fn input(
         &mut self,
         input: Input,
@@ -452,40 +905,11 @@ impl Probe {
                 None
             }
             Input::Collect => {
-                if !self.collection_enabled
-                    || !matches!(self.phase, RadioPhase::Scanning | RadioPhase::Paused)
-                    || self.collection_confirmation.is_some()
-                {
-                    return None;
-                }
-                let device = self.selected_device()?;
-                if now_ms < device.last_seen_ms || device.age_ms(now_ms) > 30_000 {
-                    self.error = ProbeError::InvalidPeer;
-                    return None;
-                }
-                let id = self.collection_prompt_sequence.checked_add(1)?;
-                let expires_at_ms = now_ms.checked_add(15_000)?;
-                let peer = device.peer;
-                self.collection_prompt_sequence = id;
-                self.collection_confirmation = Some(CollectionConfirmation {
-                    id,
-                    presented_at_ms: None,
-                    peer,
-                    revision: self.request.revision,
-                    started_at_ms: now_ms,
-                    expires_at_ms,
-                });
-                self.screen = Screen::CollectionConfirm;
+                self.prompt_collection(now_ms);
                 None
             }
             Input::Rotate(delta) => {
-                if self.screen == Screen::List {
-                    self.selected = (self.selected as i64 + i64::from(delta))
-                        .clamp(0, self.catalog.devices().len().saturating_sub(1) as i64)
-                        as usize;
-                } else {
-                    self.page = (self.page as i64 + i64::from(delta)).clamp(0, 4095) as usize;
-                }
+                self.rotate(delta);
                 None
             }
             Input::Click => {
@@ -563,7 +987,20 @@ impl Probe {
     /// Late local/abnormal disconnect evidence revokes completion while retaining the first
     /// failure. Cleanup acknowledgment is separate; admitted GAP names may be cached only
     /// for the exact requested peer with a non-reversing inspection end timestamp.
-    #[inline(always)]
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::{Event, Probe, ProbeError, RadioPhase};
+    /// let mut probe = Probe::new();
+    /// probe.event(Event::State {
+    ///     revision: 1,
+    ///     phase: RadioPhase::Fault,
+    ///     error: ProbeError::Scan,
+    /// });
+    /// assert_eq!(probe.error, ProbeError::Scan, "scan error recorded");
+    /// ```
+    #[inline]
     pub fn event(
         &mut self,
         event: Event,
@@ -571,46 +1008,119 @@ impl Probe {
         self.event_ref(&event);
     }
 
+    /// Stores cleanup observations at boot time `at_ms` for the active peer.
+    /// Records `disconnect_reason` when known. A confirmed `cleanup_complete`
+    /// with a missing or abnormal link termination latches a failure.
+    ///
+    /// Disconnect code 0x16 at 25 ms allows a clean end. See
+    /// [`maximum_inventory_and_identity_evidence_fit_existing_envelope`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/tests/discovery_identity.rs).
+    #[inline]
+    fn finish_inspection(
+        &mut self,
+        at_ms: u64,
+        cleanup_complete: bool,
+        disconnect_reason: Option<u8>,
+    ) {
+        if let Some(peer) = self.request.action.peer()
+            && self.inspection.started_at_ms.is_some_and(|start| start <= at_ms)
+        {
+            // Only admitted allowlisted reads from this request can name
+            // this exact peer. The read remains separately inspectable.
+            if let Some(value) = self.inspection.values.iter().find(|entry| {
+                entry.uuid == 0x2A00
+                    && entry.result == ReadResult::Ok
+                    && !entry.value.truncated
+                    && !entry.value.as_slice().is_empty()
+            }) {
+                self.catalog.remember_gap_name(peer, &value.value, at_ms);
+            }
+        }
+        self.inspection.ended_at_ms = Some(at_ms);
+        self.inspection.cleanup_complete = cleanup_complete;
+        self.inspection.disconnect_reason = disconnect_reason;
+        self.failure_context.disconnect_reason = self.failure_context.disconnect_reason.or(disconnect_reason);
+        // No reason is expected for a failed/canceled create without a
+        // link. A connected attempt requires terminal reason evidence.
+        if cleanup_complete
+            && (self.inspection.link.is_some() || disconnect_reason.is_some())
+            && !normal_reason(disconnect_reason)
+        {
+            self.record_failure(InspectionFailure::new(
+                FailureStage::ConnectionEvents,
+                disconnect_reason.map_or(FailureReason::Disconnected, FailureReason::DisconnectCode),
+            ));
+        }
+    }
+
     /// Applies borrowed `event` with the same generation and state checks as [`Self::event`].
     /// Copies only admitted payloads into resident state; the event borrow ends on return.
     /// Does not publish a request, retain queue storage or perform I/O.
-    #[inline(always)]
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::{Event, Probe, ProbeError, RadioPhase};
+    /// let mut probe = Probe::new();
+    /// let old = Event::State {
+    ///     revision: 0,
+    ///     phase: RadioPhase::Fault,
+    ///     error: ProbeError::Transport,
+    /// };
+    /// probe.event_ref(&old);
+    /// assert_eq!(probe.error, ProbeError::None, "prior revision rejected");
+    /// ```
+    #[inline]
     pub fn event_ref(
         &mut self,
         event: &Event,
     ) {
-        let revision = match event {
-            Event::Report { revision, .. }
-            | Event::State { revision, .. }
-            | Event::Item { revision, .. }
-            | Event::Failure { revision, .. }
-            | Event::FailureContext { revision, .. }
-            | Event::InspectionEnd { revision, .. }
-            | Event::Complete { revision, .. } => *revision,
+        let revision = match *event {
+            Event::Report { revision, report: _ }
+            | Event::State {
+                revision,
+                phase: _,
+                error: _,
+            }
+            | Event::Item { revision, item: _ }
+            | Event::Failure { revision, failure: _ }
+            | Event::FailureContext { revision, context: _ }
+            | Event::InspectionEnd {
+                revision,
+                at_ms: _,
+                cleanup_complete: _,
+                disconnect_reason: _,
+            }
+            | Event::Complete { revision, limited: _ } => revision,
         };
         if revision != self.request.revision {
             return;
         }
-        match event {
-            Event::Report { report, .. } if self.request.action == Action::Scan(true) => {
-                self.catalog.observe_ref(report)
+        match *event {
+            Event::Report { report, revision: _ } if self.request.action == Action::Scan(true) => {
+                self.catalog.observe_ref(&report);
             }
-            Event::State { phase, error, .. } => {
-                self.phase = *phase;
-                self.error = if *error == ProbeError::None {
-                    self.failure.map_or(*error, InspectionFailure::error)
+            Event::State {
+                phase,
+                error,
+                revision: _,
+            } => {
+                self.phase = phase;
+                self.error = if error == ProbeError::None {
+                    self.failure.map_or(error, InspectionFailure::error)
                 } else {
-                    *error
+                    error
                 };
                 if self.error != ProbeError::None {
                     self.inspection.complete = false;
                 }
             }
-            Event::Failure { failure, .. } if self.request.action.peer().is_some() => {
-                self.record_failure(*failure);
+            Event::Failure { failure, revision: _ } if self.request.action.peer().is_some() => {
+                self.record_failure(failure);
             }
-            Event::Item { item, .. } if self.request.action.peer().is_some() => self.inspection.accept_ref(item),
-            Event::FailureContext { context, .. } if self.request.action.peer().is_some() => {
+            Event::Item { item, revision: _ } if self.request.action.peer().is_some() => {
+                self.inspection.accept_ref(&item);
+            }
+            Event::FailureContext { context, revision: _ } if self.request.action.peer().is_some() => {
                 self.failure_context.local_error = self.failure_context.local_error.or(context.local_error);
                 self.failure_context.disconnect_reason =
                     self.failure_context.disconnect_reason.or(context.disconnect_reason);
@@ -619,18 +1129,18 @@ impl Probe {
                 if let Some(reason) = context.local_error.or_else(|| {
                     context
                         .disconnect_reason
-                        .filter(|&code| !crate::ble::termination::normal_reason(Some(code)))
+                        .filter(|&code| !normal_reason(Some(code)))
                         .map(FailureReason::DisconnectCode)
                 }) {
                     self.record_failure(InspectionFailure::new(FailureStage::ConnectionEvents, reason));
                 }
             }
-            Event::Complete { limited, .. } if self.request.action.peer().is_some() => {
-                if *limited {
+            Event::Complete { limited, revision: _ } if self.request.action.peer().is_some() => {
+                if limited {
                     self.inspection.omitted = self.inspection.omitted.saturating_add(1);
                 }
                 self.inspection.complete = !self.cancel_collection
-                    && !*limited
+                    && !limited
                     && self.error == ProbeError::None
                     && self.failure.is_none()
                     && self.inspection.stages.iter().all(|&complete| complete)
@@ -641,60 +1151,105 @@ impl Probe {
                 at_ms,
                 cleanup_complete,
                 disconnect_reason,
-                ..
+                revision: _,
             } if self.request.action.peer().is_some() => {
-                if let Some(peer) = self.request.action.peer()
-                    && self.inspection.started_at_ms.is_some_and(|start| start <= *at_ms)
-                {
-                    // Only admitted allowlisted reads from this request can name
-                    // this exact peer. The read remains separately inspectable.
-                    if let Some(value) = self.inspection.values.iter().find(|v| {
-                        v.uuid == 0x2A00
-                            && v.result == ReadResult::Ok
-                            && !v.value.truncated
-                            && !v.value.as_slice().is_empty()
-                    }) {
-                        self.catalog.remember_gap_name(peer, &value.value, *at_ms);
-                    }
-                }
-                self.inspection.ended_at_ms = Some(*at_ms);
-                self.inspection.cleanup_complete = *cleanup_complete;
-                self.inspection.disconnect_reason = *disconnect_reason;
-                self.failure_context.disconnect_reason = self.failure_context.disconnect_reason.or(*disconnect_reason);
-                // No reason is expected for a failed/canceled create without a
-                // link. A connected attempt requires terminal reason evidence.
-                if *cleanup_complete
-                    && (self.inspection.link.is_some() || disconnect_reason.is_some())
-                    && !crate::ble::termination::normal_reason(*disconnect_reason)
-                {
-                    self.record_failure(InspectionFailure::new(
-                        FailureStage::ConnectionEvents,
-                        disconnect_reason.map_or(FailureReason::Disconnected, FailureReason::DisconnectCode),
-                    ));
-                }
+                self.finish_inspection(at_ms, cleanup_complete, disconnect_reason);
             }
-            _ => {}
+            Event::Report { revision: _, report: _ }
+            | Event::Item { revision: _, item: _ }
+            | Event::Complete {
+                revision: _,
+                limited: _,
+            }
+            | Event::Failure {
+                revision: _,
+                failure: _,
+            }
+            | Event::FailureContext {
+                revision: _,
+                context: _,
+            }
+            | Event::InspectionEnd {
+                revision: _,
+                at_ms: _,
+                cleanup_complete: _,
+                disconnect_reason: _,
+            } => {}
         }
     }
 }
 
-impl core::fmt::Debug for Probe {
+impl fmt::Debug for Probe {
     /// Report the selected tool and radio status without logging peer identity.
     ///
     /// # Errors
     ///
-    /// Returns any error writing this summary to `formatter`.
+    /// Returns any error writing this summary to `f`.
     #[inline]
     fn fmt(
         &self,
-        formatter: &mut core::fmt::Formatter<'_>,
-    ) -> core::fmt::Result {
-        formatter
-            .debug_struct("Probe")
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        f.debug_struct("Probe")
             .field("identity_mode", &self.identity_mode)
             .field("collection_enabled", &self.collection_enabled)
             .field("phase", &self.phase)
             .field("error", &self.error)
             .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+/// Input edge cases where a public cursor lies outside normal UI bounds.
+mod tests {
+    use super::{Input, Probe, Screen};
+
+    /// Rotating past the largest signed cursor clamps without overflowing.
+    ///
+    /// # Panics
+    /// Fails if rotation issues radio traffic or leaves a cursor out of range.
+    #[test]
+    fn extreme_cursors_clamp_without_changing_radio_intent() {
+        let mut probe = Probe::new();
+        probe.screen = Screen::Details;
+        probe.page = usize::MAX >> 1_u32;
+        assert_eq!(probe.input(Input::Rotate(1), 0), None);
+        assert_eq!(probe.page, 4095);
+        assert_eq!(probe.input(Input::Rotate(i32::MIN), 0), None);
+        assert_eq!(probe.page, 0);
+        probe.screen = Screen::List;
+        probe.selected = usize::MAX;
+        assert_eq!(probe.input(Input::Rotate(i32::MAX), 0), None);
+        assert_eq!(probe.selected, 0);
+    }
+
+    /// A fresh confirmation needs a displayed prompt and a later click for this exact peer.
+    ///
+    /// # Panics
+    /// Fails if a stale presentation or the next input can bypass the consent window.
+    #[test]
+    fn stale_prompt_receipt_does_not_authorize_collection() {
+        use super::{Action, Advertisement, Peer, RadioPhase};
+        use crate::discovery::ReportKind;
+        let mut probe = Probe::new();
+        probe.collection_enabled = true;
+        probe.phase = RadioPhase::Scanning;
+        let peer = Peer {
+            address: [4; 6],
+            random: true,
+        };
+        probe
+            .catalog
+            .observe(Advertisement::new(peer, ReportKind::Connectable, -50, &[], 1));
+        assert_eq!(probe.input(Input::Collect, 2), None);
+        assert_eq!(probe.collection_prompt_id(), Some(1));
+        probe.collection_presented(2, 3);
+        assert_eq!(probe.input(Input::Click, 4), None);
+        probe.collection_presented(1, 5);
+        assert_eq!(probe.input_observed(Input::Click, 5, 6), None);
+        assert_eq!(
+            probe.input_observed(Input::Click, 6, 6).map(|request| request.action),
+            Some(Action::Collect(peer))
+        );
     }
 }

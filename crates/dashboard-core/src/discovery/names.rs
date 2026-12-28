@@ -1,8 +1,33 @@
 //! Untrusted name observations. Learning a name never initiates a connection.
+//!
+//! # Examples
+//!
+//! ```
+//! use dashboard_core::discovery::Payload;
+//! use dashboard_core::discovery::names::{NameSource, ObservedName};
+//! let cached = ObservedName {
+//!     data: Payload::new(b"Car"),
+//!     source: NameSource::ScanResponse,
+//!     complete: true,
+//!     at_ms: 20,
+//! };
+//! let name = cached.as_ref();
+//! assert_eq!(name.source, NameSource::ScanResponse, "original packet");
+//! assert!(name.cached, "not a current scan response");
+//! ```
 use super::capture::{CaptureView, Record};
 use super::{AdFields, Device, Payload, Peer, ReadResult};
 
 /// Origin of untrusted name bytes; does not certify the device's identity.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::names::NameSource;
+/// let source = NameSource::from_code(3);
+/// assert_eq!(source, Some(NameSource::Gap), "explicit read");
+/// assert_eq!(NameSource::from_code(0), None, "reserved");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NameSource {
     /// Local-name AD field in an advertising packet.
@@ -14,6 +39,15 @@ pub enum NameSource {
 }
 impl NameSource {
     /// Returns `self`'s stable capture code: advertisement 1, scan response 2, GAP 3.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::names::NameSource;
+    /// assert_eq!(NameSource::ScanResponse.code(), 2, "scan response code");
+    /// ```
+    #[must_use = "Use the stable origin code on the wire."]
+    #[inline]
     pub const fn code(self) -> u8 {
         match self {
             Self::Advertisement => 1,
@@ -23,6 +57,20 @@ impl NameSource {
     }
 
     /// Decodes capture `code`; returns `None` for zero or codes outside 1..=3.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::names::NameSource;
+    /// assert_eq!(
+    ///     NameSource::from_code(1),
+    ///     Some(NameSource::Advertisement),
+    ///     "advertising packet"
+    /// );
+    /// assert_eq!(NameSource::from_code(4), None, "unknown provenance");
+    /// ```
+    #[must_use = "Check for unknown source codes before using the origin."]
+    #[inline]
     pub const fn from_code(code: u8) -> Option<Self> {
         match code {
             1 => Some(Self::Advertisement),
@@ -33,6 +81,19 @@ impl NameSource {
     }
 
     /// Returns `self`'s stable ASCII provenance label for export and diagnostics.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::names::NameSource;
+    /// assert_eq!(
+    ///     NameSource::Gap.label(),
+    ///     "gap_device_name",
+    ///     "read provenance"
+    /// );
+    /// ```
+    #[must_use = "Display the actual source of the selected bytes."]
+    #[inline]
     pub const fn label(self) -> &'static str {
         match self {
             Self::Advertisement => "advertisement",
@@ -43,6 +104,21 @@ impl NameSource {
 }
 
 /// Cached name observation; raw packet evidence is retained independently.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::Payload;
+/// use dashboard_core::discovery::names::{NameSource, ObservedName};
+/// let cached = ObservedName {
+///     data: Payload::new(b"Car"),
+///     source: NameSource::ScanResponse,
+///     complete: true,
+///     at_ms: 20,
+/// };
+/// assert_eq!(cached.data.as_slice(), b"Car", "original bytes");
+/// assert_eq!(cached.at_ms, 20, "boot-relative observation time");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ObservedName {
     /// At most 64 original bytes; not necessarily UTF-8 or printable.
@@ -57,6 +133,25 @@ pub struct ObservedName {
 impl ObservedName {
     /// Returns a borrowed view of `self` marked cached, retaining its observation time
     /// and truncation; no capture record index is available for cached observations.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::Payload;
+    /// use dashboard_core::discovery::names::{NameSource, ObservedName};
+    /// let cached = ObservedName {
+    ///     data: Payload::new(b"Car"),
+    ///     source: NameSource::ScanResponse,
+    ///     complete: true,
+    ///     at_ms: 20,
+    /// };
+    /// let view = cached.as_ref();
+    /// assert!(view.cached, "not a live packet");
+    /// assert_eq!(view.observed_at_ms, Some(20), "age preserved");
+    /// assert_eq!(view.record_index, None, "cache has no read index");
+    /// ```
+    #[must_use = "Borrow the cached name with its original timestamp."]
+    #[inline]
     pub fn as_ref(&self) -> NameRef<'_> {
         NameRef {
             bytes: self.data.as_slice(),
@@ -71,10 +166,25 @@ impl ObservedName {
 }
 
 /// Selected name and provenance borrowed from live or admitted saved evidence.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::Payload;
+/// use dashboard_core::discovery::names::{NameRef, NameSource, ObservedName};
+/// let cached = ObservedName {
+///     data: Payload::new(b"\xff"),
+///     source: NameSource::ScanResponse,
+///     complete: true,
+///     at_ms: 20,
+/// };
+/// let name: NameRef<'_> = cached.as_ref();
+/// assert_eq!(name.bytes, &[255], "non-UTF-8 data is preserved");
+/// ```
 #[derive(Clone, Copy, Debug)]
-pub struct NameRef<'a> {
+pub struct NameRef<'evidence> {
     /// Original bytes; display code must sanitize rather than assume UTF-8.
-    pub bytes: &'a [u8],
+    pub bytes: &'evidence [u8],
     /// Advertising, scan-response or GAP origin.
     pub source: NameSource,
     /// Name was declared complete by its source, independently of `truncated`.
@@ -90,8 +200,12 @@ pub struct NameRef<'a> {
 }
 
 /// Finds the first nonempty AD field of `kind` in `bytes`, borrowing its payload.
+///
 /// `truncated`, `source` and optional boot-relative `at_ms` are copied as provenance;
 /// kind 9 means complete. Returns `None` if absent or beyond malformed AD framing.
+///
+/// An overlong field cannot supply a name. See
+/// [`packet_observation_borrows_selected_raw_field`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/names.rs).
 fn packet_name(
     bytes: &[u8],
     truncated: bool,
@@ -102,10 +216,10 @@ fn packet_name(
     // Invalid lengths terminate iteration; only a valid prefix can supply a name.
     AdFields::new(bytes)
         .flatten()
-        .find(|f| f.kind == kind && !f.data.is_empty())
-        .map(|f| {
+        .find(|field| field.kind == kind && !field.data.is_empty())
+        .map(|field| {
             NameRef {
-                bytes: f.data,
+                bytes: field.data,
                 source,
                 complete: kind == 9,
                 truncated,
@@ -117,9 +231,13 @@ fn packet_name(
 }
 
 /// Borrows a name from `data`, preferring complete AD type 9 over shortened 8.
+///
 /// `source` and boot-relative `at_ms` identify this packet. Empty/absent names return
 /// `None`; packet truncation remains set even if the selected field itself fits.
 /// The returned bytes remain tied to `data`; no payload copy or cache mutation occurs.
+///
+/// Complete name bytes including 0xFF win over a shortened name. See
+/// [`packet_observation_borrows_selected_raw_field`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/names.rs).
 pub(super) fn packet_observation(
     data: &Payload<31>,
     source: NameSource,
@@ -131,7 +249,51 @@ pub(super) fn packet_observation(
 
 /// Borrows the best name in `device`: complete current packet, complete untruncated
 /// cache, shortened packet, then any cache. Scan response wins equal packet priority.
+///
 /// Returns `None` if no nonempty packet field or cached observation exists; no I/O occurs.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::names::device_name;
+/// use dashboard_core::discovery::{Advertisement, Catalog, Peer, ReportKind};
+/// let peer = Peer {
+///     address: [1; 6],
+///     random: false,
+/// };
+/// let mut catalog = Catalog::new();
+/// catalog.observe(Advertisement::new(
+///     peer,
+///     ReportKind::Connectable,
+///     -50,
+///     &[],
+///     1,
+/// ));
+/// let first = catalog.devices().first();
+/// assert!(first.is_some(), "catalogue retained the peer");
+/// if let Some(device) = first {
+///     assert!(device_name(device).is_none(), "no field");
+/// }
+/// catalog.observe(Advertisement::new(
+///     peer,
+///     ReportKind::ScanResponse,
+///     -50,
+///     &[2, 9, b'A'],
+///     2,
+/// ));
+/// let latest = catalog.devices().first();
+/// assert!(latest.is_some(), "peer retained after response");
+/// if let Some(device) = latest {
+///     let observed = device_name(device);
+///     assert_eq!(
+///         observed.map(|name| name.bytes),
+///         Some(b"A".as_slice()),
+///         "scan response"
+///     );
+/// }
+/// ```
+#[must_use = "Use the selected live bytes with their provenance."]
+#[inline]
 pub fn device_name(device: &Device) -> Option<NameRef<'_>> {
     let packets = [
         (&device.response, device.response_meta, NameSource::ScanResponse),
@@ -142,16 +304,22 @@ pub fn device_name(device: &Device) -> Option<NameRef<'_>> {
         ),
     ];
     let packet = |kind| {
-        packets
-            .iter()
-            .find_map(|(p, m, s)| packet_name(p.as_slice(), p.truncated, *s, m.map(|m| m.at_ms), kind))
+        packets.into_iter().find_map(|(packet, observation, origin)| {
+            packet_name(
+                packet.as_slice(),
+                packet.truncated,
+                origin,
+                observation.map(|meta| meta.at_ms),
+                kind,
+            )
+        })
     };
     packet(9)
         .or_else(|| {
             device
                 .cached_name
                 .as_ref()
-                .filter(|n| n.complete && !n.data.truncated)
+                .filter(|observed| observed.complete && !observed.data.truncated)
                 .map(ObservedName::as_ref)
         })
         .or_else(|| packet(8))
@@ -160,51 +328,136 @@ pub fn device_name(device: &Device) -> Option<NameRef<'_>> {
 
 /// Returns a borrowed selected name from admitted `view`: complete packet, successful complete
 /// GAP read, complete untruncated cache, shortened packet, then cache; otherwise `None`.
+///
 /// Scan response wins equal packet priority. GAP selection includes the zero-based
 /// record index and inspection end time. Capture admission binds reads to GAP declarations.
-pub fn capture_name<'a>(view: &'a CaptureView<'_>) -> Option<NameRef<'a>> {
-    let m = view.metadata();
+///
+/// # Examples
+///
+/// ```
+/// # use dashboard_core::discovery::capture::{
+/// #     BuildIdentity,
+/// #     BuildProfile,
+/// #     CaptureError,
+/// #     decode,
+/// #     encode,
+/// # };
+/// use dashboard_core::discovery::names::{NameSource, capture_name};
+/// # use dashboard_core::discovery::{Advertisement, Peer, Probe, ReportKind};
+/// for (packet, named) in [(&[2_u8, 1, 6], false), (&[2, 9, b'A'], true)] {
+/// #     let build = BuildIdentity {
+/// #         source_digest: [0; 32],
+/// #         source_identity_available: false,
+/// #         cpu_hz: 150_000_000,
+/// #         spi_hz: 37_500_000,
+/// #         profile: BuildProfile::Stock,
+/// #     };
+/// #     let mut probe = Probe::new();
+/// #     let peer = Peer {
+/// #         address: [1; 6],
+/// #         random: false,
+/// #     };
+/// #     probe.catalog.observe(Advertisement::new(
+/// #         peer,
+/// #         ReportKind::Connectable,
+/// #         -50,
+/// #         packet,
+/// #         10,
+/// #     ));
+/// #     let mut output = [0; 512];
+/// #     let payload = encode(&probe, build, 12, &mut output)
+/// #         .and_then(|length| output.get(..length).ok_or(CaptureError::Truncated));
+/// #     let decoded = payload.and_then(decode);
+///     if named {
+///         let observed = decoded.map(|saved| capture_name(&saved.view()).map(|name| name.source));
+///         assert_eq!(
+///             observed,
+///             Ok(Some(NameSource::Advertisement)),
+///             "complete AD name"
+///         );
+///     } else {
+///         let observed = decoded.map(|saved| capture_name(&saved.view()).map(|name| name.source));
+///         assert_eq!(observed, Ok(None), "flags alone do not supply a name");
+///     }
+/// }
+/// ```
+#[must_use = "Distinguish a missing name from a saved packet or read."]
+#[inline]
+pub fn capture_name<'evidence>(view: &'evidence CaptureView<'_>) -> Option<NameRef<'evidence>> {
+    let metadata = view.metadata();
     let packets = [
-        (&m.response, NameSource::ScanResponse),
-        (&m.advertisement, NameSource::Advertisement),
+        (&metadata.response, NameSource::ScanResponse),
+        (&metadata.advertisement, NameSource::Advertisement),
     ];
     let packet = |kind| {
-        packets
-            .iter()
-            .find_map(|(p, s)| packet_name(p.bytes(), p.truncated, *s, p.observation.map(|m| m.at_ms), kind))
+        packets.into_iter().find_map(|(packet, origin)| {
+            packet_name(
+                packet.bytes(),
+                packet.truncated,
+                origin,
+                packet.observation.map(|meta| meta.at_ms),
+                kind,
+            )
+        })
     };
     packet(9)
         .or_else(|| {
             view.records().enumerate().find_map(|(index, record)| {
                 match record {
-                    Record::Value(v)
-                        if v.uuid == 0x2A00 && v.result == ReadResult::Ok && !v.truncated && !v.bytes.is_empty() =>
+                    Record::Value(value)
+                        if value.uuid == 0x2A00
+                            && value.result == ReadResult::Ok
+                            && !value.truncated
+                            && !value.bytes.is_empty() =>
                     {
                         Some(NameRef {
-                            bytes: v.bytes,
+                            bytes: value.bytes,
                             source: NameSource::Gap,
                             complete: true,
                             truncated: false,
                             record_index: Some(index),
-                            observed_at_ms: m.ended_at_ms,
+                            observed_at_ms: metadata.ended_at_ms,
                             cached: false,
                         })
                     }
-                    _ => None,
+                    Record::Service(_)
+                    | Record::Characteristic(_)
+                    | Record::Descriptor(_)
+                    | Record::Value(_)
+                    | Record::Collection(_)
+                    | Record::CollectionEnvelope(_) => None,
                 }
             })
         })
         .or_else(|| {
-            m.cached_name
+            metadata
+                .cached_name
                 .as_ref()
-                .filter(|n| n.complete && !n.data.truncated)
+                .filter(|observed| observed.complete && !observed.data.truncated)
                 .map(ObservedName::as_ref)
         })
         .or_else(|| packet(8))
-        .or_else(|| m.cached_name.as_ref().map(ObservedName::as_ref))
+        .or_else(|| metadata.cached_name.as_ref().map(ObservedName::as_ref))
 }
 
 /// Shared slot/export identity retaining exact peer type and a bounded display-name prefix.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::names::SavedIdentity;
+/// use dashboard_core::discovery::{Payload, Peer};
+/// let peer = Peer {
+///     address: [1; 6],
+///     random: true,
+/// };
+/// let identity = SavedIdentity {
+///     peer,
+///     name: Payload::empty(),
+/// };
+/// assert!(identity.peer.random, "retain random address type");
+/// assert!(identity.name.as_slice().is_empty(), "no fabricated name");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SavedIdentity {
     /// Frozen address and address type from the capture header.
@@ -215,12 +468,62 @@ pub struct SavedIdentity {
 impl SavedIdentity {
     /// Returns identity from admitted `view`, using [`capture_name`] for the name.
     /// Copies at most 31 name bytes and propagates earlier truncation; performs no BLE I/O.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use dashboard_core::discovery::capture::{
+    /// #     BuildIdentity,
+    /// #     BuildProfile,
+    /// #     CaptureError,
+    /// #     decode,
+    /// #     encode,
+    /// # };
+    /// use dashboard_core::discovery::names::SavedIdentity;
+    /// # use dashboard_core::discovery::{Advertisement, Peer, Probe, ReportKind};
+    /// # let build = BuildIdentity {
+    /// #     source_digest: [0; 32],
+    /// #     source_identity_available: false,
+    /// #     cpu_hz: 150_000_000,
+    /// #     spi_hz: 37_500_000,
+    /// #     profile: BuildProfile::Stock,
+    /// # };
+    /// # let mut probe = Probe::new();
+    /// # let peer = Peer {
+    /// #     address: [1; 6],
+    /// #     random: false,
+    /// # };
+    /// # probe.catalog.observe(Advertisement::new(
+    /// #     peer,
+    /// #     ReportKind::Connectable,
+    /// #     -50,
+    /// #     &[2, 9, b'A'],
+    /// #     10,
+    /// # ));
+    /// # let mut output = [0; 512];
+    /// # let payload = encode(&probe, build, 12, &mut output)
+    /// #     .and_then(|length| output.get(..length).ok_or(CaptureError::Truncated));
+    /// # let decoded = payload.and_then(decode);
+    /// let saved = decoded.map(|capture| SavedIdentity::from_capture(&capture.view()));
+    /// assert_eq!(
+    ///     saved.as_ref().map(|identity| identity.peer),
+    ///     Ok(peer),
+    ///     "exact peer"
+    /// );
+    /// assert_eq!(
+    ///     saved.as_ref().map(|identity| identity.name.as_slice()),
+    ///     Ok(b"A".as_slice()),
+    ///     "advertised name"
+    /// );
+    /// ```
+    #[must_use = "Preserve the exact peer type with the selected name."]
+    #[inline]
     pub fn from_capture(view: &CaptureView<'_>) -> Self {
         Self {
             peer: view.metadata().peer,
-            name: capture_name(view).map_or_else(Payload::empty, |n| {
-                let mut name = Payload::new(n.bytes);
-                name.truncated |= n.truncated;
+            name: capture_name(view).map_or_else(Payload::empty, |observed| {
+                let mut name = Payload::new(observed.bytes);
+                name.truncated |= observed.truncated;
                 name
             }),
         }
@@ -230,23 +533,32 @@ impl SavedIdentity {
 #[cfg(test)]
 /// Packet selection borrows exact raw bytes while retaining observation provenance.
 mod tests {
+    extern crate alloc;
+    use self::alloc::format;
+    use self::alloc::string::String as Message;
     use super::*;
+    use crate::ble::session::fixture_checks::{Checked as _, check, check_eq};
 
     /// Complete fields win over earlier shortened fields; source truncation and
     /// timestamp survive, and empty/malformed fields cannot supply a name.
+    ///
+    /// # Errors
+    /// Returns an error for lost provenance, copied bytes or an accepted malformed field.
     #[test]
-    fn packet_observation_borrows_selected_raw_field() {
+    fn packet_observation_borrows_selected_raw_field() -> Result<(), Message> {
         let mut packet = Payload::new(b"\x02\x08S\x04\x09A\xFFZ");
         packet.truncated = true;
-        let name = packet_observation(&packet, NameSource::ScanResponse, u64::MAX).unwrap();
-        assert_eq!(name.bytes, b"A\xFFZ");
-        assert_eq!(name.bytes.as_ptr(), packet.bytes[5..].as_ptr());
-        assert_eq!(name.source, NameSource::ScanResponse);
-        assert!(name.complete && name.truncated && !name.cached);
-        assert_eq!(name.observed_at_ms, Some(u64::MAX));
-        assert_eq!(name.record_index, None);
+        let name = packet_observation(&packet, NameSource::ScanResponse, u64::MAX).checked()?;
+        check_eq!(name.bytes, b"A\xFFZ");
+        check_eq!(name.bytes.as_ptr(), packet.bytes.get(5..).checked()?.as_ptr());
+        check_eq!(name.source, NameSource::ScanResponse);
+        check!(name.complete && name.truncated && !name.cached);
+        check_eq!(name.observed_at_ms, Some(u64::MAX));
+        check_eq!(name.record_index, None);
         for raw in [&b"\x01\x09"[..], &b"\x04\x09X"[..], &b""[..]] {
-            assert!(packet_observation(&Payload::new(raw), NameSource::Advertisement, 0).is_none());
+            check!(packet_observation(&Payload::new(raw), NameSource::Advertisement, 0).is_none());
         }
+
+        Ok(())
     }
 }

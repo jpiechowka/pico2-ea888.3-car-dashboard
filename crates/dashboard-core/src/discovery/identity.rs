@@ -1,6 +1,21 @@
 //! Bounded source-configured identity-trial evidence; no transport I/O or vehicle data.
+//!
+//! # Examples
+//!
+//! ```
+//! use dashboard_core::discovery::identity::{Evidence, Update};
+//! let mut evidence = Evidence::new(0);
+//! assert!(
+//!     !evidence.apply(Update::RequestSubmitted { at_ms: 1 }),
+//!     "channel not established"
+//! );
+//! assert_eq!(
+//!     evidence.request_submitted_at_ms, None,
+//!     "no submitted request"
+//! );
+//! ```
 use super::{Characteristic, InfoValue, Payload, ReadResult, Service};
-use crate::ble::canyonero::{CleanupOutcome, Fault, MAX_FRAME_BYTES, Stage, validate_frame};
+use crate::ble::canyonero::{CleanupOutcome, Fault, MAX_FRAME_BYTES, Reason, Stage, validate_frame};
 
 /// Public-client compatibility candidate, never a GATT-discovered SPSM.
 pub const CANDIDATE_SPSM: u16 = 129;
@@ -10,7 +25,10 @@ pub const SOURCE_COMMIT: &str = "78091bb5599c4f5e3002fbd5700b826a625e8b04";
 pub const VENDOR_UUIDS: [u16; 4] = [0x0081, 0x0082, 0xFFF2, 0xFFF3];
 
 /// Returns observation order for `stage`; this is not a serialized enum representation.
-fn stage_order(stage: Stage) -> u8 {
+///
+/// A second closing report may retain the first connection timeout. See
+/// [`connection_failure_and_first_cause_survive_clean_teardown`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/tests/discovery_identity.rs).
+const fn stage_order(stage: Stage) -> u8 {
     match stage {
         Stage::Idle => 0,
         Stage::Connecting => 1,
@@ -24,7 +42,29 @@ fn stage_order(stage: Stage) -> u8 {
     }
 }
 
-/// Directional CoC observations. None is unavailable, never a guessed zero/default.
+/// Directional `CoC` observations. None is unavailable, never a guessed zero/default.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::identity::ChannelParameters;
+/// let channel = ChannelParameters {
+///     offered_mtu: 128,
+///     offered_mps: 64,
+///     offered_credits: 1,
+///     local_mtu: Some(128),
+///     local_mps: Some(64),
+///     peer_mtu: None,
+///     peer_mps: None,
+///     local_cid: Some(0x40),
+///     peer_cid: None,
+///     local_credits: Some(0),
+///     peer_credits: None,
+/// };
+/// assert!(channel.valid(), "peer observations are optional");
+/// assert_eq!(channel.local_credits, Some(0), "zero credits observed");
+/// assert_eq!(channel.peer_credits, None, "peer credits unknown");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChannelParameters {
     /// Offered local receive SDU limit in bytes, 23..=245 for this tool.
@@ -54,19 +94,53 @@ pub struct ChannelParameters {
 impl ChannelParameters {
     /// Returns whether `self` respects local resource and Bluetooth scalar ranges.
     /// This validates representation, not interoperability or parameter provenance.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::identity::ChannelParameters;
+    /// # let mut channel = ChannelParameters {
+    /// #     offered_mtu: 128,
+    /// #     offered_mps: 64,
+    /// #     offered_credits: 1,
+    /// #     local_mtu: Some(128),
+    /// #     local_mps: Some(64),
+    /// #     peer_mtu: None,
+    /// #     peer_mps: None,
+    /// #     local_cid: Some(0x40),
+    /// #     peer_cid: None,
+    /// #     local_credits: Some(0),
+    /// #     peer_credits: None,
+    /// # };
+    /// assert!(channel.valid(), "first dynamic CID");
+    /// channel.local_cid = Some(0x3F);
+    /// assert!(!channel.valid(), "reserved local CID");
+    /// ```
+    #[must_use = "Check the observations before admitting channel or identity data."]
+    #[inline]
     pub fn valid(&self) -> bool {
-        (23..=MAX_FRAME_BYTES as u16).contains(&self.offered_mtu)
+        (23..=MAX_FRAME_BYTES).contains(&usize::from(self.offered_mtu))
             && (23..=247).contains(&self.offered_mps)
-            && self.local_mtu.is_none_or(|v| v == self.offered_mtu)
-            && self.local_mps.is_none_or(|v| v == self.offered_mps)
-            && self.peer_mtu.is_none_or(|v| v >= 23)
-            && self.peer_mps.is_none_or(|v| (23..=65533).contains(&v))
-            && self.local_cid.is_none_or(|v| (0x40..=0x7F).contains(&v))
-            && self.peer_cid.is_none_or(|v| (0x40..=0x7F).contains(&v))
+            && self.local_mtu.is_none_or(|value| value == self.offered_mtu)
+            && self.local_mps.is_none_or(|value| value == self.offered_mps)
+            && self.peer_mtu.is_none_or(|value| value >= 23)
+            && self.peer_mps.is_none_or(|value| (23..=0xFFFD).contains(&value))
+            && self.local_cid.is_none_or(|value| (0x40..=0x7F).contains(&value))
+            && self.peer_cid.is_none_or(|value| (0x40..=0x7F).contains(&value))
     }
 }
 
 /// Small cross-core update; full raw evidence never travels as one queued event.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::identity::{Evidence, Update};
+/// let mut trial = Evidence::new(10);
+/// let early = Update::Sdu { length: 1 };
+/// assert!(!trial.apply(early), "no request yet");
+/// assert_eq!(trial.sdu_count, 0, "no recorded receive");
+/// ```
 #[derive(Clone, Copy, Debug)]
 pub enum Update {
     /// Begins the explicit identity attempt before connection, once per inspection.
@@ -120,6 +194,15 @@ pub enum Update {
 }
 
 /// One explicit selected-peer identity attempt; strings are derived from raw bytes.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::identity::{Evidence, Update};
+/// let mut trial = Evidence::new(4);
+/// assert!(!trial.apply(Update::Start { at_ms: 5 }), "already started");
+/// assert_eq!(trial.started_at_ms, 4, "original start preserved");
+/// ```
 #[derive(Clone, Copy, Debug)]
 pub struct Evidence {
     /// Requested start in boot-relative milliseconds, including failed connection attempts.
@@ -142,21 +225,33 @@ pub struct Evidence {
     /// None means completion is unconfirmed: an attempt and partial or complete bytes
     /// may already have been sent. Neither state acknowledges peer processing or authorizes retry.
     pub request_submitted_at_ms: Option<u64>,
-    /// Total observed SDU bytes, saturated at u64::MAX, before any retained-prefix omission.
+    /// Total observed SDU bytes, saturated at `u64::MAX`, before any retained-prefix omission.
     pub observed_bytes: u64,
-    /// Number of observed SDUs, saturated at u32::MAX; empty SDUs also count.
+    /// Number of observed SDUs, saturated at `u32::MAX`; empty SDUs also count.
     pub sdu_count: u32,
     /// Largest observed complete SDU in bytes; zero remains valid for an empty SDU.
     pub max_sdu_bytes: u16,
     /// Exact retained stream prefix; bytes beyond `raw_len` are not evidence.
-    pub(crate) raw: [u8; MAX_FRAME_BYTES],
-    /// Initialized prefix length in0..=245 bytes.
-    pub(crate) raw_len: u8,
+    raw: [u8; MAX_FRAME_BYTES],
+    /// Initialized prefix length in 0..=245 bytes.
+    raw_len: u8,
 }
 
 impl Evidence {
     /// Returns an empty Connecting attempt started at boot-relative `at_ms`.
     /// Performs no connection and leaves parameters, reads and cleanup unavailable.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::ble::canyonero::Stage;
+    /// use dashboard_core::discovery::identity::Evidence;
+    /// let trial = Evidence::new(3);
+    /// assert_eq!(trial.stage, Stage::Connecting, "initial stage");
+    /// assert_eq!(trial.updated_at_ms, 3, "start time");
+    /// ```
+    #[must_use = "Retain this evidence for subsequent identity observations."]
+    #[inline]
     pub const fn new(at_ms: u64) -> Self {
         Self {
             started_at_ms: at_ms,
@@ -176,17 +271,108 @@ impl Evidence {
         }
     }
 
-    /// Returns the exact retained received prefix, at most245 bytes, without interpretation.
-    pub fn raw(&self) -> &[u8] { &self.raw[..usize::from(self.raw_len)] }
+    /// Returns the exact retained received prefix, at most 245 bytes, without interpretation.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::Payload;
+    /// use dashboard_core::discovery::identity::{ChannelParameters, Evidence, Update};
+    /// # let channel = ChannelParameters {
+    /// #     offered_mtu: 128,
+    /// #     offered_mps: 64,
+    /// #     offered_credits: 1,
+    /// #     local_mtu: Some(128),
+    /// #     local_mps: Some(64),
+    /// #     peer_mtu: None,
+    /// #     peer_mps: None,
+    /// #     local_cid: Some(0x40),
+    /// #     peer_cid: None,
+    /// #     local_credits: Some(0),
+    /// #     peer_credits: None,
+    /// # };
+    /// let mut trial = Evidence::new(0);
+    /// assert!(trial.apply(Update::Channel(channel)), "local parameters");
+    /// assert!(
+    ///     trial.apply(Update::RequestSubmitted { at_ms: 1 }),
+    ///     "request observation"
+    /// );
+    /// assert!(
+    ///     trial.apply(Update::Sdu { length: 2 }),
+    ///     "receive observation"
+    /// );
+    /// assert!(
+    ///     trial.apply(Update::Chunk {
+    ///         offset: 0,
+    ///         bytes: Payload::new(&[0x1F])
+    ///     }),
+    ///     "prefix"
+    /// );
+    /// assert_eq!(trial.raw(), &[0x1F], "one retained byte");
+    /// assert!(trial.raw_incomplete(), "one byte missing");
+    /// ```
+    #[must_use = "Inspect the prefix together with the observed byte count."]
+    #[inline]
+    pub fn raw(&self) -> &[u8] { self.raw.get(..usize::from(self.raw_len)).unwrap_or_default() }
+
+    /// Replaces the retained prefix of an unpublished capture with `bytes`.
+    /// Returns false without mutation if the prefix exceeds the frame or wire length.
+    /// The decoder checks observation counts separately before publishing.
+    ///
+    /// A complete saved INFO frame returns its original bytes. See
+    /// [`identity_roundtrip_preserves_raw_parameters_and_missing_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/tests/discovery_identity.rs).
+    pub(super) fn restore_prefix(
+        &mut self,
+        bytes: &[u8],
+    ) -> bool {
+        let Ok(length) = u8::try_from(bytes.len()) else {
+            return false;
+        };
+        let Some(target) = self.raw.get_mut(..bytes.len()) else {
+            return false;
+        };
+        target.copy_from_slice(bytes);
+        self.raw_len = length;
+        true
+    }
 
     /// Returns whether observed receive bytes exceed the retained prefix, including
     /// capacity overflow or cancellation while publishing a received SDU's chunks.
-    pub fn raw_incomplete(&self) -> bool { self.observed_bytes > u64::from(self.raw_len) }
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::identity::Evidence;
+    /// let mut trial = Evidence::new(0);
+    /// assert!(!trial.raw_incomplete(), "no bytes observed");
+    /// trial.observed_bytes = 1;
+    /// assert!(trial.raw_incomplete(), "counted byte unavailable");
+    /// ```
+    #[must_use = "Check for missing data before interpreting the INFO response."]
+    #[inline]
+    pub const fn raw_incomplete(&self) -> bool { self.observed_bytes > u64::from(self.raw_len) }
 
     /// Returns true only for one valid INFO frame, successful request submission,
     /// completed normal cleanup and no fault or omitted receive evidence.
     /// Actual live-vs-saved and link/inventory qualification belong to the caller.
-    #[inline(always)]
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::ble::canyonero::CleanupOutcome;
+    /// use dashboard_core::discovery::identity::{Evidence, Update};
+    /// let mut trial = Evidence::new(0);
+    /// assert!(
+    ///     trial.apply(Update::End {
+    ///         at_ms: 2,
+    ///         cleanup: CleanupOutcome::Clean
+    ///     }),
+    ///     "cleanup recorded"
+    /// );
+    /// assert!(!trial.successful(), "missing INFO and vendor reads");
+    /// ```
+    #[must_use = "Verify the response and cleanup before indicating success."]
+    #[inline]
     pub fn successful(&self) -> bool {
         if self.stage != Stage::Finished
             || self.ended_at_ms.is_none()
@@ -195,12 +381,16 @@ impl Evidence {
             || self.request_submitted_at_ms.is_none()
             || self.raw_incomplete()
             || !self.valid(self.updated_at_ms)
-            || self.channel.as_ref().is_none_or(|c| {
-                c.local_mtu.is_none() || c.local_mps.is_none() || c.peer_mtu.is_none() || c.peer_mps.is_none()
+            || self.channel.as_ref().is_none_or(|channel| {
+                channel.local_mtu.is_none()
+                    || channel.local_mps.is_none()
+                    || channel.peer_mtu.is_none()
+                    || channel.peer_mps.is_none()
             })
-            || self.vendor_values.iter().any(|v| {
-                v.as_ref()
-                    .is_none_or(|v| v.result != ReadResult::Ok || v.failure.is_some() || v.value.truncated)
+            || self.vendor_values.iter().any(|slot| {
+                slot.as_ref().is_none_or(|value| {
+                    value.result != ReadResult::Ok || value.failure.is_some() || value.value.truncated
+                })
             })
         {
             return false;
@@ -213,6 +403,30 @@ impl Evidence {
     /// but never regress; a time-reversal fault retains its original time while the
     /// latest monotonic observation stays unchanged. Vendor relationships are checked
     /// by the owning inspection. First faults remain sticky. No update starts I/O.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::ble::canyonero::Stage;
+    /// use dashboard_core::discovery::identity::{Evidence, Update};
+    /// let mut trial = Evidence::new(1);
+    /// let update = Update::Stage {
+    ///     stage: Stage::Discovering,
+    ///     at_ms: 2,
+    ///     fault: None,
+    /// };
+    /// assert!(trial.apply(update), "inventory started");
+    /// assert!(
+    ///     !trial.apply(Update::Stage {
+    ///         stage: Stage::Connecting,
+    ///         at_ms: 3,
+    ///         fault: None
+    ///     }),
+    ///     "cannot go backwards"
+    /// );
+    /// ```
+    #[must_use = "Check whether the update was accepted."]
+    #[inline]
     pub fn apply(
         &mut self,
         update: Update,
@@ -223,7 +437,23 @@ impl Evidence {
     /// Applies borrowed `update` with [`Self::apply`]'s ordering, bounds and first-fault rules.
     /// Accepted bytes are copied into resident evidence; the borrow ends on return.
     /// Invalid updates return false without mutation, and no update initiates I/O.
-    #[inline(always)]
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::ble::canyonero::CleanupOutcome;
+    /// use dashboard_core::discovery::identity::{Evidence, Update};
+    /// let mut trial = Evidence::new(3);
+    /// let end = Update::End {
+    ///     at_ms: 4,
+    ///     cleanup: CleanupOutcome::Failed,
+    /// };
+    /// assert!(trial.apply_ref(&end), "failed cleanup is evidence");
+    /// assert!(!trial.apply_ref(&end), "already ended");
+    /// assert_eq!(trial.cleanup, CleanupOutcome::Failed, "original outcome");
+    /// ```
+    #[must_use = "Check whether the borrowed observation was accepted."]
+    #[inline]
     pub fn apply_ref(
         &mut self,
         update: &Update,
@@ -231,78 +461,81 @@ impl Evidence {
         if self.ended_at_ms.is_some() {
             return false;
         }
-        match update {
-            Update::Start { .. } => return false,
+        match *update {
+            Update::Start { at_ms: _ } => return false,
             Update::Stage { stage, at_ms, fault } => {
-                if *stage == Stage::Idle
-                    || *stage == Stage::Finished
-                    || stage_order(*stage) < stage_order(self.stage)
-                    || (*at_ms < self.updated_at_ms
-                        && !fault.is_some_and(|f| f.reason == crate::ble::canyonero::Reason::TimeReversed))
-                    || fault.is_some_and(|f| f.at_ms > (*at_ms).max(self.updated_at_ms))
+                if stage == Stage::Idle
+                    || stage == Stage::Finished
+                    || stage_order(stage) < stage_order(self.stage)
+                    || (at_ms < self.updated_at_ms
+                        && !fault.is_some_and(|reported| reported.reason == Reason::TimeReversed))
+                    || fault.is_some_and(|reported| reported.at_ms > (at_ms).max(self.updated_at_ms))
                 {
                     return false;
                 }
-                self.stage = *stage;
-                self.updated_at_ms = (*at_ms).max(self.updated_at_ms);
-                self.fault = self.fault.or(*fault);
+                self.stage = stage;
+                self.updated_at_ms = (at_ms).max(self.updated_at_ms);
+                self.fault = self.fault.or(fault);
             }
             Update::Vendor(value) => {
                 let Some(index) = VENDOR_UUIDS.iter().position(|&uuid| uuid == value.uuid) else {
                     return false;
                 };
-                if self.vendor_values[index].is_some()
+                let Some(slot) = self.vendor_values.get_mut(index) else {
+                    return false;
+                };
+                if slot.is_some()
                     || usize::from(value.value.len) > 64
                     || (value.result == ReadResult::Ok) != value.failure.is_none()
                 {
                     return false;
                 }
-                self.vendor_values[index] = Some(*value);
+                *slot = Some(value);
             }
             Update::Channel(parameters) => {
                 if !parameters.valid() {
                     return false;
                 }
-                self.channel = Some(*parameters);
+                self.channel = Some(parameters);
             }
             Update::RequestSubmitted { at_ms } => {
-                if self.request_submitted_at_ms.is_some() || *at_ms < self.updated_at_ms || self.channel.is_none() {
+                if self.request_submitted_at_ms.is_some() || at_ms < self.updated_at_ms || self.channel.is_none() {
                     return false;
                 }
-                self.request_submitted_at_ms = Some(*at_ms);
-                self.updated_at_ms = *at_ms;
+                self.request_submitted_at_ms = Some(at_ms);
+                self.updated_at_ms = at_ms;
             }
             Update::Sdu { length } => {
                 if self.request_submitted_at_ms.is_none() {
                     return false;
                 }
-                self.observed_bytes = self.observed_bytes.saturating_add(u64::from(*length));
+                self.observed_bytes = self.observed_bytes.saturating_add(u64::from(length));
                 self.sdu_count = self.sdu_count.saturating_add(1);
-                self.max_sdu_bytes = self.max_sdu_bytes.max(*length);
+                self.max_sdu_bytes = self.max_sdu_bytes.max(length);
             }
             Update::Chunk { offset, bytes } => {
-                let len = usize::from(bytes.len);
-                let start = usize::from(*offset);
-                let end = start + len;
-                if start != usize::from(self.raw_len)
-                    || len == 0
-                    || len > 64
-                    || bytes.truncated
-                    || end > MAX_FRAME_BYTES
-                    || end as u64 > self.observed_bytes
-                {
+                if offset != u16::from(self.raw_len) || bytes.len == 0 || bytes.len > 64 || bytes.truncated {
                     return false;
                 }
-                self.raw[start..end].copy_from_slice(bytes.as_slice());
-                self.raw_len = end as u8;
+                let Some(end) = self.raw_len.checked_add(bytes.len) else {
+                    return false;
+                };
+                if u64::from(end) > self.observed_bytes {
+                    return false;
+                }
+                let Some(range) = self.raw.get_mut(usize::from(self.raw_len)..usize::from(end)) else {
+                    return false;
+                };
+                range.copy_from_slice(bytes.as_slice());
+                self.raw_len = end;
             }
             Update::End { at_ms, cleanup } => {
-                if *at_ms < self.updated_at_ms || *cleanup == CleanupOutcome::Pending {
+                if at_ms < self.updated_at_ms || cleanup == CleanupOutcome::Pending {
                     return false;
                 }
-                self.updated_at_ms = *at_ms;
-                self.ended_at_ms = Some(*at_ms);
-                self.cleanup = *cleanup;
+                self.updated_at_ms = at_ms;
+                self.ended_at_ms = Some(at_ms);
+                self.cleanup = cleanup;
                 self.stage = Stage::Finished;
             }
         }
@@ -311,7 +544,17 @@ impl Evidence {
 
     /// Returns whether internal bookkeeping is valid at boot-relative capture time `at_ms`.
     /// Failed/partial attempts remain valid evidence; no success is fabricated.
-    #[inline(always)]
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::identity::Evidence;
+    /// let trial = Evidence::new(4);
+    /// assert!(trial.valid(4), "unfinished evidence is allowed");
+    /// assert!(!trial.valid(3), "record starts after capture");
+    /// ```
+    #[must_use = "Check the observations before admitting channel or identity data."]
+    #[inline]
     pub fn valid(
         &self,
         at_ms: u64,
@@ -322,10 +565,12 @@ impl Evidence {
             && self.ended_at_ms.is_none_or(|end| end == self.updated_at_ms)
             && (self.stage == Stage::Finished) == self.ended_at_ms.is_some()
             && (self.cleanup != CleanupOutcome::Pending) == self.ended_at_ms.is_some()
-            && self
-                .fault
-                .is_none_or(|f| f.at_ms <= self.updated_at_ms && f.stage != Stage::Idle && f.stage != Stage::Finished)
-            && self.channel.as_ref().is_none_or(|c| c.valid())
+            && self.fault.is_none_or(|reported| {
+                reported.at_ms <= self.updated_at_ms
+                    && reported.stage != Stage::Idle
+                    && reported.stage != Stage::Finished
+            })
+            && self.channel.as_ref().is_none_or(ChannelParameters::valid)
             && self
                 .request_submitted_at_ms
                 .is_none_or(|time| self.channel.is_some() && time >= self.started_at_ms && time <= self.updated_at_ms)
@@ -334,11 +579,11 @@ impl Evidence {
             && u64::from(self.max_sdu_bytes) <= self.observed_bytes
             && (self.sdu_count != 0 || (self.observed_bytes == 0 && self.raw_len == 0 && self.max_sdu_bytes == 0))
             && (self.sdu_count == 0 || self.request_submitted_at_ms.is_some())
-            && self.vendor_values.iter().zip(VENDOR_UUIDS).all(|(value, uuid)| {
-                value.as_ref().is_none_or(|v| {
-                    v.uuid == uuid
-                        && usize::from(v.value.len) <= 64
-                        && (v.result == ReadResult::Ok) == v.failure.is_none()
+            && self.vendor_values.iter().zip(VENDOR_UUIDS).all(|(slot, uuid)| {
+                slot.as_ref().is_none_or(|value| {
+                    value.uuid == uuid
+                        && usize::from(value.value.len) <= 64
+                        && (value.result == ReadResult::Ok) == value.failure.is_none()
                 })
             })
     }
@@ -346,26 +591,83 @@ impl Evidence {
 
 /// Returns whether vendor `value` references a unique scoped readable declaration
 /// in exactly one freshly inventoried FFF1 service in `services`/`characteristics`.
+///
 /// This checks provenance only and never interprets the returned vendor bytes.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::identity::vendor_relationship;
+/// use dashboard_core::discovery::{
+///     Characteristic,
+///     InfoValue,
+///     Payload,
+///     ReadResult,
+///     Service,
+///     Uuid,
+/// };
+/// let ids = Uuid::from_wire(&[0xF1, 0xFF]).zip(Uuid::from_wire(&[0x81, 0]));
+/// assert!(ids.is_some(), "two short UUIDs");
+/// if let Some((service, vendor)) = ids {
+///     let services = [Service {
+///         start: 1,
+///         end: 8,
+///         uuid: service,
+///     }];
+///     let mut entry = Characteristic {
+///         service_start: 1,
+///         declaration: 2,
+///         handle: 3,
+///         properties: 2,
+///         uuid: vendor,
+///     };
+///     let read = InfoValue {
+///         service_start: 1,
+///         handle: 3,
+///         uuid: 0x81,
+///         value: Payload::new(b"id"),
+///         result: ReadResult::Ok,
+///         failure: None,
+///         elapsed_ms: 2,
+///     };
+///     assert!(
+///         vendor_relationship(&read, &services, &[entry]),
+///         "unique readable handle"
+///     );
+///     entry.properties = 0;
+///     assert!(
+///         !vendor_relationship(&read, &services, &[entry]),
+///         "missing read property"
+///     );
+/// }
+/// ```
+#[must_use = "Verify the handle and service before accepting vendor bytes."]
+#[inline]
 pub fn vendor_relationship(
     value: &InfoValue,
     services: &[Service],
     characteristics: &[Characteristic],
 ) -> bool {
     VENDOR_UUIDS.contains(&value.uuid)
-        && services.iter().filter(|s| s.uuid.short() == Some(0xFFF1)).count() == 1
         && services
             .iter()
-            .any(|s| s.start == value.service_start && s.uuid.short() == Some(0xFFF1))
-        && characteristics
-            .iter()
-            .filter(|c| c.service_start == value.service_start && c.uuid.short() == Some(value.uuid))
+            .filter(|service| service.uuid.short() == Some(0xFFF1))
             .count()
             == 1
-        && characteristics.iter().any(|c| {
-            c.service_start == value.service_start
-                && c.handle == value.handle
-                && c.uuid.short() == Some(value.uuid)
-                && c.properties & 2 != 0
+        && services
+            .iter()
+            .any(|service| service.start == value.service_start && service.uuid.short() == Some(0xFFF1))
+        && characteristics
+            .iter()
+            .filter(|characteristic| {
+                characteristic.service_start == value.service_start && characteristic.uuid.short() == Some(value.uuid)
+            })
+            .count()
+            == 1
+        && characteristics.iter().any(|characteristic| {
+            characteristic.service_start == value.service_start
+                && characteristic.handle == value.handle
+                && characteristic.uuid.short() == Some(value.uuid)
+                && characteristic.properties & 2 != 0
         })
 }
