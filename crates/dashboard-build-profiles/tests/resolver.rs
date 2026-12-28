@@ -538,6 +538,7 @@ mod tests {
         assert_eq!(profiles.len(), 8, "eight named selections");
         for (profile, case) in profiles.iter().zip(CASES) {
             assert_eq!(profile.id, case.0, "selection identity");
+            assert_eq!(case.0.profile(), profile, "lookup matches every catalogue field");
             assert_eq!(
                 (profile.requested_cpu_hz, profile.requested_spi_hz, profile.voltage),
                 (case.1, case.2, case.3),

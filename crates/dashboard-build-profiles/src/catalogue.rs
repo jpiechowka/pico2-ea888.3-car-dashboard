@@ -283,11 +283,24 @@ pub const fn catalogue() -> &'static [Profile] { &PROFILES }
 impl ProfileId {
     /// Return the canonical entry for this ID in constant time.
     ///
-    /// Stock keeps its 62.5 MHz request even though the divider yields 37.5 MHz.
-    /// See [`named_profiles_match_independent_clock_table`][test].
+    /// This returns a request, without resolving the divider, authorizing an
+    /// Expert clock or changing hardware. Use [`crate::resolve()`] for actual rates.
     ///
-    /// [test]: https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-build-profiles/tests/resolver.rs
-    pub(super) const fn profile(self) -> &'static Profile {
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_build_profiles::ProfileId;
+    ///
+    /// let stock = ProfileId::Stock.profile();
+    /// assert_eq!(stock.requested_spi_hz, 62_500_000, "requested SPI ceiling");
+    /// assert!(
+    ///     ProfileId::Cpu280Spi70.profile().requires_expert,
+    ///     "Expert gate"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "use the matching profile metadata for this selection"]
+    pub const fn profile(self) -> &'static Profile {
         match self {
             Self::Stock => &PROFILES[0],
             Self::Cpu132Spi66 => &PROFILES[1],

@@ -17,6 +17,29 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{BoundedVec, CapacityProvenance, DeviceId, Error, SessionId, Sha256, Text, Wire, serialized_bound};
+
+/// Return whether `serial` has the syntax Studio accepts as one picotool selector.
+///
+/// Retain unsupported descriptors for display. Selection separately requires a
+/// bounded descriptor, a complete scan and a unique match. A match never grants
+/// permission to inspect, transfer or reboot.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_helper_protocol::serial_supported;
+///
+/// assert!(serial_supported("1234AB"), "printable selector");
+/// assert!(!serial_supported("-device"), "option-like selector");
+/// assert!(!serial_supported("1\n2"), "embedded control");
+/// assert!(!serial_supported(""), "missing selector");
+/// ```
+#[inline]
+#[must_use = "check the selector before enabling a device action"]
+pub fn serial_supported(serial: &str) -> bool {
+    !serial.is_empty() && serial.is_ascii() && !serial.starts_with('-') && !serial.chars().any(char::is_control)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 /// Selectability of a USB descriptor observation; not board authenticity or application health.
