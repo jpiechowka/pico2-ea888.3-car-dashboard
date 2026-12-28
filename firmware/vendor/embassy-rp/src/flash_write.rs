@@ -1,6 +1,6 @@
-//! Pure admission for the RP235x no-padding program path; no pointers are dereferenced.
-//! The source contract intentionally admits only lower512KiB SRAM, matching this
-//! application's buffers; it does not claim to cover all RP235x SRAM or its aliases.
+//! Pure admission for `RP235x` page programs. No pointers are dereferenced.
+//!
+//! Only the lower 512 KiB of SRAM are admitted. Aliases and scratch banks are excluded.
 
 /// Flash program-page size in bytes, shared with the public HAL constant.
 pub(crate) const PAGE_BYTES: usize = 256;
@@ -14,12 +14,14 @@ pub(crate) enum RamWriteError {
     Unaligned,
 }
 
-/// Checks physical flash `offset` alignment, nonzero byte `length`, and the complete
-/// source extent at `address` within [0x20000000,0x20080000). Returns unit on success,
-/// Empty input returns OutOfBounds first, then invalid page geometry returns Unaligned,
-/// then a source-range/overflow failure returns OutOfBounds.
-/// Source-byte alignment is unrestricted. The caller must separately validate flash
-/// capacity and derive address/length from the actual live slice, never caller metadata.
+/// Accepts whole pages at flash byte `offset` sourced from `length` bytes at SRAM `address`.
+///
+/// The caller checks flash capacity and derives both source arguments from a live slice.
+/// Byte alignment suffices for the source.
+///
+/// # Errors
+/// Empty input gives `OutOfBounds` before alignment checks. Invalid page geometry
+/// gives `Unaligned`, then overflow or data outside `[0x20000000,0x20080000)` gives `OutOfBounds`.
 pub(crate) fn check_ram_write(
     offset: u32,
     length: usize,
@@ -28,7 +30,9 @@ pub(crate) fn check_ram_write(
     if length == 0 {
         return Err(RamWriteError::OutOfBounds);
     }
-    if !(offset as usize).is_multiple_of(PAGE_BYTES) || !length.is_multiple_of(PAGE_BYTES) {
+    if !usize::try_from(offset).is_ok_and(|value| value.is_multiple_of(PAGE_BYTES))
+        || !length.is_multiple_of(PAGE_BYTES)
+    {
         return Err(RamWriteError::Unaligned);
     }
     if !(0x2000_0000..0x2008_0000).contains(&address) || address.checked_add(length).is_none_or(|end| end > 0x2008_0000)

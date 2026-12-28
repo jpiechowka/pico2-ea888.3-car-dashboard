@@ -31,7 +31,7 @@ use embassy_rp::pac::pads::vals::VoltageSelect;
 use embassy_rp::peripherals::FLASH;
 use embassy_rp::{Peri, pac, rom_data};
 
-#[derive(Clone, Copy, Debug, defmt::Format)]
+#[derive(Clone, Copy, Debug)]
 /// Rejected precondition or underlying HAL failure; rejection does not authorize retry without rechecking.
 ///
 /// # Examples
@@ -80,6 +80,35 @@ pub enum Error {
         FlashError,
     ),
 }
+// Keep the diagnostic spelling and both payloads without the derive's
+// unreachable formatter and its generated module-path indexing. Use the
+// supported writer API, never the macro's private tag or data encoders.
+impl defmt::Format for Error {
+    /// Writes one flash error to `fmt`, preserving JEDEC byte order or the HAL cause.
+    /// No flash access, allocation or second attempt occurs during formatting.
+    ///
+    /// See the [defmt formatter contract](https://defmt.ferrous-systems.com/format).
+    #[inline]
+    fn format(
+        &self,
+        fmt: defmt::Formatter<'_>,
+    ) {
+        match *self {
+            Self::DebugBuild => defmt::write!(fmt, "DebugBuild"),
+            Self::Context => defmt::write!(fmt, "Context"),
+            Self::Configuration => defmt::write!(fmt, "Configuration"),
+            Self::Mapping => defmt::write!(fmt, "Mapping"),
+            Self::Identity(bytes) => defmt::write!(fmt, "Identity({=?})", bytes),
+            Self::Unqualified => defmt::write!(fmt, "Unqualified"),
+            Self::Busy => defmt::write!(fmt, "Busy"),
+            Self::Range => defmt::write!(fmt, "Range"),
+            Self::RamBuffer => defmt::write!(fmt, "RamBuffer"),
+            Self::Permit => defmt::write!(fmt, "Permit"),
+            Self::Hardware(cause) => defmt::write!(fmt, "Hardware({=?})", cause),
+        }
+    }
+}
+
 impl From<FlashError> for Error {
     /// Returns `error` wrapped as a hardware failure without changing its cause.
     #[inline]

@@ -13,7 +13,7 @@ pub(crate) fn set_enable(
 }
 
 /// Returns hardware enable bits after applying `values` for `mask` to `current`.
-/// Unselected state machines are preserved; executing a batch does not consume its requests.
+/// The setter keeps `values` zero outside `mask`, preserving unselected machines on every application.
 pub(crate) fn apply_enable(
     current: u8,
     mask: u8,
@@ -25,9 +25,12 @@ pub(crate) fn apply_enable(
 #[cfg(test)]
 /// Last-request ordering, state-machine independence and persistent batch semantics.
 mod tests {
-    use super::*;
+    use super::{apply_enable, set_enable};
 
     /// Both transition directions and repeated requests obey the latest value.
+    ///
+    /// # Panics
+    /// The selected bit must reflect the second request.
     #[test]
     fn latest_request_wins_in_both_directions() {
         for requests in [[true, false], [false, true], [true, true], [false, false]] {
@@ -41,6 +44,9 @@ mod tests {
     }
 
     /// Updating one machine preserves earlier requests for others and untouched hardware bits.
+    ///
+    /// # Panics
+    /// Updating one machine must leave all unrelated enables intact.
     #[test]
     fn state_machines_are_independent() {
         let (mut mask, mut values) = (0, 0);
@@ -53,6 +59,9 @@ mod tests {
     }
 
     /// Execution preserves requests for reuse while subsequent setters can reverse them.
+    ///
+    /// # Panics
+    /// Repeated execution and later edits must retain their intended effects.
     #[test]
     fn execution_and_reuse_keep_requests_editable() {
         let (mut mask, mut values) = (0, 0);
