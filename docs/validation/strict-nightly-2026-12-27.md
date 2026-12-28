@@ -852,10 +852,10 @@ destination paths and accepts native OS strings.
 | Root tests with all features | 2,744 native and rustdoc harness passes, including negative examples. The joined graph exposed an ambiguous empty-slice assertion in the collection example. |
 | Core | 1,905 in all-feature release and 1,900 without defaults. Wasm all-feature check passed. |
 | Host validation | 925 passes per outline and 152 benchmark smoke cases. |
-| Studio | 473 native and 767 doctest results including three compile-fail checks. Wasm normal and browser-test builds passed. All 12 isolated Edge groups passed before the final documentation and descriptor changes. The startup error screen was not forced. |
+| Studio | 474 native and 767 doctest results including three compile-fail checks. Wasm normal and browser-test builds passed. All 12 isolated Edge groups passed again after the restore fix. Owner exhaustion was tested natively, without forcing a browser counter overflow. |
 | Studio examples | The strict expanded pass checked 766 examples. Their compiled and displayed hashes matched after adding the separately tested descriptor construction rejection. |
 | Windows helper | All-target Clippy and 150 tests passed per profile. All 68 examples passed strict Clippy, with 66 executed and two USB examples compile-only. |
-| Documentation | Source inventory after comment review counted 25,727 items in 780 files, with no missing structural contracts. This does not prove executable coverage. |
+| Documentation | Source inventory after comment review counted 25,729 items in 780 files, with no missing structural contracts. This does not prove executable coverage. |
 | Python | All 188 files passed Ruff lint, format and strict Mypy. Per interpreter mode, 132 focused tests passed and one distinct short-path case skipped. |
 | Formatting | Pinned rustfmt passed all five workspaces. |
 
@@ -903,7 +903,7 @@ controls rejected 336 mutations and 24 raw changes to frame sizes. Replay
 of 26 archived controls preserved all 23 positives and the same three
 historical rejections. An ELF check cannot resolve every indirect call.
 
-Four new dashboard captures at `a6eea51d` matched all 676 source inputs
+Four dashboard captures repeated at `62b490c2` matched all 676 source inputs
 and five generated files per archive and rejected 98 altered artifacts each.
 
 | Build | Static / headroom B | Core 1 constructor / runtime B | Dashboard / radio B |
@@ -949,3 +949,19 @@ Studio benchmarks. Independent checks rejected 26 altered receipts and
 seven invalid generator or completion cases. Running the examples audit
 without a matching test receipt still cannot establish private scenarios.
 These replays do not establish full matrix acceptance.
+
+### Restore boundary and remaining blockers
+
+The [restore regression](../../configurator/src/transactions.rs) reproduced
+an invalid selection consuming the last available editor identity. Both
+draft and complete-project restores now check the view and widget before
+issuing an owner. The last valid restore succeeds, the next fails explicitly
+and the recovered editor can still export. The browser reports identity
+exhaustion separately from invalid project data and preserves the conflict
+barrier. The native regression uses a local issuer at its limit.
+
+The fresh Windows prerequisites also passed at `d1c454b0`. A separate
+eight-job downstream run passed the core tests and helper Clippy. It failed
+on hidden projection documentation, host Clippy, both Studio targets and
+both ARM graphs. The two ARM runs stop at the same library. Successful
+source inventory and rustdoc rendering do not clear those failures.
