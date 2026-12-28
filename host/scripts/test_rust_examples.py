@@ -1,5 +1,6 @@
 """Regression controls for the expanded API and executable documentation guard."""
 
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -47,22 +48,34 @@ class CodeTests(unittest.TestCase):
                 ],
             }
         )
-        guard.verify_negative(case, error)
         missing_note_text = json.loads(error)
         missing_note_text["children"][0]["spans"][0]["text"] = []
-        for invalid in (
-            json.dumps(missing_note_text),
-            error.replace("Switching", "Other"),
-            error.replace("impl(self)", "impl(crate)"),
-            error.replace("trait restricted here", "other note"),
-            error.replace("dashboard_core", "elsewhere"),
-            error.replace("true", "false"),
-            error + "\n" + error,
-            "",
-        ):
-            with self.assertRaisesRegex(ValueError, "expected|unexpected"):
-                guard.verify_negative(case, invalid)
-        self.assertFalse(guard.restricted_provider(case.name.replace("Owner", "State"), case.code))
+        for owner in ("acquisition", "measurements"):
+            provider = replace(case, name=case.name.replace("acquisition::", owner + "::"))
+            guard.verify_negative(provider, error)
+            for invalid in (
+                json.dumps(missing_note_text),
+                error.replace("Switching", "Other"),
+                error.replace("impl(self)", "impl(crate)"),
+                error.replace("trait restricted here", "other note"),
+                error.replace("dashboard_core", "elsewhere"),
+                error.replace("true", "false"),
+                error + "\n" + error,
+                "",
+            ):
+                with self.assertRaisesRegex(ValueError, "expected|unexpected"):
+                    guard.verify_negative(provider, invalid)
+            for wrong in (
+                replace(provider, name=provider.name.replace("Owner", "State")),
+                replace(provider, name=provider.name.replace("acquisition.rs", "measurements.rs")),
+                replace(provider, name=provider.name.replace(owner + "::", "other::")),
+                replace(provider, name=provider.name.replace(owner + "::", owner + "::child::")),
+                replace(provider, code=provider.code.replace("acquisition::", "measurements::")),
+                replace(provider, code=provider.code.replace("Switching", "Other")),
+            ):
+                self.assertFalse(guard.restricted_provider(wrong.name, wrong.code))
+                with self.assertRaisesRegex(ValueError, "unexpected"):
+                    guard.verify_negative(wrong, error)
 
     def test_owner_requires_the_receiver_of_the_observed_call(self) -> None:
         item = guard.Contract(
@@ -550,6 +563,12 @@ class PinnedRustdocTests(unittest.TestCase):
 
     def test_workspace_provider_note_and_package_relative_examples(self) -> None:
         """Recover the declaration span without relocating ordinary snippet inputs."""
+        for module in ("acquisition", "measurements"):
+            with self.subTest(module=module):
+                self.check_provider_workspace(module)
+
+    def check_provider_workspace(self, module: str) -> None:
+        """Compile the original declaration and the renamed module at the same source path."""
         with tempfile.TemporaryDirectory(prefix="rustdoc-provider-") as directory:
             root = Path(directory)
             member = root / "crates/dashboard-core"
@@ -564,8 +583,15 @@ class PinnedRustdocTests(unittest.TestCase):
                 MANIFEST.replace('"docprobe"', '"dashboard-core"').replace("[workspace]", ""),
                 encoding="utf-8",
             )
+            declaration = (
+                "pub mod acquisition;\n"
+                if module == "acquisition"
+                else '#[path = "acquisition.rs"]\npub mod measurements;\n'
+                "#[doc(inline)]\npub use self::measurements as acquisition;\n"
+            )
             (source / "lib.rs").write_text(
-                "#![feature(impl_restriction)]\npub mod acquisition;\n", encoding="utf-8"
+                "#![feature(impl_restriction)]\n" + declaration,
+                encoding="utf-8",
             )
             (source / "acquisition.rs").write_text(
                 "pub impl(self) trait ConfigurationHandle {\n}\n", encoding="utf-8"
@@ -590,7 +616,7 @@ class PinnedRustdocTests(unittest.TestCase):
             }
             direct = built_units(tools, root, target, env, package, "dashboard_core")
             provider = guard.Doctest(
-                "crates/dashboard-core/src/acquisition.rs - acquisition::AcquisitionOwner (line 1)",
+                f"crates/dashboard-core/src/acquisition.rs - {module}::AcquisitionOwner (line 1)",
                 "use dashboard_core::acquisition::ConfigurationHandle;\n"
                 "struct Switching;\nimpl ConfigurationHandle for Switching {\n}",
                 "compile_fail",

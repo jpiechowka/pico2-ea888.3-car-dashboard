@@ -17,14 +17,18 @@
 #![feature(negative_impls)]
 // Preserve the const freshness API while widening shared schema caps without casts.
 #![feature(const_convert, const_trait_impl)]
-// Restrict configuration providers to the acquisition module. The public
+// Restrict configuration providers to the measurements module. The public
 // trait remains usable as a bound without exposing a private supertrait.
 #![feature(impl_restriction)]
 
 #[cfg(feature = "alloc")]
 extern crate alloc;
 
-pub mod acquisition;
+#[path = "acquisition.rs"]
+pub mod measurements;
+/// Sensor acquisition owners and published snapshots. Preserve the original import and documentation path.
+#[doc(inline)]
+pub use self::measurements as acquisition;
 pub mod alarms;
 pub mod backlight;
 pub mod ble;

@@ -105,10 +105,10 @@ ROOT_SUITES = {
         "canyonero": 26,
         "diagnostic_labels": 3,
         "discovery": 22,
-        "discovery_evidence": 4,
+        "discovery_evidence": 7,
         "discovery_failures": 12,
         "discovery_identity": 9,
-        "discovery_render": 9,
+        "discovery_render": 10,
         "history_timing": 3,
         "ignition": 11,
         "ignition_warnings": 12,
@@ -117,7 +117,7 @@ ROOT_SUITES = {
     },
     "dashboard-helper-protocol": {"lib": 0, "diagnostics": 3, "setup": 12, "wire": 10},
     "dashboard-provenance": {"lib": 4, "main": 0, "cli": 1, "verification": 13},
-    "dashboard-startup-tools": {"lib": 1, "conversion": 17, "generated_formats": 1, "gif_lzw": 1},
+    "dashboard-startup-tools": {"lib": 1, "conversion": 26, "generated_formats": 1, "gif_lzw": 1},
 }
 CONFIG_WITHOUT_JSON = {
     "lib": 3,

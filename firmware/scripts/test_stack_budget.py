@@ -673,6 +673,31 @@ class StackBudget(unittest.TestCase):
         with self.assertRaises(AssertionError):
             configuration_frames(moved | {original: (0x31000001, 10, 1)}, sizes | {0x31000000: 0})
 
+    def test_measurement_snapshot_is_one_exact_pico_specialization(self) -> None:
+        """Only the observed emission can occupy the same required configuration boundary."""
+        functions, sizes = self.december_fixture()
+        original = next(name for name in functions if "AcquisitionOwner" in name)
+        record = functions.pop(original)
+        measured = original.replace("11acquisition", "12measurements").removesuffix("B7_")
+        owner = measured + "CsExample_5pico2"
+        current = functions | {owner: record}
+        self.assertEqual(configuration_frames(current, sizes), 5048)
+        for invalid in (
+            measured + "B7_",
+            measured + "Cs_5pico2",
+            measured + "CsExample_5other",
+            original.replace("NtCs", "NtCs_", 1),
+            owner + ".1",
+            owner.replace("12measurements", "11measurements"),
+            owner.replace("12measurements", "12measurementx"),
+            owner.replace("Ms8_", "Ms7_"),
+            owner.replace("NtB5_", "NtB6_"),
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(AssertionError):
+                configuration_frames(functions | {invalid: record}, sizes)
+        with self.assertRaisesRegex(AssertionError, "ambiguous config helper"):
+            configuration_frames(current | {original: (0x31000001, 10, 1)}, sizes | {0x31000000: 0})
+
     def test_december_snapshot_tail_uses_exact_state_and_not_a_linking_call(self) -> None:
         """Preserve the 10-byte load and B.W, including its resolved target after relocation."""
         from image_test_support import ImageFixture
@@ -681,13 +706,14 @@ class StackBudget(unittest.TestCase):
         functions, _ = self.december_fixture()
         original = next(name for name in functions if "AcquisitionOwner" in name)
         core = original.split("_14dashboard_core", 1)[0].split("_NtCs", 1)[1]
-        state = f"_RNvMs4_NtCs{core}_14dashboard_core11acquisitionNtB5_16AcquisitionState8snapshot"
         base = 0x10000000
-        for suffix, displacement, branch in (
-            ("B7_", 2, "00f001b8"),
-            ("CsExample_5pico2", 0x29196, "29f0cbb8"),
+        for module, suffix, displacement, branch in (
+            ("11acquisition", "B7_", 2, "00f001b8"),
+            ("11acquisition", "CsExample_5pico2", 0x29196, "29f0cbb8"),
+            ("12measurements", "CsExample_5pico2", 0x21906, "21f083bc"),
         ):
-            name = original.removesuffix("B7_") + suffix
+            state = f"_RNvMs4_NtCs{core}_14dashboard_core{module}NtB5_16AcquisitionState8snapshot"
+            name = original.replace("11acquisition", module).removesuffix("B7_") + suffix
             destination = base + 10 + displacement
             size = destination - base + 2174
             text = (1, 1, 6, base, 0, size, 0, 0, 8, 0)
@@ -701,7 +727,27 @@ class StackBudget(unittest.TestCase):
             image.functions[publish] = (base + size + 1, 4, 0)
             sizes = {base: 0, destination: 4208}
             _check_snapshot_tail(image, sizes)
+            other = "11acquisition" if module == "12measurements" else "12measurements"
+            mixed = state.replace(module, other)
+            image.functions[mixed] = image.functions.pop(state)
+            with self.assertRaisesRegex(AssertionError, "state snapshot"):
+                _check_snapshot_tail(image, sizes)
+            image.functions[state] = image.functions[mixed]
+            with self.assertRaisesRegex(AssertionError, "state snapshot"):
+                _check_snapshot_tail(image, sizes)
+            del image.functions[mixed]
+            if module == "12measurements":
+                impostor = name.removesuffix(suffix) + "B7_"
+                image.functions[impostor] = image.functions.pop(name)
+                with self.assertRaisesRegex(AssertionError, "snapshot owner"):
+                    _check_snapshot_tail(image, sizes)
+                image.functions[name] = image.functions.pop(impostor)
             if suffix.startswith("Cs"):
+                unexpected = publish.replace("CsExample_", "CsOther_")
+                image.functions[unexpected] = image.functions[publish]
+                with self.assertRaisesRegex(AssertionError, "publisher"):
+                    _check_snapshot_tail(image, sizes)
+                del image.functions[unexpected]
                 impostor = name.replace("CsExample_", "CsWrong_")
                 image.functions[impostor] = image.functions.pop(name)
                 with self.assertRaisesRegex(AssertionError, "publisher"):

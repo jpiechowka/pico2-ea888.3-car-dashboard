@@ -176,16 +176,25 @@ def startup_frames(functions: FunctionTable, sizes: FrameSizes) -> tuple[set[str
 _ELEMENT = "_RINvYINtNtNtCs_8postcard2de12deserializer9SeqAccessNtNtB8_7flavors5SliceENtNtCs_10serde_core2de9SeqAccess12next_element"
 _FIELD = "_RINvXs5_NtNtCs_8postcard3ser10serializerQINtB6_10SerializerNtNtCs_16dashboard_config5codec7CompareENtNtCs_10serde_core3ser15SerializeStruct15serialize_field"
 _NEXT = "_RINvNtNtCs_16dashboard_config5codec15decode_in_place4next"
-# Rust v0 places the same borrowed snapshot specialization in either the
-# defining crate (back-reference B7_) or the pico2 codegen unit. Require
-# one identity after normalization and inspect its actual tail at admission.
+# The original borrowed snapshot was emitted by its defining crate (B7_)
+# or pico2. The measurements module has only been observed in pico2.
+# Match the raw owner before normalizing the single configuration boundary.
 _SNAPSHOT_BASE = "_RNvMs8_NtCs_14dashboard_core11acquisitionINtB5_16AcquisitionOwnerRNtNtCs_16dashboard_config8validate15ValidatedConfigE8snapshot"
 _SNAPSHOT_OWNER = re.compile(
-    r"_RNvMs8_Nt(?P<dashboard>Cs[A-Za-z0-9]+_14dashboard_core)11acquisitionINtB5_16AcquisitionOwner"
+    r"_RNvMs8_Nt(?P<dashboard>Cs[A-Za-z0-9]+_14dashboard_core)"
+    r"(?P<module>11acquisition|12measurements)INtB5_16AcquisitionOwner"
     r"RNtNt(?P<config>Cs[A-Za-z0-9]+_16dashboard_config)8validate15ValidatedConfigE8snapshot"
     r"(?:B7_|(?P<pico>Cs[A-Za-z0-9]+_5pico2))"
 )
 _STATE_SNAPSHOT = "16AcquisitionState8snapshot"
+
+
+def _snapshot_owner(name: str) -> re.Match[str] | None:
+    """Return only a reviewed module and emitter pair for this exact Rust v0 symbol."""
+    match = _SNAPSHOT_OWNER.fullmatch(name)
+    if match is not None and match["module"] == "12measurements" and match["pico"] is None:
+        return None
+    return match
 
 
 def _check_snapshot_tail(elf: InspectableImage, sizes: FrameSizes) -> None:
@@ -193,14 +202,16 @@ def _check_snapshot_tail(elf: InspectableImage, sizes: FrameSizes) -> None:
     owners = [name for name in elf.functions if "AcquisitionOwner" in name and "8snapshot" in name]
     require(len(owners) == 1, "missing or ambiguous owner snapshot")
     owner = owners[0]
-    match = _SNAPSHOT_OWNER.fullmatch(owner)
+    match = _snapshot_owner(owner)
     if match is None:
         raise AssertionError("unreviewed snapshot owner")
     if match["pico"] is not None:
         publisher = f"_RNvNtNt{match['pico']}{_PUBLISH}"
-        require(publisher in elf.functions, "snapshot emitter differs from its publisher")
-    target = f"_RNvMs4_Nt{match['dashboard']}11acquisitionNtB5_{_STATE_SNAPSHOT}"
-    require(target in elf.functions, "missing matching state snapshot")
+        publishers = [name for name in elf.functions if "5pico2" + _PUBLISH in name]
+        require(publishers == [publisher], "snapshot emitter differs from its publisher")
+    target = f"_RNvMs4_Nt{match['dashboard']}{match['module']}NtB5_{_STATE_SNAPSHOT}"
+    states = [name for name in elf.functions if "AcquisitionState" in name and "8snapshot" in name]
+    require(states == [target], "missing or ambiguous matching state snapshot")
     source, length, _ = elf.functions[owner]
     destination, body, _ = elf.functions[target]
     require(
@@ -639,7 +650,7 @@ def _check_paired_emitters(
     image: InspectableImage | None,
 ) -> None:
     """Bind b/h/t/u copies to the linked publisher, backend and library crates."""
-    snapshots = [m for name in functions if (m := _SNAPSHOT_OWNER.fullmatch(name))]
+    snapshots = [m for name in functions if (m := _snapshot_owner(name))]
     if len(snapshots) != 1 or snapshots[0]["pico"] is None:
         raise AssertionError(f"unreviewed or missing {backend} formatter snapshot publisher")
     snapshot = snapshots[0]
@@ -748,7 +759,8 @@ def _december_configuration_frames(
     for name, (entry, length, _) in functions.items():
         primitive = _PRIMITIVE_TAG.search(name)
         identity = re.sub(r"Cs[A-Za-z0-9]+_", "Cs_", name)
-        if identity == _SNAPSHOT_BASE + "Cs_5pico2":
+        if "AcquisitionOwner" in name and "8snapshot" in name:
+            require(_snapshot_owner(name) is not None, "unreviewed snapshot owner")
             identity = _SNAPSHOT_BASE + "B7_"
         shared_name = identity.split(".", 1)[0]
         if (

@@ -640,7 +640,8 @@ def restricted_provider(name: str, code: str) -> bool:
     location = name.replace("\\", "/")
     return (
         re.fullmatch(
-            r"(?:.*[/])?src/acquisition\.rs - acquisition::AcquisitionOwner(?:<[^>]+>)? \(line \d+\)",
+            r"(?:.*[/])?src/acquisition\.rs - (?:acquisition|measurements)::"
+            r"AcquisitionOwner(?:<[^>]+>)? \(line \d+\)",
             location,
         )
         is not None
