@@ -1191,10 +1191,18 @@ def strict_snippets(
                 if case.returns_result:
                     source += f" -> Result<(), impl {fmt_alias}::Debug>"
                 source += " {\n" + case.code + "\n}\n"
+            # Cargo records this trait declaration relative to the workspace.
+            # Rustc needs that base to populate the external note's source text.
+            # Keep package-relative inputs and CARGO_MANIFEST_DIR for other cases.
+            provider = (
+                case.negative
+                and not re.search(r"\bE\d{4}\b", case.info)
+                and restricted_provider(case.name, case.code)
+            )
             err = tools.run(
                 [*flags, *imports, "--out-dir", directory, "--crate-name", "doc_example", "-"],
                 source=source,
-                cwd=path,
+                cwd=workspace if provider else path,
                 expected=case.negative,
                 env=env,
             )

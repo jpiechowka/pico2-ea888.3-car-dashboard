@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import rust_examples as guard
 from owned_process import run_bounded
@@ -47,7 +48,10 @@ class CodeTests(unittest.TestCase):
             }
         )
         guard.verify_negative(case, error)
+        missing_note_text = json.loads(error)
+        missing_note_text["children"][0]["spans"][0]["text"] = []
         for invalid in (
+            json.dumps(missing_note_text),
             error.replace("Switching", "Other"),
             error.replace("impl(self)", "impl(crate)"),
             error.replace("trait restricted here", "other note"),
@@ -437,6 +441,92 @@ pub use internal::{Decode as FrameReader, Header};
 
 class PinnedRustdocTests(unittest.TestCase):
     """Run isolated controls without relying on any prebuilt project artifact."""
+
+    def test_workspace_provider_note_and_package_relative_examples(self) -> None:
+        """Recover the declaration span without relocating ordinary snippet inputs."""
+        with tempfile.TemporaryDirectory(prefix="rustdoc-provider-") as directory:
+            root = Path(directory)
+            member = root / "crates/dashboard-core"
+            source = member / "src"
+            source.mkdir(parents=True)
+            (root / "Cargo.toml").write_text(
+                '[workspace]\nresolver = "3"\nmembers = ["crates/dashboard-core"]\n',
+                encoding="utf-8",
+            )
+            manifest = member / "Cargo.toml"
+            manifest.write_text(
+                MANIFEST.replace('"docprobe"', '"dashboard-core"').replace("[workspace]", ""),
+                encoding="utf-8",
+            )
+            (source / "lib.rs").write_text(
+                "#![feature(impl_restriction)]\npub mod acquisition;\n", encoding="utf-8"
+            )
+            (source / "acquisition.rs").write_text(
+                "pub impl(self) trait ConfigurationHandle {\n}\n", encoding="utf-8"
+            )
+            (member / "marker.txt").write_text("package", encoding="utf-8")
+            env = {**os.environ, "CARGO_TARGET_DIR": str(root / "target")}
+            tools = guard.Tools()
+            details = tools.run(["rustdoc", "-Vv"], cwd=root, env=env)
+            (target,) = [row[6:] for row in details.splitlines() if row.startswith("host: ")]
+            built = tools.run(
+                ["cargo", "build", "--offline", "--target", target, "--message-format=json"],
+                cwd=root,
+                env=env,
+            )
+            logs = [json.loads(row) for row in built.splitlines()]
+            (artifact,) = [row for row in logs if row.get("reason") == "compiler-artifact"]
+            package: guard.Record = {
+                "name": "dashboard-core",
+                "id": artifact["package_id"],
+                "manifest_path": str(manifest),
+                "dependencies": [],
+            }
+            provider = guard.Doctest(
+                "crates/dashboard-core/src/acquisition.rs - acquisition::AcquisitionOwner (line 1)",
+                "use dashboard_core::acquisition::ConfigurationHandle;\n"
+                "struct Switching;\nimpl ConfigurationHandle for Switching {\n}",
+                "compile_fail",
+                True,
+                False,
+                (),
+            )
+            # Stdin has no source directory, so include the package fixture by
+            # its manifest path and check the actual compiler cwd separately.
+            marker = 'include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/marker.txt"))'
+            positive = guard.Doctest(
+                "member input",
+                f'let input = {marker};\nassert_eq!(input, "package");',
+                "",
+                False,
+                False,
+                (),
+            )
+            numbered = guard.Doctest(
+                "member mismatch",
+                f"let value: u8 = {marker};",
+                "compile_fail,E0308",
+                True,
+                False,
+                (),
+            )
+            with patch.object(tools, "run", wraps=tools.run) as run:
+                checked = guard.strict_snippets(
+                    tools,
+                    package,
+                    root,
+                    "dashboard_core",
+                    target,
+                    "2024",
+                    [],
+                    [provider, positive, numbered],
+                    logs,
+                )
+            self.assertEqual(checked, {provider.name, positive.name, numbered.name})
+            runs = [call for call in run.call_args_list if "source" in call.kwargs]
+            self.assertEqual([call.kwargs["cwd"] for call in runs], [root, member, member])
+            for call in runs:
+                self.assertEqual(call.kwargs["env"]["CARGO_MANIFEST_DIR"], str(member))
 
     def test_globs_export_members_without_publishing_the_private_parent(self) -> None:
         """Check effective visibility on real rustdoc JSON, including nested and aliased exports."""
