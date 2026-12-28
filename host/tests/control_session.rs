@@ -1092,6 +1092,9 @@ fn warning_feedback_remains_pending_until_result_and_never_confirms_reset() {
 }
 
 /// Replacing two views with the stock one cannot render the absent view's stale label.
+///
+/// # Panics
+/// Fails on invalid fixtures or an unexpected selection or feedback result.
 #[test]
 fn view_feedback_does_not_panic_or_relabel_an_absent_view() {
     let two = multi_config();

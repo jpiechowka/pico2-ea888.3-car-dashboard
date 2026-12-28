@@ -786,3 +786,16 @@ fn out_of_view_event_interrupts_snooze_without_overriding_current_view_scope() {
     assert_eq!(page.rules, 1);
     assert_eq!(page.lines()[0].as_str(), "OIL 0");
 }
+
+/// A stale row index must have no status text, including outside fixed storage.
+///
+/// # Panics
+/// Fails if any unavailable row yields text or triggers a bounds check.
+#[test]
+fn stale_warning_row_never_exposes_unrelated_status() {
+    use dashboard_host_validation::view_state::WarningPage;
+    let page = WarningPage::palette_sample(WarningColors::default(), false);
+    for row in [1_usize, 2, 3, usize::MAX] {
+        assert_eq!(page.status(row), "", "unavailable row {row}");
+    }
+}

@@ -90,6 +90,8 @@ text and status/page footers are clipped to a 216×136 panel in either orientati
 Remembered episodes retain their cylinder identities and unavailable status;
 they do not create fresh values. The same priority, latch, snooze and completed-page
 acknowledgment rules below apply to the group as one warning rule.
+A row outside the initialized warning list has an empty status. An earlier
+preview timestamp cannot replace the last accepted warning source.
 
 Dwell advances only with newly admitted measurements. Repainting or time with
 no data cannot confirm activation or clear. Priority sorts Critical, High,

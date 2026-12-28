@@ -1,41 +1,116 @@
 //! Core-0 view selection and wall-clock warning pages. No transport ownership.
-use dashboard_config::{ValidatedConfig, WarningMode, WarningScope};
+use core::str;
+
+use dashboard_config::{
+    IgnitionWarningPresentation,
+    MAX_WARNING_MESSAGE_BYTES,
+    MAX_WIDGETS,
+    Priority,
+    ValidatedConfig,
+    WarningMode,
+    WarningScope,
+    Widget,
+};
 
 use crate::acquisition::DashboardSnapshot;
-use crate::alarms::RuleIndex;
+use crate::alarms::{RuleIndex, Status};
 use crate::backlight::{Backlight, EncoderEffect};
 use crate::pages::Page;
 use crate::popup::Popup;
+use crate::warning_state::WarningEligibility;
 
 /// At most twenty printable ASCII bytes for bounded view/warning feedback.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::view_state::PopupText;
+/// assert_eq!(
+///     PopupText::new(""),
+///     Some(PopupText::EMPTY),
+///     "empty text is valid"
+/// );
+/// assert_eq!(PopupText::new("A\nB"), None, "control byte");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PopupText {
     /// Zero-filled backing storage; only the len prefix is displayed.
-    bytes: [u8; 20],
-    /// Initialized printable prefix length in0..=20 bytes.
+    bytes: [u8; MAX_WARNING_MESSAGE_BYTES],
+    /// Initialized printable prefix length in 0..=20 bytes.
     len: u8,
 }
 impl PopupText {
     /// Empty printable text with all backing bytes zero.
-    pub const EMPTY: Self = Self { bytes: [0; 20], len: 0 };
+    pub const EMPTY: Self = Self {
+        bytes: [0; MAX_WARNING_MESSAGE_BYTES],
+        len: 0,
+    };
 
-    /// Returns copied `text` when at most20bytes and every byte is printable ASCII
+    /// Returns copied `text` when at most 20 bytes and every byte is printable ASCII
     /// 32..=126, including empty input; otherwise None without truncation/replacement.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::view_state::PopupText;
+    /// assert!(
+    ///     PopupText::new("01234567890123456789").is_some(),
+    ///     "all 20 bytes fit"
+    /// );
+    /// assert_eq!(
+    ///     PopupText::new("012345678901234567890"),
+    ///     None,
+    ///     "no truncation"
+    /// );
+    /// ```
+    #[must_use = "reject labels outside the screen budget"]
+    #[inline]
     pub fn new(text: &str) -> Option<Self> {
-        if text.len() > 20 || !text.bytes().all(|c| (32..=126).contains(&c)) {
+        if text.len() > MAX_WARNING_MESSAGE_BYTES || !text.bytes().all(|byte| (32..=126).contains(&byte)) {
             return None;
         }
         let mut result = Self::EMPTY;
-        result.bytes[..text.len()].copy_from_slice(text.as_bytes());
-        result.len = text.len() as u8;
+        result.bytes.get_mut(..text.len())?.copy_from_slice(text.as_bytes());
+        result.len = u8::try_from(text.len()).ok()?;
         Some(result)
     }
 
     /// Returns the initialized printable prefix; private construction guarantees valid UTF-8 and bounds.
-    pub fn as_str(&self) -> &str { core::str::from_utf8(&self.bytes[..usize::from(self.len)]).expect("ASCII popup") }
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::view_state::PopupText;
+    /// let name = PopupText::new("Track");
+    /// assert_eq!(
+    ///     name.as_ref().map(PopupText::as_str),
+    ///     Some("Track"),
+    ///     "no padding"
+    /// );
+    /// ```
+    #[must_use = "render the initialized prefix"]
+    #[inline]
+    pub fn as_str(&self) -> &str {
+        self.bytes
+            .get(..usize::from(self.len))
+            .and_then(|prefix| str::from_utf8(prefix).ok())
+            .unwrap_or("--")
+    }
 }
 
 /// Named-view identity retained when leaving Dashboard; configuration defines ordering.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{default_config, validate};
+/// use dashboard_core::view_state::ViewSelection;
+/// let admission = validate(default_config());
+/// assert!(admission.is_ok(), "admit stock views");
+/// if let Ok(config) = admission {
+///     assert_eq!(ViewSelection::new(&config).id(), 1, "stock view ID");
+/// }
+/// ```
 #[derive(Debug, Clone, Copy)]
 pub struct ViewSelection {
     /// Configured view ID, not its position in the view list.
@@ -43,18 +118,77 @@ pub struct ViewSelection {
 }
 impl ViewSelection {
     /// Returns `config`'s validated boot view selection.
-    pub fn new(config: &ValidatedConfig) -> Self {
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{default_config, validate};
+    /// use dashboard_core::view_state::ViewSelection;
+    /// let admission = validate(default_config());
+    /// assert!(admission.is_ok(), "admit stock views");
+    /// if let Ok(config) = admission {
+    ///     let start = ViewSelection::new(&config);
+    ///     assert_eq!(start.id(), config.config().boot_view, "configured start");
+    /// }
+    /// ```
+    #[must_use = "retain the view across screen changes"]
+    #[inline]
+    pub const fn new(config: &ValidatedConfig) -> Self {
         Self {
             id: config.config().boot_view,
         }
     }
 
     /// Returns the retained configured view identifier.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{default_config, validate};
+    /// use dashboard_core::view_state::ViewSelection;
+    /// let admission = validate(default_config());
+    /// assert!(admission.is_ok(), "admit stock views");
+    /// if let Ok(config) = admission {
+    ///     let selected = ViewSelection::new(&config);
+    ///     assert!(
+    ///         config
+    ///             .config()
+    ///             .views
+    ///             .iter()
+    ///             .any(|entry| entry.id == selected.id()),
+    ///         "configured ID"
+    ///     );
+    /// }
+    /// ```
+    #[must_use = "use the ID instead of the vector position"]
+    #[inline]
     pub const fn id(&self) -> u8 { self.id }
 
     /// Rotates by signed `delta` through `config` view order only on Dashboard `page`.
     /// Returns whether the ID changed; other pages, absent current ID and full-cycle
     /// movement return false. Widened modulo arithmetic handles every i32 delta.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{default_config, validate};
+    /// use dashboard_core::pages::Page;
+    /// use dashboard_core::view_state::ViewSelection;
+    /// let admission = validate(default_config());
+    /// assert!(admission.is_ok(), "admit stock views");
+    /// if let Ok(config) = admission {
+    ///     let mut views = ViewSelection::new(&config);
+    ///     assert!(
+    ///         !views.rotate(&config, Page::Dashboard, i32::MIN),
+    ///         "one view wraps to itself"
+    ///     );
+    ///     assert!(
+    ///         !views.rotate(&config, Page::Debug, 1),
+    ///         "no rotation on Debug"
+    ///     );
+    /// }
+    /// ```
+    #[inline]
     pub fn rotate(
         &mut self,
         config: &ValidatedConfig,
@@ -65,12 +199,22 @@ impl ViewSelection {
             return false;
         }
         let views = &config.config().views;
-        let Some(index) = views.iter().position(|v| v.id == self.id) else {
+        let Some(index) = views.iter().position(|view| view.id == self.id) else {
             return false;
         };
-        let next = (index as i64 + i64::from(delta)).rem_euclid(views.len() as i64) as usize;
-        let changed = self.id != views[next].id;
-        self.id = views[next].id;
+
+        // View counts fit u8. Widen before adding the signed displacement so
+        // both extreme i32 values wrap in the configured order.
+        let next = i64::try_from(index)
+            .ok()
+            .and_then(|start| start.checked_add(i64::from(delta)))
+            .and_then(|offset| offset.checked_rem_euclid(i64::try_from(views.len()).ok()?))
+            .and_then(|position| views.get(usize::try_from(position).ok()?));
+        let Some(view) = next else {
+            return false;
+        };
+        let changed = self.id != view.id;
+        self.id = view.id;
         changed
     }
 
@@ -78,8 +222,27 @@ impl ViewSelection {
     /// A dark-screen rotation changes the selected view without waking it.
     /// `config` supplies view order, `backlight` receives shutdown/click effects,
     /// `delta` is signed rotation, `presses` the bounded click batch and `now`
-    /// monotonic milliseconds. Returns click-priority feedback and motion_applied only
+    /// monotonic milliseconds. Returns click-priority feedback and `motion_applied` only
     /// if changed motion was visible before clicks; a later wake cannot retroactively expose it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{default_config, validate};
+    /// use dashboard_core::backlight::Backlight;
+    /// use dashboard_core::view_state::ViewSelection;
+    /// let admission = validate(default_config());
+    /// assert!(admission.is_ok(), "admit stock views");
+    /// if let Ok(config) = admission {
+    ///     let mut views = ViewSelection::new(&config);
+    ///     let mut light = Backlight::new();
+    ///     let effect = views.encoder(&config, &mut light, 1, 1, 10);
+    ///     assert!(effect.press_applied, "click changes brightness");
+    ///     assert!(!effect.motion_applied, "only one view");
+    ///     assert_eq!(light.compare(), 5_000, "dim");
+    /// }
+    /// ```
+    #[inline]
     pub fn encoder(
         &mut self,
         config: &ValidatedConfig,
@@ -110,14 +273,15 @@ impl ViewSelection {
 /// # Examples
 ///
 /// ```
-/// use dashboard_core::view_state::WarningPage;
+/// use dashboard_core::view_state::{PopupText, WarningPage};
 ///
 /// let sample = WarningPage::palette_sample(dashboard_config::WarningColors::default(), true);
 /// assert_eq!(
-///     sample.lines().first().map(|line| line.as_str()),
-///     Some("COLOUR PREVIEW")
+///     sample.lines().first().map(PopupText::as_str),
+///     Some("COLOUR PREVIEW"),
+///     "only the palette sample"
 /// );
-/// assert_eq!(sample.rules, 0);
+/// assert_eq!(sample.rules, 0, "no rule ownership");
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WarningPage<const ROWS: usize = 3> {
@@ -151,8 +315,8 @@ impl WarningPage {
     /// use dashboard_core::view_state::WarningPage;
     ///
     /// let page = WarningPage::palette_sample(dashboard_config::WarningColors::default(), false);
-    /// assert_eq!(page.rules, 0);
-    /// assert!(!page.blink);
+    /// assert_eq!(page.rules, 0, "no live evidence");
+    /// assert!(!page.blink, "caller selected the dark phase");
     /// ```
     #[must_use = "the sample does not affect the live alarm engine"]
     #[inline]
@@ -162,7 +326,7 @@ impl WarningPage {
     ) -> Self {
         Self {
             lines: [
-                PopupText::new("COLOUR PREVIEW").expect("fixed label"),
+                PopupText::new("COLOUR PREVIEW").unwrap_or(PopupText::EMPTY),
                 PopupText::EMPTY,
                 PopupText::EMPTY,
             ],
@@ -199,11 +363,8 @@ impl WarningPage {
 
 impl<const ROWS: usize> WarningPage<ROWS> {
     /// Return the fixed ASCII status for zero-based `row`. Unused rows have
-    /// empty labels. Iterate over [`Self::lines`] to select initialized rows.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `row` is at least the storage capacity `ROWS`.
+    /// empty labels, as do indices outside the fixed storage. Iterate over
+    /// [`Self::lines`] to select initialized rows.
     ///
     /// # Examples
     ///
@@ -211,7 +372,8 @@ impl<const ROWS: usize> WarningPage<ROWS> {
     /// use dashboard_core::view_state::WarningPage;
     ///
     /// let page = WarningPage::palette_sample(dashboard_config::WarningColors::default(), false);
-    /// assert_eq!(page.status(0), "");
+    /// assert_eq!(page.status(0), "", "no live status");
+    /// assert_eq!(page.status(usize::MAX), "", "unavailable row");
     /// ```
     #[must_use = "the status belongs beside its own warning message"]
     #[inline]
@@ -219,7 +381,10 @@ impl<const ROWS: usize> WarningPage<ROWS> {
         &self,
         row: usize,
     ) -> &'static str {
-        self.statuses[row].text()
+        match self.statuses.split_at_checked(row) {
+            Some((_, &[status, ..])) if row < usize::from(self.count) => status.text(),
+            _ => "",
+        }
     }
 
     /// Returns stored warning-message rows, at most three. A dedicated cylinder
@@ -228,18 +393,19 @@ impl<const ROWS: usize> WarningPage<ROWS> {
     /// # Examples
     ///
     /// ```
-    /// use dashboard_core::view_state::WarningPage;
+    /// use dashboard_core::view_state::{PopupText, WarningPage};
     ///
     /// let page = WarningPage::palette_sample(dashboard_config::WarningColors::default(), false);
-    /// assert_eq!(page.lines().len(), 1);
+    /// assert_eq!(page.lines().len(), 1, "one initialized message");
     /// assert_eq!(
-    ///     page.lines().first().map(|line| line.as_str()),
-    ///     Some("COLOUR PREVIEW")
+    ///     page.lines().first().map(PopupText::as_str),
+    ///     Some("COLOUR PREVIEW"),
+    ///     "only the palette sample"
     /// );
     /// ```
     #[must_use = "each stored row has its own status label"]
     #[inline]
-    pub fn lines(&self) -> &[PopupText] { &self.lines[..usize::from(self.count)] }
+    pub fn lines(&self) -> &[PopupText] { self.lines.get(..usize::from(self.count)).unwrap_or_default() }
 
     /// Returns low-four cylinder bits for a dedicated group page, or zero for
     /// ordinary pages. Group pages store the shared message exactly once in [`Self::lines`].
@@ -250,7 +416,7 @@ impl<const ROWS: usize> WarningPage<ROWS> {
     /// use dashboard_core::view_state::WarningPage;
     ///
     /// let page = WarningPage::palette_sample(dashboard_config::WarningColors::default(), false);
-    /// assert_eq!(page.cylinder_mask(), 0);
+    /// assert_eq!(page.cylinder_mask(), 0, "no cylinder evidence");
     /// ```
     #[must_use = "the mask controls whether to expand the shared warning into cylinder lines"]
     #[inline]
@@ -287,16 +453,17 @@ impl WarningLabel {
         }
     }
 
-    /// Returns label for eligible `e`, prioritizing unavailable latch, cleared latch,
+    /// Returns label for eligible `event`, prioritizing unavailable latch, cleared latch,
     /// acknowledgment, latch, then active. Caller filters non-attention states first.
-    fn of(e: crate::warning_state::WarningEligibility) -> Self {
-        if e.latched && matches!(e.status, crate::alarms::Status::Unavailable) {
+    /// See [label transitions](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/view_navigation.rs).
+    const fn of(event: WarningEligibility) -> Self {
+        if event.latched && matches!(event.status, Status::Unavailable) {
             Self::Stale
-        } else if e.latched && e.cleared {
+        } else if event.latched && event.cleared {
             Self::Cleared
-        } else if e.acknowledged {
+        } else if event.acknowledged {
             Self::Acknowledged
-        } else if e.latched {
+        } else if event.latched {
             Self::Latched
         } else {
             Self::Active
@@ -305,6 +472,26 @@ impl WarningLabel {
 }
 
 /// Time-driven warning cursor with bounded catch-up and activation interruption.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{default_config, validate};
+/// use dashboard_core::acquisition::DashboardSnapshot;
+/// use dashboard_core::view_state::WarningPager;
+/// let mut pager = WarningPager::new();
+/// pager.pause(5);
+/// let empty = DashboardSnapshot::EMPTY;
+/// let admission = validate(default_config());
+/// assert!(admission.is_ok(), "stock configuration");
+/// if let Ok(config) = admission {
+///     assert_eq!(
+///         pager.select(&config, &empty, 1, 5, true),
+///         None,
+///         "no warnings before data"
+///     );
+/// }
+/// ```
 #[derive(Default, Debug)]
 pub struct WarningPager {
     /// Retained first rule index of rotation page, absent after pause/empty set.
@@ -324,6 +511,27 @@ pub struct WarningPager {
 }
 impl WarningPager {
     /// Returns empty pager state with time zero and no acquisition run identity.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{default_config, validate};
+    /// use dashboard_core::acquisition::DashboardSnapshot;
+    /// use dashboard_core::view_state::WarningPager;
+    /// let admission = validate(default_config());
+    /// assert!(admission.is_ok(), "admit stock views");
+    /// if let Ok(config) = admission {
+    ///     let samples = DashboardSnapshot::EMPTY;
+    ///     let mut pager = WarningPager::new();
+    ///     assert_eq!(
+    ///         pager.select(&config, &samples, 1, 0, true),
+    ///         None,
+    ///         "empty at boot"
+    ///     );
+    /// }
+    /// ```
+    #[must_use = "retain the cursor across frame submissions"]
+    #[inline]
     pub const fn new() -> Self {
         Self {
             cursor: None,
@@ -339,6 +547,27 @@ impl WarningPager {
     /// Feedback or leaving Dashboard restarts with the first current warning.
     /// Preserve the monotonic high-water mark even while obscured.
     /// `now` is monotonic milliseconds; older values cannot lower the retained clock.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{default_config, validate};
+    /// use dashboard_core::acquisition::DashboardSnapshot;
+    /// use dashboard_core::view_state::WarningPager;
+    /// let admission = validate(default_config());
+    /// assert!(admission.is_ok(), "admit stock views");
+    /// if let Ok(config) = admission {
+    ///     let samples = DashboardSnapshot::EMPTY;
+    ///     let mut pager = WarningPager::new();
+    ///     pager.pause(50);
+    ///     assert_eq!(
+    ///         pager.select(&config, &samples, 1, 49, true),
+    ///         None,
+    ///         "backwards time"
+    ///     );
+    /// }
+    /// ```
+    #[inline]
     pub fn pause(
         &mut self,
         now: u64,
@@ -354,7 +583,28 @@ impl WarningPager {
     /// from this path may be submitted for acknowledgment.
     /// `config` supplies appearance rules, `samples` synthetic evidence, `view` the
     /// selected ID, `now` monotonic milliseconds and `blink` visual phase. Returns the
-    /// selected page/None as select, treating reconstructed sample owners as continuous.
+    /// selected page or None as in [`Self::select`], treating reconstructed sample owners as continuous.
+    /// A regressed clock cannot replace the retained owner identity.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{default_config, validate};
+    /// use dashboard_core::acquisition::DashboardSnapshot;
+    /// use dashboard_core::view_state::WarningPager;
+    /// let admission = validate(default_config());
+    /// assert!(admission.is_ok(), "admit stock views");
+    /// if let Ok(config) = admission {
+    ///     let samples = DashboardSnapshot::EMPTY;
+    ///     let mut pager = WarningPager::new();
+    ///     assert_eq!(
+    ///         pager.select_appearance(&config, &samples, 1, 5, false),
+    ///         None,
+    ///         "empty preview"
+    ///     );
+    /// }
+    /// ```
+    #[inline]
     #[cfg(feature = "alloc")]
     pub fn select_appearance(
         &mut self,
@@ -364,6 +614,9 @@ impl WarningPager {
         now: u64,
         blink: bool,
     ) -> Option<WarningPage> {
+        if now < self.last_ms {
+            return None;
+        }
         self.run_id = samples.warning_run_id();
         self.select(config, samples, view, now, blink)
     }
@@ -374,9 +627,43 @@ impl WarningPager {
     /// view, then widget order. New runs/views restart; new activations interrupt with
     /// the first eligible page without resetting the rotation deadline. Catch-up skips
     /// whole cycles arithmetically; a removed cursor uses its next surviving successor.
-    /// CylinderLines groups always own a dedicated page, including in ListThree;
-    /// ordinary mixed pages still hold up to three messages and preserve rule indices.
-    /// Caller resets this owner when replacing configuration and excludes feedback/off-screen periods via pause.
+    /// `CylinderLines` groups always own a dedicated page, including in `ListThree`.
+    /// Ordinary mixed pages still hold up to three messages and preserve rule indices.
+    /// Caller resets this owner when replacing configuration and excludes feedback/off-screen periods via
+    /// [`Self::pause`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{default_config, validate};
+    /// use dashboard_core::acquisition::AcquisitionModel;
+    /// use dashboard_core::view_state::WarningPager;
+    /// let admission = validate(default_config());
+    /// assert!(admission.is_ok(), "admit stock views");
+    /// if let Ok(config) = admission {
+    ///     let mut model = AcquisitionModel::demo_configured(&config);
+    ///     let mut pager = WarningPager::new();
+    ///     let values = [1.0, 150.0, 95.0, 80.0, 30.0, 700.0, 13.8, 1.0];
+    ///     for time in 0..=10_u64 {
+    ///         assert!(
+    ///             model.ingest_batch(values, time.strict_mul(100)),
+    ///             "new demo batch"
+    ///         );
+    ///     }
+    ///     let snapshot = model.snapshot();
+    ///     let page = pager.select(&config, &snapshot, 1, 1000, true);
+    ///     assert!(
+    ///         page.is_some_and(|warning| warning.rules != 0),
+    ///         "persistent hot oil"
+    ///     );
+    ///     assert_eq!(
+    ///         pager.select(&config, &snapshot, 1, 999, true),
+    ///         None,
+    ///         "reversed time"
+    ///     );
+    /// }
+    /// ```
+    #[inline]
     pub fn select(
         &mut self,
         config: &ValidatedConfig,
@@ -389,43 +676,15 @@ impl WarningPager {
             return None;
         }
         self.last_ms = now;
-        if !config.config().views.iter().any(|v| v.id == view) {
+
+        if !config.config().views.iter().any(|entry| entry.id == view) {
             self.pause(now);
             return None;
         }
-        let presentation = config.config().warnings;
-        let mut eligible = [0u8; 64];
-        let mut count = 0usize;
-        let mut old_rank = 0usize;
-        let mut rank = 0usize;
-        let mut ranks = [0u8; 64];
-        for priority in [
-            dashboard_config::Priority::Critical,
-            dashboard_config::Priority::High,
-            dashboard_config::Priority::Normal,
-            dashboard_config::Priority::Low,
-        ] {
-            for configured_view in &config.config().views {
-                for (i, widget) in config.config().widgets.iter().enumerate() {
-                    if widget.view != configured_view.id || widget.warning.advanced.priority != priority {
-                        continue;
-                    }
-                    if self.cursor == Some(i as u8) {
-                        old_rank = rank;
-                    }
-                    if (presentation.scope == WarningScope::AllViews || widget.view == view)
-                        && samples
-                            .warning_eligibility(RuleIndex::new(i).expect("bounded widget index"), now)
-                            .attention()
-                    {
-                        eligible[count] = i as u8;
-                        ranks[count] = rank as u8;
-                        count += 1;
-                    }
-                    rank += 1;
-                }
-            }
-        }
+        let mut eligible = [0_u8; MAX_WIDGETS];
+        // Reuse the rank scratch after finding the surviving successor.
+        let mut scratch = [0_u8; MAX_WIDGETS];
+        let (count, old_rank) = ordered_rules(config, samples, view, now, self.cursor, &mut eligible, &mut scratch)?;
         let new_run = self.run_id != samples.warning_run_id();
         let new_event = new_run || self.event_serial != samples.warning_event_serial();
         self.run_id = samples.warning_run_id();
@@ -434,157 +693,275 @@ impl WarningPager {
             self.pause(now);
             return None;
         }
-        let eligible = &eligible[..count];
+        let rules = eligible.get(..count)?;
         let fresh = self.cursor.is_none() || view != self.view || new_run;
-        let retained_index = eligible.iter().position(|&rule| Some(rule) == self.cursor);
-        let mut index = if fresh {
-            0
-        } else {
-            retained_index.unwrap_or_else(|| {
-                ranks[..count]
-                    .iter()
-                    .position(|&rank| usize::from(rank) > old_rank)
-                    .unwrap_or(0)
-            })
-        };
-        if fresh {
+        let retained = rules.iter().position(|&rule| Some(rule) == self.cursor);
+        let start = if fresh {
             self.anchor = now;
             self.interrupted = false;
-        } else if new_event {
-            // Immediate attention restarts at highest priority; the rotation
-            // cursor and deadline continue underneath, so churn cannot reset progress.
-            self.interrupted = true;
-        }
-        self.view = view;
-        let per_page = if presentation.mode == WarningMode::CycleOne {
-            1
+            0
         } else {
-            3
-        };
-        let grouped_pages = eligible.iter().any(|rule| cylinder_lines(config, usize::from(*rule)));
-        // Ranks are no longer needed after successor selection. Reuse that
-        // bounded array for mixed page starts without another stack allocation.
-        let mut total = count.div_ceil(per_page);
-        let mut page_index = index / per_page;
-        if grouped_pages {
-            total = 0;
-            let mut start = 0;
-            while start < count {
-                ranks[total] = start as u8;
-                total += 1;
-                start = page_end(config, eligible, start, per_page);
+            if new_event {
+                self.interrupted = true;
             }
-            page_index = ranks[..total]
-                .iter()
-                .rposition(|&start| usize::from(start) <= index)
-                .unwrap_or(0);
-            index = usize::from(ranks[page_index]);
-        }
-        let steps = (now - self.anchor) / u64::from(presentation.page_ms);
+            retained
+                .or_else(|| scratch.get(..count)?.iter().position(|&rank| rank > old_rank))
+                .unwrap_or(0)
+        };
+        self.view = view;
+        let period = u64::from(config.config().warnings.page_ms);
+        let elapsed = now.checked_sub(self.anchor)?;
+        let steps = elapsed.checked_div(period)?;
+        let mut advance = steps;
         if steps != 0 {
             self.interrupted = false;
-            // A removed cursor's successor already consumes the first due step.
-            // Until then render that successor without replacing the retained
-            // cursor: a returning episode must not advance rotation twice.
-            let advance = steps - u64::from(!fresh && retained_index.is_none());
-            // Reach the wrap once, then skip complete cycles arithmetically.
-            // Work stays bounded even after a multi-day display stall.
-            if grouped_pages {
-                page_index = (page_index + (advance % total as u64) as usize) % total;
-                index = usize::from(ranks[page_index]);
-            } else {
-                let to_wrap = (count - index).div_ceil(per_page) as u64;
-                index = if advance < to_wrap {
-                    index + advance as usize * per_page
-                } else {
-                    ((advance - to_wrap) % total as u64) as usize * per_page
-                };
-                page_index = index / per_page;
-            }
-            self.anchor += steps * u64::from(presentation.page_ms);
+            // Advancing to the removed cursor's successor consumes the first due step.
+            advance = steps.checked_sub(u64::from(!fresh && retained.is_none()))?;
+            self.anchor = now.checked_sub(elapsed.checked_rem(period)?)?;
         }
-        if fresh || steps != 0 || retained_index.is_some() {
-            self.cursor = Some(eligible[index]);
+        let mut position = scheduled(config, rules, start, advance, &mut scratch)?;
+        if fresh || steps != 0 || retained.is_some() {
+            self.cursor = Some(*rules.get(position.index)?);
         }
-        // At an exact/delayed deadline the rotation has advanced above. A new
-        // episode still receives this selection; the next selection resumes
-        // that retained cursor without granting the interruption a new period.
+        // An event arriving exactly at the deadline interrupts only this selection.
         if self.interrupted || (new_event && !fresh) {
-            index = 0;
-            page_index = 0;
+            position.index = 0;
+            position.page = 0;
         }
-        let dedicated = cylinder_lines(config, usize::from(eligible[index]));
-        let mut result = WarningPage {
-            lines: [PopupText::EMPTY; 3],
-            count: 0,
-            number: page_index as u8 + 1,
-            total: total as u8,
-            blink,
-            colors: if presentation.mode == WarningMode::CycleOne || dedicated {
-                config.config().widgets[usize::from(eligible[index])].colors.warning
-            } else {
-                config.config().warning_colors
-            },
-            rules: 0,
-            statuses: [WarningLabel::None; 3],
-            cylinders: 0,
-        };
-        let end = if grouped_pages {
-            page_end(config, eligible, index, per_page)
-        } else {
-            (index + per_page).min(count)
-        };
-        for &rule in &eligible[index..end] {
-            let i = usize::from(rule);
-            result.lines[usize::from(result.count)] =
-                PopupText::new(&config.config().widgets[i].warning.message).expect("validated warning message");
-            let eligibility = samples.warning_eligibility(RuleIndex::new(i).unwrap(), now);
-            if dedicated {
-                let rule_index = RuleIndex::new(i).expect("bounded eligible index");
-                result.cylinders = if eligibility.status == crate::alarms::Status::Active {
-                    samples.ignition_warning_mask_at(rule_index, now)
-                } else {
-                    samples.ignition_warning_latched_mask(rule_index)
-                };
-            }
-            result.statuses[usize::from(result.count)] = WarningLabel::of(eligibility);
-            result.count += 1;
-            result.rules |= 1 << i;
-        }
-        Some(result)
+        warning_page(config, samples, now, blink, rules, &position)
     }
 }
 
-/// Returns whether admitted widget `index` in `config` requests dedicated per-cylinder
-/// warning lines. Internal callers supply indices from the same config's widgets.
-fn cylinder_lines(
+/// Write eligible rule IDs into `rules` and their priority/view/widget positions
+/// into `ranks`. Return the initialized count and previous `cursor` rank.
+///
+/// `view` limits current-view scope. `samples` is queried at `now` ms under
+/// `config`. Bad indices or insufficient space fail closed with no publication.
+/// See [interleaved views](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/view_navigation.rs).
+fn ordered_rules(
     config: &ValidatedConfig,
-    index: usize,
-) -> bool {
-    let widget = &config.config().widgets[index];
-    widget.channel.scalar().is_none()
-        && widget.advanced.ignition_warning == dashboard_config::IgnitionWarningPresentation::CylinderLines
+    samples: &DashboardSnapshot,
+    view: u8,
+    now: u64,
+    cursor: Option<u8>,
+    rules: &mut [u8],
+    ranks: &mut [u8],
+) -> Option<(usize, u8)> {
+    let source = config.config();
+    let mut count = 0_usize;
+    let mut old_rank = 0_u8;
+    let mut rank = 0_u8;
+    for priority in [Priority::Critical, Priority::High, Priority::Normal, Priority::Low] {
+        for owner in &source.views {
+            for (slot, widget) in source.widgets.iter().enumerate() {
+                if widget.view != owner.id || widget.warning.advanced.priority != priority {
+                    continue;
+                }
+                let index = u8::try_from(slot).ok()?;
+                if cursor == Some(index) {
+                    old_rank = rank;
+                }
+                if (source.warnings.scope == WarningScope::AllViews || widget.view == view)
+                    && samples.warning_eligibility(RuleIndex::new(slot)?, now).attention()
+                {
+                    *rules.get_mut(count)? = index;
+                    *ranks.get_mut(count)? = rank;
+                    count = count.checked_add(1)?;
+                }
+                rank = rank.checked_add(1)?;
+            }
+        }
+    }
+    Some((count, old_rank))
 }
 
-/// Returns the exclusive end of a page beginning at eligible `start`. Ordinary
-/// pages contain at most `per_page` (1 or3) entries and stop before a cylinder
-/// page; cylinder pages own one message and generate up to four lines. Caller
-/// supplies a valid start into `eligible`, whose rule indices belong to `config`.
+/// Current zero-based rotation position. Ordinary lists may resume mid-page
+/// after the previous first rule disappears.
+struct Position {
+    /// Offset into eligible rule order, always below the initialized count.
+    index: usize,
+    /// Zero-based displayed page.
+    page: usize,
+    /// Number of pages in a complete rotation.
+    total: usize,
+}
+
+/// Return one row for `CycleOne` or three for `ListThree` under `mode`.
+/// See [all 64 rules](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/view_navigation.rs).
+const fn page_size(mode: WarningMode) -> usize {
+    match mode {
+        WarningMode::CycleOne => 1,
+        WarningMode::ListThree => 3,
+    }
+}
+
+/// Return whether `widget` needs a dedicated page even when grouped into a list.
+/// See [grouped warnings](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/ignition_render.rs).
+fn cylinder_lines(widget: &Widget) -> bool {
+    widget.channel.scalar().is_none() && widget.advanced.ignition_warning == IgnitionWarningPresentation::CylinderLines
+}
+
+/// Return the exclusive end of the page at `start` in eligible `rules` under
+/// `config`. A group occupies its own page. Ordinary rows stop before the next
+/// group. Invalid starts and references return None.
+///
+/// See [paging tests](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/view_navigation.rs).
 fn page_end(
     config: &ValidatedConfig,
-    eligible: &[u8],
+    rules: &[u8],
     start: usize,
-    per_page: usize,
-) -> usize {
-    if cylinder_lines(config, usize::from(eligible[start])) {
-        return start + 1;
+) -> Option<usize> {
+    let source = config.config();
+    let mut end = start;
+    for &rule in rules.get(start..)?.iter().take(page_size(source.warnings.mode)) {
+        if cylinder_lines(source.widgets.get(usize::from(rule))?) {
+            return if start == end { start.checked_add(1) } else { Some(end) };
+        }
+        end = end.checked_add(1)?;
     }
-    let mut end = start + 1;
-    while end < eligible.len() && end - start < per_page && !cylinder_lines(config, usize::from(eligible[end])) {
-        end += 1;
+    (end > start).then_some(end)
+}
+
+/// Schedule `advance` elapsed intervals from `start` in ordered `rules` for `config`.
+/// Reuse `starts` for mixed-page offsets. No allocation or per-interval loop.
+///
+/// Empty lists and inconsistent indices return None. See [stall and churn tests](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/view_navigation.rs).
+fn scheduled(
+    config: &ValidatedConfig,
+    rules: &[u8],
+    start: usize,
+    advance: u64,
+    starts: &mut [u8],
+) -> Option<Position> {
+    let source = config.config();
+    let size = page_size(source.warnings.mode);
+    let count = rules.len();
+    let grouped = rules
+        .iter()
+        .any(|&rule| source.widgets.get(usize::from(rule)).is_some_and(cylinder_lines));
+    if grouped {
+        let mut total = 0_usize;
+        let mut offset = 0_usize;
+        while offset < count {
+            *starts.get_mut(total)? = u8::try_from(offset).ok()?;
+            total = total.checked_add(1)?;
+            offset = page_end(config, rules, offset)?;
+        }
+        let pages = starts.get(..total)?;
+        let current = pages.iter().rposition(|&entry| usize::from(entry) <= start)?;
+        let distance = usize::try_from(advance.checked_rem(u64::try_from(total).ok()?)?).ok()?;
+        let page = current.checked_add(distance)?.checked_rem(total)?;
+        return Some(Position {
+            index: usize::from(*pages.get(page)?),
+            page,
+            total,
+        });
     }
-    end
+    let total = count.div_ceil(size);
+    let to_wrap = u64::try_from(count.checked_sub(start)?.div_ceil(size)).ok()?;
+    let index = if advance < to_wrap {
+        start.checked_add(usize::try_from(advance).ok()?.checked_mul(size)?)?
+    } else {
+        let page = advance.checked_sub(to_wrap)?.checked_rem(u64::try_from(total).ok()?)?;
+        usize::try_from(page).ok()?.checked_mul(size)?
+    };
+    Some(Position {
+        index,
+        page: index.checked_div(size)?,
+        total,
+    })
+}
+
+/// Materialize `position` in `rules` from `config` and `samples` at `now` ms.
+///
+/// Preserve `blink` and exact rule identities for acknowledgment. Invalid rows,
+/// labels or masks return None before publication. See [palette and rule order](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/view_navigation.rs).
+fn warning_page(
+    config: &ValidatedConfig,
+    samples: &DashboardSnapshot,
+    now: u64,
+    blink: bool,
+    rules: &[u8],
+    position: &Position,
+) -> Option<WarningPage> {
+    let source = config.config();
+    let end = page_end(config, rules, position.index)?;
+    let rows = rules.get(position.index..end)?;
+    let first = source.widgets.get(usize::from(*rows.first()?))?;
+    let dedicated = cylinder_lines(first);
+    let mut result = WarningPage {
+        lines: [PopupText::EMPTY; 3],
+        count: u8::try_from(rows.len()).ok()?,
+        number: u8::try_from(position.page.checked_add(1)?).ok()?,
+        total: u8::try_from(position.total).ok()?,
+        blink,
+        colors: if source.warnings.mode == WarningMode::CycleOne || dedicated {
+            first.colors.warning
+        } else {
+            source.warning_colors
+        },
+        rules: 0,
+        statuses: [WarningLabel::None; 3],
+        cylinders: 0,
+    };
+    for (row, &rule) in rows.iter().enumerate() {
+        let slot = usize::from(rule);
+        let index = RuleIndex::new(slot)?;
+        *result.lines.get_mut(row)? = PopupText::new(&source.widgets.get(slot)?.warning.message)?;
+        let eligibility = samples.warning_eligibility(index, now);
+        if dedicated {
+            result.cylinders = if eligibility.status == Status::Active {
+                samples.ignition_warning_mask_at(index, now)
+            } else {
+                samples.ignition_warning_latched_mask(index)
+            };
+        }
+        *result.statuses.get_mut(row)? = WarningLabel::of(eligibility);
+        result.rules |= 1_u64.checked_shl(u32::from(rule))?;
+    }
+    Some(result)
 }
 
 /// The current displayed episode and completion token cannot be replayed.
 impl !Copy for WarningPager {}
+
+/// Browser appearance rendering must not mutate pager ownership on rejected clocks.
+#[cfg(test)]
+#[cfg(feature = "alloc")]
+mod tests {
+    use dashboard_config::{default_config, validate};
+
+    use super::WarningPager;
+    use crate::acquisition::AcquisitionOwner;
+
+    /// A preview at 9 ms cannot replace the accepted run from 10 ms.
+    ///
+    /// # Panics
+    /// Fails if admission, per-owner identity or timestamp ordering changes.
+    #[test]
+    fn backwards_preview_preserves_the_run_identity() {
+        let admitted = validate(default_config());
+        assert!(admitted.is_ok(), "admit stock settings");
+        if let Ok(config) = admitted {
+            let first = AcquisitionOwner::demo_configured(&config).snapshot();
+            let second = AcquisitionOwner::demo_configured(&config).snapshot();
+            assert_ne!(
+                first.warning_run_id(),
+                second.warning_run_id(),
+                "independent preview sources"
+            );
+            let mut pager = WarningPager::new();
+            assert_eq!(
+                pager.select_appearance(&config, &first, 1, 10, true),
+                None,
+                "no active warnings"
+            );
+            assert_eq!(
+                pager.select_appearance(&config, &second, 1, 9, true),
+                None,
+                "older preview"
+            );
+            assert_eq!(pager.run_id, first.warning_run_id(), "keep the accepted source");
+        }
+    }
+}
