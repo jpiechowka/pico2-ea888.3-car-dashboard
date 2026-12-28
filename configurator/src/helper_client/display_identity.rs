@@ -1,4 +1,6 @@
 //! Memoized display facts, never a captured build or device authorization.
+use core::fmt;
+
 use dashboard_config::startup::StartupProfile;
 use dashboard_helper_protocol::ArtifactSummary;
 
@@ -7,15 +9,107 @@ use crate::editor::AcceptedConfigKey;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 /// Content/options comparison used to label an artifact current or stale in the UI.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::build_flash::BuildSelection;
+/// use dashboard_configurator::editor::Editor;
+/// use dashboard_configurator::helper_client::{ArtifactDisplayCache, ArtifactDisplayIdentity};
+/// let editor = Editor::default();
+/// let selection = BuildSelection::default();
+/// let mut cache = ArtifactDisplayCache::default();
+/// let identity = cache.inspect(&editor, &selection);
+/// assert!(identity.is_ok(), "accepted default content");
+/// if let Ok(current) = identity {
+///     let cloned = ArtifactDisplayIdentity::clone(&current);
+///     assert_eq!(
+///         cache.inspect(&editor, &selection),
+///         Ok(cloned),
+///         "repeat inspection"
+///     );
+/// }
+/// let mut invalid = selection;
+/// assert!(invalid.select("custom").is_ok(), "custom selected");
+/// invalid.cpu.set("x");
+/// assert!(
+///     cache.inspect(&editor, &invalid).is_err(),
+///     "recheck clock syntax"
+/// );
+/// ```
 pub struct ArtifactDisplayIdentity {
     /// Normalized requested build options; not a captured build request.
-    pub(super) options: BuildOptions,
+    options: BuildOptions,
     /// Project, configuration, startup-profile and startup-asset SHA256 strings, in order.
-    pub(super) hashes: [String; 4],
+    hashes: [String; 4],
 }
 impl ArtifactDisplayIdentity {
+    /// Returns the options and four display hashes from `build` without retaining upload bytes.
+    ///
+    /// A replaced startup asset hash makes the displayed artifact stale.
+    /// See [`display_identity_follows_converted_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/helper_client/display_identity.rs).
+    pub(super) fn from_build(build: &PreparedBuild) -> Self {
+        Self {
+            options: build.options,
+            hashes: build.hashes.clone(),
+        }
+    }
+
     /// Returns whether `artifact` matches these options and four content digests.
     /// Does not check helper session, source revision, device or flash authorization.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_config_tools::sha256_hex;
+    /// use dashboard_configurator::build_flash::BuildSelection;
+    /// use dashboard_configurator::editor::Editor;
+    /// use dashboard_configurator::helper_client::{ArtifactDisplayCache, ArtifactDisplayIdentity};
+    /// use dashboard_helper_protocol::{
+    ///     ArtifactId,
+    ///     ArtifactSummary,
+    ///     BuildOptions,
+    ///     Error,
+    ///     SessionId,
+    ///     Sha256,
+    ///     normalize,
+    /// };
+    /// let metadata = || -> Result<ArtifactSummary, Error> {
+    ///     let hash = || Sha256::new("0".repeat(64));
+    ///     Ok(ArtifactSummary {
+    ///         artifact_id: ArtifactId::new("1".repeat(64))?,
+    ///         session_id: SessionId::new("a".repeat(32))?,
+    ///         editor_revision: 0,
+    ///         project_sha256: hash()?,
+    ///         config_sha256: hash()?,
+    ///         startup_profile_sha256: hash()?,
+    ///         startup_asset_sha256: hash()?,
+    ///         source_sha256: hash()?,
+    ///         elf_sha256: hash()?,
+    ///         uf2_sha256: Sha256::new(sha256_hex(&[7; 512]))?,
+    ///         converter_sha256: hash()?,
+    ///         options: normalize(&BuildOptions::default())?,
+    ///         uf2_bytes: 512,
+    ///         hardware_qualified: false,
+    ///         flash_ready: false,
+    ///     })
+    /// };
+    /// let artifact = metadata();
+    /// assert!(artifact.is_ok(), "synthetic metadata");
+    /// let editor = Editor::default();
+    /// let selection = BuildSelection::default();
+    /// let mut cache = ArtifactDisplayCache::default();
+    /// let identity = cache.inspect(&editor, &selection);
+    /// assert!(identity.is_ok(), "default project");
+    /// if let (Ok(summary), Ok(current)) = (artifact, identity) {
+    ///     assert!(
+    ///         !ArtifactDisplayIdentity::matches_artifact(&current, &summary),
+    ///         "wrong project hashes"
+    ///     );
+    /// }
+    /// ```
+    #[must_use = "check whether the displayed artifact is current"]
+    #[inline]
     pub fn matches_artifact(
         &self,
         artifact: &ArtifactSummary,
@@ -36,25 +130,52 @@ struct ContentKey {
 }
 
 /// Retains only the last display digests: no payload, original pin, or session capability.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::build_flash::BuildSelection;
+/// use dashboard_configurator::editor::Editor;
+/// use dashboard_configurator::helper_client::{ArtifactDisplayCache, ArtifactDisplayIdentity};
+/// let editor = Editor::default();
+/// let selection = BuildSelection::default();
+/// let mut cache = ArtifactDisplayCache::default();
+/// let identity = cache.inspect(&editor, &selection);
+/// assert!(identity.is_ok(), "accepted default content");
+/// if let Ok(current) = identity {
+///     let cloned = ArtifactDisplayIdentity::clone(&current);
+///     assert_eq!(
+///         cache.inspect(&editor, &selection),
+///         Ok(cloned),
+///         "repeat inspection"
+///     );
+/// }
+/// let mut invalid = selection;
+/// assert!(invalid.select("custom").is_ok(), "custom selected");
+/// invalid.cpu.set("x");
+/// assert!(
+///     cache.inspect(&editor, &invalid).is_err(),
+///     "recheck clock syntax"
+/// );
+/// ```
 #[derive(Default)]
 pub struct ArtifactDisplayCache {
     /// Most recent accepted-content identity and ordered digests; no payload is retained.
     content: Option<(ContentKey, [String; 4])>,
 }
 
-impl std::fmt::Debug for ArtifactDisplayCache {
-    /// Write bounded state metadata for `ArtifactDisplayCache` to `formatter`.
+impl fmt::Debug for ArtifactDisplayCache {
+    /// Write bounded state metadata for `ArtifactDisplayCache` to `f`.
     ///
     /// # Errors
     ///
-    /// Return the first formatting error from `formatter`.
+    /// Return the first formatting error from `f`.
     #[inline]
     fn fmt(
         &self,
-        formatter: &mut std::fmt::Formatter<'_>,
-    ) -> std::fmt::Result {
-        formatter
-            .debug_struct("ArtifactDisplayCache")
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        f.debug_struct("ArtifactDisplayCache")
             .field("has_content", &self.content.is_some())
             .finish_non_exhaustive()
     }
@@ -64,6 +185,39 @@ impl ArtifactDisplayCache {
     /// digests only when accepted content matches. Readiness/options/capture failures
     /// return diagnostics without replacing cached content. Every call rechecks
     /// pending edits even when its content hash would otherwise be cached.
+    ///
+    /// # Errors
+    ///
+    /// Pending edits, invalid build options or packaging failures leave the previous cached digests intact.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::build_flash::BuildSelection;
+    /// use dashboard_configurator::editor::Editor;
+    /// use dashboard_configurator::helper_client::{ArtifactDisplayCache, ArtifactDisplayIdentity};
+    /// let editor = Editor::default();
+    /// let selection = BuildSelection::default();
+    /// let mut cache = ArtifactDisplayCache::default();
+    /// let identity = cache.inspect(&editor, &selection);
+    /// assert!(identity.is_ok(), "accepted default content");
+    /// if let Ok(current) = identity {
+    ///     let cloned = ArtifactDisplayIdentity::clone(&current);
+    ///     assert_eq!(
+    ///         cache.inspect(&editor, &selection),
+    ///         Ok(cloned),
+    ///         "repeat inspection"
+    ///     );
+    /// }
+    /// let mut invalid = selection;
+    /// assert!(invalid.select("custom").is_ok(), "custom selected");
+    /// invalid.cpu.set("x");
+    /// assert!(
+    ///     cache.inspect(&editor, &invalid).is_err(),
+    ///     "recheck clock syntax"
+    /// );
+    /// ```
+    #[inline]
     pub fn inspect(
         &mut self,
         editor: &Editor,
@@ -75,26 +229,33 @@ impl ArtifactDisplayCache {
         }
         let options = selection
             .normalized()
-            .map_err(|_| "Correct build options before building")?
+            .map_err(|_cause| "Correct build options before building")?
             .requested;
         let key = ContentKey {
             config: editor.accepted_config_key(),
             profile: editor.startup_profile(),
             artwork: editor.startup_artwork().map(|art| art.identity()),
         };
-        if self.content.as_ref().is_none_or(|(old, _)| *old != key) {
-            let fresh = PreparedBuild::capture(editor, selection, 0)?;
-            self.content = Some((key, fresh.hashes));
+        if let Some(cached) = self.content.as_ref()
+            && cached.0 == key
+        {
+            return Ok(ArtifactDisplayIdentity {
+                options,
+                hashes: cached.1.clone(),
+            });
         }
-        Ok(ArtifactDisplayIdentity {
-            options,
-            hashes: self.content.as_ref().expect("content populated").1.clone(),
-        })
+        let fresh = PreparedBuild::capture(editor, selection, 0)?;
+        let identity = fresh.display_identity();
+        self.content = Some((key, fresh.hashes));
+        Ok(identity)
     }
 }
 
 /// Returns whether `artifact` has requested `options` and ordered `hashes`
 /// (project/configuration/startup-profile/startup-asset); performs no authorization.
+///
+/// A replaced startup asset hash makes the displayed artifact stale.
+/// See [`display_identity_follows_converted_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/helper_client/display_identity.rs).
 pub(super) fn matches(
     options: &BuildOptions,
     hashes: &[String; 4],
@@ -114,31 +275,75 @@ pub(super) fn matches(
 mod tests {
     use super::*;
     use crate::editor::Selection;
+    use crate::fixture_checks::{Checked as _, check, check_eq};
     #[test]
     /// Assert selection/options reuse digest allocations, while a new editor replaces lineage.
-    fn hits_retain_digest_allocations_but_new_owner_changes_key() {
+    /// Returns unit when cached hashes survive selection changes and refresh for another owner.
+    ///
+    /// # Errors
+    /// Return an invalid fixture, unexpected reallocation or stale content identity.
+    fn hits_retain_digest_allocations_but_new_owner_changes_key() -> Result<(), String> {
         let mut editor = Editor::default();
         let mut selection = BuildSelection::default();
         let mut cache = ArtifactDisplayCache::default();
-        let initial = cache.inspect(&editor, &selection).unwrap();
-        let ptr = cache.content.as_ref().unwrap().1[0].as_ptr();
-        assert_eq!(
+        let initial = cache.inspect(&editor, &selection).checked()?;
+        let ptr = cache.content.as_ref().checked()?.1.first().checked()?.as_ptr();
+        check_eq!(
             editor
                 .select(Selection {
                     view: 1,
-                    widget: Some(editor.preview().config().widgets[0].id),
+                    widget: Some(editor.preview().config().widgets.first().checked()?.id),
                 })
-                .unwrap(),
+                .checked()?,
             editor.revision()
         );
         selection.options.full_frame = true.into();
-        let changed = cache.inspect(&editor, &selection).unwrap();
-        assert_eq!(initial.hashes, changed.hashes);
-        assert_ne!(initial.options, changed.options);
-        assert_eq!(cache.content.as_ref().unwrap().1[0].as_ptr(), ptr);
-        let old = cache.content.as_ref().unwrap().0.config;
+        let changed = cache.inspect(&editor, &selection).checked()?;
+        check_eq!(initial.hashes, changed.hashes);
+        check!(initial.options != changed.options);
+        check_eq!(cache.content.as_ref().checked()?.1.first().checked()?.as_ptr(), ptr);
+        let old = cache.content.as_ref().checked()?.0.config;
         let replacement = Editor::default();
-        assert_eq!(cache.inspect(&replacement, &selection).unwrap(), changed);
-        assert_ne!(cache.content.as_ref().unwrap().0.config, old);
+        check_eq!(cache.inspect(&replacement, &selection).checked()?, changed);
+        check!(cache.content.as_ref().checked()?.0.config != old);
+        Ok(())
+    }
+
+    /// Returns unit when the four frozen digests agree and a replaced artwork hash marks the result stale.
+    ///
+    /// # Errors
+    /// Return missing synthetic identities or incorrect content equivalence.
+    #[test]
+    fn display_identity_follows_converted_bytes() -> Result<(), String> {
+        use dashboard_helper_protocol::{ArtifactId, SessionId, Sha256};
+        let editor = Editor::default();
+        let selection = BuildSelection::default();
+        let prepared = PreparedBuild::capture(&editor, &selection, 0).checked()?;
+        let display = prepared.display_identity();
+        let [project, config, startup, artwork] = prepared.hashes.each_ref();
+        let hash = Sha256::new("0".repeat(64)).checked()?;
+        let mut artifact = ArtifactSummary {
+            artifact_id: ArtifactId::new("1".repeat(64)).checked()?,
+            session_id: SessionId::new("a".repeat(32)).checked()?,
+            editor_revision: 0,
+            project_sha256: Sha256::new(project.as_str()).checked()?,
+            config_sha256: Sha256::new(config.as_str()).checked()?,
+            startup_profile_sha256: Sha256::new(startup.as_str()).checked()?,
+            startup_asset_sha256: Sha256::new(artwork.as_str()).checked()?,
+            source_sha256: hash.clone(),
+            elf_sha256: hash.clone(),
+            uf2_sha256: hash.clone(),
+            converter_sha256: hash.clone(),
+            options: selection.normalized().checked()?,
+            uf2_bytes: 512,
+            hardware_qualified: false,
+            flash_ready: false,
+        };
+        check!(display.matches_artifact(&artifact));
+        check!(prepared.matches_artifact(&artifact));
+        artifact.startup_asset_sha256 = hash;
+        check!(!display.matches_artifact(&artifact));
+        check!(!prepared.matches_artifact(&artifact));
+        Ok(())
     }
 }
