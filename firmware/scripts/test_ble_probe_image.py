@@ -446,6 +446,37 @@ class ProbeAdmission(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 image.check_sources(root, before)
 
+    def test_output_named_ancestors_cannot_hide_sources(self) -> None:
+        """Only repository-local output directories may be excluded from a build digest."""
+        with TemporaryDirectory() as directory:
+            for name in ("target", ".git", "__pycache__"):
+                with self.subTest(ancestor=name):
+                    root = Path(directory) / name / "checkout"
+                    manifest = root / "Cargo.toml"
+                    source = root / "firmware/ble-probe/src/main.rs"
+                    source.parent.mkdir(parents=True)
+                    manifest.write_bytes(b"[workspace]")
+                    source.write_bytes(b"first")
+                    artifact = root / "firmware/ble-probe" / name / "stale.rs"
+                    artifact.parent.mkdir()
+                    artifact.write_bytes(b"untracked output")
+                    snapshot = image.source_hashes(root)
+                    self.assertEqual(
+                        snapshot,
+                        {
+                            "Cargo.toml": image.sha(b"[workspace]"),
+                            "firmware/ble-probe/src/main.rs": image.sha(b"first"),
+                        },
+                    )
+                    artifact.write_bytes(b"updated output")
+                    image.check_sources(root, snapshot)
+                    source.write_bytes(b"changed")
+                    with self.assertRaisesRegex(AssertionError, "source changed"):
+                        image.check_sources(root, snapshot)
+                    source.unlink()
+                    with self.assertRaisesRegex(AssertionError, "source changed"):
+                        image.check_sources(root, snapshot)
+
     def test_stack_limits_do_not_accept_largest_frame_alone(self) -> None:
         values = dict(boot=4000, core0=12000, radio=24000, render=20000)
         image.stack_budgets(values, 65536)

@@ -511,6 +511,13 @@ rejected. Existing `cargo pico2` and default workspace builds still target the
 dashboard. Linux compilation is covered by CI; the checked capture wrapper and
 physical flashing instructions here target Windows.
 
+The checked wrapper hashes watched files relative to the checkout. Only
+output and cache directories inside the watched roots are skipped. A parent
+directory named `target`, `.git` or `__pycache__` cannot remove source files
+from the inventory. Missing digest metadata remains distinct from malformed
+input. An explicitly supplied digest must contain 64 ASCII hex digits.
+After a source change, rebuild and verify the source-bound image.
+
 ## Explicit BOOTSEL flashing
 
 1. Connect the confirmed genuine **Pico 2 W** while holding BOOTSEL. Capacity is

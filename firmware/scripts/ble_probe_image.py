@@ -112,12 +112,21 @@ def sha(data: bytes) -> str:
 
 
 def source_hashes(repo: Path) -> dict[str, str]:
+    """Bind the same inputs regardless of the location of the checkout on the host.
+
+    An ancestor called target must not reduce the snapshot to explicit manifest
+    paths. Only exclude build and cache directories within a watched root.
+    """
     paths = {repo / name for name in FILES if (repo / name).is_file()}
     for name in ROOTS:
+        watched = repo / name
         paths.update(
             path
-            for path in (repo / name).rglob("*")
-            if path.is_file() and not {"target", ".git", "__pycache__"}.intersection(path.parts)
+            for path in watched.rglob("*")
+            if path.is_file()
+            and not {"target", ".git", "__pycache__"}.intersection(
+                path.relative_to(watched).parent.parts
+            )
         )
     require(len(paths) <= 20000, "source inventory bound")
     return {path.relative_to(repo).as_posix(): sha(path.read_bytes()) for path in sorted(paths)}
