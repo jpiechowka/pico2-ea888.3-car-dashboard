@@ -283,7 +283,12 @@ impl fmt::Write for Message {
         }
         let available = LOG_MSG_LEN.strict_sub(self.text.len());
         let end = s.floor_char_boundary(available);
-        let (prefix, rest) = s.split_at(end);
+        // Keep the logger fallible even if the boundary invariant changes.
+        // A panicking split also drags string-range formatting into the image.
+        let Some((prefix, rest)) = s.split_at_checked(end) else {
+            self.truncated = true;
+            return Err(fmt::Error);
+        };
         self.truncated = self.text.push_str(prefix).is_err() || !rest.is_empty();
         if self.truncated { Err(fmt::Error) } else { Ok(()) }
     }
