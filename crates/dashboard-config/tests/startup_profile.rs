@@ -27,7 +27,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report rejection of the independent version-two profile.
+    /// Returns an error for rejection of the independent version-two profile.
     fn version_two_profile_with_portrait_overrides_is_accepted() -> Result<(), String> {
         check!(StartupProfile::decode(b"EASP\x02\x00\x01\x03\x58\x02\xc4\x09\x02\x04\x00\x00").is_some());
         Ok(())
@@ -38,7 +38,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report incorrect override codes, inheritance or reserved-byte admission.
+    /// Returns an error for incorrect override codes, inheritance or reserved-byte admission.
     fn every_override_pair_roundtrips_and_inheritance_resolves_independently() -> Result<(), String> {
         use dashboard_config::Orientation;
         let modes = [
@@ -95,7 +95,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report mismatched bytes, decoding or duration for any theme, status or flag combination.
+    /// Returns an error for mismatched bytes, decoding or duration for any theme, status or flag combination.
     fn profile_wire_values_and_flags_match_independent_bytes() -> Result<(), String> {
         check_eq!(
             StartupProfile::decode(b"EASP\x01\x00\x01\x03\x58\x02\xc4\x09\x00\x00\x00\x00"),
@@ -168,7 +168,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report an invalid field or length accepted by the decoder or a wrong timing boundary.
+    /// Returns an error for an invalid field or length accepted by the decoder or a wrong timing boundary.
     fn profile_rejects_unknown_fields_lengths_and_out_of_range_durations() -> Result<(), String> {
         let valid = StartupProfile::DEFAULT.encode().checked()?;
         for length in 0..16 {
@@ -223,7 +223,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report a changed custom tag or a tag admitted by the wrong profile version.
+    /// Returns an error for a changed custom tag or a tag admitted by the wrong profile version.
     fn additive_themes_preserve_custom_and_reject_new_tags_in_legacy_v1() -> Result<(), String> {
         let custom_v1 = *b"EASP\x01\x05\x01\x03\x58\x02\xc4\x09\x00\x00\x00\x00";
         let custom = StartupProfile::decode(&custom_v1).checked()?;
@@ -250,7 +250,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report any tag collision, picker-order change or incorrect version vocabulary.
+    /// Returns an error for any tag collision, picker-order change or incorrect version vocabulary.
     fn every_wire_tag_is_explicit_and_picker_order_never_aliases_custom() -> Result<(), String> {
         let expected = [
             StartupTheme::Aezakmi,
@@ -290,7 +290,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report a failed round trip for tag nine or unexpected version-one admission.
+    /// Returns an error for a failed round trip for tag nine or unexpected version-one admission.
     fn padawan_tag_nine_is_additive_and_legacy_rejects_it() -> Result<(), String> {
         let mut bytes = *b"EASP\x02\x09\x01\x03\x58\x02\xc4\x09\x00\x00\x00\x00";
         let profile = StartupProfile::decode(&bytes).ok_or("v2 tag9")?;
@@ -305,7 +305,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report a failed round trip for tag ten or unexpected version-one admission.
+    /// Returns an error for a failed round trip for tag ten or unexpected version-one admission.
     fn brainlet_tag_ten_is_additive_and_legacy_rejects_it() -> Result<(), String> {
         let mut bytes = *b"EASP\x02\x0a\x01\x03\x58\x02\xc4\x09\x00\x00\x00\x00";
         let profile = StartupProfile::decode(&bytes).ok_or("v2 tag10")?;

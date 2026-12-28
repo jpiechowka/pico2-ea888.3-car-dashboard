@@ -27,7 +27,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report a missing or invalid current fixture, a boot fault or a different published configuration.
+    /// Returns an error for a missing or invalid current fixture, a boot fault or a different published configuration.
     fn current_file_is_published_only_after_validation() -> Result<(), String> {
         let bytes = include_bytes!("../../../configs/default.eav");
         let expected = decode(bytes).checked()?;
@@ -43,7 +43,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report a lost length fault or an incomplete restoration of the validated defaults.
+    /// Returns an error for a lost length fault or an incomplete restoration of the validated defaults.
     fn failure_replaces_every_field_with_the_reviewed_default() -> Result<(), String> {
         let expected = validate(default_config()).checked()?;
         let mut slot = ConfigSlot::new();
@@ -169,7 +169,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report a mismatched fault, published model, fuel ratio or fallback after decoding `bytes`.
+    /// Returns an error for a mismatched fault, published model, fuel ratio or fallback after decoding `bytes`.
     fn assert_same(
         slot: &mut ConfigSlot,
         bytes: &[u8],
@@ -196,7 +196,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report invalid fixture input or a mismatch at any original or resealed truncation boundary.
+    /// Returns an error for invalid fixture input or a mismatch at any original or resealed truncation boundary.
     fn current_corpus_matches_owned_decode_and_every_truncated_prefix() -> Result<(), String> {
         let mut slot = ConfigSlot::new();
         for case in 0_u8..4 {
@@ -233,7 +233,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report an admitted mutation or incorrect fallback before or after a valid maximum load.
+    /// Returns an error for an admitted mutation or incorrect fallback before or after a valid maximum load.
     fn resealed_semantic_failures_reset_all_previously_loaded_fields() -> Result<(), String> {
         let mut slot = ConfigSlot::new();
         let success = raw(&maximum()?)?;
@@ -270,7 +270,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report malformed fixture construction or failure to reject a payload in both decoders.
+    /// Returns an error for malformed fixture construction or failure to reject a payload in both decoders.
     fn resealed_payload_errors_and_noncanonical_encodings_match_owned_decoder() -> Result<(), String> {
         let mut slot = ConfigSlot::new();
         let mut candidate = default_config();
@@ -358,7 +358,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report a legacy publication, incorrect boot fault or default, or an admitted wrapped payload.
+    /// Returns an error for a legacy publication, incorrect boot fault or default, or an admitted wrapped payload.
     fn slot_always_rejects_legacy_envelopes_and_current_envelope_legacy_payloads() -> Result<(), String> {
         let mut slot = ConfigSlot::new();
         for bytes in [
@@ -383,7 +383,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report reused publication keys, a changed clone identity, or different wire bytes.
+    /// Returns an error for reused publication keys, a changed clone identity, or different wire bytes.
     fn publications_have_distinct_runtime_identity_but_equal_wire_content() -> Result<(), String> {
         let mut slot = ConfigSlot::new();
         let first = slot.load_at_boot(b"").config.clone();
@@ -411,7 +411,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report a late-field admission, partial fallback or failure to reject the malformed payload.
+    /// Returns an error for a late-field admission, partial fallback or failure to reject the malformed payload.
     fn late_advanced_decode_and_validation_failures_replace_all_slot_fields() -> Result<(), String> {
         let mut slot = ConfigSlot::new();
         let mut custom = customized()?;

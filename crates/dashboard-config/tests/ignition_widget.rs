@@ -91,7 +91,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Reports the rejected mode, codec failure or disagreement between exported and boot layouts.
+    /// Returns an error for the rejected mode, codec failure or disagreement between exported and boot layouts.
     fn three_group_modes_roundtrip() -> Result<(), String> {
         for mode in ["IgnitionNumeric", "IgnitionStatus", "IgnitionStatusAndNumber"] {
             let value = group_json(mode)?;
@@ -117,7 +117,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Reports rejection by the host, admission by firmware or a failed current-schema reload.
+    /// Returns an error for rejection by the host, admission by firmware or a failed current-schema reload.
     fn schema_six_is_host_only_and_slot_recovers() -> Result<(), String> {
         let bytes = include_bytes!("fixtures/v6-default.eav");
         check!(decode(bytes).is_ok());
@@ -135,7 +135,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Reports a malformed candidate, interrupted traversal, missing repair location or invalid admission.
+    /// Returns an error for a malformed candidate, interrupted traversal, missing repair location or invalid admission.
     fn unsupported_group_features_remain_repairable() -> Result<(), String> {
         for (path, bad) in [
             ("/display/graph", serde_json::json!(true)),
@@ -206,7 +206,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Reports a layout increase, wire mismatch, incorrect capability or failed widget roundtrip.
+    /// Returns an error for a layout increase, wire mismatch, incorrect capability or failed widget roundtrip.
     fn factory_geometry_modes_and_scalar_wire_identity() -> Result<(), String> {
         // Native ceilings observed on the pinned Windows compiler before migration.
         // These are host layouts and do not estimate linked firmware memory.
@@ -300,7 +300,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Reports changed dormant settings or an incorrect validation field or channel after mutation.
+    /// Returns an error for changed dormant settings or an incorrect validation field or channel after mutation.
     fn dormant_group_fields_are_preserved_and_bounded() -> Result<(), String> {
         let mut config = group_config(Span::OneByOne, Orientation::Landscape)?;
         let widget = config.widgets.first_mut().checked()?;
@@ -370,7 +370,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Reports invalid historical setup or a new tag accepted by an older reader.
+    /// Returns an error for invalid historical setup or a new tag accepted by an older reader.
     fn frozen_schemas_reject_new_widget_vocabulary() -> Result<(), String> {
         for fixture in [
             include_bytes!("fixtures/v4-default.json").as_slice(),
@@ -414,7 +414,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Reports failed placement, capacity exhaustion or changed data after binary or JSON decoding.
+    /// Returns an error for failed placement, capacity exhaustion or changed data after binary or JSON decoding.
     fn maximum_mixed_document_stays_bounded() -> Result<(), String> {
         for orientation in Orientation::ALL {
             let mut config = default_config();
@@ -489,7 +489,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Reports incorrect handling of resealed tags, trailing bytes, unknown fields or slot recovery.
+    /// Returns an error for incorrect handling of resealed tags, trailing bytes, unknown fields or slot recovery.
     fn group_shape_and_binary_consumption_fail_closed() -> Result<(), String> {
         let config = validate(group_config(Span::OneByOne, Orientation::Landscape)?).checked()?;
         let mut storage = [0; MAX_FILE_BYTES];
@@ -541,7 +541,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Reports a mismatched presentation or altered numeric threshold, message or applicability.
+    /// Returns an error for a mismatched presentation or altered numeric threshold, message or applicability.
     fn shared_group_warnings_accept_zero_hysteresis_and_both_presentations() -> Result<(), String> {
         for presentation in ["Global", "CylinderLines"] {
             let mut value = group_json("IgnitionNumeric")?;
@@ -590,7 +590,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Reports any wrong repair location, accepted invalid field or rejected admissible warning pair.
+    /// Returns an error for any wrong repair location, accepted invalid field or rejected admissible warning pair.
     fn shared_warning_bounds_and_repair_locations_are_explicit() -> Result<(), String> {
         let baseline = group_config(Span::OneByOne, Orientation::Landscape)?;
         let mutations: &[WarningMutation] = &[
@@ -684,7 +684,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Reports a selector that cannot roundtrip or a malformed or historical tag that was accepted.
+    /// Returns an error for a selector that cannot roundtrip or a malformed or historical tag that was accepted.
     fn ignition_warning_selector_has_a_closed_current_wire_contract() -> Result<(), String> {
         for presentation in [
             IgnitionWarningPresentation::Global,
@@ -747,7 +747,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Reports the failing malformed selector, fallback, reload or derived fuel check.
+    /// Returns an error for the failing malformed selector, fallback, reload or derived fuel check.
     fn binary_popup_selector_failures_restore_defaults_and_allow_reload() -> Result<(), String> {
         let mut config = group_config(Span::OneByOne, Orientation::PortraitInverted)?;
         config.views.first_mut().checked()?.name = "Retard test".try_into().checked()?;
@@ -822,7 +822,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Reports incorrect warning admission, widget attribution or acknowledgment reachability.
+    /// Returns an error for incorrect warning admission, widget attribution or acknowledgment reachability.
     fn group_warning_acknowledgment_requires_reachable_onboard_binding() -> Result<(), String> {
         for presentation in [
             IgnitionWarningPresentation::Global,

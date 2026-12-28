@@ -212,7 +212,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Reject incorrect round trips, editor size overruns or failed requested fixture writes.
+    /// Returns an error for incorrect round trips, editor size overruns or failed requested fixture writes.
     fn maximum_documents_fit_and_slot_matches_owned() -> Result<(), String> {
         for span in [Span::OneByOne, Span::TwoByTwo] {
             let expected = validate(bound_config(span)?).checked()?;
@@ -360,7 +360,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Reject counter overflow, insufficient per-source margins or a wire, JSON or RAM overrun.
+    /// Returns an error for counter overflow, insufficient per-source margins or a wire, JSON or RAM overrun.
     fn conservative_wire_and_json_count_covers_float_escape_and_varint_choices() -> Result<(), String> {
         let config = bound_config(Span::OneByOne)?;
         let value = to_value(&config).checked()?;

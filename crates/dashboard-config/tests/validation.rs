@@ -33,7 +33,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report missing cells, incorrect channel placement or drift from the committed binary.
+    /// Returns an error for missing cells, incorrect channel placement or drift from the committed binary.
     fn reviewed_default_has_one_overview_and_eight_fixed_channel_cells() -> Result<(), String> {
         let config = default_config();
         check_eq!(config.views.len(), 1);
@@ -89,7 +89,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report incorrect occupancy, pixel extent or overlap for the tested geometry.
+    /// Returns an error for incorrect occupancy, pixel extent or overlap for the tested geometry.
     fn exhaustive_geometry_uses_exact_nonoverlapping_pixel_cells() -> Result<(), String> {
         for span in [Span::OneByOne, Span::TwoByOne, Span::TwoByTwo] {
             for column in 0..=255_u8 {
@@ -128,7 +128,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report incorrect ID, text limit or error location, including disabled labels.
+    /// Returns an error for incorrect ID, text limit or error location, including disabled labels.
     fn ids_labels_messages_and_field_locations_are_explicit() -> Result<(), String> {
         check(default_config(), Field::ViewId, |candidate| {
             candidate.views.first_mut().checked()?.id = 0;
@@ -184,7 +184,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report an incorrect range or timing decision on any channel, including dormant rules.
+    /// Returns an error for an incorrect range or timing decision on any channel, including dormant rules.
     fn thresholds_domains_and_timing_bounds_apply_even_to_disabled_rules() -> Result<(), String> {
         for channel in Channel::ALL {
             let mut config = default_config();
@@ -290,7 +290,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report an invalid channel binding or incorrect rejection field for forged metadata.
+    /// Returns an error for an invalid channel binding or incorrect rejection field for forged metadata.
     fn every_definition_is_channel_bound_and_metadata_cannot_be_forged() -> Result<(), String> {
         for id in DEFINITIONS {
             let def = definition(id);
@@ -344,7 +344,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report acceptance of a disallowed period or address, or rejection of an admitted boundary.
+    /// Returns an error for acceptance of a disallowed period or address, or rejection of an admitted boundary.
     fn polling_freshness_and_routes_cannot_relax_reviewed_limits() -> Result<(), String> {
         for channel in Channel::ALL {
             for period in [0, minimum_period(channel) - 1, 10_001, u16::MAX] {
@@ -412,7 +412,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report an incorrect rejection field or a nondecreasing or unordered fuel ratio.
+    /// Returns an error for an incorrect rejection field or a nondecreasing or unordered fuel ratio.
     fn fuel_rejects_invalid_inputs_and_decreases_monotonically_by_either_basis() -> Result<(), String> {
         for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 4.99, 25.01] {
             check(default_config(), Field::FuelRatio, |candidate| {

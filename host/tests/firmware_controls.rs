@@ -272,6 +272,80 @@ fn reset_acknowledgment_after_navigation_clears_pending_without_late_popup() {
     assert!(s.popup().is_none());
 }
 
+/// Return whether the parsed warning static in `source` has the required type.
+/// Whitespace and trailing commas are immaterial. A comment or another
+/// binding with the same generic type must never satisfy this guard.
+fn warning_channel_is_bounded(source: &str) -> bool {
+    use syn::{GenericArgument, Item, PathArguments, Type};
+
+    let Ok(file) = syn::parse_file(source) else {
+        return false;
+    };
+    let mut channels = file.items.iter().filter_map(|item| {
+        let Item::Static(declaration) = item else { return None };
+        (declaration.ident == "WARNING_COMMANDS").then_some(declaration)
+    });
+    let (Some(channel), None) = (channels.next(), channels.next()) else {
+        return false;
+    };
+    let Type::Path(ty) = channel.ty.as_ref() else {
+        return false;
+    };
+    let Some(segment) = ty.path.segments.first() else {
+        return false;
+    };
+    let PathArguments::AngleBracketed(arguments) = &segment.arguments else {
+        return false;
+    };
+    let mut args = arguments.args.iter();
+    let (
+        Some(GenericArgument::Type(Type::Path(mutex))),
+        Some(GenericArgument::Type(Type::Path(command))),
+        Some(GenericArgument::Const(syn::Expr::Lit(capacity))),
+        None,
+    ) = (args.next(), args.next(), args.next(), args.next())
+    else {
+        return false;
+    };
+    let mut path = command.path.segments.iter();
+    matches!(channel.mutability, syn::StaticMutability::None)
+        && ty.qself.is_none()
+        && ty.path.leading_colon.is_none()
+        && ty.path.segments.len() == 1
+        && segment.ident == "Channel"
+        && mutex.qself.is_none()
+        && mutex.path.is_ident("CriticalSectionRawMutex")
+        && command.qself.is_none()
+        && command.path.leading_colon.is_none()
+        && ["dashboard_pico2", "warning_state", "WarningCommand"]
+            .iter()
+            .all(|expected| {
+                path.next()
+                    .is_some_and(|s| s.ident == *expected && s.arguments.is_none())
+            })
+        && path.next().is_none()
+        && matches!(&capacity.lit, syn::Lit::Int(n) if n.suffix().is_empty() && n.base10_digits() == "1")
+}
+
+/// Comments, a different payload, duplicate owners and larger queues must fail the source guard.
+#[test]
+fn warning_channel_rejects_misleading_source_and_wrong_capacity() {
+    let source = "static WARNING_COMMANDS: Channel<CriticalSectionRawMutex, \
+                  dashboard_pico2::warning_state::WarningCommand, 1> = Channel::new();";
+    assert!(warning_channel_is_bounded(source));
+    for rejected in [
+        format!("// {source}"),
+        format!("{source}\n{source}"),
+        source.replace(", 1>", ", 2>"),
+        source.replace("WarningCommand", "Other"),
+        source.replace("CriticalSectionRawMutex", "NoopRawMutex"),
+        source.replace("static ", "static mut "),
+        source.replace("WARNING_COMMANDS", "REPLACEMENT"),
+    ] {
+        assert!(!warning_channel_is_bounded(&rejected), "unexpected queue: {rejected}");
+    }
+}
+
 /// Source guards keep warning commands separate from reset, bound them to one slot, and apply after inputs before timer
 /// ticks.
 #[test]
@@ -280,7 +354,8 @@ fn warning_route_is_separate_capacity_one_and_applies_after_inputs_before_tick()
     let acquisition = include_str!("../../firmware/pico2/src/tasks/acquisition.rs");
     let service = include_str!("../../crates/dashboard-core/src/diagnostics/service.rs");
     assert!(
-        acquisition.contains("Channel<CriticalSectionRawMutex, dashboard_pico2::warning_state::WarningCommand, 1>")
+        warning_channel_is_bounded(acquisition),
+        "verify the warning command declaration"
     );
     assert!(acquisition.contains("RESET_STATISTICS: Signal<CriticalSectionRawMutex, u64>"));
     assert!(

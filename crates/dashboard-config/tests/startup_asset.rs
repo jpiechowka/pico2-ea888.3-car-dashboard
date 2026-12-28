@@ -87,7 +87,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report golden-byte drift, a wrong CRC, lost rows or incorrect incremental progress.
+    /// Returns an error for golden-byte drift, a wrong CRC, lost rows or incorrect incremental progress.
     fn raw_rle_and_incremental_admission_agree() -> Result<(), String> {
         check_eq!(crc32(b"123456789"), 0xCBF4_3926);
         check_eq!(
@@ -124,7 +124,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report an admitted corrupt prefix or missing pixel rejection after checksum repair.
+    /// Returns an error for an admitted corrupt prefix or missing pixel rejection after checksum repair.
     fn corrupt_and_truncated_assets_never_admit() -> Result<(), String> {
         let bytes = asset(true)?;
         for length in 0..bytes.len() {
@@ -150,7 +150,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Reject a missing checksum field or an envelope too short for the CRC calculation.
+    /// Returns an error for a missing checksum field or an envelope too short for the CRC calculation.
     fn refresh_global_crc(bytes: &mut [u8]) -> Result<(), String> {
         let crc = asset_crc32(bytes).checked()?;
         bytes.get_mut(28..32).checked()?.copy_from_slice(&crc.to_le_bytes());
@@ -162,7 +162,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report a geometry, row count or RGB565 mismatch in either orientation or encoding.
+    /// Returns an error for a geometry, row count or RGB565 mismatch in either orientation or encoding.
     fn portrait_asset_decodes_all_320_rows_with_240_pixel_stride() -> Result<(), String> {
         use dashboard_config::Geometry;
         for rle in [false, true] {
@@ -217,7 +217,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report an unexpected checksum result or a successful retry after the first rejection.
+    /// Returns an error for an unexpected checksum result or a successful retry after the first rejection.
     fn checksum_failure_cannot_be_resumed_into_success() -> Result<(), String> {
         let mut bytes = asset(true)?;
         *bytes.get_mut(28).checked()? ^= 1;
@@ -241,7 +241,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report invalid geometry acceptance, an oversized run or a changed terminal failure.
+    /// Returns an error for invalid geometry acceptance, an oversized run or a changed terminal failure.
     fn portrait_dimensions_rows_and_failed_admission_remain_bounded() -> Result<(), String> {
         for (width, height, version) in [
             (240_u16, 320_u16, 1_u16),
@@ -296,7 +296,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report the first mutated field offset whose error differs from the expected class.
+    /// Returns an error for the first mutated field offset whose error differs from the expected class.
     fn checksummed_structural_errors_are_rejected_before_pixels() -> Result<(), String> {
         // Repair the envelope checksum so these probe format admission, not CRC rejection.
         let cases: &[(usize, &[u8], AssetError)] = &[
@@ -340,7 +340,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report publication before finalization, cursor movement on failure or a partial row write.
+    /// Returns an error for publication before finalization, cursor movement on failure or a partial row write.
     fn admission_must_finish_and_row_output_must_have_exact_capacity() -> Result<(), String> {
         let bytes = asset(true)?;
         let mut validator = Validator::new(&bytes).checked()?;
@@ -377,7 +377,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report an invalid mixed packet fixture or a mismatch in any decoded pixel or row count.
+    /// Returns an error for an invalid mixed packet fixture or a mismatch in any decoded pixel or row count.
     fn mixed_literal_and_repeat_packets_preserve_every_pixel() -> Result<(), String> {
         let mut bytes = asset(true)?;
         bytes.truncate(52);
@@ -417,7 +417,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Report rejected valid bytes, admitted invalid bytes or lost sharing after alias mutation.
+    /// Returns an error for rejected valid bytes, admitted invalid bytes or lost sharing after alias mutation.
     fn owned_asset_rejects_forged_bytes_and_shares_only_immutable_validated_storage() -> Result<(), String> {
         use alloc::sync::Arc;
         for geometry in dashboard_config::Geometry::ALL {

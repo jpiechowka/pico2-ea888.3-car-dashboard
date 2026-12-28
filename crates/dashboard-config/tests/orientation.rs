@@ -34,7 +34,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Reports missing JSON fields, a rejected portrait import or a misplaced final cell.
+    /// Returns an error for missing JSON fields, a rejected portrait import or a misplaced final cell.
     fn current_json_accepts_a_complete_portrait_grid() -> Result<(), String> {
         let mut value: serde_json::Value =
             serde_json::from_str(include_str!("../../../configs/default.json")).checked()?;
@@ -63,7 +63,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Reports the first gap, collision, wrong boundary or out-of-range hit.
+    /// Returns an error for the first gap, collision, wrong boundary or out-of-range hit.
     fn every_cell_owns_exactly_its_pixels_and_no_header_pixels() -> Result<(), String> {
         for geometry in Geometry::ALL {
             let mut area = 0;
@@ -137,7 +137,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Reports disagreement with the widened fit calculation, rectangle bounds or occupied-cell count.
+    /// Returns an error for disagreement with the widened fit calculation, rectangle bounds or occupied-cell count.
     fn every_span_and_byte_coordinate_is_checked_without_overflow() -> Result<(), String> {
         for geometry in Geometry::ALL {
             for span in [Span::OneByOne, Span::TwoByOne, Span::TwoByTwo] {
@@ -170,7 +170,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Reports an invalid orientation roundtrip, unexpected fallback or incorrect override rejection.
+    /// Returns an error for an invalid orientation roundtrip, unexpected fallback or incorrect override rejection.
     fn inherited_and_explicit_geometry_controls_validation_and_roundtrip() -> Result<(), String> {
         for orientation in Orientation::ALL {
             let mut config = default_config();
@@ -211,7 +211,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Reports a missing default cell, unexpected acceptance or incorrect placement error code.
+    /// Returns an error for a missing default cell, unexpected acceptance or incorrect placement error code.
     fn portrait_overlap_and_outside_cells_remain_rejected() -> Result<(), String> {
         let mut config = default_config();
         config.orientation = Orientation::Portrait;
@@ -238,7 +238,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Reports divergence between v4 readers, the landscape defaults or boot rejection.
+    /// Returns an error for divergence between v4 readers, the landscape defaults or boot rejection.
     fn frozen_v4_migrates_identically_from_binary_and_json() -> Result<(), String> {
         let binary = decode(include_bytes!("fixtures/v4-default.eav")).checked()?;
         let json = from_json_bytes(include_bytes!("fixtures/v4-default.json")).checked()?;
@@ -261,7 +261,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Reports encoding failure, rejection of the current form or admission of a malformed override.
+    /// Returns an error for encoding failure, rejection of the current form or admission of a malformed override.
     fn orientation_unknowns_duplicates_and_legacy_field_injection_fail() -> Result<(), String> {
         let current = to_json(&validate(default_config()).checked()?).checked()?;
         let missing = current.replace(",\"orientation\":null", "");

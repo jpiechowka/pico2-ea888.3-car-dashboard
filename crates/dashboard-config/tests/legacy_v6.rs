@@ -50,7 +50,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Reports an invalid fixture, lost historical field or differing migration, boot or canonical output.
+    /// Returns an error for an invalid fixture, lost historical field or differing migration, boot or canonical output.
     fn frozen_schema_six_preserves_every_field_and_canonical_output() -> Result<(), String> {
         for (binary, json) in FIXTURES {
             check_eq!(u16::from_le_bytes(binary.get(4..6).checked()?.try_into().checked()?), 6);
@@ -102,7 +102,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Reports a fixture decode error or the first lost channel, readout, view or dormant setting.
+    /// Returns an error for a fixture decode error or the first lost channel, readout, view or dormant setting.
     fn mixed_schema_six_covers_all_scalar_channels_and_readouts() -> Result<(), String> {
         let mixed = decode(include_bytes!("fixtures/v6-mixed.eav")).checked()?;
         let config = mixed.config();
@@ -169,7 +169,7 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Reports a rejected frozen document or any changed span, label length, warning or control.
+    /// Returns an error for a rejected frozen document or any changed span, label length, warning or control.
     fn capacity_schema_six_retains_rich_small_and_large_widgets() -> Result<(), String> {
         for (binary, count, span, label_bytes) in [
             (
