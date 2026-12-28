@@ -41,6 +41,16 @@ catalogue ID alongside the first route or qualification failure. It is transient
 diagnostic data. Only an eligible `Obd` result can supply a polling schedule.
 Existing capability, deployment and freshness checks still apply.
 
+Rust source callers use `DisplayToggle` for the trend and AFR switches and
+for the Debug and Logs LED selections. The wire value remains a Boolean.
+Use `WidgetCapabilities::markers()`, `bands()` and `band_labels()` to query
+the single admitted gauge decoration. `ButtonId` variants `AGp12`, `BGp13`,
+`XGp14` and `YGp15` keep serialized labels A, B, X and Y in their original
+order. No button or pin assignments changed. The validation location view and
+widget indices and the two startup duration accessors use runtime widening.
+Consumers that previously called those methods in a const context need to
+move the call to runtime.
+
 ### File bounds
 
 Binary files are limited to16KiB including the12-byte CRC envelope. Editable

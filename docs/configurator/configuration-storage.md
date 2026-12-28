@@ -33,7 +33,16 @@ this host reserve does not change either device stack or an image gate.
 
 ## Schema 7 named-path accounting
 
-The practical gate counts the popup selector decoder under AdvancedDisplay and
+The [December build](../validation/strict-nightly-2026-12-27.md#native-windows-repair-pass)
+inlines the canonical comparison and most validation leaves. Admission checks
+the remaining `ValidatedConfig::validate_ref`, ordered threshold check, Postcard
+serializer, bounded decoder, UTF-8 and associated symbols against reviewed
+identities. It sums all their frames, including mutually exclusive paths.
+The required Debug adapters depend on the linked backend. The captured build
+features must agree. Distinct names at one selected entry, repeated function
+names, missing sizes and unreviewed shapes fail admission.
+
+For the earlier schema 7 family the gate counts the popup selector decoder under AdvancedDisplay and
 its serializer under Widget and canonical comparison. `Readout::compatible_widget`
 is a required emitted validation child in the reviewed schema 7 family.
 `Gauge::valid_domain` is inlined in that family's counted `validate_ref`; if the

@@ -757,7 +757,13 @@ References checked against actual locked sources:
 [board audit](../hardware/pico2w-board-audit.md),
 [Trouble local corrections](../../firmware/vendor/trouble-host/LOCAL_PATCHES.md),
 [utility ownership](../../firmware/ble-probe/src/tasks.rs),
-[radio lifecycle](../../firmware/ble-probe/src/radio.rs).
+[radio lifecycle](../../firmware/ble-probe/src/radio.rs),
+[standard inventory](../../firmware/ble-probe/src/standard_radio.rs) and
+[terminal cleanup](../../firmware/ble-probe/src/standard_cleanup.rs).
+The [NGM modules](../../firmware/ble-probe/src/ngm_modules.rs) are included
+only by the NGM entrypoints. The standard image retains its own inspection
+path even in the mixed-feature build. The frame checker conservatively
+charges the separate standard inspector to the nonradio total.
 
 
 ### Interrupted connection parameter replies

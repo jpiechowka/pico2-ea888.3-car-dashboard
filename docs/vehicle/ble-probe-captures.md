@@ -123,6 +123,13 @@ separate busy colour; a current-session protocol/transfer failure latches red.
 
 ## Recover captures on a PC
 
+The [USB exchange](../../firmware/ble-probe/src/usb_storage.rs) returns the same
+exclusive buffer together with the journal outcome. A failed read exposes no
+prefix. A successful read must identify the requested slot with a nonzero
+generation and a nonempty length within the buffer. USB waits for ownership
+to return before checking session changes. An interrupted export cannot erase
+or replace a slot.
+
 Keep the capturing utility installed and plug the Pico into the PC with a USB data
 cable. **Do not hold BOOTSEL.** Normal firmware exposes USB CDC serial with
 VID `2E8A`, PID `0009`, product `Pico BLE Probe Captures` for the ordinary probe or

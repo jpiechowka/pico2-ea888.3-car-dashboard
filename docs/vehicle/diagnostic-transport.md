@@ -4,6 +4,16 @@ The selected transport is the [BLE prototype](ble-runtime.md), with a
 [bounded ELM protocol](ble-protocol.md). Real MC+/CX profiles send adapter
 initialization/identity commands only. No DNUC ECU request is qualified.
 
+In the [owned ISO-TP receiver](../../crates/dashboard-core/src/diagnostics/isotp.rs),
+`ControlFlow::Break` transfers a bounded independent payload. The
+[transaction client](../../crates/dashboard-core/src/diagnostics/client.rs)
+returns `Break(Response)` only on a correlated positive reply. Inspect every
+`Continue(Event)`, including terminal failures and negative replies, before
+deciding whether further work is appropriate. A flow-control action still
+requires completion of its matching TX token. `TransactionError` replaces
+`ClientError`. The borrowed parser keeps all three bytes of a matched
+negative reply. A pending NRC remains subject to count and deadline checks.
+
 The sections below describe shared diagnostic primitives and the retained
 optional core1 Longan UART alternative. That deployment contract remains
 UNQUALIFIED and sends no diagnostic CAN requests. No captured DNUC ECU reply or

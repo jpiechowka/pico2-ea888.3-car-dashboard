@@ -123,34 +123,82 @@ These changes do not authorize any additional traffic.
   and [Pico flash API](https://www.raspberrypi.com/documentation/pico-sdk/hardware.html#hardware_flash).
   No final firmware ELF or UF2 has passed the new full gate.
 
+## Native Windows repair pass
+
+The 14 remaining all-feature core compiler errors at `9842a816` were
+resolved. Earlier comparisons above belong to their original snapshots.
+The [variant size lint](https://doc.rust-lang.org/nightly/rustc/lints/listing/allowed-by-default.html#variant-size-differences)
+exposed large ownership differences. The [checked alias feature](https://doc.rust-lang.org/nightly/unstable-book/language-features/checked-type-aliases.html)
+produced `incomplete_features` on the pin. The repair uses concrete types,
+re-exports, explicit borrows and separate success payloads, with no internal
+feature or lint exception.
+
+- Alarm state remains inline for 64 widget rules. The synthetic legacy path
+  uses the first eight lanes in channel order. A retained deadline or missing
+  sample cannot create a fresh warning observation. The [transport API](../vehicle/diagnostic-transport.md)
+  separates completed owned data from pending, failure and TX state.
+- Both [configuration](../configurator/configuration-format.md#rust-construction-and-wire-compatibility)
+  modes passed
+  `cargo clippy --locked -p dashboard-config --all-targets --target x86_64-pc-windows-msvc -- -D warnings`,
+  with `--features json`
+  before the separator for the second build. Default tests passed 88 native,
+  223 executable and four negative examples. JSON passed 141 native, 231
+  executable and four negative examples. Generated formats also passed with
+  8,192 cases. Integration functions moved under `tests::` where required.
+  Old fixture bytes were retained. The new one-frame EASA example is checked
+  byte for byte against the independent test generator.
+- The native root workspace passed 916 tests including examples. The
+  all-feature core passed 296 native and 86 doctest cases in both profiles.
+  Studio passed 431 native tests and seven doctest cases. Its release
+  `browser-tests` bundle passed the isolated Edge failure suite. The Windows
+  helper passed 96 native tests. Both host outline modes passed 914 checks
+  each. Host comparisons covered 55 exporter cases
+  and both 152-workload smoke selections. No timing equivalence is inferred.
+- The current inspection of 24,530 items in 772 Rust files found zero
+  missing structural contracts. A source scan cannot establish example
+  coverage. Private module re-exports and linting the extracted executable
+  snippets still need separate resolution. No trusted verifier was relaxed.
+
+### Linked image evidence
+
+A fresh practical capture with `ble-obd,cpu280-spi70-1v30,frame-trace,te-trace`
+and `--expert` passed the linked configuration, memory, flash lockout and
+source checks. ELF SHA-256
+`624426ac33ddef9c0a6251274227faf16fe856dabab7754eeb89e035e24c42fb`.
+Static use was 457,624 B and headroom was 66,664 B, 1,128 B above the floor.
+The conservative named frame bounds were 5,912 B at boot, 27,976 B for the
+dashboard and 21,008 B for radio on core 0, plus 18,840 B construction and
+11,096 B runtime on core 1. The two 153,600-byte buffers and the 8 KiB and
+4 KiB reserves remain in place. Six additional linked comparisons covered
+stock, both demo outlines, serial/full-frame, target-bench and Longan.
+Longan used 28,112 B of the 32 KiB constructor stack budget before its 4 KiB
+reserve, leaving 560 B beyond that reserve.
+
+[ARM ELF](https://github.com/ARM-software/abi-aa/blob/main/aaelf32/aaelf32.rst),
+[Rust v0 names](https://doc.rust-lang.org/rustc/symbol-mangling/v0.html) and
+[LLVM stack metadata](https://doc.rust-lang.org/nightly/unstable-book/compiler-flags/emit-stack-sizes.html)
+informed the [updated checker](../../firmware/scripts/check_stack_budget.py).
+The local symbol index must distinguish raw function entries before forming
+a dictionary. Repeated local ARM mapping symbols remain valid. Dropping both
+Longan formatter entries previously reduced the accepted boot bound by 32 B.
+The revised checks reject this mutation, duplicate function names and a
+disagreement between image and selected backend. All 93 focused image and
+boot tests passed in normal and optimized Python. These bounds describe the
+reviewed named paths. Physical high-water use, IRQ timing and instruction-level
+closure remain unverified.
+
 ## Remaining failures
 
-Run `cargo check --locked -p dashboard-core --all-targets --all-features --target x86_64-pc-windows-msvc --keep-going`
-for the current first compiler blockers. The all-feature library and library
-tests report the same 15 sites, down from 376 library diagnostics during migration.
+Run `python host/scripts/verify_rust.py`. The initial integrated gate passed
+23 of 31 prerequisites at `9842a816`. Workspace Clippy and both rustdoc
+surfaces still require work. Do not count duplicate targets as distinct
+defects. Arithmetic, indexing, result handling, private scenarios, strict
+example checks and complete documentation remain under review.
 
-- Seven type aliases remain, including the borrowed and boxed owners and
-  bounded transport and rendering types. The [checked alias feature](https://doc.rust-lang.org/nightly/unstable-book/language-features/checked-type-aliases.html)
-  itself triggers `incomplete_features` on this pin with warnings denied.
-  Replacing a public alias with a distinct type requires a source compatibility
-  review. The strict run contains no compiler-internal opt-out.
-- Eight [variant size differences](https://doc.rust-lang.org/nightly/nightly-rustc/rustc_lint/types/static.VARIANT_SIZE_DIFFERENCES.html)
-  remain in alarm storage, overlays, two borrowed replies, owned diagnostic and
-  ISO-TP events, copy classification and storage completion. The largest
-  reported variant is the 4,368-byte inline configured alarm state. Any redesign
-  must preserve lifetime, capacity, allocation and cancellation contracts.
-- Workspace Clippy and both rustdoc surfaces still fail. The first integrated
-  check reported 1,289 missing code examples per surface. At `1f8f0812` this
-  fell to 1,287 per surface, with both ambiguous links resolved. The root
-  Clippy invocation emitted 1,899 compiler findings, including repeated
-  targets. The gate passed 23 of 31 prerequisites. Do not sum repeated
-  passes as distinct defects. Many findings concern arithmetic, indexing,
-  result handling and private contracts. No blanket exception is approved.
-  The duplicate dependency review also remains open. For example, the locked
-  PNG and compression graph resolves `miniz_oxide` 0.8.9 and 0.9.1. The
-  firmware includes distinct embedded HAL and I/O generations. No incompatible
-  version was forced and no duplicate was allowlisted.
-- Completion requires resolving the remaining diagnostics without weakening
-  policy, rerunning the complete matrix and independent final diff review,
-  checking matched performance and linked images, and obtaining successful CI.
-  Hardware qualification remains separate.
+The root graph resolves `miniz_oxide` 0.8.9 through `png` and 0.9.1 through
+`flate2`. In the host graph `cargo tree --locked --target all -i bitflags@1.3.2`
+shows `nix` through `serialport`, while `bitflags@2.13.2` comes directly
+through `serialport`. No forced incompatible dependency, exemption or lockfile
+change was made. Completion still requires a passing full matrix, independent
+review, matched timing comparisons and successful CI. Keep hardware qualification
+separate.

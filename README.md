@@ -622,6 +622,11 @@ remaining hardware checks from software results.
 to distinguish isolated test results from a release build. Do not prepare a flash
 from this branch while the checks are red.
 
+The Windows configuration crate now passes strict all-target Clippy with and
+without JSON. See [Rust API changes](docs/configurator/configuration-format.md#rust-construction-and-wire-compatibility)
+before updating external callers. The [December checks](docs/validation/strict-nightly-2026-12-27.md#native-windows-repair-pass)
+cover the image limits, saved data and remaining cross-workspace failures.
+
 Run `python host/scripts/verify_rust.py` from the repository root with Python
 3.11+, Git, rustup and the native build prerequisites. The complete local gate
 targets Windows x64 with MSVC. Install the additional targets with
