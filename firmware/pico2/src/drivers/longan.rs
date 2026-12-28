@@ -1,5 +1,4 @@
 //! Core-1-only buffered UART owner. No DMA or cancelled slice references.
-use core::future::Future;
 use core::pin::pin;
 use core::task::{Context, Poll};
 
@@ -23,7 +22,7 @@ static RX: ConstStaticCell<[u8; RX_BYTES]> = ConstStaticCell::new([0; RX_BYTES])
 static TX: ConstStaticCell<[u8; TX_BYTES]> = ConstStaticCell::new([0; TX_BYTES]);
 
 /// Only uninitialized peripheral tokens cross cores. The driver never does.
-pub struct Resources {
+pub(crate) struct Resources {
     /// Uninitialized UART0 peripheral token moved to core1.
     pub uart: Peri<'static, UART0>,
     /// UART0 TX GPIO0 pin token.
@@ -33,14 +32,14 @@ pub struct Resources {
 }
 
 /// Non-DMA UART boundary whose poll methods retain no caller slice after Pending.
-pub struct HardwarePort(
+pub(crate) struct HardwarePort(
     /// Exclusive buffered UART and its interrupt-owned rings.
     BufferedUart,
 );
 impl HardwarePort {
     /// Consumes `resources` on core1 and returns an 8N1 port at configured BAUD
     /// without inversion or flow control. Panics on another core or repeated ring take.
-    pub fn new(resources: Resources) -> Self {
+    pub(crate) fn new(resources: Resources) -> Self {
         assert_eq!(embassy_rp::pac::SIO.cpuid().read(), 1, "UART must initialize on core1");
         let mut config = Config::default();
         config.baudrate = BAUD; // 8N1, no inversion or RTS/CTS

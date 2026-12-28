@@ -22,14 +22,10 @@ use embassy_time::{Duration, Instant, Timer, with_timeout};
 use static_cell::StaticCell;
 use trouble_host::prelude::*;
 
-/// External CYW HCI controller with five concurrent command slots.
-type Controller = ExternalController<cyw43::bluetooth::BtDriver<'static>, 5>;
-/// Compile-time bounded packet storage shared by this host stack.
-type Pool = DefaultPacketPool;
-/// Borrowed host stack used by the sole dashboard connection lifecycle.
-type BleStack<'a> = Stack<'a, Controller, Pool>;
-/// GATT client caching at most four services for the configured adapter profile.
-type Client<'a> = GattClient<'a, Controller, Pool, 4>;
+/// CYW HCI command slots. Changing this changes the static controller layout.
+const HOST_COMMANDS: usize = 5;
+/// Maximum cached GATT services for a dashboard adapter connection.
+const SERVICE_LIMIT: usize = 4;
 
 /// Coherent status/epoch/transaction counters; no vehicle sample data crosses here.
 static STATUS: Mutex<CriticalSectionRawMutex, Cell<LinkSnapshot>> = Mutex::new(Cell::new(LinkSnapshot {
@@ -41,16 +37,16 @@ static STATUS: Mutex<CriticalSectionRawMutex, Cell<LinkSnapshot>> = Mutex::new(C
     fault: None,
 }));
 /// Wrapping completed-radio-boundary liveness sequence, also advancing when disabled.
-pub static PROGRESS: AtomicU32 = AtomicU32::new(0);
+pub(crate) static PROGRESS: AtomicU32 = AtomicU32::new(0);
 /// Latched host/cleanup failure requiring independent watchdog recovery.
-pub static FATAL: AtomicBool = AtomicBool::new(false);
+pub(crate) static FATAL: AtomicBool = AtomicBool::new(false);
 /// Checked monotonic generation invalidating every session spanning flash parking.
 static PARK_GENERATION: AtomicU32 = AtomicU32::new(0);
 /// PIO/DMA initialization completed enough to require DMA1 self-chain admission.
 static RADIO_STARTED: AtomicBool = AtomicBool::new(false);
 
 /// Exclusive uninitialized Pico 2 W internal wireless tokens transferred to core0.
-pub struct Resources {
+pub(crate) struct Resources {
     /// PIO0 owner taking SM0 and IRQ0 for CYW GSPI.
     pub pio: Peri<'static, PIO0>,
     /// DMA1 reserved for the radio, separate from display DMA0.
@@ -66,7 +62,7 @@ pub struct Resources {
 }
 
 /// Returns one coherent link snapshot without accessing hardware or sensor samples.
-pub fn snapshot() -> LinkSnapshot { STATUS.lock(Cell::get) }
+pub(crate) fn snapshot() -> LinkSnapshot { STATUS.lock(Cell::get) }
 
 /// Updates `state` and optional `fault` coherently, clearing latency on faults.
 /// Logs only changed state/fault pairs after releasing the lock; keeps epoch and
@@ -101,7 +97,7 @@ fn publish(
 /// GPIO25 is SIO-controlled CS. PIO owns GPIO24/29, never a flash DMA channel.
 /// Returns whether CS is high and DMA1 idle with its expected self-chain setting
 /// after startup; caller must already be at a completed bus boundary.
-pub fn bus_idle() -> bool {
+pub(crate) fn bus_idle() -> bool {
     pac::SIO.gpio_out(0).value().read() & (1 << 25) != 0
         && !pac::DMA.ch(1).ctrl_trig().read().busy()
         && (!RADIO_STARTED.load(Ordering::Relaxed) || pac::DMA.ch(1).ctrl_trig().read().chain_to() == 1)
@@ -112,7 +108,7 @@ pub fn bus_idle() -> bool {
 /// generation before acknowledgement, invalidating live sessions even on rejected
 /// saves. Never cancel here; exhaustion panics and IRQs stay available while parked.
 async fn boundary(last_resume: &mut Option<Request>) {
-    PROGRESS.fetch_add(1, Ordering::Relaxed);
+    super::advance_owned(&PROGRESS);
     let Some(current) = super::maintenance::command() else {
         return;
     };
@@ -157,7 +153,7 @@ async fn wait_park(generation: u32) {
 /// Disabled settings retain pins and join maintenance without initializing CYW;
 /// enabled settings join permanent bus/host owners. Never cancel DMA or the radio
 /// runner. Unsupported clock or allocation invariants panic for watchdog recovery.
-pub async fn radio_task(
+pub(crate) async fn radio_task(
     settings: BleSettings,
     resources: Resources,
 ) {
@@ -221,9 +217,9 @@ async fn host(
     settings: BleSettings,
 ) {
     /// One connection, two channels and one volatile bond slot for the host.
-    static RESOURCES: StaticCell<HostResources<Pool, 1, 2, 0, 1>> = StaticCell::new();
+    static RESOURCES: StaticCell<HostResources<DefaultPacketPool, 1, 2, 0, 1>> = StaticCell::new();
     let stack = trouble_host::new(
-        ExternalController::<_, 5>::new(driver),
+        ExternalController::<_, HOST_COMMANDS>::new(driver),
         RESOURCES.init_with(HostResources::new),
     )
     .set_io_capabilities(IoCapabilities::NoInputNoOutput)
@@ -262,7 +258,7 @@ async fn host(
 /// space exhausts. Automatic retries back off 1..10 seconds; they never qualify
 /// ECU measurements or persist volatile bonds.
 async fn connections(
-    stack: &BleStack<'_>,
+    stack: &Stack<'_, ExternalController<cyw43::bluetooth::BtDriver<'static>, HOST_COMMANDS>, DefaultPacketPool>,
     settings: BleSettings,
 ) -> LinkFault {
     let mut address = settings.peer.address;
@@ -407,8 +403,8 @@ async fn connections(
 /// event processing remains active during security/MTU/setup. Returns the first
 /// terminal link fault and drops losing client work for caller-owned disconnect.
 async fn connected(
-    stack: &BleStack<'_>,
-    connection: &Connection<'_, Pool>,
+    stack: &Stack<'_, ExternalController<cyw43::bluetooth::BtDriver<'static>, HOST_COMMANDS>, DefaultPacketPool>,
+    connection: &Connection<'_, DefaultPacketPool>,
     settings: BleSettings,
     session: &mut Session,
     epoch: u64,
@@ -445,7 +441,7 @@ async fn connected(
         publish(LinkState::Discovering, None);
         let client = with_timeout(
             Duration::from_millis(u64::from(settings.connect_timeout_ms)),
-            Client::new(stack, connection),
+            GattClient::<_, _, SERVICE_LIMIT>::new(stack, connection),
         )
         .await
         .map_err(|_| LinkFault::Timeout)?
@@ -471,8 +467,8 @@ async fn connected(
 /// Stores successful bonds only in RAM; rejects user-interaction pairing and
 /// parameter requests outside zero latency and <=50 ms maximum interval.
 async fn connection_events(
-    stack: &BleStack<'_>,
-    connection: &Connection<'_, Pool>,
+    stack: &Stack<'_, ExternalController<cyw43::bluetooth::BtDriver<'static>, HOST_COMMANDS>, DefaultPacketPool>,
+    connection: &Connection<'_, DefaultPacketPool>,
 ) -> LinkFault {
     loop {
         match connection.next().await {
@@ -556,8 +552,13 @@ fn uuids(profile: BleProfile) -> (Uuid, Uuid, Uuid) {
 /// synthetic PID5 without publishing vehicle channels. Notifications are subscribed
 /// only after the exact profile's RX/TX properties pass admission.
 async fn serial<'stack>(
-    client: &Client<'stack>,
-    connection: &Connection<'stack, Pool>,
+    client: &GattClient<
+        'stack,
+        ExternalController<cyw43::bluetooth::BtDriver<'static>, HOST_COMMANDS>,
+        DefaultPacketPool,
+        SERVICE_LIMIT,
+    >,
+    connection: &Connection<'stack, DefaultPacketPool>,
     settings: BleSettings,
     session: &mut Session,
     epoch: u64,
@@ -643,9 +644,14 @@ async fn serial<'stack>(
 /// One connected ELM/test-peer stream with generation, sequence and parser admission.
 struct Serial<'a, 'stack> {
     /// Borrowed live GATT client whose runner is concurrently polled.
-    client: &'a Client<'stack>,
+    client: &'a GattClient<
+        'stack,
+        ExternalController<cyw43::bluetooth::BtDriver<'static>, HOST_COMMANDS>,
+        DefaultPacketPool,
+        SERVICE_LIMIT,
+    >,
     /// Connection checked before each transaction/chunk/notification acceptance.
-    connection: &'a Connection<'stack, Pool>,
+    connection: &'a Connection<'stack, DefaultPacketPool>,
     /// Profile-qualified write characteristic; never restored from saved handles.
     tx: Characteristic<[u8]>,
     /// Profile-admitted ATT write request or command mode.
@@ -724,7 +730,9 @@ impl Serial<'_, '_> {
             match select(Timer::at(deadline), self.listener.next_checked()).await {
                 Either::First(()) => return Ok(()),
                 Either::Second(notification) => {
-                    self.receive(notification)?;
+                    if self.receive(notification)?.is_some() {
+                        return Err(LinkFault::Protocol(dashboard_pico2::ble::session::Error::Unexpected));
+                    }
                 }
             }
             embassy_futures::yield_now().await;
@@ -748,7 +756,9 @@ impl Serial<'_, '_> {
                     if index == 4 {
                         return Err(LinkFault::NotificationLoss);
                     }
-                    self.receive(notification)?;
+                    if self.receive(notification)?.is_some() {
+                        return Err(LinkFault::Protocol(dashboard_pico2::ble::session::Error::Unexpected));
+                    }
                 }
                 Either::Second(()) => break,
             }

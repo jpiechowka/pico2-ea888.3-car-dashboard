@@ -4,7 +4,7 @@ use dashboard_pico2::display::telemetry::FrameTrace;
 use embedded_graphics::prelude::*;
 #[derive(Clone, Copy, Default)]
 /// Immutable producer snapshot; all optional observations preserve unavailability.
-pub struct ProfilingData {
+pub(crate) struct ProfilingData {
     /// Conservative boot-evidence label; ambiguous reset evidence stays explicit.
     pub reset_cause: &'static str,
     /// Source/link status label, never a certification of ECU support.
@@ -114,7 +114,7 @@ impl<'a> From<&'a ProfilingData> for DebugData<'a> {
 /// No producer lock survives a yield. Cancellation leaves an incomplete scene,
 /// which the caller must discard instead of submitting for display.
 /// The software surface is infallible. The flusher handles hardware errors separately.
-pub async fn draw_profiling_page<D>(
+pub(crate) async fn draw_profiling_page<D>(
     display: &mut D,
     data: &ProfilingData,
     map: &dashboard_pico2::view_config::ControlMap,

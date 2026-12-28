@@ -9,7 +9,7 @@ use embedded_graphics::prelude::*;
 /// Source locks end before drawing; cancellation may leave a partial framebuffer,
 /// which must not be submitted as a completed scene. This requires an infallible
 /// software surface. The flusher owns transfer errors after submission.
-pub async fn draw_logs_page<D: DrawTarget<Color = Rgb565, Error = core::convert::Infallible>>(
+pub(crate) async fn draw_logs_page<D: DrawTarget<Color = Rgb565, Error = core::convert::Infallible>>(
     display: &mut D,
     anchor: Option<u64>,
     map: &dashboard_pico2::view_config::ControlMap,

@@ -116,7 +116,7 @@
     "src/intrinsics.rs": "4b28cba381fe7334d466d5fc3dab1c6c816aa1499a82fbe74c990fa3dbbb32d6",
     "src/lib.rs": "763c54e69b6bf8f658b5cf5b3d13af71a94550df03232b7931657949796cea58",
     "src/multicore.rs": "64d1edb076e15d145278f868d5773a1692a1397fd8be74bd9ab45b880b140828",
-    "src/multicore_stack.rs": "0a8b8b7dedf18fb8f152edb5eee9c106c7837f6094de62db1f0acbeeccf92dfe",
+    "src/multicore_stack.rs": "b028e7f358863628807ddf79d6cb28eabbd4912c73ec3139449cfa3f9d2ef721",
     "src/otp.rs": "a6f77fb02da07dd9605dc97c06b5e1c98684166238d91a0dfa872efb66129823",
     "src/otp_tests.rs": "c5c26efba646031fd60e7ace7c125072f8dca01d48484ca6b9076d15df8a6a0d",
     "src/pio/batch.rs": "e11a4dbc9cee2313c98ff6b1072025d51df5f8aff5c41753f09e49566fa31eb2",

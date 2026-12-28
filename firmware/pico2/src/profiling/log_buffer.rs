@@ -1,13 +1,13 @@
 //! Bounded shared log storage; formatting/truncation follows the common LogStore.
-pub use dashboard_pico2::logging::Level as LogLevel;
+pub(crate) use dashboard_pico2::logging::Level as LogLevel;
 use dashboard_pico2::logging::LogStore;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 /// Cross-core bounded history with a separately protected most-recent fault.
-pub static LOGS: LogStore<CriticalSectionRawMutex> = LogStore::new();
+pub(crate) static LOGS: LogStore<CriticalSectionRawMutex> = LogStore::new();
 
 /// Appends formatted `args` at `level` with current boot-relative milliseconds.
 /// The store bounds/truncates text and counts overwritten entries; no heap allocation.
-pub fn push_log(
+pub(crate) fn push_log(
     level: LogLevel,
     args: core::fmt::Arguments<'_>,
 ) {

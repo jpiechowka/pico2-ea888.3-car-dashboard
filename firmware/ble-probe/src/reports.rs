@@ -11,7 +11,7 @@ use dashboard_core::discovery::{Advertisement, Event, Peer, ReportKind, ScanErro
 /// valid prefix and numeric cursor evidence. Legacy counts must be 1..=25 and
 /// payload lengths 0..=31. RSSI remains raw evidence, including reserved encodings.
 /// It never guesses past corrupt framing or retains borrowed bytes.
-pub fn parse_reports(
+pub(crate) fn parse_reports(
     revision: Option<u32>,
     reports: LeAdvReports<'_>,
     at_ms: u64,
@@ -92,7 +92,7 @@ pub fn parse_reports(
 
 #[cfg(not(test))]
 /// Core0 HCI callback adapter whose current generation enables report admission.
-pub struct Reports {
+pub(crate) struct Reports {
     /// Active scan revision; None suppresses reports outside an acknowledged scan.
     revision: core::cell::Cell<Option<u32>>,
 }
@@ -100,7 +100,7 @@ pub struct Reports {
 #[cfg(not(test))]
 impl Reports {
     /// Returns a report sink with scanning disabled until set_revision supplies a token.
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             revision: core::cell::Cell::new(None),
         }
@@ -108,7 +108,7 @@ impl Reports {
 
     /// Sets scan `revision`, or None before stopping/cleaning up the old scan.
     /// The field is core0-only; owned events carry the token across cores.
-    pub fn set_revision(
+    pub(crate) fn set_revision(
         &self,
         revision: Option<u32>,
     ) {

@@ -3,7 +3,7 @@
 //! Handler transitions and endpoint polls run cooperatively on core0. Neither a
 //! Handler callback nor the RP endpoint's DPRAM copy yields. A generation check
 //! immediately before each endpoint poll therefore excludes old-session I/O.
-use core::future::{Future, poll_fn};
+use core::future::poll_fn;
 use core::pin::pin;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use core::task::Poll;
@@ -12,16 +12,16 @@ use embassy_sync::waitqueue::AtomicWaker;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Non-wrapping USB configuration generation, usable only while its session matches.
-pub struct Epoch(
+pub(crate) struct Epoch(
     /// Checked-increment generation; zero is the unconfigured initial state.
     u32,
 );
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Guard rejection after reset, reconfiguration, disconnect, or generation exhaustion.
-pub struct Changed;
+pub(crate) struct Changed;
 
 /// Core0 cooperative USB session fence with one registered capture-task waiter.
-pub struct Session {
+pub(crate) struct Session {
     /// Monotonically incremented generation; never wraps after u32::MAX.
     epoch: AtomicU32,
     /// Whether the current bus configuration admits application endpoint I/O.
@@ -33,7 +33,7 @@ pub struct Session {
 }
 impl Session {
     /// Returns an unconfigured generation-zero session with no exhaustion latch.
-    pub const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             epoch: AtomicU32::new(0),
             configured: AtomicBool::new(false),
@@ -46,7 +46,7 @@ impl Session {
     /// Exhaustion fails closed until reboot; an old token can never become valid.
     /// `configured` becomes the new availability only after a successful increment;
     /// transitions always wake the waiter, including failed/exhausted transitions.
-    pub fn change(
+    pub(crate) fn change(
         &self,
         configured: bool,
     ) {
@@ -66,7 +66,7 @@ impl Session {
 
     /// Returns the current generation only while configured and unexhausted;
     /// otherwise returns None. Endpoint poll callers run cooperatively on core0.
-    pub fn current(&self) -> Option<Epoch> {
+    pub(crate) fn current(&self) -> Option<Epoch> {
         if self.configured.load(Ordering::SeqCst) && !self.exhausted.load(Ordering::SeqCst) {
             Some(Epoch(self.epoch.load(Ordering::SeqCst)))
         } else {
@@ -75,7 +75,7 @@ impl Session {
     }
 
     /// Returns whether `epoch` is the currently configured, unexhausted generation.
-    pub fn matches(
+    pub(crate) fn matches(
         &self,
         epoch: Epoch,
     ) -> bool {
@@ -84,7 +84,7 @@ impl Session {
 
     /// Waits until `epoch` is invalid, registering before checking to avoid lost
     /// wakeups. Only one task may own this session's waiter at a time.
-    pub async fn changed(
+    pub(crate) async fn changed(
         &self,
         epoch: Epoch,
     ) {
@@ -103,7 +103,7 @@ impl Session {
     /// Returns its output or Changed; mismatch drops the future without another
     /// poll, so its caller must provide a cancellation-safe operation. With core0
     /// cooperative endpoint copies this prevents I/O from crossing USB sessions.
-    pub async fn guard<F: Future>(
+    pub(crate) async fn guard<F: Future>(
         &self,
         epoch: Epoch,
         future: F,

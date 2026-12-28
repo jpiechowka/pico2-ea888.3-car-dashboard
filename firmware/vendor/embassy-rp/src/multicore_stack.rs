@@ -20,7 +20,10 @@ mod tests {
     /// Every allocation shorter than the two launch words must fail before pointer formation.
     fn rejects_short_launch_stacks() {
         for size in 0..8 {
-            assert!(test_std::panic::catch_unwind(|| stack_words(size)).is_err(), "size={size}");
+            assert!(
+                test_std::panic::catch_unwind(|| stack_words(size)).is_err(),
+                "size={size}"
+            );
         }
     }
 

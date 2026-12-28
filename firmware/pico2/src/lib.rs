@@ -14,6 +14,8 @@
 //! Hardware-facing adapters shared by dashboard and the standalone BLE probe.
 //! Pure state, rendering and protocol models are re-exported from dashboard-core.
 #![no_std]
+// A write-condition snapshot must be consumed by one flash operation.
+#![feature(negative_impls)]
 
 pub use dashboard_core::*;
 /// Build-selected clock configuration and emitted identity metadata.

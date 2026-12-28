@@ -2,7 +2,6 @@
 //! Procedures follow [GATT](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-61/out/en/host/generic-attribute-profile--gatt-.html)
 //! and [ATT](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-61/out/en/host/attribute-protocol--att-.html).
 //! A timeout abandons this connection: never reuse a bearer for an unknown old response.
-use core::future::Future;
 use core::ops::ControlFlow;
 use core::pin::pin;
 
@@ -33,7 +32,7 @@ use trouble_host::prelude::Uuid;
 use crate::errors::device_info_att_result;
 
 /// I/O boundary only; the production adapter calls the locked GATT procedures.
-pub trait ServiceRecord {
+pub(crate) trait ServiceRecord {
     /// Returns a bounded service range/UUID snapshot or invalid-value evidence;
     /// no new ATT transaction is issued by this conversion.
     fn snapshot(&self) -> Result<Service, FailureReason>;
@@ -44,7 +43,7 @@ impl ServiceRecord for Service {
 }
 /// Narrow read-only GATT seam; production relies on the locked client's ordered,
 /// bounded callback and copied-length guarantees rather than raw ATT bytes.
-pub trait InventoryClient {
+pub(crate) trait InventoryClient {
     /// Service handle whose snapshot preserves admitted inclusive handle bounds.
     type Service: ServiceRecord;
     // Fill caller-owned storage; the timed wrapper returns only a small status.
@@ -116,7 +115,7 @@ async fn att<T>(
 /// standard read allowlist is queried; protected values never trigger pairing.
 /// Event backpressure is excluded from recorded operation duration but still
 /// consumes the caller's overall inspection deadline.
-pub async fn inventory(
+pub(crate) async fn inventory(
     client: &impl InventoryClient,
     revision: u32,
     emit: &impl AsyncFn(Event),
@@ -211,7 +210,7 @@ pub async fn inventory(
             .await;
         }
         // Attach application query context without guessing the hidden ATT page cursor.
-        result.map_err(|mut failure| {
+        let stopped = result.map_err(|mut failure| {
             failure.range = Some((start, end));
             failure.last_accepted = last_accepted;
             failure
@@ -221,6 +220,15 @@ pub async fn inventory(
             failure.range = Some((start, end));
             failure.last_accepted = last_accepted;
             failure.rejected = Some(rejected);
+            failure.elapsed_ms = Some(query_elapsed_ms);
+            return Err(failure);
+        }
+        // Trouble returns Some only for a callback break. Malformed declarations
+        // were handled above, so only a local capacity stop can explain it.
+        if stopped.is_some() == complete {
+            let mut failure = InspectionFailure::new(FailureStage::Characteristics, FailureReason::UnexpectedResponse);
+            failure.range = Some((start, end));
+            failure.last_accepted = last_accepted;
             failure.elapsed_ms = Some(query_elapsed_ms);
             return Err(failure);
         }
@@ -272,7 +280,7 @@ pub async fn inventory(
             if uuid == 0x2B2A {
                 // Core Vol3 PartG7.3 requires ReadUsingCharacteristicUUID.
                 let mut length = None;
-                client
+                let stopped = client
                     .read_by_type(1, u16::MAX, &Uuid::new_short(0x2B2A), |found_handle, value| {
                         if found_handle == handle {
                             let count = value.len().min(bytes.len());
@@ -284,7 +292,11 @@ pub async fn inventory(
                         }
                     })
                     .await?;
-                length.ok_or(FailureReason::NotFound)
+                match (stopped, length) {
+                    (Some(()), Some(count)) => Ok(count),
+                    (None, None) => Err(FailureReason::NotFound),
+                    _ => Err(FailureReason::UnexpectedResponse),
+                }
             } else {
                 client.read_handle(handle, &mut bytes).await
             }
@@ -293,9 +305,19 @@ pub async fn inventory(
         let (result, value, read_failure) = match read_result {
             Err(_) => (ReadResult::Error, Payload::empty(), Some(FailureReason::Timeout)),
             Ok(Ok(length)) => {
-                let mut value = Payload::new(&bytes[..length]);
-                value.truncated = length == bytes.len();
-                (ReadResult::Ok, value, None)
+                // A faulty adapter must not turn a count into an out-of-range
+                // slice or a truncated success. Publish no bytes and end the stage.
+                if let Some(prefix) = bytes.get(..length) {
+                    let mut value = Payload::new(prefix);
+                    value.truncated = length == bytes.len();
+                    (ReadResult::Ok, value, None)
+                } else {
+                    (
+                        ReadResult::Error,
+                        Payload::empty(),
+                        Some(FailureReason::UnexpectedResponse),
+                    )
+                }
             }
             Ok(Err(FailureReason::Att(code))) => {
                 (
@@ -369,12 +391,18 @@ async fn descriptors(
                     malformed = true;
                     return ControlFlow::Break(());
                 };
-                let _ = batch.push(ProbeDescriptor {
-                    service_start,
-                    characteristic_handle,
-                    handle,
-                    uuid,
-                });
+                if batch
+                    .push(ProbeDescriptor {
+                        service_start,
+                        characteristic_handle,
+                        handle,
+                        uuid,
+                    })
+                    .is_err()
+                {
+                    malformed = true;
+                    return ControlFlow::Break(());
+                }
                 if batch.len() == 8 || *total + batch.len() == 128 {
                     ControlFlow::Break(())
                 } else {
@@ -403,6 +431,14 @@ async fn descriptors(
                 FailureStage::Descriptors,
                 FailureReason::InvalidValue,
             ));
+        }
+        // The driver must acknowledge the callback's actual stop, even if the
+        // final descriptor happens to coincide with the range end. Otherwise
+        // a partial page could authorize the next stage or repeat the walk.
+        if broke != (batch.is_full() || *total == 128) {
+            let mut failure = InspectionFailure::new(FailureStage::Descriptors, FailureReason::UnexpectedResponse);
+            failure.range = Some((start, end));
+            return Err(failure);
         }
         if !broke || last == Some(end) {
             return Ok(true);

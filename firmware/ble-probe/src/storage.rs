@@ -17,9 +17,9 @@ use crate::{bridge, capture_reply, maintenance, radio};
 /// Full capture-format checks layered over the journal's opaque payload integrity.
 mod admission;
 
-pub use capture_reply::{Buffer, Reply as UiReply};
+pub(crate) use crate::capture_reply::Reply as UiReply;
 /// Explicit local UI journal operations; only Save/Reset can mutate persistent bytes.
-pub enum UiOperation {
+pub(crate) enum UiOperation {
     /// Inspect four slot states and decode supported saved identities.
     List,
     /// Load and fully decode one selected supported capture.
@@ -27,14 +27,19 @@ pub enum UiOperation {
         /// Logical slot index 0..4; the journal rejects other indices.
         u8,
     ),
-    /// Persist an already frozen bounded payload after rechecking both copies.
+    /// Store an already frozen payload only if both physical copies remain empty.
     Save {
         /// Logical slot index, checked again by journal admission.
         slot: u8,
         /// Initialized prefix of the supplied byte lease; oversized lengths reject.
-        length: usize,
-        /// Explicit authorization to replace known occupied data, never unknown formats.
-        overwrite: bool,
+        length: u16,
+    },
+    /// A separately confirmed replacement. The journal must still reject unknown formats.
+    Replace {
+        /// Zero-based destination, rechecked before either copy can change.
+        slot: u8,
+        /// Initialized prefix of the exclusive byte lease.
+        length: u16,
     },
     /// Explicit local destructive reset of both copies in a slot.
     Reset(
@@ -43,26 +48,36 @@ pub enum UiOperation {
     ),
 }
 /// Owned UI request with an optional affine payload allocation.
-pub struct UiRequest {
+pub(crate) struct UiRequest {
     /// Capture UI request identity echoed even on failure.
-    pub id: ui::RequestId,
+    pub(crate) id: ui::RequestId,
     /// Frozen operation selected before storage admission.
-    pub operation: UiOperation,
+    pub(crate) operation: UiOperation,
     /// Exclusive UI buffer; returned through the response on every ordinary path.
-    pub buffer: Option<&'static mut Buffer>,
+    pub(crate) buffer: Option<&'static mut [u8; journal::PAYLOAD_MAX]>,
 }
 /// Read-only USB queue protocol, shared with native ownership regressions.
 #[path = "usb_storage.rs"]
 mod usb_storage;
-pub use usb_storage::{Directory, USB_REPLY, USB_REQUEST, UsbReply, UsbRequest, list as usb_list};
+pub(crate) use self::usb_storage::{
+    Directory,
+    Payload,
+    USB_REPLY,
+    USB_REQUEST,
+    UsbReply,
+    UsbRequest,
+    list as usb_list,
+};
 /// Capacity-one local UI operation queue.
-pub static UI_REQUEST: Channel<CriticalSectionRawMutex, UiRequest, 1> = Channel::new();
+pub(crate) static UI_REQUEST: Channel<CriticalSectionRawMutex, UiRequest, 1> = Channel::new();
 /// Affine result envelope exchange; storage waits until core1 returns the record.
-pub static UI_REPLY: capture_reply::Mailbox = capture_reply::Mailbox::new();
+pub(crate) static UI_REPLY: capture_reply::Mailbox = capture_reply::Mailbox::new();
 /// Single payload allocation exclusively circulated between UI and storage.
-static UI_BYTES: StaticCell<Buffer> = StaticCell::new();
+static UI_BYTES: StaticCell<[u8; journal::PAYLOAD_MAX]> = StaticCell::new();
 /// Returns the zeroed UI payload lease once; panics on repeated initialization.
-pub fn ui_buffer() -> &'static mut Buffer { UI_BYTES.init_with(|| [0; journal::PAYLOAD_MAX]) }
+pub(crate) fn ui_buffer() -> &'static mut [u8; journal::PAYLOAD_MAX] {
+    UI_BYTES.init_with(|| [0; journal::PAYLOAD_MAX])
+}
 
 /// Sole journal backend; no concurrent owner may interleave inspection and mutation.
 struct Storage {
@@ -181,7 +196,7 @@ async fn listing(
     storage: &mut Storage,
     slots: &mut Directory,
 ) {
-    for (slot, out) in slots.iter_mut().enumerate() {
+    for (slot, out) in slots.0.iter_mut().enumerate() {
         *out = match journal::inspect_slot(storage, slot as u8).await {
             Ok(info) => {
                 // An intact old copy stays readable. Unknown or damaged copies
@@ -191,10 +206,10 @@ async fn listing(
                 } else if info
                     .copies()
                     .iter()
-                    .any(|c| matches!(c, journal::CopyState::UnsupportedSchema(_)))
+                    .any(|c| matches!(c, Err(journal::CopyIssue::UnsupportedSchema(_))))
                 {
                     Err(ui::UiError::Unsupported)
-                } else if info.copies().iter().any(|c| *c != journal::CopyState::Empty) {
+                } else if info.copies().iter().any(|c| *c != Err(journal::CopyIssue::Empty)) {
                     Err(ui::UiError::Corrupt)
                 } else {
                     Ok(None)
@@ -207,19 +222,23 @@ async fn listing(
         }
     }
 }
-/// Fills `slots` and `identities` using `storage`, reusable `bytes`, and `decoder`.
+/// Fills `listing` using `storage`, reusable `bytes`, and `decoder`.
 /// Each label requires full capture decoding; failed entries clear their identity
 /// and become unavailable/corrupt/unsupported without discarding other slots.
+/// Returns success after all four entries have been populated.
+///
+/// # Errors
+/// Returns a storage failure if the mailbox is not a full directory reply.
 async fn ui_listing(
     storage: &mut Storage,
     decoder: &mut capture::Decoder,
-    bytes: &mut Buffer,
-    slots: &mut [ui::Slot; 4],
-    identities: &mut [Option<SavedIdentity>; 4],
-) {
-    for (slot, (out, identity)) in slots.iter_mut().zip(identities).enumerate() {
+    bytes: &mut [u8; journal::PAYLOAD_MAX],
+    listing: &mut ui::Completion,
+) -> Result<(), ui::UiError> {
+    for slot in 0..journal::SLOT_COUNT {
+        let (out, identity) = listing.listing_mut(usize::from(slot)).ok_or(ui::UiError::Storage)?;
         *identity = None;
-        *out = match admission::directory_entry(storage, decoder, slot as u8, bytes).await {
+        *out = match admission::directory_entry(storage, decoder, slot, bytes).await {
             Ok((state, saved_identity)) => {
                 *identity = saved_identity;
                 state
@@ -239,13 +258,14 @@ async fn ui_listing(
             bridge::STATUS.record(crate::status::Fault::Storage);
         }
     }
+    Ok(())
 }
 #[embassy_executor::task]
 /// Owns `flash` indefinitely and serializes UI/USB requests. Returns every byte
 /// lease on ordinary errors and awaits UI envelope return before accepting work.
 /// Never cancel: a request may be in a flash mutation, restoration or affine reply
 /// exchange. This task cannot send BLE traffic or flash outside the capture region.
-pub async fn probe_storage_task(flash: CheckedFlash) {
+pub(crate) async fn probe_storage_task(flash: CheckedFlash) {
     crate::metrics::measure(
         0,
         pin!(async {
@@ -270,8 +290,10 @@ pub async fn probe_storage_task(flash: CheckedFlash) {
                         USB_REPLY.send(UsbReply::Listed(slots)).await;
                     }
                     Either::Second(UsbRequest::Get { slot, buffer }) => {
-                        let result = journal::load_slot(&mut storage, slot, buffer).await.map_err(error);
-                        USB_REPLY.send(UsbReply::Loaded { result, buffer }).await;
+                        buffer.result = journal::load_slot(&mut storage, slot, &mut buffer.bytes)
+                            .await
+                            .map_err(error);
+                        USB_REPLY.send(UsbReply::Loaded(buffer)).await;
                     }
                 }
             }
@@ -294,14 +316,17 @@ async fn handle_ui(
 ) {
     assert!(reply.buffer.is_none());
     reply.id = request.id;
-    reply.completion = ui::Completion::Failed(ui::UiError::Storage);
+    reply.completion = ui::Completion::failed(ui::UiError::Storage);
     reply.buffer = request.buffer;
     reply.length = 0;
     // UI eligibility is advisory: a newer Inspect can race a queued mutation.
     // Keep this lease across every page, readback and maintenance restoration.
-    let _mutation = if matches!(request.operation, UiOperation::Save { .. } | UiOperation::Reset(_)) {
+    let _mutation = if matches!(
+        request.operation,
+        UiOperation::Save { .. } | UiOperation::Replace { .. } | UiOperation::Reset(_)
+    ) {
         let Some(lease) = bridge::OPERATION_GATE.mutation() else {
-            reply.completion = ui::Completion::Failed(ui::UiError::Busy);
+            reply.completion = ui::Completion::failed(ui::UiError::Busy);
             return;
         };
         Some(lease)
@@ -315,14 +340,8 @@ async fn handle_ui(
                 Some(bytes) => {
                     // Fill the final reply in place; the existing affine byte
                     // lease visits each slot without another payload allocation.
-                    reply.completion = ui::Completion::Listed {
-                        slots: [ui::Slot::Unavailable; 4],
-                        identities: [None; 4],
-                    };
-                    if let ui::Completion::Listed { slots, identities } = &mut reply.completion {
-                        ui_listing(storage, decoder, bytes, slots, identities).await;
-                    }
-                    Ok(())
+                    reply.completion = ui::Completion::listed([ui::Slot::Unavailable; 4], [None; 4]);
+                    ui_listing(storage, decoder, bytes, &mut reply.completion).await
                 }
             }
         }
@@ -336,9 +355,8 @@ async fn handle_ui(
                             reply.length = meta.length as usize;
                             match decoder.decode(&bytes[..reply.length]) {
                                 Ok(view) => {
-                                    reply.completion = ui::Completion::Loaded {
-                                        pages: dashboard_core::discovery::saved_page_count(&view),
-                                    };
+                                    reply.completion =
+                                        ui::Completion::loaded(dashboard_core::discovery::saved_page_count(&view));
                                     Ok(())
                                 }
                                 Err(capture::CaptureError::Version) => Err(ui::UiError::Unsupported),
@@ -349,12 +367,9 @@ async fn handle_ui(
                 }
             }
         }
-        UiOperation::Save {
-            slot,
-            length: used,
-            overwrite,
-        } => {
-            if let Some(bytes) = reply.buffer.as_deref().and_then(|b| b.get(..used)) {
+        UiOperation::Save { slot, length: used } | UiOperation::Replace { slot, length: used } => {
+            let overwrite = matches!(request.operation, UiOperation::Replace { .. });
+            if let Some(bytes) = reply.buffer.as_deref().and_then(|b| b.get(..usize::from(used))) {
                 admission::save(storage, decoder, slot, bytes, overwrite)
                     .await
                     .map_err(admission_error)
@@ -362,10 +377,7 @@ async fn handle_ui(
                         // Derive from the same admitted bytes whose journal
                         // write and readback succeeded, never the live peer.
                         let view = decoder.decode(bytes).map_err(|_| ui::UiError::Corrupt)?;
-                        reply.completion = ui::Completion::Saved {
-                            generation: meta.generation,
-                            identity: SavedIdentity::from_capture(&view),
-                        };
+                        reply.completion = ui::Completion::saved(meta.generation, SavedIdentity::from_capture(&view));
                         Ok(())
                     })
             } else {
@@ -376,12 +388,12 @@ async fn handle_ui(
         UiOperation::Reset(slot) => {
             journal::reset_slot(storage, slot)
                 .await
-                .map(|()| reply.completion = ui::Completion::Reset)
+                .map(|()| reply.completion = ui::Completion::reset())
                 .map_err(error)
         }
     };
     if let Err(error) = result {
         bridge::STATUS.capture_error(error);
-        reply.completion = ui::Completion::Failed(error);
+        reply.completion = ui::Completion::failed(error);
     }
 }

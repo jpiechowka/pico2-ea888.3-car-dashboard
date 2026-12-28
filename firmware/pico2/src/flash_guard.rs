@@ -10,7 +10,7 @@ use embassy_rp::flash::{Blocking, Flash};
 use embassy_rp::peripherals::FLASH;
 use embassy_rp::{Peri, pac, rom_data};
 
-#[derive(Debug, defmt::Format)]
+#[derive(Clone, Copy, Debug, defmt::Format)]
 /// Rejected precondition or underlying HAL failure; rejection does not authorize retry without rechecking.
 pub enum Error {
     /// Unoptimized builds have no qualified RAM flash-operation artifact.
@@ -23,8 +23,9 @@ pub enum Error {
     Mapping,
     /// JEDEC response differs from the qualified EF/40/16 chip identity.
     Identity(
-        /// Observed 24-bit manufacturer/type/capacity response.
-        u32,
+        /// Wire order: manufacturer, memory type, capacity. The HAL discards
+        /// the command byte before packing these three bytes into a u32.
+        [u8; 3],
     ),
     /// Boot qualification has not completed successfully.
     Unqualified,
@@ -47,7 +48,7 @@ impl From<embassy_rp::flash::Error> for Error {
     fn from(error: embassy_rp::flash::Error) -> Self { Self::Hardware(error) }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 /// Immutable write partition within the conservative first 2 MiB of flash.
 pub enum Region {
     /// Final two 4 KiB sectors used by the dashboard preferences journal.
@@ -107,6 +108,7 @@ pub fn i2c_idle() -> bool {
 }
 
 /// Caller-owned barrier observations rechecked alongside live hardware state.
+#[derive(Debug)]
 pub struct WriteConditions {
     /// Current request generation is admitted and still within its write deadline.
     pub maintenance_valid: bool,
@@ -115,6 +117,10 @@ pub struct WriteConditions {
     /// Radio owner is parked between complete bus operations, or radio is absent.
     pub radio_idle: bool,
 }
+// Conditions are live observations, not a reusable grant. Each operation
+// consumes the caller's snapshot and rechecks the physical preconditions.
+impl !Copy for WriteConditions {}
+
 /// Sole core0 flash handle with immutable partition and successful-qualification latch.
 pub struct CheckedFlash {
     /// Blocking HAL handle; its operations own the core1/XIP lockout sequence.
@@ -123,6 +129,22 @@ pub struct CheckedFlash {
     region: Region,
     /// Set only after successful JEDEC and mapping checks; false at construction.
     qualified: bool,
+}
+impl core::fmt::Debug for CheckedFlash {
+    /// Return the formatting result for software metadata without touching QMI.
+    ///
+    /// # Errors
+    /// Forward any error from the output sink `f`.
+    #[inline]
+    fn fmt(
+        &self,
+        f: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        f.debug_struct("CheckedFlash")
+            .field("region", &self.region)
+            .field("qualified", &self.qualified)
+            .finish_non_exhaustive()
+    }
 }
 impl CheckedFlash {
     /// Consumes exclusive `peripheral` ownership and fixes `region`; returns an
@@ -143,7 +165,12 @@ impl CheckedFlash {
     /// Rejects debug builds, context/configuration/mapping, DMA activity or another
     /// identity. Capacity metadata is configured state, not a physical measurement.
     /// The synchronous probe can fail-stop in SRAM until watchdog reset.
+    ///
+    /// # Errors
+    /// Every failure clears prior qualification. Do not retry during live traffic.
     pub fn qualify(&mut self) -> Result<u32, Error> {
+        // A failed second qualification must revoke the earlier admission.
+        self.qualified = false;
         if cfg!(debug_assertions) {
             return Err(Error::DebugBuild);
         }
@@ -158,7 +185,11 @@ impl CheckedFlash {
         }
         let id = self.flash.blocking_jedec_id()?;
         if id != 0xEF4016 {
-            return Err(Error::Identity(id));
+            let [reserved, maker, kind, capacity] = id.to_be_bytes();
+            if reserved != 0 {
+                return Err(Error::Configuration);
+            }
+            return Err(Error::Identity([maker, kind, capacity]));
         }
         self.mapping()?;
         self.qualified = true;
@@ -183,6 +214,8 @@ impl CheckedFlash {
         }
         let mut words = [0u32; 2];
         // Configured BOOTRAM metadata, not a measurement of flash capacity.
+        // SAFETY: two aligned, writable u32 words live through this synchronous
+        // ROM call. The length is in words and flag 8 requests FLASH_DEVINFO.
         let count = unsafe { rom_data::get_sys_info(words.as_mut_ptr(), words.len(), 8) };
         if count != 2 || words[0] != 8 {
             return Err(Error::Configuration);
@@ -214,7 +247,10 @@ impl CheckedFlash {
         }
         let (start, end) = self.region.bounds();
         for address in [0x10000000 + start, 0x10000000 + end - 1] {
-            if unsafe { rom_data::flash_runtime_to_storage_addr(address) } != address as i32 {
+            // SAFETY: a previously checked direct mapping covers both endpoints
+            // of the reserved partition. The ROM only translates the address.
+            let mapped = unsafe { rom_data::flash_runtime_to_storage_addr(address) };
+            if u32::try_from(mapped) != Ok(address) {
                 return Err(Error::Mapping);
             }
         }
@@ -285,7 +321,7 @@ impl CheckedFlash {
             return Err(Error::Range);
         }
         self.check_write(conditions)?;
-        let start = bytes.as_ptr() as usize;
+        let start = bytes.as_ptr().addr();
         if !(0x20000000..0x20080000).contains(&start)
             || start.checked_add(bytes.len()).is_none_or(|end| end > 0x20080000)
         {

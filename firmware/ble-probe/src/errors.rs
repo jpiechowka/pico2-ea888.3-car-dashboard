@@ -6,7 +6,7 @@ use trouble_host::{BleHostError, Error};
 /// Returns the bounded classification of `error`, preserving ATT/HCI/hardware
 /// numeric codes while deliberately omitting arbitrary controller-specific data.
 /// Does not retry, request security, or decide whether cleanup was acknowledged.
-pub fn failure_reason<E>(error: BleHostError<E>) -> FailureReason {
+pub(crate) fn failure_reason<E>(error: BleHostError<E>) -> FailureReason {
     match error {
         BleHostError::Controller(_) => FailureReason::Controller,
         BleHostError::BleHost(error) => {
@@ -47,7 +47,7 @@ pub fn failure_reason<E>(error: BleHostError<E>) -> FailureReason {
 /// Returns Error for database invalidation so no later cached handle is used,
 /// Protected for authentication/encryption/key-size/authorization, otherwise Unavailable.
 /// Database invalidation follows [GATT 2.5.2](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-61/out/en/host/generic-attribute-profile--gatt-.html).
-pub fn device_info_att_result(code: AttErrorCode) -> ReadResult {
+pub(crate) fn device_info_att_result(code: AttErrorCode) -> ReadResult {
     if code == AttErrorCode::DATABASE_OUT_OF_SYNC {
         ReadResult::Error
     } else if matches!(

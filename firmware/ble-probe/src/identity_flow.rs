@@ -1,6 +1,5 @@
 //! Portable explicit identity-trial sequencing; hardware adapters own link/CoC I/O.
 
-use core::future::Future;
 use core::pin::pin;
 
 use dashboard_core::ble::canyonero::{
@@ -15,11 +14,10 @@ use dashboard_core::ble::canyonero::{
 };
 use dashboard_core::discovery::identity::{ChannelParameters, Update, VENDOR_UUIDS};
 use dashboard_core::discovery::{FailureReason, InfoValue, InspectionItem, Payload, ReadResult, Service};
-use embassy_futures::select::{Either, select};
 
 /// Fresh bounded endpoint collector; never initialized from saved capture handles.
 #[derive(Default)]
-pub struct FreshEndpoints {
+pub(crate) struct FreshEndpoints {
     /// Unique fresh FFF1 declaration, absent until observed.
     service: Option<Service>,
     /// Value handles indexed by the four scoped UUIDs; zero means not observed.
@@ -31,7 +29,7 @@ pub struct FreshEndpoints {
 impl FreshEndpoints {
     /// Borrows fresh inventory `item`, copying only scoped endpoint fields; never
     /// retains the input, consumes its publication owner or issues an I/O request.
-    pub fn observe(
+    pub(crate) fn observe(
         &mut self,
         item: &InspectionItem,
     ) {
@@ -70,7 +68,7 @@ impl FreshEndpoints {
     }
 
     /// Returns admitted fresh service/handle evidence, or a missing endpoint error.
-    pub fn finish(self) -> Result<(u16, [u16; 4]), FailureReason> {
+    pub(crate) fn finish(self) -> Result<(u16, [u16; 4]), FailureReason> {
         if self.invalid {
             return Err(FailureReason::InvalidValue);
         }
@@ -82,19 +80,13 @@ impl FreshEndpoints {
     }
 }
 
-/// Monotonic time seam shared by real firmware and deterministic flow regressions.
-pub trait Clock {
-    /// Returns boot-relative monotonic milliseconds; backwards values fault the session.
-    fn now_ms(&self) -> u64;
-    /// Waits until absolute `deadline_ms`; returns no earlier than that monotonic time.
-    async fn until(
-        &self,
-        deadline_ms: u64,
-    );
-}
+/// Common monotonic clock and deadline race for INFO and collection.
+#[path = "deadline.rs"]
+mod deadline;
+pub(crate) use self::deadline::{Clock, before};
 
 /// Four explicitly scoped read-only vendor operations, after full standard inventory.
-pub trait VendorClient {
+pub(crate) trait VendorClient {
     /// Reads fresh `handle` into `bytes`; returns copied count at most its capacity.
     /// A full buffer is conservatively truncated evidence. Errors preserve ATT codes.
     /// Errors or cancellation may leave partial bytes; only successful returned lengths qualify.
@@ -106,7 +98,7 @@ pub trait VendorClient {
 }
 
 /// Narrow identity-only transport seam; no arbitrary outbound command is accepted.
-pub trait Transport {
+pub(crate) trait Transport {
     /// Affine complete receive-SDU owner; borrowing does not copy its packet allocation.
     type Sdu: AsRef<[u8]>;
     /// Opens the single configured candidate129 channel and returns actual parameters.
@@ -124,7 +116,7 @@ pub trait Transport {
 
 /// Publication state retained outside cancelable work, with no duplicate receive payload.
 #[derive(Default)]
-pub struct Publication {
+pub(crate) struct Publication {
     /// Original session start awaiting acknowledgment before any connection work.
     pending_start_ms: Option<u64>,
     /// Final vendor storage, filled in place while unpublished; one read may be in flight.
@@ -144,7 +136,7 @@ pub struct Publication {
 
 impl Publication {
     /// Returns publication state retaining boot-relative `started_ms` until Start reaches the queue.
-    pub fn new(started_ms: u64) -> Self {
+    pub(crate) fn new(started_ms: u64) -> Self {
         Self {
             pending_start_ms: Some(started_ms),
             ..Self::default()
@@ -167,7 +159,7 @@ impl Publication {
 /// `clock` supplies monotonic time; reliable `emit` acknowledges queue acceptance. On timeout
 /// or owner cancellation, `publication` retains an unaccepted Start for terminal flush.
 /// Returns the connection result unchanged, or Timeout; dropping work requires owner cleanup.
-pub async fn connect<T>(
+pub(crate) async fn connect<T>(
     clock: &impl Clock,
     deadline_ms: u64,
     publication: &mut Publication,
@@ -187,7 +179,7 @@ pub async fn connect<T>(
 
 /// Returns the source-configured local offer without inventing observed values.
 /// One initial credit matches the stack's bounded backed-credit policy.
-pub const fn offered_parameters() -> ChannelParameters {
+pub(crate) const fn offered_parameters() -> ChannelParameters {
     ChannelParameters {
         offered_mtu: 245,
         offered_mps: 247,
@@ -203,29 +195,9 @@ pub const fn offered_parameters() -> ChannelParameters {
     }
 }
 
-/// Races `future` with absolute `deadline_ms` using `clock`; returns Timeout if the timer wins.
-/// Timer is polled first, including equality. A completed future's value is never discarded
-/// by a later clock sample: callers retain its effects and check their Session deadline
-/// before advancing authority. Owned losing futures drop before return. If `future` is
-/// a pinned borrow, its caller must end the retained owner's scope before cleanup or
-/// another operation; dropping this borrow alone does not cancel the owner's work.
-pub async fn before<T>(
-    clock: &impl Clock,
-    deadline_ms: u64,
-    future: impl Future<Output = T>,
-) -> Result<T, FailureReason> {
-    if clock.now_ms() >= deadline_ms {
-        return Err(FailureReason::Timeout);
-    }
-    match select(clock.until(deadline_ms), future).await {
-        Either::First(()) => Err(FailureReason::Timeout),
-        Either::Second(value) => Ok(value),
-    }
-}
-
 /// Returns transport failure preserving observed ATT/HCI code in `reason` and `partial_send`.
 /// Local classifications have no invented numeric code.
-pub fn transport_fault(
+pub(crate) fn transport_fault(
     reason: FailureReason,
     partial_send: bool,
 ) -> TransportFault {
@@ -243,7 +215,7 @@ pub fn transport_fault(
 
 /// Records owner `reason` in `session` for `epoch` at current `clock` time, preserving first fault.
 /// An expired whole-stage deadline is recorded as TimedOut before a local transport fault.
-pub fn fail(
+pub(crate) fn fail(
     session: &mut Session,
     epoch: Epoch,
     clock: &impl Clock,
@@ -260,7 +232,7 @@ pub fn fail(
 
 /// Publishes the current `session` stage/fault at `clock` time through `emit`.
 /// Finished is represented as Closing here; the owner's subsequent End owns terminal status.
-pub async fn publish_stage(
+pub(crate) async fn publish_stage(
     session: &Session,
     clock: &impl Clock,
     emit: &impl AsyncFn(Update),
@@ -282,7 +254,7 @@ pub async fn publish_stage(
 /// Updates `publication` only after each completion. Cancellation can resume from
 /// the same offset; no SDU is copied into a second carry buffer. Returns after all
 /// retained bytes have reached the cross-core queue, not after storage persistence.
-pub async fn publish_pending(
+pub(crate) async fn publish_pending(
     publication: &mut Publication,
     session: &Session,
     emit: &impl AsyncFn(Update),
@@ -322,7 +294,7 @@ pub async fn publish_pending(
 /// Flushes retained `publication` observations from `session` through `emit` before
 /// publishing the current stage at `clock` time. This order preserves an earlier
 /// successful submission timestamp during cleanup. Cancellation remains resumable.
-pub async fn publish_progress(
+pub(crate) async fn publish_progress(
     publication: &mut Publication,
     session: &Session,
     clock: &impl Clock,
@@ -343,7 +315,7 @@ pub async fn publish_progress(
 /// Timed operations stay pinned here until each await statement ends, releasing losing
 /// work before fault handling or another operation without moving its future through the timer.
 /// Caller must cancel/drop all client/channel work and confirm full normal link cleanup.
-pub async fn run_connected(
+pub(crate) async fn run_connected(
     session: &mut Session,
     clock: &impl Clock,
     client: &impl VendorClient,
@@ -539,13 +511,14 @@ pub async fn run_connected(
         }
         // Closing may have a later deadline, but its monotonic-clock guard still
         // applies before a completed INFO result can hand off to another owner.
-        session
+        let stage = session
             .event(epoch, clock.now_ms(), SessionEvent::Tick)
             .map_err(|_| FailureReason::Timeout)?;
-        match parsed {
-            Ok(DecodeStatus::NeedMore) => {}
-            Ok(DecodeStatus::Complete) => return Ok(limited),
-            Err(_) => return Err(FailureReason::InvalidValue),
+        match (parsed, stage) {
+            (Ok(DecodeStatus::NeedMore), Stage::AwaitingInfo) => {}
+            (Ok(DecodeStatus::Complete), Stage::Closing) => return Ok(limited),
+            (Err(_), _) => return Err(FailureReason::InvalidValue),
+            (Ok(_), _) => return Err(FailureReason::InvalidState),
         }
     }
 }

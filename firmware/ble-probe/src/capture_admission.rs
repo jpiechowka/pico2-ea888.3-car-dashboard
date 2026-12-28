@@ -5,7 +5,7 @@ use dashboard_core::discovery::{capture, capture_store as journal, capture_ui as
 
 #[derive(Debug)]
 /// Journal failure or capture-format policy preventing admission.
-pub enum Error<E> {
+pub(crate) enum Error<E> {
     /// Physical storage, journal integrity, generation or slot-bound failure.
     Journal(
         /// Original journal error, including the storage-specific cause.
@@ -20,9 +20,9 @@ pub enum Error<E> {
 }
 #[derive(Clone, Copy)]
 /// Inspection result covering both journal copies while the caller retains storage ownership.
-pub struct Admission {
+pub(crate) struct Admission {
     /// UI state distinguishing readable-but-blocked, unsupported, corrupt and empty slots.
-    pub slot: ui::Slot,
+    pub(crate) slot: ui::Slot,
     /// Newest supported header-valid copy, which can remain readable when writes are blocked.
     selected: Option<journal::StoredCapture>,
     /// Either copy has an unknown journal schema or capture header version.
@@ -36,7 +36,7 @@ pub struct Admission {
 /// metadata plus replacement policy; it validates capture headers, not full bodies.
 /// Unknown inactive copies also block replacement. Journal failures propagate;
 /// generation exhaustion remains readable but blocked. Performs no writes.
-pub async fn inspect<S: journal::Storage>(
+pub(crate) async fn inspect<S: journal::Storage>(
     storage: &mut S,
     slot: u8,
 ) -> Result<Admission, Error<S::Error>> {
@@ -46,8 +46,8 @@ pub async fn inspect<S: journal::Storage>(
     let mut malformed = false;
     for &copy in info.copies() {
         match copy {
-            journal::CopyState::UnsupportedSchema(_) => unsupported = true,
-            journal::CopyState::Valid(meta) => {
+            Err(journal::CopyIssue::UnsupportedSchema(_)) => unsupported = true,
+            Ok(meta) => {
                 let mut prefix = [0; capture::HEADER_BYTES];
                 let length = (meta.length as usize).min(prefix.len());
                 journal::read_prefix(storage, meta, &mut prefix[..length])
@@ -66,7 +66,7 @@ pub async fn inspect<S: journal::Storage>(
             _ => {}
         }
     }
-    let empty = info.copies() == &[journal::CopyState::Empty; 2];
+    let empty = info.copies() == &[Err(journal::CopyIssue::Empty); 2];
     let slot = match selected {
         Some(meta) if unsupported || malformed || info.selected().is_some_and(|m| m.generation == u64::MAX) => {
             ui::Slot::SavedBlocked {
@@ -95,7 +95,7 @@ pub async fn inspect<S: journal::Storage>(
 /// `destination` via `storage`. Returns its metadata or empty/version/corruption/
 /// journal failure. The caller must decode the full returned payload before use;
 /// unknown sibling copies do not hide a readable supported copy.
-pub async fn load<S: journal::Storage>(
+pub(crate) async fn load<S: journal::Storage>(
     storage: &mut S,
     slot: u8,
     destination: &mut [u8],
@@ -119,7 +119,7 @@ pub async fn load<S: journal::Storage>(
 /// validates the complete capture. Returns slot state and optional saved identity;
 /// unsupported/corrupt data never supplies a label. Empty/unreadable selections
 /// return their state with no identity; load/decode errors propagate.
-pub async fn directory_entry<S: journal::Storage>(
+pub(crate) async fn directory_entry<S: journal::Storage>(
     storage: &mut S,
     decoder: &mut capture::Decoder,
     slot: u8,
@@ -129,10 +129,12 @@ pub async fn directory_entry<S: journal::Storage>(
     let Some(selected) = admitted.selected else {
         return Ok((admitted.slot, None));
     };
-    journal::load_copy(storage, selected, bytes)
+    let loaded = journal::load_copy(storage, selected, bytes)
         .await
         .map_err(Error::Journal)?;
-    let view = decoder.decode(&bytes[..selected.length as usize]).map_err(|error| {
+    let length = usize::try_from(loaded.length).map_err(|_| Error::Corrupt)?;
+    let payload = bytes.get(..length).ok_or(Error::Corrupt)?;
+    let view = decoder.decode(payload).map_err(|error| {
         if error == capture::CaptureError::Version {
             Error::Unsupported
         } else {
@@ -147,7 +149,7 @@ pub async fn directory_entry<S: journal::Storage>(
 /// `overwrite` permits replacing nonempty known data, never unknown formats;
 /// false rejects a slot that became nonempty. Journal failures can leave a torn
 /// inactive copy while preserving the prior committed copy. Never cancel mutation.
-pub async fn save<S: journal::Storage>(
+pub(crate) async fn save<S: journal::Storage>(
     storage: &mut S,
     decoder: &mut capture::Decoder,
     slot: u8,
@@ -166,6 +168,8 @@ pub async fn save<S: journal::Storage>(
     if !overwrite && !admitted.empty {
         return Err(Error::Changed);
     }
-    decoder.decode(payload).map_err(|_| Error::Corrupt)?;
+    if decoder.decode(payload).is_err() {
+        return Err(Error::Corrupt);
+    }
     journal::save_slot(storage, slot, payload).await.map_err(Error::Journal)
 }

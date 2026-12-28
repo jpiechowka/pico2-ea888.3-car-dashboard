@@ -15,13 +15,14 @@ use crate::{bridge, maintenance, metrics, storage};
 /// update generations before lossy scan reports. Renders at most every 50 ms using
 /// a FREE framebuffer, returns stale reply leases, and parks before acquisition
 /// during flash maintenance. Never cancel an outstanding affine exchange.
-pub async fn probe_ui_task_run() {
+pub(crate) async fn probe_ui_task_run() {
     /// Sole resident model; inactive collection capacity has no initialized row array to construct.
     /// The linked image gate still checks initializer stack use; init_with alone is not a guarantee.
     static MODEL: StaticCell<Probe> = StaticCell::new();
     let model = MODEL.init_with(Probe::new);
     model.boot = Some(bridge::BOOT.receive().await);
-    model.identity_mode = crate::tool_kind() != crate::ToolKind::StandardProbe;
+    model.identity_mode =
+        crate::tool_kind() == crate::ToolKind::NgmIdentity || crate::tool_kind() == crate::ToolKind::NgmCollector;
     model.collection_enabled = crate::tool_kind() == crate::ToolKind::NgmCollector;
     model.radio_bus_hz = dashboard_core::ble::runtime::radio_bus_hz(embassy_rp::clocks::clk_sys_freq());
     // Sole UI-owner state lives in place, like MODEL. Keeping these larger
@@ -51,7 +52,7 @@ pub async fn probe_ui_task_run() {
             fps = CompletionRate::new(snapshot.at_us, snapshot.completed);
         }
         model.diagnostics.fps = fps.latest(snapshot.at_us);
-        storage::UI_REPLY.consume(|reply| {
+        let consumed = storage::UI_REPLY.consume(|reply| {
             if let Some(returned) = reply.buffer.take() {
                 assert!(bytes.is_none());
                 bytes = Some(returned);
@@ -59,6 +60,11 @@ pub async fn probe_ui_task_run() {
             }
             bridge::STATUS.capture_complete(captures, reply.id, &reply.completion);
         });
+        if consumed && bytes.is_none() {
+            // Every byte operation returns the lease even on failure. A reset
+            // never takes it. Missing ownership forbids future buffer reuse.
+            bridge::STATUS.record(crate::status::Fault::Storage);
+        }
         // Take admission before draining its preceding events. Signals published
         // later wait for another loop, avoiding an empty-queue/Start publication race.
         #[cfg(feature = "ngm-collector")]
@@ -195,7 +201,7 @@ pub async fn probe_ui_task_run() {
             }
             last_frame = now;
         }
-        bridge::UI_PROGRESS.fetch_add(1, Ordering::Relaxed);
+        bridge::progress(&bridge::UI_PROGRESS);
         Timer::after_millis(5).await;
     }
 }
@@ -249,7 +255,7 @@ fn action_apply(
     action: cap::Action,
     captures: &mut cap::CaptureUi,
     model: &mut Probe,
-    bytes: &mut Option<&'static mut storage::Buffer>,
+    bytes: &mut Option<&'static mut [u8; discovery::capture_store::PAYLOAD_MAX]>,
     decoder: &mut capture::Decoder,
     now: u64,
 ) {
@@ -271,7 +277,7 @@ fn action_apply(
         cap::Action::Load { id, slot } => (id, storage::UiOperation::Load(slot), true),
         cap::Action::Reset { id, slot } => {
             if !matches!(model.phase, RadioPhase::Paused | RadioPhase::Scanning) {
-                bridge::STATUS.capture_complete(captures, id, &cap::Completion::Failed(cap::UiError::Busy));
+                bridge::STATUS.capture_complete(captures, id, &cap::Completion::failed(cap::UiError::Busy));
                 return;
             }
             (id, storage::UiOperation::Reset(slot), false)
@@ -283,7 +289,7 @@ fn action_apply(
             overwrite,
         } => {
             if model.request.revision != revision || context(model).save != cap::SaveAvailability::Ready {
-                bridge::STATUS.capture_complete(captures, id, &cap::Completion::Failed(cap::UiError::Changed));
+                bridge::STATUS.capture_complete(captures, id, &cap::Completion::failed(cap::UiError::Changed));
                 return;
             }
             // Freeze the current atomic latch, not the previous rendered frame.
@@ -294,19 +300,20 @@ fn action_apply(
                 .and_then(|b| decoder.encode(model, build_identity(), Instant::now().as_millis(), b));
             match result {
                 Ok(length) => {
-                    (
-                        id,
-                        storage::UiOperation::Save {
-                            slot,
-                            length,
-                            overwrite,
-                        },
-                        true,
-                    )
+                    let Ok(length) = u16::try_from(length) else {
+                        bridge::STATUS.capture_complete(captures, id, &cap::Completion::failed(cap::UiError::Storage));
+                        return;
+                    };
+                    let operation = if overwrite {
+                        storage::UiOperation::Replace { slot, length }
+                    } else {
+                        storage::UiOperation::Save { slot, length }
+                    };
+                    (id, operation, true)
                 }
                 Err(e) => {
                     defmt::warn!("probe.capture encode {=str}", e.label());
-                    bridge::STATUS.capture_complete(captures, id, &cap::Completion::Failed(cap::UiError::Changed));
+                    bridge::STATUS.capture_complete(captures, id, &cap::Completion::failed(cap::UiError::Changed));
                     return;
                 }
             }
@@ -315,7 +322,7 @@ fn action_apply(
     let buffer = if needs_bytes { bytes.take() } else { None };
     if needs_bytes && buffer.is_none() {
         bridge::STATUS.record(crate::status::Fault::Storage);
-        bridge::STATUS.capture_complete(captures, id, &cap::Completion::Failed(cap::UiError::Busy));
+        bridge::STATUS.capture_complete(captures, id, &cap::Completion::failed(cap::UiError::Busy));
         return;
     }
     if let Err(embassy_sync::channel::TrySendError::Full(request)) =
@@ -325,7 +332,7 @@ fn action_apply(
             *bytes = Some(returned);
         }
         bridge::STATUS.record(crate::status::Fault::Storage);
-        bridge::STATUS.capture_complete(captures, id, &cap::Completion::Failed(cap::UiError::Busy));
+        bridge::STATUS.capture_complete(captures, id, &cap::Completion::failed(cap::UiError::Busy));
     }
 }
 /// Returns current build digest/availability and configured clock/profile metadata

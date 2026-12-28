@@ -26,8 +26,11 @@ use panic_probe as _;
 /// Fixed standard labels and image marker, paired with the standard inspector below.
 const TOOL_KIND: ToolKind = ToolKind::StandardProbe;
 
+/// Publishes the standard inspector's disconnect evidence before its terminal event.
+mod standard_cleanup;
 /// Fixed standard inspection entrypoint, independent of package feature unification.
-pub use radio::inspect_peer as inspect_selected_peer;
+mod standard_radio;
+use self::standard_radio::inspect_peer as inspect_selected_peer;
 
 #[unsafe(link_section = ".bi_entries")]
 #[used]

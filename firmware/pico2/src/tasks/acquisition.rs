@@ -1,5 +1,4 @@
 //! Core1 source owner, bounded sample publication and maintenance-aware liveness.
-use core::sync::atomic::Ordering;
 
 #[cfg(not(feature = "longan-rx12"))]
 use dashboard_pico2::acquisition::AcquisitionModel;
@@ -20,27 +19,30 @@ use crate::log_info;
 use crate::tasks::CORE1_OBSERVATION;
 
 /// Latest coherent sample/statistics/reset-ack snapshot; intermediate publications coalesce.
-pub static DASHBOARD_VALUES: Watch<CriticalSectionRawMutex, DashboardSnapshot, 1> = Watch::new();
+pub(crate) static DASHBOARD_VALUES: Watch<CriticalSectionRawMutex, DashboardSnapshot, 1> = Watch::new();
 // Only the newest requested generation matters. The acquisition owner echoes
 // its acknowledgement in the same snapshot as the reset statistics.
 /// Capacity-one explicit warning acknowledgement command; producer retries identical pending requests.
-pub static WARNING_COMMANDS: Channel<CriticalSectionRawMutex, dashboard_pico2::warning_state::WarningCommand, 1> =
-    Channel::new();
+pub(crate) static WARNING_COMMANDS: Channel<
+    CriticalSectionRawMutex,
+    dashboard_pico2::warning_state::WarningCommand,
+    1,
+> = Channel::new();
 /// Latest requested reset generation; newer requests replace earlier unconsumed ones.
-pub static RESET_STATISTICS: Signal<CriticalSectionRawMutex, u64> = Signal::new();
+pub(crate) static RESET_STATISTICS: Signal<CriticalSectionRawMutex, u64> = Signal::new();
 #[cfg(feature = "longan-rx12")]
 /// Latest optional wired transport state; independent from measurement freshness.
-pub static VEHICLE_LINK: Watch<CriticalSectionRawMutex, LinkSnapshot, 1> = Watch::new();
+pub(crate) static VEHICLE_LINK: Watch<CriticalSectionRawMutex, LinkSnapshot, 1> = Watch::new();
 #[cfg(all(feature = "longan-rx12", feature = "frame-trace"))]
 /// Latest diagnostic export sequence, publication milliseconds and bounded session telemetry.
-pub static VEHICLE_DIAGNOSTICS: Watch<
+pub(crate) static VEHICLE_DIAGNOSTICS: Watch<
     CriticalSectionRawMutex,
     (u64, u64, dashboard_pico2::diagnostics::session::Telemetry),
     1,
 > = Watch::new();
 
 /// Immutable shared configuration and optional uninitialized core1 UART tokens.
-pub struct Resources {
+pub(crate) struct Resources {
     /// Boot-admitted config whose immutable storage outlives both cores.
     pub configuration: &'static dashboard_pico2::view_config::ValidatedConfig,
     #[cfg(feature = "longan-rx12")]
@@ -73,7 +75,7 @@ fn configured_vehicle(resources: Resources) -> Vehicle<'static, crate::drivers::
 #[inline(never)]
 /// Consumes `resources` and returns demo-configured acquisition only for demo;
 /// all other builds retain unavailable vehicle channels with the configured responder.
-fn configured_model(resources: Resources) -> AcquisitionModel<'static> {
+fn configured_model(resources: Resources) -> AcquisitionModel<&'static dashboard_pico2::view_config::ValidatedConfig> {
     if cfg!(feature = "demo") {
         AcquisitionModel::demo_configured(resources.configuration)
     } else {
@@ -92,7 +94,7 @@ fn configured_model(resources: Resources) -> AcquisitionModel<'static> {
 /// copy; separating the call frame avoids carrying snapshot copies during construction.
 fn publish_snapshot(
     #[cfg(feature = "longan-rx12")] model: &Vehicle<'_, crate::drivers::longan::HardwarePort>,
-    #[cfg(not(feature = "longan-rx12"))] model: &AcquisitionModel<'_>,
+    #[cfg(not(feature = "longan-rx12"))] model: &AcquisitionModel<&dashboard_pico2::view_config::ValidatedConfig>,
     sender: &embassy_sync::watch::DynSender<'_, DashboardSnapshot>,
     previous: &mut Option<dashboard_pico2::acquisition::PublicationIdentity>,
 ) {
@@ -112,7 +114,7 @@ fn publish_snapshot(
 /// publication to 100 Hz. Maintenance drains wired commands before parking, keeps
 /// IRQs available and resumes through fresh protocol qualification. No catch-up
 /// burst or live ECU qualification is inferred; invalid stack/profile invariants panic.
-pub async fn acquisition_task(
+pub(crate) async fn acquisition_task(
     start_time: Instant,
     stack_bottom: u32,
     stack_top: u32,
@@ -241,14 +243,19 @@ pub async fn acquisition_task(
         let work_start = crate::profiling::read();
 
         if let Some(generation) = RESET_STATISTICS.try_take() {
-            model.reset_statistics(generation);
+            if !model.reset_statistics(generation) {
+                log_info!("Stale statistics reset");
+            }
         }
         #[cfg(not(feature = "longan-rx12"))]
         if cfg!(feature = "demo") {
             let elapsed_ms = start_time.elapsed().as_millis();
             let captured_ms = Instant::now().as_millis();
-            model.ingest_batch(dashboard_pico2::demo::values(elapsed_ms), captured_ms);
-            model.ingest_ignition_demo(dashboard_pico2::demo::ignition_values(elapsed_ms), captured_ms);
+            let scalar = model.ingest_batch(dashboard_pico2::demo::values(elapsed_ms), captured_ms);
+            let ignition = model.ingest_ignition_demo(dashboard_pico2::demo::ignition_values(elapsed_ms), captured_ms);
+            // Both synthetic streams share the same sample clock. An equal
+            // timestamp rejects both, without advancing either history.
+            debug_assert_eq!(scalar, ignition, "demo sample clocks diverged");
         }
         #[cfg(feature = "longan-rx12")]
         {
@@ -266,7 +273,14 @@ pub async fn acquisition_task(
         {
             let now = Instant::now().as_millis();
             if let Ok(command) = WARNING_COMMANDS.try_receive() {
-                model.apply_warning_command(command, now);
+                let outcome = model.apply_warning_command(command, now);
+                debug_assert_eq!(outcome.request_id, command.request_id, "stale warning response");
+                debug_assert_eq!(outcome.accepted & outcome.rejected, 0, "overlapping rule outcomes");
+                debug_assert_eq!(
+                    outcome.accepted | outcome.rejected,
+                    command.rules,
+                    "missing rule outcomes"
+                );
             }
             model.tick(now);
         }
@@ -292,7 +306,7 @@ pub async fn acquisition_task(
             }
             last_publication = Instant::now();
         }
-        crate::tasks::recovery::ACQUISITION_PROGRESS.fetch_add(1, Ordering::Relaxed);
+        super::advance_owned(&crate::tasks::recovery::ACQUISITION_PROGRESS);
 
         let util_due = last_util_calc.elapsed() >= Duration::from_secs(1);
         #[cfg(all(feature = "longan-rx12", feature = "frame-trace"))]

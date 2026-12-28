@@ -26,7 +26,7 @@ use crate::{bridge, metrics, radio};
 #[embassy_executor::task]
 /// Owns radio `resources` on core0 indefinitely, measuring actual owner polls.
 /// Radio failures retain the bus owner until watchdog recovery; never cancel it.
-pub async fn probe_radio_task(resources: radio::Resources) {
+pub(crate) async fn probe_radio_task(resources: radio::Resources) {
     let mut owner = pin!(radio::run(resources));
     metrics::measure(0, core::future::poll_fn(|cx| radio::poll_owner(owner.as_mut(), cx))).await;
 }
@@ -34,7 +34,7 @@ pub async fn probe_radio_task(resources: radio::Resources) {
 #[embassy_executor::task]
 /// Returns the single core1 UI future wrapped in polling-work instrumentation;
 /// avoids constructing a second large async future on the startup stack.
-pub fn probe_ui_task() -> impl core::future::Future<Output = ()> {
+pub(crate) fn probe_ui_task() -> impl Future<Output = ()> {
     // Own the future once; an outer async wrapper materializes another full
     // UI future on the stack before its first poll on the pinned compiler.
     metrics::measure(1, crate::ui::probe_ui_task_run())
@@ -45,7 +45,7 @@ pub fn probe_ui_task() -> impl core::future::Future<Output = ()> {
 /// Initializes with backlight off, then transfers each READY frame in full and
 /// returns it to FREE only after HAL success/CS high. Failure latches fatal state
 /// and retains the framebuffer forever until watchdog reset; never cancel SPI.
-pub async fn probe_display_task(
+pub(crate) async fn probe_display_task(
     spi: Spi<'static, SPI0, Async>,
     dc: Peri<'static, PIN_16>,
     cs: Peri<'static, PIN_17>,
@@ -93,7 +93,7 @@ pub async fn probe_display_task(
 /// Collector-only B uses deferred short/hold: next peer on release, or a local
 /// ECU-read confirmation after two seconds; the hold never confirms or transmits.
 /// This permanent task does not directly start BLE or mutate capture storage.
-pub async fn probe_inputs_task(
+pub(crate) async fn probe_inputs_task(
     a: Peri<'static, PIN_12>,
     b: Peri<'static, PIN_13>,
     x: Peri<'static, PIN_14>,
@@ -121,25 +121,31 @@ pub async fn probe_inputs_task(
                     }
                     let edges = deferred[i].update(button.is_low(), now);
                     if edges.short {
-                        bridge::emit_control(match i {
+                        bridge::emit_control(
+                            match i {
                                 0 => UiInput::Rotate(-1),
                                 1 => UiInput::Rotate(1),
                                 2 => UiInput::XShort,
                                 _ => UiInput::Back,
-                            }, now)
-                            .await;
+                            },
+                            now,
+                        )
+                        .await;
                     }
                     if edges.held {
-                        bridge::emit_control(match i {
+                        bridge::emit_control(
+                            match i {
                                 0 => UiInput::Click,
                                 1 => UiInput::Collect,
                                 2 => UiInput::XHold,
                                 _ => UiInput::Recover,
-                            }, now)
-                            .await;
+                            },
+                            now,
+                        )
+                        .await;
                     }
                 }
-                bridge::INPUT_PROGRESS.fetch_add(1, Ordering::Relaxed);
+                bridge::progress(&bridge::INPUT_PROGRESS);
                 Timer::after_millis(10).await;
             }
         }),
@@ -151,7 +157,7 @@ pub async fn probe_inputs_task(
 /// Owns exclusive I2C0 `bus` indefinitely, initializes/reads the retained encoder,
 /// and parks only between complete iterations. Normal failure retries after 200 ms;
 /// success waits 20 ms. Never cancels I2C: a stall remains owned for supervision.
-pub async fn probe_encoder_task(mut bus: I2c<'static, I2C0, embassy_rp::i2c::Async>) {
+pub(crate) async fn probe_encoder_task(mut bus: I2c<'static, I2C0, embassy_rp::i2c::Async>) {
     metrics::measure(
         0,
         pin!(async {
@@ -182,7 +188,7 @@ pub async fn probe_encoder_task(mut bus: I2c<'static, I2C0, embassy_rp::i2c::Asy
                     Ok::<(), seesaw::EncoderError>(())
                 }
                 .await;
-                bridge::ENCODER_PROGRESS.fetch_add(1, Ordering::Relaxed);
+                bridge::progress(&bridge::ENCODER_PROGRESS);
                 if result.is_err() {
                     bridge::STATUS.encoder_failed(connected);
                     if connected {
@@ -201,26 +207,24 @@ pub async fn probe_encoder_task(mut bus: I2c<'static, I2C0, embassy_rp::i2c::Asy
 }
 
 /// Watchdog and PIM715 RGB pin ownership transferred once from boot to supervisor.
-pub struct SupervisorResources {
+pub(crate) struct SupervisorResources {
     /// Sole feeding and retained-failure-record owner.
-    pub watchdog: RecoveryWatchdog,
+    pub(crate) watchdog: RecoveryWatchdog,
     /// Active-low PIM715 red output on GP26.
-    pub red: Peri<'static, PIN_26>,
+    pub(crate) red: Peri<'static, PIN_26>,
     /// Active-low PIM715 green output on GP27.
-    pub green: Peri<'static, PIN_27>,
+    pub(crate) green: Peri<'static, PIN_27>,
     /// Active-low PIM715 blue output on GP28.
-    pub blue: Peri<'static, PIN_28>,
+    pub(crate) blue: Peri<'static, PIN_28>,
 }
 // Main transfers the sole owner before spawning. Argument-free task creation
 // avoids materializing a second complete supervisor future on the stack.
 /// One boot-filled mailbox avoiding a duplicated large supervisor task argument.
-pub static SUPERVISOR: Channel<CriticalSectionRawMutex, SupervisorResources, 1> = Channel::new();
+pub(crate) static SUPERVISOR: Channel<CriticalSectionRawMutex, SupervisorResources, 1> = Channel::new();
 
 #[embassy_executor::task]
 /// Returns the permanent core0 supervisor future with per-poll work accounting.
-pub fn probe_supervisor_task() -> impl core::future::Future<Output = ()> {
-    metrics::measure(0, probe_supervisor_task_run())
-}
+pub(crate) fn probe_supervisor_task() -> impl Future<Output = ()> { metrics::measure(0, probe_supervisor_task_run()) }
 
 /// Takes boot-owned watchdog/RGB resources once and supervises every 50 ms.
 /// Requires encoder/UI/buttons/display and actual radio bus progress, with a

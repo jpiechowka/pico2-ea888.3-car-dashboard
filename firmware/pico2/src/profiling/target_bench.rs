@@ -1,5 +1,6 @@
 //! Opt-in boot experiment. No DMA/panel operations or watchdog feeding.
 use core::hint::black_box;
+use core::ptr::{read_volatile, without_provenance};
 use core::sync::atomic::Ordering;
 
 use dashboard_pico2::display::FrameBuffer;
@@ -39,12 +40,12 @@ impl TimerPort for HardwareTimer {
 /// Returns secure core0 DWT_CTRL and DEMCR register snapshots without stealing
 /// a singleton or resetting/disabling the shared counter.
 fn controls() -> (u32, u32) {
-    // Privileged Secure core0, Armv8-M DWT_CTRL and DEMCR. No singleton is
-    // stolen and no shared counter is reset/disabled by this experiment.
+    // SAFETY: privileged Secure core0 reads aligned Armv8-M DWT_CTRL and
+    // DEMCR MMIO words outside Rust allocations. Neither read resets the counter.
     unsafe {
         (
-            core::ptr::read_volatile(0xE0001000 as *const u32),
-            core::ptr::read_volatile(0xE000EDFC as *const u32),
+            read_volatile(without_provenance(0xE000_1000)),
+            read_volatile(without_provenance(0xE000_EDFC)),
         )
     }
 }
@@ -135,9 +136,9 @@ fn batch(
 /// bad address/alignment, absent clock/voltage metadata or invalid counter/timebase/
 /// watchdog evidence; retains partial sample diagnostics. Never feeds watchdog,
 /// uses DMA, or increments production display completion/sample counters.
-pub fn run(frame: &mut FrameBuffer) {
+pub(crate) fn run(frame: &mut FrameBuffer) {
     let mut samples = [None; 4];
-    let address = frame.as_ptr() as usize;
+    let address = frame.as_ptr().addr();
     let cpu = clocks::clk_sys_freq();
     let spi_hz = crate::get_actual_spi_freq(clocks::clk_peri_freq());
     let vreg_mv = crate::vreg_setting_mv();
@@ -149,8 +150,12 @@ pub fn run(frame: &mut FrameBuffer) {
         context()?;
         // Missing divider metadata rejects the run, never becoming a 0-Hz
         // successful record or silently using the requested SPI frequency.
-        spi_hz.ok_or(Error::Frequency)?;
-        vreg_mv.ok_or(Error::Context)?;
+        if spi_hz.is_none() {
+            return Err(Error::Frequency);
+        }
+        if vreg_mv.is_none() {
+            return Err(Error::Context);
+        }
         if cfg!(debug_assertions)
             || address < 0x20000000
             || !address.is_multiple_of(4)
@@ -161,11 +166,12 @@ pub fn run(frame: &mut FrameBuffer) {
         microbench::with_running_timer(&mut HardwareTimer, |timer| {
             let mut budget = Budget::new(Instant::now().as_micros());
             let before = start();
-            for value in 0..1024 {
-                black_box(value);
+            let mut remaining = 1024_u32;
+            while remaining != 0 {
+                remaining = black_box(remaining).saturating_sub(1);
                 cortex_m::asm::nop();
             }
-            Measurement::check(before, end(), cpu)?;
+            let mut previous_end = Measurement::check(before, end(), cpu)?.end_us;
             let timebase = timer.read();
             for (index, kind) in Kernel::ALL.into_iter().enumerate() {
                 frame.fill(0);
@@ -177,7 +183,13 @@ pub fn run(frame: &mut FrameBuffer) {
                 let after = end();
                 let checksum = fixture.checksum(kind, frame)?;
                 let status = (|| {
-                    Measurement::check(before, after, cpu)?;
+                    // Each checked interval must also follow its predecessor,
+                    // including the initial counter-progress observation.
+                    let interval = Measurement::check(before, after, cpu)?;
+                    if interval.start_us < previous_end {
+                        return Err(Error::Clock);
+                    }
+                    previous_end = interval.end_us;
                     if checksum != kind.expected_checksum() {
                         return Err(Error::Checksum);
                     }

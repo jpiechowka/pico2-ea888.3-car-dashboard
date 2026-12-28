@@ -3,7 +3,7 @@ use dashboard_core::cache_diagnostics::{CacheExhaustionCause, CacheExhaustionSee
 
 /// Updates boot-scoped `seen` from `status` and calls `sink` once for each newly
 /// observed exhaustion cause. Repeated causes are suppressed; no cache is reset.
-pub fn report(
+pub(crate) fn report(
     seen: &mut CacheExhaustionSeen,
     status: CacheExhaustionStatus,
     mut sink: impl FnMut(CacheExhaustionCause),

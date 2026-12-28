@@ -15,11 +15,11 @@ use crate::bridge;
 /// Shared generation/phase barrier requiring UI, encoder and radio acknowledgement.
 static GATE: Mutex<CriticalSectionRawMutex, RefCell<Gate>> = Mutex::new(RefCell::new(Gate::with_radio(true)));
 /// Stops core1 from admitting another frame while core0 drains queued transfers.
-pub static FRAME_INHIBIT: AtomicBool = AtomicBool::new(false);
+pub(crate) static FRAME_INHIBIT: AtomicBool = AtomicBool::new(false);
 /// Core1 acknowledged observing frame inhibition before acquiring another buffer.
-pub static UI_QUIET: AtomicBool = AtomicBool::new(false);
+pub(crate) static UI_QUIET: AtomicBool = AtomicBool::new(false);
 /// Sole storage owner's request to the watchdog supervisor.
-pub enum HealthRequest {
+pub(crate) enum HealthRequest {
     /// Grant a finite ticket after ordinary health/display checks.
     Begin,
     /// Return the unique ticket after all owners resume.
@@ -29,7 +29,7 @@ pub enum HealthRequest {
     ),
 }
 /// Supervisor acknowledgement paired with a storage-owner request.
-pub enum HealthReply {
+pub(crate) enum HealthReply {
     /// Exactly one entry feed occurred and mutation preparation may begin.
     Begun(
         /// Finite grant; feeds remain suspended while it is outstanding.
@@ -39,30 +39,29 @@ pub enum HealthReply {
     Ended,
 }
 /// One outstanding request; another requester violates exclusive storage ownership.
-pub static HEALTH_REQUEST: Channel<CriticalSectionRawMutex, HealthRequest, 1> = Channel::new();
+pub(crate) static HEALTH_REQUEST: Channel<CriticalSectionRawMutex, HealthRequest, 1> = Channel::new();
 /// One acknowledgement awaiting the storage task's receive.
 static HEALTH_REPLY: Channel<CriticalSectionRawMutex, HealthReply, 1> = Channel::new();
 
 /// Publishes supervisor `reply`; panics if an earlier acknowledgement is unconsumed.
-pub fn reply(reply: HealthReply) {
+pub(crate) fn reply(reply: HealthReply) {
     assert!(HEALTH_REPLY.try_send(reply).is_ok());
 }
 /// Returns current Park/Resume generation or None outside the active barrier.
 fn command() -> Option<Command> { GATE.lock(|g| g.borrow().command()) }
 /// Records `success` for `owner` at exact `command` generation/phase; the shared
-/// gate checks stale, duplicate and failed acknowledgements.
+/// gate checks stale, duplicate and failed acknowledgements. Return true
+/// only when this observation was recorded, including an explicit failure.
 fn acknowledge(
     command: Command,
     owner: Owner,
     success: bool,
-) {
-    GATE.lock(|g| {
-        g.borrow_mut().acknowledge(command, owner, success);
-    });
+) -> bool {
+    GATE.lock(|g| g.borrow_mut().acknowledge(command, owner, success))
 }
 /// Returns whether `request` still owns the write phase at current milliseconds;
 /// invalid timing may latch a shared gate failure instead of authorizing mutation.
-pub fn writing(request: Request) -> bool {
+pub(crate) fn writing(request: Request) -> bool {
     GATE.lock(|g| g.borrow_mut().writing(request, Instant::now().as_millis()).is_ok())
 }
 
@@ -85,29 +84,29 @@ async fn boundary(
     if *last == Some(request) {
         return;
     }
+    let mut recorded = false;
     while command() == Some(Command::Park(request)) {
         let valid = Instant::now()
             .as_millis()
             .checked_sub(request.started_ms())
             .is_some_and(|elapsed| elapsed <= dashboard_core::maintenance::PREPARE_MS);
-        if ready() {
-            acknowledge(Command::Park(request), owner, valid);
-        } else if !valid {
-            acknowledge(Command::Park(request), owner, false);
+        if !recorded && (ready() || !valid) {
+            recorded = acknowledge(Command::Park(request), owner, valid);
         }
         Timer::after_millis(1).await;
     }
-    *last = Some(request);
-    acknowledge(Command::Resume(request), owner, true);
+    if acknowledge(Command::Resume(request), owner, true) {
+        *last = Some(request);
+    }
 }
 /// Parks the core1 UI using `last` to suppress repeats; requires the core1 FIFO
 /// lockout IRQ to remain available. Call before taking a framebuffer.
-pub async fn ui_boundary(last: &mut Option<Request>) {
+pub(crate) async fn ui_boundary(last: &mut Option<Request>) {
     boundary(Owner::Acquisition, last, flash_guard::core1_ready).await;
 }
 /// Parks the encoder between full I2C iterations, tracking resumed requests in
 /// `last`; admission requires unmasked IRQs and idle/empty I2C0.
-pub async fn input_boundary(last: &mut Option<Request>) {
+pub(crate) async fn input_boundary(last: &mut Option<Request>) {
     boundary(Owner::Input, last, || {
         flash_guard::interrupt_ready() && flash_guard::i2c_idle()
     })
@@ -115,13 +114,13 @@ pub async fn input_boundary(last: &mut Option<Request>) {
 }
 /// Parks radio after a complete bus transaction, tracking generations in `last`;
 /// its caller must retain bus ownership and supply only quiescent boundaries.
-pub async fn radio_boundary(last: &mut Option<Request>) {
+pub(crate) async fn radio_boundary(last: &mut Option<Request>) {
     boundary(Owner::Radio, last, flash_guard::interrupt_ready).await;
 }
 
 #[derive(Debug)]
 /// Failed display drain, owner/deadline barrier, or synchronous flash operation.
-pub enum Error<E> {
+pub(crate) enum Error<E> {
     /// Display/UI did not quiesce within the 400 ms preparation window.
     Drain,
     /// Shared phase, ownership or elapsed-time admission failure.
@@ -142,7 +141,7 @@ pub enum Error<E> {
 /// occurs on Drain. Post-write expiry supersedes an operation error. Never cancel:
 /// resume failure holds the ticket and awaits watchdog reset without feeding.
 /// Panics on overlapping admission or broken request/reply/generation invariants.
-pub async fn run<E>(operation: impl FnOnce(Request) -> Result<(), E>) -> Result<(), Error<E>> {
+pub(crate) async fn run<E>(operation: impl FnOnce(Request) -> Result<(), E>) -> Result<(), Error<E>> {
     assert!(
         !FRAME_INHIBIT.swap(true, Ordering::SeqCst),
         "overlapping flash admission"

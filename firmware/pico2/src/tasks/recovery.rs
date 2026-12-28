@@ -14,13 +14,13 @@ use crate::drivers::watchdog::RecoveryWatchdog;
 // These are independent liveness counters, not a coherent sensor snapshot or
 // buffer-ownership protocol. Wrap is allowed; the monitor tests for change.
 /// Wrapping acquisition liveness sequence; only change, not magnitude, is observed.
-pub static ACQUISITION_PROGRESS: AtomicU32 = AtomicU32::new(0);
+pub(crate) static ACQUISITION_PROGRESS: AtomicU32 = AtomicU32::new(0);
 /// Wrapping completed renderer-iteration sequence, including unchanged scenes.
-pub static RENDER_PROGRESS: AtomicU32 = AtomicU32::new(0);
+pub(crate) static RENDER_PROGRESS: AtomicU32 = AtomicU32::new(0);
 /// Wrapping input-poll progress sequence; unrelated to button event counts.
-pub static INPUT_PROGRESS: AtomicU32 = AtomicU32::new(0);
+pub(crate) static INPUT_PROGRESS: AtomicU32 = AtomicU32::new(0);
 /// Renderer indication of outstanding display work requiring eventual completion.
-pub static DISPLAY_PENDING: AtomicBool = AtomicBool::new(false);
+pub(crate) static DISPLAY_PENDING: AtomicBool = AtomicBool::new(false);
 
 /// Sole main-loop client's request to the watchdog owner.
 enum Request {
@@ -50,7 +50,7 @@ static REPLY: Channel<CriticalSectionRawMutex, Reply, 1> = Channel::new();
 /// Returns the sole maintenance ticket after the supervisor admits the request.
 /// Panics on overlapping requests or a mismatched reply. Do not cancel the wait:
 /// an unconsumed grant leaves feeding suspended until hardware recovery.
-pub async fn begin_maintenance() -> MaintenanceTicket {
+pub(crate) async fn begin_maintenance() -> MaintenanceTicket {
     assert!(REQUEST.try_send(Request::Begin).is_ok(), "overlapping watchdog request");
     let Reply::Begun(ticket) = REPLY.receive().await else {
         panic!("wrong watchdog reply")
@@ -59,7 +59,7 @@ pub async fn begin_maintenance() -> MaintenanceTicket {
 }
 /// Moves `ticket` back to the supervisor and waits until it validates completion.
 /// Panics on concurrent requests or a mismatched reply; do not cancel this exchange.
-pub async fn end_maintenance(ticket: MaintenanceTicket) {
+pub(crate) async fn end_maintenance(ticket: MaintenanceTicket) {
     assert!(
         REQUEST.try_send(Request::End(ticket)).is_ok(),
         "overlapping watchdog request"
@@ -85,7 +85,7 @@ fn progress() -> Progress {
 /// A latched fault records retained evidence and stops feeding without releasing
 /// other owners. Maintenance gets one entry feed and no feed until validated end.
 /// Hardware reset still depends on the reference clock; this task never returns.
-pub async fn recovery_task(mut watchdog: RecoveryWatchdog) {
+pub(crate) async fn recovery_task(mut watchdog: RecoveryWatchdog) {
     let mut monitor = ProgressMonitor::new(Instant::now().as_millis(), progress());
     #[cfg(feature = "ble-obd")]
     let mut radio = dashboard_pico2::ble::runtime::Liveness::new(Instant::now().as_millis());

@@ -4,5 +4,5 @@ mod logs;
 /// Immutable diagnostic snapshots rendered by the shared Debug page.
 mod profiling;
 
-pub use logs::draw_logs_page;
-pub use profiling::{ProfilingData, draw_profiling_page};
+pub(crate) use self::logs::draw_logs_page;
+pub(crate) use self::profiling::{ProfilingData, draw_profiling_page};

@@ -1,15 +1,13 @@
 //! Settings adapter over the shared RP2350 flash safety boundary.
-pub use dashboard_pico2::flash_guard::Error;
+pub(crate) use dashboard_pico2::flash_guard::Error;
 use dashboard_pico2::flash_guard::{CheckedFlash, Region, WriteConditions};
 use dashboard_pico2::maintenance::Request;
 use dashboard_pico2::settings::region::Range;
 use dashboard_pico2::settings::{self, Settings, Storage};
 use embassy_rp::Peri;
 use embassy_rp::peripherals::FLASH;
-/// Journal validation/generation errors or shared flash-guard failures.
-pub type JournalError = settings::Error<Error>;
 /// Core0 settings journal adapter; one request-scoped permission admits mutations.
-pub struct SettingsFlash {
+pub(crate) struct SettingsFlash {
     /// Exclusive handle fixed to the two reserved settings sectors.
     flash: CheckedFlash,
     /// Active save request; absent outside synchronous journal execution.
@@ -18,7 +16,7 @@ pub struct SettingsFlash {
 impl SettingsFlash {
     /// Consumes `peripheral` and returns an unqualified settings-only owner with
     /// no active write permission; does not access flash.
-    pub fn new(peripheral: Peri<'static, FLASH>) -> Self {
+    pub(crate) fn new(peripheral: Peri<'static, FLASH>) -> Self {
         Self {
             flash: CheckedFlash::new(peripheral, Region::Settings),
             permit: None,
@@ -28,7 +26,7 @@ impl SettingsFlash {
     /// Qualifies hardware at boot and scans the journal. Returns latest validated
     /// settings, `None` if no valid record exists, or a hardware/schema/journal
     /// error. Logs JEDEC identity and torn-slot count; never repairs storage.
-    pub fn load(&mut self) -> Result<Option<Settings>, JournalError> {
+    pub(crate) fn load(&mut self) -> Result<Option<Settings>, settings::Error<Error>> {
         let id = self.flash.qualify().map_err(settings::Error::Storage)?;
         crate::log_info!("Flash JEDEC: {:06x}", id);
         let scan = settings::load(self)?;
@@ -60,11 +58,11 @@ impl SettingsFlash {
     /// Saves immutable `values` under `permit`, returning the journal result after
     /// clearing this adapter's permission. Rejects a nested save before mutation.
     /// The caller must retain the owner barrier and watchdog ticket throughout.
-    pub fn save(
+    pub(crate) fn save(
         &mut self,
         values: Settings,
         permit: Request,
-    ) -> Result<(), JournalError> {
+    ) -> Result<(), settings::Error<Error>> {
         if self.permit.is_some() {
             return Err(settings::Error::Storage(Error::Permit));
         }

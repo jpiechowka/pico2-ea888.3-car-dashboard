@@ -58,7 +58,7 @@ static OBSERVATIONS: Mutex<CriticalSectionRawMutex, RefCell<Observations>> = Mut
 /// Initializes telemetry on core0 before task polling. `core1_bottom` and
 /// `core1_bytes` describe the actual stack allocation; invalid/overflowing bounds
 /// remain unavailable. `core0_bounds` carries the linked bottom and initial top.
-pub fn init(
+pub(crate) fn init(
     core0_bounds: (u32, u32),
     core1_bottom: u32,
     core1_bytes: u32,
@@ -82,26 +82,26 @@ pub fn init(
 }
 
 /// Only the display owner calls this, after successful HAL return and CS high.
-pub fn frame_completed() {
+pub(crate) fn frame_completed() {
     OBSERVATIONS.lock(|cell| {
         let mut data = cell.borrow_mut();
         data.completed = data.completed.wrapping_add(1);
     });
 }
 /// Returns the wrapping successful transfer count under the observation lock.
-pub fn completed() -> u32 { OBSERVATIONS.lock(|cell| cell.borrow().completed) }
+pub(crate) fn completed() -> u32 { OBSERVATIONS.lock(|cell| cell.borrow().completed) }
 
 /// Coherent completion-count/time pair associated with in-place diagnostics.
-pub struct Snapshot {
+pub(crate) struct Snapshot {
     /// Boot-relative microseconds sampled under the same lock as completed count.
-    pub at_us: u64,
+    pub(crate) at_us: u64,
     /// Wrapping successful HAL transfer count at this snapshot time.
-    pub completed: u32,
+    pub(crate) completed: u32,
 }
 /// Fills final `destination` diagnostics and returns its completion count/time
 /// pair under one lock. Resolves work freshness at the same timestamp without
 /// treating missing/stale windows as zero; FPS is subsequently caller-derived.
-pub fn snapshot_into(destination: &mut ProbeDiagnostics) -> Snapshot {
+pub(crate) fn snapshot_into(destination: &mut ProbeDiagnostics) -> Snapshot {
     OBSERVATIONS.lock(|cell| {
         let data = cell.borrow();
         // Counting and timestamping under the same lock excludes future completions.
@@ -114,7 +114,7 @@ pub fn snapshot_into(destination: &mut ProbeDiagnostics) -> Snapshot {
 /// sample for `core` (0 or 1). Propagates its output unchanged; suspended time is
 /// excluded. Panics for an out-of-range core index when a poll is recorded.
 /// Stack observations sample poll returns, not continuous physical high-water.
-pub fn measure<F: Future>(
+pub(crate) fn measure<F: Future>(
     core: usize,
     future: F,
 ) -> impl Future<Output = F::Output> {
@@ -203,11 +203,11 @@ mod tests {
             (3_000_000, [Some(200), Some(0)]),
             (3_000_001, [None; 2]),
         ] {
-            data.snapshot_into(at_us, &mut destination);
+            assert_eq!(data.snapshot_into(at_us, &mut destination).at_us, at_us);
             assert_eq!(destination.work, expected);
         }
         data.work[0].record(999_999, 1_000_001);
-        data.snapshot_into(1_000_001, &mut destination);
+        assert_eq!(data.snapshot_into(1_000_001, &mut destination).completed, u32::MAX);
         assert_eq!(destination.work, [None, Some(0)]);
     }
 }

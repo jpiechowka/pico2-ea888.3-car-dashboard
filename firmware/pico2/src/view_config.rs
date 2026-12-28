@@ -12,9 +12,9 @@ static CONFIGURATION: ConstStaticCell<ConfigSlot> = ConstStaticCell::new(ConfigS
 static DASHBOARD_EMBEDDED_CONFIG: [u8; include_bytes!(concat!(env!("OUT_DIR"), "/dashboard.eav")).len()] =
     *include_bytes!(concat!(env!("OUT_DIR"), "/dashboard.eav"));
 /// Hex SHA-256 of the embedded configuration snapshot, provided by the build script.
-pub const SHA256: &str = env!("DASHBOARD_CONFIG_SHA256");
+pub(super) const SHA256: &str = env!("DASHBOARD_CONFIG_SHA256");
 
 #[inline(never)]
 /// Returns the immutable parsed boot configuration, with shared explicit fallback
 /// diagnostics on invalid bytes. Panics if called twice; call before core1 starts.
-pub fn initialize() -> &'static BootConfig { CONFIGURATION.take().load_at_boot(&DASHBOARD_EMBEDDED_CONFIG) }
+pub(super) fn initialize() -> &'static BootConfig { CONFIGURATION.take().load_at_boot(&DASHBOARD_EMBEDDED_CONFIG) }

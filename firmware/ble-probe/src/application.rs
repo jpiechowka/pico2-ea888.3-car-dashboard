@@ -7,17 +7,8 @@
 mod bridge;
 /// Affine storage reply-envelope exchange with core1.
 mod capture_reply;
-/// Explicit fixed ECU read orchestration; only the collector binary may invoke it.
-#[cfg(feature = "ngm-collector")]
-mod collection_flow;
 /// Lossless stage-aware mapping of host/controller failures.
 mod errors;
-/// Bounded adapter-only identity orchestration behind explicit image selection.
-#[cfg(feature = "ngm-identity")]
-mod identity_flow;
-/// Hardware CoC adapter for manual identity and separately confirmed collection.
-#[cfg(feature = "ngm-identity")]
-pub mod identity_radio;
 /// Bounded standard-service GATT enumeration and allowed reads.
 mod inventory;
 /// One flash operation per finite watchdog/owner barrier.
@@ -25,7 +16,7 @@ mod maintenance;
 /// Coherent polling-work, stack sample and transfer-count observations.
 mod metrics;
 /// Retained CYW/PIO/DMA and host connection/scan lifecycle.
-pub mod radio;
+mod radio;
 /// Bounded HCI advertisement decoding and raw-report preservation.
 mod reports;
 /// Cancellation ordering and terminal connection evidence publication.
@@ -51,7 +42,8 @@ use embassy_executor::{Executor, Spawner};
 use embassy_rp::multicore::Stack;
 use embassy_rp::{bind_interrupts, dma, i2c, peripherals, pio};
 use static_cell::StaticCell;
-pub use tool::{ToolKind, tool_kind};
+
+pub(crate) use self::tool::{ToolKind, tool_kind};
 
 bind_interrupts!(
 /// Core0 display/radio DMA, I2C, PIO radio and USB controller interrupt bindings.
@@ -83,11 +75,12 @@ static CORE1_EXECUTOR: StaticCell<Executor> = StaticCell::new();
 /// Panics on repeated initialization, an unavailable kind or broken ownership
 /// invariants. Never pairs or issues an automatic inspection request.
 pub async fn run(spawner: Spawner) {
-    assert!(match tool_kind() {
-        ToolKind::StandardProbe => true,
-        ToolKind::NgmIdentity => cfg!(feature = "ngm-identity"),
-        ToolKind::NgmCollector => cfg!(feature = "ngm-collector"),
-    });
+    assert!(
+        tool_kind() == ToolKind::StandardProbe
+            || (tool_kind() == ToolKind::NgmIdentity && cfg!(feature = "ngm-identity"))
+            || (tool_kind() == ToolKind::NgmCollector && cfg!(feature = "ngm-collector")),
+        "image features do not support this tool"
+    );
     let mut config = embassy_rp::config::Config::default();
     config.clocks = dashboard_pico2::clock_profile::clock_config();
     let p = embassy_rp::init(config);
@@ -103,10 +96,12 @@ pub async fn run(spawner: Spawner) {
         defmt::warn!("probe.capture unavailable: {:?}", error);
     }
     defmt::info!(
-        "Probe boot: CPU={} SPI request={} reset={}",
+        "Probe boot: CPU={} SPI request={} reset={} tool={=str} inspect={=str}",
         embassy_rp::clocks::clk_sys_freq(),
         dashboard_pico2::clock_profile::REQUESTED_SPI_HZ,
-        watchdog.reset_label()
+        watchdog.reset_label(),
+        tool_kind().title(),
+        tool_kind().inspect_label()
     );
     // SAFETY: main executes once; static references never reconstructed. Core1
     // receives each buffer only through FREE and returns it only through READY.

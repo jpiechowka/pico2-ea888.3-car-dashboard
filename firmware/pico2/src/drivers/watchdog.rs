@@ -15,6 +15,23 @@ pub struct RecoveryWatchdog {
     current: ResetRecord,
 }
 
+impl core::fmt::Debug for RecoveryWatchdog {
+    /// Return an owner summary without polling hardware or changing pin levels.
+    ///
+    /// # Errors
+    /// Forward any error writing to `f`.
+    #[inline]
+    fn fmt(
+        &self,
+        f: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        f.debug_struct("RecoveryWatchdog")
+            .field("boot", &self.boot)
+            .field("current", &self.current)
+            .finish_non_exhaustive()
+    }
+}
+
 impl RecoveryWatchdog {
     /// Consumes `peripheral`, captures old evidence, starts a 15-second boot
     /// deadline, and returns the sole feeding owner. Immediately repairs the

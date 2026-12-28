@@ -44,7 +44,7 @@ const SEESAW_ENCODER_DELTA: u8 = 0x40;
 /// GPIO pin number for the encoder's built-in push button (on the seesaw).
 const SS_SWITCH_PIN: u8 = 24;
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 /// Transport, device-identity, or bounded local-command rejection.
 pub enum EncoderError {
     /// I2C failure; an error return alone does not establish bus idle.

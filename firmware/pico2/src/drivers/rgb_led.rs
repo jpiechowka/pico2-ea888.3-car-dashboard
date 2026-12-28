@@ -4,10 +4,10 @@ use dashboard_core::status_led::LedDuty;
 /// Compare is light duty because the owned outputs are inverted. Clamp at the
 /// hardware full-light endpoint TOP+1, preserving each channel independently.
 /// Returns red/green/blue compares from `duty`, independently bounded to 0..=10000.
-pub fn compares(duty: LedDuty) -> [u16; 3] { [duty.red.min(10000), duty.green.min(10000), duty.blue.min(10000)] }
+pub(crate) fn compares(duty: LedDuty) -> [u16; 3] { [duty.red.min(10000), duty.green.min(10000), duty.blue.min(10000)] }
 
 #[cfg(target_arch = "arm")]
-pub use hardware::RgbLed;
+pub(crate) use self::hardware::RgbLed;
 
 #[cfg(target_arch = "arm")]
 /// ARM-only PWM ownership; host callers can exercise the shared compare calculation.
@@ -20,7 +20,7 @@ mod hardware {
 
     /// Kept in Core0's dashboard future for the application lifetime. Off never
     /// disables/drops a slice (Drop reconnects pads with pull-down).
-    pub struct RgbLed<'d> {
+    pub(crate) struct RgbLed<'d> {
         /// Slice5 A/B outputs for active-low GP26 red and GP27 green.
         red_green: Pwm<'d>,
         /// Slice6 A output for active-low GP28 blue.
@@ -49,7 +49,7 @@ mod hardware {
         /// Consumes `slice5` with `red`/`green` pins and `slice6` with `blue`.
         /// Returns an all-off owner; pin mux release follows inverted zero-duty
         /// configuration in the locked HAL. Keep it alive even while LEDs are off.
-        pub fn new(
+        pub(crate) fn new(
             slice5: Peri<'d, PWM_SLICE5>,
             red: Peri<'d, PIN_26>,
             green: Peri<'d, PIN_27>,
@@ -67,7 +67,7 @@ mod hardware {
 
         /// Applies independently clamped `duty` channels, updating only slices
         /// whose compares changed. Zero leaves the inverted PWM outputs enabled.
-        pub fn apply(
+        pub(crate) fn apply(
             &mut self,
             duty: LedDuty,
         ) {

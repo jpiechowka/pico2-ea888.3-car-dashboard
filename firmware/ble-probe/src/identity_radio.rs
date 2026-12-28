@@ -30,12 +30,21 @@ use embassy_futures::select::{Either, select};
 use embassy_time::{Instant, Timer};
 use trouble_host::prelude::*;
 
-use crate::bridge;
 use crate::identity_flow::{self as flow, Clock, FreshEndpoints, Publication, Transport};
-use crate::radio::{self, Client, Pool, RadioController, RadioStack};
+use crate::radio::{HOST_COMMANDS, SERVICE_LIMIT};
+use crate::{bridge, radio};
 
 /// Hardware monotonic timer, independent of rendered frame count.
-pub struct Monotonic;
+struct Monotonic;
+
+/// Stops active identity/collection work when `revision` changes or that collector is canceled.
+/// Checks every10ms without changing the request. Post-operation waits must use changed instead,
+/// so a retained canceled Collect action can publish End and cannot automatically reconnect.
+async fn interrupted(revision: u32) {
+    while bridge::request().revision == revision && !bridge::request_state::collection_cancelled(revision) {
+        Timer::after_millis(10).await;
+    }
+}
 
 /// Borrowed attempt state retained by the outer lifecycle across canceled futures.
 struct Attempt<'a> {
@@ -72,7 +81,14 @@ impl Clock for Monotonic {
     }
 }
 
-impl flow::VendorClient for Client<'_> {
+impl flow::VendorClient
+    for GattClient<
+        '_,
+        ExternalController<cyw43::bluetooth::BtDriver<'static>, HOST_COMMANDS>,
+        DefaultPacketPool,
+        SERVICE_LIMIT,
+    >
+{
     /// Reads fresh `handle` into bounded `bytes`; returns copied length or exact classified error.
     /// Full output is conservatively marked truncated by the portable flow.
     async fn read(
@@ -80,7 +96,7 @@ impl flow::VendorClient for Client<'_> {
         handle: u16,
         bytes: &mut [u8],
     ) -> Result<usize, FailureReason> {
-        Client::read_handle(self, handle, bytes)
+        GattClient::read_handle(self, handle, bytes)
             .await
             .map_err(crate::errors::failure_reason)
     }
@@ -89,11 +105,11 @@ impl flow::VendorClient for Client<'_> {
 /// One channel owner tied to the selected connection and originating stack.
 struct Channel<'a, 's, 'c> {
     /// Live host stack; no foreign-stack handles can enter this adapter.
-    stack: &'a RadioStack<'s>,
+    stack: &'a Stack<'s, ExternalController<cyw43::bluetooth::BtDriver<'static>, HOST_COMMANDS>, DefaultPacketPool>,
     /// Selected connection retained by the outer lifecycle through cleanup.
-    connection: &'a Connection<'c, Pool>,
+    connection: &'a Connection<'c, DefaultPacketPool>,
     /// Sole channel owner, absent before successful open or after explicit drop.
-    channel: Option<L2capChannel<'a, Pool>>,
+    channel: Option<L2capChannel<'a, DefaultPacketPool>>,
     /// Live bridge generation checked immediately before each collector write.
     #[cfg(feature = "ngm-collector")]
     revision: u32,
@@ -115,7 +131,7 @@ fn transport_error<E>(
     partial_send: bool,
 ) -> TransportFault {
     match error {
-        BleHostError::BleHost(trouble_host::Error::L2capConnectError(code)) => {
+        BleHostError::BleHost(Error::L2capConnectError(code)) => {
             TransportFault {
                 domain: TransportDomain::L2cap,
                 code: Some(code as u16),
@@ -128,12 +144,12 @@ fn transport_error<E>(
 
 impl Transport for Channel<'_, '_, '_> {
     /// Complete pool-owned SDU, with no intermediate copied receive buffer.
-    type Sdu = Sdu<<Pool as trouble_host::PacketPool>::Packet>;
+    type Sdu = Sdu<<DefaultPacketPool as PacketPool>::Packet>;
 
     /// Opens only configured candidate129; returns local/peer limits and unavailable CIDs/credits.
     async fn open(&mut self) -> Result<ChannelParameters, TransportFault> {
         #[cfg(feature = "ngm-collector")]
-        if bridge::collection_cancelled(self.revision) {
+        if bridge::request_state::collection_cancelled(self.revision) {
             return Err(flow::transport_fault(FailureReason::InvalidState, false));
         }
         if self.channel.is_some() {
@@ -165,7 +181,7 @@ impl Transport for Channel<'_, '_, '_> {
         request: InfoRequest,
     ) -> Result<(), TransportFault> {
         #[cfg(feature = "ngm-collector")]
-        if bridge::collection_cancelled(self.revision) {
+        if bridge::request_state::collection_cancelled(self.revision) {
             return Err(flow::transport_fault(FailureReason::InvalidState, false));
         }
         let channel = self
@@ -194,7 +210,7 @@ impl Transport for Channel<'_, '_, '_> {
 #[cfg(feature = "ngm-collector")]
 impl crate::collection_flow::Transport for Channel<'_, '_, '_> {
     /// Same pool-owned complete SDU as INFO, on the already open channel.
-    type Sdu = Sdu<<Pool as trouble_host::PacketPool>::Packet>;
+    type Sdu = Sdu<<DefaultPacketPool as PacketPool>::Packet>;
 
     /// Checks the existing channel's complete-packet queue without credits, signaling or awaits.
     /// Rejects missing/closed owners; caller drops any returned packet before publication.
@@ -220,7 +236,7 @@ impl crate::collection_flow::Transport for Channel<'_, '_, '_> {
         if bridge::request().revision != self.revision {
             return Err(Error::Stale);
         }
-        if bridge::collection_cancelled(self.revision) {
+        if bridge::request_state::collection_cancelled(self.revision) {
             return Err(Error::Cancelled);
         }
         session.validate(request.token(), clock.now_ms())?;
@@ -249,7 +265,7 @@ impl crate::collection_flow::Transport for Channel<'_, '_, '_> {
 fn emit_collection(
     revision: u32,
     update: dashboard_core::discovery::collection::Update,
-) -> impl core::future::Future<Output = ()> {
+) -> impl Future<Output = ()> {
     bridge::emit_event(Event::Item {
         revision,
         item: InspectionItem::Collection(update),
@@ -262,7 +278,7 @@ fn emit_collection(
 fn emit(
     revision: u32,
     update: Update,
-) -> impl core::future::Future<Output = ()> {
+) -> impl Future<Output = ()> {
     bridge::emit_event(Event::Item {
         revision,
         item: InspectionItem::Identity(update),
@@ -275,9 +291,13 @@ fn emit(
 /// publication is reliable and may wait for queue capacity after the cleanup deadline.
 /// Inspect remains INFO-only. Only the collector image and explicit Collect action admit
 /// the separately bounded collection on this same channel after valid, unlimited INFO.
-pub async fn inspect_peer(
-    stack: &RadioStack<'_>,
-    central: &mut Central<'_, RadioController, Pool>,
+pub(crate) async fn inspect_peer(
+    stack: &Stack<'_, ExternalController<cyw43::bluetooth::BtDriver<'static>, HOST_COMMANDS>, DefaultPacketPool>,
+    central: &mut Central<
+        '_,
+        ExternalController<cyw43::bluetooth::BtDriver<'static>, HOST_COMMANDS>,
+        DefaultPacketPool,
+    >,
     request: Request,
     peer: Peer,
     active_inspection: &Cell<Option<u32>>,
@@ -333,7 +353,7 @@ pub async fn inspect_peer(
             connect,
         ));
         // Both operation owners end here before interpreting cancellation or cleanup.
-        select(radio::interrupted(request.revision), started).await
+        select(interrupted(request.revision), started).await
     };
     let connection = match result {
         Either::First(()) => {
@@ -395,7 +415,7 @@ pub async fn inspect_peer(
                 ));
                 // Select borrows the pinned work; cancellation drops it before cleanup.
                 // The outer inspector retains the radio stack-admission boundary.
-                select(radio::interrupted(request.revision), work).await
+                select(interrupted(request.revision), work).await
             };
             // Stop the live link before any error/evidence publication can wait for capacity.
             connection.disconnect();
@@ -455,8 +475,8 @@ pub async fn inspect_peer(
 /// completed startup. `attempt` retains session/epoch/publication outside
 /// this future. Returns vendor-limited evidence or contextual failure; no cleanup is implied.
 async fn connected_work(
-    stack: &RadioStack<'_>,
-    connection: &Connection<'_, Pool>,
+    stack: &Stack<'_, ExternalController<cyw43::bluetooth::BtDriver<'static>, HOST_COMMANDS>, DefaultPacketPool>,
+    connection: &Connection<'_, DefaultPacketPool>,
     revision: u32,
     connected_at_ms: u64,
     connect_elapsed_ms: u32,
@@ -478,7 +498,11 @@ async fn connected_work(
     crate::session::inspect_with_events(
         pin!(radio::att(
             FailureStage::Mtu,
-            pin!(Client::new_into(stack, connection, &mut client_slot))
+            pin!(GattClient::<_, _, SERVICE_LIMIT>::new_into(
+                stack,
+                connection,
+                &mut client_slot
+            ))
         )),
         async |client| {
             let client = *client;
@@ -519,9 +543,15 @@ async fn connected_work(
                     .into_inner()
                     .finish()
                     .map_err(|reason| InspectionFailure::new(FailureStage::Characteristics, reason))?;
-                session
+                let stage = session
                     .event(epoch, clock.now_ms(), SessionEvent::Discovered)
                     .map_err(|_| InspectionFailure::new(FailureStage::Inspection, FailureReason::Timeout))?;
+                if stage != dashboard_core::ble::canyonero::Stage::TransportParameters {
+                    return Err(InspectionFailure::new(
+                        FailureStage::Inspection,
+                        FailureReason::InvalidState,
+                    ));
+                }
                 let mut channel = Channel {
                     stack,
                     connection,
@@ -549,7 +579,9 @@ async fn connected_work(
                         ));
                     }
                     let admission = async || {
-                        if bridge::request().revision != revision || bridge::collection_cancelled(revision) {
+                        if bridge::request().revision != revision
+                            || bridge::request_state::collection_cancelled(revision)
+                        {
                             return false;
                         }
                         bridge::COLLECTION_ADMISSION.signal(revision);
@@ -558,7 +590,7 @@ async fn connected_work(
                             if observed == revision {
                                 return admitted
                                     && bridge::request().revision == revision
-                                    && !bridge::collection_cancelled(revision);
+                                    && !bridge::request_state::collection_cancelled(revision);
                             }
                         }
                     };
@@ -615,9 +647,9 @@ async fn connected_work(
 /// keeps protected/unavailable/truncated vendor evidence from showing clean success.
 /// Never returns on unconfirmed cleanup; the retained operation lease blocks flash mutation.
 async fn finish(
-    stack: &RadioStack<'_>,
+    stack: &Stack<'_, ExternalController<cyw43::bluetooth::BtDriver<'static>, HOST_COMMANDS>, DefaultPacketPool>,
     revision: u32,
-    connection: Option<&Connection<'_, Pool>>,
+    connection: Option<&Connection<'_, DefaultPacketPool>>,
     active_inspection: &Cell<Option<u32>>,
     attempt: Attempt<'_>,
     limited: bool,
@@ -630,7 +662,7 @@ async fn finish(
         collection,
     } = attempt;
     let clock = Monotonic;
-    if bridge::request().revision != revision || bridge::collection_cancelled(revision) {
+    if bridge::request().revision != revision || bridge::request_state::collection_cancelled(revision) {
         let _ = session.event(epoch, clock.now_ms(), SessionEvent::Cancel);
     }
     if let Some(connection) = connection {
@@ -652,7 +684,7 @@ async fn finish(
     .await
     .is_ok();
     let context = connection.map(radio::connection_context);
-    if bridge::request().revision != revision || bridge::collection_cancelled(revision) {
+    if bridge::request().revision != revision || bridge::request_state::collection_cancelled(revision) {
         let _ = session.event(epoch, clock.now_ms(), SessionEvent::Cancel);
     }
     let normal = complete
@@ -712,12 +744,12 @@ async fn finish(
     if !complete {
         radio::fault(ProbeError::Cleanup).await;
     }
-    if session.outcome() == Some(Outcome::Success) && !bridge::collection_cancelled(revision) {
+    if session.outcome() == Some(Outcome::Success) && !bridge::request_state::collection_cancelled(revision) {
         bridge::emit_event(Event::Complete { revision, limited }).await;
         radio::state(
             revision,
             RadioPhase::Paused,
-            if bridge::collection_cancelled(revision) {
+            if bridge::request_state::collection_cancelled(revision) {
                 ProbeError::Transport
             } else if limited {
                 ProbeError::Capacity

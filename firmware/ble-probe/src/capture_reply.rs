@@ -3,26 +3,23 @@ use dashboard_core::discovery::{capture_store, capture_ui as ui};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 
-/// Fixed 8192-byte capture payload lease, distinct from framebuffer ownership.
-pub type Buffer = [u8; capture_store::PAYLOAD_MAX];
-
 /// Single storage-owned response envelope; core1 borrows it until returning it.
-pub struct Reply {
+pub(crate) struct Reply {
     /// UI request generation; stale responses still return their byte lease.
-    pub id: ui::RequestId,
+    pub(crate) id: ui::RequestId,
     /// Operation-specific result; failed I/O does not erase the returned buffer field.
-    pub completion: ui::Completion,
+    pub(crate) completion: ui::Completion,
     /// Exclusive payload bytes transferred back from storage, when an operation used them.
-    pub buffer: Option<&'static mut Buffer>,
+    pub(crate) buffer: Option<&'static mut [u8; capture_store::PAYLOAD_MAX]>,
     /// Valid encoded prefix length for a load; zero until that operation succeeds.
-    pub length: usize,
+    pub(crate) length: usize,
 }
 impl Reply {
     /// Returns an empty failure-initialized envelope with no byte lease and ID zero.
-    pub const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             id: 0,
-            completion: ui::Completion::Failed(ui::UiError::Storage),
+            completion: ui::Completion::failed(ui::UiError::Storage),
             buffer: None,
             length: 0,
         }
@@ -30,7 +27,7 @@ impl Reply {
 }
 
 /// Bidirectional capacity-one exchange for exactly one affine response envelope.
-pub struct Mailbox {
+pub(crate) struct Mailbox {
     /// Storage-to-core1 publication; the envelope cannot be reused while queued.
     ready: Channel<CriticalSectionRawMutex, &'static mut Reply, 1>,
     /// Core1-to-storage acknowledgement returning exclusive envelope ownership.
@@ -38,7 +35,7 @@ pub struct Mailbox {
 }
 impl Mailbox {
     /// Returns an empty exchange; the sole storage owner supplies the reply object.
-    pub const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             ready: Channel::new(),
             returned: Channel::new(),
@@ -48,7 +45,7 @@ impl Mailbox {
     /// Single permanent storage task; never cancel a publication or reuse its
     /// record before core1 returns it. No lock is held across either wait.
     /// Moves `reply` to core1 and returns that exclusive envelope after consumption.
-    pub async fn publish(
+    pub(crate) async fn publish(
         &self,
         reply: &'static mut Reply,
     ) -> &'static mut Reply {
@@ -61,7 +58,7 @@ impl Mailbox {
     /// Invokes `consume` with a mutable envelope when available, then returns it
     /// to storage. Returns false for no reply, true after consumption. Callback
     /// panic prevents return; a full return queue panics as an ownership violation.
-    pub fn consume(
+    pub(crate) fn consume(
         &self,
         consume: impl FnOnce(&mut Reply),
     ) -> bool {

@@ -1,4 +1,5 @@
 //! Per-core DWT observations with a shared configured frequency, not clock calibration.
+use core::ptr::{read_volatile, without_provenance, without_provenance_mut, write_volatile};
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// Configured system clock in hertz, shared by both cores' interval arithmetic.
@@ -17,42 +18,40 @@ pub fn init(freq_hz: u32) {
     assert!(freq_hz > 0, "configured CPU clock must be nonzero");
     CPU_FREQ_HZ.store(freq_hz, Ordering::Relaxed);
 
-    unsafe {
-        use core::ptr::{read_volatile, write_volatile};
-
-        /// Core-local debug exception/monitor control, including trace enable.
-        const DEMCR: *mut u32 = 0xE000_EDFC as *mut u32;
-        let demcr_val = read_volatile(DEMCR);
-        write_volatile(DEMCR, demcr_val | (1 << 24));
-
-        // Use the CoreSight software-lock key as supported by cortex-m's DWT
-        // helper. The bounded progress check below does not reset the counter;
-        // target-bench retains its independent controls and timing checks.
-        /// CoreSight DWT software-lock access register.
-        const DWT_LAR: *mut u32 = 0xE000_1FB0 as *mut u32;
-        write_volatile(DWT_LAR, 0xC5AC_CE55);
-
-        /// DWT feature/enable control register; NOCYCCNT must remain clear.
-        const DWT_CTRL: *mut u32 = 0xE000_1000 as *mut u32;
-        let ctrl_val = read_volatile(DWT_CTRL);
-        write_volatile(DWT_CTRL, ctrl_val | 1);
-        cortex_m::asm::dsb();
-        cortex_m::asm::isb();
-        let start = read();
-        for _ in 0..64 {
-            cortex_m::asm::nop();
-        }
-        let end = read();
-        let valid = dashboard_core::cpu_math::cycle_counter_available(
-            read_volatile(DWT_CTRL),
-            read_volatile(DEMCR),
-            start,
-            end,
-        );
-        let core = embassy_rp::pac::SIO.cpuid().read() as usize;
-        if let Some(value) = AVAILABLE.get(core) {
-            value.store(valid, Ordering::Release);
-        }
+    // Core-local, aligned 32-bit MMIO outside Rust allocations. Preserve the
+    // locked cortex-m sequence and all unrelated control bits.
+    /// Debug exception control, including TRCENA at bit 24.
+    const DEMCR: *mut u32 = without_provenance_mut(0xE000_EDFC);
+    /// CoreSight DWT software-lock access register.
+    const DWT_LAR: *mut u32 = without_provenance_mut(0xE000_1FB0);
+    /// DWT feature/enable control. NOCYCCNT must remain clear.
+    const DWT_CTRL: *mut u32 = without_provenance_mut(0xE000_1000);
+    // SAFETY: boot holds exclusive access to this core's aligned DEMCR.
+    let demcr = unsafe { read_volatile(DEMCR) };
+    // SAFETY: same privileged register, enabling only TRCENA before DWT access.
+    unsafe { write_volatile(DEMCR, demcr | (1 << 24)) };
+    // SAFETY: the aligned write-only DWT lock receives only the CoreSight key.
+    unsafe { write_volatile(DWT_LAR, 0xC5AC_CE55) };
+    // SAFETY: the core's trace unit is enabled and DWT_CTRL is word aligned.
+    let control = unsafe { read_volatile(DWT_CTRL) };
+    // SAFETY: only CYCCNTENA changes. The count itself is never reset.
+    unsafe { write_volatile(DWT_CTRL, control | 1) };
+    cortex_m::asm::dsb();
+    cortex_m::asm::isb();
+    let start = read();
+    for _ in 0..64 {
+        cortex_m::asm::nop();
+    }
+    let end = read();
+    // SAFETY: recheck the same core-local registers after the barrier and probe.
+    let enabled_control = unsafe { read_volatile(DWT_CTRL) };
+    // SAFETY: still on the same core with privileged read access to DEMCR.
+    let enabled_trace = unsafe { read_volatile(DEMCR) };
+    let valid = dashboard_core::cpu_math::cycle_counter_available(enabled_control, enabled_trace, start, end);
+    if let Ok(core) = usize::try_from(embassy_rp::pac::SIO.cpuid().read())
+        && let Some(value) = AVAILABLE.get(core)
+    {
+        value.store(valid, Ordering::Release);
     }
 }
 
@@ -60,11 +59,9 @@ pub fn init(freq_hz: u32) {
 /// Returns this core's wrapping raw CYCCNT sample; callers must separately check
 /// availability and elapsed-time bounds before interpreting a difference.
 pub fn read() -> u32 {
-    unsafe {
-        /// Core-local 32-bit cycle counter, wrapping modulo 2^32.
-        const DWT_CYCCNT: *const u32 = 0xE000_1004 as *const u32;
-        core::ptr::read_volatile(DWT_CYCCNT)
-    }
+    // SAFETY: this is a read of the aligned, core-local 32-bit cycle counter.
+    // MMIO does not point into any Rust allocation.
+    unsafe { read_volatile(without_provenance(0xE000_1004)) }
 }
 
 #[inline]

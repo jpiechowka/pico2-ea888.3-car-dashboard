@@ -4,7 +4,7 @@ use core::fmt;
 use trouble_host::{BleHostError, Error};
 
 /// Borrowed host-runner outcome formatted without losing hardware/decode detail.
-pub struct RunnerFault<'a, E>(
+pub(crate) struct RunnerFault<'a, E>(
     /// Runner return or failure retained for bounded log formatting.
     pub &'a Result<(), BleHostError<E>>,
 );

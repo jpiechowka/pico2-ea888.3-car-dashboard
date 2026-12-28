@@ -3,16 +3,15 @@
 mod display;
 #[cfg(feature = "longan-rx12")]
 /// Optional core1 buffered UART adapter for the historical wired route.
-pub mod longan;
+pub(crate) mod longan;
 /// Retained inverted-PWM RGB ownership for PIM715.
-pub mod rgb_led;
+pub(crate) mod rgb_led;
 /// Settings journal adapter over the shared checked flash handle.
-pub mod settings_flash;
+pub(crate) mod settings_flash;
+pub(crate) use dashboard_pico2::display::St7789Renderer;
 /// Sole panel command/payload transmitter retaining DMA buffers.
-mod st7789;
+pub(crate) use dashboard_pico2::panel::St7789Flusher;
 /// RP2350 reset-mask correction and retained recovery evidence.
-pub mod watchdog;
+pub(crate) use dashboard_pico2::recovery_watchdog as watchdog;
 
-pub use dashboard_pico2::display::St7789Renderer;
-pub use display::{display_spi_config, get_actual_spi_freq};
-pub use st7789::St7789Flusher;
+pub(crate) use self::display::{display_spi_config, get_actual_spi_freq};

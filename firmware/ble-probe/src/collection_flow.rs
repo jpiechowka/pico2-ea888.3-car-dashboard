@@ -10,7 +10,7 @@ use dashboard_core::discovery::collection::Update;
 use crate::identity_flow::{Clock, before};
 
 /// Narrow writer for nonforgeable collection permits on the already admitted INFO channel.
-pub trait Transport {
+pub(crate) trait Transport {
     /// Affine complete receive packet; the flow releases it before any publication await.
     type Sdu: AsRef<[u8]>;
     /// Synchronously dequeues at most one already complete SDU, returning None if empty.
@@ -34,7 +34,7 @@ pub trait Transport {
 }
 
 /// Small resumable publication state; raw bytes remain in the externally owned protocol session.
-pub struct Publication {
+pub(crate) struct Publication {
     /// Original explicit authorization time, pending until the event queue accepts Start.
     start: Option<u64>,
     /// One accepted protocol observation awaiting queue acceptance.
@@ -67,7 +67,7 @@ pub struct Publication {
 impl Publication {
     /// Retains authorization at boot-relative `at_ms`; performs no transport or queue work.
     /// Returns fresh resumable publication state with Start pending and no observed results.
-    pub const fn new(at_ms: u64) -> Self {
+    pub(crate) const fn new(at_ms: u64) -> Self {
         Self {
             start: Some(at_ms),
             event: None,
@@ -88,7 +88,7 @@ impl Publication {
 
     /// Returns whether all28 positive read results and matching CLOSE were observed without flow failure.
     /// Actual link cleanup remains an independent prerequisite for UI success.
-    pub const fn successful(&self) -> bool {
+    pub(crate) const fn successful(&self) -> bool {
         self.completed && self.all_positive && self.rows as usize == ReadId::ALL.len() && self.failure.is_none()
     }
 }
@@ -96,7 +96,7 @@ impl Publication {
 /// Flushes pending `publication` metadata and row bytes borrowed from `session` through reliable
 /// `emit`. Queue acceptance advances offsets; cancellation preserves unaccepted work. The caller
 /// must not mutate the session or issue another permit until this future completes.
-pub async fn publish_pending(
+pub(crate) async fn publish_pending(
     publication: &mut Publication,
     session: &Session,
     emit: &impl AsyncFn(Update),
@@ -147,7 +147,7 @@ pub async fn publish_pending(
 /// `emit` acknowledges queue acceptance. Returns after matching CLOSE or a terminal
 /// error; caller must drop channel/link work and call finish only with actual cleanup evidence.
 /// `transport` owns the already admitted INFO channel and validates every affine write permit.
-pub async fn run(
+pub(crate) async fn run(
     session: &mut Session,
     epoch: Epoch,
     clock: &impl Clock,
@@ -162,7 +162,8 @@ pub async fn run(
         work.await
     };
     if let Err(error) = result {
-        publication.failure.get_or_insert(error);
+        // Preserve the first failure if cancellation or publication also fails.
+        publication.failure = publication.failure.or(Some(error));
         if error == Error::Timeout {
             let _ = session.tick(epoch, clock.now_ms());
         }
@@ -272,7 +273,7 @@ async fn run_inner(
 /// `cleanup` must be the caller's actual terminal link observation; Pending emits nothing.
 /// Reliable `emit` may wait beyond the operation deadline; cancellation preserves offsets.
 /// This performs no I/O, never retries, and never infers peer/CAN delivery from local completion.
-pub async fn finish(
+pub(crate) async fn finish(
     publication: &mut Publication,
     session: &Session,
     clock: &impl Clock,

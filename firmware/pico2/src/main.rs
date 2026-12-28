@@ -41,7 +41,7 @@ mod view_config;
 
 /// Shared configuration constants used by the hardware adapters.
 mod config {
-    pub use dashboard_pico2::config::*;
+    pub(crate) use dashboard_pico2::config::*;
 }
 use core::sync::atomic::Ordering;
 
@@ -122,7 +122,7 @@ static DASHBOARD_STARTUP_ASSET: [u8; STARTUP_ASSET_LENGTH + 1] = {
 #[unsafe(link_section = ".bi_entries")]
 #[used]
 /// Read-only picotool name/description/version/build metadata; no runtime authority.
-pub static PICOTOOL_ENTRIES: [embassy_rp::binary_info::EntryAddr; 4] = [
+pub(crate) static PICOTOOL_ENTRIES: [embassy_rp::binary_info::EntryAddr; 4] = [
     embassy_rp::binary_info::rp_program_name!(c"pico2-dashboard"),
     embassy_rp::binary_info::rp_program_description!(c"OBD-II Dashboard for EA888.3 on PIM715 Display"),
     embassy_rp::binary_info::rp_cargo_version!(),
@@ -182,12 +182,16 @@ fn data_mode() -> dashboard_pico2::samples::DataMode {
 
 /// Logs `error` with retained HAL/JEDEC detail; debug-build rejection is an Info
 /// volatile-settings notice. Does not retry, clear state, or mutate flash.
-fn log_settings_error(error: &drivers::settings_flash::JournalError) {
+fn log_settings_error(error: &dashboard_pico2::settings::Error<drivers::settings_flash::Error>) {
     use dashboard_pico2::settings::Error as JournalError;
-    use drivers::settings_flash::Error;
+
+    use crate::drivers::settings_flash::Error;
     match error {
         JournalError::Storage(Error::Hardware(cause)) => log_fault!("Flash: {:?}", cause),
-        JournalError::Storage(Error::Identity(id)) => log_fault!("Unknown flash: {:06x}", id),
+        JournalError::Storage(Error::Identity([manufacturer, family, capacity])) => {
+            let id = u32::from_be_bytes([0, *manufacturer, *family, *capacity]);
+            log_fault!("Unknown flash: {:06x}", id);
+        }
         JournalError::Storage(Error::DebugBuild) => log_info!("Debug settings: volatile"),
         _ => log_fault!("Settings: {:?}", error),
     }
@@ -271,7 +275,7 @@ async fn dashboard_task(
         embassy_rp::init(config)
     };
 
-    let watchdog = crate::drivers::watchdog::RecoveryWatchdog::start(p.WATCHDOG);
+    let watchdog = drivers::watchdog::RecoveryWatchdog::start(p.WATCHDOG);
     let reset_cause = watchdog.reset_label();
     log_info!("Previous reset: {}", reset_cause);
     let mut warning_pager = dashboard_pico2::view_state::WarningPager::new();
@@ -307,7 +311,7 @@ async fn dashboard_task(
 
     let animation_start = Instant::now();
     let stack = CORE1_STACK.init(embassy_rp::multicore::Stack::new());
-    let stack_bottom = stack.mem.as_ptr() as u32;
+    let stack_bottom = u32::try_from(stack.mem.as_ptr().addr()).expect("32-bit core1 stack address");
     let stack_top = stack_bottom
         .checked_add(stack.mem.len() as u32)
         .expect("invalid core1 stack bounds");
@@ -378,14 +382,14 @@ async fn dashboard_task(
     #[cfg(feature = "target-bench")]
     profiling::target_bench::run(render_frame.buffer());
     #[cfg(feature = "te-trace")]
-    spawner.spawn(crate::tasks::te::observe_te(Input::new(p.PIN_21, Pull::None)).unwrap());
+    spawner.spawn(tasks::te::observe_te(Input::new(p.PIN_21, Pull::None)).unwrap());
     let mut spare_frame = Some(spare_frame);
     let mut lifecycle = FrameLifecycle::new();
     let mut panel_history = PanelHistory::new();
     // Each retained render buffer remembers its own orientation, including
     // inverted modes that share geometry but still require a full repaint.
     let mut rendered_orientations = [None; 2];
-    spawner.spawn(crate::tasks::recovery::recovery_task(watchdog).unwrap());
+    spawner.spawn(tasks::recovery::recovery_task(watchdog).unwrap());
 
     #[cfg(feature = "ble-obd")]
     spawner.spawn(
@@ -515,13 +519,15 @@ async fn dashboard_task(
             controls,
             buttons,
             encoder,
-            &crate::profiling::LOGS,
+            &profiling::LOGS,
             input_ms,
         );
         let consumed_us = Instant::now().as_micros();
         input_tracker.ignore(input.ignored);
         if let Some(observation) = input.observations {
-            input_tracker.consume(observation, consumed_us);
+            if !input_tracker.consume(observation, consumed_us) {
+                debug_assert_ne!(input_tracker.counters().invalid, 0, "unreported input rejection");
+            }
         }
         if let Some(observation) = input.reset_observation {
             if let Some((old, consumed)) = &mut reset_input {
@@ -572,7 +578,7 @@ async fn dashboard_task(
             session.warning_feedback(WarningFeedback::requested(requested), input_ms);
         }
         if input.reset_requested {
-            crate::tasks::acquisition::RESET_STATISTICS.signal(reset_requests.request());
+            tasks::acquisition::RESET_STATISTICS.signal(reset_requests.request());
             log_info!("Stats reset requested");
         }
         if let Some(snapshot) = measurement_receiver.try_changed() {
@@ -584,7 +590,9 @@ async fn dashboard_task(
                 log_info!("Stats reset acknowledged");
                 if let Some((observation, consumed_us)) = reset_input.take() {
                     if session.page() == Page::Dashboard {
-                        input_tracker.apply(observation, consumed_us, Instant::now().as_micros());
+                        if !input_tracker.apply(observation, consumed_us, Instant::now().as_micros()) {
+                            debug_assert_ne!(input_tracker.counters().invalid, 0, "unreported reset input rejection");
+                        }
                     } else {
                         input_tracker.ignore(observation.events);
                     }
@@ -593,19 +601,21 @@ async fn dashboard_task(
             }
         }
         if let Some(feedback) = warning_requests.observe(&measurements) {
-            dashboard_pico2::logging::log_warning_rejection(
-                &crate::profiling::LOGS,
-                feedback,
-                Instant::now().as_millis(),
+            let rejected =
+                dashboard_pico2::logging::log_warning_rejection(&profiling::LOGS, feedback, Instant::now().as_millis());
+            debug_assert_eq!(
+                rejected,
+                feedback == WarningFeedback::Rejected,
+                "rejection logging policy"
             );
             session.warning_feedback(feedback, Instant::now().as_millis());
         }
         if let Some(command) = warning_requests.pending() {
             // Full preserves the one logical request for an identical retry.
-            let _ = crate::tasks::acquisition::WARNING_COMMANDS.try_send(command);
+            let _ = tasks::acquisition::WARNING_COMMANDS.try_send(command);
         }
         let now_ms = Instant::now().as_millis();
-        quality_transitions.log(&crate::profiling::LOGS, &measurements, now_ms);
+        quality_transitions.log(&profiling::LOGS, &measurements, now_ms);
         apply_backlight(&mut backlight_pwm, &mut pwm_config, session.backlight());
         apply_indicator(
             &mut rgb_led,
@@ -796,7 +806,7 @@ async fn dashboard_task(
                         continue;
                     }
                 } else {
-                    display.clear(BLACK).ok();
+                    let Ok(()) = display.clear(BLACK);
                 }
             } else {
                 dashboard_pico2::startup::draw(
@@ -859,17 +869,17 @@ async fn dashboard_task(
                 Page::Debug => {
                     presentation.reset();
                     dashboard_cache.invalidate(render_idx);
-                    display.clear(BLACK).ok();
+                    let Ok(()) = display.clear(BLACK);
                     render_work.checkpoint().await;
-                    let mem_stats = crate::profiling::MemoryStats::collect();
-                    let core1 = crate::tasks::CORE1_OBSERVATION.lock(core::cell::Cell::get);
+                    let mem_stats = profiling::MemoryStats::collect();
+                    let core1 = tasks::CORE1_OBSERVATION.lock(core::cell::Cell::get);
                     let observed_at = Instant::now().as_micros();
                     let core0_stack = mem_stats
                         .stack_used
                         .and_then(|used| memory_kib(used, mem_stats.stack_total));
                     let core1_stack = core1
                         .stack_bytes
-                        .and_then(|used| memory_kib(used, crate::tasks::CORE1_STACK_BYTES));
+                        .and_then(|used| memory_kib(used, tasks::CORE1_STACK_BYTES));
 
                     let requested_spi_hz = display_spi_config().frequency;
                     let actual_spi_hz = get_actual_spi_freq(embassy_rp::clocks::clk_peri_freq());
@@ -896,7 +906,7 @@ async fn dashboard_task(
                             core0_stack_used_kb: core0_stack.map(|v| v.0),
                             core0_stack_total_kb: mem_stats.stack_total.div_ceil(1024),
                             core1_stack_used_kb: core1_stack.map(|v| v.0),
-                            core1_stack_total_kb: crate::tasks::CORE1_STACK_BYTES / 1024,
+                            core1_stack_total_kb: tasks::CORE1_STACK_BYTES / 1024,
                             static_ram_kb: memory_kib(mem_stats.static_ram, mem_stats.ram_total)
                                 .expect("valid RAM bounds")
                                 .0,
@@ -920,7 +930,7 @@ async fn dashboard_task(
                 Page::Logs => {
                     presentation.reset();
                     dashboard_cache.invalidate(render_idx);
-                    display.clear(BLACK).ok();
+                    let Ok(()) = display.clear(BLACK);
                     render_work.checkpoint().await;
                     draw_logs_page(&mut display, session.log_anchor(), controls, &mut render_work).await;
                 }
@@ -965,14 +975,14 @@ async fn dashboard_task(
             spare_frame.take().expect("missing spare framebuffer")
         };
         let blocked_us = wait_start.elapsed().as_micros();
-        crate::tasks::recovery::DISPLAY_PENDING.store(false, Ordering::Relaxed);
+        tasks::recovery::DISPLAY_PENDING.store(false, Ordering::Relaxed);
         if save_this_frame {
             input_tracker.maintenance_gap();
             tasks::flush::publish_input_counts(input_tracker.counters());
             let ticket = pending_save.take().expect("missing save ticket");
             // Both affine leases are owned here and the matching completion
             // has returned. Queue no display work until all owners resume.
-            crate::tasks::recovery::RENDER_PROGRESS.fetch_add(1, Ordering::Relaxed);
+            tasks::advance_owned(&tasks::recovery::RENDER_PROGRESS);
             let result = tasks::maintenance::run(|permit| settings_flash.save(ticket.settings(), permit)).await;
             settings_policy
                 .finish(ticket, result.is_ok(), Instant::now().as_millis())
@@ -1033,7 +1043,7 @@ async fn dashboard_task(
                 .min()
                 .and_then(|ms| ms.checked_mul(1000)),
             active_cycles: render_cycles,
-            input: input_tracker.pending(),
+            input: if idle { None } else { input_tracker.submitted() },
         };
         if idle {
             lifecycle.discard(token).expect("cannot discard active frame");
@@ -1048,7 +1058,7 @@ async fn dashboard_task(
                 dashboard_configuration.config.config(),
             );
             spare_frame = Some(next_frame);
-            crate::tasks::recovery::DISPLAY_PENDING.store(false, Ordering::Relaxed);
+            tasks::recovery::DISPLAY_PENDING.store(false, Ordering::Relaxed);
             // Keep the completed reference unchanged and reuse this render buffer.
             // A timed suspension prevents a stationary scene from busy-spinning.
             Timer::after_millis(16).await;
@@ -1057,7 +1067,7 @@ async fn dashboard_task(
                 .queue(token, if plan.is_full() { None } else { reference })
                 .expect("partial update does not match panel generation");
             lifecycle.queue(token).expect("another frame is still in flight");
-            crate::tasks::recovery::DISPLAY_PENDING.store(true, Ordering::Relaxed);
+            tasks::recovery::DISPLAY_PENDING.store(true, Ordering::Relaxed);
             let request = render_frame.submit_plan_in(token, trace, plan, orientation);
             assert!(
                 led_presentation.submit(token, presented_scene),
@@ -1070,9 +1080,8 @@ async fn dashboard_task(
                 startup.submitted(token);
             }
             session.backlight_mut().frame_submitted(token);
-            input_tracker.submitted();
             assert!(FLUSH_REQUESTS.try_send(request).is_ok(), "unconsumed frame request");
-            BUFFER_SWAPS.fetch_add(1, Ordering::Relaxed);
+            tasks::advance_owned(&BUFFER_SWAPS);
             wait_started(&mut lifecycle, token).await;
             if cfg!(feature = "serial-display") {
                 let completed = wait_completed(&mut lifecycle, token).await;
@@ -1090,7 +1099,7 @@ async fn dashboard_task(
                     dashboard_configuration.config.config(),
                 );
                 panel_history.complete(token).expect("invalid serial panel generation");
-                crate::tasks::recovery::DISPLAY_PENDING.store(false, Ordering::Relaxed);
+                tasks::recovery::DISPLAY_PENDING.store(false, Ordering::Relaxed);
                 last_trace = Some(completed.trace);
                 spare_frame = Some(completed.lease);
             } else {
@@ -1117,7 +1126,7 @@ async fn dashboard_task(
                 profiling::telemetry_export::diagnostics(sequence, published_ms, snapshot);
             }
             #[cfg(feature = "te-trace")]
-            crate::tasks::te::log_status();
+            tasks::te::log_status();
             // Two log_info! lines to fit within 40-char message limit
             if let Some(trace) = last_trace {
                 log_info!(
@@ -1134,7 +1143,7 @@ async fn dashboard_task(
                 "UI:{} Acq:{} sw={} w={}",
                 work_text(core0_work.work(Instant::now().as_micros())).as_str(),
                 work_text(
-                    crate::tasks::CORE1_OBSERVATION
+                    tasks::CORE1_OBSERVATION
                         .lock(core::cell::Cell::get)
                         .work(Instant::now().as_micros())
                 )
@@ -1145,7 +1154,7 @@ async fn dashboard_task(
             last_profile_log = Instant::now();
         }
 
-        crate::tasks::recovery::RENDER_PROGRESS.fetch_add(1, Ordering::Relaxed);
+        tasks::advance_owned(&tasks::recovery::RENDER_PROGRESS);
 
         apply_indicator(
             &mut rgb_led,

@@ -10,30 +10,36 @@ use embassy_time::Instant;
 // Probe-visible bounded history, with the same monotonic microsecond time base
 // as FRAME_TRACES. No copying/formatting or logging inside the edge loop.
 /// Bounded TE history sharing frame-trace monotonic microsecond units.
-pub static TE_OBSERVATIONS: Mutex<CriticalSectionRawMutex, RefCell<TeObservations>> =
+pub(crate) static TE_OBSERVATIONS: Mutex<CriticalSectionRawMutex, RefCell<TeObservations>> =
     Mutex::new(RefCell::new(TeObservations::new()));
 
 /// Invalidates interval continuity across flash IRQ masking without canceling the
 /// pin future; the pending result is discarded and fresh edge evidence is required.
-pub fn mark_maintenance_gap() { TE_OBSERVATIONS.lock(|edges| edges.borrow_mut().mark_gap()); }
+pub(crate) fn mark_maintenance_gap() { TE_OBSERVATIONS.lock(|edges| edges.borrow_mut().mark_gap()); }
 
 #[embassy_executor::task]
 /// Owns `pin` on core0 indefinitely, awaiting rising edges and recording wake-time
 /// microseconds. Never cancel/switch the live waiter to manufacture an interval.
-pub async fn observe_te(mut pin: Input<'static>) {
+pub(crate) async fn observe_te(mut pin: Input<'static>) {
     loop {
         // Keep one core0 waiter; the reviewed HAL disarms its originating IRQ
         // bank on Drop. This observer never cancels or switches trigger type.
         pin.wait_for_rising_edge().await;
         let observed_us = Instant::now().as_micros();
         TE_OBSERVATIONS.lock(|edges| {
-            edges.borrow_mut().record(observed_us);
+            let mut observations = edges.borrow_mut();
+            if !observations.record(observed_us) {
+                debug_assert!(
+                    observations.rejected() != 0 || observations.discarded_after_gap() != 0,
+                    "unclassified TE observation rejection"
+                );
+            }
         });
     }
 }
 
 /// Snapshot before logging so RTT cannot extend the ring's critical section.
-pub fn log_status() {
+pub(crate) fn log_status() {
     let now = Instant::now().as_micros();
     let (interval, age) = TE_OBSERVATIONS.lock(|edges| {
         let edges = edges.borrow();

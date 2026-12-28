@@ -17,6 +17,7 @@
 #![no_main]
 
 include!("../application.rs");
+include!("../ngm_modules.rs");
 use defmt_rtt as _;
 use panic_probe as _;
 
@@ -24,7 +25,7 @@ use panic_probe as _;
 const TOOL_KIND: ToolKind = ToolKind::NgmCollector;
 
 /// Shared selected-peer owner; only an explicit Collect action may enter the read sub-session.
-pub use identity_radio::inspect_peer as inspect_selected_peer;
+use self::identity_radio::inspect_peer as inspect_selected_peer;
 
 #[unsafe(link_section = ".bi_entries")]
 #[used]

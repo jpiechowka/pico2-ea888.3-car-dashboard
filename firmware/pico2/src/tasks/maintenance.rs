@@ -12,27 +12,30 @@ static GATE: Mutex<CriticalSectionRawMutex, RefCell<Gate>> =
     Mutex::new(RefCell::new(Gate::with_radio(cfg!(feature = "ble-obd"))));
 
 /// Returns the current Park/Resume command, or `None` outside an active request.
-pub fn command() -> Option<Command> { GATE.lock(|gate| gate.borrow().command()) }
+pub(crate) fn command() -> Option<Command> { GATE.lock(|gate| gate.borrow().command()) }
 /// Records `owner`'s `success` for the exact `command` generation and phase.
 /// The shared gate rejects stale/duplicate acknowledgement as defined by its state.
-pub fn acknowledge(
+pub(crate) fn acknowledge(
     command: Command,
     owner: Owner,
     success: bool,
 ) {
     GATE.lock(|gate| {
-        gate.borrow_mut().acknowledge(command, owner, success);
+        let mut barrier = gate.borrow_mut();
+        if barrier.acknowledge(command, owner, success) {
+            debug_assert_eq!(barrier.command(), Some(command), "acknowledgment crossed phases");
+        }
     });
 }
 
 /// Returns whether this core is in thread mode with all interrupt masks clear.
-pub fn interrupt_ready() -> bool { dashboard_pico2::flash_guard::interrupt_ready() }
+pub(crate) fn interrupt_ready() -> bool { dashboard_pico2::flash_guard::interrupt_ready() }
 
 /// Returns whether core1 can receive its secure FIFO lockout interrupt.
-pub fn core1_ready() -> bool { dashboard_pico2::flash_guard::core1_ready() }
+pub(crate) fn core1_ready() -> bool { dashboard_pico2::flash_guard::core1_ready() }
 
 /// Returns whether I2C0 has no active transaction or buffered RX/TX data.
-pub fn i2c_idle() -> bool { dashboard_pico2::flash_guard::i2c_idle() }
+pub(crate) fn i2c_idle() -> bool { dashboard_pico2::flash_guard::i2c_idle() }
 
 /// Called only between complete encoder iterations. In particular an error
 /// return need not imply STOP has finished. Observe idle without cancelling IO.
@@ -40,7 +43,7 @@ pub fn i2c_idle() -> bool { dashboard_pico2::flash_guard::i2c_idle() }
 /// updated before Resume acknowledgement. Returns `true` after processing a
 /// maintenance request (caller must reset input state), or `false` if none is new.
 /// Do not cancel while parked: the initiator waits for the matching owner reply.
-pub async fn input_boundary(last_resume: &mut Option<Request>) -> bool {
+pub(crate) async fn input_boundary(last_resume: &mut Option<Request>) -> bool {
     let Some(current) = command() else {
         return false;
     };
@@ -70,7 +73,7 @@ pub async fn input_boundary(last_resume: &mut Option<Request>) -> bool {
 
 #[derive(Debug)]
 /// Preparation/deadline failure or the journal operation's own failure.
-pub enum SaveError<E> {
+pub(crate) enum SaveError<E> {
     /// Barrier, phase, or elapsed-time checks prevented a valid operation.
     Preparation(
         /// Shared gate rejection, including post-operation expiry.
@@ -85,7 +88,7 @@ pub enum SaveError<E> {
 
 /// Returns whether `request` still owns the writing phase at the current
 /// boot-relative millisecond timestamp; the shared gate latches invalid timing.
-pub fn writing(request: Request) -> bool {
+pub(crate) fn writing(request: Request) -> bool {
     GATE.lock(|gate| gate.borrow_mut().writing(request, Instant::now().as_millis()).is_ok())
 }
 
@@ -94,7 +97,7 @@ pub fn writing(request: Request) -> bool {
 /// result. Preparation/elapsed-time errors supersede an operation error.
 /// Never cancel this future: it retains the watchdog ticket through restoration.
 /// Resume failure waits forever without feeding; protocol violations panic.
-pub async fn run<E>(operation: impl FnOnce(Request) -> Result<(), E>) -> Result<(), SaveError<E>> {
+pub(crate) async fn run<E>(operation: impl FnOnce(Request) -> Result<(), E>) -> Result<(), SaveError<E>> {
     let ticket = super::recovery::begin_maintenance().await;
     let request = GATE
         .lock(|gate| gate.borrow_mut().begin(&ticket))

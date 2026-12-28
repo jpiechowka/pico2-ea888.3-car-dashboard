@@ -42,6 +42,20 @@ pub struct St7789Flusher<'d> {
     cs: Output<'d>,
 }
 
+impl core::fmt::Debug for St7789Flusher<'_> {
+    /// Return an owner summary without polling hardware or changing pin levels.
+    ///
+    /// # Errors
+    /// Forward any error writing to `f`.
+    #[inline]
+    fn fmt(
+        &self,
+        f: &mut core::fmt::Formatter<'_>,
+    ) -> core::fmt::Result {
+        f.debug_struct("St7789Flusher").finish_non_exhaustive()
+    }
+}
+
 impl<'d> St7789Flusher<'d> {
     /// Consumes `spi`, command/data `dc`, and active-low `cs` pins. Returns an
     /// uninitialized bus owner; caller supplies the peripheral clock and pin setup.

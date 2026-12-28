@@ -20,6 +20,7 @@
 #![no_main]
 
 include!("../application.rs");
+include!("../ngm_modules.rs");
 use defmt_rtt as _;
 use panic_probe as _;
 
@@ -27,7 +28,7 @@ use panic_probe as _;
 const TOOL_KIND: ToolKind = ToolKind::NgmIdentity;
 
 /// Fixed INFO-only inspection entrypoint; never selected from runtime input.
-pub use identity_radio::inspect_peer as inspect_selected_peer;
+use self::identity_radio::inspect_peer as inspect_selected_peer;
 
 #[unsafe(link_section = ".bi_entries")]
 #[used]

@@ -2,7 +2,7 @@
 use embassy_time::Instant;
 
 /// UI segments include IRQ cycles but exclude executor work during yields.
-pub struct RenderWork {
+pub(crate) struct RenderWork {
     /// Accepted cycle sum; a rejected segment permanently changes this to `None`.
     total: Option<u64>,
     /// Monotonic start of the currently instrumented segment.
@@ -15,7 +15,7 @@ pub struct RenderWork {
 impl RenderWork {
     /// Returns a core0 measurement starting now at configured `cpu_hz`; an
     /// unavailable core0 counter starts with no valid result.
-    pub fn new(cpu_hz: u32) -> Self {
+    pub(crate) fn new(cpu_hz: u32) -> Self {
         Self {
             total: dashboard_pico2::cpu_cycles::available(0).then_some(0),
             started: Instant::now(),
@@ -43,7 +43,7 @@ impl RenderWork {
     /// Ends the current segment, cooperatively yields, then starts a fresh one.
     /// The measurement must be resumed through completion before further use;
     /// dropping the measurement is permitted but produces no completed total.
-    pub async fn checkpoint(&mut self) {
+    pub(crate) async fn checkpoint(&mut self) {
         self.pause();
         embassy_futures::yield_now().await;
         self.started = Instant::now();
@@ -52,7 +52,7 @@ impl RenderWork {
 
     /// Consumes this measurement and returns total instrumented cycles including
     /// the final segment, or `None` if any segment or accumulated sum was invalid.
-    pub fn finish(mut self) -> Option<u64> {
+    pub(crate) fn finish(mut self) -> Option<u64> {
         self.pause();
         self.total
     }

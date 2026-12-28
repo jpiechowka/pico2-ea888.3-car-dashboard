@@ -1,7 +1,7 @@
 //! Read-only CDC transport. USB never sends radio requests or holds a flash lease
 //! while waiting for the host. Endpoint SRAM copies finish before each await.
 use core::fmt::Write;
-use core::future::{Future, poll_fn};
+use core::future::poll_fn;
 use core::pin::{Pin, pin};
 use core::task::{Context, Poll};
 
@@ -18,10 +18,6 @@ use static_cell::StaticCell;
 
 use crate::storage;
 use crate::usb_session::{Epoch, Session};
-/// RP2350 USB device driver bound to the exclusive static peripheral token.
-type UsbDriver = Driver<'static, USB>;
-/// Static CDC-ACM endpoint/control state owned by the capture transport task.
-type Cdc = CdcAcmClass<'static, UsbDriver>;
 /// Non-wrapping USB configuration fence for the sole capture-task waiter.
 static SESSION: Session = Session::new();
 /// Core0 USB callbacks invalidating sessions synchronously on bus changes.
@@ -53,7 +49,7 @@ impl Handler for Events {
 /// Builds bounded descriptor/control storage and optional OTP chip-ID serial.
 /// Declares a 500 mA USB configuration request, not measured current. Panics on
 /// repeated static initialization, descriptor capacity or task-allocation failure.
-pub fn start(
+pub(crate) fn start(
     spawner: Spawner,
     peripheral: Peri<'static, USB>,
 ) {
@@ -72,9 +68,9 @@ pub fn start(
     /// Optional 16-character hexadecimal chip-ID serial storage.
     static SERIAL: StaticCell<heapless::String<16>> = StaticCell::new();
     /// In-place device object avoids a large startup task-argument copy.
-    static DEVICE: StaticCell<UsbDevice<'static, UsbDriver>> = StaticCell::new();
+    static DEVICE: StaticCell<UsbDevice<'static, Driver<'static, USB>>> = StaticCell::new();
     /// In-place CDC object transferred by exclusive reference to its task.
-    static CDC: StaticCell<Cdc> = StaticCell::new();
+    static CDC: StaticCell<CdcAcmClass<'static, Driver<'static, USB>>> = StaticCell::new();
     let serial = SERIAL.init_with(heapless::String::new);
     let serial = embassy_rp::otp::get_chipid().ok().and_then(|id| {
         // Share the bounded formatter without changing the 16-digit chip-ID representation.
@@ -107,7 +103,7 @@ pub fn start(
 #[embassy_executor::task]
 /// Runs exclusive `device` protocol/handler service forever with core0 work
 /// instrumentation; USB session callbacks remain on this same cooperative core.
-async fn probe_usb_device_task(device: &'static mut UsbDevice<'static, UsbDriver>) {
+async fn probe_usb_device_task(device: &'static mut UsbDevice<'static, Driver<'static, USB>>) {
     crate::metrics::measure(0, pin!(device.run())).await;
 }
 #[embassy_executor::task]
@@ -115,13 +111,13 @@ async fn probe_usb_device_task(device: &'static mut UsbDevice<'static, UsbDriver
 /// requests per USB epoch; read inactivity resets parser after five seconds.
 /// Failed transmission waits for a fresh bus generation before any new response,
 /// preventing stale DPRAM bytes from being appended to a later session.
-async fn probe_usb_capture_task(cdc: &'static mut Cdc) {
+async fn probe_usb_capture_task(cdc: &'static mut CdcAcmClass<'static, Driver<'static, USB>>) {
     /// USB-only 8192-byte lease, separate from the UI capture allocation.
-    static BYTES: StaticCell<storage::Buffer> = StaticCell::new();
-    let mut bytes = Some(BYTES.init_with(|| [0; 8192]));
+    static BYTES: StaticCell<storage::Payload> = StaticCell::new();
+    let mut bytes = Some(BYTES.init_with(storage::Payload::new));
     /// USB-owned snapshot lease; storage borrows it only for a directory refresh.
     static DIRECTORY: StaticCell<storage::Directory> = StaticCell::new();
-    let mut directory = Some(DIRECTORY.init_with(|| [Ok(None); 4]));
+    let mut directory = Some(DIRECTORY.init_with(|| storage::Directory([Ok(None); 4])));
     crate::metrics::measure(
         0,
         pin!(async {
@@ -195,10 +191,10 @@ fn status(error: UiError) -> FrameStatus {
 /// wire/session/encode failure; always reacquires the lease before transmission. Never
 /// cancel while waiting for storage, or the single affine exchange would be lost.
 async fn respond(
-    cdc: &mut Cdc,
+    cdc: &mut CdcAcmClass<'static, Driver<'static, USB>>,
     epoch: Epoch,
     request: Result<Request, WireError>,
-    bytes: &mut Option<&'static mut storage::Buffer>,
+    bytes: &mut Option<&'static mut storage::Payload>,
     directory: &mut Option<&'static mut storage::Directory>,
 ) -> Result<(), ()> {
     match request {
@@ -211,7 +207,7 @@ async fn respond(
             // Reacquire before any endpoint wait so reset/timeout cannot lose the
             // directory, and storage remains free while USB holds this snapshot.
             let slots = directory.as_deref().expect("returned USB directory lease");
-            for (slot, entry) in slots.iter().enumerate() {
+            for (slot, entry) in slots.0.iter().enumerate() {
                 match entry {
                     Ok(Some(meta)) => {
                         frame(
@@ -248,13 +244,14 @@ async fn respond(
                     buffer: bytes.take().expect("USB byte lease"),
                 })
                 .await;
-            let storage::UsbReply::Loaded { result, buffer } = storage::USB_REPLY.receive().await else {
+            let storage::UsbReply::Loaded(buffer) = storage::USB_REPLY.receive().await else {
                 panic!("USB get reply")
             };
             *bytes = Some(buffer);
             // The storage owner has already released the buffer and journal.
-            match result {
-                Ok(meta) => {
+            let returned = bytes.as_deref().ok_or(())?;
+            match returned.prefix(slot) {
+                Ok((meta, payload)) => {
                     frame(
                         cdc,
                         epoch,
@@ -262,7 +259,7 @@ async fn respond(
                         FrameStatus::Ok,
                         Some(slot),
                         meta.generation,
-                        &bytes.as_deref().expect("returned USB lease")[..meta.length as usize],
+                        payload,
                     )
                     .await?
                 }
@@ -278,7 +275,7 @@ async fn respond(
 /// reached the host. Exact-64-byte nonempty payloads end with a zero-length packet.
 /// Header bytes are encoded directly into the array retained through its packet await.
 async fn frame(
-    cdc: &mut Cdc,
+    cdc: &mut CdcAcmClass<'static, Driver<'static, USB>>,
     epoch: Epoch,
     kind: FrameKind,
     status: FrameStatus,
@@ -305,7 +302,7 @@ async fn frame(
 /// endpoint failure; prior SRAM copy may leave DPRAM data until a USB reset.
 /// The locked endpoint waits before its synchronous copy and retains no DMA borrow.
 async fn packet(
-    cdc: &mut Cdc,
+    cdc: &mut CdcAcmClass<'static, Driver<'static, USB>>,
     epoch: Epoch,
     bytes: &[u8],
 ) -> Result<(), ()> {

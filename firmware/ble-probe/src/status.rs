@@ -30,16 +30,16 @@ const FIRST: u32 = 0x00F0_0000;
 /// Scan/advertisement faults use a slower red blink than terminal failure.
 const SCAN_ERRORS: u32 = ((Fault::Scan.bit() | Fault::Advertisement.bit()) as u32) << 8;
 
-pub use dashboard_core::discovery::Fault;
+pub(crate) use dashboard_core::discovery::Fault;
 
 /// Atomic phase/activity/fault word read by the sole RGB supervisor.
-pub struct Status {
+pub(crate) struct Status {
     /// Low phase bits, clean/capture flags, cumulative fault bits and first fault.
     word: AtomicU32,
 }
 impl Status {
     /// Returns Starting activity with no clean flag or retained fault.
-    pub const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             word: AtomicU32::new(RadioPhase::Starting as u32),
         }
@@ -47,7 +47,7 @@ impl Status {
 
     /// Atomically latches `fault`, preserving an earlier first cause and concurrent
     /// activity/fault updates; does not clear or restart a radio operation.
-    pub fn record(
+    pub(crate) fn record(
         &self,
         fault: Fault,
     ) {
@@ -59,13 +59,13 @@ impl Status {
 
     /// Atomic clear also removes the old green activity. A fault linearized
     /// after this operation survives every subsequent activity update.
-    fn recover(&self) { self.word.swap(RadioPhase::Stopping as u32, Ordering::Relaxed); }
+    fn recover(&self) { self.word.store(RadioPhase::Stopping as u32, Ordering::Relaxed); }
 
     /// Host-test convenience applying live `input` at boot-relative `now_ms` to `model`, clearing the
     /// latch only for Recover and then observing resulting faults. Returns any
     /// new radio request; the caller publishes it to the sole radio owner.
     #[cfg(not(target_os = "none"))]
-    pub fn input(
+    pub(crate) fn input(
         &self,
         model: &mut Probe,
         input: Input,
@@ -78,7 +78,7 @@ impl Status {
     /// Preserves the edge timestamp through presentation admission and returns any
     /// checked request. Recovery alone clears the fault latch; old clicks do not confirm.
     /// `model` is the live probe mutated by the edge and then inspected for latched faults.
-    pub fn input_observed(
+    pub(crate) fn input_observed(
         &self,
         model: &mut Probe,
         input: Input,
@@ -96,7 +96,7 @@ impl Status {
     /// Host-call compatibility for owned `event` applied to `model`; delegates unchanged admission to
     /// [`Self::event_ref`] and retains no reference after this synchronous call.
     #[cfg(not(target_os = "none"))]
-    pub fn event(
+    pub(crate) fn event(
         &self,
         model: &mut Probe,
         event: Event,
@@ -110,7 +110,7 @@ impl Status {
     /// The dequeued event stays with the caller; admitted bytes are copied into the
     /// resident model. No borrow survives this call and no queue lock is acquired.
     #[inline(always)]
-    pub fn event_ref(
+    pub(crate) fn event_ref(
         &self,
         model: &mut Probe,
         event: &Event,
@@ -194,7 +194,7 @@ impl Status {
 
     /// Applies capture `input` at `now_ms` with the supplied live `context` to `ui`.
     /// Returns the resulting action and latches any resulting storage fault.
-    pub fn capture_input(
+    pub(crate) fn capture_input(
         &self,
         ui: &mut cap::CaptureUi,
         input: cap::Input,
@@ -208,7 +208,7 @@ impl Status {
 
     /// Advances capture `ui` with boot-relative `now_ms`, observes resulting
     /// faults, and returns a newly due action if any.
-    pub fn capture_tick(
+    pub(crate) fn capture_tick(
         &self,
         ui: &mut cap::CaptureUi,
         now_ms: u64,
@@ -221,15 +221,15 @@ impl Status {
     /// Applies `completion` only if `id` still matches the pending request in
     /// `ui`; stale results do not latch their errors or alter the accepted screen.
     /// Byte-lease return is handled separately and must occur even for stale IDs.
-    pub fn capture_complete(
+    pub(crate) fn capture_complete(
         &self,
         ui: &mut cap::CaptureUi,
         id: cap::RequestId,
         completion: &cap::Completion,
     ) {
         if ui.complete_ref(id, completion) {
-            if let cap::Completion::Failed(error) = completion {
-                self.capture_error(*error);
+            if let Some(error) = completion.error() {
+                self.capture_error(error);
             }
             self.observe_capture(ui);
         }
@@ -262,7 +262,7 @@ impl Status {
     /// Latches storage failure for `error`, excluding expected Empty/NoPeer/Busy
     /// admission rejections and no-I/O ConfirmationExpired. Neutral feedback never
     /// clears an existing fault; other errors remain latched until protected recovery.
-    pub fn capture_error(
+    pub(crate) fn capture_error(
         &self,
         error: cap::UiError,
     ) {
@@ -277,7 +277,7 @@ impl Status {
 
     /// Latches Encoder only when `was_connected` was true; absence at startup is
     /// allowed because onboard controls remain available.
-    pub fn encoder_failed(
+    pub(crate) fn encoder_failed(
         &self,
         was_connected: bool,
     ) {
@@ -288,7 +288,7 @@ impl Status {
 
     /// Latches USB only if `session_current` is true; reset/unplug invalidation
     /// is ordinary cancellation and does not create a transfer fault.
-    pub fn usb_failed(
+    pub(crate) fn usb_failed(
         &self,
         session_current: bool,
     ) {
@@ -302,7 +302,7 @@ impl Status {
     /// Publishes phase/clean/capture activity from `model` and `ui`, atomically
     /// preserving every concurrent fault bit and first cause. Only a clean live
     /// inspection can set green eligibility; saved pages never do.
-    pub fn publish(
+    pub(crate) fn publish(
         &self,
         model: &Probe,
         ui: &cap::CaptureUi,
@@ -325,7 +325,7 @@ impl Status {
     /// `terminal_fault` overrides all activity with a 250 ms red blink. Other
     /// faults, capture activity, scanning and clean paused inspection follow in
     /// priority order; these levels certify no vehicle or radio compatibility.
-    pub fn levels(
+    pub(crate) fn levels(
         &self,
         now_ms: u64,
         terminal_fault: bool,
@@ -359,7 +359,7 @@ impl Status {
     /// UI snapshot of the same latch bits; cumulative counters cannot relatch it.
     /// Returns a coherent first-cause/category snapshot; panics only if the
     /// internally maintained atomic fault encoding violates its construction rules.
-    pub fn fault_latch(&self) -> FaultLatch {
+    pub(crate) fn fault_latch(&self) -> FaultLatch {
         let word = self.word.load(Ordering::Relaxed);
         FaultLatch::from_parts(((word & ERRORS) >> 8) as u16, ((word & FIRST) >> 20) as u8)
             .expect("atomic fault evidence invariant")
@@ -367,7 +367,7 @@ impl Status {
 
     #[cfg(test)]
     /// Returns the legacy coarse category of the same atomic fault snapshot.
-    pub fn error_latch(&self) -> dashboard_core::discovery::ErrorLatch { self.fault_latch().category() }
+    pub(crate) fn error_latch(&self) -> dashboard_core::discovery::ErrorLatch { self.fault_latch().category() }
 }
 
 /// Returns whether `model` records a selected-peer live inspection with every

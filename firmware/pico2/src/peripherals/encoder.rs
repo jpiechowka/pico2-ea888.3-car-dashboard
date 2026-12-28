@@ -13,10 +13,10 @@ use crate::log_info;
 /// Accumulated encoder rotation delta since the main loop last consumed it.
 /// Positive = clockwise, negative = counter-clockwise.
 /// Rotation and press streams have explicit saturation/drop policies.
-pub static ENCODER_EVENTS: EncoderEvents = EncoderEvents::new();
+pub(crate) static ENCODER_EVENTS: EncoderEvents = EncoderEvents::new();
 
 /// Indicates whether the encoder was successfully initialized.
-pub static ENCODER_CONNECTED: AtomicBool = AtomicBool::new(false);
+pub(crate) static ENCODER_CONNECTED: AtomicBool = AtomicBool::new(false);
 
 /// Async task that polls the seesaw encoder at ~50Hz and publishes
 /// rotation deltas and button press events with coherent software timestamps.
@@ -28,7 +28,7 @@ pub static ENCODER_CONNECTED: AtomicBool = AtomicBool::new(false);
 /// Maintenance resumes reinitialize the device and consume unobserved motion.
 /// Never cancel live I2C: stalled hardware remains owned until watchdog recovery.
 #[embassy_executor::task]
-pub async fn encoder_task(mut i2c: I2c<'static, I2C0, Async>) {
+pub(crate) async fn encoder_task(mut i2c: I2c<'static, I2C0, Async>) {
     // Small delay to let the seesaw boot after power-up
     Timer::after_millis(50).await;
 
@@ -77,7 +77,7 @@ pub async fn encoder_task(mut i2c: I2c<'static, I2C0, Async>) {
             Ok::<(), EncoderError>(())
         }
         .await;
-        crate::tasks::recovery::INPUT_PROGRESS.fetch_add(1, Ordering::Relaxed);
+        crate::tasks::advance_owned(&crate::tasks::recovery::INPUT_PROGRESS);
         if let Err(error) = result {
             connected = false;
             ENCODER_CONNECTED.store(false, Ordering::Relaxed);
