@@ -86,13 +86,43 @@ class StackBudget(unittest.TestCase):
         )
         # Backend marker is independent of the selected config frame evidence.
         functions["5pico25tasks3ble17___radio_task_task"] = (0x10000003, 2, 1)
+        # Literal vtable targets in both Windows and Linux reference links.
+        for index, (name, length, size) in enumerate(
+            (
+                ("_RNvXs1g_NtCs_4core3fmtRjNtB6_5Debug3fmtCs_5pico2", 332, 40),
+                ("_RNvXsZ_NtNtCs_4core3fmt3numjNtB7_5Debug3fmt", 328, 40),
+                ("_RNvXsR_NtCs_4core6optionINtB5_6OptionhENtNtB7_3fmt5Debug3fmtCs_5pico2", 82, 24),
+                ("_RNvXsR_NtCs_4core6optionINtB5_6OptiontENtNtB7_3fmt5Debug3fmtCs_5pico2", 82, 24),
+            )
+        ):
+            address = 0x20000000 + 512 * index
+            functions[name] = (address | 1, length, 1)
+            sizes[address] = size
+        self.add_primitive_formatters(functions, sizes, "pcpp")
         return functions, sizes
+
+    @staticmethod
+    def add_primitive_formatters(
+        functions: dict[str, tuple[int, int, int]], sizes: dict[int, int], owners: str
+    ) -> list[str]:
+        """Populate the b/h/t/u copies retained by LLVM and return their exact names."""
+        names: list[str] = []
+        for i, (tag, owner, length, frame) in enumerate(
+            zip("bhtu", owners, (38, 288, 272, 16), (0, 32, 32, 0), strict=True)
+        ):
+            crate = {"p": "5pico2", "c": "14dashboard_core", "d": "16dashboard_config"}[owner]
+            name = f"_RNvXs1g_NtCsLocal_4core3fmtR{tag}NtB6_5Debug3fmtCsTarget_{crate}"
+            address = 0x30000000 + 512 * i
+            functions[name] = (address | 1, length, 1)
+            sizes[address] = frame
+            names.append(name)
+        return names
 
     def test_december_config_all_frames_count_and_reject_missing_evidence(self) -> None:
         """The inlined validation and encoding paths have no uncounted sibling allowance."""
         functions, sizes = self.december_fixture()
-        self.assertEqual(len(functions), 79)
-        self.assertEqual(configuration_frames(functions, sizes), 4856)
+        self.assertEqual(len(functions), 87)
+        self.assertEqual(configuration_frames(functions, sizes), 5048)
         for name, (entry, length, section) in functions.items():
             if "___radio_task_task" in name:
                 continue
@@ -112,20 +142,23 @@ class StackBudget(unittest.TestCase):
                     configuration_frames(functions, changed)
                 changed[address] = sizes[address] + 8
                 if "5Debug3fmt" in name or "13startup_asset" in name or "13assert_failed" in name:
-                    ceiling = 112 if "5Debug3fmt" in name else 8 if "6u16_at" in name else 32
+                    if "CsTarget_" in name or 0x20000000 <= address < 0x20001000:
+                        ceiling = sizes[address]
+                    else:
+                        ceiling = 112 if "5Debug3fmt" in name else 8 if "6u16_at" in name else 32
                     changed[address] = ceiling
                     self.assertEqual(
-                        configuration_frames(functions, changed), 4856 + ceiling - sizes[address]
+                        configuration_frames(functions, changed), 5048 + ceiling - sizes[address]
                     )
                     changed[address] = ceiling + 1
                     with self.assertRaises(AssertionError):
                         configuration_frames(functions, changed)
                 else:
-                    self.assertEqual(configuration_frames(functions, changed), 4864)
+                    self.assertEqual(configuration_frames(functions, changed), 5056)
                 duplicate = dict(functions)
-                duplicate[name + ".42"] = (0x30000001, length, section)
+                duplicate[name + ".42"] = (0x31000001, length, section)
                 with self.assertRaises(AssertionError):
-                    configuration_frames(duplicate, sizes | {0x30000000: 0})
+                    configuration_frames(duplicate, sizes | {0x31000000: 0})
 
     def test_december_config_requires_exact_linked_backend_formatters(self) -> None:
         """Losing any Longan/ordinary formatter must never select the smaller BLE set."""
@@ -133,27 +166,34 @@ class StackBudget(unittest.TestCase):
         radio = "5pico25tasks3ble17___radio_task_task"
         longan = "5pico27drivers6longan12HardwarePort"
         del functions[radio]
-        for backend, letters, total in ((radio, "", 4856), (longan, "tb", 4888), ("", "u", 4856)):
+        functions = {n: row for n, row in functions.items() if "CsTarget_" not in n}
+        for backend, owners in (
+            (radio, "pcpp"),
+            (radio, "dddd"),
+            (longan, "dcdc"),
+            (longan, "dddd"),
+            ("", "pppd"),
+            ("", "pcpd"),
+        ):
             profile = dict(functions)
             if backend:
                 profile[backend] = (0x10000003, 2, 1)
             metadata = dict(sizes)
-            added = []
-            for index, tag in enumerate(letters):
-                key = f"_RNvXs1g_NtCs_4core3fmtR{tag}NtB6_5Debug3fmtCs_16dashboard_config"
-                added.append(key)
-                address = 0x30000000 + 4 * index
-                profile[key] = (address | 1, 4, 1)
-                metadata[address] = 32 if tag == "t" else 0
-            self.assertEqual(configuration_frames(profile, metadata), total)
+            added = self.add_primitive_formatters(profile, metadata, owners)
+            self.assertEqual(configuration_frames(profile, metadata), 5048)
             for tag in added:
                 with self.subTest(backend=backend, lost=tag), self.assertRaises(AssertionError):
                     configuration_frames({k: v for k, v in profile.items() if k != tag}, metadata)
-            if added:
+                address, length, section = profile[tag]
+                with self.assertRaises(AssertionError):
+                    configuration_frames(profile | {tag: (address, length + 2, section)}, metadata)
                 with self.assertRaises(AssertionError):
                     configuration_frames(
-                        {k: v for k, v in profile.items() if k not in added}, metadata
+                        profile | {tag + ".1": (0x31000001, length, section)},
+                        metadata | {0x31000000: 0},
                     )
+            with self.assertRaises(AssertionError):
+                configuration_frames({k: v for k, v in profile.items() if k not in added}, metadata)
             if backend:
                 profile[longan] = (0x10000005, 2, 1)
                 profile[radio] = (0x10000003, 2, 1)

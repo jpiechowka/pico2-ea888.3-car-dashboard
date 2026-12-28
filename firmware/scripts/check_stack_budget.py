@@ -278,7 +278,28 @@ _DECEMBER_DEBUG = frozenset(
         "_RNvXse_NtCs_16dashboard_config8validateNtB5_5FieldNtNtCs_4core3fmt5Debug3fmt.copy",
     }
 )
-_PRIMITIVE_FORMAT = "_RNvXs1g_NtCs_4core3fmtR{}NtB6_5Debug3fmtCs_16dashboard_config"
+# LLVM may keep a shared formatter under any one of the linked monomorphization
+# owners. Count it once at its actual address even when that owner is not
+# dashboard_config. Require a reviewed complete owner tuple in b/h/t/u order.
+_PRIMITIVE_FORMAT = re.compile(
+    r"_RNvXs1g_NtCs_4core3fmtR([bhtu])NtB6_5Debug3fmtCs_(5pico2|14dashboard_core|16dashboard_config)"
+)
+_PRIMITIVE_BOUNDS = {"b": (38, 0), "h": (288, 32), "t": (272, 32), "u": (16, 0)}
+# ConfigError and ValidationError also reference these four formatting
+# adapters through vtables. Keep them distinct from the Option copies owned
+# by dashboard_config above. Text length and stack bytes are both required.
+_SHARED_DEBUG_FRAMES = {
+    "_RNvXs1g_NtCs_4core3fmtRjNtB6_5Debug3fmtCs_5pico2": (332, 40),
+    "_RNvXsZ_NtNtCs_4core3fmt3numjNtB7_5Debug3fmt": (328, 40),
+    "_RNvXsR_NtCs_4core6optionINtB5_6OptionhENtNtB7_3fmt5Debug3fmtCs_5pico2": (82, 24),
+    "_RNvXsR_NtCs_4core6optionINtB5_6OptiontENtNtB7_3fmt5Debug3fmtCs_5pico2": (82, 24),
+}
+_FORMAT_OWNERS = {"5pico2": "p", "14dashboard_core": "c", "16dashboard_config": "d"}
+_REVIEWED_OWNERS = {
+    "ble-obd": {"pcpp", "dddd"},
+    "longan-rx12": {"dcdc", "dddd"},
+    "local": {"pppd", "pcpd"},
+}
 
 
 def _configuration_backend(functions: FunctionTable) -> str:
@@ -299,11 +320,20 @@ def _december_configuration_frames(functions: FunctionTable, sizes: FrameSizes) 
     """
     identities: set[str] = set()
     debug: set[str] = set()
+    shared: set[str] = set()
+    primitive_owners: dict[str, str] = {}
     addresses: set[int] = set()
     for name, (entry, length, _) in functions.items():
-        if "dashboard_config" not in name and "9from_utf8" not in name:
-            continue
+        primitive = re.search(r"4core3fmtR[bhtu]NtB6_5Debug3fmt", name)
         identity = re.sub(r"Cs[A-Za-z0-9]+_", "Cs_", name)
+        shared_name = identity.split(".", 1)[0]
+        if (
+            not primitive
+            and "dashboard_config" not in name
+            and "9from_utf8" not in name
+            and shared_name not in _SHARED_DEBUG_FRAMES
+        ):
+            continue
         address = entry & ~1
         require(address > 0 and length > 0 and entry & 1 == 1, "invalid config function")
         require(address not in addresses, "aliased config boundaries: " + name)
@@ -313,6 +343,28 @@ def _december_configuration_frames(functions: FunctionTable, sizes: FrameSizes) 
             type(frame) is int and 0 <= frame <= 0xFFFFFFFF,
             "missing or invalid config frame metadata: " + name,
         )
+        if shared_name in _SHARED_DEBUG_FRAMES:
+            require(
+                identity == shared_name and identity not in shared,
+                "ambiguous shared config formatter: " + name,
+            )
+            require(
+                (length, frame) == _SHARED_DEBUG_FRAMES[identity],
+                "changed shared config formatter: " + name,
+            )
+            shared.add(identity)
+            continue
+        if primitive:
+            match = _PRIMITIVE_FORMAT.fullmatch(identity)
+            if match is None:
+                raise AssertionError("unreviewed primitive formatter: " + name)
+            tag, owner = match.groups()
+            require(tag not in primitive_owners, "duplicate primitive formatter: " + name)
+            require(
+                (length, frame) == _PRIMITIVE_BOUNDS[tag], "primitive formatter changed: " + name
+            )
+            primitive_owners[tag] = _FORMAT_OWNERS[owner]
+            continue
         if "5Debug3fmt" in identity:
             require(not identity.endswith(".copy"), "invalid formatter suffix")
             identity = re.sub(r"\.[0-9]+$", ".copy", identity)
@@ -331,11 +383,13 @@ def _december_configuration_frames(functions: FunctionTable, sizes: FrameSizes) 
         f"unreviewed or missing config helpers: {sorted(identities ^ _DECEMBER_CONFIG)}",
     )
     backend = _configuration_backend(functions)
-    # A Longan build must carry both reference formatters, even though
-    # dropping both would leave the exact set present in the BLE image.
-    primitives = {"ble-obd": "", "longan-rx12": "tb", "local": "u"}[backend]
-    expected = _DECEMBER_DEBUG | {_PRIMITIVE_FORMAT.format(tag) for tag in primitives}
-    require(debug == expected, "unreviewed or missing config formatters for " + backend)
+    require(shared == _SHARED_DEBUG_FRAMES.keys(), "missing shared config formatter")
+    owners = "".join(primitive_owners.get(tag, "?") for tag in "bhtu")
+    require(
+        owners in _REVIEWED_OWNERS[backend],
+        f"unreviewed or missing {backend} primitive formatters: {owners}",
+    )
+    require(debug == _DECEMBER_DEBUG, "unreviewed or missing config formatters for " + backend)
     startup_frames(functions, sizes)
     return sum(sizes[address] for address in addresses)
 

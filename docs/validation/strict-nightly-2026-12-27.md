@@ -172,9 +172,11 @@ Smoothing recognizes the exact saturated coefficient by its bits.
 A fresh practical capture with `ble-obd,cpu280-spi70-1v30,frame-trace,te-trace`
 and `--expert` passed the linked configuration, memory, flash lockout and
 source checks. ELF SHA-256
-`c059ae999e7fb00131138ba1f758cb18293b9a75b71672027d2569f3a0deb2f0`.
+`4069e1d5b819103ad9ef4324870cacdcdce50dffda29d9f92521211c037878c9`.
 Static use was 457,624 B and headroom was 66,664 B, 1,128 B above the floor.
-The conservative named frame bounds were 5,912 B at boot, 27,976 B for the
+The final boot bound is 6,104 B. It includes 192 B of shared formatting
+frames beyond the first December capture.
+Other bounds were 27,976 B for the
 dashboard and 21,008 B for radio on core 0, plus 18,840 B construction and
 11,096 B runtime on core 1. The two 153,600-byte buffers and the 8 KiB and
 4 KiB reserves remain in place. Before the final descriptor and pixel fixes, six more linked comparisons covered
@@ -186,6 +188,15 @@ reserve, leaving 560 B beyond that reserve.
 [Rust v0 names](https://doc.rust-lang.org/rustc/symbol-mangling/v0.html) and
 [LLVM stack metadata](https://doc.rust-lang.org/nightly/unstable-book/compiler-flags/emit-stack-sizes.html)
 informed the [updated checker](../../firmware/scripts/check_stack_budget.py).
+Windows and Linux placed shared primitive formatters in different crates.
+The gate requires exactly one copy of each reviewed specialization and
+checks the entire owner tuple, emitted sizes and frame metadata. It adds
+four other vtable targets, including the independent `usize` formatters.
+The twelve reviewed Windows/Linux links yielded the same 5,048 B
+configuration sum. All 384 targeted deletion, duplicate, frame-growth and
+body-size mutations failed. Rebuild historical captures to produce receipts
+under the updated accounting. Do not edit their saved measurements.
+
 The local symbol index must distinguish raw function entries before forming
 a dictionary. Repeated local ARM mapping symbols remain valid. Dropping both
 Longan formatter entries previously reduced the accepted boot bound by 32 B.
@@ -198,10 +209,20 @@ closure remain unverified.
 ## Remaining failures
 
 Run `python host/scripts/verify_rust.py`. The initial integrated gate passed
-23 of 31 prerequisites at `9842a816`. Workspace Clippy and both rustdoc
+23 of 31 prerequisites at `9842a816` and 28 of 31 at `ed92361e`. All 71
+verification tests, the ABI fixture and 111 isolated probe receipts passed.
+The remaining 49,485 jobs were blocked. Workspace Clippy and both rustdoc
 surfaces still require work. Do not count duplicate targets as distinct
 defects. Arithmetic, indexing, result handling, private scenarios, strict
 example checks and complete documentation remain under review.
+
+The HCI library passed all 137 native tests, all-target Clippy and private
+documentation after [the BIG command change](../../firmware/vendor/bt-hci/LOCAL_PATCHES.md#big-create-sync-lint-review).
+The retained RP235x HAL host-test build still diagnoses seven unused items
+in the PSRAM assembly path. The earlier RP2040 host comparison reports six
+unused arguments to Arm flash routines. Both files contribute to the protected
+upstream attribute fingerprint. Do not mask the warnings or change the guard
+without reviewing the archive, overlays and policy change together.
 
 The root graph resolves `miniz_oxide` 0.8.9 through `png` and 0.9.1 through
 `flate2`. In the host graph `cargo tree --locked --target all -i bitflags@1.3.2`

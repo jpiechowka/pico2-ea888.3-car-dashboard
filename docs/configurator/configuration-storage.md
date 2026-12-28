@@ -38,7 +38,11 @@ inlines the canonical comparison and most validation leaves. Admission checks
 the remaining `ValidatedConfig::validate_ref`, ordered threshold check, Postcard
 serializer, bounded decoder, UTF-8 and associated symbols against reviewed
 identities. It sums all their frames, including mutually exclusive paths.
-The required Debug adapters depend on the linked backend. The captured build
+The required Debug adapters include shared vtable targets. Rust may place
+identical formatters under different crate names on Windows and Linux.
+The complete observed owner tuple must match the linked backend, with
+exact per-function lengths and stack bytes for these shared targets.
+The captured build
 features must agree. Distinct names at one selected entry, repeated function
 names, missing sizes and unreviewed shapes fail admission.
 
