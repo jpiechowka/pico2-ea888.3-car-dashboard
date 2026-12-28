@@ -6,6 +6,10 @@ producers, shared arithmetic, cross-core publication, rendering, saved captures,
 host exports and Studio preview. It supplements the earlier measurement review.
 No device, flash, slot write or vehicle operation was performed.
 
+The [December follow-up](strict-nightly-2026-12-27.md#sample-and-probe-compatibility)
+checks the same observation boundaries after the numeric and input changes.
+The measurements below retain their original image identities.
+
 ## Findings and corrections
 
 | Finding | Observable consequence | Correction and regression evidence |

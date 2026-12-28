@@ -500,3 +500,93 @@ isolates the independently reviewed checker and regression changes.
 The previous trusted revision detects this change. Its result is separate
 from subsequent checks against the reviewed implementation. No policy,
 threshold, exclusions or workflow changed.
+
+## Sample and probe compatibility
+
+The Windows check at `3cdd09e9` exposed an error specific to building the
+whole workspace. The compiler could not infer the element type of two empty
+arrays in capture assertions. Both tests now check the remaining slice
+directly. The joined all-target check passed locally. The separate
+[restricted-provider check](rust-documentation.md#rendered-documentation-and-executable-examples)
+keeps the original source-line requirement. The compiler resolves the
+external trait declaration from the workspace for this one negative case.
+
+### State and display
+
+- [Sample admission](../vehicle/sample-quality.md) checks receipt, sequence
+  and status together. An impossible valid record cannot authorize a warning.
+  A missing prepared widget slot leaves the surface untouched. Tests
+  reproduced the previous panic and compared 32 complete software frames
+  and 25,000 layouts. All 229 probe gallery images matched byte for byte.
+- The [acquisition path](../performance/acquisition-handoff.md) retains
+  signed zeros and rejects invalid ring cursors before mutation. The replay
+  matched 22,608,154 bytes across all 891 durations from 10 to 900 seconds
+  and 12,000 sample updates. The previous Windows build chose the earlier
+  bound on zero ties. [Rust permits either sign](https://doc.rust-lang.org/std/primitive.f32.html#method.max)
+  for tied zeros, so replay now explicitly chooses the earlier bits.
+- The [warning log](../performance/logging.md) preserves the complete
+  exhaustion message. A clipped input that also exhausts the observation
+  count contributes only one loss. [Frame validation](../performance/frame-traces.md)
+  rejects two consumptions backed by only one event. Both input regressions
+  failed before the repair.
+- A [journal backup](../vehicle/ble-probe-captures.md#offline-journal-images)
+  can be checked without a flash device. The real read-only implementation
+  lets the storage examples run without a substitute for the API under test.
+  All 68 storage, UI and USB examples passed execution, strict compilation,
+  formatting and source-level usage checks. The eleven host suites passed
+  104 tests in each profile. The journal replay matched 28,825 records.
+  No physical persistence, interruption timing or RF behavior was tested.
+
+### Timing and memory
+
+The dashboard uses instrumented [DWT](https://arm-software.github.io/CMSIS_6/latest/Core/structDWT__Type.html)
+segments. Probe work measures the duration of individual
+[future polls](https://doc.rust-lang.org/std/future/trait.Future.html#tymethod.poll).
+A suspended task adds no work until its next poll. Missing intervals never
+become idle in the checked paths. The original narrow `utilization` helper
+still returns zero when expected cycles are below one. Both routes check
+memory usage in bytes before display rounding.
+
+The core now directly uses [num-traits 0.2.19](https://docs.rs/num-traits/0.2.19/src/num_traits/cast.rs.html)
+with default features disabled. The root, firmware, host and configurator
+locks each gained this one edge to an existing package. Its unsigned
+conversion rounds directly to binary32. A test distinguishes it from
+rounding first to binary64. All 626,110 numeric and formatting observations
+and 173,173 brightness replay lines matched. The
+[PWM divider](https://www.raspberrypi.com/documentation/pico-sdk/hardware.html#hardware_pwm)
+still uses the configured system clock and 10,000 ticks per period.
+
+An initial benchmark comparison refused different host lockfiles. The new
+pair used identical final dependency inputs and workload code on Windows.
+The full-ring trend scan missed the 20% acquisition batch budget at +33.8%.
+Limiting the scan to possible contributors retained physical summation order.
+Each cursor position and both time boundaries were checked against a
+separate full scan. With 30 samples per case, the final medians in ns were
+546.04 to 555.79 for the batch, 166.39 to 160.38 for a typed update and
+107.65 to 107.74 for a watch copy. These are host observations. A separate
+40-pair histogram replay measured approximately 9% faster recording and
+9% slower summaries, an additional 8 ns per summary on that host.
+
+The [intermediate dashboard build](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/actions/runs/52238676359/job/161542876124)
+failed the formatter identity check. Disassembly traced the extra 290-byte
+formatter to the string-slice panic path in the bounded logger. Using
+[`split_at_checked`](https://doc.rust-lang.org/std/primitive.str.html#method.split_at_checked)
+preserves sticky errors and removes the extra formatter. The existing
+image checks and ceilings are unchanged. The high inlining threshold
+specified by the separate utility builder must stay scoped to those
+binaries. Applying it to the dashboard overflowed flash in a local
+experiment. No such flag is set in the dashboard recipe.
+
+The subsequent practical BLE 280/70 dashboard capture with frame and TE
+tracing produced ELF SHA-256
+`bdb48f52cdf8d0476d832ad21bbc37f007e2db84f3624ecc049cc0f1ea05968a`.
+It passed with 457,624 B static and 66,664 B headroom. Named bounds in
+bytes were 6,104 boot, 18,960 construction, 11,192 runtime, 27,888 dashboard
+and 21,008 radio. The tests rejected all 98 modified artifacts. These
+are linked estimates. Physical high-water, power and timing remain open.
+
+On the same Rust sources the native all-feature core passed 370 tests,
+778 executable examples and 12 intentional compile failures per profile
+in debug and release. Both host outline modes passed 919 each. Full
+workspace Clippy and public and private rustdoc still fail. The evidence
+above does not authorize a flash or qualify any live ECU channel.

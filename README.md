@@ -636,6 +636,11 @@ wrapper. The [shared decoder checks](docs/validation/strict-nightly-2026-12-27.m
 use synthetic data. They grant no additional ECU access. The [documentation
 checker review](docs/validation/strict-nightly-2026-12-27.md#checker-review)
 covers re-exports, compiled examples and the hosted rustfmt mutation check.
+The [sample and probe audit](docs/validation/strict-nightly-2026-12-27.md#sample-and-probe-compatibility)
+covers warning eligibility, display timing, captured data and limits on testing.
+For offline recovery from a complete journal backup, Rust tools can borrow
+a [read-only image](docs/vehicle/ble-probe-captures.md#offline-journal-images).
+Individual USB exports still use the existing `.blecap` decoder.
 
 Run `python host/scripts/verify_rust.py` from the repository root with Python
 3.11+, Git, rustup and the native build prerequisites. The complete local gate

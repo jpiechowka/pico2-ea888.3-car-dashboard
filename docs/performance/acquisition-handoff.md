@@ -8,6 +8,20 @@ updates current value, extrema and time-sampled history before a
 Rendering fewer frames can discard intermediate presentations without losing
 between-frame extrema or changing the average/history sampling cadence.
 
+Before accepting a reading, the channel checks both due write positions for
+the trend and mean. A bad position leaves values, extrema and both rings
+unchanged. Trend samples are at least 200 ms apart. At most 21 can lie in
+the inclusive four-second horizon. The two slices straddling a ring wrap
+are summed in physical order, preserving rounding in each two-second mean.
+The trend reference clock is the latest accepted sample. The reader still
+checks age independently.
+
+An absent acquisition origin disables cache reuse. The issuer never returns
+zero or wraps at the maximum. Its relaxed atomic update provides uniqueness
+only. Snapshot publication remains responsible for synchronization. When
+Studio merges older extrema on replay, a tied bound retains the older bit
+pattern, including signed zero. The current sample stays unchanged.
+
 The same owner carries a separate four-cylinder ignition group in the coherent
 snapshot. These observations have independent source, sequence, capture time and
 quality, with no scalar history/extrema allocation. Demo batches preflight all

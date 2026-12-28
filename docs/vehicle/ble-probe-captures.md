@@ -73,6 +73,12 @@ of that selected slot. It is not atomic, is never automatically resumed, and
 does not promise to retain the old capture. Refresh after a failed operation
 before deciding on another explicit action.
 
+The UI checks all four entries before applying a refresh. A readable slot
+must have a nonzero generation and a name that fits the saved label, if
+present. Generation `u64::MAX` is readable only in the blocked state. An
+inconsistent reply leaves the prior listing and pending operation in place.
+It cannot grant permission to replace a capture or start another operation.
+
 Export before Reset when the current exporter can decode the selected generation.
 USB LIST/GET intentionally use journal integrity and select the newest committed
 copy; they do not select an older supported payload as the on-device viewer does.
@@ -120,6 +126,25 @@ failures and unknown/corrupt slots latch red. Empty slots are normal. Y recovery
 acknowledges the latch without erasing slots; a pending operation can still finish
 with a new error after that acknowledgment. USB export is read-only and has no
 separate busy colour; a current-session protocol/transfer failure latches red.
+
+## Offline journal images
+
+Use the [Rust journal reader](../../crates/dashboard-core/src/discovery/capture_store.rs)
+for an existing **98,304-byte backup** covering physical flash offsets
+`0x001E6000..0x001FE000`, end exclusive. `JournalImage::new` checks the length
+and borrows the bytes. `inspect_slot` checks both journal copies and
+`load_slot` returns the selected opaque payload. Validate the capture schema
+separately before using the data. A length check alone proves no integrity.
+
+The reader accepts a single page or part of it inside the range. Reads that
+cross a page or start outside the backup fail before copying. Erase and
+program requests always fail. No adapter, USB or flash I/O is involved.
+The [host tests](../../host/tests/probe_capture_recovery_ui.rs) exercise
+older copies, unsupported siblings, maximum payloads and rejected writes.
+
+A PC export from USB contains a single capture. Use the existing decode
+command below for that file. Keep full journal backups private because they
+can also contain earlier generations and identifiers for other peers.
 
 ## Recover captures on a PC
 

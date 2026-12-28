@@ -14,6 +14,12 @@ altering last-good statistics. Faults preserve those statistics and their origin
 timestamp. Recovery requires a newer valid sample. Sequence exhaustion is terminal
 and checked before mutation, including mixed typed and batch Demo ingestion.
 
+For scalar samples marked `Valid`, a zero sequence, missing receipt, or
+receipt different from the status timestamp is `InvalidPayload`. Time zero
+itself is valid. The snapshot value also needs a matching sample timestamp
+and an admitted source. Faults can have a newer status timestamp than their
+retained last-good value. They retain their explicit fault quality.
+
 Freshness is evaluated against the presentation clock, so a coalesced or stopped
 producer cannot keep a stale value visible. Provisional age limits are 500 ms for
 boost/lambda, 2 s for module voltage and 3 s for temperatures. These are software

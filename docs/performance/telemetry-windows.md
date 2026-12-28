@@ -11,7 +11,11 @@ The initial window starts at boot zero. Exclude it from claims about operation
 after warmup. Previous completion identity survives window resets, so an interval
 after idle can exceed the current window duration. Invalid clocks, replayed
 frame/input IDs, overlapping transfers and exhausted counters reject the entire
-record before any histogram changes.
+record before any histogram changes. A consumption ID span larger than its
+reported event count also invalidates the record. The probe's poll durations,
+the dashboard's instrumented DWT segments and completed transfer rates are
+different observations. Their availability and expiry rules are covered by
+the [diagnostic review](../validation/diagnostics-reaudit-2026-10-20.md).
 
 ## Metrics and bounds
 

@@ -105,7 +105,12 @@ Pair negative examples with a working example and name the expected Rust error.
 The pinned compiler emits no error number for a foreign `ConfigurationHandle`
 implementation. That case requires the exact rejection, primary implementation
 line and note pointing to the restricted trait. A different failure cannot
-satisfy the check. A target-only compile does not prove execution on hardware.
+satisfy the check. Only this unnumbered negative uses the Cargo workspace
+root as the compiler working directory, so rustc can read the external
+declaration at its workspace-relative path. Numbered negatives and ordinary
+examples keep the package directory. The package manifest directory and
+lint arguments stay unchanged. A missing declaration line still fails.
+A target-only compile does not prove execution on hardware.
 
 From the repository root in PowerShell, with the pinned toolchain:
 

@@ -14,6 +14,12 @@ normalizes control characters to `?` so a message cannot draw into another row.
 Timestamps are stored in u64 milliseconds; the five displayed digits wrap at
 100000 ms and are not the record identity.
 
+The logger uses [checked UTF-8 boundaries](https://doc.rust-lang.org/std/primitive.str.html#method.split_at_checked)
+and records a sticky formatting error if it cannot keep a complete prefix.
+The message `Warning event IDs exhausted, ACK off` takes 36 bytes. It means
+the warning issuer has reached its terminal identity and acknowledgment is
+disabled. All twelve exhaustion messages fit in the existing buffer.
+
 History insertion uses `try_lock`. Independent saturating counters track rejected
 insertions from contention or sequence exhaustion (`lost`), formatting truncation
 (`cut`), and accepted-history evictions (`old`). Counter snapshots are independent,

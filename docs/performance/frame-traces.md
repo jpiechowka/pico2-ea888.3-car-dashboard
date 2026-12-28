@@ -46,6 +46,13 @@ visible Dashboard warning conservatively excludes the pending batch and incremen
 `obscured_events`, including when unrelated pixels change. User feedback takes
 priority, so visible feedback and diagnostic page changes remain eligible even
 while an alarm is active.
+
+Each applied ID represents at least one source event. Coalescing preserves
+contiguous IDs. The validator checks nonzero ordered IDs and requires
+`last_id - first_id < events` before accepting the timestamps. This also
+works at the final ID without evaluating `last_id + 1`. A single clipped
+encoder publication rejected at count exhaustion contributes one drop.
+
 Batch observation latency uses the oldest observation, while consume latency
 uses the latest consumption; neither is a per-detent distribution.
 Brightness changes may also affect PWM before any framebuffer transfer.
