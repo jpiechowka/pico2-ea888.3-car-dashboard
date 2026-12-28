@@ -232,7 +232,9 @@ impl SmoothState {
             self.filtered = target;
         } else if now != self.last_ms {
             let alpha = smoothing_alpha(now - self.last_ms, tau);
-            self.filtered = if alpha == 1.0 {
+            // Exact saturation selects the target without cancellation error.
+            // Values just below one still require the original interpolation.
+            self.filtered = if alpha.to_bits() == 1.0_f32.to_bits() {
                 target
             } else {
                 (self.filtered + alpha * (target - self.filtered))

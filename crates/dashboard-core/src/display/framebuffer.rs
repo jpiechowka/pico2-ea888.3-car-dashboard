@@ -103,11 +103,12 @@ impl<'a> St7789Renderer<'a> {
         color: Rgb565,
     ) {
         let raw: RawU16 = color.into();
-        let pixel = raw.into_inner().to_be();
-        let word = (pixel as u32) | ((pixel as u32) << 16);
+        // Repeat the panel's high-byte-first pair without a host-endian word.
+        let [high, low] = raw.into_inner().to_be_bytes();
+        let pair_bytes = [high, low, high, low];
 
         for pair in self.framebuffer.as_chunks_mut::<4>().0 {
-            pair.copy_from_slice(&word.to_ne_bytes());
+            *pair = pair_bytes;
         }
     }
 
@@ -229,9 +230,8 @@ impl DrawTarget for St7789Renderer<'_> {
         }
 
         let raw: RawU16 = color.into();
-        let pixel = raw.into_inner().to_be();
-        let pixel_bytes = pixel.to_ne_bytes();
-        let word = (pixel as u32) | ((pixel as u32) << 16);
+        let pixel_bytes @ [high, low] = raw.into_inner().to_be_bytes();
+        let pair_bytes = [high, low, high, low];
 
         let x_start = drawable_area.top_left.x as usize;
         let width = drawable_area.size.width as usize;
@@ -248,7 +248,7 @@ impl DrawTarget for St7789Renderer<'_> {
 
             let (pairs, tail) = row_bytes.as_chunks_mut::<4>();
             for pair in pairs {
-                *pair = word.to_ne_bytes();
+                *pair = pair_bytes;
             }
             if !tail.is_empty() {
                 tail.copy_from_slice(&pixel_bytes);

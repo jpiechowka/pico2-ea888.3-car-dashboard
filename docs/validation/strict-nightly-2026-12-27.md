@@ -148,28 +148,36 @@ feature or lint exception.
   Old fixture bytes were retained. The new one-frame EASA example is checked
   byte for byte against the independent test generator.
 - The native root workspace passed 916 tests including examples. The
-  all-feature core passed 296 native and 86 doctest cases in both profiles.
+  all-feature core passed 297 native and 87 doctest cases in both profiles.
   Studio passed 431 native tests and seven doctest cases. Its release
   `browser-tests` bundle passed the isolated Edge failure suite. The Windows
   helper passed 96 native tests. Both host outline modes passed 914 checks
   each. Host comparisons covered 55 exporter cases
   and both 152-workload smoke selections. No timing equivalence is inferred.
-- The current inspection of 24,530 items in 772 Rust files found zero
+- The current inspection of 24,534 items in 772 Rust files found zero
   missing structural contracts. A source scan cannot establish example
   coverage. Private module re-exports and linting the extracted executable
   snippets still need separate resolution. No trusted verifier was relaxed.
+
+The [GATT admission test](../../crates/dashboard-core/tests/discovery_evidence.rs)
+reproduced a late characteristic splitting the preceding value from an
+already accepted descriptor. Both arrival orders now reject the second
+conflicting item. Normal inventory enumerates characteristics first.
+The saved decoder applies the same boundaries. Rendering now repeats
+explicit big-endian RGB565 pairs for fill and clear, preserving odd row tails.
+Smoothing recognizes the exact saturated coefficient by its bits.
 
 ### Linked image evidence
 
 A fresh practical capture with `ble-obd,cpu280-spi70-1v30,frame-trace,te-trace`
 and `--expert` passed the linked configuration, memory, flash lockout and
 source checks. ELF SHA-256
-`624426ac33ddef9c0a6251274227faf16fe856dabab7754eeb89e035e24c42fb`.
+`c059ae999e7fb00131138ba1f758cb18293b9a75b71672027d2569f3a0deb2f0`.
 Static use was 457,624 B and headroom was 66,664 B, 1,128 B above the floor.
 The conservative named frame bounds were 5,912 B at boot, 27,976 B for the
 dashboard and 21,008 B for radio on core 0, plus 18,840 B construction and
 11,096 B runtime on core 1. The two 153,600-byte buffers and the 8 KiB and
-4 KiB reserves remain in place. Six additional linked comparisons covered
+4 KiB reserves remain in place. Before the final descriptor and pixel fixes, six more linked comparisons covered
 stock, both demo outlines, serial/full-frame, target-bench and Longan.
 Longan used 28,112 B of the 32 KiB constructor stack budget before its 4 KiB
 reserve, leaving 560 B beyond that reserve.

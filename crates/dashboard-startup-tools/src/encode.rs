@@ -266,9 +266,12 @@ fn resize(
                     rgb[c] = ((u32::from(rgba[at + c]) * alpha + u32::from(rgb[c]) * (255 - alpha) + 127) / 255) as u8;
                 }
             }
-            let pixel = ((u16::from(rgb[0]) * 31 + 127) / 255) << 11
-                | ((u16::from(rgb[1]) * 63 + 127) / 255) << 5
-                | ((u16::from(rgb[2]) * 31 + 127) / 255);
+            // Round each channel before packing. At most 255 * 63 + 127 fits in u16.
+            let [red, green, blue] = rgb;
+            let red = (u16::from(red) * 31 + 127) / 255;
+            let green = (u16::from(green) * 63 + 127) / 255;
+            let blue = (u16::from(blue) * 31 + 127) / 255;
+            let pixel = (red << 11) | (green << 5) | blue;
             out[(y * width + x) * 2..(y * width + x) * 2 + 2].copy_from_slice(&pixel.to_be_bytes());
         }
     }
