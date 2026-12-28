@@ -1140,6 +1140,21 @@ def direct_units(
     return direct
 
 
+def check_profile(actual: Record, planned: Record, alias: str, *, test: bool) -> None:
+    """Check all profile fields emitted by Cargo, keeping booleans distinct from integers."""
+    if (
+        actual["test"] is not test
+        or actual["opt_level"] != planned["opt_level"]
+        or type(actual["debuginfo"]) is not type(planned["debuginfo"])
+        or actual["debuginfo"] != planned["debuginfo"]
+        or any(
+            type(actual[key]) is not bool or actual[key] is not planned[key]
+            for key in ("debug_assertions", "overflow_checks")
+        )
+    ):
+        raise ValueError(f"mismatched build profile for {alias}")
+
+
 def dependencies(
     events: Sequence[Record], direct: Mapping[str, Record], crate: str, target: str, build_dir: Path
 ) -> tuple[list[str], dict[str, str], Record]:
@@ -1174,17 +1189,7 @@ def dependencies(
                     continue
                 actual = object_fields(event["profile"], "missing build profile")
                 planned = object_fields(unit["profile"], "missing planned profile")
-                if (
-                    actual["test"] is not False
-                    or actual["opt_level"] != planned["opt_level"]
-                    or type(actual["debuginfo"]) is not type(planned["debuginfo"])
-                    or actual["debuginfo"] != planned["debuginfo"]
-                    or any(
-                        type(actual[key]) is not bool or actual[key] is not planned[key]
-                        for key in ("debug_assertions", "overflow_checks")
-                    )
-                ):
-                    raise ValueError(f"mismatched build profile for {alias}")
+                check_profile(actual, planned, alias, test=False)
                 if alias in externs:
                     raise ValueError(f"ambiguous dependency artifact for {alias}")
                 externs[alias] = str(path)
@@ -1326,16 +1331,38 @@ def audit_target(
     report["edition"] = edition
     flags = ["rustdoc", *common, *selector, "--", "-Zunstable-options"]
     if selector[0] in {"--test", "--bench"}:
-        from rust_matrix import rustdoc_extern
+        from rust_matrix import audit_check_output, documentation_externs
 
         flags.extend(["--cfg", "test"])
         if any(
             object_fields(t, "invalid target")["kind"] == ["lib"]
             for t in array_items(package["targets"], "missing package targets")
         ):
-            checked_output = tools.run(["cargo", "check", *common, "--all-targets"], env=env)
+            # Keep the independent broad prerequisite. Select the imports
+            # from an additional check of this exact target and panic profile.
+            build_dir = Path(string_value(metadata["target_directory"], "missing target directory"))
+
+            source = Path(string_value(selected["src_path"], "missing selector path"))
+
+            def prerequisite(command: list[str]) -> str:
+                """Verify Cargo completion, diagnostics and generated files for both checks."""
+                output = tools.run(["cargo", *command], env=env)
+                if "--unit-graph" not in command:
+                    audit_check_output(output, build_dir, command, args.package, target, source)
+                return output
+
+            prerequisite(["check", *common, "--all-targets"])
             manifest = Path(string_value(package["manifest_path"], "missing manifest"))
-            flags.extend(rustdoc_extern(checked_output.encode(), manifest))
+            flags.extend(
+                documentation_externs(
+                    prerequisite,
+                    [*common, *selector],
+                    manifest,
+                    source,
+                    target,
+                    build_dir,
+                )
+            )
     public = tools.cargo(
         [*flags, "--output-format=json", "--document-private-items", "--document-hidden-items"], env
     )

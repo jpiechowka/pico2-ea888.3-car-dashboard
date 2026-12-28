@@ -8,8 +8,8 @@ Nobody can supply a command or edit a stored plan to change what runs.
 """
 
 import argparse
-from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from fnmatch import fnmatchcase
 import gzip
@@ -788,8 +788,8 @@ class Evidence:
 def rustdoc_extern(stdout: bytes, manifest: Path) -> tuple[str, ...]:
     """Supply the same-package library omitted by Cargo for --test and --bench.
 
-    Use the pinned check --all-targets output for this exact configuration,
-    never a glob over an output directory or the test harness metadata stub.
+    Require a unique non-test metadata artifact in the pinned selector check.
+    Never choose the first of several release copies or glob an output directory.
     """
     from script_values import array_items, object_fields, string_value
 
@@ -821,6 +821,156 @@ def rustdoc_extern(stdout: bytes, manifest: Path) -> tuple[str, ...]:
     if len(libraries) != 1:
         raise ValueError(f"expected exactly one checked library for {manifest}")
     return ("--extern", libraries[0], *sorted(dependencies))
+
+
+def _documentation_edges(
+    graph: dict[str, object], mode: str, target: str, source: Path
+) -> tuple[dict[str, object], dict[str, dict[str, object]]]:
+    """Resolve the single selected test or bench and its direct, named imports."""
+    from script_values import array_items, integer_value, object_fields, string_value
+
+    if integer_value(graph["version"], "invalid Cargo graph version") != 1:
+        raise ValueError("unsupported Cargo graph version")
+    units = array_items(graph["units"], "missing Cargo graph units")
+
+    def unit(value: object) -> dict[str, object]:
+        index = integer_value(value, "invalid Cargo unit index")
+        if not 0 <= index < len(units):
+            raise ValueError("Cargo unit index out of bounds")
+        return object_fields(units[index], "invalid Cargo unit")
+
+    (index,) = array_items(graph["roots"], "missing Cargo root")
+    root = unit(index)
+    selected = object_fields(root["target"], "missing documented target")
+    if (
+        root["mode"] != mode
+        or root["platform"] != target
+        or selected["kind"] not in (["test"], ["bench"])
+        or Path(string_value(selected["src_path"], "missing selector path")) != source
+    ):
+        raise ValueError("mismatched documentation selector")
+    direct: dict[str, dict[str, object]] = {}
+    for value in array_items(root["dependencies"], "missing documentation edges"):
+        edge = object_fields(value, "invalid documentation edge")
+        dep = unit(edge["index"])
+        item = object_fields(dep["target"], "missing documentation dependency")
+        if item["kind"] == ["custom-build"] and dep["mode"] == "run-custom-build":
+            continue
+        alias = string_value(edge["extern_crate_name"], "missing direct alias")
+        proc = item["kind"] == ["proc-macro"]
+        if (
+            item["kind"] not in (["lib"], ["rlib"], ["proc-macro"])
+            or dep["mode"] != ("build" if proc else "check")
+            or dep["platform"] != (None if proc else target)
+            or edge["noprelude"] is not False
+            or not re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", alias)
+            or alias in direct
+        ):
+            raise ValueError("unreviewed or duplicate documentation edge")
+        direct[alias] = dep
+    return root, direct
+
+
+def documentation_externs(
+    run: Callable[[list[str]], str],
+    common: list[str],
+    manifest: Path,
+    source: Path,
+    target: str,
+    build_dir: Path,
+) -> tuple[str, ...]:
+    """Compile only supplemental metadata in the exact rustdoc pool and panic profile.
+
+    All-target checks can contain both unwind and abort copies of a library. Even
+    matching filenames from another pool can encode different dependencies.
+    Keep the all-target check independent. Never alter test or link profiles.
+    """
+    from rust_examples import check_profile, dependencies
+    from script_values import array_items, object_fields, string_value
+
+    def graph(
+        command: list[str], mode: str
+    ) -> tuple[dict[str, object], dict[str, dict[str, object]]]:
+        raw = run([*command, "-Zunstable-options", "--unit-graph"])
+        return _documentation_edges(
+            object_fields(json.loads(raw), "invalid unit graph"), mode, target, source
+        )
+
+    documented, supplied = graph(["rustdoc", *common], "doc")
+    profile = object_fields(documented["profile"], "missing rustdoc profile")
+    if profile["panic"] not in ("abort", "unwind"):
+        raise ValueError("unreviewed rustdoc panic strategy")
+    check = ["check", *common]
+    if profile["panic"] == "abort":
+        # Metadata only. Cargo otherwise forces unwind for --test/--bench
+        # while rustdoc retains the workspace release panic strategy.
+        check.append("-Zpanic-abort-tests")
+    checked, direct = graph(check, "check")
+    if any(checked[k] != documented[k] for k in ("pkg_id", "features", "profile", "target")):
+        raise ValueError("rustdoc and check disagree on the selected unit")
+    for alias, unit in supplied.items():
+        if alias not in direct or any(
+            direct[alias][k] != unit[k]
+            for k in ("pkg_id", "platform", "features", "profile", "target", "mode")
+        ):
+            raise ValueError(f"mismatched direct documentation dependency {alias}")
+    (own,) = [alias for alias, unit in direct.items() if unit["pkg_id"] == checked["pkg_id"]]
+    raw = run(check)
+    events = [
+        object_fields(json.loads(line), "invalid check artifact")
+        for line in raw.splitlines()
+        if line.strip()
+    ]
+    (root,) = [
+        event
+        for event in events
+        if event.get("reason") == "compiler-artifact"
+        and event["package_id"] == checked["pkg_id"]
+        and event["target"] == checked["target"]
+    ]
+    if (
+        root["features"] != checked["features"]
+        or direct[own]["features"] != checked["features"]
+        or Path(string_value(root["manifest_path"], "missing test manifest")) != manifest
+        or own in supplied
+    ):
+        raise ValueError("wrong feature set, manifest or unexpected local extern")
+    if any(
+        event.get("reason") == "compiler-message"
+        and object_fields(event.get("message"), "invalid check diagnostic").get("level")
+        in {"warning", "error", "failure-note", "error: internal compiler error"}
+        for event in events
+    ):
+        raise ValueError("unexpected selector diagnostic")
+    check_profile(
+        object_fields(root["profile"], "missing test profile"), profile, str(source), test=True
+    )
+    (filename,) = array_items(root["filenames"], "missing selector metadata")
+    stub = Path(string_value(filename, "invalid selector metadata"))
+    if (
+        not stub.is_absolute()
+        or stub.suffix != ".rmeta"
+        or not stub.is_file()
+        or not stub.resolve(strict=True).is_relative_to((build_dir / target).resolve(strict=True))
+    ):
+        raise ValueError("invalid test or benchmark metadata")
+    # Selector stubs are typically zero bytes. Only the non-test library
+    # matched below can be supplied as --extern.
+    paths, resolved, _ = dependencies(events, direct, own, target, build_dir)
+    # Keep the independent manifest, cardinality and artifact-path check.
+    one = rustdoc_extern(raw.encode(), manifest)
+    if one[1] != f"{own}={resolved[own]}":
+        raise ValueError("package manifest disagrees with checked documentation edge")
+    # Cargo rustdoc omits the package library and can omit dev dependencies
+    # for harness-free benchmarks. Never expose a transitive crate as a direct alias.
+    return (
+        *one[:2],
+        *(
+            f"--extern={key}={resolved[key]}"
+            for key in sorted(direct.keys() - supplied.keys() - {own})
+        ),
+        *paths,
+    )
 
 
 def check_suites(
@@ -1018,6 +1168,49 @@ def generated_sources(evidence: Evidence, target_dir: Path) -> dict[str, str]:
     return digests
 
 
+def audit_check_output(
+    output: str,
+    target_dir: Path,
+    command: list[str],
+    package: str,
+    target: str,
+    source: Path,
+) -> None:
+    """Check standalone example prerequisites with the matrix diagnostics and generator audit."""
+    from rust_examples import require_completion
+    from script_values import object_fields
+
+    require_completion(
+        [
+            object_fields(json.loads(line), "invalid Cargo check")
+            for line in output.splitlines()
+            if line.strip()
+        ]
+    )
+    if not command or command[0] != "check":
+        raise ValueError("expected metadata check")
+    profile = "release" if "--release" in command else "dev"
+    # Standalone fixtures may use a workspace outside the repository. Their
+    # source and profile are still bound by documentation_externs below.
+    expected = (source.relative_to(ROOT).as_posix(),) if source.is_relative_to(ROOT) else ()
+    job = Job(
+        str(Path.cwd()),
+        package,
+        target,
+        "selector",
+        profile,
+        "check-extern",
+        ("cargo", *command),
+        {},
+        str(target_dir),
+        expected,
+    )
+    evidence = evaluate(job, Capture(0, output.encode(), b""))
+    generated_sources(evidence, target_dir)
+    if evidence.problems:
+        raise ValueError("invalid example metadata check: " + str(evidence.problems))
+
+
 def image_inputs() -> dict[str, bytes]:
     from config_build_source import SOURCE_PATHS
 
@@ -1072,8 +1265,7 @@ def inspect_image(
 @dataclass
 class Receipts:
     tests: dict[str, Path] = field(default_factory=dict)
-    checks: dict[str, Path] = field(default_factory=dict)
-    externs: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    checks: set[str] = field(default_factory=set)
     native: dict[tuple[str, str, str], Path] = field(default_factory=dict)
 
 
@@ -1100,6 +1292,54 @@ def example_receipt(job: Job, path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def documentation_inputs(
+    job: Job, env: dict[str, str], target_dir: Path, out: Path, index: int, diagnostics: TextIO
+) -> tuple[tuple[str, ...], list[dict[str, object]]]:
+    """Record each graph query and checked selector before invoking test or bench rustdoc."""
+    commands: list[dict[str, object]] = []
+    (source,) = job.expected
+
+    def run(args: list[str]) -> str:
+        command = (*job.argv[:2], *args)
+        result = execute(command, job.cwd, env)
+        record: dict[str, object] = {
+            "argv": command,
+            "exit": result.code,
+            "error": result.error,
+            "stdout": save_log(out, result.stdout),
+            "stderr": save_log(out, result.stderr),
+        }
+        commands.append(record)
+        if "--unit-graph" in args:
+            problems = [
+                line
+                for line in result.stderr.decode("utf-8", "replace").splitlines()
+                if WARNING.search(line)
+            ]
+        else:
+            evidence = evaluate(replace(job, action="check-extern", argv=command), result)
+            for diagnostic in evidence.diagnostics:
+                diagnostics.write(json_line({"index": index, "step": "check-extern", **diagnostic}))
+            record["generated"] = generated_sources(evidence, target_dir)
+            problems = evidence.problems
+        if result.code != 0 or problems:
+            raise ValueError(
+                f"failed documentation prerequisite: {result.error or problems or result.code}"
+            )
+        return result.stdout.decode("utf-8")
+
+    try:
+        # Keep the exact package, features, release option, target and selector.
+        flags = list(job.argv[3 : job.argv.index("--")])
+        resolved = documentation_externs(
+            run, flags, ROOT / job.extern_manifest, ROOT / source, job.target, target_dir
+        )
+        return resolved, commands
+    finally:
+        with (out / f"extern-{index}.json").open("x", encoding="utf-8") as stream:
+            stream.write(json_line(commands))
+
+
 def execute_job(
     job: Job,
     index: int,
@@ -1113,13 +1353,14 @@ def execute_job(
     key = job.configuration
     native_key = (job.package, job.variant, job.profile)
     argv = list(job.argv)
+    child_env = {**env, **job.env, "CARGO_TARGET_DIR": str(target_dir)}
     if job.extern_manifest:
-        if key not in receipts.externs:
-            with gzip.open(receipts.checks[key], "rb") as stream:
-                receipts.externs[key] = rustdoc_extern(
-                    stream.read(OUTPUT_LIMIT + 1), ROOT / job.extern_manifest
-                )
-        argv.extend(receipts.externs[key])
+        if key not in receipts.checks:
+            raise ValueError("missing successful all-target receipt")
+        externs, prerequisites = documentation_inputs(
+            job, child_env, target_dir, out, index, diagnostics
+        )
+        argv.extend(externs)
     report_path: Path | None = None
     native_evidence = False
     if argv[0] == "python":
@@ -1140,7 +1381,6 @@ def execute_job(
             raise ValueError("stale example receipt")
         argv += ["--report", str(report_path)]
     before = image_inputs() if job.package == PICO and job.images else {}
-    child_env = {**env, **job.env, "CARGO_TARGET_DIR": str(target_dir)}
     started = time.monotonic()
     result = execute(argv, job.cwd, child_env)
     stdout = save_log(out, result.stdout)
@@ -1154,6 +1394,8 @@ def execute_job(
         "argv": argv,
         "target_dir": str(target_dir),
     }
+    if job.extern_manifest:
+        record["documentation_inputs"] = prerequisites
     try:
         evidence = evaluate(job, result)
         for diagnostic in evidence.diagnostics:
@@ -1165,8 +1407,8 @@ def execute_job(
             generated=generated_sources(evidence, target_dir),
         )
         problems = evidence.problems
-        if job.action == "check-all":
-            receipts.checks[key] = out / stdout
+        if job.action == "check-all" and not problems and result.code == 0:
+            receipts.checks.add(key)
         if result.code == 0:
             if report_path is not None:
                 record["example_sha256"] = example_receipt(job, report_path)

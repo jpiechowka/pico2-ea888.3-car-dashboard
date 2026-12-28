@@ -433,6 +433,195 @@ class Results(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     matrix.rustdoc_extern(invalid, manifest)
 
+    def test_documentation_inputs_require_direct_edges_and_matching_artifacts(self) -> None:
+        """A renamed dev dependency is direct, while an indirect dependency is search-only."""
+        with tempfile.TemporaryDirectory() as tmp:
+            pool = Path(tmp).resolve()
+            manifest = pool / "Cargo.toml"
+            source = pool / "bench.rs"
+            compiled = pool / HOST / "release"
+            compiled.mkdir(parents=True)
+            selected = {"kind": ["bench"], "name": "demo", "src_path": str(source)}
+            profile = dict(
+                panic="abort",
+                opt_level="3",
+                debuginfo=0,
+                overflow_checks=False,
+                debug_assertions=False,
+            )
+            root = dict(
+                pkg_id="local", platform=HOST, target=selected, profile=profile, features=["a"]
+            )
+            units = [
+                dict(
+                    pkg_id=package,
+                    platform=HOST,
+                    mode="check",
+                    features=["a"] if package == "local" else [],
+                    profile=profile,
+                    target={"kind": ["lib"], "name": package},
+                )
+                for package in ["local", "serde", "criterion"]
+            ]
+            edges = [
+                dict(index=i, extern_crate_name=alias, noprelude=False)
+                for i, alias in enumerate(["local", "serde", "timing"])
+            ]
+
+            def graph(mode: str, **edits: object) -> str:
+                chosen = dict(
+                    root, mode=mode, dependencies=edges if mode == "check" else edges[1:2]
+                )
+                return matrix.json_line(dict(version=1, roots=[3], units=[*units, chosen | edits]))
+
+            def artifact_line(name: str, **edits: object) -> str:
+                folder = compiled / name
+                folder.mkdir(exist_ok=True)
+                path = folder / ("lib" + name + ".rmeta")
+                path.touch()
+                return matrix.json_line(
+                    dict(
+                        reason="compiler-artifact",
+                        target={"name": name, "kind": ["lib"]},
+                        manifest_path=str(manifest if name == "local" else folder / "Cargo.toml"),
+                        package_id=name,
+                        profile=profile | {"test": False},
+                        features=["a"] if name == "local" else [],
+                        filenames=[str(path)],
+                    )
+                    | edits
+                )
+
+            stub = compiled / "libdemo-123.rmeta"
+            stub.touch()
+
+            def selected_line(**edits: object) -> str:
+                return matrix.json_line(
+                    dict(
+                        reason="compiler-artifact",
+                        target=selected,
+                        manifest_path=str(manifest),
+                        package_id="local",
+                        features=["a"],
+                        profile=profile | {"test": True},
+                        filenames=[str(stub)],
+                    )
+                    | edits
+                )
+
+            def build() -> str:
+                return (
+                    "".join(
+                        artifact_line(name) for name in ("local", "serde", "criterion", "hidden")
+                    )
+                    + selected_line()
+                    + FINISH.decode()
+                )
+
+            def run(doc: str, check: str, output: str) -> tuple[str, ...]:
+                inputs = iter((doc, check, output))
+                return matrix.documentation_externs(
+                    lambda args: next(inputs), ["--bench", "demo"], manifest, source, HOST, pool
+                )
+
+            doc, checked, raw = graph("doc"), graph("check"), build()
+            units[0]["features"] = []
+            with self.assertRaises(ValueError):
+                run(
+                    doc,
+                    graph("check"),
+                    raw.replace(artifact_line("local"), artifact_line("local", features=[])),
+                )
+            units[0]["features"] = ["a"]
+            self.assertEqual(
+                run(doc, checked, raw),
+                (
+                    "--extern",
+                    f"local={compiled / 'local/liblocal.rmeta'}",
+                    f"--extern=timing={compiled / 'criterion/libcriterion.rmeta'}",
+                    *(
+                        f"-Ldependency={compiled / name}"
+                        for name in ("criterion", "hidden", "local", "serde")
+                    ),
+                ),
+            )
+            for invalid in (
+                graph("check", platform="foreign"),
+                graph("check", profile=profile | {"panic": "unwind"}),
+                graph("check", features=[]),
+                graph("check", dependencies=edges + [edges[1]]),
+                graph("check", dependencies=edges[:1]),
+                graph("check", dependencies=edges + [dict(index=-1)]),
+                graph("check", target=selected | {"kind": ["test"]}),
+                graph("check", pkg_id="foreign"),
+                graph("check", dependencies=[edges[0], edges[1] | {"index": 2}, edges[2]]),
+                graph("check", dependencies=[*edges[:2], edges[2] | {"noprelude": True}]),
+            ):
+                with self.subTest(case=invalid), self.assertRaises(ValueError):
+                    run(doc, invalid, raw)
+            for invalid in (
+                raw + FINISH.decode(),
+                raw.removesuffix(FINISH.decode()),
+                raw + artifact_line("local"),
+                raw.replace(selected_line(), selected_line(profile=profile | {"test": False})),
+                raw.replace(
+                    selected_line(),
+                    selected_line(profile=profile | {"test": True, "opt_level": "0"}),
+                ),
+                raw.replace(selected_line(), selected_line(features=[])),
+                raw.replace(selected_line(), selected_line(filenames=[])),
+                raw.replace(
+                    selected_line(), selected_line(filenames=[str(pool / "missing.rmeta")])
+                ),
+                raw.replace(selected_line(), selected_line(manifest_path=str(pool / "other"))),
+                matrix.json_line({"reason": "compiler-message", "message": {"level": "error"}})
+                + raw,
+                matrix.json_line({"reason": "compiler-message", "message": {"level": "warning"}})
+                + raw,
+                raw.replace(artifact_line("criterion"), ""),
+                raw.replace(artifact_line("local"), artifact_line("local", features=["other"])),
+                raw.replace(
+                    artifact_line("local"),
+                    artifact_line("local", manifest_path=str(pool / "other")),
+                ),
+                raw.replace(
+                    artifact_line("local"),
+                    artifact_line("local", filenames=[str(pool.parent / "outside.rmeta")]),
+                ),
+            ):
+                with (
+                    self.subTest(output=invalid),
+                    self.assertRaises((ValueError, FileNotFoundError)),
+                ):
+                    run(doc, checked, invalid)
+
+    def test_rustdoc_prerequisite_failure_records_receipt_and_blocks_execution(self) -> None:
+        """Never document an integration target after a failed or missing metadata check."""
+        job = next(
+            row
+            for row in matrix.configuration(PIN, [PACKAGE], HOST, matrix.Features())
+            if row.action == "doc-public-test-resolver"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            pool = Path(tmp)
+            (pool / "logs").mkdir()
+            receipts = matrix.Receipts()
+            with patch.object(
+                matrix, "execute", return_value=matrix.Capture(101, b"", b"error: failed")
+            ) as run:
+                with self.assertRaisesRegex(ValueError, "all-target"):
+                    matrix.execute_job(job, 1, {}, pool, pool, io.StringIO(), receipts)
+                run.assert_not_called()
+                receipts.checks.add(job.configuration)
+                with self.assertRaisesRegex(ValueError, "documentation prerequisite"):
+                    matrix.execute_job(job, 2, {}, pool, pool, io.StringIO(), receipts)
+                run.assert_called_once()
+                (attempt,) = json.loads((pool / "extern-2.json").read_text())
+                self.assertEqual(attempt["exit"], 101)
+                self.assertIn("--unit-graph", attempt["argv"])
+                self.assertIn("--test", attempt["argv"])
+                self.assertNotIn("-Zpanic-abort-tests", attempt["argv"])
+
     def test_log_reuse_keeps_raw_streams_and_failure_codes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
