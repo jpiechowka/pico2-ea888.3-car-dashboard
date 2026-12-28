@@ -72,7 +72,7 @@ PIO 0.4 and is authoritative for this repository. Historical tables stay dated.
 | lalrpop-util | 0.22.2 | 0.23.1 | firmware | [lalrpop 0.22.2](https://docs.rs/crate/lalrpop/0.22.2/source/Cargo.toml) `^0.22.2`; [pio-parser 0.4.0](https://docs.rs/crate/pio-parser/0.4.0/source/Cargo.toml) `^0.22.0`; [pio-proc 0.4.0](https://docs.rs/crate/pio-proc/0.4.0/source/Cargo.toml) `^0.22.0` |
 | mach2 | 0.5.0 | 0.7.0 | studio-helper | [io-kit-sys 0.5.0](https://docs.rs/crate/io-kit-sys/0.5.0/source/Cargo.toml) `^0.5` |
 | matchit | 0.8.4 | 0.9.2 | studio-helper | [axum 0.8.9](https://docs.rs/crate/axum/0.8.9/source/Cargo.toml) `=0.8.4` |
-| miniz_oxide | 0.8.9 | 0.9.1 | configurator, root | [png 0.18.1](https://docs.rs/crate/png/0.18.1/source/Cargo.toml) `^0.8` |
+| miniz_oxide | 0.8.9 | 0.9.1 | configurator, root | Historical [png 0.18.1](https://docs.rs/crate/png/0.18.1/source/Cargo.toml) `^0.8` edge removed by the [December upstream pin](../configurator/startup.md#custom-artwork-conversion). |
 | nb | 0.1.3 | 1.1.0 | firmware | [embedded-hal 0.2.7](https://docs.rs/crate/embedded-hal/0.2.7/source/Cargo.toml) `^0.1.3` |
 | p256 | 0.13.2 | 0.14.0 | firmware | `trouble-host 0.8.0` `^0.13.2` |
 | petgraph | 0.7.1 | 0.8.3 | firmware | [lalrpop 0.22.2](https://docs.rs/crate/lalrpop/0.22.2/source/Cargo.toml) `^0.7` |

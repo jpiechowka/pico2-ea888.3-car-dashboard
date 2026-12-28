@@ -120,6 +120,11 @@ seconds. PNG alpha is composited over the matte; sRGB is assumed. GIF frames are
 composited before disposal (keep, background or previous), with selectable logical
 or transparent background. Zero delays become 100 ms. GIF loop counts do not
 replace the startup Loop option. Unsupported controls and animated PNG fail.
+The [pinned PNG decoder](https://github.com/image-rs/image-png/commit/b2f10c6a7e3127d4aaf231f3eae731a33e6eb0bc)
+rejects a partial [RGB palette entry](https://www.w3.org/TR/png-3/#11PLTE)
+before expansion. The converter returns `Decode` and leaves the previous
+project intact. Building Studio or the conversion tools from an empty
+Cargo cache requires access to the upstream Git repository.
 
 Sources are limited to 8 MiB, 4096 pixels per side, 1,048,576 canvas pixels,
 300 source frames, 32 million total decoded frame pixels and 60 seconds. Decoder

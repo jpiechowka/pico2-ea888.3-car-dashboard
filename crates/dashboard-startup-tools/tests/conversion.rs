@@ -906,6 +906,46 @@ mod tests {
         Ok(())
     }
 
+    /// Require complete RGB triples even if the only pixel uses the first, intact palette entry.
+    ///
+    /// # Errors
+    ///
+    /// Reports fixture, valid red pixel or malformed palette rejection mismatches.
+    #[test]
+    fn png_incomplete_palette_returns_decode_error() -> Result<(), String> {
+        let mut source = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut source, 1, 1);
+            encoder.set_color(png::ColorType::Indexed);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder.set_palette(&[255, 0, 0]);
+            let mut writer = encoder.write_header().checked()?;
+            writer.write_image_data(&[0]).checked()?;
+            writer.finish().checked()?;
+        }
+        let options = Options {
+            fit: Fit::Stretch,
+            ..Options::default()
+        };
+        let valid = convert(&source, &options).checked()?;
+        let asset = Asset::parse(&valid.asset).checked()?;
+        check!(decoded_pixels(&asset, 0)?.iter().all(|pixel| *pixel == 0xF800));
+
+        // Keep the signature, IHDR, compressed pixels and trailer. A correct CRC ensures the
+        // incomplete second entry reaches the decoder after container preflight.
+        let (header, chunks) = source.split_first_chunk::<33>().checked()?;
+        let (palette, suffix) = chunks.split_first_chunk::<15>().checked()?;
+        check_eq!(palette.get(..11).checked()?, b"\0\0\0\x03PLTE\xFF\0\0");
+        let body = b"PLTE\xFF\0\0\x80";
+        let mut broken = header.to_vec();
+        broken.extend_from_slice(&4_u32.to_be_bytes());
+        broken.extend_from_slice(body);
+        broken.extend_from_slice(&crc32(body).to_be_bytes());
+        broken.extend_from_slice(suffix);
+        check_eq!(convert(&broken, &options).err(), Some(ConvertError::Decode));
+        Ok(())
+    }
+
     /// Return success when monochrome, alpha, RGB, 16-bit and indexed PNGs match the native pixels.
     ///
     /// # Errors
