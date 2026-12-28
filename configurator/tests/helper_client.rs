@@ -13,332 +13,489 @@
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Frozen build/upload identity and bounded helper event-feed admission regressions.
 
-use dashboard_configurator::build_flash::BuildSelection;
-use dashboard_configurator::editor::Editor;
-use dashboard_configurator::helper_client::*;
-use dashboard_helper_protocol::*;
+/// Shared integration-test failures include the actual observation and call site.
+#[cfg(test)]
+#[path = "../../crates/dashboard-config/tests/support/checks.rs"]
+pub mod fixture_checks;
 
-/// Returns a synthetic upload receipt whose component hashes are computed from
-/// `prepared` bytes; invalid frozen project/fixture construction panics.
-fn receipt(prepared: &PreparedBuild) -> ProjectUploadResponse {
-    let project = dashboard_config_tools::project::Project::decode(prepared.bytes()).unwrap();
-    let hash = |bytes: &[u8]| {
-        Sha256::new(
-            dashboard_config_tools::project::digest(bytes)
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect::<String>(),
-        )
-        .unwrap()
+#[cfg(test)]
+mod tests {
+    //! Exercise wire-validated receipts, event retention and immutable terminal state.
+    use dashboard_config_tools::project::Project;
+    use dashboard_config_tools::sha256_hex;
+    use dashboard_configurator::build_flash::BuildSelection;
+    use dashboard_configurator::editor::Editor;
+    use dashboard_configurator::helper_client::{
+        Connection,
+        DeviceSelection,
+        JobFeed,
+        PreparedBuild,
+        prerequisite_summary,
+        verify_artifact_download,
     };
-    ProjectUploadResponse {
-        session_id: connection().session().clone(),
-        project_id: ProjectId::new("1".repeat(32)).unwrap(),
-        project_sha256: hash(prepared.bytes()),
-        config_sha256: hash(project.dashboard_bytes()),
-        startup_profile_sha256: hash(&project.profile().encode().unwrap()),
-        startup_asset_sha256: hash(project.artwork().map_or(&[], |art| art.converted())),
-    }
-}
+    use dashboard_helper_protocol::{
+        Anomalies,
+        ArtifactId,
+        ArtifactSummary,
+        BoundedVec,
+        Event,
+        EventBatch,
+        EventKind,
+        FirmwareObservation,
+        JobId,
+        JobSummary,
+        Level,
+        MAX_UF2_BYTES,
+        OperationKind,
+        ProbeStage,
+        ProjectId,
+        ProjectUploadResponse,
+        SessionId,
+        Sha256,
+        Source,
+        StageId,
+        StageState,
+        StageSummary,
+        TerminalCause,
+        Text,
+        Wire as _,
+        WriteOutcome,
+        decode,
+        encode,
+    };
+    use serde_json::json;
 
-#[test]
-/// Build authorization rejects changed option revision/content, any component/session digest mismatch,
-/// startup edits and an equal-content replacement editor.
-fn build_upload_binds_editor_options_session_and_all_component_hashes() {
-    let mut editor = Editor::default();
-    let selection = BuildSelection::default();
-    let prepared = PreparedBuild::capture(&editor, &selection, 4).unwrap();
-    let reply = receipt(&prepared);
-    let request = prepared
-        .authorize(&reply, &connection(), &editor, &selection, 4)
-        .unwrap();
-    assert_eq!(request.options, selection.options);
-    assert_eq!(request.project_id, reply.project_id);
-    assert!(
-        prepared
-            .authorize(&reply, &connection(), &editor, &selection, 5)
-            .is_err()
-    );
-    let mut changed = selection.clone();
-    changed.options.full_frame = (!bool::from(changed.options.full_frame)).into();
-    assert!(prepared.authorize(&reply, &connection(), &editor, &changed, 4).is_err());
-    for index in 0..5 {
-        let mut wrong = reply.clone();
-        match index {
-            0 => wrong.session_id = SessionId::new("f".repeat(32)).unwrap(),
-            1 => wrong.project_sha256 = Sha256::new("f".repeat(64)).unwrap(),
-            2 => wrong.config_sha256 = Sha256::new("f".repeat(64)).unwrap(),
-            3 => wrong.startup_profile_sha256 = Sha256::new("f".repeat(64)).unwrap(),
-            _ => wrong.startup_asset_sha256 = Sha256::new("f".repeat(64)).unwrap(),
-        }
-        assert!(
+    use super::fixture_checks::{Checked as _, check, check_eq};
+
+    /// Return a wire-checked upload receipt from the original frozen `prepared` container.
+    ///
+    /// Changing the frozen component hashes prevents authorization in
+    /// [`build_upload_binds_editor_options_session_and_all_component_hashes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/helper_client.rs).
+    ///
+    /// # Errors
+    /// Return project decoding, profile encoding, identity or wire errors.
+    fn receipt(prepared: &PreparedBuild) -> Result<ProjectUploadResponse, String> {
+        let project = Project::decode(prepared.bytes()).checked()?;
+        let profile = project.profile().encode().checked()?;
+        let asset = project.artwork().map_or_else(<&[u8]>::default, |art| art.converted());
+        let response = ProjectUploadResponse {
+            session_id: connection()?.session().clone(),
+            project_id: ProjectId::new("1".repeat(32)).checked()?,
+            project_sha256: Sha256::new(sha256_hex(prepared.bytes())).checked()?,
+            config_sha256: Sha256::new(sha256_hex(project.dashboard_bytes())).checked()?,
+            startup_profile_sha256: Sha256::new(sha256_hex(&profile)).checked()?,
+            startup_asset_sha256: Sha256::new(sha256_hex(asset)).checked()?,
+        };
+        decode(&encode(&response).checked()?).checked()
+    }
+
+    /// Build authorization rejects changed option revision/content, any component/session digest mismatch,
+    /// startup edits and an equal-content replacement editor.
+    ///
+    /// # Errors
+    /// Return upload, authorization, edit or identity mismatches.
+    #[test]
+    fn build_upload_binds_editor_options_session_and_all_component_hashes() -> Result<(), String> {
+        let mut editor = Editor::default();
+        let selection = BuildSelection::default();
+        let prepared = PreparedBuild::capture(&editor, &selection, 4).checked()?;
+        let reply = receipt(&prepared)?;
+        let request = prepared
+            .authorize(&reply, &connection()?, &editor, &selection, 4)
+            .checked()?;
+        check_eq!(request.options, selection.options);
+        check_eq!(request.project_id, reply.project_id);
+        check_eq!(request.project_sha256, reply.project_sha256);
+        check!(
             prepared
-                .authorize(&wrong, &connection(), &editor, &selection, 4)
+                .authorize(&reply, &connection()?, &editor, &selection, 5)
                 .is_err()
         );
-    }
-    let mut profile = editor.startup_profile();
-    profile.duration_ms += 1;
-    assert_eq!(editor.set_startup_profile(profile), Ok(editor.revision()));
-    assert!(
-        prepared
-            .authorize(&reply, &connection(), &editor, &selection, 4)
-            .is_err()
-    );
-    assert!(
-        prepared
-            .authorize(&reply, &connection(), &Editor::default(), &selection, 4)
-            .is_err()
-    );
-}
-
-#[test]
-/// Artifact content matching does not grant device authority; downloaded bytes independently require
-/// admitted length/SHA256 and reject altered, truncated or oversize metadata.
-fn artifact_identity_and_download_are_independently_checked() {
-    let selection = BuildSelection::default();
-    let prepared = PreparedBuild::capture(&Editor::default(), &selection, 0).unwrap();
-    let receipt = receipt(&prepared);
-    let bytes = vec![42; 512];
-    let mut artifact = ArtifactSummary {
-        artifact_id: ArtifactId::new("1".repeat(64)).unwrap(),
-        session_id: connection().session().clone(),
-        editor_revision: 0,
-        project_sha256: receipt.project_sha256,
-        config_sha256: receipt.config_sha256,
-        startup_profile_sha256: receipt.startup_profile_sha256,
-        startup_asset_sha256: receipt.startup_asset_sha256,
-        source_sha256: Sha256::new("a".repeat(64)).unwrap(),
-        elf_sha256: Sha256::new("b".repeat(64)).unwrap(),
-        converter_sha256: Sha256::new("c".repeat(64)).unwrap(),
-        uf2_sha256: Sha256::new(
-            dashboard_config_tools::project::digest(&bytes)
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect::<String>(),
-        )
-        .unwrap(),
-        options: selection.normalized().unwrap(),
-        uf2_bytes: 512,
-        hardware_qualified: false,
-        flash_ready: false,
-    };
-    assert!(prepared.matches_artifact(&artifact));
-    assert!(
-        prepared
-            .authorize_flash(&artifact, &connection(), &DeviceSelection::default())
-            .is_err()
-    );
-    verify_artifact_download(&artifact, &bytes).unwrap();
-    assert!(verify_artifact_download(&artifact, &bytes[..511]).is_err());
-    let mut altered = bytes.clone();
-    altered[3] ^= 1;
-    assert!(verify_artifact_download(&artifact, &altered).is_err());
-    artifact.startup_asset_sha256 = Sha256::new("e".repeat(64)).unwrap();
-    assert!(!prepared.matches_artifact(&artifact));
-    artifact.uf2_bytes = MAX_UF2_BYTES as u32 + 512;
-    assert!(verify_artifact_download(&artifact, &bytes).is_err());
-}
-
-/// Returns a valid synthetic protocol2 connection with fixed session/capability; fixture errors panic.
-fn connection() -> Connection {
-    Connection::decode(
-        format!(
-            r#"{{"protocol_version":2,"session_id":"{}","capability":"{}"}}"#,
-            "a".repeat(32),
-            "b".repeat(64)
-        )
-        .as_bytes(),
-    )
-    .unwrap()
-}
-/// Returns one running prerequisite job with open events and no terminal/write/device evidence.
-fn summary() -> JobSummary {
-    JobSummary {
-        session_id: connection().session().clone(),
-        job_id: JobId::new("c".repeat(32)).unwrap(),
-        operation: OperationKind::PrerequisiteCheck,
-        stages: BoundedVec::new(vec![StageSummary {
-            stage: StageId::Probe(ProbeStage::Prerequisites),
-            state: StageState::Running,
-            reason: None,
-            started_ms: Some(0),
-            ended_ms: None,
-            tools: BoundedVec::new(vec![]).unwrap(),
-        }])
-        .unwrap(),
-        cancel_requested: false,
-        raw_exit: None,
-        write_outcome: WriteOutcome::NotStarted,
-        artifact_id: None,
-        device_id: None,
-        retry_of: None,
-        terminal_cause: None,
-        final_next: None,
-        events_closed: false,
-        running_firmware_observed: FirmwareObservation::Unobserved,
-        output_incomplete: false,
-        output_dropped_chunks: 0,
-        output_dropped_bytes: 0,
-        anomalies: Anomalies::default(),
-        active_setup_step: None,
-    }
-}
-/// Returns `count` contiguous events starting at nonzero `from`, optionally finalizing
-/// the synthetic job when `closed`. Caller must keep count≤128 and arithmetic within u64;
-/// invalid fixture bounds panic.
-fn batch(
-    from: u64,
-    count: u64,
-    closed: bool,
-) -> EventBatch {
-    let mut summary = summary();
-    let next = from + count;
-    if closed {
-        summary.stages = BoundedVec::new(vec![StageSummary {
-            stage: StageId::Probe(ProbeStage::Prerequisites),
-            state: StageState::Succeeded,
-            reason: None,
-            started_ms: Some(0),
-            ended_ms: Some(next),
-            tools: BoundedVec::new(vec![]).unwrap(),
-        }])
-        .unwrap();
-        summary.terminal_cause = Some(TerminalCause::Succeeded);
-        summary.events_closed = true;
-        summary.final_next = Some(next);
-    }
-    EventBatch {
-        session_id: summary.session_id.clone(),
-        job_id: summary.job_id.clone(),
-        oldest: from,
-        next,
-        dropped: from - 1,
-        records: BoundedVec::new(
-            (from..next)
-                .map(|n| {
-                    Event {
-                        sequence: n,
-                        utc_ms: None,
-                        elapsed_ms: n,
-                        stage: StageId::Probe(ProbeStage::Prerequisites),
-                        kind: EventKind::Log,
-                        level: Level::Info,
-                        source: Source::Internal,
-                        text: Text::new("check").unwrap(),
-                        progress: None,
-                        tool: None,
-                        setup_step: None,
-                    }
-                })
-                .collect(),
-        )
-        .unwrap(),
-        summary,
-    }
-}
-#[test]
-/// Connection admission rejects oversized/unknown schema, unsupported versions and malformed capability bytes.
-fn connection_rejects_wrong_version_oversize_unknown_fields_and_non_hex_capability() {
-    assert!(Connection::decode(b"{}").is_err());
-    assert!(Connection::decode(&vec![b' '; 1025]).is_err());
-    for (version, cap, extra) in [
-        (1, "b".repeat(64), ""),
-        (2, "X".repeat(64), ""),
-        (2, "b".repeat(63), ""),
-        (2, "b".repeat(64), ",\"extra\":true"),
-    ] {
-        let input = format!(
-            r#"{{"protocol_version":{version},"session_id":"{}","capability":"{cap}"{extra}}}"#,
-            "a".repeat(32)
+        let mut changed = selection.clone();
+        changed.options.full_frame = (!bool::from(changed.options.full_frame)).into();
+        check!(
+            prepared
+                .authorize(&reply, &connection()?, &editor, &changed, 4)
+                .is_err()
         );
-        assert!(Connection::decode(input.as_bytes()).is_err());
-    }
-    assert_eq!(connection().capability().len(), 64);
-}
-
-#[test]
-/// Only protocol2 is admitted; older/newer versions cannot bypass the genuine-Pico-2-W consent contract.
-fn connection_requires_the_pico2w_consent_protocol() {
-    for (version, accepted) in [(0, false), (1, false), (2, true), (3, false), (u16::MAX, false)] {
-        let input = format!(
-            r#"{{"protocol_version":{version},"session_id":"{}","capability":"{}"}}"#,
-            "a".repeat(32),
-            "b".repeat(64)
+        for index in 0_u8..5 {
+            let mut wrong = reply.clone();
+            match index {
+                0 => wrong.session_id = SessionId::new("f".repeat(32)).checked()?,
+                1 => wrong.project_sha256 = Sha256::new("f".repeat(64)).checked()?,
+                2 => wrong.config_sha256 = Sha256::new("f".repeat(64)).checked()?,
+                3 => wrong.startup_profile_sha256 = Sha256::new("f".repeat(64)).checked()?,
+                _ => wrong.startup_asset_sha256 = Sha256::new("f".repeat(64)).checked()?,
+            }
+            check_eq!(
+                prepared.authorize(&wrong, &connection()?, &editor, &selection, 4).err(),
+                Some("Helper upload identity does not match the accepted project")
+            );
+        }
+        let mut profile = editor.startup_profile();
+        profile.duration_ms = profile.duration_ms.checked_add(1).checked()?;
+        check_eq!(editor.set_startup_profile(profile), Ok(editor.revision()));
+        check!(
+            prepared
+                .authorize(&reply, &connection()?, &editor, &selection, 4)
+                .is_err()
         );
-        assert_eq!(Connection::decode(input.as_bytes()).is_ok(), accepted);
+        check!(
+            prepared
+                .authorize(&reply, &connection()?, &Editor::default(), &selection, 4)
+                .is_err()
+        );
+        Ok(())
     }
-}
-#[test]
-/// A 512-event feed tracks local eviction plus upstream gaps exactly and refuses replay/foreign-session publication.
-fn job_feed_retains_bounded_events_tracks_gaps_and_rejects_replays() {
-    let mut feed = JobFeed::default();
-    feed.start(&connection(), summary()).unwrap();
-    for n in 0..5 {
-        feed.accept(batch(1 + n * 128, 128, false)).unwrap();
+
+    /// Artifact content matching does not grant device authority; downloaded bytes independently require
+    /// admitted length/SHA256 and reject altered, truncated or oversize metadata.
+    ///
+    /// # Errors
+    /// Return fixture failures or unexpected download or device authorization.
+    #[test]
+    fn artifact_identity_and_download_are_independently_checked() -> Result<(), String> {
+        let selection = BuildSelection::default();
+        let prepared = PreparedBuild::capture(&Editor::default(), &selection, 0).checked()?;
+        let response = receipt(&prepared)?;
+        let bytes = vec![42_u8; 512];
+        let mut artifact = ArtifactSummary {
+            artifact_id: ArtifactId::new("1".repeat(64)).checked()?,
+            session_id: connection()?.session().clone(),
+            editor_revision: 0,
+            project_sha256: response.project_sha256,
+            config_sha256: response.config_sha256,
+            startup_profile_sha256: response.startup_profile_sha256,
+            startup_asset_sha256: response.startup_asset_sha256,
+            source_sha256: Sha256::new("a".repeat(64)).checked()?,
+            elf_sha256: Sha256::new("b".repeat(64)).checked()?,
+            converter_sha256: Sha256::new("c".repeat(64)).checked()?,
+            uf2_sha256: Sha256::new(sha256_hex(&bytes)).checked()?,
+            options: selection.normalized().checked()?,
+            uf2_bytes: 512,
+            hardware_qualified: false,
+            flash_ready: false,
+        };
+        check!(prepared.matches_artifact(&artifact));
+        check!(
+            prepared
+                .authorize_flash(&artifact, &connection()?, &DeviceSelection::default())
+                .is_err()
+        );
+        verify_artifact_download(&artifact, &bytes).checked()?;
+        check_eq!(
+            verify_artifact_download(&artifact, bytes.get(..511).checked()?),
+            Err("Artifact download length does not match its admitted metadata")
+        );
+        let mut altered = bytes.clone();
+        *altered.get_mut(3).checked()? ^= 1;
+        check_eq!(
+            verify_artifact_download(&artifact, &altered),
+            Err("Artifact download checksum mismatch")
+        );
+        artifact.startup_asset_sha256 = Sha256::new("e".repeat(64)).checked()?;
+        check!(!prepared.matches_artifact(&artifact));
+        artifact.uf2_bytes = u32::try_from(MAX_UF2_BYTES).checked()?.checked_add(512).checked()?;
+        check_eq!(
+            verify_artifact_download(&artifact, &bytes),
+            Err("Invalid artifact metadata")
+        );
+        Ok(())
     }
-    assert_eq!(feed.events.len(), 512);
-    assert_eq!(feed.omitted, 128);
-    assert_eq!(feed.after(), 640);
-    assert!(feed.accept(batch(513, 128, false)).is_err());
-    assert_eq!(feed.after(), 640);
-    feed.accept(batch(645, 2, true)).unwrap();
-    assert_eq!(feed.omitted, 134);
-    assert!(feed.drained());
-    assert!(!feed.active());
-    let mut wrong = batch(647, 1, true);
-    wrong.session_id = SessionId::new("d".repeat(32)).unwrap();
-    assert!(feed.accept(wrong).is_err());
-    assert_eq!(feed.after(), 646);
-}
-#[test]
-/// Terminal summary alone is insufficient: feed drains only through final_next, and foreign restart cannot replace it.
-fn closed_summary_is_not_drained_until_last_batch_arrives() {
-    let mut feed = JobFeed::default();
-    feed.start(&connection(), summary()).unwrap();
-    let mut first = batch(1, 2, true);
-    first.next = 5;
-    first.summary.final_next = Some(5);
-    feed.accept(first).unwrap();
-    assert!(!feed.drained());
-    feed.accept(batch(3, 2, true)).unwrap();
-    assert!(feed.drained());
-    let mut foreign = summary();
-    foreign.session_id = SessionId::new("e".repeat(32)).unwrap();
-    assert!(feed.start(&connection(), foreign).is_err());
-    assert!(feed.drained());
-}
 
-#[test]
-/// Missing sequence prefixes, empty nonempty ranges and reopening a terminal job fail without changing prior feed
-/// state.
-fn malformed_gaps_and_terminal_regressions_leave_prior_state_intact() {
-    let mut feed = JobFeed::default();
-    feed.start(&connection(), summary()).unwrap();
-    let mut gap = batch(1, 2, false);
-    gap.records = BoundedVec::new(vec![gap.records[1].clone()]).unwrap();
-    assert!(feed.accept(gap).is_err());
-    assert_eq!(feed.after(), 0);
-    let mut empty = batch(1, 2, false);
-    empty.records = BoundedVec::new(vec![]).unwrap();
-    assert!(feed.accept(empty).is_err());
-    assert!(feed.events.is_empty());
-    feed.accept(batch(1, 2, true)).unwrap();
-    assert!(feed.accept(batch(3, 1, false)).is_err());
-    assert!(feed.drained());
-}
+    /// Return a decoded protocol 2 connection with fixed synthetic session and capability.
+    ///
+    /// The accepted capability contains 64 hexadecimal digits in
+    /// [`connection_rejects_wrong_version_oversize_unknown_fields_and_non_hex_capability`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/helper_client.rs).
+    ///
+    /// # Errors
+    /// Return a connection decoding or schema failure.
+    fn connection() -> Result<Connection, String> {
+        Connection::decode(
+            format!(
+                r#"{{"protocol_version":2,"session_id":"{}","capability":"{}"}}"#,
+                "a".repeat(32),
+                "b".repeat(64)
+            )
+            .as_bytes(),
+        )
+        .checked()
+    }
 
-#[test]
-/// An explicit unchecked report differs from completed zero counts; only missing/incompatible checks count as
-/// attention.
-fn prerequisite_summary_distinguishes_unchecked_from_completed_zero_counts() {
-    let unchecked = serde_json::json!({"schema_version":1,"ready":false,"checks":[],"reason":"Check not run"});
-    assert_eq!(
-        prerequisite_summary(&unchecked),
-        "Not checked in this helper session. Choose Check prerequisites to inspect installed tool versions."
-    );
-    let empty = serde_json::json!({"schema_version":1,"checks":[]});
-    assert!(prerequisite_summary(&empty).starts_with("0 installed checks passed · 0 need attention."));
-    let checked = serde_json::json!({"checks":[{"status":"passed"},{"status":"missing"},{"status":"incompatible"},{"status":"not_checked"}]});
-    assert!(prerequisite_summary(&checked).starts_with("1 installed checks passed · 2 need attention."));
+    /// Returns one running prerequisite job with open events and no terminal/write/device evidence.
+    ///
+    /// The open job starts at cursor zero before any history is admitted in
+    /// [`malformed_gaps_and_terminal_regressions_leave_prior_state_intact`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/helper_client.rs).
+    ///
+    /// # Errors
+    /// Return a connection, job identifier or stage collection failure.
+    fn summary() -> Result<JobSummary, String> {
+        Ok(JobSummary {
+            session_id: connection()?.session().clone(),
+            job_id: JobId::new("c".repeat(32)).checked()?,
+            operation: OperationKind::PrerequisiteCheck,
+            stages: BoundedVec::new(vec![StageSummary {
+                stage: StageId::Probe(ProbeStage::Prerequisites),
+                state: StageState::Running,
+                reason: None,
+                started_ms: Some(0),
+                ended_ms: None,
+                tools: BoundedVec::default(),
+            }])
+            .checked()?,
+            cancel_requested: false,
+            raw_exit: None,
+            write_outcome: WriteOutcome::NotStarted,
+            artifact_id: None,
+            device_id: None,
+            retry_of: None,
+            terminal_cause: None,
+            final_next: None,
+            events_closed: false,
+            running_firmware_observed: FirmwareObservation::Unobserved,
+            output_incomplete: false,
+            output_dropped_chunks: 0,
+            output_dropped_bytes: 0,
+            anomalies: Anomalies::default(),
+            active_setup_step: None,
+        })
+    }
+
+    /// Return `count` contiguous records beginning at `from`. The producer retains
+    /// records from `oldest` and the summary is terminal only when `closed`.
+    ///
+    /// One sealed four-record snapshot supplies two pages in
+    /// [`closed_summary_is_not_drained_until_last_batch_arrives`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/helper_client.rs).
+    ///
+    /// # Errors
+    /// Reject zero or inconsistent positions, overflow, counts above 128 and invalid wire data.
+    fn batch(
+        oldest: u64,
+        from: u64,
+        count: u8,
+        closed: bool,
+    ) -> Result<EventBatch, String> {
+        let mut summary = summary()?;
+        check!(oldest > 0 && oldest <= from && count <= 128);
+        let next = from.checked_add(u64::from(count)).checked()?;
+        if closed {
+            summary.stages = BoundedVec::new(vec![StageSummary {
+                stage: StageId::Probe(ProbeStage::Prerequisites),
+                state: StageState::Succeeded,
+                reason: None,
+                started_ms: Some(0),
+                // The clock and the sequence cursor have independent units.
+                ended_ms: Some(1_000),
+                tools: BoundedVec::default(),
+            }])
+            .checked()?;
+            summary.terminal_cause = Some(TerminalCause::Succeeded);
+            summary.events_closed = true;
+            summary.final_next = Some(next);
+        }
+        let batch = EventBatch {
+            session_id: summary.session_id.clone(),
+            job_id: summary.job_id.clone(),
+            oldest,
+            next,
+            dropped: oldest.checked_sub(1).checked()?,
+            records: BoundedVec::new(
+                (from..next)
+                    .map(|sequence| {
+                        Ok::<Event, String>(Event {
+                            sequence,
+                            utc_ms: None,
+                            elapsed_ms: sequence,
+                            stage: StageId::Probe(ProbeStage::Prerequisites),
+                            kind: EventKind::Log,
+                            level: Level::Info,
+                            source: Source::Internal,
+                            text: Text::new("check").checked()?,
+                            progress: None,
+                            tool: None,
+                            setup_step: None,
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+            )
+            .checked()?,
+            summary,
+        };
+        decode(&encode(&batch).checked()?).checked()
+    }
+
+    /// Connection admission rejects oversized/unknown schema, unsupported versions and malformed capability bytes.
+    ///
+    /// # Errors
+    /// Return unexpected metadata admission or capability length.
+    #[test]
+    fn connection_rejects_wrong_version_oversize_unknown_fields_and_non_hex_capability() -> Result<(), String> {
+        check!(Connection::decode(b"{}").is_err());
+        check!(Connection::decode(&vec![b' '; 1025]).is_err());
+        for (version, cap, extra) in [
+            (1_u16, "b".repeat(64), ""),
+            (2, "X".repeat(64), ""),
+            (2, "b".repeat(63), ""),
+            (2, "b".repeat(64), ",\"extra\":true"),
+        ] {
+            let input = format!(
+                r#"{{"protocol_version":{version},"session_id":"{}","capability":"{cap}"{extra}}}"#,
+                "a".repeat(32)
+            );
+            check!(Connection::decode(input.as_bytes()).is_err());
+        }
+        check_eq!(connection()?.capability().len(), 64);
+        Ok(())
+    }
+
+    /// Only protocol 2 is admitted. Older/newer versions cannot bypass the genuine-Pico-2-W consent contract.
+    ///
+    /// # Errors
+    /// Return any unexpected protocol version decision.
+    #[test]
+    fn connection_requires_the_pico2w_consent_protocol() -> Result<(), String> {
+        for (version, accepted) in [(0, false), (1, false), (2, true), (3, false), (u16::MAX, false)] {
+            let input = format!(
+                r#"{{"protocol_version":{version},"session_id":"{}","capability":"{}"}}"#,
+                "a".repeat(32),
+                "b".repeat(64)
+            );
+            check_eq!(Connection::decode(input.as_bytes()).is_ok(), accepted);
+        }
+        Ok(())
+    }
+
+    /// A 512-event feed tracks local eviction plus upstream gaps exactly and refuses replay/foreign-session
+    /// publication.
+    ///
+    /// # Errors
+    /// Return an invalid batch, wrong event totals or an unexpected cursor transition.
+    #[test]
+    fn job_feed_retains_bounded_events_tracks_gaps_and_rejects_replays() -> Result<(), String> {
+        let mut feed = JobFeed::default();
+        feed.start(&connection()?, summary()?).checked()?;
+        for first in [1_u64, 129, 257, 385, 513] {
+            feed.accept(batch(1, first, 128, false)?).checked()?;
+        }
+        check_eq!(feed.events.len(), 512);
+        check_eq!(feed.omitted, 128);
+        check_eq!(feed.after(), 640);
+        check_eq!(
+            feed.accept(batch(1, 513, 128, false)?),
+            Err("Out-of-order helper events")
+        );
+        check_eq!(feed.after(), 640);
+        feed.accept(batch(645, 645, 2, true)?).checked()?;
+        check_eq!(feed.omitted, 134);
+        check!(feed.drained());
+        check!(!feed.active());
+        let mut wrong = batch(645, 647, 1, true)?;
+        wrong.session_id = SessionId::new("d".repeat(32)).checked()?;
+        check_eq!(feed.accept(wrong.clone()), Err("Invalid helper event batch"));
+        wrong.summary.session_id = wrong.session_id.clone();
+        wrong.validate().checked()?;
+        check_eq!(feed.accept(wrong), Err("Helper job identity changed"));
+        check_eq!(feed.after(), 646);
+        check_eq!(feed.omitted, 134);
+        check!(feed.drained());
+        Ok(())
+    }
+
+    /// Drain through `final_next` only after receiving every page of the sealed job.
+    ///
+    /// An altered stage end time cannot advance the cursor. A foreign restart cannot replace the drained job.
+    ///
+    /// # Errors
+    /// Return a changed cursor, summary, retained events or terminal state after rejection.
+    #[test]
+    fn closed_summary_is_not_drained_until_last_batch_arrives() -> Result<(), String> {
+        let mut feed = JobFeed::default();
+        feed.start(&connection()?, summary()?).checked()?;
+        // One closed producer snapshot, polled with limit 2 and after cursors 0 then 2.
+        // The oldest retained record, drop count and final summary are common to both pages.
+        let mut last = batch(1, 1, 4, true)?;
+        let records = last.records.into_vec();
+        let (prefix, suffix) = records.split_at_checked(2).checked()?;
+        last.records = BoundedVec::new(suffix.to_vec()).checked()?;
+        let mut first = last.clone();
+        first.records = BoundedVec::new(prefix.to_vec()).checked()?;
+        let sealed = last.summary.clone();
+        check_eq!((first.oldest, first.dropped, first.next), (1_u64, 0_u64, 5_u64));
+        check_eq!(sealed.final_next, Some(5_u64));
+        check_eq!(sealed.stages.first().checked()?.ended_ms, Some(1_000_u64));
+        feed.accept(first).checked()?;
+        check!(!feed.drained());
+        check_eq!(feed.after(), 2_u64);
+        let retained = feed.events.clone();
+
+        let mut altered = last.clone();
+        let mut stages = altered.summary.stages.into_vec();
+        stages.first_mut().checked()?.ended_ms = Some(1_001);
+        altered.summary.stages = BoundedVec::new(stages).checked()?;
+        altered.validate().checked()?;
+        check_eq!(feed.accept(altered), Err("Closed helper job changed"));
+        check_eq!(feed.after(), 2_u64);
+        check_eq!(feed.events, retained);
+        check_eq!(feed.omitted, 0_u64);
+        check_eq!(feed.summary.as_ref(), Some(&sealed));
+        check!(!feed.drained());
+
+        feed.accept(last).checked()?;
+        check_eq!(feed.summary.as_ref(), Some(&sealed));
+        check_eq!(feed.after(), 4_u64);
+        check_eq!(feed.omitted, 0_u64);
+        check!(feed.events.iter().eq(records.iter()));
+        check!(feed.drained());
+        let mut foreign = summary()?;
+        foreign.session_id = SessionId::new("e".repeat(32)).checked()?;
+        check_eq!(
+            feed.start(&connection()?, foreign),
+            Err("Helper session changed; reconnect")
+        );
+        check_eq!(feed.after(), 4_u64);
+        check_eq!(feed.summary.as_ref(), Some(&sealed));
+        check!(feed.drained());
+        Ok(())
+    }
+
+    /// Missing sequence prefixes, empty nonempty ranges and reopening a terminal job fail without changing prior feed
+    /// state.
+    ///
+    /// # Errors
+    /// Return an accepted malformed range or a mutated cursor or terminal state.
+    #[test]
+    fn malformed_gaps_and_terminal_regressions_leave_prior_state_intact() -> Result<(), String> {
+        let mut feed = JobFeed::default();
+        feed.start(&connection()?, summary()?).checked()?;
+        let mut gap = batch(1, 1, 2, false)?;
+        gap.records = BoundedVec::new(vec![gap.records.get(1).checked()?.clone()]).checked()?;
+        check_eq!(feed.accept(gap), Err("Missing helper events without a retention gap"));
+        check_eq!(feed.after(), 0);
+        let mut empty = batch(1, 1, 2, false)?;
+        empty.records = BoundedVec::default();
+        check_eq!(feed.accept(empty), Err("Empty helper batch before pending events"));
+        check!(feed.events.is_empty());
+        feed.accept(batch(1, 1, 2, true)?).checked()?;
+        check_eq!(feed.accept(batch(1, 3, 1, false)?), Err("Closed helper job changed"));
+        check!(feed.drained());
+        Ok(())
+    }
+
+    /// An unchecked report differs from a completed report with no installed tools.
+    ///
+    /// # Errors
+    /// Return any incorrect unchecked, passed or attention count.
+    #[test]
+    fn prerequisite_summary_distinguishes_unchecked_from_completed_zero_counts() -> Result<(), String> {
+        let unchecked = json!({"schema_version":1_u8,"ready":false,"checks":[],"reason":"Check not run"});
+        check_eq!(
+            prerequisite_summary(&unchecked),
+            "Not checked in this helper session. Choose Check prerequisites to inspect installed tool versions."
+        );
+        let empty = json!({"schema_version":1_u8,"checks":[]});
+        check!(prerequisite_summary(&empty).starts_with("0 installed checks passed \u{b7} 0 need attention."));
+        let checked = json!({"checks":[{"status":"passed"},{"status":"missing"},{"status":"incompatible"},{"status":"not_checked"}]});
+        check!(prerequisite_summary(&checked).starts_with("1 installed checks passed \u{b7} 2 need attention."));
+        Ok(())
+    }
 }
