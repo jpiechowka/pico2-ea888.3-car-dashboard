@@ -1,5 +1,24 @@
 //! Single-owner coalescing and finite retry policy. Tickets are immutable, move
 //! only, and must be returned to the policy instance that issued them.
+//!
+//! # Examples
+//!
+//! ```rust
+//! use dashboard_core::render::FpsMode;
+//! use dashboard_core::settings::Settings;
+//! use dashboard_core::settings::policy::{Policy, Status};
+//! let mut policy = Policy::new(Settings::default(), 0);
+//! let desired = Settings::new(100, 100, true, FpsMode::Off);
+//! assert_eq!(desired.map(Settings::boost_psi), Some(true), "request PSI");
+//! if let Some(value) = desired {
+//!     assert_eq!(policy.set(value, 1), Ok(()), "mark dirty");
+//! }
+//! let permit = policy.begin(2001);
+//! assert!(matches!(permit, Ok(Some(_))), "debounce elapsed");
+//! assert_eq!(policy.status(), Status::Saving, "ticket outstanding");
+//! ```
+use core::fmt;
+
 use super::Settings;
 
 /// Minimum milliseconds since the latest desired-setting change before saving.
@@ -10,6 +29,14 @@ const MIN_INTERVAL_MS: u64 = 30_000;
 const MAX_ATTEMPTS: u8 = 3;
 
 /// Persistence feedback derived from policy state; uncertainty takes precedence over dirtiness.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_core::settings::policy::Status;
+/// assert_eq!(Status::Clean.label(false), "DEFAULT", "no committed record");
+/// assert_eq!(Status::Clean.label(true), "SAVED", "durable preferences");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     /// Desired settings equal the verified baseline with no uncertain outcome.
@@ -26,6 +53,19 @@ pub enum Status {
 impl Status {
     /// Returns `self`'s compact UI label; `has_record` distinguishes SAVED from DEFAULT
     /// only for Clean. Other states do not claim any particular flash contents.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::settings::policy::Status;
+    /// assert_eq!(
+    ///     Status::Failed.label(true),
+    ///     "FAILED",
+    ///     "uncertain state takes priority"
+    /// );
+    /// ```
+    #[must_use = "report the durable state"]
+    #[inline]
     pub const fn label(
         self,
         has_record: bool,
@@ -40,7 +80,21 @@ impl Status {
         }
     }
 }
+
 /// Policy coordination failure, independent of the storage adapter's write error.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_core::settings::Settings;
+/// use dashboard_core::settings::policy::{Policy, PolicyError};
+/// let mut policy = Policy::new(Settings::default(), 0);
+/// assert!(matches!(policy.begin(2), Ok(None)), "no edits");
+/// assert!(
+///     matches!(policy.begin(1), Err(PolicyError::Clock)),
+///     "clock reversal"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PolicyError {
     /// Time moved backwards; persistence is permanently disabled for this instance.
@@ -55,6 +109,22 @@ pub enum PolicyError {
 impl !Copy for SaveTicket {}
 
 /// Move-only immutable desired-state snapshot; return to the issuing policy exactly once.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_core::settings::policy::{Policy,SaveTicket};
+/// use dashboard_core::render::FpsMode;
+/// use dashboard_core::settings::Settings;
+/// let mut policy=Policy::new(Settings::default(),0);
+/// let desired=Settings::new(100,100,true,FpsMode::Off);
+/// assert_eq!(desired.map(Settings::boost_psi),Some(true),"request PSI");
+/// if let Some(value)=desired {
+///  assert_eq!(policy.set(value,1),Ok(()),"mark dirty");
+/// }
+/// let permit=policy.begin(2001);
+/// assert!(matches!(permit,Ok(Some(ticket)) if SaveTicket::settings(&ticket).boost_psi()),"immutable PSI preference");
+/// ```
 #[derive(Debug)]
 pub struct SaveTicket {
     /// Checked nonreused identity within its issuing policy.
@@ -63,7 +133,32 @@ pub struct SaveTicket {
     settings: Settings,
 }
 impl SaveTicket {
+    /// Consumes the one-shot ticket, returning its identifier and the exact submitted settings.
+    ///
+    /// A stale completion cannot retire the newer in-flight save.
+    /// See [`exhausted_and_replayed_ticket_cannot_start_or_acknowledge_another_save`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/settings/policy.rs).
+    const fn into_parts(self) -> (u64, Settings) { (self.id, self.settings) }
+
     /// Returns `self`'s immutable settings snapshot for the journal transaction.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::settings::policy::{Policy,SaveTicket};
+    /// use dashboard_core::render::FpsMode;
+    /// use dashboard_core::settings::Settings;
+    /// let mut policy=Policy::new(Settings::default(),0);
+    /// let desired=Settings::new(100,100,true,FpsMode::Off);
+    /// assert_eq!(desired.map(Settings::boost_psi),Some(true),"request PSI");
+    /// if let Some(value)=desired {
+    ///  assert_eq!(policy.set(value,1),Ok(()),"mark dirty");
+    /// }
+    /// let permit=policy.begin(2001);
+    /// assert_eq!(policy.set(Settings::default(),2002),Ok(()),"later edit");
+    /// assert!(matches!(permit,Ok(Some(ticket)) if SaveTicket::settings(&ticket).boost_psi()),"preserve original edit");
+    /// ```
+    #[must_use = "save the immutable snapshot"]
+    #[inline]
     pub const fn settings(&self) -> Settings { self.settings }
 }
 
@@ -71,6 +166,21 @@ impl SaveTicket {
 impl !Copy for Policy {}
 
 /// Single-owner bounded coalescing/retry state; does not perform flash operations itself.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_core::render::FpsMode;
+/// use dashboard_core::settings::Settings;
+/// use dashboard_core::settings::policy::{Policy, Status};
+/// let mut policy = Policy::new(Settings::default(), 0);
+/// let desired = Settings::new(100, 100, true, FpsMode::Off);
+/// assert_eq!(desired.map(Settings::boost_psi), Some(true), "request PSI");
+/// if let Some(value) = desired {
+///     assert_eq!(policy.set(value, 1), Ok(()), "mark dirty");
+/// }
+/// assert_eq!(policy.status(), Status::Dirty, "waiting to persist");
+/// ```
 pub struct Policy {
     /// Latest requested runtime persistence state.
     desired: Settings,
@@ -98,6 +208,17 @@ pub struct Policy {
 impl Policy {
     /// Returns an enabled policy with caller-trusted baseline `initial` at monotonic
     /// `now` milliseconds. Starts Clean with no pending save; does not inspect flash.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::settings::Settings;
+    /// use dashboard_core::settings::policy::{Policy, Status};
+    /// let policy = Policy::new(Settings::default(), 0);
+    /// assert_eq!(policy.status(), Status::Clean, "no pending save");
+    /// ```
+    #[must_use = "keep one issuer for this journal"]
+    #[inline]
     pub const fn new(
         initial: Settings,
         now: u64,
@@ -119,6 +240,17 @@ impl Policy {
 
     /// Returns volatile-only policy for baseline `initial` at monotonic `now` milliseconds.
     /// Desired edits remain trackable but no save ticket can be issued.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::settings::Settings;
+    /// use dashboard_core::settings::policy::{Policy, Status};
+    /// let policy = Policy::disabled(Settings::default(), 0);
+    /// assert_eq!(policy.status(), Status::Disabled, "volatile only");
+    /// ```
+    #[must_use = "retain volatile mode without saving"]
+    #[inline]
     pub const fn disabled(
         initial: Settings,
         now: u64,
@@ -131,7 +263,14 @@ impl Policy {
 
     /// Advances `self` to monotonic `now` milliseconds, returning unit or the latched
     /// fault. Time reversal latches Clock permanently; it does not clear an outstanding ticket.
-    fn clock(
+    ///
+    /// # Errors
+    ///
+    /// Clock reversal latches `Clock`. Any prior terminal fault takes precedence.
+    ///
+    /// Moving backwards from 10 ms to 9 ms disables all future attempts.
+    /// See [`clock_reversal_is_sticky`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/settings/policy.rs).
+    const fn clock(
         &mut self,
         now: u64,
     ) -> Result<(), PolicyError> {
@@ -150,6 +289,25 @@ impl Policy {
     /// returning unit after clock admission. A changed value restarts debounce and the
     /// attempt count without changing saved baseline, uncertainty or an in-flight ticket.
     /// Clock/fault rejection leaves desired state unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Regressed time or a prior terminal fault prevents the desired change.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::settings::Settings;
+    /// use dashboard_core::settings::policy::{Policy, PolicyError};
+    /// let mut policy = Policy::new(Settings::default(), 0);
+    /// assert_eq!(policy.set(Settings::default(), 5), Ok(()), "same value");
+    /// assert_eq!(
+    ///     policy.set(Settings::default(), 4),
+    ///     Err(PolicyError::Clock),
+    ///     "clock reversal"
+    /// );
+    /// ```
+    #[inline]
     pub fn set(
         &mut self,
         desired: Settings,
@@ -166,6 +324,25 @@ impl Policy {
 
     /// Returns `self`'s feedback with priority Disabled, Saving, Failed, Dirty, Clean.
     /// Equal desired/saved values cannot clear a previously uncertain write outcome.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::render::FpsMode;
+    /// use dashboard_core::settings::Settings;
+    /// use dashboard_core::settings::policy::{Policy, Status};
+    /// let mut policy = Policy::new(Settings::default(), 0);
+    /// let desired = Settings::new(100, 100, true, FpsMode::Off);
+    /// assert_eq!(desired.map(Settings::boost_psi), Some(true), "request PSI");
+    /// if let Some(value) = desired {
+    ///     assert_eq!(policy.set(value, 1), Ok(()), "mark dirty");
+    /// }
+    /// let permit = policy.begin(2001);
+    /// assert!(matches!(permit, Ok(Some(_))), "save in flight");
+    /// assert_eq!(policy.status(), Status::Saving, "no premature success");
+    /// ```
+    #[must_use = "report pending or failed saves"]
+    #[inline]
     pub fn status(&self) -> Status {
         if !self.enabled || self.fault.is_some() {
             Status::Disabled
@@ -184,17 +361,51 @@ impl Policy {
     /// or `None` when disabled, already saving, clean, retry-exhausted, inside two-second
     /// debounce or inside the 30-second attempt interval. Admitted attempts consume one
     /// of three retries and a checked identity before I/O; terminal clock/ID errors propagate.
+    ///
+    /// # Errors
+    ///
+    /// A reversed clock, exhausted ticket counter or prior terminal fault disables future attempts.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::render::FpsMode;
+    /// use dashboard_core::settings::Settings;
+    /// use dashboard_core::settings::policy::{Policy, PolicyError};
+    /// let mut policy = Policy::new(Settings::default(), 0);
+    /// let desired = Settings::new(100, 100, true, FpsMode::Off);
+    /// assert_eq!(desired.map(Settings::boost_psi), Some(true), "request PSI");
+    /// if let Some(value) = desired {
+    ///     assert_eq!(policy.set(value, 1), Ok(()), "mark dirty");
+    /// }
+    /// assert!(
+    ///     matches!(policy.begin(2000), Ok(None)),
+    ///     "one millisecond early"
+    /// );
+    /// assert!(
+    ///     matches!(policy.begin(2001), Ok(Some(_))),
+    ///     "debounce elapsed"
+    /// );
+    /// assert!(
+    ///     matches!(policy.begin(2000), Err(PolicyError::Clock)),
+    ///     "no backwards polling"
+    /// );
+    /// ```
+    #[inline]
     pub fn begin(
         &mut self,
         now: u64,
     ) -> Result<Option<SaveTicket>, PolicyError> {
         self.clock(now)?;
+        // Both timestamps originate from accepted calls to clock, so neither can exceed now.
         if !self.enabled
             || self.in_flight.is_some()
             || (self.desired == self.saved && !self.uncertain)
             || self.attempts >= MAX_ATTEMPTS
-            || now - self.changed_at < DEBOUNCE_MS
-            || self.last_attempt.is_some_and(|last| now - last < MIN_INTERVAL_MS)
+            || now.strict_sub(self.changed_at) < DEBOUNCE_MS
+            || self
+                .last_attempt
+                .is_some_and(|last| now.strict_sub(last) < MIN_INTERVAL_MS)
         {
             return Ok(None);
         }
@@ -205,7 +416,7 @@ impl Policy {
         self.next_id = id;
         self.in_flight = Some(id);
         self.last_attempt = Some(now);
-        self.attempts += 1;
+        self.attempts = self.attempts.strict_add(1);
         Ok(Some(SaveTicket {
             id,
             settings: self.desired,
@@ -218,19 +429,49 @@ impl Policy {
     /// fully verified journal result. Returns unit after releasing the fence and updating
     /// baseline/uncertainty. A stale ticket is rejected before clock mutation; a clock
     /// fault leaves the fence retained and disables subsequent saves.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a mismatched ID without clearing the outstanding save. Clock faults stop further attempts.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::render::FpsMode;
+    /// use dashboard_core::settings::Settings;
+    /// use dashboard_core::settings::policy::{Policy, PolicyError, Status};
+    /// let mut policy = Policy::new(Settings::default(), 0);
+    /// let desired = Settings::new(100, 100, true, FpsMode::Off);
+    /// assert_eq!(desired.map(Settings::boost_psi), Some(true), "request PSI");
+    /// if let Some(value) = desired {
+    ///     assert_eq!(policy.set(value, 1), Ok(()), "mark dirty");
+    /// }
+    /// let permit = policy.begin(2001);
+    /// assert!(matches!(permit, Ok(Some(_))), "save in flight");
+    /// if let Ok(Some(ticket)) = permit {
+    ///     assert_eq!(
+    ///         policy.finish(ticket, true, 2000),
+    ///         Err(PolicyError::Clock),
+    ///         "completion predates attempt"
+    ///     );
+    ///     assert_eq!(policy.status(), Status::Disabled, "no retry");
+    /// }
+    /// ```
+    #[inline]
     pub fn finish(
         &mut self,
         ticket: SaveTicket,
         success: bool,
         now: u64,
     ) -> Result<(), PolicyError> {
-        if self.in_flight != Some(ticket.id) {
+        let (id, settings) = ticket.into_parts();
+        if self.in_flight != Some(id) {
             return Err(PolicyError::StaleTicket);
         }
         self.clock(now)?;
         self.in_flight = None;
         if success {
-            self.saved = ticket.settings;
+            self.saved = settings;
             self.uncertain = false;
         } else {
             self.uncertain = true;
@@ -239,51 +480,83 @@ impl Policy {
     }
 }
 
-#[cfg(all(test, not(target_os = "none")))]
-/// Native-only private-state regression for nonreused policy tickets.
-mod tests {
-    use super::*;
-    #[test]
-    /// Returns unit after checking stale completion cannot acknowledge a newer attempt
-    /// and exhausted identities disable persistence; panics if either fence is bypassed.
-    fn exhausted_and_replayed_ticket_cannot_start_or_acknowledge_another_save() {
-        let mut policy = Policy::new(Settings::default(), 0);
-        policy
-            .set(Settings::new(50, 100, false, crate::render::FpsMode::Off).unwrap(), 0)
-            .unwrap();
-        let ticket = policy.begin(2000).unwrap().unwrap();
-        let stale = SaveTicket {
-            id: ticket.id,
-            settings: ticket.settings,
-        };
-        policy.finish(ticket, false, 2001).unwrap();
-        let current = policy.begin(32000).unwrap().unwrap();
-        assert_eq!(policy.finish(stale, true, 32000), Err(PolicyError::StaleTicket));
-        assert_eq!(policy.status(), Status::Saving);
-        policy.finish(current, false, 32001).unwrap();
-        policy.next_id = u64::MAX;
-        assert_eq!(policy.begin(62000).err(), Some(PolicyError::Exhausted));
-        assert_eq!(policy.status(), Status::Disabled);
-    }
-}
-
-impl core::fmt::Debug for Policy {
+impl fmt::Debug for Policy {
     /// Report pending save state without exposing either settings snapshot.
     ///
     /// # Errors
     ///
-    /// Returns any error writing this summary to `formatter`.
+    /// Returns any error writing this summary to `f`.
+    ///
+    /// A second attempt reports its count without exposing stored preferences.
+    /// See [`exhausted_and_replayed_ticket_cannot_start_or_acknowledge_another_save`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/settings/policy.rs).
     #[inline]
     fn fmt(
         &self,
-        formatter: &mut core::fmt::Formatter<'_>,
-    ) -> core::fmt::Result {
-        formatter
-            .debug_struct("Policy")
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        f.debug_struct("Policy")
             .field("enabled", &self.enabled)
             .field("attempts", &self.attempts)
             .field("uncertain", &self.uncertain)
             .field("in_flight_is_some", &self.in_flight.is_some())
             .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+/// Offline checks for immutable persistence tickets and monotonic clock faults.
+mod tests {
+    extern crate alloc;
+    use self::alloc::format;
+    use super::*;
+    use crate::render::FpsMode;
+    /// Preserves the first fault and prevents a stale completion from consuming a new ticket.
+    ///
+    /// # Panics
+    ///
+    /// Panics on changed admission, stale acceptance, unintended retry or diagnostics exposing settings.
+    #[test]
+    fn exhausted_and_replayed_ticket_cannot_start_or_acknowledge_another_save() {
+        let mut policy = Policy::new(Settings::default(), 0);
+        let desired = Settings::new(50, 100, false, FpsMode::Off);
+        assert_eq!(desired.map(Settings::brightness), Some(50));
+        if let Some(settings) = desired {
+            assert_eq!(policy.set(settings, 0), Ok(()));
+        }
+        let first = policy.begin(2000);
+        assert!(matches!(first, Ok(Some(_))));
+        if let Ok(Some(ticket)) = first {
+            let stale = SaveTicket {
+                id: ticket.id,
+                settings: Settings::default(),
+            };
+            assert_eq!(policy.finish(ticket, false, 2001), Ok(()));
+            let next = policy.begin(32000);
+            assert!(matches!(next, Ok(Some(_))));
+            if let Ok(Some(current)) = next {
+                assert_eq!(policy.finish(stale, true, 32000), Err(PolicyError::StaleTicket));
+                assert_eq!(policy.status(), Status::Saving);
+                let summary = format!("{policy:?}");
+                assert!(summary.contains("attempts: 2"));
+                assert!(!summary.contains("brightness"));
+                assert_eq!(policy.finish(current, false, 32001), Ok(()));
+            }
+        }
+        policy.next_id = u64::MAX;
+        assert_eq!(policy.begin(62000).err(), Some(PolicyError::Exhausted));
+        assert_eq!(policy.status(), Status::Disabled);
+    }
+
+    /// Rejects clock reversal even when the policy has nothing to save.
+    ///
+    /// # Panics
+    ///
+    /// Panics if backwards time permits saving or a later timestamp clears the fault.
+    #[test]
+    fn clock_reversal_is_sticky() {
+        let mut policy = Policy::new(Settings::default(), 10);
+        assert_eq!(policy.begin(9).err(), Some(PolicyError::Clock));
+        assert_eq!(policy.begin(11).err(), Some(PolicyError::Clock));
+        assert_eq!(policy.status(), Status::Disabled);
     }
 }

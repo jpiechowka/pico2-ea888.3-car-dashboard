@@ -1,7 +1,54 @@
 //! Watchdog eligibility follows useful task progress, not timer wakeups alone.
+//!
+//! # Examples
+//!
+//! ```rust
+//! use dashboard_core::health::{Fault, Progress, ProgressMonitor};
+//! let idle = Progress {
+//!     acquisition: 0,
+//!     rendering: 0,
+//!     input: 0,
+//!     completed: 0,
+//!     submitted: 0,
+//!     display_pending: false,
+//! };
+//! let mut monitor = ProgressMonitor::new(0, idle);
+//! assert_eq!(monitor.observe(250, idle), Ok(()), "last permitted gap");
+//! assert_eq!(
+//!     monitor.observe(500, idle),
+//!     Err(Fault::Acquisition),
+//!     "stalled owner"
+//! );
+//! assert!(!monitor.feeding_allowed(), "fault blocks feeds");
+//! ```
 /// Retained reset-stage encoding and conservative watchdog/ROM reboot evidence.
 pub mod reset;
 /// Useful owner progress counters sampled coherently by the watchdog supervisor.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_core::health::{Fault, Progress, ProgressMonitor};
+/// let idle = Progress {
+///     acquisition: 0,
+///     rendering: 0,
+///     input: 0,
+///     completed: 0,
+///     submitted: 0,
+///     display_pending: false,
+/// };
+/// let mut monitor = ProgressMonitor::new(0, idle);
+/// let busy = Progress {
+///     display_pending: true,
+///     ..idle
+/// };
+/// assert_eq!(monitor.observe(1, busy), Ok(()), "new transfer");
+/// assert_eq!(
+///     monitor.observe(251, busy),
+///     Err(Fault::Display),
+///     "no completion"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Progress {
     /// Acquisition work completion count; inequality is progress, including counter wrap.
@@ -19,6 +66,26 @@ pub struct Progress {
 }
 
 /// Latched supervisor failure; later task progress cannot restore feed eligibility.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_core::health::{Fault, Progress, ProgressMonitor};
+/// let idle = Progress {
+///     acquisition: 0,
+///     rendering: 0,
+///     input: 0,
+///     completed: 0,
+///     submitted: 0,
+///     display_pending: false,
+/// };
+/// let mut monitor = ProgressMonitor::new(0, idle);
+/// assert_eq!(
+///     monitor.observe(251, idle),
+///     Err(Fault::Supervisor),
+///     "late supervisor"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fault {
     /// Monotonic observation time regressed.
@@ -39,6 +106,19 @@ pub enum Fault {
 
 impl Fault {
     /// Returns this unit fault's exact Debug name without allocating or formatting.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::health::Fault;
+    /// assert_eq!(
+    ///     Fault::Maintenance.label(),
+    ///     "Maintenance",
+    ///     "maintenance diagnostic"
+    /// );
+    /// ```
+    #[must_use = "report the latched fault"]
+    #[inline]
     pub const fn label(self) -> &'static str {
         match self {
             Self::Clock => "Clock",
@@ -61,6 +141,28 @@ impl !Copy for MaintenanceTicket {}
 
 /// Affine permit, returned only to the single monitor that issued it.
 /// Neither copying a permit nor reconstructing it from a generation is allowed.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_core::health::{MaintenanceTicket, Progress, ProgressMonitor};
+/// let idle = Progress {
+///     acquisition: 0,
+///     rendering: 0,
+///     input: 0,
+///     completed: 0,
+///     submitted: 0,
+///     display_pending: false,
+/// };
+/// let mut monitor = ProgressMonitor::new(0, idle);
+/// let permit = monitor.begin_maintenance(1, idle);
+/// assert_eq!(
+///     permit.as_ref().map(MaintenanceTicket::generation),
+///     Ok(1),
+///     "first window"
+/// );
+/// assert!(!monitor.feeding_allowed(), "feeding paused");
+/// ```
 #[derive(Debug)]
 pub struct MaintenanceTicket {
     /// Nonreused permit identity local to the issuing monitor.
@@ -70,9 +172,55 @@ pub struct MaintenanceTicket {
 }
 impl MaintenanceTicket {
     /// Returns `self`'s immutable maintenance identity for external coordination.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::health::{MaintenanceTicket, Progress, ProgressMonitor};
+    /// let idle = Progress {
+    ///     acquisition: 0,
+    ///     rendering: 0,
+    ///     input: 0,
+    ///     completed: 0,
+    ///     submitted: 0,
+    ///     display_pending: false,
+    /// };
+    /// let mut monitor = ProgressMonitor::new(0, idle);
+    /// let permit = monitor.begin_maintenance(1, idle);
+    /// assert_eq!(
+    ///     permit.map(|ticket| MaintenanceTicket::generation(&ticket)),
+    ///     Ok(1),
+    ///     "first window"
+    /// );
+    /// ```
+    #[must_use = "match the original maintenance window"]
+    #[inline]
     pub const fn generation(&self) -> u64 { self.generation }
 
     /// Returns `self`'s start time in boot-relative milliseconds.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::health::{MaintenanceTicket, Progress, ProgressMonitor};
+    /// let idle = Progress {
+    ///     acquisition: 0,
+    ///     rendering: 0,
+    ///     input: 0,
+    ///     completed: 0,
+    ///     submitted: 0,
+    ///     display_pending: false,
+    /// };
+    /// let mut monitor = ProgressMonitor::new(0, idle);
+    /// let permit = monitor.begin_maintenance(1, idle);
+    /// assert_eq!(
+    ///     permit.map(|ticket| MaintenanceTicket::started_ms(&ticket)),
+    ///     Ok(1),
+    ///     "window starts at admission"
+    /// );
+    /// ```
+    #[must_use = "measure from the original start"]
+    #[inline]
     pub const fn started_ms(&self) -> u64 { self.started_ms }
 }
 
@@ -85,7 +233,42 @@ struct Maintenance {
     started_ms: u64,
 }
 
+impl From<MaintenanceTicket> for Maintenance {
+    /// Consumes the single-use `ticket` and returns its window for comparison with the active permit.
+    ///
+    /// A forged second generation cannot retire the first active window.
+    /// See [`maintenance_generation_exhaustion_and_replayed_permits_fail_closed`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/health.rs).
+    #[inline]
+    fn from(ticket: MaintenanceTicket) -> Self {
+        Self {
+            generation: ticket.generation,
+            started_ms: ticket.started_ms,
+        }
+    }
+}
+
 /// Single-owner watchdog eligibility model with bounded maintenance exemption and sticky failure.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_core::health::{Fault, Progress, ProgressMonitor};
+/// let idle = Progress {
+///     acquisition: 0,
+///     rendering: 0,
+///     input: 0,
+///     completed: 0,
+///     submitted: 0,
+///     display_pending: false,
+/// };
+/// let mut monitor = ProgressMonitor::new(0, idle);
+/// assert_eq!(monitor.observe(250, idle), Ok(()), "last permitted gap");
+/// assert_eq!(
+///     monitor.observe(249, idle),
+///     Err(Fault::Clock),
+///     "backwards time"
+/// );
+/// ```
 #[derive(Debug)]
 pub struct ProgressMonitor {
     /// Previous ordinary progress snapshot; frozen while maintenance is active.
@@ -113,6 +296,24 @@ pub struct ProgressMonitor {
 impl ProgressMonitor {
     /// Returns a healthy monitor anchored at boot-relative `now_ms` milliseconds with
     /// coherent `initial` counters. No hardware watchdog is fed or configured here.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::health::{Progress, ProgressMonitor};
+    /// let idle = Progress {
+    ///     acquisition: 0,
+    ///     rendering: 0,
+    ///     input: 0,
+    ///     completed: 0,
+    ///     submitted: 0,
+    ///     display_pending: false,
+    /// };
+    /// let monitor = ProgressMonitor::new(0, idle);
+    /// assert!(monitor.feeding_allowed(), "healthy initial state");
+    /// ```
+    #[must_use = "retain the supervisor across observations"]
+    #[inline]
     pub const fn new(
         now_ms: u64,
         initial: Progress,
@@ -138,7 +339,33 @@ impl ProgressMonitor {
     /// and total elapsed must not exceed 1000 ms; successful checks still prohibit feeds.
     /// Reversed time or prior fault fails permanently. Counter inequality recognizes wrap;
     /// callers must not permit an entire unseen wrap between snapshots.
-    pub fn observe(
+    ///
+    /// # Errors
+    ///
+    /// The first reversed clock, stalled owner, supervisor gap or maintenance violation permanently blocks feeding.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::health::{Fault, Progress, ProgressMonitor};
+    /// let idle = Progress {
+    ///     acquisition: 0,
+    ///     rendering: 0,
+    ///     input: 0,
+    ///     completed: 0,
+    ///     submitted: 0,
+    ///     display_pending: false,
+    /// };
+    /// let mut monitor = ProgressMonitor::new(0, idle);
+    /// assert_eq!(monitor.observe(250, idle), Ok(()), "last permitted gap");
+    /// assert_eq!(
+    ///     monitor.observe(501, idle),
+    ///     Err(Fault::Supervisor),
+    ///     "gap exceeds 250 ms"
+    /// );
+    /// ```
+    #[inline]
+    pub const fn observe(
         &mut self,
         now_ms: u64,
         current: Progress,
@@ -146,11 +373,12 @@ impl ProgressMonitor {
         if let Some(fault) = self.fault {
             return Err(fault);
         }
+        // All progress and window times were sampled at or before the last check.
         if now_ms < self.last_check_ms {
             return self.fail(Fault::Clock);
         }
-        if let Some(window) = &self.maintenance {
-            if now_ms - window.started_ms > MAINTENANCE_MS {
+        if let Some(window) = self.maintenance.as_ref() {
+            if now_ms.strict_sub(window.started_ms) > MAINTENANCE_MS {
                 return self.fail(Fault::Maintenance);
             }
             if current.display_pending
@@ -163,7 +391,7 @@ impl ProgressMonitor {
             self.last_check_ms = now_ms;
             return Ok(());
         }
-        if now_ms - self.last_check_ms > 250 {
+        if now_ms.strict_sub(self.last_check_ms) > 250 {
             return self.fail(Fault::Supervisor);
         }
         if current.acquisition != self.previous.acquisition {
@@ -183,16 +411,16 @@ impl ProgressMonitor {
         }
         self.previous = current;
         self.last_check_ms = now_ms;
-        if now_ms - self.acquisition_ms >= 500 {
+        if now_ms.strict_sub(self.acquisition_ms) >= 500 {
             return self.fail(Fault::Acquisition);
         }
-        if now_ms - self.rendering_ms >= 500 {
+        if now_ms.strict_sub(self.rendering_ms) >= 500 {
             return self.fail(Fault::Rendering);
         }
-        if now_ms - self.input_ms >= 500 {
+        if now_ms.strict_sub(self.input_ms) >= 500 {
             return self.fail(Fault::Input);
         }
-        if current.display_pending && now_ms - self.completed_ms >= 250 {
+        if current.display_pending && now_ms.strict_sub(self.completed_ms) >= 250 {
             return self.fail(Fault::Display);
         }
         Ok(())
@@ -200,12 +428,66 @@ impl ProgressMonitor {
 
     /// Returns whether `self` has neither fault nor active maintenance; caller must first
     /// observe current progress. This query does not itself validate elapsed time or feed hardware.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::health::{Fault, Progress, ProgressMonitor};
+    /// let idle = Progress {
+    ///     acquisition: 0,
+    ///     rendering: 0,
+    ///     input: 0,
+    ///     completed: 0,
+    ///     submitted: 0,
+    ///     display_pending: false,
+    /// };
+    /// let mut monitor = ProgressMonitor::new(0, idle);
+    /// assert!(monitor.feeding_allowed(), "initial state");
+    /// assert_eq!(
+    ///     monitor.observe(300, idle),
+    ///     Err(Fault::Supervisor),
+    ///     "late supervisor"
+    /// );
+    /// assert!(!monitor.feeding_allowed(), "latched fault");
+    /// ```
+    #[must_use = "do not feed during maintenance or after a fault"]
+    #[inline]
     pub const fn feeding_allowed(&self) -> bool { self.fault.is_none() && self.maintenance.is_none() }
 
     /// Returns an affine maintenance permit after checking `current` at boot-relative
     /// `now_ms` against `self`. Requires idle display, no other window, and acquisition/
     /// rendering/input progress since the last window. Identity exhaustion or violated
     /// preconditions latch a fault. Successful admission suppresses feeds until checked end.
+    ///
+    /// # Errors
+    ///
+    /// Rejects unhealthy progress, pending display work, overlapping windows, missing post-resume progress or exhausted
+    /// generations.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::health::{Fault, Progress, ProgressMonitor};
+    /// let idle = Progress {
+    ///     acquisition: 0,
+    ///     rendering: 0,
+    ///     input: 0,
+    ///     completed: 0,
+    ///     submitted: 0,
+    ///     display_pending: false,
+    /// };
+    /// let mut monitor = ProgressMonitor::new(0, idle);
+    /// let pending = Progress {
+    ///     display_pending: true,
+    ///     ..idle
+    /// };
+    /// assert!(
+    ///     matches!(monitor.begin_maintenance(1, pending), Err(Fault::Display)),
+    ///     "display busy"
+    /// );
+    /// assert!(!monitor.feeding_allowed(), "latched fault");
+    /// ```
+    #[inline]
     pub fn begin_maintenance(
         &mut self,
         now_ms: u64,
@@ -246,6 +528,33 @@ impl ProgressMonitor {
     /// `now_ms`. Returns unit after closing `self`'s window and rebasing liveness clocks
     /// once; acquisition sample timestamps are untouched. Wrong/replayed permit or
     /// progress/deadline failures latch a fault and never restore feed eligibility.
+    ///
+    /// # Errors
+    ///
+    /// Latches a mismatched ticket, display activity, reversed time or expiry. Feeding stays blocked.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::health::{Fault, Progress, ProgressMonitor};
+    /// let idle = Progress {
+    ///     acquisition: 0,
+    ///     rendering: 0,
+    ///     input: 0,
+    ///     completed: 0,
+    ///     submitted: 0,
+    ///     display_pending: false,
+    /// };
+    /// let mut monitor = ProgressMonitor::new(0, idle);
+    /// let permit = monitor.begin_maintenance(1, idle);
+    /// assert_eq!(
+    ///     permit.and_then(|ticket| monitor.end_maintenance(ticket, 1002, idle)),
+    ///     Err(Fault::Maintenance),
+    ///     "expired window"
+    /// );
+    /// assert!(!monitor.feeding_allowed(), "no late recovery");
+    /// ```
+    #[inline]
     pub fn end_maintenance(
         &mut self,
         ticket: MaintenanceTicket,
@@ -253,10 +562,11 @@ impl ProgressMonitor {
         current: Progress,
     ) -> Result<(), Fault> {
         self.observe(now_ms, current)?;
+        let returned = Maintenance::from(ticket);
         if !self
             .maintenance
             .as_ref()
-            .is_some_and(|window| window.generation == ticket.generation && window.started_ms == ticket.started_ms)
+            .is_some_and(|window| window.generation == returned.generation && window.started_ms == returned.started_ms)
         {
             return self.fail(Fault::Maintenance);
         }
@@ -273,7 +583,14 @@ impl ProgressMonitor {
 
     /// Latches `fault` in `self` and returns `Err(fault)` for any caller output type.
     /// Does not release maintenance ownership or alter hardware watchdog state.
-    fn fail<T>(
+    ///
+    /// # Errors
+    ///
+    /// Always returns the supplied terminal fault.
+    ///
+    /// A replay after successful resumption blocks subsequent feeds.
+    /// See [`maintenance_generation_exhaustion_and_replayed_permits_fail_closed`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/health.rs).
+    const fn fail<T>(
         &mut self,
         fault: Fault,
     ) -> Result<T, Fault> {
@@ -299,26 +616,38 @@ mod tests {
     #[test]
     /// Returns unit after checking identity exhaustion, mismatched and replayed permits
     /// permanently prohibit feeds; panics if maintenance can recreate healthy state.
+    ///
+    /// # Panics
+    ///
+    /// Panics if exhaustion, forged generations or replay can restore feeding.
     fn maintenance_generation_exhaustion_and_replayed_permits_fail_closed() {
+        let mut exhausted = ProgressMonitor::new(0, IDLE);
+        exhausted.next_maintenance = u64::MAX;
+        assert_eq!(exhausted.begin_maintenance(0, IDLE).err(), Some(Fault::Maintenance));
+        assert!(!exhausted.feeding_allowed());
         let mut monitor = ProgressMonitor::new(0, IDLE);
-        monitor.next_maintenance = u64::MAX;
-        assert!(monitor.begin_maintenance(0, IDLE).is_err());
-        assert!(!monitor.feeding_allowed());
-        let mut monitor = ProgressMonitor::new(0, IDLE);
-        let ticket = monitor.begin_maintenance(0, IDLE).unwrap();
-        let forged = MaintenanceTicket {
-            generation: ticket.generation + 1,
-            started_ms: 0,
-        };
-        assert_eq!(monitor.end_maintenance(forged, 1, IDLE), Err(Fault::Maintenance));
-        assert_eq!(monitor.end_maintenance(ticket, 2, IDLE), Err(Fault::Maintenance));
-        let mut monitor = ProgressMonitor::new(0, IDLE);
-        let ticket = monitor.begin_maintenance(0, IDLE).unwrap();
-        let replay = MaintenanceTicket {
-            generation: ticket.generation,
-            started_ms: 0,
-        };
-        monitor.end_maintenance(ticket, 1, IDLE).unwrap();
-        assert_eq!(monitor.end_maintenance(replay, 2, IDLE), Err(Fault::Maintenance));
+        let first = monitor.begin_maintenance(0, IDLE);
+        assert_eq!(first.as_ref().map(MaintenanceTicket::generation), Ok(1));
+        if let Ok(ticket) = first {
+            let forged = MaintenanceTicket {
+                generation: 2,
+                started_ms: 0,
+            };
+            assert_eq!(monitor.end_maintenance(forged, 1, IDLE), Err(Fault::Maintenance));
+            assert_eq!(monitor.end_maintenance(ticket, 2, IDLE), Err(Fault::Maintenance));
+            assert!(!monitor.feeding_allowed());
+        }
+        let mut resumed = ProgressMonitor::new(0, IDLE);
+        let active = resumed.begin_maintenance(0, IDLE);
+        assert_eq!(active.as_ref().map(MaintenanceTicket::generation), Ok(1));
+        if let Ok(permit) = active {
+            let replay = MaintenanceTicket {
+                generation: permit.generation,
+                started_ms: 0,
+            };
+            assert_eq!(resumed.end_maintenance(permit, 1, IDLE), Ok(()));
+            assert_eq!(resumed.end_maintenance(replay, 2, IDLE), Err(Fault::Maintenance));
+            assert!(!resumed.feeding_allowed());
+        }
     }
 }

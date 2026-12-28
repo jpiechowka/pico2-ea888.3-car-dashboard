@@ -1,7 +1,10 @@
 # Settings journal and save policy
 
 Shared code lives in [settings.rs](../../crates/dashboard-core/src/settings.rs) and [settings/policy.rs](../../crates/dashboard-core/src/settings/policy.rs). The host uses
-the production code against a NOR model. The subsequent runtime integration is
+the production code against a NOR model. For offline replay, `JournalImage`
+borrows exactly 8192 caller-owned bytes. It refuses to program a non-erased
+page and validates a complete sector or page before modifying the image. No
+hardware access follows from loading or saving the borrowed image. The subsequent runtime integration is
 documented in [flash persistence](../hardware/flash-persistence.md); these tests
 do not demonstrate persistence on the board.
 
