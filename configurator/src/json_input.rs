@@ -5,14 +5,18 @@
 //! ```rust
 //! use dashboard_configurator::json_draft::JsonPhase;
 //! use dashboard_configurator::editor::Editor;
-//! let mut editor=Editor::default();
-//! let opened=editor.open_json();
-//! assert!(matches!(opened,Ok(handle) if editor.open_json()==Ok(handle)),"same handle");
-//! if let Ok(handle)=opened{
-//! let parsed=editor.set_json_text(handle,"{".into()).and_then(|token|editor.finish_json_parse(token));
-//! assert_eq!(parsed,Ok(()),"parse completed");
+//! let initial = Editor::try_default();
+//! assert!(initial.is_ok(), "default editor admitted");
+//! if let Ok(mut editor) = initial {
+//!     assert_eq!(editor.revision().get(), 0, "fresh editor");
+//!     let opened=editor.open_json();
+//!     assert!(matches!(opened,Ok(handle) if editor.open_json()==Ok(handle)),"same handle");
+//!     if let Ok(handle)=opened{
+//!     let parsed=editor.set_json_text(handle,"{".into()).and_then(|token|editor.finish_json_parse(token));
+//!     assert_eq!(parsed,Ok(()),"parse completed");
+//!     }
+//!     assert_eq!(editor.json_draft().map(|draft|draft.projection().phase()),Some(JsonPhase::SyntaxError),"incomplete object");
 //! }
-//! assert_eq!(editor.json_draft().map(|draft|draft.projection().phase()),Some(JsonPhase::SyntaxError),"incomplete object");
 //! ```
 use alloc::sync::Arc;
 use core::fmt;
@@ -26,9 +30,14 @@ use crate::transactions::{EditorError, EditorStamp, Revision};
 /// an old handle to an editable transaction after repair.
 ///
 /// ```compile_fail,E0616
-/// let mut editor = dashboard_configurator::editor::Editor::default();
-/// let mut handle = editor.open_json().unwrap();
-/// handle.epoch = 1;
+/// use dashboard_configurator::editor::Editor;
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(mut editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let mut handle = editor.open_json().unwrap();
+///     handle.epoch = 1;
+/// }
 /// ```
 ///
 /// # Examples
@@ -36,10 +45,14 @@ use crate::transactions::{EditorError, EditorStamp, Revision};
 /// ```rust
 /// use dashboard_configurator::editor::Editor;
 /// use dashboard_configurator::json_draft::JsonDraftHandle;
-/// let mut editor = Editor::default();
-/// let opened = editor.open_json();
-/// let handle: Result<JsonDraftHandle, _> = opened;
-/// assert_eq!(editor.open_json(), handle, "same workspace");
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(mut editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let opened = editor.open_json();
+///     let handle: Result<JsonDraftHandle, _> = opened;
+///     assert_eq!(editor.open_json(), handle, "same workspace");
+/// }
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct JsonDraftHandle {
@@ -58,12 +71,16 @@ pub struct JsonDraftHandle {
 /// ```rust
 /// use dashboard_configurator::json_draft::JsonParseToken;
 /// use dashboard_configurator::editor::Editor;
-/// let mut editor=Editor::default();
-/// let opened=editor.open_json();
-/// assert!(matches!(opened,Ok(handle) if editor.open_json()==Ok(handle)),"same handle");
-/// if let Ok(handle)=opened{
-/// let token:Result<JsonParseToken,_>=editor.set_json_text(handle,"{".into());
-/// assert!(matches!(token,Ok(current) if editor.json_draft().is_some_and(|draft|draft.is_current_parse(current))),"current generation");
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(mut editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let opened=editor.open_json();
+///     assert!(matches!(opened,Ok(handle) if editor.open_json()==Ok(handle)),"same handle");
+///     if let Ok(handle)=opened{
+///     let token:Result<JsonParseToken,_>=editor.set_json_text(handle,"{".into());
+///     assert!(matches!(token,Ok(current) if editor.json_draft().is_some_and(|draft|draft.is_current_parse(current))),"current generation");
+///     }
 /// }
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,10 +151,14 @@ impl JsonPhase {
 /// ```rust
 /// use dashboard_configurator::json_draft::{JsonProjection,JsonPhase};
 /// use dashboard_configurator::editor::Editor;
-/// let mut editor=Editor::default();
-/// let opened=editor.open_json();
-/// assert!(matches!(opened,Ok(handle) if editor.open_json()==Ok(handle)),"same handle");
-/// assert_eq!(editor.json_draft().map(|draft|JsonProjection::phase(draft.projection())),Some(JsonPhase::Clean),"no edits");
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(mut editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let opened=editor.open_json();
+///     assert!(matches!(opened,Ok(handle) if editor.open_json()==Ok(handle)),"same handle");
+///     assert_eq!(editor.json_draft().map(|draft|JsonProjection::phase(draft.projection())),Some(JsonPhase::Clean),"no edits");
+/// }
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct JsonProjection {
@@ -156,14 +177,18 @@ impl JsonProjection {
     /// ```rust
     /// use dashboard_configurator::json_draft::{JsonProjection,JsonPhase};
     /// use dashboard_configurator::editor::Editor;
-    /// let mut editor=Editor::default();
-    /// let opened=editor.open_json();
-    /// assert!(matches!(opened,Ok(handle) if editor.open_json()==Ok(handle)),"same handle");
-    /// if let Ok(handle)=opened{
-    /// let parsed=editor.set_json_text(handle,"{".into()).and_then(|token|editor.finish_json_parse(token));
-    /// assert_eq!(parsed,Ok(()),"parse completed");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let opened=editor.open_json();
+    ///     assert!(matches!(opened,Ok(handle) if editor.open_json()==Ok(handle)),"same handle");
+    ///     if let Ok(handle)=opened{
+    ///     let parsed=editor.set_json_text(handle,"{".into()).and_then(|token|editor.finish_json_parse(token));
+    ///     assert_eq!(parsed,Ok(()),"parse completed");
+    ///     }
+    ///     assert_eq!(editor.json_draft().map(|draft|JsonProjection::phase(draft.projection())),Some(JsonPhase::SyntaxError),"syntax issue");
     /// }
-    /// assert_eq!(editor.json_draft().map(|draft|JsonProjection::phase(draft.projection())),Some(JsonPhase::SyntaxError),"syntax issue");
     /// ```
     #[must_use = "distinguish unapplied and rejected text"]
     #[inline]
@@ -202,24 +227,28 @@ pub fn inspection_view(
         .find(|id| unique(*id))
 }
 
-#[derive(Debug)]
-/// Current raw-text parse result; a typed candidate can still be semantically invalid.
+#[derive(Clone, Copy, Debug)]
+/// Borrowed current raw-text parse result; a typed candidate can still be semantically invalid.
 ///
 /// # Examples
 ///
 /// ```rust
 /// use dashboard_configurator::json_draft::JsonState;
 /// use dashboard_configurator::editor::Editor;
-/// let mut editor=Editor::default();
-/// let opened=editor.open_json();
-/// assert!(matches!(opened,Ok(handle) if editor.open_json()==Ok(handle)),"same handle");
-/// if let Ok(handle)=opened{
-/// let parsed=editor.set_json_text(handle,"{".into()).and_then(|token|editor.finish_json_parse(token));
-/// assert_eq!(parsed,Ok(()),"parse completed");
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(mut editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let opened=editor.open_json();
+///     assert!(matches!(opened,Ok(handle) if editor.open_json()==Ok(handle)),"same handle");
+///     if let Ok(handle)=opened{
+///     let parsed=editor.set_json_text(handle,"{".into()).and_then(|token|editor.finish_json_parse(token));
+///     assert_eq!(parsed,Ok(()),"parse completed");
+///     }
+///     assert!(matches!(editor.json_draft(),Some(draft) if matches!(draft.state(),JsonState::SyntaxError {line:1,column:_,message:_})),"first line");
 /// }
-/// assert!(matches!(editor.json_draft(),Some(draft) if matches!(*draft.state(),JsonState::SyntaxError {line:1,column:_,message:_})),"first line");
 /// ```
-pub enum JsonState {
+pub enum JsonState<'draft> {
     /// No result for current text, either initially clean or awaiting debounce.
     Unparsed,
     /// Syntax/schema/version failure with an optional source location.
@@ -229,15 +258,48 @@ pub enum JsonState {
         /// Parser column; zero for version/general failures without location.
         column: usize,
         /// Bounded-by-input diagnostic generated from the shared parser result.
-        message: String,
+        message: &'draft str,
     },
     /// Strictly typed configuration and collected diagnostics, not an acceptance proof.
     Candidate {
-        /// Owned unvalidated configuration parsed from the current raw text.
-        config: Box<Config>,
+        /// Unvalidated configuration borrowed from the current raw-text generation.
+        config: &'draft Config,
         /// Collected semantic/raw issues, including an omitted-issue count.
-        report: ValidationReport,
+        report: &'draft ValidationReport,
     },
+}
+
+/// Configuration and report produced together for one exact text generation.
+#[derive(Debug)]
+pub(crate) struct ParsedCandidate {
+    /// Unvalidated candidate, kept off the browser stack.
+    config: Box<Config>,
+    /// Issues and omissions from this configuration only.
+    report: ValidationReport,
+}
+
+impl ParsedCandidate {
+    /// Keep a parsed `config` with its exact `report` for diagnostic or read-only inspection.
+    ///
+    /// The current text retains its own issues in
+    /// [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_input.rs).
+    pub(crate) const fn new(
+        config: Box<Config>,
+        report: ValidationReport,
+    ) -> Self {
+        Self { config, report }
+    }
+}
+
+/// Syntax or schema diagnosis for the current text.
+#[derive(Debug)]
+struct SyntaxIssue {
+    /// One-based line, or zero when absent.
+    line: usize,
+    /// Column reported by the parser, or zero when absent.
+    column: usize,
+    /// Bounded explanation without ownership of the input.
+    message: String,
 }
 
 #[derive(Debug)]
@@ -248,10 +310,14 @@ pub enum JsonState {
 /// ```rust
 /// use dashboard_configurator::json_draft::JsonDraft;
 /// use dashboard_configurator::editor::Editor;
-/// let mut editor=Editor::default();
-/// let opened=editor.open_json();
-/// assert!(matches!(opened,Ok(handle) if editor.open_json()==Ok(handle)),"same handle");
-/// assert!(editor.json_draft().is_some_and(|draft|!JsonDraft::is_read_only(draft)),"editable");
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(mut editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let opened=editor.open_json();
+///     assert!(matches!(opened,Ok(handle) if editor.open_json()==Ok(handle)),"same handle");
+///     assert!(editor.json_draft().is_some_and(|draft|!JsonDraft::is_read_only(draft)),"editable");
+/// }
 /// ```
 pub struct JsonDraft {
     /// Authority sealed to editor owner/action/accepted revisions and draft generation.
@@ -265,7 +331,7 @@ pub struct JsonDraft {
     /// Draft is inspection-only and rejects raw text replacement.
     read_only: bool,
     /// Latest parse result for the current text generation.
-    state: JsonState,
+    state: Option<Result<ParsedCandidate, SyntaxIssue>>,
 }
 
 /// Immutable validation proof sealed to one actual Editor-owned JSON projection.
@@ -276,19 +342,23 @@ pub struct JsonDraft {
 /// ```rust
 /// use dashboard_configurator::json_draft::{JsonPreviewProof,JsonPhase};
 /// use dashboard_configurator::editor::Editor;
-/// let mut editor=Editor::default();
-/// let opened=editor.open_json();
-/// assert!(matches!(opened,Ok(handle) if editor.open_json()==Ok(handle)),"same handle");
-/// if let Ok(handle)=opened{
-/// let original=editor.json_draft().map(|candidate|candidate.text().to_owned());
-/// assert!(original.as_ref().is_some_and(|text| !text.is_empty()),"accepted JSON");
-/// if let Some(text)=original{
-/// let parsed=editor.set_json_text(handle,text).and_then(|token|editor.finish_json_parse(token));
-/// assert_eq!(parsed,Ok(()),"current parse");
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(mut editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let opened=editor.open_json();
+///     assert!(matches!(opened,Ok(handle) if editor.open_json()==Ok(handle)),"same handle");
+///     if let Ok(handle)=opened{
+///     let original=editor.json_draft().map(|candidate|candidate.text().to_owned());
+///     assert!(original.as_ref().is_some_and(|text| !text.is_empty()),"accepted JSON");
+///     if let Some(text)=original{
+///     let parsed=editor.set_json_text(handle,text).and_then(|token|editor.finish_json_parse(token));
+///     assert_eq!(parsed,Ok(()),"current parse");
+///     }
+///     }
+///     let proof=editor.json_draft().and_then(|draft|draft.preview_proof().ok());
+///     assert_eq!(proof.map(|value|JsonPreviewProof::projection(&value).phase()),Some(JsonPhase::ValidUnapplied),"validation does not publish");
 /// }
-/// }
-/// let proof=editor.json_draft().and_then(|draft|draft.preview_proof().ok());
-/// assert_eq!(proof.map(|value|JsonPreviewProof::projection(&value).phase()),Some(JsonPhase::ValidUnapplied),"validation does not publish");
 /// ```
 #[derive(Clone)]
 pub struct JsonPreviewProof {
@@ -325,19 +395,23 @@ impl JsonPreviewProof {
     /// ```rust
     /// use dashboard_configurator::json_draft::{JsonPreviewProof,JsonPhase};
     /// use dashboard_configurator::editor::Editor;
-    /// let mut editor=Editor::default();
-    /// let opened=editor.open_json();
-    /// assert!(matches!(opened,Ok(handle) if editor.open_json()==Ok(handle)),"same handle");
-    /// if let Ok(handle)=opened{
-    /// let original=editor.json_draft().map(|candidate|candidate.text().to_owned());
-    /// assert!(original.as_ref().is_some_and(|text| !text.is_empty()),"accepted JSON");
-    /// if let Some(text)=original{
-    /// let parsed=editor.set_json_text(handle,text).and_then(|token|editor.finish_json_parse(token));
-    /// assert_eq!(parsed,Ok(()),"current parse");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let opened=editor.open_json();
+    ///     assert!(matches!(opened,Ok(handle) if editor.open_json()==Ok(handle)),"same handle");
+    ///     if let Ok(handle)=opened{
+    ///     let original=editor.json_draft().map(|candidate|candidate.text().to_owned());
+    ///     assert!(original.as_ref().is_some_and(|text| !text.is_empty()),"accepted JSON");
+    ///     if let Some(text)=original{
+    ///     let parsed=editor.set_json_text(handle,text).and_then(|token|editor.finish_json_parse(token));
+    ///     assert_eq!(parsed,Ok(()),"current parse");
+    ///     }
+    ///     }
+    ///     let proof=editor.json_draft().and_then(|draft|draft.preview_proof().ok());
+    ///     assert_eq!(proof.map(|value|JsonPreviewProof::projection(&value).phase()),Some(JsonPhase::ValidUnapplied),"still pending");
     /// }
-    /// }
-    /// let proof=editor.json_draft().and_then(|draft|draft.preview_proof().ok());
-    /// assert_eq!(proof.map(|value|JsonPreviewProof::projection(&value).phase()),Some(JsonPhase::ValidUnapplied),"still pending");
     /// ```
     #[must_use = "bind preview to current text"]
     #[inline]
@@ -350,19 +424,23 @@ impl JsonPreviewProof {
     /// ```rust
     /// use dashboard_configurator::json_draft::JsonPreviewProof;
     /// use dashboard_configurator::editor::Editor;
-    /// let mut editor=Editor::default();
-    /// let opened=editor.open_json();
-    /// assert!(matches!(opened,Ok(handle) if editor.open_json()==Ok(handle)),"same handle");
-    /// if let Ok(handle)=opened{
-    /// let original=editor.json_draft().map(|candidate|candidate.text().to_owned());
-    /// assert!(original.as_ref().is_some_and(|text| !text.is_empty()),"accepted JSON");
-    /// if let Some(text)=original{
-    /// let parsed=editor.set_json_text(handle,text).and_then(|token|editor.finish_json_parse(token));
-    /// assert_eq!(parsed,Ok(()),"current parse");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let opened=editor.open_json();
+    ///     assert!(matches!(opened,Ok(handle) if editor.open_json()==Ok(handle)),"same handle");
+    ///     if let Ok(handle)=opened{
+    ///     let original=editor.json_draft().map(|candidate|candidate.text().to_owned());
+    ///     assert!(original.as_ref().is_some_and(|text| !text.is_empty()),"accepted JSON");
+    ///     if let Some(text)=original{
+    ///     let parsed=editor.set_json_text(handle,text).and_then(|token|editor.finish_json_parse(token));
+    ///     assert_eq!(parsed,Ok(()),"current parse");
+    ///     }
+    ///     }
+    ///     let proof=editor.json_draft().and_then(|draft|draft.preview_proof().ok());
+    ///     assert!(proof.is_some_and(|value|JsonPreviewProof::config(&value).config()==editor.preview().config()),"unchanged valid document");
     /// }
-    /// }
-    /// let proof=editor.json_draft().and_then(|draft|draft.preview_proof().ok());
-    /// assert!(proof.is_some_and(|value|JsonPreviewProof::config(&value).config()==editor.preview().config()),"unchanged valid document");
     /// ```
     #[must_use = "inspect only the validated candidate"]
     #[inline]
@@ -407,15 +485,15 @@ impl JsonParseToken {
 }
 
 impl JsonDraft {
-    /// Returns a clean transaction for bounded `text` and its starting `state` under `handle`.
+    /// Returns a clean transaction for bounded `text` and its starting `candidate` under `handle`.
     /// The `read_only` flag protects visual diagnostics even when they parse successfully.
     ///
     /// Replacing the first text twice leaves the editor stamp unchanged.
     /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_input.rs).
-    pub(crate) const fn new(
+    pub(crate) fn new(
         handle: JsonDraftHandle,
         text: String,
-        state: JsonState,
+        candidate: Option<ParsedCandidate>,
         read_only: bool,
     ) -> Self {
         Self {
@@ -424,7 +502,7 @@ impl JsonDraft {
             text_epoch: 0,
             pending: false,
             read_only,
-            state,
+            state: candidate.map(Ok),
         }
     }
 
@@ -439,11 +517,7 @@ impl JsonDraft {
     /// Two text replacements produce text epoch two within the same draft.
     /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_input.rs).
     pub(crate) const fn inspection_epoch(&self) -> (u64, u64, bool) {
-        (
-            self.handle.epoch,
-            self.text_epoch,
-            matches!(self.state, JsonState::Candidate { config: _, report: _ }),
-        )
+        (self.handle.epoch, self.text_epoch, matches!(self.state, Some(Ok(_))))
     }
 
     /// Simulates exhausted text ownership without changing the existing draft or pending state.
@@ -456,29 +530,19 @@ impl JsonDraft {
     ///
     /// A current valid parse exposes the exact document and its clean report.
     /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_input.rs).
-    const fn parsed(&self) -> Option<(&Config, &ValidationReport)> {
-        match &self.state {
-            JsonState::Candidate { config, report } => Some((config, report)),
-            JsonState::Unparsed
-            | JsonState::SyntaxError {
-                line: _,
-                column: _,
-                message: _,
-            } => None,
-        }
-    }
+    fn parsed(&self) -> Option<&ParsedCandidate> { self.state.as_ref()?.as_ref().ok() }
 
     /// Returns the parsed configuration even when its report contains issues.
     ///
     /// Replacing the text with the original JSON retains the same configuration.
     /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_input.rs).
-    pub(crate) fn candidate(&self) -> Option<&Config> { self.parsed().map(|(config, _)| config) }
+    pub(crate) fn candidate(&self) -> Option<&Config> { self.parsed().map(|value| value.config.as_ref()) }
 
     /// Returns the current candidate report without falling back to accepted state.
     ///
     /// A valid pending document has no semantic issues.
     /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_input.rs).
-    pub(crate) fn report(&self) -> Option<&ValidationReport> { self.parsed().map(|(_, report)| report) }
+    pub(crate) fn report(&self) -> Option<&ValidationReport> { self.parsed().map(|value| &value.report) }
 
     /// Returns a fresh full-validation proof for the current typed candidate and
     /// projection. Noncandidate state returns `StaleToken`; invalid configuration
@@ -493,10 +557,14 @@ impl JsonDraft {
     /// ```rust
     /// use dashboard_configurator::editor::{Editor,EditorError};
     /// use dashboard_configurator::json_draft::JsonDraft;
-    /// let mut editor=Editor::default();
-    /// let opened=editor.open_json();
-    /// assert!(matches!(opened,Ok(handle) if editor.open_json()==Ok(handle)),"same handle");
-    /// assert!(editor.json_draft().is_some_and(|draft|matches!(JsonDraft::preview_proof(draft),Err(EditorError::StaleToken))),"unparsed text");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let opened=editor.open_json();
+    ///     assert!(matches!(opened,Ok(handle) if editor.open_json()==Ok(handle)),"same handle");
+    ///     assert!(editor.json_draft().is_some_and(|draft|matches!(JsonDraft::preview_proof(draft),Err(EditorError::StaleToken))),"unparsed text");
+    /// }
     /// ```
     #[inline]
     pub fn preview_proof(&self) -> Result<JsonPreviewProof, EditorError> {
@@ -514,9 +582,13 @@ impl JsonDraft {
     /// ```rust
     /// use dashboard_configurator::json_draft::JsonDraft;
     /// use dashboard_configurator::editor::Editor;
-    /// let mut editor=Editor::default();
-    /// let opened=editor.open_json();
-    /// assert!(matches!(editor.json_draft(),Some(draft) if Ok(JsonDraft::handle(draft))==opened),"retained identity");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let opened=editor.open_json();
+    ///     assert!(matches!(editor.json_draft(),Some(draft) if Ok(JsonDraft::handle(draft))==opened),"retained identity");
+    /// }
     /// ```
     #[must_use = "retain the JSON workspace identity"]
     #[inline]
@@ -529,14 +601,18 @@ impl JsonDraft {
     /// ```rust
     /// use dashboard_configurator::json_draft::JsonDraft;
     /// use dashboard_configurator::editor::Editor;
-    /// let mut editor=Editor::default();
-    /// let opened=editor.open_json();
-    /// assert!(matches!(opened,Ok(handle) if editor.open_json()==Ok(handle)),"same handle");
-    /// if let Ok(handle)=opened{
-    /// let parsed=editor.set_json_text(handle,"{".into()).and_then(|token|editor.finish_json_parse(token));
-    /// assert_eq!(parsed,Ok(()),"parse completed");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let opened=editor.open_json();
+    ///     assert!(matches!(opened,Ok(handle) if editor.open_json()==Ok(handle)),"same handle");
+    ///     if let Ok(handle)=opened{
+    ///     let parsed=editor.set_json_text(handle,"{".into()).and_then(|token|editor.finish_json_parse(token));
+    ///     assert_eq!(parsed,Ok(()),"parse completed");
+    ///     }
+    ///     assert!(matches!(editor.json_draft(),Some(draft) if JsonDraft::text(draft)=="{"),"retain malformed input");
     /// }
-    /// assert!(matches!(editor.json_draft(),Some(draft) if JsonDraft::text(draft)=="{"),"retain malformed input");
     /// ```
     #[must_use = "display the current text"]
     #[inline]
@@ -549,14 +625,39 @@ impl JsonDraft {
     /// ```rust
     /// use dashboard_configurator::json_draft::{JsonDraft,JsonState};
     /// use dashboard_configurator::editor::Editor;
-    /// let mut editor=Editor::default();
-    /// let opened=editor.open_json();
-    /// assert!(matches!(opened,Ok(handle) if editor.open_json()==Ok(handle)),"same handle");
-    /// assert!(matches!(editor.json_draft(),Some(draft) if matches!(*JsonDraft::state(draft),JsonState::Unparsed)),"no pending parse");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let opened=editor.open_json();
+    ///     assert!(matches!(opened,Ok(handle) if editor.open_json()==Ok(handle)),"same handle");
+    ///     assert!(matches!(editor.json_draft(),Some(draft) if matches!(JsonDraft::state(draft),JsonState::Unparsed)),"no pending parse");
+    /// }
     /// ```
     #[must_use = "distinguish syntax and semantic failures"]
     #[inline]
-    pub const fn state(&self) -> &JsonState { &self.state }
+    pub const fn state(&self) -> JsonState<'_> {
+        match self.state.as_ref() {
+            None => JsonState::Unparsed,
+            Some(result) => {
+                match result.as_ref() {
+                    Ok(value) => {
+                        JsonState::Candidate {
+                            config: &value.config,
+                            report: &value.report,
+                        }
+                    }
+                    Err(error) => {
+                        JsonState::SyntaxError {
+                            line: error.line,
+                            column: error.column,
+                            message: error.message.as_str(),
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     /// Returns whether this draft permits inspection only and refuses text replacement.
     ///
@@ -565,14 +666,18 @@ impl JsonDraft {
     /// ```rust
     /// use dashboard_configurator::json_draft::JsonDraft;
     /// use dashboard_configurator::editor::Editor;
-    /// let mut editor=Editor::default();
-    /// let opened=editor.open_json();
-    /// assert!(matches!(opened,Ok(handle) if editor.open_json()==Ok(handle)),"same handle");
-    /// if let Ok(handle)=opened{
-    /// let parsed=editor.set_json_text(handle,"{".into()).and_then(|token|editor.finish_json_parse(token));
-    /// assert_eq!(parsed,Ok(()),"parse completed");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let opened=editor.open_json();
+    ///     assert!(matches!(opened,Ok(handle) if editor.open_json()==Ok(handle)),"same handle");
+    ///     if let Ok(handle)=opened{
+    ///     let parsed=editor.set_json_text(handle,"{".into()).and_then(|token|editor.finish_json_parse(token));
+    ///     assert_eq!(parsed,Ok(()),"parse completed");
+    ///     }
+    ///     assert!(editor.json_draft().is_some_and(|draft|!JsonDraft::is_read_only(draft)),"syntax remains editable");
     /// }
-    /// assert!(editor.json_draft().is_some_and(|draft|!JsonDraft::is_read_only(draft)),"syntax remains editable");
     /// ```
     #[must_use = "prevent editing diagnostic text"]
     #[inline]
@@ -587,13 +692,17 @@ impl JsonDraft {
     /// use dashboard_configurator::editor::Editor;
     /// use dashboard_configurator::json_draft::JsonDraft;
     ///
-    /// let mut editor = Editor::default();
-    /// let opened=editor.open_json();
-    /// assert!(matches!(opened,Ok(handle) if editor.json_draft().is_some_and(|draft|draft.handle()==handle)),"open transaction");
-    /// if let Ok(handle)=opened{
-    /// let old=editor.set_json_text(handle,"{".into());
-    /// let current=editor.set_json_text(handle,"{}".into());
-    /// assert!(matches!((old,current,editor.json_draft()),(Ok(first),Ok(last),Some(pending)) if !JsonDraft::is_current_parse(pending,first)&&JsonDraft::is_current_parse(pending,last)),"only newest parse is current");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let opened=editor.open_json();
+    ///     assert!(matches!(opened,Ok(handle) if editor.json_draft().is_some_and(|draft|draft.handle()==handle)),"open transaction");
+    ///     if let Ok(handle)=opened{
+    ///     let old=editor.set_json_text(handle,"{".into());
+    ///     let current=editor.set_json_text(handle,"{}".into());
+    ///     assert!(matches!((old,current,editor.json_draft()),(Ok(first),Ok(last),Some(pending)) if !JsonDraft::is_current_parse(pending,first)&&JsonDraft::is_current_parse(pending,last)),"only newest parse is current");
+    ///     }
     /// }
     /// ```
     #[inline]
@@ -610,7 +719,7 @@ impl JsonDraft {
     /// A clean report selects the unapplied phase.
     /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_input.rs).
     const fn has_issues(&self) -> bool {
-        matches!(self.parsed(),Some((_,report)) if !report.issues.is_empty() || !report.raw_errors.is_empty() || report.omitted != 0)
+        matches!(self.state(),JsonState::Candidate {config:_,report} if !report.issues.is_empty() || !report.raw_errors.is_empty() || report.omitted != 0)
     }
 
     /// Returns equality-only text/phase identity, prioritizing read-only state,
@@ -621,10 +730,14 @@ impl JsonDraft {
     /// ```rust
     /// use dashboard_configurator::json_draft::{JsonDraft,JsonPhase};
     /// use dashboard_configurator::editor::Editor;
-    /// let mut editor=Editor::default();
-    /// let opened=editor.open_json();
-    /// assert!(matches!(opened,Ok(handle) if editor.open_json()==Ok(handle)),"same handle");
-    /// assert_eq!(editor.json_draft().map(|draft|JsonDraft::projection(draft).phase()),Some(JsonPhase::Clean),"unchanged");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let opened=editor.open_json();
+    ///     assert!(matches!(opened,Ok(handle) if editor.open_json()==Ok(handle)),"same handle");
+    ///     assert_eq!(editor.json_draft().map(|draft|JsonDraft::projection(draft).phase()),Some(JsonPhase::Clean),"unchanged");
+    /// }
     /// ```
     #[must_use = "bind preview to current text"]
     #[inline]
@@ -632,7 +745,7 @@ impl JsonDraft {
         let phase = if self.read_only {
             JsonPhase::ReadOnly
         } else {
-            match self.state {
+            match self.state() {
                 JsonState::Unparsed if self.pending => JsonPhase::Pending,
                 JsonState::SyntaxError {
                     line: _,
@@ -675,7 +788,7 @@ impl JsonDraft {
         self.text = text;
         self.text_epoch = text_epoch;
         self.pending = true;
-        self.state = JsonState::Unparsed;
+        self.state = None;
         Ok(JsonParseToken {
             handle: self.handle,
             text_epoch,
@@ -689,40 +802,39 @@ impl JsonDraft {
     /// The retained valid text becomes a candidate without publishing it.
     /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_input.rs).
     pub(crate) fn parse(&mut self) {
-        self.state = match dashboard_config::parse_current_json_candidate(self.text.as_bytes()) {
-            Ok(config) => {
-                let report = collect_candidate(&config);
-                JsonState::Candidate {
-                    config: Box::new(config),
-                    report,
+        self.state = Some(
+            match dashboard_config::parse_current_json_candidate(self.text.as_bytes()) {
+                Ok(config) => {
+                    let report = collect_candidate(&config);
+                    Ok(ParsedCandidate::new(Box::new(config), report))
                 }
-            }
-            Err(error) => {
-                let (line, column, message) = match error {
-                    ConfigError::Json { line, column } => {
-                        (
-                            line,
-                            column,
-                            format!("Invalid JSON syntax or schema at line {line}, column {column}"),
-                        )
-                    }
-                    ConfigError::Version => {
-                        (
-                            0,
-                            0,
-                            "Inline JSON requires the current version; use Import for legacy files".into(),
-                        )
-                    }
-                    ConfigError::Header
-                    | ConfigError::Length
-                    | ConfigError::Checksum
-                    | ConfigError::Payload
-                    | ConfigError::Output
-                    | ConfigError::Validation(_) => (0, 0, format!("JSON parse rejected: {error:?}")),
-                };
-                JsonState::SyntaxError { line, column, message }
-            }
-        };
+                Err(error) => {
+                    let (line, column, message) = match error {
+                        ConfigError::Json { line, column } => {
+                            (
+                                line,
+                                column,
+                                format!("Invalid JSON syntax or schema at line {line}, column {column}"),
+                            )
+                        }
+                        ConfigError::Version => {
+                            (
+                                0,
+                                0,
+                                "Inline JSON requires the current version; use Import for legacy files".into(),
+                            )
+                        }
+                        ConfigError::Header
+                        | ConfigError::Length
+                        | ConfigError::Checksum
+                        | ConfigError::Payload
+                        | ConfigError::Output
+                        | ConfigError::Validation(_) => (0, 0, format!("JSON parse rejected: {error:?}")),
+                    };
+                    Err(SyntaxIssue { line, column, message })
+                }
+            },
+        );
     }
 }
 
@@ -740,7 +852,7 @@ mod tests {
     /// Reports a stale callback mutating the draft, a mismatched report or premature publication.
     #[test]
     fn json_text_generation_rejects_delayed_parse() -> Result<(), String> {
-        let mut editor = Editor::default();
+        let mut editor = Editor::try_default().checked()?;
         let initial = editor.stamp();
         let handle = editor.open_json().checked()?;
         let text = editor.json_draft().checked()?.text().to_owned();

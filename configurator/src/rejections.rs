@@ -58,22 +58,26 @@ const ISSUE_LIMIT: usize = 128;
 /// ```rust
 /// use dashboard_configurator::diagnostic::{Draft, RawDiagnostic, RawDiagnosticCategory};
 /// use dashboard_configurator::editor::{Editor, EditorError, RawField, RawInput};
-/// let editor = Editor::default();
-/// let draft = Draft {
-///     config: editor.preview().config().clone(),
-///     raw: vec![RawInput {
-///         field: RawField::ControlHoldMilliseconds,
-///         text: "invalid".into(),
-///     }],
-///     error: EditorError::InvalidDraft,
-/// };
-/// let report = draft.validation_report();
-/// let issue: Option<&RawDiagnostic> = report.raw_errors.first();
-/// assert_eq!(
-///     issue.map(|raw| raw.category),
-///     Some(RawDiagnosticCategory::Parse),
-///     "repair retained text"
-/// );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let draft = Draft {
+///         config: editor.preview().config().clone(),
+///         raw: vec![RawInput {
+///             field: RawField::ControlHoldMilliseconds,
+///             text: "invalid".into(),
+///         }],
+///         error: EditorError::InvalidDraft,
+///     };
+///     let report = draft.validation_report();
+///     let issue: Option<&RawDiagnostic> = report.raw_errors.first();
+///     assert_eq!(
+///         issue.map(|raw| raw.category),
+///         Some(RawDiagnosticCategory::Parse),
+///         "repair retained text"
+///     );
+/// }
 /// ```
 pub enum RawDiagnosticCategory {
     /// Text does not parse as the control's expected scalar/color/address.
@@ -94,22 +98,26 @@ pub enum RawDiagnosticCategory {
 /// ```rust
 /// use dashboard_configurator::diagnostic::{Draft, RawDiagnostic, RawDiagnosticCategory};
 /// use dashboard_configurator::editor::{Editor, EditorError, RawField, RawInput};
-/// let editor = Editor::default();
-/// let draft = Draft {
-///     config: editor.preview().config().clone(),
-///     raw: vec![RawInput {
-///         field: RawField::ControlHoldMilliseconds,
-///         text: "invalid".into(),
-///     }],
-///     error: EditorError::InvalidDraft,
-/// };
-/// let report = draft.validation_report();
-/// let issue: Option<&RawDiagnostic> = report.raw_errors.first();
-/// assert_eq!(
-///     issue.map(|raw| raw.category),
-///     Some(RawDiagnosticCategory::Parse),
-///     "repair retained text"
-/// );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let draft = Draft {
+///         config: editor.preview().config().clone(),
+///         raw: vec![RawInput {
+///             field: RawField::ControlHoldMilliseconds,
+///             text: "invalid".into(),
+///         }],
+///         error: EditorError::InvalidDraft,
+///     };
+///     let report = draft.validation_report();
+///     let issue: Option<&RawDiagnostic> = report.raw_errors.first();
+///     assert_eq!(
+///         issue.map(|raw| raw.category),
+///         Some(RawDiagnosticCategory::Parse),
+///         "repair retained text"
+///     );
+/// }
 /// ```
 pub struct RawDiagnostic {
     /// Index into the exact draft's retained raw vector, not stable across revisions.
@@ -292,22 +300,26 @@ pub fn collect_candidate(config: &Config) -> ValidationReport {
 /// ```rust
 /// use dashboard_configurator::diagnostic::{Draft, RawDiagnostic, RawDiagnosticCategory};
 /// use dashboard_configurator::editor::{Editor, EditorError, RawField, RawInput};
-/// let editor = Editor::default();
-/// let draft = Draft {
-///     config: editor.preview().config().clone(),
-///     raw: vec![RawInput {
-///         field: RawField::ControlHoldMilliseconds,
-///         text: "invalid".into(),
-///     }],
-///     error: EditorError::InvalidDraft,
-/// };
-/// let report = draft.validation_report();
-/// let issue: Option<&RawDiagnostic> = report.raw_errors.first();
-/// assert_eq!(
-///     issue.map(|raw| raw.category),
-///     Some(RawDiagnosticCategory::Parse),
-///     "repair retained text"
-/// );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let draft = Draft {
+///         config: editor.preview().config().clone(),
+///         raw: vec![RawInput {
+///             field: RawField::ControlHoldMilliseconds,
+///             text: "invalid".into(),
+///         }],
+///         error: EditorError::InvalidDraft,
+///     };
+///     let report = draft.validation_report();
+///     let issue: Option<&RawDiagnostic> = report.raw_errors.first();
+///     assert_eq!(
+///         issue.map(|raw| raw.category),
+///         Some(RawDiagnosticCategory::Parse),
+///         "repair retained text"
+///     );
+/// }
 /// ```
 pub struct Draft {
     /// Candidate configuration after best-effort raw replay; may remain invalid.
@@ -324,6 +336,9 @@ impl fmt::Debug for Draft {
     /// # Errors
     ///
     /// Return the first formatting error from `f`.
+    ///
+    /// A rejected control delay reports one raw field without printing the input. See
+    /// [`preview_defaults_isolate_invalid_drafts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
     #[inline]
     fn fmt(
         &self,
@@ -345,22 +360,26 @@ impl Draft {
     /// ```rust
     /// use dashboard_configurator::diagnostic::{Draft, RawDiagnostic, RawDiagnosticCategory};
     /// use dashboard_configurator::editor::{Editor, EditorError, RawField, RawInput};
-    /// let editor = Editor::default();
-    /// let draft = Draft {
-    ///     config: editor.preview().config().clone(),
-    ///     raw: vec![RawInput {
-    ///         field: RawField::ControlHoldMilliseconds,
-    ///         text: "invalid".into(),
-    ///     }],
-    ///     error: EditorError::InvalidDraft,
-    /// };
-    /// let report = draft.validation_report();
-    /// let issue: Option<&RawDiagnostic> = report.raw_errors.first();
-    /// assert_eq!(
-    ///     issue.map(|raw| raw.category),
-    ///     Some(RawDiagnosticCategory::Parse),
-    ///     "repair retained text"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let draft = Draft {
+    ///         config: editor.preview().config().clone(),
+    ///         raw: vec![RawInput {
+    ///             field: RawField::ControlHoldMilliseconds,
+    ///             text: "invalid".into(),
+    ///         }],
+    ///         error: EditorError::InvalidDraft,
+    ///     };
+    ///     let report = draft.validation_report();
+    ///     let issue: Option<&RawDiagnostic> = report.raw_errors.first();
+    ///     assert_eq!(
+    ///         issue.map(|raw| raw.category),
+    ///         Some(RawDiagnosticCategory::Parse),
+    ///         "repair retained text"
+    ///     );
+    /// }
     /// ```
     #[must_use = "inspect raw and semantic failures"]
     #[inline]
@@ -425,20 +444,24 @@ impl Draft {
     /// ```rust
     /// use dashboard_configurator::diagnostic::Draft;
     /// use dashboard_configurator::editor::{Editor, EditorError, RawField, RawInput};
-    /// let editor = Editor::default();
-    /// let draft = Draft {
-    ///     config: editor.preview().config().clone(),
-    ///     raw: vec![RawInput {
-    ///         field: RawField::ControlHoldMilliseconds,
-    ///         text: "invalid".into(),
-    ///     }],
-    ///     error: EditorError::InvalidDraft,
-    /// };
-    /// let first = draft.config.widgets.first();
-    /// assert!(
-    ///     first.is_some_and(|widget| draft.label(widget) == widget.label.as_str()),
-    ///     "no raw label override"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let draft = Draft {
+    ///         config: editor.preview().config().clone(),
+    ///         raw: vec![RawInput {
+    ///             field: RawField::ControlHoldMilliseconds,
+    ///             text: "invalid".into(),
+    ///         }],
+    ///         error: EditorError::InvalidDraft,
+    ///     };
+    ///     let first = draft.config.widgets.first();
+    ///     assert!(
+    ///         first.is_some_and(|widget| draft.label(widget) == widget.label.as_str()),
+    ///         "no raw label override"
+    ///     );
+    /// }
     /// ```
     #[must_use = "use the display label"]
     #[inline]
@@ -471,16 +494,20 @@ impl Draft {
     /// ```rust
     /// use dashboard_configurator::diagnostic::Draft;
     /// use dashboard_configurator::editor::{Editor, EditorError, RawField, RawInput};
-    /// let editor = Editor::default();
-    /// let draft = Draft {
-    ///     config: editor.preview().config().clone(),
-    ///     raw: vec![RawInput {
-    ///         field: RawField::ControlHoldMilliseconds,
-    ///         text: "invalid".into(),
-    ///     }],
-    ///     error: EditorError::InvalidDraft,
-    /// };
-    /// assert_eq!(draft.name(u8::MAX), "UNKNOWN VIEW", "absent view");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let draft = Draft {
+    ///         config: editor.preview().config().clone(),
+    ///         raw: vec![RawInput {
+    ///             field: RawField::ControlHoldMilliseconds,
+    ///             text: "invalid".into(),
+    ///         }],
+    ///         error: EditorError::InvalidDraft,
+    ///     };
+    ///     assert_eq!(draft.name(u8::MAX), "UNKNOWN VIEW", "absent view");
+    /// }
     /// ```
     #[must_use = "show the current view name"]
     #[inline]
@@ -520,21 +547,25 @@ impl Draft {
     /// ```rust
     /// use dashboard_configurator::diagnostic::Draft;
     /// use dashboard_configurator::editor::{Editor, EditorError, RawField, RawInput};
-    /// let editor = Editor::default();
-    /// let draft = Draft {
-    ///     config: editor.preview().config().clone(),
-    ///     raw: vec![RawInput {
-    ///         field: RawField::ControlHoldMilliseconds,
-    ///         text: "invalid".into(),
-    ///     }],
-    ///     error: EditorError::InvalidDraft,
-    /// };
-    /// assert!(
-    ///     draft
-    ///         .affected(editor.preview(), draft.config.boot_view)
-    ///         .is_empty(),
-    ///     "control timing leaves placements unchanged"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let draft = Draft {
+    ///         config: editor.preview().config().clone(),
+    ///         raw: vec![RawInput {
+    ///             field: RawField::ControlHoldMilliseconds,
+    ///             text: "invalid".into(),
+    ///         }],
+    ///         error: EditorError::InvalidDraft,
+    ///     };
+    ///     assert!(
+    ///         draft
+    ///             .affected(editor.preview(), draft.config.boot_view)
+    ///             .is_empty(),
+    ///         "control timing leaves placements unchanged"
+    ///     );
+    /// }
     /// ```
     #[must_use = "mark affected widgets"]
     #[inline]
@@ -643,22 +674,26 @@ impl Draft {
     /// ```rust
     /// use dashboard_configurator::diagnostic::Draft;
     /// use dashboard_configurator::editor::{Editor, EditorError, RawField, RawInput};
-    /// let editor = Editor::default();
-    /// let draft = Draft {
-    ///     config: editor.preview().config().clone(),
-    ///     raw: vec![RawInput {
-    ///         field: RawField::ControlHoldMilliseconds,
-    ///         text: "invalid".into(),
-    ///     }],
-    ///     error: EditorError::InvalidDraft,
-    /// };
-    /// assert!(
-    ///     draft
-    ///         .descriptions(editor.preview())
-    ///         .iter()
-    ///         .any(|text| text.contains("invalid")),
-    ///     "display repair text"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let draft = Draft {
+    ///         config: editor.preview().config().clone(),
+    ///         raw: vec![RawInput {
+    ///             field: RawField::ControlHoldMilliseconds,
+    ///             text: "invalid".into(),
+    ///         }],
+    ///         error: EditorError::InvalidDraft,
+    ///     };
+    ///     assert!(
+    ///         draft
+    ///             .descriptions(editor.preview())
+    ///             .iter()
+    ///             .any(|text| text.contains("invalid")),
+    ///         "display repair text"
+    ///     );
+    /// }
     /// ```
     #[must_use = "display the rejected changes"]
     #[inline]

@@ -23,19 +23,30 @@ use serde::Deserialize;
 /// }
 /// assert!(BuildStorageView::decode(b"{}").is_err(), "missing report");
 /// ```
-pub enum BuildStorageView {
-    /// Complete validated report with unique attempt IDs.
-    Ready(
-        /// Validated metadata snapshot; eligibility still needs server rechecking.
-        BuildStorage,
-    ),
+pub struct BuildStorageView {
+    /// Validated metadata or the precise conflict, never both.
+    outcome: Result<BuildStorage, StorageConflict>,
+}
+
+/// Why the helper could not return a current build inventory.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::helper_client::{BuildStorageView,StorageConflict};
+/// let view=BuildStorageView::decode(br#"{"error":"BuildStorageQuarantined"}"#);
+/// assert!(matches!(view,Ok(value) if matches!(value.report(),Err(StorageConflict::Quarantined))),"quarantine preserved");
+/// ```
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StorageConflict {
     /// An active helper operation prevents a current storage snapshot.
     Busy,
-    /// Storage identity/content needs manual review and must remain intact.
+    /// Storage identity or content needs manual review and must remain intact.
     Quarantined,
     /// Inspection failed without establishing storage contents.
     Unavailable,
 }
+
 impl BuildStorageView {
     /// Returns a validated storage view from JSON `bytes`, enforcing the protocol
     /// byte bound and unique attempt IDs. Recognizes only the three exact conflict
@@ -87,35 +98,36 @@ impl BuildStorageView {
                     return Err("Duplicate build storage identity");
                 }
             }
-            return Ok(Self::Ready(report));
+            return Ok(Self { outcome: Ok(report) });
         }
         let error: Conflict = serde_json::from_slice(bytes).map_err(|_cause| "Invalid build storage response")?;
-        match error.error.as_str() {
-            "BuildStorageBusy" => Ok(Self::Busy),
-            "BuildStorageQuarantined" => Ok(Self::Quarantined),
-            "BuildStorageUnavailable" => Ok(Self::Unavailable),
-            _ => Err("Unrecognized build storage response"),
-        }
+        let conflict = match error.error.as_str() {
+            "BuildStorageBusy" => StorageConflict::Busy,
+            "BuildStorageQuarantined" => StorageConflict::Quarantined,
+            "BuildStorageUnavailable" => StorageConflict::Unavailable,
+            _ => return Err("Unrecognized build storage response"),
+        };
+        Ok(Self { outcome: Err(conflict) })
     }
 
-    /// Return the admitted report for display and cleanup selection.
+    /// Borrow the validated report for display. Recheck cleanup eligibility before submitting any request.
     ///
     /// # Errors
-    /// Busy, quarantined and unavailable observations have only a user-facing explanation.
     ///
-    /// A busy response supplies refresh guidance without exposing an attempt to delete.
-    /// See [`busy_status_never_offers_cleanup`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/helper_client/storage.rs).
-    const fn report(&self) -> Result<&BuildStorage, &'static str> {
-        match self {
-            Self::Ready(report) => Ok(report),
-            Self::Busy => Err("A helper operation is using storage. Refresh after its stages finish."),
-            Self::Quarantined => {
-                Err(
-                    "Unrecognized or interrupted build storage needs manual review. Studio kept it intact; check the \
-                     helper terminal and build-storage guide before removing files.",
-                )
-            }
-            Self::Unavailable => Err("Build storage could not be inspected. Check the helper terminal, then refresh."),
+    /// Returns the observed conflict when no current inventory is available.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::helper_client::{BuildStorageView,StorageConflict};
+    /// let view=BuildStorageView::decode(br#"{"error":"BuildStorageBusy"}"#);
+    /// assert!(matches!(view,Ok(value) if matches!(BuildStorageView::report(&value),Err(StorageConflict::Busy))),"no stale inventory");
+    /// ```
+    #[inline]
+    pub const fn report(&self) -> Result<&BuildStorage, StorageConflict> {
+        match self.outcome.as_ref() {
+            Ok(report) => Ok(report),
+            Err(conflict) => Err(*conflict),
         }
     }
 
@@ -142,12 +154,21 @@ impl BuildStorageView {
     #[must_use = "display the current storage status"]
     #[inline]
     pub fn explanation(&self) -> &str {
-        self.report()
-            .map_or_else(|reason| reason, |report| report.reason.as_str())
+        match self.report() {
+            Ok(report) => report.reason.as_str(),
+            Err(StorageConflict::Busy) => "A helper operation is using storage. Refresh after its stages finish.",
+            Err(StorageConflict::Quarantined) => {
+                "Unrecognized or interrupted build storage needs manual review. Studio kept it intact; check the \
+                 helper terminal and build-storage guide before removing files."
+            }
+            Err(StorageConflict::Unavailable) => {
+                "Build storage could not be inspected. Check the helper terminal, then refresh."
+            }
+        }
     }
 
     /// The server rechecks ownership and live readers immediately before deletion.
-    /// Returns the matching `id` only from a Ready report when unprotected and not
+    /// Returns the matching `id` only from a validated report when unprotected and not
     /// Incomplete; otherwise `None`. This is UI eligibility, not deletion authority.
     ///
     /// # Examples

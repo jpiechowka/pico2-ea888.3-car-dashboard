@@ -362,9 +362,13 @@ impl Numbers {
 /// ```
 /// use dashboard_configurator::artwork_draft::ProjectFeedback;
 /// use dashboard_configurator::editor::Editor;
-/// let editor = Editor::default();
-/// let feedback = ProjectFeedback::new(&editor, "ready".into());
-/// assert_eq!(feedback.text(&editor), "ready", "same editor");
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let feedback = ProjectFeedback::new(&editor, "ready".into());
+///     assert_eq!(feedback.text(&editor), "ready", "same editor");
+/// }
 /// ```
 #[derive(Clone)]
 pub struct ProjectFeedback {
@@ -404,9 +408,15 @@ impl ProjectFeedback {
     /// ```
     /// use dashboard_configurator::artwork_draft::ProjectFeedback;
     /// use dashboard_configurator::editor::Editor;
-    /// let editor = Editor::default();
-    /// let feedback = ProjectFeedback::new(&editor, "ready".into());
-    /// assert_eq!(feedback.text(&Editor::default()), "", "another owner");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// let separate = Editor::try_default();
+    /// assert!(separate.is_ok(), "independent editor admitted");
+    /// if let (Ok(editor), Ok(another_editor)) = (initial, separate) {
+    ///     assert_ne!(editor.stamp(), another_editor.stamp(), "distinct owners");
+    ///     let feedback = ProjectFeedback::new(&editor, "ready".into());
+    ///     assert_eq!(feedback.text(&another_editor), "", "another owner");
+    /// }
     /// ```
     #[inline]
     #[must_use = "Keep the captured input state."]
@@ -428,10 +438,16 @@ impl ProjectFeedback {
     /// ```
     /// use dashboard_configurator::artwork_draft::ProjectFeedback;
     /// use dashboard_configurator::editor::Editor;
-    /// let editor = Editor::default();
-    /// let feedback = ProjectFeedback::new(&editor, "ready".into());
-    /// assert_eq!(feedback.text(&editor), "ready", "current snapshot");
-    /// assert_eq!(feedback.text(&Editor::default()), "", "stale owner");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// let separate = Editor::try_default();
+    /// assert!(separate.is_ok(), "independent editor admitted");
+    /// if let (Ok(editor), Ok(another_editor)) = (initial, separate) {
+    ///     assert_ne!(editor.stamp(), another_editor.stamp(), "distinct owners");
+    ///     let feedback = ProjectFeedback::new(&editor, "ready".into());
+    ///     assert_eq!(feedback.text(&editor), "ready", "current snapshot");
+    ///     assert_eq!(feedback.text(&another_editor), "", "stale owner");
+    /// }
     /// ```
     #[inline]
     #[must_use = "Display the retained text."]
@@ -479,7 +495,7 @@ mod tests {
         check_eq!(draft.text(Number::Frame), "[input exceeds limit]");
         check_eq!(draft.text(Number::Rows), exact);
         check!(!format!("{draft:?}").contains(&exact));
-        let feedback = ProjectFeedback::new(&Editor::default(), exact.clone());
+        let feedback = ProjectFeedback::new(&Editor::try_default().checked()?, exact.clone());
         let display = format!("{feedback:?}");
         check!(display.contains("text_bytes: 32"));
         check!(!display.contains(&exact));

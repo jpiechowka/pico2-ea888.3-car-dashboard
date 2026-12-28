@@ -37,6 +37,15 @@ if let Some(widget) = first {
         Ok(5),
         "exact name length"
     );
+    let current = store.record(store.version(), 0);
+    assert!(current.is_ok(), "current record available");
+    if let Ok(record) = current {
+        assert_eq!(
+            PresetRecord::snapshot(record),
+            snapshot,
+            "captured appearance"
+        );
+    }
     assert_eq!(store.records().len(), 1, "one record");
 }
 ```

@@ -22,8 +22,12 @@ use dashboard_core::input_model::EncoderBatch;
 #[test]
 /// Assert final physical release cancels old RAF ownership and allows candidate repaint
 /// without publishing candidate state as accepted simulator completion.
-fn final_held_release_retires_pending_inspection_draw_and_allows_new_pixels() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn final_held_release_retires_pending_inspection_draw_and_allows_new_pixels()
+-> Result<(), dashboard_configurator::editor::EditorError> {
+    let mut editor = Editor::try_default()?;
     let mut sim = ControlSimulator::new(editor.preview().clone());
     let handle = editor.open_json().unwrap();
     let mut raw = editor.preview().config().clone();
@@ -40,7 +44,7 @@ fn final_held_release_retires_pending_inspection_draw_and_allows_new_pixels() {
     let before = preview.render_candidate_simulation(&sim, &proof).unwrap().to_vec();
     let mut callbacks = FrameCallbacks::new();
     let old_callback = callbacks
-        .gate
+        .gate()
         .capture_for_editor(sim.source_key(), editor.accepted_config_key())
         .unwrap();
 
@@ -55,12 +59,12 @@ fn final_held_release_retires_pending_inspection_draw_and_allows_new_pixels() {
     sim.physical_at([false; 4], EncoderBatch::default(), start + 1602);
     let old_draw = callbacks.queue_appearance().unwrap();
     callbacks.set_appearance_handle(old_draw, 11).unwrap();
-    callbacks.completion = Some(12);
+    *callbacks.completion_mut() = Some(12);
     let mut cancelled = Vec::new();
     callbacks.retire(|handle| cancelled.push(handle)); // final release interval cleanup
     assert!(
         !callbacks
-            .gate
+            .gate()
             .is_current_for_editor(old_callback, sim.source_key(), editor.accepted_config_key())
     );
 
@@ -86,6 +90,7 @@ fn final_held_release_retires_pending_inspection_draw_and_allows_new_pixels() {
         accepted
     );
     assert_eq!(sim.completed_frame(), None);
+    Ok(())
 }
 
 #[test]

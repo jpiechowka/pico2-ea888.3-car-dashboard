@@ -92,7 +92,7 @@ fn AppearancePanel(
                 };
                 view!{<section id="studio-appearance-preview" class="appearance-preview" tabindex="-1" aria-label="Appearance preview">
                     <h3>{format!("Appearance preview: {}",request.scope().label())}</h3>
-                    <p>{format!("{} · {} decimal places · history {} · average {} · extrema {} · trend {}",snapshot.gauge_style.label(),snapshot.decimals,if snapshot.graph{"On"}else{"Off"},if snapshot.average{"On"}else{"Off"},if snapshot.extrema{"On"}else{"Off"},if snapshot.trend{"On"}else{"Off"})}</p>
+                    <p>{format!("{} · {} decimal places · history {} · average {} · extrema {} · trend {}",snapshot.gauge_style.label(),snapshot.decimals,if snapshot.graph{"On"}else{"Off"},if snapshot.average{"On"}else{"Off"},if snapshot.extrema{"On"}else{"Off"},if snapshot.trend.enabled(){"On"}else{"Off"})}</p>
                     <h4>"Frozen colors represented by RGB565"</h4>
                     <dl class="appearance-color-summary">{ColorRole::ALL.into_iter().map(move |role|{
                         let hex=role.get(&snapshot.colors).hex().to_string();
@@ -122,7 +122,7 @@ fn AppearancePanel(
             <ul class="appearance-presets">{move ||ui.presets.with(|store| {
                 let version=store.version();
                 store.records().iter().enumerate().map(|(index,record)| {
-                    let label=record.name().to_owned();let snapshot=record.snapshot;
+                    let label=record.name().to_owned();let snapshot=record.snapshot();
                     let stamp=ui.editor.with(Editor::stamp);let offer=command_palette::offer(ui,stamp);
                     view!{<li><span>{label}</span><div class="appearance-actions">
                         <button on:click=move |_|{if ui.presets.with_untracked(|s|s.record(version,index).is_ok()){choose_appearance(ui,AppearanceSource::Preset(snapshot),None);}else{ui.notice.set(PresetError::Stale.message().into());}}>"Use snapshot"</button>

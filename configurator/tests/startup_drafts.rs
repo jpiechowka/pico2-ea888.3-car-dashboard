@@ -27,8 +27,11 @@ fn draft(
 #[test]
 /// Malformed/overflow/out-of-range timing stays visible without altering accepted profile/config/history; snapshots
 /// remain blocked.
-fn invalid_text_is_retained_while_accepted_pixels_and_exports_stay_guarded() {
-    let mut e = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn invalid_text_is_retained_while_accepted_pixels_and_exports_stay_guarded() -> Result<(), EditorError> {
+    let mut e = Editor::try_default()?;
     let profile = e.startup_profile();
     let config = e.preview().clone();
     let key = e.accepted_config_key();
@@ -47,11 +50,15 @@ fn invalid_text_is_retained_while_accepted_pixels_and_exports_stay_guarded() {
         assert!(e.begin_save().is_err());
         assert_eq!(e.save_status(), SaveStatus::InvalidDraft);
     }
+    Ok(())
 }
 #[test]
 /// Multiple timing fields apply as one history entry; discard preserves accepted timing and prior history.
-fn correction_applies_one_history_entry_and_discard_keeps_history() {
-    let mut e = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn correction_applies_one_history_entry_and_discard_keeps_history() -> Result<(), EditorError> {
+    let mut e = Editor::try_default()?;
     let old = e.startup_profile();
     let key = e.accepted_config_key();
     draft(&mut e, StartupNumber::StatusMilliseconds, "2000");
@@ -75,11 +82,15 @@ fn correction_applies_one_history_entry_and_discard_keeps_history() {
     assert_eq!(e.history_len(), (1, 0));
     assert_eq!(e.startup_profile().duration_ms, 10000);
     assert!(e.accepted_project().is_ok());
+    Ok(())
 }
 #[test]
 /// Timing edits retire prior save/import/stamp authority, and pending JSON independently blocks timing changes.
-fn stale_import_save_and_draft_callbacks_cannot_join_after_edits_or_discard() {
-    let mut e = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn stale_import_save_and_draft_callbacks_cannot_join_after_edits_or_discard() -> Result<(), EditorError> {
+    let mut e = Editor::try_default()?;
     let project = e.accepted_project().unwrap();
     let save = e.begin_save().unwrap();
     let import = e.begin_import().unwrap();
@@ -109,11 +120,15 @@ fn stale_import_save_and_draft_callbacks_cannot_join_after_edits_or_discard() {
         e.set_startup_number(e.stamp(), StartupNumber::StatusMilliseconds, "0"),
         Err(EditorError::JsonPending)
     );
+    Ok(())
 }
 #[test]
 /// Overlong ASCII/Unicode input stays explicitly invalid despite display truncation; repaired zero durations admit.
-fn oversized_and_unicode_drafts_are_bounded_and_cannot_accept_a_truncated_number() {
-    let mut e = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn oversized_and_unicode_drafts_are_bounded_and_cannot_accept_a_truncated_number() -> Result<(), EditorError> {
+    let mut e = Editor::try_default()?;
     draft(&mut e, StartupNumber::StatusMilliseconds, &"0".repeat(33));
     assert_eq!(e.startup_timing_text(StartupNumber::StatusMilliseconds).len(), 32);
     assert!(!e.startup_draft_valid());
@@ -129,12 +144,16 @@ fn oversized_and_unicode_drafts_are_bounded_and_cannot_accept_a_truncated_number
     assert!(e.startup_draft_valid());
     assert_eq!(e.apply_startup_timing(e.stamp()), Ok(e.revision()));
     assert_eq!(e.startup_profile().total_duration(), 0);
+    Ok(())
 }
 
 #[test]
 /// Timing entry cancels an active pointer, while identical Apply retires draft identity without an undo entry.
-fn timing_edit_cancels_placement_and_same_value_apply_retires_the_draft() {
-    let mut e = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn timing_edit_cancels_placement_and_same_value_apply_retires_the_draft() -> Result<(), EditorError> {
+    let mut e = Editor::try_default()?;
     let widget = e.preview().config().widgets[0].clone();
     let token = e.begin_pointer(7, PointerTarget::Widget(widget.id)).unwrap();
     let value = e.startup_profile().status_ms.to_string();
@@ -150,4 +169,5 @@ fn timing_edit_cancels_placement_and_same_value_apply_retires_the_draft() {
     assert!(!e.has_startup_draft());
     assert_eq!(e.history_len(), (0, 0));
     assert!(e.accepted_project().is_ok());
+    Ok(())
 }

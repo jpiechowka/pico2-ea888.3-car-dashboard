@@ -1,4 +1,33 @@
 //! Studio adapter. Ui owns the mask across preview and editor replacement.
+//!
+//! # Examples
+//!
+//! ```rust
+//! use dashboard_configurator::cache_reporting::report;
+//! use dashboard_core::cache_diagnostics::{
+//!     CacheExhaustionCause,
+//!     CacheExhaustionSeen,
+//!     CacheExhaustionStatus,
+//! };
+//! let mut seen = CacheExhaustionSeen::new();
+//! let status = CacheExhaustionStatus::from_cause(CacheExhaustionCause::ConfigIssuer);
+//! let mut visible = Vec::new();
+//! let mut console = Vec::new();
+//! assert_eq!(
+//!     {
+//!         report(
+//!             &mut seen,
+//!             status,
+//!             |event| visible.push(event),
+//!             |event| console.push(event),
+//!         );
+//!         visible.as_slice()
+//!     },
+//!     [CacheExhaustionCause::ConfigIssuer],
+//!     "report the cause"
+//! );
+//! assert_eq!(console, visible, "same cause in both sinks");
+//! ```
 use dashboard_core::cache_diagnostics::{CacheExhaustionCause, CacheExhaustionSeen, CacheExhaustionStatus};
 
 /// Observe `status` through persistent `seen` and invoke `visible_warning`, then

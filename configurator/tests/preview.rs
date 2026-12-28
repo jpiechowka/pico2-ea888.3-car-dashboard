@@ -62,7 +62,10 @@ fn candidate_observation_readings_never_address_accepted_rule_peaks_or_warnings(
     assert!(!widget.warning.latched);
     assert!(!widget.warning.cleared);
     assert!(!widget.warning.acknowledged);
-    assert!(!widget.warning.snoozed);
+    assert_eq!(
+        widget.warning.attention_gate,
+        dashboard_core::warning_state::Attention::Enabled
+    );
     assert!(!widget.warning.visible());
     assert!(!widget.warning.attention());
     assert_eq!(snapshot, before);
@@ -91,7 +94,7 @@ fn canvas_failures_retry_exact_pending_bytes_and_never_complete_new_scratch() {
     let mut sim = ControlSimulator::new(fixture());
     let mut p = Preview::new();
     let token = FrameToken {
-        buffer: BufferId::A,
+        buffer: BufferId::First,
         sequence: 1,
     };
     assert_eq!(
@@ -127,7 +130,7 @@ fn canvas_failures_retry_exact_pending_bytes_and_never_complete_new_scratch() {
     .unwrap();
     assert!(complete_simulation_pixels(&mut sim, &mut p, token, |_| Ok(())).is_err());
     let next = FrameToken {
-        buffer: BufferId::A,
+        buffer: BufferId::First,
         sequence: 2,
     };
     assert_eq!(
@@ -155,7 +158,7 @@ fn same_content_new_simulator_cannot_consume_previous_owners_pending_pixels() {
     let mut old = ControlSimulator::new(fixture());
     let mut preview = Preview::new();
     let token = FrameToken {
-        buffer: BufferId::A,
+        buffer: BufferId::First,
         sequence: 1,
     };
     assert_eq!(
@@ -212,7 +215,11 @@ fn scenario_minmax_retains_raw_extrema_while_elapsed_display_is_smoothed() {
 #[test]
 /// Page round trips match fresh rendering; invalid inspection borrows live samples without changing accepted
 /// acquisition or warning state.
-fn all_page_round_trips_equal_fresh_full_raster_and_inspection_reads_live_samples() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn all_page_round_trips_equal_fresh_full_raster_and_inspection_reads_live_samples()
+-> Result<(), dashboard_configurator::editor::EditorError> {
     use dashboard_configurator::editor::{Editor, RawField};
     use dashboard_configurator::simulator::ControlSimulator;
     let mut sim = ControlSimulator::new(fixture());
@@ -226,7 +233,7 @@ fn all_page_round_trips_equal_fresh_full_raster_and_inspection_reads_live_sample
         assert!(reused.rgb565() == full.rgb565());
         sim.tap(ButtonId::YGp15);
     }
-    let mut editor = Editor::default();
+    let mut editor = Editor::try_default()?;
     assert_eq!(
         editor.set_raw(editor.field_token(), RawField::ControlHoldMilliseconds, "bad".into()),
         Ok(editor.revision())
@@ -251,6 +258,7 @@ fn all_page_round_trips_equal_fresh_full_raster_and_inspection_reads_live_sample
     let mut full = Preview::new();
     assert_eq!(full.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
     assert!(reused.rgb565() == full.rgb565());
+    Ok(())
 }
 
 #[test]
@@ -274,7 +282,7 @@ fn invalid_dashboard_off_masks_diagnostics_and_recovery_preserves_accepted_pendi
     let accepted_warning = sim.completed_warning();
     let mut timing = Preview::new();
     let token = FrameToken {
-        buffer: BufferId::A,
+        buffer: BufferId::First,
         sequence: 55,
     };
     let pending_bytes = timing.render_simulation_submitted(&mut sim, token).unwrap().to_vec();
@@ -365,7 +373,11 @@ fn fixture() -> ValidatedConfig { validate(default_config()).unwrap() }
 #[test]
 /// Every simulator FPS header mode renders unavailable markers in both orientations rather than inventing device
 /// transfer measurements.
-fn simulator_fps_modes_show_unavailable_without_device_transfer_measurements() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn simulator_fps_modes_show_unavailable_without_device_transfer_measurements()
+-> Result<(), dashboard_configurator::editor::EditorError> {
     use dashboard_configurator::editor::{Edit, Editor};
     use dashboard_configurator::simulator::ControlSimulator;
     use dashboard_core::colors::WHITE;
@@ -376,7 +388,7 @@ fn simulator_fps_modes_show_unavailable_without_device_transfer_measurements() {
     use embedded_graphics::text::Text;
 
     for orientation in [Orientation::Landscape, Orientation::Portrait] {
-        let mut editor = Editor::default();
+        let mut editor = Editor::try_default()?;
         assert_eq!(editor.apply(Edit::SetOrientation(orientation)), Ok(editor.revision()));
         let mut sim = ControlSimulator::new(editor.preview().clone());
         let mut preview = Preview::new();
@@ -433,12 +445,17 @@ fn simulator_fps_modes_show_unavailable_without_device_transfer_measurements() {
             }
         }
     }
+    Ok(())
 }
 
 #[test]
 /// Unapplied candidate rendering uses its own view membership, controls and time while preserving accepted acquisition
 /// and pending frame ownership.
-fn unapplied_candidate_simulation_matches_control_units_popup_fps_view_and_time() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn unapplied_candidate_simulation_matches_control_units_popup_fps_view_and_time()
+-> Result<(), dashboard_configurator::editor::EditorError> {
     use dashboard_configurator::simulator::ControlSimulator;
     use dashboard_core::display::pipeline::{BufferId, FrameToken};
     use dashboard_core::popup::Popup;
@@ -469,7 +486,7 @@ fn unapplied_candidate_simulation_matches_control_units_popup_fps_view_and_time(
     let accepted_warning = sim.completed_warning();
     let mut timing = Preview::new();
     let token = FrameToken {
-        buffer: BufferId::A,
+        buffer: BufferId::First,
         sequence: 41,
     };
     let pending = timing.render_simulation_submitted(&mut sim, token).unwrap().to_vec();
@@ -484,7 +501,7 @@ fn unapplied_candidate_simulation_matches_control_units_popup_fps_view_and_time(
     for w in &mut raw.widgets {
         w.view = if w.view == 2 { 4 } else { 9 };
     }
-    let mut editor = dashboard_configurator::editor::Editor::default();
+    let mut editor = dashboard_configurator::editor::Editor::try_default()?;
     let handle = editor.open_json().unwrap();
     let parse = editor
         .set_json_text(handle, serde_json::to_string(&raw).unwrap())
@@ -562,6 +579,7 @@ fn unapplied_candidate_simulation_matches_control_units_popup_fps_view_and_time(
         scratch.render_candidate_simulation(&sim, &replacement),
         Err(PreviewError::InspectionOnly)
     );
+    Ok(())
 }
 
 #[test]
@@ -820,15 +838,16 @@ fn preview_reuses_complete_buffers_and_populates_only_demo_histories() {
         assert!(preview.rgb565().iter().any(|&byte| byte != 0));
         let snapshot = preview.snapshot().unwrap();
         let now = preview.rendered_at_ms().unwrap();
-        assert_eq!(snapshot.mode, DataMode::Demo);
+        assert_eq!(snapshot.mode(), DataMode::Demo);
         assert_eq!(
-            snapshot.sequence, 122,
+            snapshot.sequence(),
+            122,
             "work is 60 history points plus one final point, each with one scalar and one cylinder batch"
         );
         for sensor in SensorId::ALL {
-            assert_eq!(snapshot.metadata[sensor as usize].source, Source::Demo);
+            assert_eq!(snapshot.metadata()[sensor as usize].source, Source::Demo);
             assert_eq!(snapshot.quality(sensor, now), Quality::Valid);
-            let state = &snapshot.sensors[sensor as usize];
+            let state = &snapshot.sensors()[sensor as usize];
             assert_eq!(
                 state.history().count(),
                 if sensor.stale_after_ms() < 2000 { 1 } else { 60 }
@@ -1071,8 +1090,8 @@ fn immediate_warning_demo_compresses_dwell_without_changing_the_export_document(
     }
     let page = preview.warning_page().unwrap();
     assert_eq!(page.lines()[0].as_str(), "Warning 1");
-    assert_eq!((page.number, page.total), (1, 4));
-    assert_eq!(snapshot.sequence, 122);
+    assert_eq!((page.number(), page.total()), (1, 4));
+    assert_eq!(snapshot.sequence(), 122);
     assert_eq!(config, before);
 }
 
@@ -1112,7 +1131,7 @@ fn warning_pages_use_configured_messages_modes_intervals_and_scope() {
             Ok(320 * 240 * 4)
         );
         let page = preview.warning_page().unwrap();
-        assert_eq!((page.number, page.total), (number, 2));
+        assert_eq!((page.number(), page.total()), (number, 2));
         assert_eq!(page.lines().iter().map(|s| s.as_str()).collect::<Vec<_>>(), names);
     }
     let mut edit = config.config().clone();
@@ -1133,7 +1152,7 @@ fn warning_pages_use_configured_messages_modes_intervals_and_scope() {
         Ok(320 * 240 * 4)
     );
     let page = preview.warning_page().unwrap();
-    assert_eq!((page.number, page.total, page.lines().len()), (1, 1, 3));
+    assert_eq!((page.number(), page.total(), page.lines().len()), (1, 1, 3));
     assert_eq!(
         preview
             .render(
@@ -1213,7 +1232,7 @@ fn warning_toggle_rewind_and_document_replacement_restart_paging() {
                 .map(<[u8]>::len),
             Ok(320 * 240 * 4)
         );
-        assert_eq!(preview.warning_page().map(|page| page.number), expected);
+        assert_eq!(preview.warning_page().map(|page| page.number()), expected);
     }
     let mut changed = config.config().clone();
     changed.widgets[0].warning.message = "New message".try_into().unwrap();
@@ -1355,10 +1374,10 @@ fn simulation_preview_borrows_persistent_samples_and_uses_real_dwell() {
         );
     }
     assert!(preview.warning_page().is_some());
-    assert_eq!(preview.snapshot().unwrap().sensors[0].history().count(), 1);
+    assert_eq!(preview.snapshot().unwrap().sensors()[0].history().count(), 1);
     sim.advance_to(start + 1_000_000, None);
     assert_eq!(preview.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
-    assert_eq!(preview.snapshot().unwrap().sequence, 6);
+    assert_eq!(preview.snapshot().unwrap().sequence(), 6);
     assert_eq!(preview.warning_page(), None);
     assert_eq!(
         preview
@@ -1390,20 +1409,23 @@ fn appearance_history_stays_fixed_work_for_every_duration_and_has_its_own_origin
         );
         assert_eq!(preview.mode(), PreviewMode::Appearance);
         let generated = preview.snapshot().unwrap();
-        assert_eq!(generated.sequence, 122, "fixed 60+1 scalar and cylinder batches");
+        assert_eq!(generated.sequence(), 122, "fixed 60+1 scalar and cylinder batches");
         for i in 0..8 {
-            let history = generated.sensors[i].history();
+            let history = generated.sensors()[i].history();
             assert_eq!(history.duration_seconds(), seconds);
             assert!(history.iter().count() <= 60);
             assert!(history.iter().any(|(_, value)| value.is_some()));
             assert_ne!(
-                generated.sensors[i].graph_cache_identity(),
-                live_snapshot.sensors[i].graph_cache_identity()
+                generated.sensors()[i].graph_cache_identity(),
+                live_snapshot.sensors()[i].graph_cache_identity()
             );
         }
         if seconds == 10 {
             assert!(
-                generated.sensors[1].history().iter().any(|(_, value)| value.is_none()),
+                generated.sensors()[1]
+                    .history()
+                    .iter()
+                    .any(|(_, value)| value.is_none()),
                 "sparse synthetic readings are not backfilled"
             );
         }
@@ -1631,9 +1653,9 @@ fn same_batch_view_round_trip_snaps_existing_trajectory_without_changing_acquisi
     assert_eq!(sim.session().view_id(), 1);
     assert_eq!(sim.ignored(), ignored, "both NextView actions must be accepted");
     let after = sim.snapshot();
-    assert_eq!(before.sequence, after.sequence);
-    assert_eq!(before.reset_generation, after.reset_generation);
-    for (before, after) in before.sensors.iter().zip(after.sensors.iter()) {
+    assert_eq!(before.sequence(), after.sequence());
+    assert_eq!(before.reset_generation(), after.reset_generation());
+    for (before, after) in before.sensors().iter().zip(after.sensors().iter()) {
         assert_eq!(before.value().map(f32::to_bits), after.value().map(f32::to_bits));
         assert_eq!(before.minimum().map(f32::to_bits), after.minimum().map(f32::to_bits));
         assert_eq!(before.maximum().map(f32::to_bits), after.maximum().map(f32::to_bits));
@@ -1673,7 +1695,7 @@ fn shared_blink_boundaries_match_appearance_simulation_and_palette() {
         let expected = dashboard_core::animations::blink_on(elapsed);
         sim.advance_to(start + elapsed, Some(WARNING_VALUES));
         assert_eq!(preview.render_simulation(&sim).map(<[u8]>::len), Ok(320 * 240 * 4));
-        assert_eq!(preview.warning_page().unwrap().blink, expected);
+        assert_eq!(preview.warning_page().unwrap().blink(), expected);
         assert_eq!(
             preview
                 .render_appearance(
@@ -1688,7 +1710,7 @@ fn shared_blink_boundaries_match_appearance_simulation_and_palette() {
                 .map(<[u8]>::len),
             Ok(320 * 240 * 4)
         );
-        assert_eq!(preview.warning_page().unwrap().blink, expected);
+        assert_eq!(preview.warning_page().unwrap().blink(), expected);
         assert_exact_shared_scene(
             &preview,
             &config,

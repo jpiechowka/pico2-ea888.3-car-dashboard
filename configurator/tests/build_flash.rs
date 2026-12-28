@@ -148,9 +148,12 @@ fn full_frame_estimate_uses_exact_dividers_not_truncated_spi_hz() {
 
 #[test]
 /// Recipe capture matches accepted binary bytes and denies an active pointer until cancellation.
-fn recipe_captures_only_a_ready_accepted_configuration() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn recipe_captures_only_a_ready_accepted_configuration() -> Result<(), dashboard_configurator::editor::EditorError> {
     let selection = BuildSelection::default();
-    let mut editor = Editor::default();
+    let mut editor = Editor::try_default()?;
     let recipe = selection.prepare(&editor).unwrap();
     assert_eq!(recipe.config_bytes(), editor.export_binary().unwrap());
     let pointer = editor.begin_pointer(1, PointerTarget::Widget(1)).unwrap();
@@ -160,11 +163,15 @@ fn recipe_captures_only_a_ready_accepted_configuration() {
     ));
     editor.cancel_pointer(pointer).unwrap();
     assert!(selection.prepare(&editor).is_ok());
+    Ok(())
 }
 
 #[test]
 /// Startup profile bytes are frozen after shared validation; durations over ten seconds fail.
-fn recipe_carries_validated_startup_pixels_settings() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn recipe_carries_validated_startup_pixels_settings() -> Result<(), dashboard_configurator::editor::EditorError> {
     use dashboard_config::startup::{StartupProfile, StartupTheme};
     let profile = StartupProfile {
         theme: StartupTheme::Turbo,
@@ -172,7 +179,7 @@ fn recipe_carries_validated_startup_pixels_settings() {
         ..StartupProfile::default()
     };
     let recipe = BuildSelection::default()
-        .prepare(&Editor::default())
+        .prepare(&Editor::try_default()?)
         .unwrap()
         .with_startup(profile)
         .unwrap();
@@ -183,11 +190,12 @@ fn recipe_carries_validated_startup_pixels_settings() {
     };
     assert!(matches!(
         BuildSelection::default()
-            .prepare(&Editor::default())
+            .prepare(&Editor::try_default()?)
             .unwrap()
             .with_startup(invalid),
         Err(BuildIssue::Startup)
     ));
+    Ok(())
 }
 
 // Executes the exported recipe against a boundary fixture, without Cargo/USB.
@@ -197,7 +205,11 @@ fn recipe_carries_validated_startup_pixels_settings() {
 /// Runs exported PowerShell against a temporary recording build-script boundary, checking
 /// exact bytes/options, environment restoration, duplicate-name/toolchain rejection and
 /// failure propagation. Requires pwsh; fixture never invokes Cargo, USB or flashing.
-fn powershell_recipe_preserves_configuration_flags_and_failure_boundaries() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn powershell_recipe_preserves_configuration_flags_and_failure_boundaries()
+-> Result<(), dashboard_configurator::editor::EditorError> {
     use std::fs;
     use std::process::Command;
     let dir = std::env::temp_dir().join(format!(
@@ -248,7 +260,7 @@ $data | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $PSScriptRoot '../.
     selection.cpu.set("280000000");
     selection.spi.set("70000000");
     selection.voltage = Voltage::V1_30;
-    let mut editor = Editor::default();
+    let mut editor = Editor::try_default()?;
     let art = artwork();
     assert_eq!(
         editor.set_artwork_if_current(editor.stamp(), art.clone()),
@@ -334,7 +346,7 @@ finally {
     assert!(!run("changed").status.success());
     assert!(!dir.join("target/studio-exports/changed.eav").exists());
     fs::write(dir.join("rust-toolchain.toml"), &toolchain).unwrap();
-    let procedural = selection.prepare(&Editor::default()).unwrap();
+    let procedural = selection.prepare(&Editor::try_default()?).unwrap();
     fs::write(&script, procedural.powershell()).unwrap();
     assert!(run("procedural").status.success());
     let procedural_observed: serde_json::Value =
@@ -353,13 +365,17 @@ finally {
     assert_eq!(restored["Startup"], "prior-profile");
     assert_eq!(restored["Asset"], "prior-asset");
     assert!(!String::from_utf8_lossy(&failed.stdout).contains("Build wrapper completed"));
+    Ok(())
 }
 
 #[test]
 /// A prepared recipe retains accepted startup settings even after editor undo.
-fn recipe_snapshots_accepted_startup_instead_of_defaults() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn recipe_snapshots_accepted_startup_instead_of_defaults() -> Result<(), dashboard_configurator::editor::EditorError> {
     use dashboard_config::startup::{StartupProfile, StartupTheme};
-    let mut editor = Editor::default();
+    let mut editor = Editor::try_default()?;
     let profile = StartupProfile {
         theme: StartupTheme::Turbo,
         duration_ms: 1234,
@@ -370,6 +386,7 @@ fn recipe_snapshots_accepted_startup_instead_of_defaults() {
     assert_eq!(recipe.startup_bytes(), &profile.encode().unwrap());
     assert_eq!(editor.undo(), Ok(editor.revision()));
     assert_eq!(recipe.startup_bytes(), &profile.encode().unwrap());
+    Ok(())
 }
 
 use std::sync::Arc;
@@ -426,8 +443,12 @@ fn artwork() -> Arc<Artwork> {
 
 #[test]
 /// Build recipes freeze converted pixels and all digests while excluding original bytes, even after editor undo.
-fn recipe_freezes_converted_asset_and_never_embeds_original() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn recipe_freezes_converted_asset_and_never_embeds_original() -> Result<(), dashboard_configurator::editor::EditorError>
+{
+    let mut editor = Editor::try_default()?;
     let art = artwork();
     assert_eq!(
         editor.set_artwork_if_current(editor.stamp(), art.clone()),
@@ -454,4 +475,5 @@ fn recipe_freezes_converted_asset_and_never_embeds_original() {
             .artwork_bytes()
             .is_none()
     );
+    Ok(())
 }

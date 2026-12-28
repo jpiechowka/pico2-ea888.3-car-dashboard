@@ -11,21 +11,25 @@
 //!     WorkspaceState,
 //!     dispatch,
 //! };
-//! let mut editor = Editor::default();
-//! let mut state = WorkspaceState::default();
-//! let stamp = editor.stamp();
-//! assert_eq!(
-//!     dispatch(
-//!         &mut editor,
-//!         &mut state,
-//!         Command::Navigate(Workspace::Device),
-//!         stamp
-//!     ),
-//!     Ok(CommandEffect::Navigate(Workspace::Device)),
-//!     "navigate"
-//! );
-//! assert_eq!(state.active(), Workspace::Device, "visible panel");
-//! assert_eq!(editor.stamp(), stamp, "navigation does not edit");
+//! let initial = Editor::try_default();
+//! assert!(initial.is_ok(), "default editor admitted");
+//! if let Ok(mut editor) = initial {
+//!     assert_eq!(editor.revision().get(), 0, "fresh editor");
+//!     let mut state = WorkspaceState::default();
+//!     let stamp = editor.stamp();
+//!     assert_eq!(
+//!         dispatch(
+//!             &mut editor,
+//!             &mut state,
+//!             Command::Navigate(Workspace::Device),
+//!             stamp
+//!         ),
+//!         Ok(CommandEffect::Navigate(Workspace::Device)),
+//!         "navigate"
+//!     );
+//!     assert_eq!(state.active(), Workspace::Device, "visible panel");
+//!     assert_eq!(editor.stamp(), stamp, "navigation does not edit");
+//! }
 //! ```
 use alloc::collections::BTreeSet;
 use core::ops::RangeInclusive;
@@ -66,12 +70,16 @@ pub enum ExportFormat {
 /// ```rust
 /// use dashboard_configurator::editor::Editor;
 /// use dashboard_configurator::workspace::Command;
-/// let editor = Editor::default();
-/// assert_eq!(
-///     Command::Undo.availability(&editor, editor.stamp()),
-///     Some("No accepted edit to undo"),
-///     "empty history"
-/// );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     assert_eq!(
+///         Command::Undo.availability(&editor, editor.stamp()),
+///         Some("No accepted edit to undo"),
+///         "empty history"
+///     );
+/// }
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
@@ -130,15 +138,19 @@ pub enum Command {
 ///     WorkspaceState,
 ///     dispatch,
 /// };
-/// let mut editor = Editor::default();
-/// let mut state = WorkspaceState::default();
-/// let stamp = editor.stamp();
-/// let command = Command::Export(ExportFormat::Json);
-/// assert_eq!(
-///     dispatch(&mut editor, &mut state, command, stamp),
-///     Ok(CommandEffect::Export(ExportFormat::Json)),
-///     "delegate the download"
-/// );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(mut editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let mut state = WorkspaceState::default();
+///     let stamp = editor.stamp();
+///     let command = Command::Export(ExportFormat::Json);
+///     assert_eq!(
+///         dispatch(&mut editor, &mut state, command, stamp),
+///         Ok(CommandEffect::Export(ExportFormat::Json)),
+///         "delegate the download"
+///     );
+/// }
 /// ```
 pub enum CommandEffect {
     /// JSON transaction opened and Files group activated.
@@ -184,14 +196,18 @@ pub enum CommandEffect {
 /// ```rust
 /// use dashboard_configurator::editor::Editor;
 /// use dashboard_configurator::workspace::{Command, CommandError, WorkspaceState, dispatch};
-/// let mut editor = Editor::default();
-/// let mut state = WorkspaceState::default();
-/// let stamp = editor.stamp();
-/// assert_eq!(
-///     dispatch(&mut editor, &mut state, Command::Undo, stamp),
-///     Err(CommandError::Unavailable("No accepted edit to undo")),
-///     "empty history"
-/// );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(mut editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let mut state = WorkspaceState::default();
+///     let stamp = editor.stamp();
+///     assert_eq!(
+///         dispatch(&mut editor, &mut state, Command::Undo, stamp),
+///         Err(CommandError::Unavailable("No accepted edit to undo")),
+///         "empty history"
+///     );
+/// }
 /// ```
 pub enum CommandError {
     /// No command mutation admitted.
@@ -236,12 +252,16 @@ impl Command {
     /// ```rust
     /// use dashboard_configurator::editor::Editor;
     /// use dashboard_configurator::workspace::Command;
-    /// let editor = Editor::default();
-    /// assert_eq!(
-    ///     Command::selected_widget(&editor),
-    ///     Command::DuplicateWidget(None),
-    ///     "no widget selected"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert_eq!(
+    ///         Command::selected_widget(&editor),
+    ///         Command::DuplicateWidget(None),
+    ///         "no widget selected"
+    ///     );
+    /// }
     /// ```
     #[must_use = "keep the captured widget target"]
     #[inline]
@@ -260,14 +280,18 @@ impl Command {
     /// ```rust
     /// use dashboard_configurator::editor::Editor;
     /// use dashboard_configurator::workspace::Command;
-    /// let editor = Editor::default();
-    /// assert!(
-    ///     matches!(
-    ///         Command::selected_view(&editor),
-    ///         Command::DuplicateView(Some(_))
-    ///     ),
-    ///     "boot view target"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert!(
+    ///         matches!(
+    ///             Command::selected_view(&editor),
+    ///             Command::DuplicateView(Some(_))
+    ///         ),
+    ///         "boot view target"
+    ///     );
+    /// }
     /// ```
     #[must_use = "keep the captured view target"]
     #[inline]
@@ -291,12 +315,16 @@ impl Command {
     /// ```rust
     /// use dashboard_configurator::editor::Editor;
     /// use dashboard_configurator::workspace::{Command, Workspace};
-    /// let editor = Editor::default();
-    /// assert_eq!(
-    ///     Command::inventory(&editor).first(),
-    ///     Some(&Command::Navigate(Workspace::Views)),
-    ///     "views first"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert_eq!(
+    ///         Command::inventory(&editor).first(),
+    ///         Some(&Command::Navigate(Workspace::Views)),
+    ///         "views first"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn inventory(editor: &Editor) -> Vec<Self> {
@@ -356,17 +384,21 @@ impl Command {
     /// ```rust
     /// use dashboard_configurator::editor::Editor;
     /// use dashboard_configurator::workspace::Command;
-    /// let editor = Editor::default();
-    /// assert_eq!(
-    ///     Command::Undo.availability(&editor, editor.stamp()),
-    ///     Some("No accepted edit to undo"),
-    ///     "empty history"
-    /// );
-    /// assert_eq!(
-    ///     Command::OpenJson.availability(&editor, editor.stamp()),
-    ///     None,
-    ///     "can inspect JSON"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert_eq!(
+    ///         Command::Undo.availability(&editor, editor.stamp()),
+    ///         Some("No accepted edit to undo"),
+    ///         "empty history"
+    ///     );
+    ///     assert_eq!(
+    ///         Command::OpenJson.availability(&editor, editor.stamp()),
+    ///         None,
+    ///         "can inspect JSON"
+    ///     );
+    /// }
     /// ```
     #[must_use = "explain blocked commands before dispatch"]
     #[inline]
@@ -388,18 +420,22 @@ impl Command {
     /// ```rust
     /// use dashboard_configurator::editor::Editor;
     /// use dashboard_configurator::workspace::Command;
-    /// let editor = Editor::default();
-    /// let stamp = editor.stamp();
-    /// assert_eq!(
-    ///     Command::CopyAppearance.availability_with_appearance(&editor, stamp, None),
-    ///     Some("Select a current clean widget to copy"),
-    ///     "missing source"
-    /// );
-    /// assert_eq!(
-    ///     Command::RecoverSimulator.availability_with_appearance(&editor, stamp, None),
-    ///     None,
-    ///     "recovery available"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let stamp = editor.stamp();
+    ///     assert_eq!(
+    ///         Command::CopyAppearance.availability_with_appearance(&editor, stamp, None),
+    ///         Some("Select a current clean widget to copy"),
+    ///         "missing source"
+    ///     );
+    ///     assert_eq!(
+    ///         Command::RecoverSimulator.availability_with_appearance(&editor, stamp, None),
+    ///         None,
+    ///         "recovery available"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn availability_with_appearance(
@@ -565,19 +601,23 @@ fn free_placement(
 ///     WorkspaceState,
 ///     dispatch,
 /// };
-/// let mut editor = Editor::default();
-/// let mut state = WorkspaceState::default();
-/// let stamp = editor.stamp();
-/// assert_eq!(
-///     dispatch(&mut editor, &mut state, Command::RecoverSimulator, stamp),
-///     Ok(CommandEffect::RecoverSimulator),
-///     "deferred recovery"
-/// );
-/// assert_eq!(
-///     dispatch(&mut editor, &mut state, Command::Redo, stamp),
-///     Err(CommandError::Unavailable("No accepted edit to redo")),
-///     "nothing to redo"
-/// );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(mut editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let mut state = WorkspaceState::default();
+///     let stamp = editor.stamp();
+///     assert_eq!(
+///         dispatch(&mut editor, &mut state, Command::RecoverSimulator, stamp),
+///         Ok(CommandEffect::RecoverSimulator),
+///         "deferred recovery"
+///     );
+///     assert_eq!(
+///         dispatch(&mut editor, &mut state, Command::Redo, stamp),
+///         Err(CommandError::Unavailable("No accepted edit to redo")),
+///         "nothing to redo"
+///     );
+/// }
 /// ```
 #[inline]
 pub fn dispatch(
@@ -613,25 +653,29 @@ pub fn dispatch(
 ///     WorkspaceState,
 ///     dispatch_with_appearance,
 /// };
-/// let mut editor = Editor::default();
-/// let mut state = WorkspaceState::default();
-/// let stamp = editor.stamp();
-/// assert_eq!(
-///     dispatch_with_appearance(
-///         &mut editor,
-///         &mut state,
-///         Command::RecoverSimulator,
-///         stamp,
-///         None
-///     ),
-///     Ok(CommandEffect::RecoverSimulator),
-///     "deferred recovery"
-/// );
-/// assert_eq!(
-///     dispatch_with_appearance(&mut editor, &mut state, Command::Redo, stamp, None),
-///     Err(CommandError::Unavailable("No accepted edit to redo")),
-///     "nothing to redo"
-/// );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(mut editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let mut state = WorkspaceState::default();
+///     let stamp = editor.stamp();
+///     assert_eq!(
+///         dispatch_with_appearance(
+///             &mut editor,
+///             &mut state,
+///             Command::RecoverSimulator,
+///             stamp,
+///             None
+///         ),
+///         Ok(CommandEffect::RecoverSimulator),
+///         "deferred recovery"
+///     );
+///     assert_eq!(
+///         dispatch_with_appearance(&mut editor, &mut state, Command::Redo, stamp, None),
+///         Err(CommandError::Unavailable("No accepted edit to redo")),
+///         "nothing to redo"
+///     );
+/// }
 /// ```
 #[inline]
 pub fn dispatch_with_appearance(
@@ -716,9 +760,26 @@ pub fn dispatch_with_appearance(
 /// # Examples
 ///
 /// ```rust
-/// use dashboard_configurator::workspace::{ShortcutAction, shortcut_action};
+/// use dashboard_configurator::workspace::{
+///     ShortcutAction,
+///     ShortcutContext,
+///     ShortcutModifiers,
+///     shortcut_action,
+/// };
 /// assert_eq!(
-///     shortcut_action("k", true, false, false, false, false, true),
+///     shortcut_action(
+///         "k",
+///         ShortcutModifiers {
+///             primary: true,
+///             shift: false,
+///             alt: false
+///         },
+///         ShortcutContext {
+///             repeat: false,
+///             composing: false,
+///             editable: true
+///         }
+///     ),
 ///     Some(ShortcutAction::Palette),
 ///     "open command palette"
 /// );
@@ -731,22 +792,111 @@ pub enum ShortcutAction {
     /// Redo accepted editor history outside text-editing controls.
     Redo,
 }
-/// Returns shortcut intent for `key` with platform `primary`, `shift` and `alt` modifiers, or None when not admitted.
+/// Active platform modifiers captured from the same key event.
 ///
-/// Rejects `repeat`/`composing` events; `editable` effective ancestry blocks Z history shortcuts but permits primary-K
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::workspace::{
+///     ShortcutAction,
+///     ShortcutContext,
+///     ShortcutModifiers,
+///     shortcut_action,
+/// };
+/// let mods = ShortcutModifiers {
+///     primary: true,
+///     shift: true,
+///     alt: false,
+/// };
+/// assert_eq!(
+///     shortcut_action("Z", mods, ShortcutContext::default()),
+///     Some(ShortcutAction::Redo),
+///     "shifted redo"
+/// );
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShortcutModifiers {
+    /// Control or Command is down.
+    pub primary: bool,
+    /// Shift selects redo instead of undo.
+    pub shift: bool,
+    /// Alt prevents a global shortcut.
+    pub alt: bool,
+}
+
+/// Key delivery and focus state supplied by the browser.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::workspace::{ShortcutContext, ShortcutModifiers, shortcut_action};
+/// let mods = ShortcutModifiers {
+///     primary: true,
+///     shift: false,
+///     alt: false,
+/// };
+/// let editing = ShortcutContext {
+///     editable: true,
+///     repeat: false,
+///     composing: false,
+/// };
+/// assert_eq!(shortcut_action("z", mods, editing), None, "text owns undo");
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShortcutContext {
+    /// The browser generated a repeat for a held key.
+    pub repeat: bool,
+    /// The input method is composing text.
+    pub composing: bool,
+    /// The target or an effective ancestor accepts text editing.
+    pub editable: bool,
+}
+
+/// Returns shortcut intent for `key` with active `modifiers` and delivery `context`, or None when not admitted.
+///
+/// Rejects repeat and composing events. Editable ancestry blocks Z history shortcuts but permits primary-K
 /// palette. The adapter supplies actual IME state and performs preventDefault only for an admitted intent.
 ///
 /// # Examples
 ///
 /// ```rust
-/// use dashboard_configurator::workspace::{ShortcutAction, shortcut_action};
+/// use dashboard_configurator::workspace::{
+///     ShortcutAction,
+///     ShortcutContext,
+///     ShortcutModifiers,
+///     shortcut_action,
+/// };
 /// assert_eq!(
-///     shortcut_action("z", true, true, false, false, false, false),
+///     shortcut_action(
+///         "z",
+///         ShortcutModifiers {
+///             primary: true,
+///             shift: true,
+///             alt: false
+///         },
+///         ShortcutContext {
+///             repeat: false,
+///             composing: false,
+///             editable: false
+///         }
+///     ),
 ///     Some(ShortcutAction::Redo),
 ///     "editor redo"
 /// );
 /// assert_eq!(
-///     shortcut_action("z", true, true, false, false, false, true),
+///     shortcut_action(
+///         "z",
+///         ShortcutModifiers {
+///             primary: true,
+///             shift: true,
+///             alt: false
+///         },
+///         ShortcutContext {
+///             repeat: false,
+///             composing: false,
+///             editable: true
+///         }
+///     ),
 ///     None,
 ///     "preserve text redo"
 /// );
@@ -755,13 +905,15 @@ pub enum ShortcutAction {
 #[inline]
 pub fn shortcut_action(
     key: &str,
-    primary: bool,
-    shift: bool,
-    alt: bool,
-    repeat: bool,
-    composing: bool,
-    editable: bool,
+    modifiers: ShortcutModifiers,
+    context: ShortcutContext,
 ) -> Option<ShortcutAction> {
+    let ShortcutModifiers { primary, shift, alt } = modifiers;
+    let ShortcutContext {
+        repeat,
+        composing,
+        editable,
+    } = context;
     if !primary || alt || repeat || composing {
         return None;
     }
@@ -1457,9 +1609,9 @@ mod focus_tests {
     /// Reports a changed default panel, mismatched target or incorrect placement check.
     #[test]
     fn workspace_commands_check_current_selection() -> Result<(), String> {
-        use crate::fixture_checks::{check, check_eq};
+        use crate::fixture_checks::{Checked as _, check, check_eq};
         use crate::transactions::Selection;
-        let mut editor = Editor::default();
+        let mut editor = Editor::try_default().checked()?;
         let mut workspace = WorkspaceState::default();
         check_eq!(workspace.active(), Workspace::Views);
         workspace.focus(TabKey::Previous);

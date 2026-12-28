@@ -6,11 +6,16 @@
 //! use dashboard_configurator::build_flash::BuildSelection;
 //! use dashboard_configurator::editor::Editor;
 //! let selection = BuildSelection::default();
-//! let prepared = selection.prepare(&Editor::default());
-//! assert!(
-//!     prepared.is_ok_and(|recipe| recipe.powershell().contains("Profile = 'stock'")),
-//!     "review the stock recipe offline"
-//! );
+//! let initial = Editor::try_default();
+//! assert!(initial.is_ok(), "default editor admitted");
+//! if let Ok(editor) = initial {
+//!     assert_eq!(editor.revision().get(), 0, "fresh editor");
+//!     let prepared = selection.prepare(&editor);
+//!     assert!(
+//!         prepared.is_ok_and(|recipe| recipe.powershell().contains("Profile = 'stock'")),
+//!         "review the stock recipe offline"
+//!     );
+//! }
 //! ```
 use dashboard_build_profiles::{ClockError, ClockSelection, CustomClock, Profile, ProfileId, ResolvedClock, Voltage};
 use dashboard_config::startup::{StartupProfile, StartupTheme};
@@ -193,6 +198,9 @@ pub struct BuildSelection {
 }
 impl Default for BuildSelection {
     /// Returns shared default options with custom mode off and 150 MHz/37.5 MHz/1.10 V text.
+    ///
+    /// Stock resolves to 150 MHz CPU and 37.5 MHz SPI. See
+    /// [`build_diagnostics_track_cached_content`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
     #[inline]
     fn default() -> Self {
         Self {
@@ -372,18 +380,22 @@ impl BuildSelection {
     /// ```rust
     /// use dashboard_configurator::build_flash::{BuildIssue, BuildSelection};
     /// use dashboard_configurator::editor::Editor;
-    /// let editor = Editor::default();
-    /// let mut selection = BuildSelection::default();
-    /// assert!(selection.prepare(&editor).is_ok(), "default ready");
-    /// assert!(selection.select("custom").is_ok(), "custom settings");
-    /// selection.cpu.set("-1");
-    /// assert!(
-    ///     matches!(
-    ///         selection.prepare(&editor),
-    ///         Err(BuildIssue::Integer("CPU frequency"))
-    ///     ),
-    ///     "unsigned Hz required"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let mut selection = BuildSelection::default();
+    ///     assert!(selection.prepare(&editor).is_ok(), "default ready");
+    ///     assert!(selection.select("custom").is_ok(), "custom settings");
+    ///     selection.cpu.set("-1");
+    ///     assert!(
+    ///         matches!(
+    ///             selection.prepare(&editor),
+    ///             Err(BuildIssue::Integer("CPU frequency"))
+    ///         ),
+    ///         "unsigned Hz required"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn prepare(
@@ -641,19 +653,23 @@ pub fn transfer_estimate(clock: &ResolvedClock) -> Option<TransferEstimate> {
 /// ```rust
 /// use dashboard_configurator::build_flash::{BuildRecipe, BuildSelection};
 /// use dashboard_configurator::editor::Editor;
-/// let editor = Editor::default();
-/// let prepared = BuildSelection::default().prepare(&editor);
-/// assert!(prepared.is_ok(), "accepted default project");
-/// if let Ok(recipe) = prepared {
-///     assert!(
-///         BuildRecipe::powershell(&recipe).contains("Profile = 'stock'"),
-///         "stock selection"
-///     );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let prepared = BuildSelection::default().prepare(&editor);
+///     assert!(prepared.is_ok(), "accepted default project");
+///     if let Ok(recipe) = prepared {
+///         assert!(
+///             BuildRecipe::powershell(&recipe).contains("Profile = 'stock'"),
+///             "stock selection"
+///         );
+///     }
 /// }
 /// ```
 pub struct BuildRecipe {
     /// Shared requested/resolved build options captured at recipe creation.
-    pub normalized: NormalizedBuildOptions,
+    normalized: NormalizedBuildOptions,
     /// Bounded accepted dashboard binary.
     eav: Vec<u8>,
     /// Encoded accepted startup profile, exactly 16 bytes.
@@ -664,6 +680,33 @@ pub struct BuildRecipe {
     toolchain: &'static str,
 }
 impl BuildRecipe {
+    /// Borrows the requested and resolved build options frozen with these accepted bytes.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::build_flash::{BuildRecipe, BuildSelection};
+    /// use dashboard_configurator::editor::Editor;
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let selection = BuildSelection::default();
+    ///     let prepared = selection.prepare(&editor);
+    ///     assert!(prepared.is_ok(), "stock recipe");
+    ///     if let Ok(recipe) = prepared {
+    ///         assert_eq!(
+    ///             Some(BuildRecipe::normalized(&recipe)),
+    ///             selection.normalized().ok().as_ref(),
+    ///             "captured options"
+    ///         );
+    ///     }
+    /// }
+    /// ```
+    #[must_use = "Read the captured state."]
+    #[inline]
+    pub const fn normalized(&self) -> &NormalizedBuildOptions { &self.normalized }
+
     /// Returns the frozen dashboard configuration bytes.
     ///
     /// # Examples
@@ -671,15 +714,19 @@ impl BuildRecipe {
     /// ```rust
     /// use dashboard_configurator::build_flash::{BuildRecipe, BuildSelection};
     /// use dashboard_configurator::editor::Editor;
-    /// let editor = Editor::default();
-    /// let prepared = BuildSelection::default().prepare(&editor);
-    /// assert!(prepared.is_ok(), "accepted default project");
-    /// if let Ok(recipe) = prepared {
-    ///     assert_eq!(
-    ///         editor.export_binary().as_deref(),
-    ///         Ok(BuildRecipe::config_bytes(&recipe)),
-    ///         "frozen dashboard"
-    ///     );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let prepared = BuildSelection::default().prepare(&editor);
+    ///     assert!(prepared.is_ok(), "accepted default project");
+    ///     if let Ok(recipe) = prepared {
+    ///         assert_eq!(
+    ///             editor.export_binary().as_deref(),
+    ///             Ok(BuildRecipe::config_bytes(&recipe)),
+    ///             "frozen dashboard"
+    ///         );
+    ///     }
     /// }
     /// ```
     #[must_use = "use the frozen dashboard bytes"]
@@ -693,15 +740,19 @@ impl BuildRecipe {
     /// ```rust
     /// use dashboard_configurator::build_flash::{BuildRecipe, BuildSelection};
     /// use dashboard_configurator::editor::Editor;
-    /// let editor = Editor::default();
-    /// let prepared = BuildSelection::default().prepare(&editor);
-    /// assert!(prepared.is_ok(), "accepted default project");
-    /// if let Ok(recipe) = prepared {
-    ///     assert_eq!(
-    ///         Some(*BuildRecipe::startup_bytes(&recipe)),
-    ///         editor.startup_profile().encode(),
-    ///         "encoded profile"
-    ///     );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let prepared = BuildSelection::default().prepare(&editor);
+    ///     assert!(prepared.is_ok(), "accepted default project");
+    ///     if let Ok(recipe) = prepared {
+    ///         assert_eq!(
+    ///             Some(*BuildRecipe::startup_bytes(&recipe)),
+    ///             editor.startup_profile().encode(),
+    ///             "encoded profile"
+    ///         );
+    ///     }
     /// }
     /// ```
     #[must_use = "use the frozen startup profile"]
@@ -715,15 +766,19 @@ impl BuildRecipe {
     /// ```rust
     /// use dashboard_configurator::build_flash::{BuildRecipe, BuildSelection};
     /// use dashboard_configurator::editor::Editor;
-    /// let editor = Editor::default();
-    /// let prepared = BuildSelection::default().prepare(&editor);
-    /// assert!(prepared.is_ok(), "accepted default project");
-    /// if let Ok(recipe) = prepared {
-    ///     assert_eq!(
-    ///         BuildRecipe::artwork_bytes(&recipe),
-    ///         None,
-    ///         "procedural splash"
-    ///     );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let prepared = BuildSelection::default().prepare(&editor);
+    ///     assert!(prepared.is_ok(), "accepted default project");
+    ///     if let Ok(recipe) = prepared {
+    ///         assert_eq!(
+    ///             BuildRecipe::artwork_bytes(&recipe),
+    ///             None,
+    ///             "procedural splash"
+    ///         );
+    ///     }
     /// }
     /// ```
     #[must_use = "check for attached artwork"]
@@ -738,15 +793,19 @@ impl BuildRecipe {
     /// use dashboard_config_tools::project::digest;
     /// use dashboard_configurator::build_flash::{BuildRecipe, BuildSelection};
     /// use dashboard_configurator::editor::Editor;
-    /// let editor = Editor::default();
-    /// let prepared = BuildSelection::default().prepare(&editor);
-    /// assert!(prepared.is_ok(), "accepted default project");
-    /// if let Ok(recipe) = prepared {
-    ///     assert_eq!(
-    ///         BuildRecipe::config_sha256(&recipe),
-    ///         digest(recipe.config_bytes()),
-    ///         "exact dashboard bytes"
-    ///     );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let prepared = BuildSelection::default().prepare(&editor);
+    ///     assert!(prepared.is_ok(), "accepted default project");
+    ///     if let Ok(recipe) = prepared {
+    ///         assert_eq!(
+    ///             BuildRecipe::config_sha256(&recipe),
+    ///             digest(recipe.config_bytes()),
+    ///             "exact dashboard bytes"
+    ///         );
+    ///     }
     /// }
     /// ```
     #[must_use = "compare the dashboard digest"]
@@ -761,15 +820,19 @@ impl BuildRecipe {
     /// use dashboard_config_tools::project::digest;
     /// use dashboard_configurator::build_flash::{BuildRecipe, BuildSelection};
     /// use dashboard_configurator::editor::Editor;
-    /// let editor = Editor::default();
-    /// let prepared = BuildSelection::default().prepare(&editor);
-    /// assert!(prepared.is_ok(), "accepted default project");
-    /// if let Ok(recipe) = prepared {
-    ///     assert_eq!(
-    ///         BuildRecipe::startup_sha256(&recipe),
-    ///         digest(recipe.startup_bytes()),
-    ///         "exact startup profile bytes"
-    ///     );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let prepared = BuildSelection::default().prepare(&editor);
+    ///     assert!(prepared.is_ok(), "accepted default project");
+    ///     if let Ok(recipe) = prepared {
+    ///         assert_eq!(
+    ///             BuildRecipe::startup_sha256(&recipe),
+    ///             digest(recipe.startup_bytes()),
+    ///             "exact startup profile bytes"
+    ///         );
+    ///     }
     /// }
     /// ```
     #[must_use = "compare the startup profile digest"]
@@ -783,15 +846,19 @@ impl BuildRecipe {
     /// ```rust
     /// use dashboard_configurator::build_flash::{BuildRecipe, BuildSelection};
     /// use dashboard_configurator::editor::Editor;
-    /// let editor = Editor::default();
-    /// let prepared = BuildSelection::default().prepare(&editor);
-    /// assert!(prepared.is_ok(), "accepted default project");
-    /// if let Ok(recipe) = prepared {
-    ///     assert_eq!(
-    ///         BuildRecipe::artwork_sha256(&recipe),
-    ///         None,
-    ///         "no artwork digest for a procedural theme"
-    ///     );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let prepared = BuildSelection::default().prepare(&editor);
+    ///     assert!(prepared.is_ok(), "accepted default project");
+    ///     if let Ok(recipe) = prepared {
+    ///         assert_eq!(
+    ///             BuildRecipe::artwork_sha256(&recipe),
+    ///             None,
+    ///             "no artwork digest for a procedural theme"
+    ///         );
+    ///     }
     /// }
     /// ```
     #[inline]
@@ -810,19 +877,23 @@ impl BuildRecipe {
     /// ```rust
     /// use dashboard_configurator::build_flash::{BuildIssue, BuildRecipe, BuildSelection};
     /// use dashboard_configurator::editor::Editor;
-    /// let editor = Editor::default();
-    /// let prepared = BuildSelection::default().prepare(&editor);
-    /// assert!(prepared.is_ok(), "default recipe");
-    /// if let Ok(recipe) = prepared {
-    ///     let mut profile = editor.startup_profile();
-    ///     profile.duration_ms = 10_001;
-    ///     assert!(
-    ///         matches!(
-    ///             BuildRecipe::with_startup(recipe, profile),
-    ///             Err(BuildIssue::Startup)
-    ///         ),
-    ///         "over ten seconds"
-    ///     );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let prepared = BuildSelection::default().prepare(&editor);
+    ///     assert!(prepared.is_ok(), "default recipe");
+    ///     if let Ok(recipe) = prepared {
+    ///         let mut profile = editor.startup_profile();
+    ///         profile.duration_ms = 10_001;
+    ///         assert!(
+    ///             matches!(
+    ///                 BuildRecipe::with_startup(recipe, profile),
+    ///                 Err(BuildIssue::Startup)
+    ///             ),
+    ///             "over ten seconds"
+    ///         );
+    ///     }
     /// }
     /// ```
     #[inline]
@@ -850,17 +921,21 @@ impl BuildRecipe {
     /// ```rust
     /// use dashboard_configurator::build_flash::{BuildRecipe, BuildSelection};
     /// use dashboard_configurator::editor::Editor;
-    /// let editor = Editor::default();
-    /// let prepared = BuildSelection::default().prepare(&editor);
-    /// assert!(prepared.is_ok(), "accepted default project");
-    /// if let Ok(recipe) = prepared {
-    ///     assert!(
-    ///         {
-    ///             let script = BuildRecipe::powershell(&recipe);
-    ///             script.contains("Profile = 'stock'") && !script.contains("@@EAV@@")
-    ///         },
-    ///         "stock selected, configuration substituted"
-    ///     );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let prepared = BuildSelection::default().prepare(&editor);
+    ///     assert!(prepared.is_ok(), "accepted default project");
+    ///     if let Ok(recipe) = prepared {
+    ///         assert!(
+    ///             {
+    ///                 let script = BuildRecipe::powershell(&recipe);
+    ///                 script.contains("Profile = 'stock'") && !script.contains("@@EAV@@")
+    ///             },
+    ///             "stock selected, configuration substituted"
+    ///         );
+    ///     }
     /// }
     /// ```
     #[must_use = "inspect the recipe before any manual build"]
@@ -987,7 +1062,7 @@ mod tests {
     /// Return an invalid catalogue, unresolved profile or mismatched script text.
     #[test]
     fn every_named_alias_is_exported_verbatim() -> Result<(), String> {
-        let editor = Editor::default();
+        let editor = Editor::try_default().checked()?;
         for profile in catalogue() {
             let mut selected = BuildSelection::default();
             selected.options.expert = profile.requires_expert;

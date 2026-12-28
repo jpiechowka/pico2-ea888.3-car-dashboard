@@ -38,8 +38,11 @@ fn address_is_strict_display_order() {
 }
 #[test]
 /// Enabling without a valid peer retains an invalid draft; address repair admits one undoable configuration.
-fn rejected_enable_is_repairable_and_one_undo_transaction() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn rejected_enable_is_repairable_and_one_undo_transaction() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     let original = editor.export_binary().unwrap();
     let mut ble = editor.preview().config().ble;
     ble.enabled = true;
@@ -70,11 +73,15 @@ fn rejected_enable_is_repairable_and_one_undo_transaction() {
     assert_eq!(editor.export_binary().unwrap(), original);
     assert_eq!(editor.redo(), Ok(editor.revision()));
     assert_eq!(editor.export_binary().unwrap(), accepted);
+    Ok(())
 }
 #[test]
 /// Repairing a peer or disabling BLE cannot silently discard a separate invalid timing draft.
-fn malformed_peer_and_timing_survive_other_repairs_and_disable() {
-    let mut e = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn malformed_peer_and_timing_survive_other_repairs_and_disable() -> Result<(), EditorError> {
+    let mut e = Editor::try_default()?;
     let initial = e.accepted_config_key();
     assert_eq!(
         e.set_raw(e.field_token(), RawField::Ble(BleField::Address), "bad".into()),
@@ -102,11 +109,15 @@ fn malformed_peer_and_timing_survive_other_repairs_and_disable() {
     );
     assert!(!e.has_invalid_draft());
     assert_eq!(e.preview().config().ble.poll_gap_ms, 10);
+    Ok(())
 }
 #[test]
 /// BLE fields are registry-searchable and complete projects preserve profile, peer address/type and settings.
-fn ble_fields_are_searchable_and_project_round_trip_preserves_selection() {
-    let mut e = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn ble_fields_are_searchable_and_project_round_trip_preserves_selection() -> Result<(), EditorError> {
+    let mut e = Editor::try_default()?;
     let ble = BleSettings {
         enabled: true,
         profile: BleProfile::ObdLinkCx,
@@ -124,6 +135,7 @@ fn ble_fields_are_searchable_and_project_round_trip_preserves_selection() {
         .unwrap();
     let decoded = dashboard_config_tools::project::Project::decode(&bytes).unwrap();
     assert_eq!(decode(decoded.dashboard_bytes()).unwrap().config().ble, ble);
+    Ok(())
 }
 
 /// Returns a synthetic enabled simulator for `profile` with a fixed random-static peer; creates no radio connection.

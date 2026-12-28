@@ -30,8 +30,10 @@ mod device_panel {
     ///
     /// Panics if the fixture cannot be admitted or any edit changes unrelated project state.
     #[test]
-    fn indicator_undo_keeps_custom_startup() {
-        let mut editor = Editor::default();
+    /// # Errors
+    /// Returns an error if the default editor cannot be initialized.
+    fn indicator_undo_keeps_custom_startup() -> Result<(), EditorError> {
+        let mut editor = Editor::try_default()?;
         assert_eq!(
             editor.startup_profile(),
             StartupProfile::DEFAULT,
@@ -77,6 +79,7 @@ mod device_panel {
                 .is_some_and(|current| Arc::ptr_eq(current, &artwork)),
             "history must retain the exact artwork and original reference"
         );
+        Ok(())
     }
 }
 
@@ -118,9 +121,12 @@ fn startup_is_an_accepted_undoable_project_edit_without_restarting_acquisition()
 #[test]
 /// Complete storage/import preserves startup atomically; dashboard-only import retains startup and failed/stale imports
 /// preserve history.
-fn project_import_and_storage_roundtrip_are_atomic_and_legacy_import_keeps_startup() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn project_import_and_storage_roundtrip_are_atomic_and_legacy_import_keeps_startup() -> Result<(), EditorError> {
     use dashboard_config_tools::project::ExportMode;
-    let mut source = Editor::default();
+    let mut source = Editor::try_default()?;
     let profile = StartupProfile {
         theme: StartupTheme::Sanic,
         ..StartupProfile::default()
@@ -130,7 +136,7 @@ fn project_import_and_storage_roundtrip_are_atomic_and_legacy_import_keeps_start
     let bytes = request.project().encode(ExportMode::Complete).unwrap();
     let restored = Editor::from_project_saved(&bytes, request.json()).unwrap();
     assert_eq!(restored.startup_profile(), profile);
-    let mut target = Editor::default();
+    let mut target = Editor::try_default()?;
     let token = target.begin_import().unwrap();
     assert_eq!(target.complete_project_import(token, &bytes), Ok(target.revision()));
     assert_eq!(target.startup_profile(), profile);
@@ -138,7 +144,7 @@ fn project_import_and_storage_roundtrip_are_atomic_and_legacy_import_keeps_start
     assert_eq!(target.startup_profile(), StartupProfile::default());
     assert_eq!(target.redo(), Ok(target.revision()));
     assert_eq!(target.startup_profile(), profile);
-    let binary = Editor::default().export_binary().unwrap();
+    let binary = Editor::try_default()?.export_binary().unwrap();
     let token = target.begin_import().unwrap();
     assert_eq!(
         target.complete_import(token, ImportFormat::Binary, &binary),
@@ -155,14 +161,18 @@ fn project_import_and_storage_roundtrip_are_atomic_and_legacy_import_keeps_start
         target.complete_project_import(token, &bytes),
         Err(EditorError::StaleToken)
     );
+    Ok(())
 }
 
 #[test]
 /// Prepared import requires a live token and blocks snapshots until accepted; saved envelope must match its exact
 /// prepared project.
-fn prepared_project_import_stays_blocked_until_current_admission_and_restores_envelope() {
-    let mut editor = Editor::default();
-    let mut source = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn prepared_project_import_stays_blocked_until_current_admission_and_restores_envelope() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
+    let mut source = Editor::try_default()?;
     assert_eq!(
         source.set_startup_profile(StartupProfile {
             theme: StartupTheme::BoostBro,
@@ -188,7 +198,10 @@ fn prepared_project_import_stays_blocked_until_current_admission_and_restores_en
     let save = editor.begin_save().unwrap();
     let restored = Editor::from_prepared_project_saved(save.project().clone(), save.json()).unwrap();
     assert_eq!(restored.startup_profile(), source.startup_profile());
-    assert!(Editor::from_prepared_project_saved(Editor::default().accepted_project().unwrap(), save.json()).is_err());
+    assert!(
+        Editor::from_prepared_project_saved(Editor::try_default()?.accepted_project().unwrap(), save.json()).is_err()
+    );
+    Ok(())
 }
 use std::sync::Arc;
 /// Returns landscape artwork with recipe `label` and an external original reference; valid GIF conversion/fixture
@@ -242,8 +255,11 @@ fn backed_artwork_in(
 #[test]
 /// Captured saves retain original pins beyond 32-entry history eviction; dropping the final owner releases backing
 /// without copying bytes.
-fn artwork_handles_follow_history_and_captured_save_without_original_arrays() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn artwork_handles_follow_history_and_captured_save_without_original_arrays() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     let first = backed_artwork("first");
     let original = Arc::downgrade(first.original_reference().unwrap());
     let token = editor.begin_import().unwrap();
@@ -281,13 +297,17 @@ fn artwork_handles_follow_history_and_captured_save_without_original_arrays() {
         Err(EditorError::StaleToken)
     );
     assert_eq!(editor.stamp(), before);
+    Ok(())
 }
 
 #[test]
 /// Artwork admission selects Custom; replacement/undo cannot revive old feedback or accept an obsolete worker token.
-fn actual_artwork_publication_scopes_feedback_and_stale_join_keeps_current_project() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn actual_artwork_publication_scopes_feedback_and_stale_join_keeps_current_project() -> Result<(), EditorError> {
     use dashboard_configurator::artwork_draft::ProjectFeedback;
-    let mut editor = Editor::default();
+    let mut editor = Editor::try_default()?;
     let art = backed_artwork("owned source");
     let token = editor.begin_import().unwrap();
     assert_eq!(
@@ -299,7 +319,7 @@ fn actual_artwork_publication_scopes_feedback_and_stale_join_keeps_current_proje
     assert_eq!(editor.startup_profile().theme, StartupTheme::Custom);
     assert_eq!(editor.startup_artwork().unwrap().identity(), art.identity());
     let pending = editor.begin_import().unwrap();
-    let replacement = Editor::default().accepted_project().unwrap();
+    let replacement = Editor::try_default()?.accepted_project().unwrap();
     editor.cancel_import(pending).unwrap();
     let current = editor.begin_import().unwrap();
     assert_eq!(
@@ -329,15 +349,19 @@ fn actual_artwork_publication_scopes_feedback_and_stale_join_keeps_current_proje
         "",
         "history restoration cannot revive an old operation result"
     );
+    Ok(())
 }
 
 #[test]
 /// Shape change keeps original/artwork handles but blocks snapshots until undo or matching splash override repairs
 /// admission.
-fn orientation_mismatch_retains_artwork_blocks_snapshots_and_undo_restores_exact_project() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn orientation_mismatch_retains_artwork_blocks_snapshots_and_undo_restores_exact_project() -> Result<(), EditorError> {
     use dashboard_config_tools::project::ExportMode;
     use dashboard_configurator::config::Orientation;
-    let mut e = Editor::default();
+    let mut e = Editor::try_default()?;
     let art = backed_artwork("retained");
     assert_eq!(e.set_artwork_if_current(e.stamp(), art.clone()), Ok(e.revision()));
     let before = e.export_project(ExportMode::ConvertedOnly).unwrap();
@@ -362,13 +386,17 @@ fn orientation_mismatch_retains_artwork_blocks_snapshots_and_undo_restores_exact
     assert_eq!(e.set_startup_profile(profile), Ok(e.revision()));
     assert!(!e.artwork_geometry_mismatch());
     assert!(e.accepted_project().is_ok());
+    Ok(())
 }
 
 #[test]
 /// Geometry changes retire conversion tokens, and even fresh callbacks cannot admit wrong-shape pixels.
-fn stale_geometry_conversion_cannot_replace_project() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn stale_geometry_conversion_cannot_replace_project() -> Result<(), EditorError> {
     use dashboard_configurator::config::Orientation;
-    let mut e = Editor::default();
+    let mut e = Editor::try_default()?;
     let token = e.begin_import().unwrap();
     let mut profile = e.startup_profile();
     profile.splash_orientation = Some(Orientation::Portrait);
@@ -384,14 +412,18 @@ fn stale_geometry_conversion_cannot_replace_project() {
             .is_err()
     );
     assert!(e.startup_artwork().is_none());
+    Ok(())
 }
 
 #[test]
 /// Matching reconversion admits a portrait project; undo restores the previous retained artwork and its mismatch before
 /// orientation undo.
-fn matching_reconversion_is_atomic_and_undo_keeps_the_retained_original() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn matching_reconversion_is_atomic_and_undo_keeps_the_retained_original() -> Result<(), EditorError> {
     use dashboard_configurator::config::{Geometry, Orientation};
-    let mut e = Editor::default();
+    let mut e = Editor::try_default()?;
     let old = backed_artwork("original");
     assert_eq!(e.set_artwork_if_current(e.stamp(), old.clone()), Ok(e.revision()));
     assert_eq!(e.apply(Edit::SetOrientation(Orientation::Portrait)), Ok(e.revision()));
@@ -408,17 +440,21 @@ fn matching_reconversion_is_atomic_and_undo_keeps_the_retained_original() {
     assert_eq!(e.undo(), Ok(e.revision()));
     assert!(!e.artwork_geometry_mismatch());
     assert!(e.accepted_project().is_ok());
+    Ok(())
 }
 
 #[test]
 /// Undo/Redo may repair artwork mismatch while exports remain blocked; raw/JSON/startup/import/pointer blockers still
 /// deny history mutation.
-fn history_commands_repair_retained_artwork_mismatch_without_admitting_exports() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn history_commands_repair_retained_artwork_mismatch_without_admitting_exports() -> Result<(), EditorError> {
     use dashboard_config::{Geometry, Orientation};
     use dashboard_config_tools::project::ExportMode;
     use dashboard_configurator::workspace::{Command, ExportFormat, WorkspaceState, dispatch};
 
-    let mut editor = Editor::default();
+    let mut editor = Editor::try_default()?;
     let mut workspace = WorkspaceState::default();
     let mut profile = editor.startup_profile();
     profile.splash_orientation = Some(Orientation::Portrait);
@@ -530,18 +566,22 @@ fn history_commands_repair_retained_artwork_mismatch_without_admitting_exports()
     assert_eq!(editor.startup_profile().splash_orientation, Some(Orientation::Portrait));
     assert_eq!(editor.startup_artwork().unwrap().identity(), portrait.identity());
     assert!(editor.accepted_project().is_ok());
+    Ok(())
 }
 
 #[test]
 /// Validated shared asset ownership preserves Arc bytes through history and matches raw decoding across
 /// time/shape/reduced-motion cases.
-fn validated_artwork_view_keeps_exact_pixels_timing_geometry_and_history() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn validated_artwork_view_keeps_exact_pixels_timing_geometry_and_history() -> Result<(), EditorError> {
     use dashboard_config::startup::{StartupProfile, StartupStatus};
     use dashboard_config::{Geometry, Orientation};
     use dashboard_configurator::preview::{Preview, PreviewError};
     use dashboard_configurator::simulator::ControlSimulator;
     for geometry in Geometry::ALL {
-        let mut editor = Editor::default();
+        let mut editor = Editor::try_default()?;
         let orientation = if geometry == Geometry::Portrait {
             Orientation::Portrait
         } else {
@@ -608,6 +648,7 @@ fn validated_artwork_view_keeps_exact_pixels_timing_geometry_and_history() {
             PreviewError::StartupAsset
         );
     }
+    Ok(())
 }
 
 #[test]

@@ -34,8 +34,11 @@ fn lock_promise_reports_failure_only_if_write_callback_has_not_completed() {
 }
 
 /// Returns the default editor with widget1 selected; fixture selection failures panic.
-fn selected() -> Editor {
-    let mut e = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn selected() -> Result<Editor, EditorError> {
+    let mut e = Editor::try_default()?;
     assert_eq!(
         e.select(Selection {
             view: 1,
@@ -43,7 +46,7 @@ fn selected() -> Editor {
         }),
         Ok(e.revision())
     );
-    e
+    Ok(e)
 }
 /// Returns `e`'s selected appearance with monochrome colors and three decimals;
 /// requires a clean selected widget and panics on failed fixture admission.
@@ -78,9 +81,12 @@ fn state(
 #[test]
 /// Each appearance scope changes only the independently enumerated visual allowlist, preserving
 /// hidden preferences and signed zero, and restores exact bytes in one undo/redo step.
-fn selected_view_all_change_only_the_explicit_allowlist_and_one_undo() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn selected_view_all_change_only_the_explicit_allowlist_and_one_undo() -> Result<(), EditorError> {
     for scope in AppearanceScope::ALL {
-        let mut e = selected();
+        let mut e = selected()?;
         let mut config = e.preview().config().clone();
         for w in &mut config.widgets {
             w.gauge.expand = true;
@@ -149,6 +155,7 @@ fn selected_view_all_change_only_the_explicit_allowlist_and_one_undo() {
         assert_eq!(e.redo(), Ok(e.revision()));
         assert_eq!(e.export_binary().unwrap(), after);
     }
+    Ok(())
 }
 
 #[test]
@@ -181,7 +188,7 @@ fn capabilities_use_the_resulting_style_and_preserve_unsupported_preferences() {
             s.graph = false;
             s.average = false;
             s.extrema = false;
-            s.trend = false;
+            s.trend = false.into();
             let request = e.appearance_request(AppearanceScope::Selected, s, e.stamp()).unwrap();
             let preview = e.appearance_preview(request).unwrap();
             let omissions = if kind.is_numeric() {
@@ -259,8 +266,11 @@ fn all_64_widgets_are_one_transaction_and_noop_is_explicit() {
 #[test]
 /// A valid palette conflicting with a retained band fails atomically without creating a draft or invalidating the save
 /// token.
-fn color_band_conflict_rejects_without_publishing_a_draft_or_retiring_save() {
-    let mut e = selected();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn color_band_conflict_rejects_without_publishing_a_draft_or_retiring_save() -> Result<(), EditorError> {
+    let mut e = selected()?;
     let mut c = e.preview().config().clone();
     c.widgets[0].colors = WidgetColors::default();
     c.widgets[0]
@@ -301,17 +311,21 @@ fn color_band_conflict_rejects_without_publishing_a_draft_or_retiring_save() {
     assert_eq!(state(&e), before);
     assert!(!e.has_invalid_draft());
     assert!(e.save_is_current(save.token()));
+    Ok(())
 }
 
 #[test]
 /// Appearance operations respect editor owner, pending JSON/raw state and pointer/import leases without clearing
 /// blockers.
-fn stale_owner_pending_json_raw_pointer_and_import_cannot_apply_or_copy() {
-    let mut e = selected();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn stale_owner_pending_json_raw_pointer_and_import_cannot_apply_or_copy() -> Result<(), EditorError> {
+    let mut e = selected()?;
     let request = e
         .appearance_request(AppearanceScope::Selected, changed(&e), e.stamp())
         .unwrap();
-    let mut replacement = selected();
+    let mut replacement = selected()?;
     let before = state(&replacement);
     assert!(replacement.apply(Edit::ApplyAppearance(request)).is_err());
     assert_eq!(state(&replacement), before);
@@ -343,13 +357,17 @@ fn stale_owner_pending_json_raw_pointer_and_import_cannot_apply_or_copy() {
     assert_eq!(e.selected_appearance(stamp), Err(EditorError::InvalidDraft));
     assert!(e.apply(Edit::ApplyAppearance(request)).is_err());
     assert_eq!(e.raw_fields()[0].text, "-");
+    Ok(())
 }
 
 #[test]
 /// Palette snapshots round-trip RGB565 colors and deny unsupported fields/styles/malformed colors.
-fn palettes_and_snapshot_wire_are_quantized_strict_and_have_no_excluded_fields() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn palettes_and_snapshot_wire_are_quantized_strict_and_have_no_excluded_fields() -> Result<(), EditorError> {
     assert_eq!(ColorPalette::Default.colors(), WidgetColors::default());
-    let e = selected();
+    let e = selected()?;
     for palette in ColorPalette::ALL {
         let mut s = changed(&e);
         s.colors = palette.colors();
@@ -366,13 +384,17 @@ fn palettes_and_snapshot_wire_are_quantized_strict_and_have_no_excluded_fields()
         assert!(serde_json::from_str::<AppearanceSnapshot>(&text.replace("Numeric", "Exploit")).is_err());
         assert!(serde_json::from_str::<AppearanceSnapshot>(&text.replace("#FFFFFF", "bad-color")).is_err());
     }
+    Ok(())
 }
 
 #[test]
 /// Preset names obey printable-ASCII/32-byte rules;16-record capacity, duplicates and invalid imports preserve prior
 /// memory.
-fn bounded_preset_import_names_capacity_duplicate_and_invalid_restore() {
-    let e = selected();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn bounded_preset_import_names_capacity_duplicate_and_invalid_restore() -> Result<(), EditorError> {
+    let e = selected()?;
     let s = changed(&e);
     let mut store = PresetStore::restore(Ok(None));
     for name in ["", " ", "é", "bad\nname", &"x".repeat(33)] {
@@ -405,13 +427,17 @@ fn bounded_preset_import_names_capacity_duplicate_and_invalid_restore() {
     let mut fresh = PresetStore::restore(Ok(None));
     fresh.add(long_name, s).unwrap();
     fresh.import(&fresh.export().unwrap()).unwrap();
+    Ok(())
 }
 
 #[test]
 /// Conflict observations, write failures, memory edits and cancellation retire stale writes while retaining usable
 /// preset records.
-fn storage_conflict_failed_save_and_stale_completion_preserve_memory() {
-    let e = selected();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn storage_conflict_failed_save_and_stale_completion_preserve_memory() -> Result<(), EditorError> {
+    let e = selected()?;
     let s = changed(&e);
     let mut store = PresetStore::restore(Ok(None));
     store.add("Mine", s).unwrap();
@@ -452,13 +478,17 @@ fn storage_conflict_failed_save_and_stale_completion_preserve_memory() {
     assert!(!store.save_is_current(&request));
     assert_eq!(store.check_write(&request, None), Err(PresetError::Stale));
     assert_eq!(store.finish_save(&request, Ok(())), Err(PresetError::Stale));
+    Ok(())
 }
 
 #[test]
 /// Copy/preview commands return typed frozen effects without editing; explicit Apply changes state and retires old
 /// offers.
-fn palette_copy_and_preview_produce_actual_typed_authority_without_editing() {
-    let mut e = selected();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn palette_copy_and_preview_produce_actual_typed_authority_without_editing() -> Result<(), EditorError> {
+    let mut e = selected()?;
     let before = state(&e);
     let mut workspace = WorkspaceState::default();
     let stamp = e.stamp();
@@ -490,12 +520,16 @@ fn palette_copy_and_preview_produce_actual_typed_authority_without_editing() {
     assert!(
         dispatch_with_appearance(&mut e, &mut workspace, Command::CopyAppearance, stamp, Some(copy_offer)).is_err()
     );
+    Ok(())
 }
 
 #[test]
 /// Copy does not silently select clipboard; explicit source/palette changes invalidate prior staged confirmations.
-fn explicit_source_choices_retire_old_offers_and_confirmations() {
-    let e = selected();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn explicit_source_choices_retire_old_offers_and_confirmations() -> Result<(), EditorError> {
+    let e = selected()?;
     let mut session = AppearanceSession::default();
     let original = session.offer(&e, e.stamp());
     assert_eq!(original.snapshot(), e.selected_appearance(e.stamp()).ok());
@@ -519,7 +553,7 @@ fn explicit_source_choices_retire_old_offers_and_confirmations() {
     session.choose(AppearanceSource::Selected, None).unwrap();
     assert_eq!(session.request(), None);
     assert!(!session.is_current(offer));
-    let mut no_selection = Editor::default();
+    let mut no_selection = Editor::try_default()?;
     assert_eq!(session.offer(&no_selection, no_selection.stamp()).snapshot(), None);
     assert_eq!(
         no_selection.select(Selection {
@@ -529,13 +563,17 @@ fn explicit_source_choices_retire_old_offers_and_confirmations() {
         Ok(no_selection.revision())
     );
     assert!(session.offer(&no_selection, no_selection.stamp()).snapshot().is_some());
+    Ok(())
 }
 
 #[test]
 /// Exact32KiB preset input is accepted; excess bytes, duplicate/unknown fields, invalid snapshots and record overflow
 /// reject atomically.
-fn exact_wire_limit_duplicate_fields_and_full_record_capacity_are_atomic() {
-    let e = selected();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn exact_wire_limit_duplicate_fields_and_full_record_capacity_are_atomic() -> Result<(), EditorError> {
+    let e = selected()?;
     let snapshot = changed(&e);
     let mut store = PresetStore::restore(Ok(None));
     store.add(&"x".repeat(32), snapshot).unwrap();
@@ -576,13 +614,17 @@ fn exact_wire_limit_duplicate_fields_and_full_record_capacity_are_atomic() {
     let duplicate = serde_json::json!({"version":1,"records":[record.clone(),record]}).to_string();
     assert_eq!(store.import(&duplicate), Err(PresetError::DuplicateName));
     assert_eq!(store.export().unwrap(), before);
+    Ok(())
 }
 
 #[test]
 /// Parsed valid/invalid pending JSON blocks appearance; discarded inspection epochs and changed selection cannot reuse
 /// requests.
-fn parsed_valid_and_invalid_json_and_retired_inspection_epochs_reject_appearance() {
-    let mut e = selected();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn parsed_valid_and_invalid_json_and_retired_inspection_epochs_reject_appearance() -> Result<(), EditorError> {
+    let mut e = selected()?;
     let snapshot = changed(&e);
     let request = e
         .appearance_request(AppearanceScope::AllWidgets, snapshot, e.stamp())
@@ -628,12 +670,16 @@ fn parsed_valid_and_invalid_json_and_retired_inspection_epochs_reject_appearance
     let before = state(&e);
     assert!(e.apply(Edit::ApplyAppearance(request)).is_err());
     assert_eq!(state(&e), before);
+    Ok(())
 }
 
 #[test]
 /// Invalid decimal/contrast snapshots reject before mutation, and applying to an empty view is an explicit no-op.
-fn invalid_typed_snapshot_and_empty_view_have_no_editor_effects() {
-    let mut e = selected();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn invalid_typed_snapshot_and_empty_view_have_no_editor_effects() -> Result<(), EditorError> {
+    let mut e = selected()?;
     let before = state(&e);
     let mut snapshot = changed(&e);
     snapshot.decimals = 4;
@@ -651,7 +697,7 @@ fn invalid_typed_snapshot_and_empty_view_have_no_editor_effects() {
     assert_eq!(state(&e), before);
     assert_eq!(e.apply(Edit::AddView { name: "Empty".into() }), Ok(e.revision()));
     let request = e
-        .appearance_request(AppearanceScope::ThisView, changed(&selected()), e.stamp())
+        .appearance_request(AppearanceScope::ThisView, changed(&selected()?), e.stamp())
         .unwrap();
     let preview = e.appearance_preview(request).unwrap();
     assert_eq!(preview.target_count, 0);
@@ -659,12 +705,16 @@ fn invalid_typed_snapshot_and_empty_view_have_no_editor_effects() {
     let before = state(&e);
     assert_eq!(e.apply(Edit::ApplyAppearance(request)), Ok(e.revision()));
     assert_eq!(state(&e), before);
+    Ok(())
 }
 
 #[test]
 /// Denied reload clears the saved-status claim while preserving in-memory preset export.
-fn failed_explicit_reload_marks_storage_failed_without_losing_memory_records() {
-    let e = selected();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn failed_explicit_reload_marks_storage_failed_without_losing_memory_records() -> Result<(), EditorError> {
+    let e = selected()?;
     let mut store = PresetStore::restore(Ok(None));
     store.add("Mine", changed(&e)).unwrap();
     let request = store.begin_save().unwrap();
@@ -673,18 +723,22 @@ fn failed_explicit_reload_marks_storage_failed_without_losing_memory_records() {
     assert!(store.reload(Err(StorageFailure::Denied)).is_err());
     assert_eq!(store.status(), PresetStatus::Failed(StorageFailure::Denied));
     assert_eq!(store.export().unwrap(), before);
+    Ok(())
 }
 
 #[test]
 /// Old command offers cannot mint fresh targets after JSON Discard even when editor stamp/session remain equal.
-fn captured_appearance_commands_cannot_acquire_post_discard_candidate_authority() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn captured_appearance_commands_cannot_acquire_post_discard_candidate_authority() -> Result<(), EditorError> {
     for command in [
         Command::CopyAppearance,
         Command::ApplyAppearance(AppearanceScope::Selected),
         Command::ApplyAppearance(AppearanceScope::ThisView),
         Command::ApplyAppearance(AppearanceScope::AllWidgets),
     ] {
-        let mut e = selected();
+        let mut e = selected()?;
         let handle = e.open_json().unwrap();
         let stamp = e.stamp();
         let session = AppearanceSession::default();
@@ -710,12 +764,16 @@ fn captured_appearance_commands_cannot_acquire_post_discard_candidate_authority(
         );
         assert_eq!(state(&e), before);
     }
+    Ok(())
 }
 
 #[test]
 /// Malformed/oversized reloads preserve records but mark storage unavailable and retire prior pending writes.
-fn failed_reload_observations_retire_saved_status_and_old_write_authority() {
-    let e = selected();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn failed_reload_observations_retire_saved_status_and_old_write_authority() -> Result<(), EditorError> {
+    let e = selected()?;
     let mut original = PresetStore::restore(Ok(None));
     original.add("Mine", changed(&e)).unwrap();
     let valid = original.export().unwrap();
@@ -746,13 +804,17 @@ fn failed_reload_observations_retire_saved_status_and_old_write_authority() {
             }
         }
     }
+    Ok(())
 }
 
 #[test]
 /// Denied explicit replacement observation uses the actual producer, preserves presets and rejects outstanding write
 /// authority.
-fn denied_replace_observation_uses_the_real_producer_and_preserves_presets() {
-    let e = selected();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn denied_replace_observation_uses_the_real_producer_and_preserves_presets() -> Result<(), EditorError> {
+    let e = selected()?;
     let mut original = PresetStore::restore(Ok(None));
     original.add("Mine", changed(&e)).unwrap();
     let valid = original.export().unwrap();
@@ -775,15 +837,19 @@ fn denied_replace_observation_uses_the_real_producer_and_preserves_presets() {
             assert_eq!(store.check_write(&request, Some(&valid)), Err(PresetError::Stale));
         }
     }
+    Ok(())
 }
 
 #[test]
 /// Closing current preview returns its original scope; stale close/focus return cannot affect a changed source or newer
 /// preview.
-fn closing_preview_returns_original_scope_and_retires_stale_focus_returns() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn closing_preview_returns_original_scope_and_retires_stale_focus_returns() -> Result<(), EditorError> {
     for applied in [false, true] {
         for scope in AppearanceScope::ALL {
-            let mut e = selected();
+            let mut e = selected()?;
             let mut session = AppearanceSession::default();
             session.choose(AppearanceSource::Preset(changed(&e)), None).unwrap();
             let offer = session.offer(&e, e.stamp());
@@ -808,7 +874,7 @@ fn closing_preview_returns_original_scope_and_retires_stale_focus_returns() {
             assert_eq!(session.request(), Some(newer));
         }
     }
-    let e = selected();
+    let e = selected()?;
     let mut session = AppearanceSession::default();
     let offer = session.offer(&e, e.stamp());
     let old = offer.request(AppearanceScope::Selected).unwrap();
@@ -819,4 +885,5 @@ fn closing_preview_returns_original_scope_and_retires_stale_focus_returns() {
     assert_eq!(session.close_preview(old, offer), Err(PresetError::Stale));
     assert_eq!(session.request(), Some(newer));
     assert!(!session.can_return_focus(offer));
+    Ok(())
 }

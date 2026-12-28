@@ -8,12 +8,16 @@
 //!
 //! ```rust
 //! use dashboard_configurator::editor::{Editor, RawField};
-//! let mut editor = Editor::default();
-//! let field = RawField::ControlHoldMilliseconds;
-//! let changed = editor.set_raw(editor.field_token(), field, "?".into());
-//! assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
-//! assert!(editor.has_invalid_draft(), "incomplete input");
-//! assert_eq!(editor.history_len(), (0, 0), "no accepted edit");
+//! let initial = Editor::try_default();
+//! assert!(initial.is_ok(), "default editor admitted");
+//! if let Ok(mut editor) = initial {
+//!     assert_eq!(editor.revision().get(), 0, "fresh editor");
+//!     let field = RawField::ControlHoldMilliseconds;
+//!     let changed = editor.set_raw(editor.field_token(), field, "?".into());
+//!     assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
+//!     assert!(editor.has_invalid_draft(), "incomplete input");
+//!     assert_eq!(editor.history_len(), (0, 0), "no accepted edit");
+//! }
 //! ```
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
@@ -75,7 +79,7 @@ use crate::appearance_presets::{
     AppearanceSnapshot,
     apply_snapshot,
 };
-use crate::json_input::{JsonDraft, JsonPhase, JsonState};
+use crate::json_input::{JsonDraft, JsonPhase, ParsedCandidate};
 pub use crate::json_input::{JsonDraftHandle, JsonParseToken};
 use crate::orientation::repack_changed_views;
 use crate::rejections::Draft;
@@ -108,12 +112,15 @@ static NEXT_EDITOR: AtomicUsize = AtomicUsize::new(1);
 ///
 /// ```rust
 /// use dashboard_configurator::editor::{Editor, Revision};
-/// let editor = Editor::default();
-/// assert_eq!(
-///     Revision::get(editor.revision()),
-///     0,
-///     "initial action revision"
-/// );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(editor) = initial {
+///     assert_eq!(
+///         Revision::get(editor.revision()),
+///         0,
+///         "initial action revision"
+///     );
+/// }
 /// ```
 pub struct Revision(
     /// Monotonically issued generation; zero is initial state.
@@ -127,8 +134,11 @@ impl Revision {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, Revision};
-    /// let editor = Editor::default();
-    /// assert_eq!(Revision::get(editor.revision()), 0, "before the first edit");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(Revision::get(editor.revision()), 0, "before the first edit");
+    /// }
     /// ```
     #[must_use = "read the revision number"]
     #[inline]
@@ -138,20 +148,34 @@ impl Revision {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Owner and revision cannot be supplied by a caller.
 /// ```compile_fail,E0616
-/// let mut stamp = dashboard_configurator::editor::Editor::default().stamp();
-/// stamp.owner = 1;
+/// use dashboard_configurator::editor::Editor;
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let mut stamp = editor.stamp();
+///     stamp.owner = 1;
+/// }
 /// ```
 ///
 /// # Examples
 ///
 /// ```rust
 /// use dashboard_configurator::editor::{Editor, EditorStamp};
-/// let editor = Editor::default();
-/// let own = editor.stamp();
-/// assert!(
-///     !EditorStamp::eq(&own, &Editor::default().stamp()),
-///     "independent editors"
-/// );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// let separate = Editor::try_default();
+/// assert!(separate.is_ok(), "independent editor admitted");
+/// if let Ok(editor) = initial
+///     && let Ok(another_editor) = separate
+/// {
+///     assert_ne!(editor.stamp(), another_editor.stamp(), "distinct owners");
+///     let own = editor.stamp();
+///     assert!(
+///         !EditorStamp::eq(&own, &another_editor.stamp()),
+///         "independent editors"
+///     );
+/// }
 /// ```
 pub struct EditorStamp {
     /// Private editor instance identity; replacement editors never reuse it.
@@ -167,15 +191,19 @@ pub struct EditorStamp {
 ///
 /// ```rust
 /// use dashboard_configurator::editor::{AcceptedConfigKey, Editor, RawField};
-/// let mut editor = Editor::default();
-/// let key = editor.accepted_config_key();
-/// let field = RawField::ControlHoldMilliseconds;
-/// let changed = editor.set_raw(editor.field_token(), field, "?".into());
-/// assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
-/// assert!(
-///     AcceptedConfigKey::eq(&editor.accepted_config_key(), &key),
-///     "failed edit does not replace accepted proof"
-/// );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(mut editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let key = editor.accepted_config_key();
+///     let field = RawField::ControlHoldMilliseconds;
+///     let changed = editor.set_raw(editor.field_token(), field, "?".into());
+///     assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
+///     assert!(
+///         AcceptedConfigKey::eq(&editor.accepted_config_key(), &key),
+///         "failed edit does not replace accepted proof"
+///     );
+/// }
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AcceptedConfigKey {
@@ -192,15 +220,19 @@ pub struct AcceptedConfigKey {
 ///
 /// ```rust
 /// use dashboard_configurator::editor::{ActionBlock, Editor, RawField};
-/// let mut editor = Editor::default();
-/// let field = RawField::ControlHoldMilliseconds;
-/// let changed = editor.set_raw(editor.field_token(), field, "?".into());
-/// assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
-/// assert_eq!(
-///     editor.action_readiness().block,
-///     Some(ActionBlock::InvalidDraft),
-///     "repair first"
-/// );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(mut editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let field = RawField::ControlHoldMilliseconds;
+///     let changed = editor.set_raw(editor.field_token(), field, "?".into());
+///     assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
+///     assert_eq!(
+///         editor.action_readiness().block,
+///         Some(ActionBlock::InvalidDraft),
+///         "repair first"
+///     );
+/// }
 /// ```
 pub enum ActionBlock {
     /// Raw/rejected edits or required artwork geometry repair remain unresolved.
@@ -242,15 +274,19 @@ impl From<ActionBlock> for EditorError {
 ///
 /// ```rust
 /// use dashboard_configurator::editor::{ActionReadiness, Editor};
-/// let editor = Editor::default();
-/// assert_eq!(
-///     editor.action_readiness(),
-///     ActionReadiness {
-///         stamp: editor.stamp(),
-///         block: None
-///     },
-///     "initially ready"
-/// );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     assert_eq!(
+///         editor.action_readiness(),
+///         ActionReadiness {
+///             stamp: editor.stamp(),
+///             block: None
+///         },
+///         "initially ready"
+///     );
+/// }
 /// ```
 pub struct ActionReadiness {
     /// Editor owner/action revision at inspection time.
@@ -266,9 +302,13 @@ pub struct ActionReadiness {
 ///
 /// ```rust
 /// use dashboard_configurator::editor::{Editor,InspectionTarget,InspectionOwner};
-/// let editor=Editor::default();
-/// let root:Result<InspectionTarget,_>=editor.object_inspection_target(InspectionOwner::Root);
-/// assert!(matches!(root,Ok(target) if editor.inspect(target).is_ok_and(|location|location.view_index.is_none())),"root location");
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let root:Result<InspectionTarget,_>=editor.object_inspection_target(InspectionOwner::Root);
+///     assert!(matches!(root,Ok(target) if editor.inspect(target).is_ok_and(|location|location.view_index.is_none())),"root location");
+/// }
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InspectionTarget {
@@ -308,15 +348,19 @@ enum InspectionKey {
 ///
 /// ```rust
 /// use dashboard_configurator::editor::{Editor, InspectionOwner};
-/// let editor = Editor::default();
-/// let first = editor.object_inspection_target(InspectionOwner::View { index: 0 });
-/// assert_eq!(
-///     first
-///         .and_then(|target| editor.inspect(target))
-///         .map(|view| view.view_index),
-///     Ok(Some(0)),
-///     "first view"
-/// );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let first = editor.object_inspection_target(InspectionOwner::View { index: 0 });
+///     assert_eq!(
+///         first
+///             .and_then(|target| editor.inspect(target))
+///             .map(|view| view.view_index),
+///         Ok(Some(0)),
+///         "first view"
+///     );
+/// }
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InspectionOwner {
@@ -346,10 +390,14 @@ pub enum InspectionOwner {
 ///
 /// ```rust
 /// use dashboard_configurator::editor::{Editor,ResolvedInspection,InspectionOwner};
-/// let editor=Editor::default();
-/// let root=editor.object_inspection_target(InspectionOwner::Root);
-/// let location:Result<ResolvedInspection,_>=root.and_then(|target|editor.inspect(target));
-/// assert!(matches!(location,Ok(value) if value.id_lookup_unambiguous),"root is unique");
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let root=editor.object_inspection_target(InspectionOwner::Root);
+///     let location:Result<ResolvedInspection,_>=root.and_then(|target|editor.inspect(target));
+///     assert!(matches!(location,Ok(value) if value.id_lookup_unambiguous),"root is unique");
+/// }
 /// ```
 pub struct ResolvedInspection {
     /// Indexed view owner, absent for targets without one.
@@ -378,10 +426,14 @@ impl ResolvedInspection {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor,ResolvedInspection,InspectionOwner};
-    /// let editor=Editor::default();
-    /// let root=editor.object_inspection_target(InspectionOwner::Root);
-    /// let location=root.and_then(|target|editor.inspect(target));
-    /// assert!(matches!(location,Ok(value) if ResolvedInspection::display_location(&value)=="Configuration"),"root label");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let root=editor.object_inspection_target(InspectionOwner::Root);
+    ///     let location=root.and_then(|target|editor.inspect(target));
+    ///     assert!(matches!(location,Ok(value) if ResolvedInspection::display_location(&value)=="Configuration"),"root label");
+    /// }
     /// ```
     #[must_use = "present the resolved field location"]
     #[inline]
@@ -417,15 +469,19 @@ impl ResolvedInspection {
 ///
 /// ```rust
 /// use dashboard_configurator::editor::{Editor, Selection};
-/// let editor = Editor::default();
-/// assert_eq!(
-///     editor.selection(),
-///     Selection {
-///         view: 1,
-///         widget: None
-///     },
-///     "initial selection"
-/// );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     assert_eq!(
+///         editor.selection(),
+///         Selection {
+///             view: 1,
+///             widget: None
+///         },
+///         "initial selection"
+///     );
+/// }
 /// ```
 pub struct Selection {
     /// Existing unique view ID.
@@ -441,15 +497,19 @@ pub struct Selection {
 ///
 /// ```rust
 /// use dashboard_configurator::editor::{Editor, FieldToken, RawField};
-/// let mut editor = Editor::default();
-/// let before = editor.field_token();
-/// let field = RawField::ControlHoldMilliseconds;
-/// let changed = editor.set_raw(editor.field_token(), field, "?".into());
-/// assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
-/// assert!(
-///     !FieldToken::eq(&editor.field_token(), &before),
-///     "retire stale callbacks"
-/// );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(mut editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let before = editor.field_token();
+///     let field = RawField::ControlHoldMilliseconds;
+///     let changed = editor.set_raw(editor.field_token(), field, "?".into());
+///     assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
+///     assert!(
+///         !FieldToken::eq(&editor.field_token(), &before),
+///         "retire stale callbacks"
+///     );
+/// }
 /// ```
 pub struct FieldToken {
     /// Issuing editor identity.
@@ -465,13 +525,17 @@ pub struct FieldToken {
 ///
 /// ```rust
 /// use dashboard_configurator::editor::{Editor, PointerTarget, PointerToken};
-/// let mut editor = Editor::default();
-/// let token = editor.begin_pointer(7, PointerTarget::Widget(1));
-/// assert_eq!(
-///     token.map(PointerToken::target),
-///     Ok(PointerTarget::Widget(1)),
-///     "gesture owner"
-/// );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(mut editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let token = editor.begin_pointer(7, PointerTarget::Widget(1));
+///     assert_eq!(
+///         token.map(PointerToken::target),
+///         Ok(PointerTarget::Widget(1)),
+///         "gesture owner"
+///     );
+/// }
 /// ```
 pub enum PointerTarget {
     /// Move/resize an existing widget.
@@ -493,13 +557,17 @@ pub enum PointerTarget {
 ///
 /// ```rust
 /// use dashboard_configurator::editor::{Editor, PointerTarget, PointerToken};
-/// let mut editor = Editor::default();
-/// let token = editor.begin_pointer(7, PointerTarget::Widget(1));
-/// assert_eq!(
-///     token.map(PointerToken::pointer_id),
-///     Ok(7_i32),
-///     "pointer identity"
-/// );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(mut editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let token = editor.begin_pointer(7, PointerTarget::Widget(1));
+///     assert_eq!(
+///         token.map(PointerToken::pointer_id),
+///         Ok(7_i32),
+///         "pointer identity"
+///     );
+/// }
 /// ```
 pub struct PointerToken {
     /// Issuing editor identity.
@@ -523,9 +591,13 @@ impl PointerToken {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor,PointerTarget,PointerToken};
-    /// let mut editor=Editor::default();
-    /// let token=editor.begin_pointer(7,PointerTarget::Widget(1));
-    /// assert!(matches!(token,Ok(gesture) if PointerToken::pointer_id(gesture)==7_i32),"gesture binding");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let token=editor.begin_pointer(7,PointerTarget::Widget(1));
+    ///     assert!(matches!(token,Ok(gesture) if PointerToken::pointer_id(gesture)==7_i32),"gesture binding");
+    /// }
     /// ```
     #[must_use = "match the pointer event"]
     #[inline]
@@ -537,9 +609,13 @@ impl PointerToken {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor,PointerTarget,PointerToken};
-    /// let mut editor=Editor::default();
-    /// let token=editor.begin_pointer(7,PointerTarget::Widget(1));
-    /// assert!(matches!(token,Ok(gesture) if PointerToken::target(gesture)==PointerTarget::Widget(1)),"gesture binding");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let token=editor.begin_pointer(7,PointerTarget::Widget(1));
+    ///     assert!(matches!(token,Ok(gesture) if PointerToken::target(gesture)==PointerTarget::Widget(1)),"gesture binding");
+    /// }
     /// ```
     #[must_use = "keep the original gesture target"]
     #[inline]
@@ -553,9 +629,13 @@ impl PointerToken {
 ///
 /// ```rust
 /// use dashboard_configurator::editor::{Editor,ImportToken};
-/// let mut editor=Editor::default();
-/// let import:Result<ImportToken,_>=editor.begin_import();
-/// assert!(matches!(import,Ok(token) if editor.import_is_current(token)),"current request");
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(mut editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let import:Result<ImportToken,_>=editor.begin_import();
+///     assert!(matches!(import,Ok(token) if editor.import_is_current(token)),"current request");
+/// }
 /// ```
 pub struct ImportToken {
     /// Issuing editor identity.
@@ -573,10 +653,15 @@ pub struct ImportToken {
 ///
 /// ```rust
 /// use dashboard_configurator::editor::{Editor, EditorError, ImportFormat};
-/// let mut editor = Editor::default();
-/// let import = editor.begin_import();
-/// let result = import.and_then(|token| editor.complete_import(token, ImportFormat::Json, b"{"));
-/// assert!(matches!(result, Err(EditorError::Codec(_))), "invalid JSON");
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(mut editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let import = editor.begin_import();
+///     let result =
+///         import.and_then(|token| editor.complete_import(token, ImportFormat::Json, b"{"));
+///     assert!(matches!(result, Err(EditorError::Codec(_))), "invalid JSON");
+/// }
 /// ```
 pub enum ImportFormat {
     /// Complete versioned project archive.
@@ -594,9 +679,13 @@ pub enum ImportFormat {
 ///
 /// ```rust
 /// use dashboard_configurator::editor::{Editor,SaveToken};
-/// let mut editor=Editor::default();
-/// let token:Result<SaveToken,_>=editor.begin_save().map(|request|request.token());
-/// assert!(matches!(token,Ok(key) if editor.save_is_current(key)),"save ownership");
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(mut editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let token:Result<SaveToken,_>=editor.begin_save().map(|request|request.token());
+///     assert!(matches!(token,Ok(key) if editor.save_is_current(key)),"save ownership");
+/// }
 /// ```
 pub struct SaveToken {
     /// Issuing editor identity.
@@ -613,9 +702,13 @@ pub struct SaveToken {
 ///
 /// ```rust
 /// use dashboard_configurator::editor::{Editor,SaveRequest};
-/// let mut editor=Editor::default();
-/// let save=editor.begin_save();
-/// assert!(matches!(save,Ok(request) if !SaveRequest::json(&request).is_empty()),"serialized state");
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(mut editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let save=editor.begin_save();
+///     assert!(matches!(save,Ok(request) if !SaveRequest::json(&request).is_empty()),"serialized state");
+/// }
 /// ```
 pub struct SaveRequest {
     /// Original save capability checked immediately before the adapter writes.
@@ -653,9 +746,13 @@ impl SaveRequest {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor,SaveRequest};
-    /// let mut editor=Editor::default();
-    /// let save=editor.begin_save();
-    /// assert!(matches!(save,Ok(request) if editor.save_is_current(SaveRequest::token(&request))),"frozen save request");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let save=editor.begin_save();
+    ///     assert!(matches!(save,Ok(request) if editor.save_is_current(SaveRequest::token(&request))),"frozen save request");
+    /// }
     /// ```
     #[must_use = "acknowledge the exact request"]
     #[inline]
@@ -667,9 +764,13 @@ impl SaveRequest {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor,SaveRequest};
-    /// let mut editor=Editor::default();
-    /// let save=editor.begin_save();
-    /// assert!(matches!(save,Ok(request) if Editor::from_saved_state(SaveRequest::json(&request).as_bytes()).is_ok_and(|saved|saved.selection()==editor.selection())),"frozen save request");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let save=editor.begin_save();
+    ///     assert!(matches!(save,Ok(request) if Editor::from_saved_state(SaveRequest::json(&request).as_bytes()).is_ok_and(|saved|saved.selection()==editor.selection())),"frozen save request");
+    /// }
     /// ```
     #[must_use = "persist the exact envelope bytes"]
     #[inline]
@@ -681,9 +782,13 @@ impl SaveRequest {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor,SaveRequest};
-    /// let mut editor=Editor::default();
-    /// let save=editor.begin_save();
-    /// assert!(matches!(save,Ok(request) if SaveRequest::project(&request).profile()==editor.startup_profile()),"frozen save request");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let save=editor.begin_save();
+    ///     assert!(matches!(save,Ok(request) if SaveRequest::project(&request).profile()==editor.startup_profile()),"frozen save request");
+    /// }
     /// ```
     #[must_use = "preserve the captured project"]
     #[inline]
@@ -697,15 +802,20 @@ impl SaveRequest {
 ///
 /// ```rust
 /// use dashboard_configurator::editor::{Editor, EditorError, StorageFailure};
-/// let mut editor = Editor::default();
-/// let save = editor.begin_save();
-/// let result = save
-///     .and_then(|request| editor.acknowledge_save(request.token(), Err(StorageFailure::Quota)));
-/// assert_eq!(
-///     result,
-///     Err(EditorError::Storage(StorageFailure::Quota)),
-///     "retain storage failure"
-/// );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(mut editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let save = editor.begin_save();
+///     let result = save.and_then(|request| {
+///         editor.acknowledge_save(request.token(), Err(StorageFailure::Quota))
+///     });
+///     assert_eq!(
+///         result,
+///         Err(EditorError::Storage(StorageFailure::Quota)),
+///         "retain storage failure"
+///     );
+/// }
 /// ```
 pub enum StorageFailure {
     /// Permission/lock/conflict policy denied the operation.
@@ -723,8 +833,12 @@ pub enum StorageFailure {
 ///
 /// ```rust
 /// use dashboard_configurator::editor::{Editor, SaveStatus};
-/// let editor = Editor::default();
-/// assert_eq!(editor.save_status(), SaveStatus::Dirty, "not yet saved");
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     assert_eq!(editor.save_status(), SaveStatus::Dirty, "not yet saved");
+/// }
 /// ```
 pub enum SaveStatus {
     /// Current action revision differs from the last known stored revision.
@@ -942,15 +1056,19 @@ pub enum SourceField {
 ///
 /// ```rust
 /// use dashboard_configurator::editor::{Editor, EditorError, RawField};
-/// let mut editor = Editor::default();
-/// let field = RawField::ControlHoldMilliseconds;
-/// let changed = editor.set_raw(editor.field_token(), field, "?".into());
-/// assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
-/// assert_eq!(
-///     editor.draft_error(),
-///     Some(EditorError::Parse(field)),
-///     "parse failure"
-/// );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(mut editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let field = RawField::ControlHoldMilliseconds;
+///     let changed = editor.set_raw(editor.field_token(), field, "?".into());
+///     assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
+///     assert_eq!(
+///         editor.draft_error(),
+///         Some(EditorError::Parse(field)),
+///         "parse failure"
+///     );
+/// }
 /// ```
 pub enum RawField {
     /// BLE prototype peer/timing input.
@@ -1012,18 +1130,22 @@ pub enum RawField {
 ///
 /// ```rust
 /// use dashboard_configurator::editor::{Editor, RawField, RawInput};
-/// let mut editor = Editor::default();
-/// let field = RawField::ControlHoldMilliseconds;
-/// let changed = editor.set_raw(editor.field_token(), field, "?".into());
-/// assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
-/// assert_eq!(
-///     editor.raw_fields(),
-///     &[RawInput {
-///         field,
-///         text: "?".into()
-///     }],
-///     "original text"
-/// );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(mut editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let field = RawField::ControlHoldMilliseconds;
+///     let changed = editor.set_raw(editor.field_token(), field, "?".into());
+///     assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
+///     assert_eq!(
+///         editor.raw_fields(),
+///         &[RawInput {
+///             field,
+///             text: "?".into()
+///         }],
+///         "original text"
+///     );
+/// }
 /// ```
 pub struct RawInput {
     /// Applicable input identity in the current accepted/rejected candidate.
@@ -1040,12 +1162,16 @@ pub struct RawInput {
 ///
 /// ```rust
 /// use dashboard_configurator::editor::{Edit, Editor, EditorError};
-/// let mut editor = Editor::default();
-/// assert_eq!(
-///     editor.apply(Edit::DeleteView(0)),
-///     Err(EditorError::MissingView(0)),
-///     "unknown view"
-/// );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(mut editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     assert_eq!(
+///         editor.apply(Edit::DeleteView(0)),
+///         Err(EditorError::MissingView(0)),
+///         "unknown view"
+///     );
+/// }
 /// ```
 pub enum Edit {
     /// Change device orientation and deterministically repack affected views.
@@ -1228,8 +1354,12 @@ pub enum Edit {
 ///
 /// ```rust
 /// use dashboard_configurator::editor::{Editor, EditorError};
-/// let mut editor = Editor::default();
-/// assert_eq!(editor.undo(), Err(EditorError::NoUndo), "empty undo stack");
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(mut editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     assert_eq!(editor.undo(), Err(EditorError::NoUndo), "empty undo stack");
+/// }
 /// ```
 pub enum EditorError {
     /// Complete project/startup/artwork admission failed.
@@ -1369,19 +1499,23 @@ struct SavedEnvelope<C> {
 ///
 /// ```rust
 /// use dashboard_configurator::editor::{Editor, StartupNumber};
-/// let mut editor = Editor::default();
-/// let stamp = editor.stamp();
-/// let number = StartupNumber::StatusMilliseconds;
-/// assert_eq!(
-///     editor.set_startup_number(stamp, number, "?"),
-///     Ok(editor.revision()),
-///     "retain timing edit"
-/// );
-/// assert_eq!(
-///     editor.startup_timing_text(number),
-///     "?",
-///     "original status text"
-/// );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(mut editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let stamp = editor.stamp();
+///     let number = StartupNumber::StatusMilliseconds;
+///     assert_eq!(
+///         editor.set_startup_number(stamp, number, "?"),
+///         Ok(editor.revision()),
+///         "retain timing edit"
+///     );
+///     assert_eq!(
+///         editor.startup_timing_text(number),
+///         "?",
+///         "original status text"
+///     );
+/// }
 /// ```
 pub enum StartupNumber {
     /// Status scene duration in milliseconds.
@@ -1437,8 +1571,12 @@ impl StartupTimingDraft {
 ///
 /// ```rust
 /// use dashboard_configurator::editor::Editor;
-/// let editor = Editor::default();
-/// assert_eq!(editor.history_len(), (0, 0), "new editor");
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     assert_eq!(editor.history_len(), (0, 0), "new editor");
+/// }
 /// ```
 pub struct Editor {
     /// Nonreused editor instance identity.
@@ -1504,21 +1642,39 @@ impl fmt::Debug for Editor {
     }
 }
 
-impl Default for Editor {
-    /// Returns a fresh default editor.
-    ///
-    /// # Panics
-    ///
-    /// Panics if reviewed defaults fail validation or
-    /// the process-wide checked owner issuer is exhausted.
-    ///
-    /// A default editor starts with an editable first view.
-    /// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
-    #[inline]
-    fn default() -> Self { Self::new(default_config()).expect("reviewed default") }
-}
-
 impl Editor {
+    /// Validates the shared defaults and creates a fresh unsaved editor at the boot view.
+    ///
+    /// # Errors
+    ///
+    /// Returns the shared validation error or [`EditorError::CounterExhausted`] without reusing an owner.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::editor::{Editor, EditorError};
+    /// let initial = Editor::try_default();
+    /// assert!(
+    ///     !matches!(initial, Err(EditorError::CounterExhausted)),
+    ///     "an owner is available"
+    /// );
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert_eq!(
+    ///         editor.selection().view,
+    ///         editor.preview().config().boot_view,
+    ///         "boot selection"
+    ///     );
+    ///     assert!(
+    ///         editor.export_binary().is_ok(),
+    ///         "shared defaults are exportable"
+    ///     );
+    /// }
+    /// ```
+    #[inline]
+    pub fn try_default() -> Result<Self, EditorError> { Self::new(default_config()) }
+
     /// Validates `config` and returns an unsaved editor selecting its boot view.
     /// Returns validation or global owner-counter exhaustion errors before constructing state.
     ///
@@ -1539,13 +1695,25 @@ impl Editor {
     /// );
     /// ```
     #[inline]
-    pub fn new(config: Config) -> Result<Self, EditorError> {
+    pub fn new(config: Config) -> Result<Self, EditorError> { Self::with_issuer(config, &NEXT_EDITOR) }
+
+    /// Validate `config` before taking a unique owner from `issuer`. All public construction
+    /// uses the process-wide counter. A rejected document consumes no identity.
+    ///
+    /// # Errors
+    ///
+    /// Returns validation failure or owner exhaustion without publishing a partial editor.
+    /// See [`owner_issuance_exhausts_without_reuse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
+    fn with_issuer(
+        config: Config,
+        issuer: &AtomicUsize,
+    ) -> Result<Self, EditorError> {
         let preview = validate(config).map_err(EditorError::Validation)?;
         let selection = Selection {
             view: preview.config().boot_view,
             widget: None,
         };
-        let owner = NEXT_EDITOR
+        let owner = issuer
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
             .map_err(|_cause| EditorError::CounterExhausted)?;
         Ok(Self {
@@ -1582,14 +1750,18 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::Editor;
-    /// let mut editor = Editor::default();
-    /// let profile = editor.startup_profile();
-    /// assert_eq!(
-    ///     editor.set_startup_profile(profile),
-    ///     Ok(editor.revision()),
-    ///     "equal profile"
-    /// );
-    /// assert_eq!(editor.history_len(), (0, 0), "unchanged startup");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let profile = editor.startup_profile();
+    ///     assert_eq!(
+    ///         editor.set_startup_profile(profile),
+    ///         Ok(editor.revision()),
+    ///         "equal profile"
+    ///     );
+    ///     assert_eq!(editor.history_len(), (0, 0), "unchanged startup");
+    /// }
     /// ```
     #[must_use = "use the accepted startup profile"]
     #[inline]
@@ -1601,15 +1773,19 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, StartupNumber};
-    /// let mut editor = Editor::default();
-    /// let stamp = editor.stamp();
-    /// let number = StartupNumber::StatusMilliseconds;
-    /// assert_eq!(
-    ///     editor.set_startup_number(stamp, number, "?"),
-    ///     Ok(editor.revision()),
-    ///     "retain timing edit"
-    /// );
-    /// assert!(editor.has_startup_draft(), "unapplied text");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let stamp = editor.stamp();
+    ///     let number = StartupNumber::StatusMilliseconds;
+    ///     assert_eq!(
+    ///         editor.set_startup_number(stamp, number, "?"),
+    ///         Ok(editor.revision()),
+    ///         "retain timing edit"
+    ///     );
+    ///     assert!(editor.has_startup_draft(), "unapplied text");
+    /// }
     /// ```
     #[must_use = "check timing edits before publishing"]
     #[inline]
@@ -1621,19 +1797,23 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, StartupNumber};
-    /// let mut editor = Editor::default();
-    /// let stamp = editor.stamp();
-    /// let number = StartupNumber::StatusMilliseconds;
-    /// assert_eq!(
-    ///     editor.set_startup_number(stamp, number, "?"),
-    ///     Ok(editor.revision()),
-    ///     "retain timing edit"
-    /// );
-    /// assert_eq!(
-    ///     editor.startup_timing_text(number),
-    ///     "?",
-    ///     "unfinished duration"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let stamp = editor.stamp();
+    ///     let number = StartupNumber::StatusMilliseconds;
+    ///     assert_eq!(
+    ///         editor.set_startup_number(stamp, number, "?"),
+    ///         Ok(editor.revision()),
+    ///         "retain timing edit"
+    ///     );
+    ///     assert_eq!(
+    ///         editor.startup_timing_text(number),
+    ///         "?",
+    ///         "unfinished duration"
+    ///     );
+    /// }
     /// ```
     #[must_use = "retain incomplete timing text"]
     #[inline]
@@ -1655,15 +1835,19 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, StartupNumber};
-    /// let mut editor = Editor::default();
-    /// let stamp = editor.stamp();
-    /// let number = StartupNumber::StatusMilliseconds;
-    /// assert_eq!(
-    ///     editor.set_startup_number(stamp, number, "?"),
-    ///     Ok(editor.revision()),
-    ///     "retain timing edit"
-    /// );
-    /// assert!(!editor.startup_draft_valid(), "invalid duration");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let stamp = editor.stamp();
+    ///     let number = StartupNumber::StatusMilliseconds;
+    ///     assert_eq!(
+    ///         editor.set_startup_number(stamp, number, "?"),
+    ///         Ok(editor.revision()),
+    ///         "retain timing edit"
+    ///     );
+    ///     assert!(!editor.startup_draft_valid(), "invalid duration");
+    /// }
     /// ```
     #[must_use = "validate timing before applying"]
     #[inline]
@@ -1679,21 +1863,25 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, StartupNumber};
-    /// let mut editor = Editor::default();
-    /// assert_eq!(editor.startup_draft_label(), None, "no timing draft");
-    /// let stamp = editor.stamp();
-    /// let number = StartupNumber::StatusMilliseconds;
-    /// assert_eq!(
-    ///     editor.set_startup_number(stamp, number, "?"),
-    ///     Ok(editor.revision()),
-    ///     "retain timing edit"
-    /// );
-    /// assert!(
-    ///     editor
-    ///         .startup_draft_label()
-    ///         .is_some_and(|label| label.starts_with("INVALID")),
-    ///     "invalid banner"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert_eq!(editor.startup_draft_label(), None, "no timing draft");
+    ///     let stamp = editor.stamp();
+    ///     let number = StartupNumber::StatusMilliseconds;
+    ///     assert_eq!(
+    ///         editor.set_startup_number(stamp, number, "?"),
+    ///         Ok(editor.revision()),
+    ///         "retain timing edit"
+    ///     );
+    ///     assert!(
+    ///         editor
+    ///             .startup_draft_label()
+    ///             .is_some_and(|label| label.starts_with("INVALID")),
+    ///         "invalid banner"
+    ///     );
+    /// }
     /// ```
     #[must_use = "distinguish accepted and pending timing"]
     #[inline]
@@ -1720,19 +1908,23 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError, StartupNumber};
-    /// let mut editor = Editor::default();
-    /// let stamp = editor.stamp();
-    /// let number = StartupNumber::StatusMilliseconds;
-    /// assert_eq!(
-    ///     editor.set_startup_number(stamp, number, "?"),
-    ///     Ok(editor.revision()),
-    ///     "retain timing edit"
-    /// );
-    /// assert_eq!(
-    ///     editor.set_startup_number(stamp, number, "50"),
-    ///     Err(EditorError::StaleToken),
-    ///     "stale input"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let stamp = editor.stamp();
+    ///     let number = StartupNumber::StatusMilliseconds;
+    ///     assert_eq!(
+    ///         editor.set_startup_number(stamp, number, "?"),
+    ///         Ok(editor.revision()),
+    ///         "retain timing edit"
+    ///     );
+    ///     assert_eq!(
+    ///         editor.set_startup_number(stamp, number, "50"),
+    ///         Err(EditorError::StaleToken),
+    ///         "stale input"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn set_startup_number(
@@ -1787,12 +1979,16 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError};
-    /// let mut editor = Editor::default();
-    /// assert_eq!(
-    ///     editor.apply_startup_timing(editor.stamp()),
-    ///     Err(EditorError::StartupPending),
-    ///     "no draft to apply"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert_eq!(
+    ///         editor.apply_startup_timing(editor.stamp()),
+    ///         Err(EditorError::StartupPending),
+    ///         "no draft to apply"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn apply_startup_timing(
@@ -1831,19 +2027,23 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError, StartupNumber};
-    /// let mut editor = Editor::default();
-    /// let stamp = editor.stamp();
-    /// let number = StartupNumber::StatusMilliseconds;
-    /// assert_eq!(
-    ///     editor.set_startup_number(stamp, number, "?"),
-    ///     Ok(editor.revision()),
-    ///     "retain timing edit"
-    /// );
-    /// assert_eq!(
-    ///     editor.discard_startup_timing(stamp),
-    ///     Err(EditorError::StaleToken),
-    ///     "older stamp"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let stamp = editor.stamp();
+    ///     let number = StartupNumber::StatusMilliseconds;
+    ///     assert_eq!(
+    ///         editor.set_startup_number(stamp, number, "?"),
+    ///         Ok(editor.revision()),
+    ///         "retain timing edit"
+    ///     );
+    ///     assert_eq!(
+    ///         editor.discard_startup_timing(stamp),
+    ///         Err(EditorError::StaleToken),
+    ///         "older stamp"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn discard_startup_timing(
@@ -1866,8 +2066,12 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::Editor;
-    /// let editor = Editor::default();
-    /// assert!(editor.startup_artwork().is_none(), "procedural startup");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert!(editor.startup_artwork().is_none(), "procedural startup");
+    /// }
     /// ```
     #[must_use = "keep the accepted artwork reference"]
     #[inline]
@@ -1880,8 +2084,12 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::Editor;
-    /// let editor = Editor::default();
-    /// assert!(!editor.artwork_geometry_mismatch(), "no external artwork");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert!(!editor.artwork_geometry_mismatch(), "no external artwork");
+    /// }
     /// ```
     #[must_use = "block incompatible artwork"]
     #[inline]
@@ -1929,14 +2137,18 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError, RawField};
-    /// let mut editor = Editor::default();
-    /// let field = RawField::ControlHoldMilliseconds;
-    /// let changed = editor.set_raw(editor.field_token(), field, "?".into());
-    /// assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
-    /// assert!(
-    ///     matches!(editor.accepted_project(), Err(EditorError::InvalidDraft)),
-    ///     "repair before publication"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let field = RawField::ControlHoldMilliseconds;
+    ///     let changed = editor.set_raw(editor.field_token(), field, "?".into());
+    ///     assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
+    ///     assert!(
+    ///         matches!(editor.accepted_project(), Err(EditorError::InvalidDraft)),
+    ///         "repair before publication"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn accepted_project(&self) -> Result<Project, EditorError> {
@@ -1956,17 +2168,21 @@ impl Editor {
     /// ```rust
     /// use dashboard_config_tools::project::ExportMode;
     /// use dashboard_configurator::editor::{Editor, EditorError, RawField};
-    /// let mut editor = Editor::default();
-    /// let field = RawField::ControlHoldMilliseconds;
-    /// let changed = editor.set_raw(editor.field_token(), field, "?".into());
-    /// assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
-    /// assert!(
-    ///     matches!(
-    ///         editor.export_project(ExportMode::Complete),
-    ///         Err(EditorError::InvalidDraft)
-    ///     ),
-    ///     "repair before publication"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let field = RawField::ControlHoldMilliseconds;
+    ///     let changed = editor.set_raw(editor.field_token(), field, "?".into());
+    ///     assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
+    ///     assert!(
+    ///         matches!(
+    ///             editor.export_project(ExportMode::Complete),
+    ///             Err(EditorError::InvalidDraft)
+    ///         ),
+    ///         "repair before publication"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn export_project(
@@ -1989,15 +2205,19 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError, RawField};
-    /// let mut editor = Editor::default();
-    /// let field = RawField::ControlHoldMilliseconds;
-    /// let changed = editor.set_raw(editor.field_token(), field, "?".into());
-    /// assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
-    /// assert_eq!(
-    ///     editor.set_startup_profile(editor.startup_profile()),
-    ///     Err(EditorError::InvalidDraft),
-    ///     "repair before startup edit"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let field = RawField::ControlHoldMilliseconds;
+    ///     let changed = editor.set_raw(editor.field_token(), field, "?".into());
+    ///     assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
+    ///     assert_eq!(
+    ///         editor.set_startup_profile(editor.startup_profile()),
+    ///         Err(EditorError::InvalidDraft),
+    ///         "repair before startup edit"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn set_startup_profile(
@@ -2042,14 +2262,22 @@ impl Editor {
     /// ));
     /// let artwork = Project::decode(bytes).ok().and_then(Project::into_artwork);
     /// assert!(artwork.is_some(), "frozen artwork");
-    /// let mut editor = Editor::default();
-    /// let stale = Editor::default().stamp();
-    /// if let Some(source) = artwork {
-    ///     assert_eq!(
-    ///         editor.set_artwork_if_current(stale, source),
-    ///         Err(EditorError::StaleToken),
-    ///         "foreign callback"
-    ///     );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// let separate = Editor::try_default();
+    /// assert!(separate.is_ok(), "independent editor admitted");
+    /// if let Ok(mut editor) = initial
+    ///     && let Ok(another_editor) = separate
+    /// {
+    ///     assert_ne!(editor.stamp(), another_editor.stamp(), "distinct owners");
+    ///     let stale = another_editor.stamp();
+    ///     if let Some(source) = artwork {
+    ///         assert_eq!(
+    ///             editor.set_artwork_if_current(stale, source),
+    ///             Err(EditorError::StaleToken),
+    ///             "foreign callback"
+    ///         );
+    ///     }
     /// }
     /// ```
     #[inline]
@@ -2089,19 +2317,27 @@ impl Editor {
     /// ));
     /// let artwork = Project::decode(bytes).ok().and_then(Project::into_artwork);
     /// assert!(artwork.is_some(), "frozen artwork");
-    /// let mut editor = Editor::default();
-    /// let foreign = Editor::default().begin_import();
-    /// assert_ne!(
-    ///     foreign,
-    ///     Err(EditorError::CounterExhausted),
-    ///     "issued identity"
-    /// );
-    /// if let (Ok(token), Some(source)) = (foreign, artwork) {
-    ///     assert_eq!(
-    ///         editor.complete_artwork_import(token, source),
-    ///         Err(EditorError::StaleToken),
-    ///         "foreign import"
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// let separate = Editor::try_default();
+    /// assert!(separate.is_ok(), "independent editor admitted");
+    /// if let Ok(mut editor) = initial
+    ///     && let Ok(mut another_editor) = separate
+    /// {
+    ///     assert_ne!(editor.stamp(), another_editor.stamp(), "distinct owners");
+    ///     let foreign = another_editor.begin_import();
+    ///     assert_ne!(
+    ///         foreign,
+    ///         Err(EditorError::CounterExhausted),
+    ///         "issued identity"
     ///     );
+    ///     if let (Ok(token), Some(source)) = (foreign, artwork) {
+    ///         assert_eq!(
+    ///             editor.complete_artwork_import(token, source),
+    ///             Err(EditorError::StaleToken),
+    ///             "foreign import"
+    ///         );
+    ///     }
     /// }
     /// ```
     #[inline]
@@ -2175,15 +2411,19 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError};
-    /// let mut editor = Editor::default();
-    /// let import = editor.begin_import();
-    /// assert!(
-    ///     matches!(
-    ///         import.and_then(|key| editor.complete_project_import(key, &[])),
-    ///         Err(EditorError::Project(_))
-    ///     ),
-    ///     "empty project"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let import = editor.begin_import();
+    ///     assert!(
+    ///         matches!(
+    ///             import.and_then(|key| editor.complete_project_import(key, &[])),
+    ///             Err(EditorError::Project(_))
+    ///         ),
+    ///         "empty project"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn complete_project_import(
@@ -2212,14 +2452,22 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError};
-    /// let mut editor = Editor::default();
-    /// let project = editor.accepted_project();
-    /// let other = Editor::default().begin_import();
-    /// let result = project.and_then(|prepared| {
-    ///     let token = other?;
-    ///     editor.complete_prepared_project_import(token, prepared)
-    /// });
-    /// assert_eq!(result, Err(EditorError::StaleToken), "foreign request");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// let separate = Editor::try_default();
+    /// assert!(separate.is_ok(), "independent editor admitted");
+    /// if let Ok(mut editor) = initial
+    ///     && let Ok(mut another_editor) = separate
+    /// {
+    ///     assert_ne!(editor.stamp(), another_editor.stamp(), "distinct owners");
+    ///     let project = editor.accepted_project();
+    ///     let other = another_editor.begin_import();
+    ///     let result = project.and_then(|prepared| {
+    ///         let token = other?;
+    ///         editor.complete_prepared_project_import(token, prepared)
+    ///     });
+    ///     assert_eq!(result, Err(EditorError::StaleToken), "foreign request");
+    /// }
     /// ```
     #[inline]
     pub fn complete_prepared_project_import(
@@ -2262,12 +2510,16 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, RawField};
-    /// let mut editor = Editor::default();
-    /// let before = editor.preview().clone();
-    /// let field = RawField::ControlHoldMilliseconds;
-    /// let changed = editor.set_raw(editor.field_token(), field, "?".into());
-    /// assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
-    /// assert_eq!(editor.preview(), &before, "last valid document");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let before = editor.preview().clone();
+    ///     let field = RawField::ControlHoldMilliseconds;
+    ///     let changed = editor.set_raw(editor.field_token(), field, "?".into());
+    ///     assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
+    ///     assert_eq!(editor.preview(), &before, "last valid document");
+    /// }
     /// ```
     #[must_use = "render the accepted document"]
     #[inline]
@@ -2279,12 +2531,16 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::Editor;
-    /// let editor = Editor::default();
-    /// assert_eq!(
-    ///     editor.selection().widget,
-    ///     None,
-    ///     "boot view without a widget"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert_eq!(
+    ///         editor.selection().widget,
+    ///         None,
+    ///         "boot view without a widget"
+    ///     );
+    /// }
     /// ```
     #[must_use = "use the current candidate selection"]
     #[inline]
@@ -2302,12 +2558,16 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::Editor;
-    /// let editor = Editor::default();
-    /// assert_eq!(
-    ///     editor.editing_config(),
-    ///     editor.preview().config(),
-    ///     "no rejected candidate"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert_eq!(
+    ///         editor.editing_config(),
+    ///         editor.preview().config(),
+    ///         "no rejected candidate"
+    ///     );
+    /// }
     /// ```
     #[must_use = "use draft geometry for hit testing"]
     #[inline]
@@ -2324,11 +2584,15 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, RawField};
-    /// let mut editor = Editor::default();
-    /// let field = RawField::ControlHoldMilliseconds;
-    /// let changed = editor.set_raw(editor.field_token(), field, "?".into());
-    /// assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
-    /// assert!(!editor.can_edit_layout(), "incomplete number");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let field = RawField::ControlHoldMilliseconds;
+    ///     let changed = editor.set_raw(editor.field_token(), field, "?".into());
+    ///     assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
+    ///     assert!(!editor.can_edit_layout(), "incomplete number");
+    /// }
     /// ```
     #[must_use = "keep layout locked during incomplete repairs"]
     #[inline]
@@ -2347,11 +2611,15 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, RawField};
-    /// let mut editor = Editor::default();
-    /// let field = RawField::ControlHoldMilliseconds;
-    /// let changed = editor.set_raw(editor.field_token(), field, "?".into());
-    /// assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
-    /// assert_eq!(editor.revision().get(), 1, "one interaction");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let field = RawField::ControlHoldMilliseconds;
+    ///     let changed = editor.set_raw(editor.field_token(), field, "?".into());
+    ///     assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
+    ///     assert_eq!(editor.revision().get(), 1, "one interaction");
+    /// }
     /// ```
     #[must_use = "compare action revisions"]
     #[inline]
@@ -2363,12 +2631,19 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::Editor;
-    /// let editor = Editor::default();
-    /// assert_ne!(
-    ///     editor.stamp(),
-    ///     Editor::default().stamp(),
-    ///     "independent owners"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// let separate = Editor::try_default();
+    /// assert!(separate.is_ok(), "independent editor admitted");
+    /// if let Ok(editor) = initial
+    ///     && let Ok(another_editor) = separate
+    /// {
+    ///     assert_ne!(
+    ///         Editor::stamp(&editor),
+    ///         Editor::stamp(&another_editor),
+    ///         "independent owners"
+    ///     );
+    /// }
     /// ```
     #[must_use = "bind callbacks to the observed state"]
     #[inline]
@@ -2386,11 +2661,15 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, RawField};
-    /// let mut editor = Editor::default();
-    /// let field = RawField::ControlHoldMilliseconds;
-    /// let changed = editor.set_raw(editor.field_token(), field, "?".into());
-    /// assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
-    /// assert_eq!(editor.accepted_revision().get(), 0, "nothing published");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let field = RawField::ControlHoldMilliseconds;
+    ///     let changed = editor.set_raw(editor.field_token(), field, "?".into());
+    ///     assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
+    ///     assert_eq!(editor.accepted_revision().get(), 0, "nothing published");
+    /// }
     /// ```
     #[must_use = "distinguish accepted and pending state"]
     #[inline]
@@ -2402,22 +2681,26 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, Selection};
-    /// let mut editor = Editor::default();
-    /// let original = editor.accepted_config_key();
-    /// let selection = Selection {
-    ///     view: 1,
-    ///     widget: Some(1),
-    /// };
-    /// assert_eq!(
-    ///     editor.select(selection),
-    ///     Ok(editor.revision()),
-    ///     "select first widget"
-    /// );
-    /// assert_eq!(
-    ///     editor.accepted_config_key(),
-    ///     original,
-    ///     "selection does not edit bytes"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let original = editor.accepted_config_key();
+    ///     let selection = Selection {
+    ///         view: 1,
+    ///         widget: Some(1),
+    ///     };
+    ///     assert_eq!(
+    ///         editor.select(selection),
+    ///         Ok(editor.revision()),
+    ///         "select first widget"
+    ///     );
+    ///     assert_eq!(
+    ///         editor.accepted_config_key(),
+    ///         original,
+    ///         "selection does not edit bytes"
+    ///     );
+    /// }
     /// ```
     #[must_use = "key only accepted configuration data"]
     #[inline]
@@ -2434,15 +2717,19 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::Editor;
-    /// let mut editor = Editor::default();
-    /// let opened = editor.open_json();
-    /// let pending = opened.and_then(|handle| editor.set_json_text(handle, "{".into()));
-    /// assert_eq!(
-    ///     pending.map(|_| editor.has_pending_json()),
-    ///     Ok(true),
-    ///     "retain text"
-    /// );
-    /// assert!(editor.has_pending_json(), "unparsed replacement");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let opened = editor.open_json();
+    ///     let pending = opened.and_then(|handle| editor.set_json_text(handle, "{".into()));
+    ///     assert_eq!(
+    ///         pending.map(|_| editor.has_pending_json()),
+    ///         Ok(true),
+    ///         "retain text"
+    ///     );
+    ///     assert!(editor.has_pending_json(), "unparsed replacement");
+    /// }
     /// ```
     #[must_use = "prevent loss of unapplied text"]
     #[inline]
@@ -2455,19 +2742,23 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{ActionBlock, Editor};
-    /// let mut editor = Editor::default();
-    /// let opened = editor.open_json();
-    /// let pending = opened.and_then(|handle| editor.set_json_text(handle, "{".into()));
-    /// assert_eq!(
-    ///     pending.map(|_| editor.has_pending_json()),
-    ///     Ok(true),
-    ///     "retain text"
-    /// );
-    /// assert_eq!(
-    ///     editor.action_readiness().block,
-    ///     Some(ActionBlock::JsonPending),
-    ///     "apply or discard first"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let opened = editor.open_json();
+    ///     let pending = opened.and_then(|handle| editor.set_json_text(handle, "{".into()));
+    ///     assert_eq!(
+    ///         pending.map(|_| editor.has_pending_json()),
+    ///         Ok(true),
+    ///         "retain text"
+    ///     );
+    ///     assert_eq!(
+    ///         editor.action_readiness().block,
+    ///         Some(ActionBlock::JsonPending),
+    ///         "apply or discard first"
+    ///     );
+    /// }
     /// ```
     #[must_use = "check all publication blockers"]
     #[inline]
@@ -2481,19 +2772,23 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{ActionBlock, Editor};
-    /// let mut editor = Editor::default();
-    /// let opened = editor.open_json();
-    /// let pending = opened.and_then(|handle| editor.set_json_text(handle, "{".into()));
-    /// assert_eq!(
-    ///     pending.map(|_| editor.has_pending_json()),
-    ///     Ok(true),
-    ///     "retain text"
-    /// );
-    /// assert_eq!(
-    ///     editor.history_readiness().block,
-    ///     Some(ActionBlock::JsonPending),
-    ///     "apply or discard first"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let opened = editor.open_json();
+    ///     let pending = opened.and_then(|handle| editor.set_json_text(handle, "{".into()));
+    ///     assert_eq!(
+    ///         pending.map(|_| editor.has_pending_json()),
+    ///         Ok(true),
+    ///         "retain text"
+    ///     );
+    ///     assert_eq!(
+    ///         editor.history_readiness().block,
+    ///         Some(ActionBlock::JsonPending),
+    ///         "apply or discard first"
+    ///     );
+    /// }
     /// ```
     #[must_use = "check pending edits before undo or redo"]
     #[inline]
@@ -2554,10 +2849,14 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::Editor;
-    /// let mut editor=Editor::default();
-    /// assert!(editor.json_draft().is_none(),"initially closed");
-    /// let draft=editor.open_json();
-    /// assert!(matches!(draft,Ok(handle) if editor.json_draft().is_some_and(|text|text.handle()==handle)),"same handle");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert!(editor.json_draft().is_none(),"initially closed");
+    ///     let draft=editor.open_json();
+    ///     assert!(matches!(draft,Ok(handle) if editor.json_draft().is_some_and(|text|text.handle()==handle)),"same handle");
+    /// }
     /// ```
     #[must_use = "retain JSON editing state"]
     #[inline]
@@ -2574,19 +2873,23 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError, StartupNumber};
-    /// let mut editor = Editor::default();
-    /// let stamp = editor.stamp();
-    /// let number = StartupNumber::StatusMilliseconds;
-    /// assert_eq!(
-    ///     editor.set_startup_number(stamp, number, "?"),
-    ///     Ok(editor.revision()),
-    ///     "retain timing edit"
-    /// );
-    /// assert_eq!(
-    ///     editor.open_json(),
-    ///     Err(EditorError::StartupPending),
-    ///     "avoid overlapping drafts"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let stamp = editor.stamp();
+    ///     let number = StartupNumber::StatusMilliseconds;
+    ///     assert_eq!(
+    ///         editor.set_startup_number(stamp, number, "?"),
+    ///         Ok(editor.revision()),
+    ///         "retain timing edit"
+    ///     );
+    ///     assert_eq!(
+    ///         editor.open_json(),
+    ///         Err(EditorError::StartupPending),
+    ///         "avoid overlapping drafts"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn open_json(&mut self) -> Result<JsonDraftHandle, EditorError> {
@@ -2602,20 +2905,9 @@ impl Editor {
         let (text, state, read_only) = if let Some(visual) = diagnostic {
             let text = serde_json::to_string(&visual.config).map_err(|error| json_error(&error))?;
             let report = visual.validation_report();
-            (
-                text,
-                JsonState::Candidate {
-                    config: Box::new(visual.config),
-                    report,
-                },
-                true,
-            )
+            (text, Some(ParsedCandidate::new(Box::new(visual.config), report)), true)
         } else {
-            (
-                to_json(self.preview()).map_err(EditorError::Codec)?,
-                JsonState::Unparsed,
-                false,
-            )
+            (to_json(self.preview()).map_err(EditorError::Codec)?, None, false)
         };
         if text.len() > MAX_JSON_BYTES {
             return Err(EditorError::JsonTooLong);
@@ -2636,11 +2928,15 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError};
-    /// let mut editor = Editor::default();
-    /// let original = editor.open_json();
-    /// assert_eq!(editor.discard_json(), Ok(()), "close the workspace");
-    /// let changed = original.and_then(|key| editor.set_json_text(key, "{}".into()));
-    /// assert_eq!(changed, Err(EditorError::StaleToken), "retired handle");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let original = editor.open_json();
+    ///     assert_eq!(editor.discard_json(), Ok(()), "close the workspace");
+    ///     let changed = original.and_then(|key| editor.set_json_text(key, "{}".into()));
+    ///     assert_eq!(changed, Err(EditorError::StaleToken), "retired handle");
+    /// }
     /// ```
     #[inline]
     pub fn set_json_text(
@@ -2672,20 +2968,24 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError};
-    /// let mut editor = Editor::default();
-    /// let opened = editor.open_json();
-    /// let pending = opened.and_then(|handle| editor.set_json_text(handle, "{".into()));
-    /// assert_eq!(
-    ///     pending.map(|_| editor.has_pending_json()),
-    ///     Ok(true),
-    ///     "retain text"
-    /// );
-    /// assert_eq!(editor.discard_json(), Ok(()), "close draft");
-    /// assert_eq!(
-    ///     pending.and_then(|key| editor.finish_json_parse(key)),
-    ///     Err(EditorError::StaleToken),
-    ///     "late completion"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let opened = editor.open_json();
+    ///     let pending = opened.and_then(|handle| editor.set_json_text(handle, "{".into()));
+    ///     assert_eq!(
+    ///         pending.map(|_| editor.has_pending_json()),
+    ///         Ok(true),
+    ///         "retain text"
+    ///     );
+    ///     assert_eq!(editor.discard_json(), Ok(()), "close draft");
+    ///     assert_eq!(
+    ///         pending.and_then(|key| editor.finish_json_parse(key)),
+    ///         Err(EditorError::StaleToken),
+    ///         "late completion"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn finish_json_parse(
@@ -2713,18 +3013,22 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError};
-    /// let mut editor = Editor::default();
-    /// let opened = editor.open_json();
-    /// let pending = opened.and_then(|handle| editor.set_json_text(handle, "{".into()));
-    /// assert_eq!(
-    ///     pending.map(|_| editor.has_pending_json()),
-    ///     Ok(true),
-    ///     "retain text"
-    /// );
-    /// assert!(
-    ///     matches!(editor.apply_json(), Err(EditorError::Codec(_))),
-    ///     "bad syntax"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let opened = editor.open_json();
+    ///     let pending = opened.and_then(|handle| editor.set_json_text(handle, "{".into()));
+    ///     assert_eq!(
+    ///         pending.map(|_| editor.has_pending_json()),
+    ///         Ok(true),
+    ///         "retain text"
+    ///     );
+    ///     assert!(
+    ///         matches!(editor.apply_json(), Err(EditorError::Codec(_))),
+    ///         "bad syntax"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn apply_json(&mut self) -> Result<Revision, EditorError> {
@@ -2775,21 +3079,25 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError};
-    /// let mut editor = Editor::default();
-    /// let opened = editor.open_json();
-    /// let pending = opened.and_then(|handle| editor.set_json_text(handle, "{".into()));
-    /// assert_eq!(
-    ///     pending.map(|_| editor.has_pending_json()),
-    ///     Ok(true),
-    ///     "retain text"
-    /// );
-    /// assert_ne!(
-    ///     editor.discard_json(),
-    ///     Err(EditorError::StaleToken),
-    ///     "discard does not require a live parse"
-    /// );
-    /// assert_eq!(editor.discard_json(), Ok(()), "already closed");
-    /// assert!(!editor.has_pending_json(), "no pending text");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let opened = editor.open_json();
+    ///     let pending = opened.and_then(|handle| editor.set_json_text(handle, "{".into()));
+    ///     assert_eq!(
+    ///         pending.map(|_| editor.has_pending_json()),
+    ///         Ok(true),
+    ///         "retain text"
+    ///     );
+    ///     assert_ne!(
+    ///         editor.discard_json(),
+    ///         Err(EditorError::StaleToken),
+    ///         "discard does not require a live parse"
+    ///     );
+    ///     assert_eq!(editor.discard_json(), Ok(()), "already closed");
+    ///     assert!(!editor.has_pending_json(), "no pending text");
+    /// }
     /// ```
     #[inline]
     pub fn discard_json(&mut self) -> Result<(), EditorError> {
@@ -2803,25 +3111,29 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::Editor;
-    /// let mut editor = Editor::default();
-    /// assert_eq!(editor.json_preview_label(), None, "closed");
-    /// let opened = editor.open_json();
-    /// let pending = opened.and_then(|handle| editor.set_json_text(handle, "{".into()));
-    /// assert_eq!(
-    ///     pending.map(|_| editor.has_pending_json()),
-    ///     Ok(true),
-    ///     "retain text"
-    /// );
-    /// assert_eq!(
-    ///     pending.and_then(|key| editor.finish_json_parse(key)),
-    ///     Ok(()),
-    ///     "parsed"
-    /// );
-    /// assert_eq!(
-    ///     editor.json_preview_label(),
-    ///     Some("INVALID JSON"),
-    ///     "syntax banner"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert_eq!(editor.json_preview_label(), None, "closed");
+    ///     let opened = editor.open_json();
+    ///     let pending = opened.and_then(|handle| editor.set_json_text(handle, "{".into()));
+    ///     assert_eq!(
+    ///         pending.map(|_| editor.has_pending_json()),
+    ///         Ok(true),
+    ///         "retain text"
+    ///     );
+    ///     assert_eq!(
+    ///         pending.and_then(|key| editor.finish_json_parse(key)),
+    ///         Ok(()),
+    ///         "parsed"
+    ///     );
+    ///     assert_eq!(
+    ///         editor.json_preview_label(),
+    ///         Some("INVALID JSON"),
+    ///         "syntax banner"
+    ///     );
+    /// }
     /// ```
     #[must_use = "mark unaccepted previews"]
     #[inline]
@@ -2868,27 +3180,31 @@ impl Editor {
     /// use dashboard_config::default_config;
     /// use dashboard_configurator::diagnostic::collect_candidate;
     /// use dashboard_configurator::editor::{Editor, EditorError};
-    /// let editor = Editor::default();
-    /// let mut other = default_config();
-    /// other.led.warning.brightness_percent = 101;
-    /// let report = collect_candidate(&other);
-    /// assert!(!report.issues.is_empty(), "invalid LED setting");
-    /// if let Some(issue) = report.issues.first() {
-    ///     assert_ne!(
-    ///         editor.inspection_target(issue.location),
-    ///         Err(EditorError::InvalidIndex),
-    ///         "global setting has no missing row"
-    ///     );
-    ///     assert!(
-    ///         editor
-    ///             .inspection_target(issue.location)
-    ///             .is_ok_and(|target| {
-    ///                 editor
-    ///                     .inspect(target)
-    ///                     .is_ok_and(|view| view.field.is_some())
-    ///             }),
-    ///         "resolved semantic location"
-    ///     );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let mut other = default_config();
+    ///     other.led.warning.brightness_percent = 101;
+    ///     let report = collect_candidate(&other);
+    ///     assert!(!report.issues.is_empty(), "invalid LED setting");
+    ///     if let Some(issue) = report.issues.first() {
+    ///         assert_ne!(
+    ///             editor.inspection_target(issue.location),
+    ///             Err(EditorError::InvalidIndex),
+    ///             "global setting has no missing row"
+    ///         );
+    ///         assert!(
+    ///             editor
+    ///                 .inspection_target(issue.location)
+    ///                 .is_ok_and(|target| {
+    ///                     editor
+    ///                         .inspect(target)
+    ///                         .is_ok_and(|view| view.field.is_some())
+    ///                 }),
+    ///             "resolved semantic location"
+    ///         );
+    ///     }
     /// }
     /// ```
     #[inline]
@@ -2914,12 +3230,16 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError, InspectionOwner};
-    /// let editor = Editor::default();
-    /// assert_eq!(
-    ///     editor.object_inspection_target(InspectionOwner::View { index: usize::MAX }),
-    ///     Err(EditorError::InvalidIndex),
-    ///     "unknown view position"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert_eq!(
+    ///         editor.object_inspection_target(InspectionOwner::View { index: usize::MAX }),
+    ///         Err(EditorError::InvalidIndex),
+    ///         "unknown view position"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn object_inspection_target(
@@ -2965,12 +3285,16 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError};
-    /// let editor = Editor::default();
-    /// assert_eq!(
-    ///     editor.raw_inspection_target(0),
-    ///     Err(EditorError::InvalidIndex),
-    ///     "empty raw list"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert_eq!(
+    ///         editor.raw_inspection_target(0),
+    ///         Err(EditorError::InvalidIndex),
+    ///         "empty raw list"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn raw_inspection_target(
@@ -2999,15 +3323,23 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError, InspectionOwner};
-    /// let editor = Editor::default();
-    /// let target = Editor::default().object_inspection_target(InspectionOwner::Root);
-    /// assert!(
-    ///     matches!(
-    ///         target.and_then(|key| editor.inspect(key)),
-    ///         Err(EditorError::StaleToken)
-    ///     ),
-    ///     "different owner"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// let separate = Editor::try_default();
+    /// assert!(separate.is_ok(), "independent editor admitted");
+    /// if let Ok(editor) = initial
+    ///     && let Ok(another_editor) = separate
+    /// {
+    ///     assert_ne!(editor.stamp(), another_editor.stamp(), "distinct owners");
+    ///     let target = another_editor.object_inspection_target(InspectionOwner::Root);
+    ///     assert!(
+    ///         matches!(
+    ///             target.and_then(|key| editor.inspect(key)),
+    ///             Err(EditorError::StaleToken)
+    ///         ),
+    ///         "different owner"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn inspect(
@@ -3123,21 +3455,25 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, Selection};
-    /// let mut editor = Editor::default();
-    /// let selection = Selection {
-    ///     view: 1,
-    ///     widget: Some(1),
-    /// };
-    /// assert_eq!(
-    ///     editor.select(selection),
-    ///     Ok(editor.revision()),
-    ///     "select first widget"
-    /// );
-    /// assert_eq!(
-    ///     editor.history_len(),
-    ///     (0, 0),
-    ///     "selection alone has no undo entry"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let selection = Selection {
+    ///         view: 1,
+    ///         widget: Some(1),
+    ///     };
+    ///     assert_eq!(
+    ///         editor.select(selection),
+    ///         Ok(editor.revision()),
+    ///         "select first widget"
+    ///     );
+    ///     assert_eq!(
+    ///         editor.history_len(),
+    ///         (0, 0),
+    ///         "selection alone has no undo entry"
+    ///     );
+    /// }
     /// ```
     #[must_use = "check available undo and redo entries"]
     #[inline]
@@ -3149,12 +3485,16 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, RawField};
-    /// let mut editor = Editor::default();
-    /// let token = editor.field_token();
-    /// let field = RawField::ControlHoldMilliseconds;
-    /// let changed = editor.set_raw(editor.field_token(), field, "?".into());
-    /// assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
-    /// assert_ne!(editor.field_token(), token, "previous callback retired");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let token = editor.field_token();
+    ///     let field = RawField::ControlHoldMilliseconds;
+    ///     let changed = editor.set_raw(editor.field_token(), field, "?".into());
+    ///     assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
+    ///     assert_ne!(editor.field_token(), token, "previous callback retired");
+    /// }
     /// ```
     #[must_use = "bind the edit to its original target"]
     #[inline]
@@ -3171,17 +3511,21 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, RawField};
-    /// let mut editor = Editor::default();
-    /// let field = RawField::ControlHoldMilliseconds;
-    /// let changed = editor.set_raw(editor.field_token(), field, "?".into());
-    /// assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
-    /// assert!(
-    ///     editor
-    ///         .raw_fields()
-    ///         .first()
-    ///         .is_some_and(|input| input.text == "?"),
-    ///     "repair text"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let field = RawField::ControlHoldMilliseconds;
+    ///     let changed = editor.set_raw(editor.field_token(), field, "?".into());
+    ///     assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
+    ///     assert!(
+    ///         editor
+    ///             .raw_fields()
+    ///             .first()
+    ///             .is_some_and(|input| input.text == "?"),
+    ///         "repair text"
+    ///     );
+    /// }
     /// ```
     #[must_use = "show retained inputs during repair"]
     #[inline]
@@ -3197,11 +3541,15 @@ impl Editor {
     /// ```rust
     /// use dashboard_config::Field;
     /// use dashboard_configurator::editor::{Editor, WidgetField};
-    /// let editor = Editor::default();
-    /// assert!(
-    ///     !editor.widget_fields_need_repair(1, &[WidgetField::Label], Field::Label),
-    ///     "valid first label"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert!(
+    ///         !editor.widget_fields_need_repair(1, &[WidgetField::Label], Field::Label),
+    ///         "valid first label"
+    ///     );
+    /// }
     /// ```
     #[must_use = "keep required repair controls visible"]
     #[inline]
@@ -3222,16 +3570,20 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError, RawField};
-    /// let mut editor = Editor::default();
-    /// assert_eq!(editor.draft_error(), None, "initially valid");
-    /// let field = RawField::ControlHoldMilliseconds;
-    /// let changed = editor.set_raw(editor.field_token(), field, "?".into());
-    /// assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
-    /// assert_eq!(
-    ///     editor.draft_error(),
-    ///     Some(EditorError::Parse(field)),
-    ///     "parser issue"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert_eq!(editor.draft_error(), None, "initially valid");
+    ///     let field = RawField::ControlHoldMilliseconds;
+    ///     let changed = editor.set_raw(editor.field_token(), field, "?".into());
+    ///     assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
+    ///     assert_eq!(
+    ///         editor.draft_error(),
+    ///         Some(EditorError::Parse(field)),
+    ///         "parser issue"
+    ///     );
+    /// }
     /// ```
     #[must_use = "report the active rejection"]
     #[inline]
@@ -3243,11 +3595,15 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, RawField};
-    /// let mut editor = Editor::default();
-    /// let field = RawField::ControlHoldMilliseconds;
-    /// let changed = editor.set_raw(editor.field_token(), field, "?".into());
-    /// assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
-    /// assert!(editor.has_invalid_draft(), "pending numeric repair");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let field = RawField::ControlHoldMilliseconds;
+    ///     let changed = editor.set_raw(editor.field_token(), field, "?".into());
+    ///     assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
+    ///     assert!(editor.has_invalid_draft(), "pending numeric repair");
+    /// }
     /// ```
     #[must_use = "block publication until repaired"]
     #[inline]
@@ -3262,17 +3618,21 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, RawField};
-    /// let mut editor = Editor::default();
-    /// assert!(editor.diagnostic().is_none(), "valid");
-    /// let field = RawField::ControlHoldMilliseconds;
-    /// let changed = editor.set_raw(editor.field_token(), field, "?".into());
-    /// assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
-    /// assert!(
-    ///     editor
-    ///         .diagnostic()
-    ///         .is_some_and(|draft| draft.raw.len() == 1),
-    ///     "one retained input"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert!(editor.diagnostic().is_none(), "valid");
+    ///     let field = RawField::ControlHoldMilliseconds;
+    ///     let changed = editor.set_raw(editor.field_token(), field, "?".into());
+    ///     assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
+    ///     assert!(
+    ///         editor
+    ///             .diagnostic()
+    ///             .is_some_and(|draft| draft.raw.len() == 1),
+    ///         "one retained input"
+    ///     );
+    /// }
     /// ```
     #[must_use = "present the unvalidated draft separately"]
     #[inline]
@@ -3301,10 +3661,14 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor,PointerTarget};
-    /// let mut editor=Editor::default();
-    /// assert_eq!(editor.active_pointer(),None,"no gesture");
-    /// let token=editor.begin_pointer(7,PointerTarget::Widget(1));
-    /// assert!(matches!(token,Ok(current) if editor.active_pointer()==Some(current)),"captured");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert_eq!(editor.active_pointer(),None,"no gesture");
+    ///     let token=editor.begin_pointer(7,PointerTarget::Widget(1));
+    ///     assert!(matches!(token,Ok(current) if editor.active_pointer()==Some(current)),"captured");
+    /// }
     /// ```
     #[must_use = "route input to the captured gesture"]
     #[inline]
@@ -3316,9 +3680,13 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::Editor;
-    /// let mut editor=Editor::default();
-    /// let import=editor.begin_import();
-    /// assert!(matches!(import,Ok(token) if editor.import_is_current(token)),"current import");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let import=editor.begin_import();
+    ///     assert!(matches!(import,Ok(token) if editor.import_is_current(token)),"current import");
+    /// }
     /// ```
     #[must_use = "reject stale import completions"]
     #[inline]
@@ -3338,19 +3706,23 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::Editor;
-    /// let mut editor = Editor::default();
-    /// assert_eq!(editor.last_saved_revision(), None, "unsaved");
-    /// let save = editor.begin_save();
-    /// assert_eq!(
-    ///     save.and_then(|request| editor.acknowledge_save(request.token(), Ok(()))),
-    ///     Ok(()),
-    ///     "confirm write"
-    /// );
-    /// assert_eq!(
-    ///     editor.last_saved_revision(),
-    ///     Some(editor.revision()),
-    ///     "persisted revision"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert_eq!(editor.last_saved_revision(), None, "unsaved");
+    ///     let save = editor.begin_save();
+    ///     assert_eq!(
+    ///         save.and_then(|request| editor.acknowledge_save(request.token(), Ok(()))),
+    ///         Ok(()),
+    ///         "confirm write"
+    ///     );
+    ///     assert_eq!(
+    ///         editor.last_saved_revision(),
+    ///         Some(editor.revision()),
+    ///         "persisted revision"
+    ///     );
+    /// }
     /// ```
     #[must_use = "distinguish saved and current revisions"]
     #[inline]
@@ -3364,9 +3736,13 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::Editor;
-    /// let mut editor=Editor::default();
-    /// let save=editor.begin_save();
-    /// assert!(matches!(save,Ok(request) if editor.save_is_current(request.token())),"pending write");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let save=editor.begin_save();
+    ///     assert!(matches!(save,Ok(request) if editor.save_is_current(request.token())),"pending write");
+    /// }
     /// ```
     #[must_use = "check immediately before writing"]
     #[inline]
@@ -3383,10 +3759,14 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor,SaveStatus};
-    /// let mut editor=Editor::default();
-    /// let save=editor.begin_save();
-    /// assert!(matches!(save,Ok(request) if editor.save_is_current(request.token())),"write pending");
-    /// assert_eq!(editor.save_status(),SaveStatus::Saving,"not yet saved");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let save=editor.begin_save();
+    ///     assert!(matches!(save,Ok(request) if editor.save_is_current(request.token())),"write pending");
+    ///     assert_eq!(editor.save_status(),SaveStatus::Saving,"not yet saved");
+    /// }
     /// ```
     #[must_use = "report persistence state"]
     #[inline]
@@ -3421,14 +3801,18 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError, RawField};
-    /// let mut editor = Editor::default();
-    /// let field = RawField::ControlHoldMilliseconds;
-    /// let changed = editor.set_raw(editor.field_token(), field, "?".into());
-    /// assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
-    /// assert!(
-    ///     matches!(editor.begin_save(), Err(EditorError::InvalidDraft)),
-    ///     "repair before publication"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let field = RawField::ControlHoldMilliseconds;
+    ///     let changed = editor.set_raw(editor.field_token(), field, "?".into());
+    ///     assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
+    ///     assert!(
+    ///         matches!(editor.begin_save(), Err(EditorError::InvalidDraft)),
+    ///         "repair before publication"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn begin_save(&mut self) -> Result<SaveRequest, EditorError> {
@@ -3459,14 +3843,18 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError, RawField};
-    /// let mut editor = Editor::default();
-    /// let field = RawField::ControlHoldMilliseconds;
-    /// let changed = editor.set_raw(editor.field_token(), field, "?".into());
-    /// assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
-    /// assert!(
-    ///     matches!(editor.saved_envelope_json(), Err(EditorError::InvalidDraft)),
-    ///     "repair before publication"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let field = RawField::ControlHoldMilliseconds;
+    ///     let changed = editor.set_raw(editor.field_token(), field, "?".into());
+    ///     assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
+    ///     assert!(
+    ///         matches!(editor.saved_envelope_json(), Err(EditorError::InvalidDraft)),
+    ///         "repair before publication"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn saved_envelope_json(&self) -> Result<String, EditorError> {
@@ -3514,15 +3902,20 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError, StorageFailure};
-    /// let mut editor = Editor::default();
-    /// let save = editor.begin_save();
-    /// let result = save
-    ///     .and_then(|request| editor.acknowledge_save(request.token(), Err(StorageFailure::Quota)));
-    /// assert_eq!(
-    ///     result,
-    ///     Err(EditorError::Storage(StorageFailure::Quota)),
-    ///     "retain storage failure"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let save = editor.begin_save();
+    ///     let result = save.and_then(|request| {
+    ///         editor.acknowledge_save(request.token(), Err(StorageFailure::Quota))
+    ///     });
+    ///     assert_eq!(
+    ///         result,
+    ///         Err(EditorError::Storage(StorageFailure::Quota)),
+    ///         "retain storage failure"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn acknowledge_save(
@@ -3639,14 +4032,18 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError};
-    /// let editor = Editor::default();
-    /// let restored = editor
-    ///     .accepted_project()
-    ///     .and_then(|project| Editor::from_prepared_project_saved(project, "{"));
-    /// assert!(
-    ///     matches!(restored, Err(EditorError::Codec(_))),
-    ///     "malformed saved envelope"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let restored = editor
+    ///         .accepted_project()
+    ///         .and_then(|project| Editor::from_prepared_project_saved(project, "{"));
+    ///     assert!(
+    ///         matches!(restored, Err(EditorError::Codec(_))),
+    ///         "malformed saved envelope"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn from_prepared_project_saved(
@@ -3695,12 +4092,16 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError, PointerTarget};
-    /// let mut editor = Editor::default();
-    /// assert_eq!(
-    ///     editor.begin_pointer(7, PointerTarget::Widget(0)),
-    ///     Err(EditorError::MissingWidget(0)),
-    ///     "unknown widget"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert_eq!(
+    ///         editor.begin_pointer(7, PointerTarget::Widget(0)),
+    ///         Err(EditorError::MissingWidget(0)),
+    ///         "unknown widget"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn begin_pointer(
@@ -3759,18 +4160,22 @@ impl Editor {
     /// ```rust
     /// use dashboard_config::{Placement, Span};
     /// use dashboard_configurator::editor::{Editor, EditorError, PointerTarget};
-    /// let mut editor = Editor::default();
-    /// let token = editor.begin_pointer(7, PointerTarget::Widget(1));
-    /// let placement = Placement {
-    ///     column: 0,
-    ///     row: 0,
-    ///     span: Span::OneByOne,
-    /// };
-    /// assert_eq!(
-    ///     token.and_then(|key| editor.commit_pointer(key, 8, placement)),
-    ///     Err(EditorError::StaleToken),
-    ///     "different pointer"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let token = editor.begin_pointer(7, PointerTarget::Widget(1));
+    ///     let placement = Placement {
+    ///         column: 0,
+    ///         row: 0,
+    ///         span: Span::OneByOne,
+    ///     };
+    ///     assert_eq!(
+    ///         token.and_then(|key| editor.commit_pointer(key, 8, placement)),
+    ///         Err(EditorError::StaleToken),
+    ///         "different pointer"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn commit_pointer(
@@ -3806,18 +4211,22 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError, PointerTarget};
-    /// let mut editor = Editor::default();
-    /// let token = editor.begin_pointer(7, PointerTarget::Widget(1));
-    /// assert_eq!(
-    ///     token.and_then(|key| editor.cancel_pointer(key)),
-    ///     Ok(()),
-    ///     "first release"
-    /// );
-    /// assert_eq!(
-    ///     token.and_then(|key| editor.cancel_pointer(key)),
-    ///     Err(EditorError::StaleToken),
-    ///     "replay"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let token = editor.begin_pointer(7, PointerTarget::Widget(1));
+    ///     assert_eq!(
+    ///         token.and_then(|key| editor.cancel_pointer(key)),
+    ///         Ok(()),
+    ///         "first release"
+    ///     );
+    ///     assert_eq!(
+    ///         token.and_then(|key| editor.cancel_pointer(key)),
+    ///         Err(EditorError::StaleToken),
+    ///         "replay"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn cancel_pointer(
@@ -3842,15 +4251,19 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError, RawField};
-    /// let mut editor = Editor::default();
-    /// let field = RawField::ControlHoldMilliseconds;
-    /// let changed = editor.set_raw(editor.field_token(), field, "?".into());
-    /// assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
-    /// assert_eq!(
-    ///     editor.begin_import(),
-    ///     Err(EditorError::InvalidDraft),
-    ///     "repair before import"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let field = RawField::ControlHoldMilliseconds;
+    ///     let changed = editor.set_raw(editor.field_token(), field, "?".into());
+    ///     assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
+    ///     assert_eq!(
+    ///         editor.begin_import(),
+    ///         Err(EditorError::InvalidDraft),
+    ///         "repair before import"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn begin_import(&mut self) -> Result<ImportToken, EditorError> {
@@ -3879,15 +4292,19 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError, ImportFormat};
-    /// let mut editor = Editor::default();
-    /// let import = editor.begin_import();
-    /// assert!(
-    ///     matches!(
-    ///         import.and_then(|token| editor.complete_import(token, ImportFormat::Binary, &[])),
-    ///         Err(EditorError::Codec(_))
-    ///     ),
-    ///     "missing binary header"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let import = editor.begin_import();
+    ///     assert!(
+    ///         matches!(
+    ///             import.and_then(|token| editor.complete_import(token, ImportFormat::Binary, &[])),
+    ///             Err(EditorError::Codec(_))
+    ///         ),
+    ///         "missing binary header"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn complete_import(
@@ -3929,18 +4346,22 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError};
-    /// let mut editor = Editor::default();
-    /// let import = editor.begin_import();
-    /// assert_eq!(
-    ///     import.and_then(|key| editor.cancel_import(key)),
-    ///     Ok(()),
-    ///     "cancel"
-    /// );
-    /// assert_eq!(
-    ///     import.and_then(|key| editor.cancel_import(key)),
-    ///     Err(EditorError::StaleToken),
-    ///     "already cancelled"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let import = editor.begin_import();
+    ///     assert_eq!(
+    ///         import.and_then(|key| editor.cancel_import(key)),
+    ///         Ok(()),
+    ///         "cancel"
+    ///     );
+    ///     assert_eq!(
+    ///         import.and_then(|key| editor.cancel_import(key)),
+    ///         Err(EditorError::StaleToken),
+    ///         "already cancelled"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn cancel_import(
@@ -3969,13 +4390,21 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError, RawField};
-    /// let mut editor = Editor::default();
-    /// let foreign = Editor::default().field_token();
-    /// assert_eq!(
-    ///     editor.set_raw(foreign, RawField::ViewName(1), "New".into()),
-    ///     Err(EditorError::StaleToken),
-    ///     "foreign callback"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// let separate = Editor::try_default();
+    /// assert!(separate.is_ok(), "independent editor admitted");
+    /// if let Ok(mut editor) = initial
+    ///     && let Ok(another_editor) = separate
+    /// {
+    ///     assert_ne!(editor.stamp(), another_editor.stamp(), "distinct owners");
+    ///     let foreign = another_editor.field_token();
+    ///     assert_eq!(
+    ///         editor.set_raw(foreign, RawField::ViewName(1), "New".into()),
+    ///         Err(EditorError::StaleToken),
+    ///         "foreign callback"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn set_raw(
@@ -4012,13 +4441,17 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError, InspectionOwner};
-    /// let mut editor = Editor::default();
-    /// let root = editor.object_inspection_target(InspectionOwner::Root);
-    /// assert_eq!(
-    ///     root.and_then(|target| editor.set_inspected_raw(target, "123".into())),
-    ///     Err(EditorError::FieldUnavailable),
-    ///     "object is not retained input"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let root = editor.object_inspection_target(InspectionOwner::Root);
+    ///     assert_eq!(
+    ///         root.and_then(|target| editor.set_inspected_raw(target, "123".into())),
+    ///         Err(EditorError::FieldUnavailable),
+    ///         "object is not retained input"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn set_inspected_raw(
@@ -4047,13 +4480,19 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError, InspectionOwner, RawField};
-    /// let mut editor = Editor::default();
-    /// let root = editor.object_inspection_target(InspectionOwner::Root);
-    /// assert_eq!(
-    ///     root.and_then(|target| editor.set_located_raw(target, RawField::ViewName(1), "New".into())),
-    ///     Err(EditorError::FieldUnavailable),
-    ///     "root cannot rename view"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let root = editor.object_inspection_target(InspectionOwner::Root);
+    ///     assert_eq!(
+    ///         root.and_then(|target| {
+    ///             editor.set_located_raw(target, RawField::ViewName(1), "New".into())
+    ///         }),
+    ///         Err(EditorError::FieldUnavailable),
+    ///         "root cannot rename view"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn set_located_raw(
@@ -4164,19 +4603,23 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError};
-    /// let mut editor = Editor::default();
-    /// let opened = editor.open_json();
-    /// let pending = opened.and_then(|handle| editor.set_json_text(handle, "{".into()));
-    /// assert_eq!(
-    ///     pending.map(|_| editor.has_pending_json()),
-    ///     Ok(true),
-    ///     "retain text"
-    /// );
-    /// assert_eq!(
-    ///     editor.discard_raw(),
-    ///     Err(EditorError::JsonPending),
-    ///     "cannot discard JSON through raw controls"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let opened = editor.open_json();
+    ///     let pending = opened.and_then(|handle| editor.set_json_text(handle, "{".into()));
+    ///     assert_eq!(
+    ///         pending.map(|_| editor.has_pending_json()),
+    ///         Ok(true),
+    ///         "retain text"
+    ///     );
+    ///     assert_eq!(
+    ///         editor.discard_raw(),
+    ///         Err(EditorError::JsonPending),
+    ///         "cannot discard JSON through raw controls"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn discard_raw(&mut self) -> Result<Revision, EditorError> {
@@ -4202,14 +4645,18 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError, RawField};
-    /// let mut editor = Editor::default();
-    /// let field = RawField::ControlHoldMilliseconds;
-    /// let changed = editor.set_raw(editor.field_token(), field, "?".into());
-    /// assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
-    /// assert!(
-    ///     matches!(editor.export_json(), Err(EditorError::InvalidDraft)),
-    ///     "repair before publication"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let field = RawField::ControlHoldMilliseconds;
+    ///     let changed = editor.set_raw(editor.field_token(), field, "?".into());
+    ///     assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
+    ///     assert!(
+    ///         matches!(editor.export_json(), Err(EditorError::InvalidDraft)),
+    ///         "repair before publication"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn export_json(&self) -> Result<String, EditorError> {
@@ -4228,14 +4675,18 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError, RawField};
-    /// let mut editor = Editor::default();
-    /// let field = RawField::ControlHoldMilliseconds;
-    /// let changed = editor.set_raw(editor.field_token(), field, "?".into());
-    /// assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
-    /// assert!(
-    ///     matches!(editor.export_binary(), Err(EditorError::InvalidDraft)),
-    ///     "repair before publication"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let field = RawField::ControlHoldMilliseconds;
+    ///     let changed = editor.set_raw(editor.field_token(), field, "?".into());
+    ///     assert_eq!(changed, Ok(editor.revision()), "retain incomplete edit");
+    ///     assert!(
+    ///         matches!(editor.export_binary(), Err(EditorError::InvalidDraft)),
+    ///         "repair before publication"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn export_binary(&self) -> Result<Vec<u8>, EditorError> {
@@ -4257,14 +4708,18 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError};
-    /// let editor = Editor::default();
-    /// assert!(
-    ///     matches!(
-    ///         editor.selected_appearance(editor.stamp()),
-    ///         Err(EditorError::SelectionMismatch)
-    ///     ),
-    ///     "select a widget"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert!(
+    ///         matches!(
+    ///             editor.selected_appearance(editor.stamp()),
+    ///             Err(EditorError::SelectionMismatch)
+    ///         ),
+    ///         "select a widget"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn selected_appearance(
@@ -4298,28 +4753,36 @@ impl Editor {
     /// ```rust
     /// use dashboard_configurator::appearance_presets::AppearanceScope;
     /// use dashboard_configurator::editor::{Editor, EditorError, Selection};
-    /// let mut editor = Editor::default();
-    /// let selection = Selection {
-    ///     view: 1,
-    ///     widget: Some(1),
-    /// };
-    /// assert_eq!(
-    ///     editor.select(selection),
-    ///     Ok(editor.revision()),
-    ///     "select first widget"
-    /// );
-    /// let stamp = editor.stamp();
-    /// let snapshot = editor.selected_appearance(stamp);
-    /// let other = Editor::default().stamp();
-    /// assert!(
-    ///     matches!(
-    ///         snapshot.and_then(|style| {
-    ///             editor.appearance_request(AppearanceScope::Selected, style, other)
-    ///         }),
-    ///         Err(EditorError::StaleToken)
-    ///     ),
-    ///     "foreign destination"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// let separate = Editor::try_default();
+    /// assert!(separate.is_ok(), "independent editor admitted");
+    /// if let Ok(mut editor) = initial
+    ///     && let Ok(another_editor) = separate
+    /// {
+    ///     assert_ne!(editor.stamp(), another_editor.stamp(), "distinct owners");
+    ///     let selection = Selection {
+    ///         view: 1,
+    ///         widget: Some(1),
+    ///     };
+    ///     assert_eq!(
+    ///         editor.select(selection),
+    ///         Ok(editor.revision()),
+    ///         "select first widget"
+    ///     );
+    ///     let stamp = editor.stamp();
+    ///     let snapshot = editor.selected_appearance(stamp);
+    ///     let other = another_editor.stamp();
+    ///     assert!(
+    ///         matches!(
+    ///             snapshot.and_then(|style| {
+    ///                 editor.appearance_request(AppearanceScope::Selected, style, other)
+    ///             }),
+    ///             Err(EditorError::StaleToken)
+    ///         ),
+    ///         "foreign destination"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn appearance_request(
@@ -4370,28 +4833,35 @@ impl Editor {
     /// ```rust
     /// use dashboard_configurator::appearance_presets::AppearanceScope;
     /// use dashboard_configurator::editor::{Editor, EditorError, Selection};
-    /// let mut editor = Editor::default();
-    /// let selection = Selection {
-    ///     view: 1,
-    ///     widget: Some(1),
-    /// };
-    /// assert_eq!(
-    ///     editor.select(selection),
-    ///     Ok(editor.revision()),
-    ///     "select first widget"
-    /// );
-    /// let stamp = editor.stamp();
-    /// let snapshot = editor.selected_appearance(stamp);
-    /// let request = snapshot
-    ///     .and_then(|style| editor.appearance_request(AppearanceScope::Selected, style, stamp));
-    /// let other = Editor::default();
-    /// assert!(
-    ///     matches!(
-    ///         request.and_then(|offer| other.check_appearance_request(offer)),
-    ///         Err(EditorError::StaleToken)
-    ///     ),
-    ///     "owner changed"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// let separate = Editor::try_default();
+    /// assert!(separate.is_ok(), "independent editor admitted");
+    /// if let Ok(mut editor) = initial
+    ///     && let Ok(other) = separate
+    /// {
+    ///     assert_ne!(editor.stamp(), other.stamp(), "distinct owners");
+    ///     let selection = Selection {
+    ///         view: 1,
+    ///         widget: Some(1),
+    ///     };
+    ///     assert_eq!(
+    ///         editor.select(selection),
+    ///         Ok(editor.revision()),
+    ///         "select first widget"
+    ///     );
+    ///     let stamp = editor.stamp();
+    ///     let snapshot = editor.selected_appearance(stamp);
+    ///     let request = snapshot
+    ///         .and_then(|style| editor.appearance_request(AppearanceScope::Selected, style, stamp));
+    ///     assert!(
+    ///         matches!(
+    ///             request.and_then(|offer| Editor::check_appearance_request(&other, offer)),
+    ///             Err(EditorError::StaleToken)
+    ///         ),
+    ///         "owner changed"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn check_appearance_request(
@@ -4463,28 +4933,35 @@ impl Editor {
     /// ```rust
     /// use dashboard_configurator::appearance_presets::AppearanceScope;
     /// use dashboard_configurator::editor::{Editor, EditorError, Selection};
-    /// let mut editor = Editor::default();
-    /// let selection = Selection {
-    ///     view: 1,
-    ///     widget: Some(1),
-    /// };
-    /// assert_eq!(
-    ///     editor.select(selection),
-    ///     Ok(editor.revision()),
-    ///     "select first widget"
-    /// );
-    /// let stamp = editor.stamp();
-    /// let snapshot = editor.selected_appearance(stamp);
-    /// let request = snapshot
-    ///     .and_then(|style| editor.appearance_request(AppearanceScope::Selected, style, stamp));
-    /// let other = Editor::default();
-    /// assert!(
-    ///     matches!(
-    ///         request.and_then(|offer| other.appearance_preview(offer)),
-    ///         Err(EditorError::StaleToken)
-    ///     ),
-    ///     "owner changed"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// let separate = Editor::try_default();
+    /// assert!(separate.is_ok(), "independent editor admitted");
+    /// if let Ok(mut editor) = initial
+    ///     && let Ok(other) = separate
+    /// {
+    ///     assert_ne!(editor.stamp(), other.stamp(), "distinct owners");
+    ///     let selection = Selection {
+    ///         view: 1,
+    ///         widget: Some(1),
+    ///     };
+    ///     assert_eq!(
+    ///         editor.select(selection),
+    ///         Ok(editor.revision()),
+    ///         "select first widget"
+    ///     );
+    ///     let stamp = editor.stamp();
+    ///     let snapshot = editor.selected_appearance(stamp);
+    ///     let request = snapshot
+    ///         .and_then(|style| editor.appearance_request(AppearanceScope::Selected, style, stamp));
+    ///     assert!(
+    ///         matches!(
+    ///             request.and_then(|offer| Editor::appearance_preview(&other, offer)),
+    ///             Err(EditorError::StaleToken)
+    ///         ),
+    ///         "owner changed"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn appearance_preview(
@@ -4617,13 +5094,17 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Edit, Editor, EditorError};
-    /// let mut editor = Editor::default();
-    /// assert_eq!(
-    ///     editor.apply(Edit::DeleteView(0)),
-    ///     Err(EditorError::MissingView(0)),
-    ///     "unknown view"
-    /// );
-    /// assert_eq!(editor.history_len(), (0, 0), "no partial edit");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert_eq!(
+    ///         editor.apply(Edit::DeleteView(0)),
+    ///         Err(EditorError::MissingView(0)),
+    ///         "unknown view"
+    ///     );
+    ///     assert_eq!(editor.history_len(), (0, 0), "no partial edit");
+    /// }
     /// ```
     #[inline]
     pub fn apply(
@@ -4807,13 +5288,21 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Edit, Editor, EditorError};
-    /// let mut editor = Editor::default();
-    /// let foreign = Editor::default().field_token();
-    /// assert_eq!(
-    ///     editor.apply_if_current(foreign, Edit::SetReducedMotion(true)),
-    ///     Err(EditorError::StaleToken),
-    ///     "wrong owner"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// let separate = Editor::try_default();
+    /// assert!(separate.is_ok(), "independent editor admitted");
+    /// if let Ok(mut editor) = initial
+    ///     && let Ok(another_editor) = separate
+    /// {
+    ///     assert_ne!(editor.stamp(), another_editor.stamp(), "distinct owners");
+    ///     let foreign = another_editor.field_token();
+    ///     assert_eq!(
+    ///         editor.apply_if_current(foreign, Edit::SetReducedMotion(true)),
+    ///         Err(EditorError::StaleToken),
+    ///         "wrong owner"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn apply_if_current(
@@ -4838,15 +5327,19 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError, Selection};
-    /// let mut editor = Editor::default();
-    /// assert_eq!(
-    ///     editor.select(Selection {
-    ///         view: 0,
-    ///         widget: None
-    ///     }),
-    ///     Err(EditorError::MissingView(0)),
-    ///     "unknown view"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert_eq!(
+    ///         editor.select(Selection {
+    ///             view: 0,
+    ///             widget: None
+    ///         }),
+    ///         Err(EditorError::MissingView(0)),
+    ///         "unknown view"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn select(
@@ -4882,8 +5375,12 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError};
-    /// let mut editor = Editor::default();
-    /// assert_eq!(editor.undo(), Err(EditorError::NoUndo), "empty history");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert_eq!(editor.undo(), Err(EditorError::NoUndo), "empty history");
+    /// }
     /// ```
     #[inline]
     pub fn undo(&mut self) -> Result<Revision, EditorError> {
@@ -4916,8 +5413,12 @@ impl Editor {
     ///
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, EditorError};
-    /// let mut editor = Editor::default();
-    /// assert_eq!(editor.redo(), Err(EditorError::NoRedo), "empty history");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert_eq!(editor.redo(), Err(EditorError::NoRedo), "empty history");
+    /// }
     /// ```
     #[inline]
     pub fn redo(&mut self) -> Result<Revision, EditorError> {
@@ -5768,6 +6269,33 @@ mod transaction_tests {
     use super::*;
     use crate::fixture_checks::{Checked as _, check, check_eq};
 
+    /// Verify validation precedes nonwrapping owner issuance at the last available ID.
+    ///
+    /// # Errors
+    ///
+    /// Reports an incorrectly consumed identity, a lost final owner or a reused counter.
+    #[test]
+    fn owner_issuance_exhausts_without_reuse() -> Result<(), String> {
+        let issuer = AtomicUsize::new(usize::MAX.strict_sub(1));
+        let mut invalid = default_config();
+        invalid.views.clear();
+        check!(matches!(
+            Editor::with_issuer(invalid, &issuer),
+            Err(EditorError::Validation(_))
+        ));
+        let last = Editor::with_issuer(default_config(), &issuer).checked()?;
+        check_eq!(last.owner, usize::MAX.strict_sub(1));
+        for _ in 0_u8..2 {
+            check!(matches!(
+                Editor::with_issuer(default_config(), &issuer),
+                Err(EditorError::CounterExhausted)
+            ));
+            check_eq!(issuer.load(Ordering::Relaxed), usize::MAX);
+        }
+        check!(last.export_binary().is_ok());
+        Ok(())
+    }
+
     /// A cached resource result cannot bypass newly exhausted request issuance at the same action stamp.
     #[test]
     /// Returns unit after the state checks succeed.
@@ -5778,7 +6306,7 @@ mod transaction_tests {
     fn resource_cache_rechecks_identity_exhaustion_with_an_unchanged_stamp() -> Result<(), String> {
         use crate::budgets::{ResourceAvailability, ResourceCache};
 
-        let mut editor = Editor::default();
+        let mut editor = Editor::try_default().checked()?;
         let mut cache = ResourceCache::default();
         let original = cache.inspect(&editor).checked()?.accepted.checked()?;
         editor.request = u64::MAX;
@@ -5799,7 +6327,7 @@ mod transaction_tests {
     ///
     /// Reports fixture setup errors or an altered save or appearance state.
     fn appearance_issuance_exhaustion_preserves_existing_save_and_all_state() -> Result<(), String> {
-        let mut editor = Editor::default();
+        let mut editor = Editor::try_default().checked()?;
         check_eq!(
             editor
                 .select(Selection {
@@ -5856,7 +6384,7 @@ mod transaction_tests {
             let mut editor = Editor {
                 revision: Revision(if request_exhausted { 0 } else { u64::MAX }),
                 request: if request_exhausted { u64::MAX } else { 0 },
-                ..Editor::default()
+                ..Editor::try_default().checked()?
             };
             let target = editor.object_inspection_target(InspectionOwner::Root).checked()?;
             let before = (
@@ -5895,7 +6423,7 @@ mod transaction_tests {
     fn final_save_request_remains_current_and_completes_while_next_issuance_is_exhausted() -> Result<(), String> {
         let mut editor = Editor {
             request: u64::MAX - 1,
-            ..Editor::default()
+            ..Editor::try_default().checked()?
         };
         let request = editor.begin_save().checked()?;
         let token = request.token();
@@ -6028,7 +6556,7 @@ mod transaction_tests {
     ///
     /// Reports fixture setup errors or loss of original JSON state.
     fn json_exhaustion_leaves_owned_text_identity_history_and_callbacks_unchanged() -> Result<(), String> {
-        let mut editor = Editor::default();
+        let mut editor = Editor::try_default().checked()?;
         let handle = editor.open_json().checked()?;
         let original = editor.json_draft().checked()?.text().to_owned();
         editor.json.as_mut().checked()?.exhaust_text_epoch();
@@ -6069,7 +6597,7 @@ mod transaction_tests {
     fn history_commands_keep_revision_and_request_exhaustion_blocked() -> Result<(), String> {
         use crate::navigation::Command;
         for request_exhausted in [false, true] {
-            let mut editor = Editor::default();
+            let mut editor = Editor::try_default().checked()?;
             check_eq!(editor.apply(Edit::SetReducedMotion(true)).checked()?, editor.revision());
             check_eq!(
                 editor.apply(Edit::SetReducedMotion(false)).checked()?,
@@ -6100,7 +6628,7 @@ mod transaction_tests {
     ///
     /// Reports fixture setup errors or a changed accepted configuration.
     fn accepted_configuration_exhaustion_is_atomic_for_apply_undo_and_redo() -> Result<(), String> {
-        let mut editor = Editor::default();
+        let mut editor = Editor::try_default().checked()?;
         check_eq!(editor.apply(Edit::SetReducedMotion(true)).checked()?, editor.revision());
         check_eq!(editor.undo().checked()?, editor.revision());
         let key = editor.accepted_config_key();
@@ -6460,7 +6988,7 @@ mod transaction_tests {
     /// Reports incorrect ownership, acceptance of invalid inputs or an exposed project value.
     #[test]
     fn saved_project_and_draft_barriers() -> Result<(), String> {
-        let mut editor = Editor::default();
+        let mut editor = Editor::try_default().checked()?;
         check_eq!(
             editor.apply(Edit::RenameView {
                 id: 1,
@@ -6473,7 +7001,7 @@ mod transaction_tests {
         check!(!format!("{save:?}").contains("Sentinel"));
         check!(!format!("{editor:?}").contains("Sentinel"));
         let project = editor.accepted_project().checked()?;
-        let mut second = Editor::default();
+        let mut second = Editor::try_default().checked()?;
         let import = second.begin_import().checked()?;
         check_eq!(
             second.complete_prepared_project_import(import, project),

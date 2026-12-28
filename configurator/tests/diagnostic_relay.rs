@@ -50,7 +50,7 @@ fn opt_in_context_omits_text_and_never_retries_uncertain_delivery() {
     q.offer(&event, 10, Workspace::Views, 1);
     assert!(q.begin().is_none());
     assert!(!q.settle(lease, None));
-    assert_eq!(q.dropped, 1);
+    assert_eq!(q.dropped(), 1);
     assert_eq!(q.queued(), 1);
     assert!(q.begin().is_some());
 }
@@ -64,7 +64,7 @@ fn flood_is_bounded_and_disconnect_clears_queued_context() {
         q.offer(&event, 1, Workspace::Views, n);
     }
     assert_eq!(q.queued(), 10);
-    assert_eq!(q.dropped, 90);
+    assert_eq!(q.dropped(), 90);
     for n in 0..100 {
         q.offer(&event, 1, Workspace::Views, 1000 + n);
     }
@@ -91,6 +91,6 @@ fn toggle_retains_lease_and_old_ack_cannot_update_new_session_status() {
         dropped: 0,
     };
     assert!(!q.settle(lease, Some(ack)));
-    assert_eq!(q.admitted, 1);
+    assert_eq!(q.admitted(), 1);
     assert!(q.begin().is_some());
 }

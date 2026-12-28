@@ -137,9 +137,13 @@ impl Direction {
 /// use dashboard_configurator::editor::Editor;
 /// use dashboard_configurator::widget_actions::WidgetMenu;
 ///
-/// let mut editor=Editor::default();
-/// let menu=WidgetMenu::open(&mut editor,1,None);
-/// assert!(matches!(menu,Ok(open) if open.target()==1),"capture the selected widget");
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(mut editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let menu=WidgetMenu::open(&mut editor,1,None);
+///     assert!(matches!(menu,Ok(open) if open.target()==1),"capture the selected widget");
+/// }
 /// ```
 pub struct WidgetMenu {
     /// Field authority captured after initial target selection, refreshed only by this menu's selection action.
@@ -167,12 +171,16 @@ impl WidgetMenu {
     /// use dashboard_configurator::editor::{Editor, EditorError};
     /// use dashboard_configurator::widget_actions::WidgetMenu;
     ///
-    /// let mut editor = Editor::default();
-    /// let missing = WidgetMenu::open(&mut editor, u16::MAX, None);
-    /// assert!(
-    ///     matches!(missing, Err(EditorError::MissingWidget(u16::MAX))),
-    ///     "reject unknown ID"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let missing = WidgetMenu::open(&mut editor, u16::MAX, None);
+    ///     assert!(
+    ///         matches!(missing, Err(EditorError::MissingWidget(u16::MAX))),
+    ///         "reject unknown ID"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn open(
@@ -233,13 +241,17 @@ impl WidgetMenu {
     /// use dashboard_configurator::editor::Editor;
     /// use dashboard_configurator::widget_actions::WidgetMenu;
     ///
-    /// let mut editor = Editor::default();
-    /// let menu = WidgetMenu::open(&mut editor, 1, None);
-    /// assert_eq!(
-    ///     menu.map(|actions| WidgetMenu::target(&actions)),
-    ///     Ok(1_u16),
-    ///     "selected ID"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let menu = WidgetMenu::open(&mut editor, 1, None);
+    ///     assert_eq!(
+    ///         menu.map(|actions| WidgetMenu::target(&actions)),
+    ///         Ok(1_u16),
+    ///         "selected ID"
+    ///     );
+    /// }
     /// ```
     #[inline]
     #[must_use = "Use the captured widget ID."]
@@ -254,13 +266,17 @@ impl WidgetMenu {
     /// use dashboard_configurator::editor::Editor;
     /// use dashboard_configurator::widget_actions::WidgetMenu;
     ///
-    /// let mut editor = Editor::default();
-    /// let menu = WidgetMenu::open(&mut editor, 1, None);
-    /// assert_eq!(
-    ///     menu.map(|actions| WidgetMenu::widgets(&actions).len()),
-    ///     Ok(1_usize),
-    ///     "no point supplied"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let menu = WidgetMenu::open(&mut editor, 1, None);
+    ///     assert_eq!(
+    ///         menu.map(|actions| WidgetMenu::widgets(&actions).len()),
+    ///         Ok(1_usize),
+    ///         "no point supplied"
+    ///     );
+    /// }
     /// ```
     #[inline]
     #[must_use = "Use the captured menu choices."]
@@ -274,15 +290,21 @@ impl WidgetMenu {
     /// use dashboard_configurator::editor::Editor;
     /// use dashboard_configurator::widget_actions::WidgetMenu;
     ///
-    /// let mut editor = Editor::default();
-    /// let menu = WidgetMenu::open(&mut editor, 1, None);
-    /// let current = menu.map(|actions| {
-    ///     (
-    ///         WidgetMenu::is_current(&actions, &editor),
-    ///         actions.is_current(&Editor::default()),
-    ///     )
-    /// });
-    /// assert_eq!(current, Ok((true, false)), "only the original editor");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// let separate = Editor::try_default();
+    /// assert!(separate.is_ok(), "independent editor admitted");
+    /// if let (Ok(mut editor), Ok(replacement)) = (initial, separate) {
+    ///     assert_ne!(editor.stamp(), replacement.stamp(), "distinct owners");
+    ///     let menu = WidgetMenu::open(&mut editor, 1, None);
+    ///     let current = menu.map(|actions| {
+    ///         (
+    ///             WidgetMenu::is_current(&actions, &editor),
+    ///             actions.is_current(&replacement),
+    ///         )
+    ///     });
+    ///     assert_eq!(current, Ok((true, false)), "only the original editor");
+    /// }
     /// ```
     #[inline]
     #[must_use = "Check editor authority before displaying available actions."]
@@ -322,14 +344,19 @@ impl WidgetMenu {
     /// use dashboard_configurator::editor::{Editor, EditorError};
     /// use dashboard_configurator::widget_actions::WidgetMenu;
     ///
-    /// let mut editor = Editor::default();
-    /// let menu = WidgetMenu::open(&mut editor, 1, None);
-    /// let selected = menu.and_then(|mut actions| WidgetMenu::select(&mut actions, &mut editor, 2));
-    /// assert_eq!(
-    ///     selected,
-    ///     Err(EditorError::MissingWidget(2)),
-    ///     "uncaptured candidate"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let menu = WidgetMenu::open(&mut editor, 1, None);
+    ///     let selected =
+    ///         menu.and_then(|mut actions| WidgetMenu::select(&mut actions, &mut editor, 2));
+    ///     assert_eq!(
+    ///         selected,
+    ///         Err(EditorError::MissingWidget(2)),
+    ///         "uncaptured candidate"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn select(
@@ -360,10 +387,14 @@ impl WidgetMenu {
     /// use dashboard_configurator::editor::Editor;
     /// use dashboard_configurator::widget_actions::{Direction, WidgetMenu};
     ///
-    /// let mut editor = Editor::default();
-    /// let menu = WidgetMenu::open(&mut editor, 1, None);
-    /// let allowed = menu.map(|actions| WidgetMenu::can_move(&actions, &editor, Direction::Left));
-    /// assert_eq!(allowed, Ok(false), "first column");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let menu = WidgetMenu::open(&mut editor, 1, None);
+    ///     let allowed = menu.map(|actions| WidgetMenu::can_move(&actions, &editor, Direction::Left));
+    ///     assert_eq!(allowed, Ok(false), "first column");
+    /// }
     /// ```
     #[inline]
     #[must_use = "Use this check to enable a one-cell move."]
@@ -399,17 +430,23 @@ impl WidgetMenu {
     /// use dashboard_configurator::editor::{Editor, EditorError};
     /// use dashboard_configurator::widget_actions::{Direction, WidgetMenu};
     ///
-    /// let mut editor = Editor::default();
-    /// let menu = WidgetMenu::open(&mut editor, 1, None);
-    /// let revision = editor.revision();
-    /// let boundary = menu
-    ///     .as_ref()
-    ///     .map(|actions| WidgetMenu::move_widget(actions, &mut editor, Direction::Left));
-    /// assert_eq!(boundary, Ok(Ok(revision)), "no-op on left edge");
-    /// let foreign = menu.and_then(|actions| {
-    ///     WidgetMenu::move_widget(&actions, &mut Editor::default(), Direction::Down)
-    /// });
-    /// assert_eq!(foreign, Err(EditorError::StaleToken), "foreign editor");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// let separate = Editor::try_default();
+    /// assert!(separate.is_ok(), "independent editor admitted");
+    /// if let (Ok(mut editor), Ok(mut another_editor)) = (initial, separate) {
+    ///     assert_ne!(editor.stamp(), another_editor.stamp(), "distinct owners");
+    ///     let menu = WidgetMenu::open(&mut editor, 1, None);
+    ///     let revision = editor.revision();
+    ///     let boundary = menu
+    ///         .as_ref()
+    ///         .map(|actions| WidgetMenu::move_widget(actions, &mut editor, Direction::Left));
+    ///     assert_eq!(boundary, Ok(Ok(revision)), "no-op on left edge");
+    ///     let foreign = menu.and_then(|actions| {
+    ///         WidgetMenu::move_widget(&actions, &mut another_editor, Direction::Down)
+    ///     });
+    ///     assert_eq!(foreign, Err(EditorError::StaleToken), "foreign editor");
+    /// }
     /// ```
     #[inline]
     pub fn move_widget(
@@ -455,10 +492,16 @@ impl WidgetMenu {
     /// use dashboard_configurator::editor::{Editor, EditorError};
     /// use dashboard_configurator::widget_actions::WidgetMenu;
     ///
-    /// let mut editor = Editor::default();
-    /// let menu = WidgetMenu::open(&mut editor, 1, None);
-    /// let deleted = menu.and_then(|actions| WidgetMenu::delete(&actions, &mut Editor::default()));
-    /// assert_eq!(deleted, Err(EditorError::StaleToken), "foreign editor");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// let separate = Editor::try_default();
+    /// assert!(separate.is_ok(), "independent editor admitted");
+    /// if let (Ok(mut editor), Ok(mut another_editor)) = (initial, separate) {
+    ///     assert_ne!(editor.stamp(), another_editor.stamp(), "distinct owners");
+    ///     let menu = WidgetMenu::open(&mut editor, 1, None);
+    ///     let deleted = menu.and_then(|actions| WidgetMenu::delete(&actions, &mut another_editor));
+    ///     assert_eq!(deleted, Err(EditorError::StaleToken), "foreign editor");
+    /// }
     /// ```
     #[inline]
     pub fn delete(
@@ -551,9 +594,9 @@ mod tests {
             span: Span::TwoByOne,
         };
         check_eq!(Direction::Left.placement_in(Geometry::Portrait, outside), None);
-        let mut original = Editor::default();
+        let mut original = Editor::try_default().checked()?;
         let menu = WidgetMenu::open(&mut original, 1, None).checked()?;
-        let mut other = Editor::default();
+        let mut other = Editor::try_default().checked()?;
         let before = (other.revision(), other.selection());
         check_eq!(
             menu.move_widget(&mut other, Direction::Down),

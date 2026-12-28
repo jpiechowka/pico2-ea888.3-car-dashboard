@@ -22,13 +22,16 @@ use dashboard_core::ignition::Cylinder;
 use dashboard_core::samples::{DataMode, Quality};
 
 /// Returns an editor with an empty first view, keeping normal source and control defaults.
-fn empty_editor() -> Editor {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn empty_editor() -> Result<Editor, EditorError> {
+    let mut editor = Editor::try_default()?;
     let ids: Vec<_> = editor.preview().config().widgets.iter().map(|w| w.id).collect();
     for id in ids {
         assert_eq!(editor.apply(Edit::DeleteWidget(id)), Ok(editor.revision()));
     }
-    editor
+    Ok(editor)
 }
 
 /// Adds a default group to `editor`'s first view and returns its fresh widget ID.
@@ -51,8 +54,11 @@ fn add_group(editor: &mut Editor) -> u16 {
 
 #[test]
 /// Group defaults, all modes and precision survive real edit history and persisted import.
-fn grouped_modes_roundtrip_and_undo_preserve_all_cylinders() {
-    let mut editor = empty_editor();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn grouped_modes_roundtrip_and_undo_preserve_all_cylinders() -> Result<(), EditorError> {
+    let mut editor = empty_editor()?;
     let id = add_group(&mut editor);
     let widget = &editor.preview().config().widgets[0];
     assert_eq!(widget.channel, WidgetChannel::IgnitionRetard);
@@ -86,12 +92,16 @@ fn grouped_modes_roundtrip_and_undo_preserve_all_cylinders() {
     }
     assert_eq!(editor.preview().config().widgets[0].id, id);
     assert_eq!(editor.preview().config().sources.len(), 8);
+    Ok(())
 }
 
 #[test]
 /// Rejected scalar graph/smoothing options remain editable and block exports until repaired.
-fn grouped_scalar_options_remain_repairable_without_losing_mode() {
-    let mut editor = empty_editor();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn grouped_scalar_options_remain_repairable_without_losing_mode() -> Result<(), EditorError> {
+    let mut editor = empty_editor()?;
     assert_eq!(Some(add_group(&mut editor)), editor.selection().widget);
     let mut widget = editor.preview().config().widgets[0].clone();
     widget.advanced.readout = Readout::IgnitionStatusAndNumber;
@@ -113,12 +123,16 @@ fn grouped_scalar_options_remain_repairable_without_losing_mode() {
         editor.preview().config().widgets[0].advanced.readout,
         Readout::IgnitionStatusAndNumber
     );
+    Ok(())
 }
 
 #[test]
 /// Shared warning threshold/message and global versus cylinder lines survive edits, undo and JSON import.
-fn ignition_warning_settings_and_presentation_roundtrip_without_scalar_leakage() {
-    let mut editor = empty_editor();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn ignition_warning_settings_and_presentation_roundtrip_without_scalar_leakage() -> Result<(), EditorError> {
+    let mut editor = empty_editor()?;
     assert_eq!(Some(add_group(&mut editor)), editor.selection().widget);
     let before = editor.preview().config().widgets[0].clone();
     let mut widget = before.clone();
@@ -146,12 +160,16 @@ fn ignition_warning_settings_and_presentation_roundtrip_without_scalar_leakage()
     assert_eq!(editor.complete_project_import(import, &bytes), Ok(editor.revision()));
     assert_eq!(editor.preview().config().widgets[0], widget);
     assert_eq!(editor.preview().config().sources.len(), 8);
+    Ok(())
 }
 
 #[test]
 /// Pointer insertion uses grouped defaults and one undo removes the exact newly allocated widget.
-fn group_library_pointer_placement_is_undoable_and_uses_shared_defaults() {
-    let mut editor = empty_editor();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn group_library_pointer_placement_is_undoable_and_uses_shared_defaults() -> Result<(), EditorError> {
+    let mut editor = empty_editor()?;
     let pointer = editor
         .begin_pointer(17, PointerTarget::Library(WidgetChannel::IgnitionRetard))
         .unwrap();
@@ -178,18 +196,22 @@ fn group_library_pointer_placement_is_undoable_and_uses_shared_defaults() {
         editor.preview().config().widgets[0].channel,
         WidgetChannel::IgnitionRetard
     );
+    Ok(())
 }
 
 #[test]
 /// Group layout uses normal resize, duplication and deletion history for every mounting.
-fn grouped_layout_history_preserves_widget_identity() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn grouped_layout_history_preserves_widget_identity() -> Result<(), EditorError> {
     for orientation in [
         Orientation::Landscape,
         Orientation::LandscapeInverted,
         Orientation::Portrait,
         Orientation::PortraitInverted,
     ] {
-        let mut editor = empty_editor();
+        let mut editor = empty_editor()?;
         assert_eq!(editor.apply(Edit::SetOrientation(orientation)), Ok(editor.revision()));
         let id = add_group(&mut editor);
         for span in [Span::TwoByOne, Span::TwoByTwo, Span::OneByOne] {
@@ -222,40 +244,48 @@ fn grouped_layout_history_preserves_widget_identity() {
                 .all(|w| w.channel == WidgetChannel::IgnitionRetard)
         );
     }
+    Ok(())
 }
 
 #[test]
 /// Live samples populate every cylinder, and timer-only advancement lets them expire independently of scalar UI.
-fn live_demo_populates_group_and_silence_expires_it() {
-    let mut editor = empty_editor();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn live_demo_populates_group_and_silence_expires_it() -> Result<(), EditorError> {
+    let mut editor = empty_editor()?;
     assert_eq!(Some(add_group(&mut editor)), editor.selection().widget);
     let mut simulator = ControlSimulator::new(editor.preview().clone());
     let now = simulator.now_ms();
     simulator.advance_to(now, Some(dashboard_core::demo::values(now)));
     let snapshot = simulator.snapshot();
-    let values = Cylinder::ALL.map(|c| snapshot.ignition.value_at(c, DataMode::Demo, now).unwrap());
+    let values = Cylinder::ALL.map(|c| snapshot.ignition().value_at(c, DataMode::Demo, now).unwrap());
     assert!(values.iter().any(|v| *v < 0.0));
     assert!(values.windows(2).any(|v| v[0] != v[1]));
     simulator.advance_to(now + 501, None);
     for cylinder in Cylinder::ALL {
         assert_eq!(
-            simulator.snapshot().ignition.quality_at(cylinder, now + 501),
+            simulator.snapshot().ignition().quality_at(cylinder, now + 501),
             Quality::Stale
         );
         assert_eq!(
             simulator
                 .snapshot()
-                .ignition
+                .ignition()
                 .value_at(cylinder, DataMode::Demo, now + 501),
             None
         );
     }
+    Ok(())
 }
 
 #[test]
 /// Appearance reconstruction admits the final cylinder sample after the replay window, avoiding stale placeholders.
-fn appearance_final_sample_keeps_every_cylinder_fresh() {
-    let mut editor = empty_editor();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn appearance_final_sample_keeps_every_cylinder_fresh() -> Result<(), EditorError> {
+    let mut editor = empty_editor()?;
     assert_eq!(Some(add_group(&mut editor)), editor.selection().widget);
     let mut preview = Preview::new();
     assert_eq!(
@@ -268,17 +298,18 @@ fn appearance_final_sample_keeps_every_cylinder_fresh() {
     for cylinder in Cylinder::ALL {
         assert_eq!(
             snapshot
-                .ignition
+                .ignition()
                 .quality_at(cylinder, preview.rendered_at_ms().unwrap()),
             Quality::Valid
         );
         assert!(
             snapshot
-                .ignition
+                .ignition()
                 .value_at(cylinder, DataMode::Demo, preview.rendered_at_ms().unwrap())
                 .is_some()
         );
     }
+    Ok(())
 }
 
 /// The browser's portrait extreme case paints complete numbers and must not inherit scalar lane warnings.
@@ -408,7 +439,7 @@ fn ignition_fit_advisory_matrix_preserves_scalar_slot_indices() {
                         );
                         let snapshot = preview.snapshot().unwrap();
                         assert_eq!(
-                            snapshot.ignition.value_at(
+                            snapshot.ignition().value_at(
                                 Cylinder::One,
                                 DataMode::Demo,
                                 preview.rendered_at_ms().unwrap()
@@ -475,8 +506,11 @@ fn ignition_fit_advisory_matrix_preserves_scalar_slot_indices() {
 
 #[test]
 /// Mode search/navigation owns the group widget and rejects callbacks after a subsequent edit.
-fn group_mode_registry_targets_and_stale_edits_keep_revision_authority() {
-    let mut editor = empty_editor();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn group_mode_registry_targets_and_stale_edits_keep_revision_authority() -> Result<(), EditorError> {
+    let mut editor = empty_editor()?;
     assert_eq!(Some(add_group(&mut editor)), editor.selection().widget);
     let target = Registry::target(&editor, FieldKey::Readout, TargetOwner::Widget(0)).unwrap();
     assert!(Registry::resolve(&editor, target).unwrap().capability.is_active());
@@ -498,12 +532,16 @@ fn group_mode_registry_targets_and_stale_edits_keep_revision_authority() {
         editor.preview().config().widgets[0].advanced.readout,
         Readout::IgnitionStatus
     );
+    Ok(())
 }
 
 #[test]
 /// Typed scenario paths seed independent cylinders too; faulting cylinder two never erases its siblings.
-fn nonnormal_demo_scenarios_preserve_independent_cylinder_quality() {
-    let mut editor = empty_editor();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn nonnormal_demo_scenarios_preserve_independent_cylinder_quality() -> Result<(), EditorError> {
+    let mut editor = empty_editor()?;
     assert_eq!(Some(add_group(&mut editor)), editor.selection().widget);
     let mut simulator = ControlSimulator::new(editor.preview().clone());
     simulator.set_scenario(Scenario::MinMax).unwrap();
@@ -511,7 +549,7 @@ fn nonnormal_demo_scenarios_preserve_independent_cylinder_quality() {
     simulator.scenario_step(now).unwrap();
     for cylinder in Cylinder::ALL {
         assert_eq!(
-            simulator.snapshot().ignition.value_at(cylinder, DataMode::Demo, now),
+            simulator.snapshot().ignition().value_at(cylinder, DataMode::Demo, now),
             Some(-327.68)
         );
     }
@@ -520,12 +558,12 @@ fn nonnormal_demo_scenarios_preserve_independent_cylinder_quality() {
     simulator.scenario_step(now).unwrap();
     simulator.scenario_step(now + 1).unwrap();
     assert_eq!(
-        simulator.snapshot().ignition.quality_at(Cylinder::Two, now + 1),
+        simulator.snapshot().ignition().quality_at(Cylinder::Two, now + 1),
         Quality::TransportError
     );
     for cylinder in [Cylinder::One, Cylinder::Three, Cylinder::Four] {
         assert_eq!(
-            simulator.snapshot().ignition.quality_at(cylinder, now + 1),
+            simulator.snapshot().ignition().quality_at(cylinder, now + 1),
             Quality::Valid
         );
     }
@@ -534,16 +572,20 @@ fn nonnormal_demo_scenarios_preserve_independent_cylinder_quality() {
     simulator.scenario_step(now).unwrap();
     for cylinder in Cylinder::ALL {
         assert_eq!(
-            simulator.snapshot().ignition.value_at(cylinder, DataMode::Demo, now),
+            simulator.snapshot().ignition().value_at(cylinder, DataMode::Demo, now),
             None
         );
     }
+    Ok(())
 }
 
 #[test]
 /// An invalid group still produces a bounded diagnostic scene while accepted bytes remain unchanged.
-fn invalid_group_projection_retains_raw_settings_and_inspectable_pixels() {
-    let mut editor = empty_editor();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn invalid_group_projection_retains_raw_settings_and_inspectable_pixels() -> Result<(), EditorError> {
+    let mut editor = empty_editor()?;
     assert_eq!(Some(add_group(&mut editor)), editor.selection().widget);
     let accepted = editor.export_binary().unwrap();
     let mut widget = editor.preview().config().widgets[0].clone();
@@ -562,12 +604,16 @@ fn invalid_group_projection_retains_raw_settings_and_inspectable_pixels() {
     assert_eq!(editor.editing_config().widgets[0].advanced.readout, Readout::Psi);
     assert_eq!(editor.discard_raw(), Ok(editor.revision()));
     assert_eq!(editor.export_binary().unwrap(), accepted);
+    Ok(())
 }
 
 #[test]
 /// Appearance stress choices cover group endpoints/zero, while invalid overrides preserve the previous pixels.
-fn group_appearance_overrides_are_bounded_and_atomic() {
-    let mut editor = empty_editor();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn group_appearance_overrides_are_bounded_and_atomic() -> Result<(), EditorError> {
+    let mut editor = empty_editor()?;
     assert_eq!(Some(add_group(&mut editor)), editor.selection().widget);
     let mut preview = Preview::new();
     for (set, expected) in [
@@ -592,7 +638,7 @@ fn group_appearance_overrides_are_bounded_and_atomic() {
         for cylinder in Cylinder::ALL {
             assert_eq!(
                 snapshot
-                    .ignition
+                    .ignition()
                     .value_at(cylinder, DataMode::Demo, preview.rendered_at_ms().unwrap()),
                 Some(expected)
             );
@@ -617,4 +663,5 @@ fn group_appearance_overrides_are_bounded_and_atomic() {
         assert_eq!(preview.rgba(), before);
         assert_eq!(preview.snapshot(), Some(&snapshot));
     }
+    Ok(())
 }

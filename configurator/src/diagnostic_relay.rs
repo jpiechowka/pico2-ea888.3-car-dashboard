@@ -78,25 +78,46 @@ pub const QUEUE_EVENTS: usize = 16;
 ///         let transfer: Option<(Lease, Vec<u8>)> = queue.begin();
 ///         assert!(transfer.is_some(), "warning available");
 ///         if let Some((lease, _)) = transfer {
-///             assert_eq!(lease.count, 1, "single event");
+///             assert_eq!(lease.count(), 1, "single event");
 ///             assert!(queue.busy(), "outstanding transfer");
 ///             assert!(queue.begin().is_none(), "no concurrent lease");
 ///             assert!(queue.settle(lease, None), "uncertain delivery accounted");
-///             assert_eq!(queue.dropped, 1, "never replayed");
+///             assert_eq!(queue.dropped(), 1, "never replayed");
 ///         }
 ///     }
 /// }
 /// ```
 pub struct Lease {
     /// Checked, nonwrapping dispatch issuance number.
-    pub id: u64,
+    id: u64,
     /// Helper connection epoch at dispatch.
-    pub epoch: u64,
+    epoch: u64,
     /// Number of removed queued events whose outcome must be accounted for.
-    pub count: u8,
+    count: u8,
     /// Enable/connection generation distinguishing reconnects with reused epochs.
     generation: u64,
 }
+
+impl Lease {
+    /// Returns the number of queued records removed by this dispatch.
+    #[cfg_attr(doc, doc = include_str!("diagnostic_relay/lease.md"))]
+    #[must_use = "Read the dispatched batch identity."]
+    #[inline]
+    pub const fn count(self) -> u8 { self.count }
+
+    /// Returns the connected helper epoch at dispatch.
+    #[cfg_attr(doc, doc = include_str!("diagnostic_relay/lease.md"))]
+    #[must_use = "Read the dispatched batch identity."]
+    #[inline]
+    pub const fn epoch(self) -> u64 { self.epoch }
+
+    /// Returns the nonwrapping dispatch number within this queue.
+    #[cfg_attr(doc, doc = include_str!("diagnostic_relay/lease.md"))]
+    #[must_use = "Read the dispatched batch identity."]
+    #[inline]
+    pub const fn id(self) -> u64 { self.id }
+}
+
 #[derive(Default)]
 /// Bounded optional relay with one outstanding dispatch and no uncertain-delivery retries.
 ///
@@ -129,7 +150,7 @@ pub struct Lease {
 ///         queue.offer(event, 9, Workspace::Views, 0);
 ///         assert_eq!(queue.queued(), 1, "warning queued");
 ///         assert!(queue.synchronize(None, false), "disconnected");
-///         assert_eq!(queue.dropped, 1, "unsent metadata dropped");
+///         assert_eq!(queue.dropped(), 1, "unsent metadata dropped");
 ///     }
 /// }
 /// ```
@@ -149,9 +170,9 @@ pub struct Queue {
     /// Saturating connection/enable generation; maximum disables relay admission.
     generation: u64,
     /// Saturating count of queued discards and reported/uncertain dispatched losses.
-    pub dropped: u64,
+    dropped: u64,
     /// Saturating count explicitly admitted by validated helper responses.
-    pub admitted: u64,
+    admitted: u64,
 }
 
 impl fmt::Debug for Queue {
@@ -160,6 +181,9 @@ impl fmt::Debug for Queue {
     /// # Errors
     ///
     /// Return the first formatting error from `f`.
+    ///
+    /// A leased warning reports an in-flight batch without exposing its message. See
+    /// [`event_metadata_omits_private_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
     #[inline]
     fn fmt(
         &self,
@@ -173,6 +197,32 @@ impl fmt::Debug for Queue {
     }
 }
 impl Queue {
+    /// Returns the saturating count of helper-confirmed admissions.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::diagnostic_relay::Queue;
+    /// let queue = Queue::default();
+    /// assert_eq!(queue.admitted(), 0_u64, "no confirmations");
+    /// ```
+    #[must_use = "Read the captured state."]
+    #[inline]
+    pub const fn admitted(&self) -> u64 { self.admitted }
+
+    /// Returns the saturating count of dropped or uncertain deliveries.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::diagnostic_relay::Queue;
+    /// let queue = Queue::default();
+    /// assert_eq!(queue.dropped(), 0_u64, "no losses");
+    /// ```
+    #[must_use = "Read the captured state."]
+    #[inline]
+    pub const fn dropped(&self) -> u64 { self.dropped }
+
     /// Synchronizes helper `epoch` and requested `enabled` opt-in; returns whether either requested state changed.
     /// Changes discard queued events and advance generation, retaining any outstanding lease until settlement.
     /// Generation exhaustion disables admission even when enable was requested.
@@ -236,7 +286,7 @@ impl Queue {
     ///         queue.offer(event, 9, Workspace::Views, 0);
     ///         assert_eq!(queue.queued(), 1, "warning queued");
     ///         assert!(queue.synchronize(None, false), "disconnected");
-    ///         assert_eq!(queue.dropped, 1, "unsent metadata dropped");
+    ///         assert_eq!(queue.dropped(), 1, "unsent metadata dropped");
     ///     }
     /// }
     /// ```
@@ -276,11 +326,11 @@ impl Queue {
     ///         let transfer: Option<(Lease, Vec<u8>)> = queue.begin();
     ///         assert!(transfer.is_some(), "warning available");
     ///         if let Some((lease, _)) = transfer {
-    ///             assert_eq!(lease.count, 1, "single event");
+    ///             assert_eq!(lease.count(), 1, "single event");
     ///             assert!(queue.busy(), "outstanding transfer");
     ///             assert!(queue.begin().is_none(), "no concurrent lease");
     ///             assert!(queue.settle(lease, None), "uncertain delivery accounted");
-    ///             assert_eq!(queue.dropped, 1, "never replayed");
+    ///             assert_eq!(queue.dropped(), 1, "never replayed");
     ///         }
     ///     }
     /// }
@@ -322,7 +372,7 @@ impl Queue {
     ///         queue.offer(event, 9, Workspace::Views, 0);
     ///         assert_eq!(queue.queued(), 1, "warning queued");
     ///         assert!(queue.synchronize(None, false), "disconnected");
-    ///         assert_eq!(queue.dropped, 1, "unsent metadata dropped");
+    ///         assert_eq!(queue.dropped(), 1, "unsent metadata dropped");
     ///     }
     /// }
     /// ```
@@ -421,11 +471,11 @@ impl Queue {
     ///         let transfer: Option<(Lease, Vec<u8>)> = queue.begin();
     ///         assert!(transfer.is_some(), "warning available");
     ///         if let Some((lease, _)) = transfer {
-    ///             assert_eq!(lease.count, 1, "single event");
+    ///             assert_eq!(lease.count(), 1, "single event");
     ///             assert!(queue.busy(), "outstanding transfer");
     ///             assert!(queue.begin().is_none(), "no concurrent lease");
     ///             assert!(queue.settle(lease, None), "uncertain delivery accounted");
-    ///             assert_eq!(queue.dropped, 1, "never replayed");
+    ///             assert_eq!(queue.dropped(), 1, "never replayed");
     ///         }
     ///     }
     /// }
@@ -490,11 +540,11 @@ impl Queue {
     ///         let transfer: Option<(Lease, Vec<u8>)> = queue.begin();
     ///         assert!(transfer.is_some(), "warning available");
     ///         if let Some((lease, _)) = transfer {
-    ///             assert_eq!(lease.count, 1, "single event");
+    ///             assert_eq!(lease.count(), 1, "single event");
     ///             assert!(queue.busy(), "outstanding transfer");
     ///             assert!(queue.begin().is_none(), "no concurrent lease");
     ///             assert!(queue.settle(lease, None), "uncertain delivery accounted");
-    ///             assert_eq!(queue.dropped, 1, "never replayed");
+    ///             assert_eq!(queue.dropped(), 1, "never replayed");
     ///         }
     ///     }
     /// }

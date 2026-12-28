@@ -269,7 +269,7 @@ async fn request(
         }
         Action::Poll | Action::Cancel => {
             state.view.with_untracked(|v| -> Result<(&str, String), &'static str> {
-                let job = v.feed.summary.as_ref().ok_or("No helper job selected")?;
+                let job = v.feed.summary().ok_or("No helper job selected")?;
                 Ok(if matches!(action, Action::Cancel) {
                     ("POST", format!("/jobs/{}/cancel", job.job_id.as_str()))
                 } else {
@@ -515,7 +515,7 @@ fn apply(
             if state.view.with_untracked(|v| v.feed.drained()) {
                 state.view.update(|v| {
                     use dashboard_helper_protocol::TerminalCause;
-                    v.message = match v.feed.summary.as_ref().and_then(|s| s.terminal_cause) {
+                    v.message = match v.feed.summary().and_then(|s| s.terminal_cause) {
                         Some(TerminalCause::Succeeded) => "Job completed. Review its stages and results below.",
                         Some(TerminalCause::Cancelled) => {
                             "Job cancelled and cleanup completed. Review the write outcome before retrying."
@@ -543,8 +543,7 @@ fn apply(
             let job = parse::<JobSummary>(bytes)?;
             if !state.view.with_untracked(|v| {
                 v.feed
-                    .summary
-                    .as_ref()
+                    .summary()
                     .is_some_and(|s| s.job_id == job.job_id && s.session_id == job.session_id)
             }) {
                 return Err("Cancel response belongs to another job");
@@ -815,9 +814,9 @@ fn Panel(
                 <button disabled=move ||!state.view.with(|v|v.connected&&v.feed.active())||state.cancel.get() on:click=move |_|{if state.busy.get_untracked(){state.cancel.set(true);}else{send(ui,Action::Cancel);}}>"Cancel job"</button></div>
             <p class="helper-status" role="status"><span class="chip">{move ||if state.busy.get(){"COMMUNICATING"}else if state.view.with(|v|v.connected){"CONNECTED"}else{"DISCONNECTED"}}</span>{move ||state.view.with(|v|v.message.clone())}</p>
             <small class="build-note">"Open Studio at localhost:8080 or 127.0.0.1:8080. The connection stays in memory. Reloading the page does not cancel a native job; reconnect to resume its status."</small>
-            {move ||state.view.with(|v|v.feed.summary.clone()).map(|job|view!{<div class="helper-stages">{job.stages.iter().map(|s|view!{<div><strong>{stage_label(s.stage)}</strong><span>{format!("{:?}",s.state)}</span><small>{s.reason.as_ref().map(|r|r.as_str().to_string()).unwrap_or_default()}</small></div>}).collect_view()}</div>})}
+            {move ||state.view.with(|v|v.feed.summary().cloned()).map(|job|view!{<div class="helper-stages">{job.stages.iter().map(|s|view!{<div><strong>{stage_label(s.stage)}</strong><span>{format!("{:?}",s.state)}</span><small>{s.reason.as_ref().map(|r|r.as_str().to_string()).unwrap_or_default()}</small></div>}).collect_view()}</div>})}
             {move ||state.view.with(|v|v.report.clone()).map(|report|view!{{prerequisites::results(report)}})}
-            {move ||state.view.with(|v|v.feed.summary.clone()).filter(|job|job.operation==dashboard_helper_protocol::OperationKind::Flash).map(|job| {
+            {move ||state.view.with(|v|v.feed.summary().cloned()).filter(|job|job.operation==dashboard_helper_protocol::OperationKind::Flash).map(|job| {
                 use dashboard_helper_protocol::WriteOutcome;
                 let status=match job.write_outcome {WriteOutcome::NotStarted=>"No write started",WriteOutcome::InProgress=>"Write in progress",WriteOutcome::TransferredUnverified=>"Transferred · verification pending",WriteOutcome::Verified=>"Written bytes verified",WriteOutcome::Unknown=>"Write result unknown · inspect before retrying"};
                 view!{<div class="helper-write-outcome" role="status"><strong>{status}</strong><small>"A successful reboot request does not prove that the firmware is running correctly. Check the physical display afterward."</small></div>}
@@ -826,8 +825,8 @@ fn Panel(
             {artifacts::panel(ui)}
             {history::panel(ui)}
             {storage::panel(ui)}
-            <details class="build-disclosure" open><summary>"Job logs"</summary><p>{move ||state.view.with(|v|format!("{} retained events · {} omitted by bounded history",v.feed.events.len(),v.feed.omitted))}</p><div class="helper-log" role="log" aria-live="off">{move ||state.view.with(|v|v.feed.events.iter().map(|e|view!{<div class=match e.level{dashboard_helper_protocol::Level::Error=>"error",dashboard_helper_protocol::Level::Warning=>"warning",_=>"info"}><span>{format!("{:>6} ms",e.elapsed_ms)}</span><code>{e.text.as_str().to_string()}</code></div>}).collect_view())}</div>
-                <button disabled=move ||state.view.with(|v|v.feed.events.is_empty()) on:click=move |_|{let text=state.view.with_untracked(|v|v.feed.events.iter().map(|e|format!("{} ms {:?} {}",e.elapsed_ms,e.level,e.text.as_str())).collect::<Vec<_>>().join("\n"));if io::download(ui,"studio-helper.log","text/plain;charset=utf-8",text.as_bytes()).is_err(){state.view.update(|v|v.message="Could not download job logs.".into());}}>"Download logs"</button>
+            <details class="build-disclosure" open><summary>"Job logs"</summary><p>{move ||state.view.with(|v|format!("{} retained events · {} omitted by bounded history",v.feed.events().len(),v.feed.omitted()))}</p><div class="helper-log" role="log" aria-live="off">{move ||state.view.with(|v|v.feed.events().iter().map(|e|view!{<div class=match e.level{dashboard_helper_protocol::Level::Error=>"error",dashboard_helper_protocol::Level::Warning=>"warning",_=>"info"}><span>{format!("{:>6} ms",e.elapsed_ms)}</span><code>{e.text.as_str().to_string()}</code></div>}).collect_view())}</div>
+                <button disabled=move ||state.view.with(|v|v.feed.events().is_empty()) on:click=move |_|{let text=state.view.with_untracked(|v|v.feed.events().iter().map(|e|format!("{} ms {:?} {}",e.elapsed_ms,e.level,e.text.as_str())).collect::<Vec<_>>().join("\n"));if io::download(ui,"studio-helper.log","text/plain;charset=utf-8",text.as_bytes()).is_err(){state.view.update(|v|v.message="Could not download job logs.".into());}}>"Download logs"</button>
             </details>
         </section>
     }

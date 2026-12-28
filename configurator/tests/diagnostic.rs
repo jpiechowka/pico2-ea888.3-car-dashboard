@@ -227,8 +227,11 @@ fn review_diagnostic_zero_ignores_a_finite_out_of_domain_manual_reference() {
 
 #[test]
 /// A rejected shared history duration marks dependent widgets and preserves the attempted seconds in diagnostics.
-fn invalid_typed_shared_history_marks_associated_widgets_and_lists_the_attempt() {
-    let mut e = selected();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn invalid_typed_shared_history_marks_associated_widgets_and_lists_the_attempt() -> Result<(), EditorError> {
+    let mut e = selected()?;
     assert!(
         e.apply(Edit::SetHistory {
             channel: Channel::Boost,
@@ -243,12 +246,16 @@ fn invalid_typed_shared_history_marks_associated_widgets_and_lists_the_attempt()
             .iter()
             .any(|s| s.contains("999") && s.contains("history"))
     );
+    Ok(())
 }
 
 #[test]
 /// Invalid reference, readout, timing and band settings retain visible tile content beneath the invalid banner.
-fn invalid_advanced_fields_keep_the_rejected_tile_inspectable() {
-    let mut editor = selected();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn invalid_advanced_fields_keep_the_rejected_tile_inspectable() -> Result<(), EditorError> {
+    let mut editor = selected()?;
     let mut w = editor.preview().config().widgets[0].clone();
     w.gauge.kind = GaugeKind::Horizontal;
     w.advanced.reference_mode = ReferenceMode::Manual;
@@ -277,11 +284,15 @@ fn invalid_advanced_fields_keep_the_rejected_tile_inspectable() {
         .flat_map(|y| (0..80).map(move |x| (y * 320 + x) * 2))
         .any(|at| preview.rgb565()[at..at + 2] != [0, 0]);
     assert!(nonblack, "rejected advanced widget disappeared");
+    Ok(())
 }
 
 /// Returns the default editor with widget 1 selected in view 1; panics if fixture selection fails.
-fn selected() -> Editor {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn selected() -> Result<Editor, EditorError> {
+    let mut editor = Editor::try_default()?;
     assert_eq!(
         editor.select(Selection {
             view: 1,
@@ -289,7 +300,7 @@ fn selected() -> Editor {
         }),
         Ok(editor.revision())
     );
-    editor
+    Ok(editor)
 }
 
 #[test]
@@ -371,8 +382,11 @@ fn rejected_out_of_grid_size_is_inspectable_at_a_bounded_projected_position() {
 #[test]
 /// Oversized/control-character labels and invalid numbers stay inspectable, block export and cannot paint outside their
 /// tile.
-fn raw_overflow_and_unrenderable_numbers_remain_visible_and_never_serialize() {
-    let mut editor = selected();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn raw_overflow_and_unrenderable_numbers_remain_visible_and_never_serialize() -> Result<(), EditorError> {
+    let mut editor = selected()?;
     let accepted = editor.export_binary().unwrap();
     for label in [
         "THIS LABEL IS TOO LONG".to_string(),
@@ -444,12 +458,16 @@ fn raw_overflow_and_unrenderable_numbers_remain_visible_and_never_serialize() {
             }
         }
     }
+    Ok(())
 }
 
 #[test]
 /// Rejected overlap retains attempted size, marks all affected tiles, retires pending saves and clears on discard.
-fn rejected_overlap_shows_attempt_and_marks_both_cells_then_discard_restores_pixels() {
-    let mut editor = selected();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn rejected_overlap_shows_attempt_and_marks_both_cells_then_discard_restores_pixels() -> Result<(), EditorError> {
+    let mut editor = selected()?;
     let saved = editor.begin_save().unwrap();
     let accepted = editor.preview().clone();
     assert!(
@@ -486,12 +504,16 @@ fn rejected_overlap_shows_attempt_and_marks_both_cells_then_discard_restores_pix
     assert_ne!(attempted, preview.rgb565());
     assert!(editor.diagnostic().is_none());
     assert!(editor.export_binary().is_ok());
+    Ok(())
 }
 
 #[test]
 /// Offscreen positions and invalid raw values remain diagnosable; out-of-range render time preserves prior pixels.
-fn offscreen_geometry_and_invalid_settings_are_bounded_and_explicit() {
-    let mut editor = selected();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn offscreen_geometry_and_invalid_settings_are_bounded_and_explicit() -> Result<(), EditorError> {
+    let mut editor = selected()?;
     assert!(
         editor
             .apply(Edit::MoveWidget {
@@ -557,12 +579,16 @@ fn offscreen_geometry_and_invalid_settings_are_bounded_and_explicit() {
             .is_err()
     );
     assert_eq!(preview.rgb565(), pixels);
+    Ok(())
 }
 
 #[test]
 /// Only complete raw-field repair clears diagnostics and restores export, retiring earlier field authority.
-fn correcting_all_raw_fields_atomically_removes_diagnostics_and_retires_old_tokens() {
-    let mut editor = selected();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn correcting_all_raw_fields_atomically_removes_diagnostics_and_retires_old_tokens() -> Result<(), EditorError> {
+    let mut editor = selected()?;
     assert_eq!(
         editor.set_raw(
             editor.field_token(),
@@ -600,12 +626,16 @@ fn correcting_all_raw_fields_atomically_removes_diagnostics_and_retires_old_toke
         Err(EditorError::StaleToken)
     );
     assert!(editor.export_binary().is_ok());
+    Ok(())
 }
 
 #[test]
 /// Invalid polling and fuel assumptions identify their dependent widgets and retain the attempted values.
-fn rejected_global_choices_mark_dependent_widgets_and_list_attempted_values() {
-    let mut editor = selected();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn rejected_global_choices_mark_dependent_widgets_and_list_attempted_values() -> Result<(), EditorError> {
+    let mut editor = selected()?;
     let mut source = definition(DefinitionId::Disabled).source(Channel::Oil);
     assert_eq!(
         editor.apply(Edit::SetSource {
@@ -640,11 +670,15 @@ fn rejected_global_choices_mark_dependent_widgets_and_list_attempted_values() {
     let draft = editor.diagnostic().unwrap();
     assert!(draft.affected(editor.preview(), 1).contains(&2));
     assert!(draft.descriptions(editor.preview()).iter().any(|s| s.contains("NaN")));
+    Ok(())
 }
 
 #[test]
 /// Rejected label clipping and oversized placement match independently constructed text and border pixel expectations.
-fn rejected_label_and_placement_pixels_match_independent_geometry() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn rejected_label_and_placement_pixels_match_independent_geometry() -> Result<(), EditorError> {
     use dashboard_core::colors::{BLACK, GRAY, WHITE};
     use dashboard_core::display::{FrameBuffer, St7789Renderer};
     use embedded_graphics::mono_font::MonoTextStyle;
@@ -653,7 +687,7 @@ fn rejected_label_and_placement_pixels_match_independent_geometry() {
     use embedded_graphics::primitives::Rectangle;
     use embedded_graphics::text::Text;
 
-    let mut editor = selected();
+    let mut editor = selected()?;
     assert_eq!(
         editor.set_raw(
             editor.field_token(),
@@ -730,12 +764,16 @@ fn rejected_label_and_placement_pixels_match_independent_geometry() {
         Ok(320 * 240 * 4)
     );
     assert_eq!(&preview.rgb565()[at..at + 2], &BLACK.into_storage().to_be_bytes());
+    Ok(())
 }
 
 #[test]
 /// Rejected low-contrast widget and warning colours remain visible beneath the invalid watermark until discarded.
-fn invisible_widget_and_warning_colours_remain_inspectable_under_invalid_banner() {
-    let mut editor = selected();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn invisible_widget_and_warning_colours_remain_inspectable_under_invalid_banner() -> Result<(), EditorError> {
+    let mut editor = selected()?;
     let mut preview = Preview::new();
     // White background with white text: accepted document stays black.
     assert_eq!(
@@ -793,12 +831,16 @@ fn invisible_widget_and_warning_colours_remain_inspectable_under_invalid_banner(
         Ok(320 * 240 * 4)
     );
     assert!(editor.export_json().is_ok());
+    Ok(())
 }
 
 #[test]
 /// An invalid widget warning palette retains that widget colour in diagnostics and blocks save.
-fn invalid_widget_warning_pair_uses_its_own_diagnostic_colours() {
-    let mut editor = selected();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn invalid_widget_warning_pair_uses_its_own_diagnostic_colours() -> Result<(), EditorError> {
+    let mut editor = selected()?;
     let mut preview = Preview::new();
     assert_eq!(
         editor.set_raw(
@@ -819,6 +861,7 @@ fn invalid_widget_warning_pair_uses_its_own_diagnostic_colours() {
     let at = (60 * 320 + 60) * 2;
     assert_eq!(&preview.rgb565()[at..at + 2], &[255, 255]);
     assert!(editor.begin_save().is_err());
+    Ok(())
 }
 #[test]
 /// Error links retain positional raw-repair authority without changing selection or accepted state; successful repair

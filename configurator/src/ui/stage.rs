@@ -539,7 +539,7 @@ fn Canvas(
                                         Ok(rendered) => rendered,
                                         Err(EditorError::Validation(error)) => {
                                             let candidate = dashboard_configurator::diagnostic::Draft {
-                                                config: config.as_ref().clone(),
+                                                config: config.clone(),
                                                 raw: Vec::new(),
                                                 error: EditorError::Validation(error),
                                             };

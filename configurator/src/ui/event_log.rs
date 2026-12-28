@@ -294,7 +294,7 @@ fn EventLog(
             </div>
             <p class="hint" role="status">{move ||ui.events.with(|store|{
                 let view=store.snapshot(&filter(&query.get(),minimum.get(),category.get()));let report=pause.get().report(store);
-                format!("{} retained · {} matching · {} omitted · {} evicted · {} repeated · {} console suppressed{}{}{}",view.retained,view.matching,view.omitted,count(view.counters.dropped),count(view.counters.repeated),count(view.counters.console_suppressed),if view.status==EventStatus::Exhausted{" · RECORDING EXHAUSTED"}else{""},if report.paused {format!(" · PAUSED · {} new events",count(report.new_events))}else{" · LIVE".into()},if report.gap {report.anchor.map(|seq|format!(" · GAP: paused anchor evicted; oldest retained #{}",seq.get())).unwrap_or_else(||" · GAP: paused anchor evicted; no retained records".into())}else{String::new()})
+                format!("{} retained · {} matching · {} omitted · {} evicted · {} repeated · {} console suppressed{}{}{}",view.retained(),view.matching(),view.omitted(),count(view.counters().dropped),count(view.counters().repeated),count(view.counters().console_suppressed),if view.status()==EventStatus::Exhausted{" · RECORDING EXHAUSTED"}else{""},if report.paused {format!(" · PAUSED · {} new events",count(report.new_events))}else{" · LIVE".into()},if report.gap {report.anchor.map(|seq|format!(" · GAP: paused anchor evicted; oldest retained #{}",seq.get())).unwrap_or_else(||" · GAP: paused anchor evicted; no retained records".into())}else{String::new()})
             })}</p>
             <div class="event-rows" node_ref=rows role="log" aria-label="Retained diagnostic rows" aria-live="off">
                 <For each=move ||ui.events.with(|store|{

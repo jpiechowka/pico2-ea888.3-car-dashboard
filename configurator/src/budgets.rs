@@ -1,5 +1,6 @@
 //! Accepted Studio serialization and borrowed build evidence. Target resource
 //! measurements come only from an admitted helper artifact, never host layout.
+#![cfg_attr(doc, doc = include_str!("budgets/examples/cache.md"))]
 use core::fmt;
 
 use dashboard_config::{
@@ -298,6 +299,9 @@ impl fmt::Debug for ResourceCache {
     /// # Errors
     ///
     /// Return the first formatting error from `f`.
+    ///
+    /// A measured default project changes the cached-presence flag. See
+    /// [`build_diagnostics_track_cached_content`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
     #[inline]
     fn fmt(
         &self,

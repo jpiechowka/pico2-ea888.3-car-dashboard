@@ -140,12 +140,16 @@ fn failed_reinspection_removes_previous_confirmation() {
 #[test]
 /// Flash requests bind project/config/startup identities, options, session and confirmed device;
 /// changed source, artwork, session or cleared selection denies authorization.
-fn flash_request_binds_complete_project_artifact_options_and_confirmed_device() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn flash_request_binds_complete_project_artifact_options_and_confirmed_device()
+-> Result<(), dashboard_configurator::editor::EditorError> {
     use dashboard_configurator::build_flash::BuildSelection;
     use dashboard_configurator::editor::Editor;
     use dashboard_configurator::helper_client::PreparedBuild;
     let selection = BuildSelection::default();
-    let mut editor = Editor::default();
+    let mut editor = Editor::try_default()?;
     let prepared = PreparedBuild::capture(&editor, &selection, 0).unwrap();
     let project = dashboard_config_tools::project::Project::decode(prepared.bytes()).unwrap();
     let hash = |bytes: &[u8]| {
@@ -212,4 +216,5 @@ fn flash_request_binds_complete_project_artifact_options_and_confirmed_device() 
             .authorize_flash(&artifact, &connection(), &device_state)
             .is_err()
     );
+    Ok(())
 }

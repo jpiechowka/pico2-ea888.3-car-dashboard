@@ -19,8 +19,11 @@ use dashboard_configurator::editor::*;
 #[test]
 /// Accepted configuration identity advances on canonical transitions, including undo/redo back to old bytes, and is
 /// unique to its editor owner.
-fn accepted_configuration_key_tracks_canonical_transitions_instead_of_current_content() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn accepted_configuration_key_tracks_canonical_transitions_instead_of_current_content() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     let first = editor.accepted_config_key();
     let bytes = editor.export_binary().unwrap();
     assert_eq!(editor.apply(Edit::SetReducedMotion(true)), Ok(editor.revision()));
@@ -37,14 +40,18 @@ fn accepted_configuration_key_tracks_canonical_transitions_instead_of_current_co
     assert_eq!(editor.redo(), Ok(editor.revision()));
     assert_ne!(editor.accepted_config_key(), undone);
     assert_ne!(editor.accepted_config_key(), first);
-    assert_ne!(Editor::default().accepted_config_key(), first);
+    assert_ne!(Editor::try_default()?.accepted_config_key(), first);
+    Ok(())
 }
 
 #[test]
 /// Selection, rejected/discarded drafts and equal-content imports can advance editor revisions without changing
 /// accepted configuration identity.
-fn accepted_configuration_key_ignores_selection_noop_import_and_repaired_draft_activity() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn accepted_configuration_key_ignores_selection_noop_import_and_repaired_draft_activity() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     let first = editor.accepted_config_key();
     assert_eq!(
         editor.select(Selection {
@@ -80,13 +87,17 @@ fn accepted_configuration_key_ignores_selection_noop_import_and_repaired_draft_a
     assert_eq!(editor.accepted_config_key(), first);
     assert_eq!(editor.redo(), Ok(editor.revision()));
     assert_eq!(editor.accepted_config_key(), first);
+    Ok(())
 }
 
 #[test]
 /// JSON import preserves negative zero and changes canonical configuration identity despite floating-point numeric
 /// equality.
-fn signed_zero_import_changes_configuration_key_and_keeps_canonical_bytes() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn signed_zero_import_changes_configuration_key_and_keeps_canonical_bytes() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     let before = editor.accepted_config_key();
     let mut config = editor.preview().config().clone();
     config.widgets[0].advanced.reference = -0.0;
@@ -103,13 +114,17 @@ fn signed_zero_import_changes_configuration_key_and_keeps_canonical_bytes() {
             .is_sign_negative()
     );
     assert_ne!(editor.accepted_config_key(), before);
+    Ok(())
 }
 
 #[test]
 /// Read-only inspection leaves active pointer/import ownership intact and snapshot admission reports that actual
 /// blocker.
-fn snapshot_admission_reports_actual_pointer_and_import_blockers() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn snapshot_admission_reports_actual_pointer_and_import_blockers() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     let mut invalid = default_config();
     invalid.widgets[0].label.clear();
     let location = dashboard_configurator::diagnostic::collect_candidate(&invalid).issues[0].location;
@@ -131,6 +146,7 @@ fn snapshot_admission_reports_actual_pointer_and_import_blockers() {
     editor.cancel_import(import).unwrap();
     assert_eq!(editor.action_readiness().block, None);
     assert!(editor.export_binary().is_ok());
+    Ok(())
 }
 
 #[test]
@@ -188,8 +204,11 @@ fn review_widget_repair_visibility_keeps_graph_fields_across_style_and_graph_dis
 
 #[test]
 /// Typed invalid gauge, graph and warning values expose the correct repair controls even without retained raw text.
-fn review_widget_repair_visibility_reveals_inactive_typed_errors_without_raw_text() {
-    let mut e = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn review_widget_repair_visibility_reveals_inactive_typed_errors_without_raw_text() -> Result<(), EditorError> {
+    let mut e = Editor::try_default()?;
     assert_eq!(
         e.select(Selection {
             view: 1,
@@ -233,12 +252,16 @@ fn review_widget_repair_visibility_reveals_inactive_typed_errors_without_raw_tex
     assert!(e.apply(Edit::UpdateWidget(w)).is_err());
     assert!(e.raw_fields().is_empty());
     assert!(e.widget_fields_need_repair(1, &[WidgetField::WarningLoad], Field::WarningLoad));
+    Ok(())
 }
 
 #[test]
 /// Disabling a warning cannot hide its invalid raw timing; repairing the value admits the combined edit once.
-fn review_disabling_warning_keeps_its_retained_raw_fields_repairable() {
-    let mut e = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn review_disabling_warning_keeps_its_retained_raw_fields_repairable() -> Result<(), EditorError> {
+    let mut e = Editor::try_default()?;
     assert_eq!(
         e.select(Selection {
             view: 1,
@@ -265,6 +288,7 @@ fn review_disabling_warning_keeps_its_retained_raw_fields_repairable() {
     assert!(!e.has_invalid_draft());
     assert!(!e.preview().config().widgets[0].warning.enabled);
     assert_eq!(e.history_len().0, history.0 + 1);
+    Ok(())
 }
 
 #[test]
@@ -470,8 +494,11 @@ fn review_fuel_raw_fields_keep_their_variant_and_commit_complete_repairs_once() 
 
 #[test]
 /// Typing into a nonexistent band field fails before creating raw state or advancing revision.
-fn raw_band_targets_must_exist_before_accepting_the_keystroke() {
-    let mut e = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn raw_band_targets_must_exist_before_accepting_the_keystroke() -> Result<(), EditorError> {
+    let mut e = Editor::try_default()?;
     assert_eq!(
         e.select(Selection {
             view: 1,
@@ -490,13 +517,17 @@ fn raw_band_targets_must_exist_before_accepting_the_keystroke() {
     );
     assert_eq!(e.revision(), rev);
     assert!(e.raw_fields().is_empty());
+    Ok(())
 }
 
 #[test]
 /// Band deletion remaps remaining raw fields, timing repairs preserve combined edits, and accepted global changes
 /// retire async work.
-fn advanced_raw_fields_globals_and_band_removal_preserve_atomic_history() {
-    let mut e = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn advanced_raw_fields_globals_and_band_removal_preserve_atomic_history() -> Result<(), EditorError> {
+    let mut e = Editor::try_default()?;
     assert_eq!(
         e.select(Selection {
             view: 1,
@@ -618,12 +649,16 @@ fn advanced_raw_fields_globals_and_band_removal_preserve_atomic_history() {
         Ok(e.revision())
     );
     assert_eq!(e.preview().config().led.warning.kind, LedPatternKind::Off);
+    Ok(())
 }
 
 #[test]
 /// A fourth band is rejected atomically; view duplication copies accepted advanced settings under fresh widget IDs.
-fn fourth_band_rejection_does_not_mutate_widget_or_editor_and_duplicates_copy_settings() {
-    let mut e = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn fourth_band_rejection_does_not_mutate_widget_or_editor_and_duplicates_copy_settings() -> Result<(), EditorError> {
+    let mut e = Editor::try_default()?;
     let mut w = e.preview().config().widgets[0].clone();
     w.advanced.smoothing_ms = 250;
     let bands = [
@@ -652,12 +687,16 @@ fn fourth_band_rejection_does_not_mutate_widget_or_editor_and_duplicates_copy_se
         .unwrap();
     assert_ne!(copy.id, 1);
     assert_eq!(copy.advanced, unchanged);
+    Ok(())
 }
 
 #[test]
 /// Window mode presets and return to direct thresholds each form one reversible transaction with unused bounds cleared.
-fn advanced_window_mode_presets_switch_and_undo_as_one_operation() {
-    let mut e = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn advanced_window_mode_presets_switch_and_undo_as_one_operation() -> Result<(), EditorError> {
+    let mut e = Editor::try_default()?;
     let original = e.preview().clone();
     assert_eq!(
         e.apply(Edit::SetWarningMode {
@@ -689,12 +728,16 @@ fn advanced_window_mode_presets_switch_and_undo_as_one_operation() {
     assert_eq!(e.undo(), Ok(e.revision()));
     assert_eq!(e.undo(), Ok(e.revision()));
     assert_eq!(e.preview(), &original);
+    Ok(())
 }
 
 #[test]
 /// Typed repairs can resolve retained advanced errors while unrelated raw text remains intact until repaired.
-fn advanced_rejected_widget_repairs_atomically_without_losing_raw_text() {
-    let mut e = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn advanced_rejected_widget_repairs_atomically_without_losing_raw_text() -> Result<(), EditorError> {
+    let mut e = Editor::try_default()?;
     assert_eq!(
         e.select(Selection {
             view: 1,
@@ -739,12 +782,16 @@ fn advanced_rejected_widget_repairs_atomically_without_losing_raw_text() {
         Ok(e.revision())
     );
     assert_eq!(e.preview().config().widgets[0].advanced.readout, Readout::Kpa);
+    Ok(())
 }
 
 #[test]
 /// A retained latch error accepts numeric repair and commits once controls provide a reachable acknowledgment route.
-fn typed_warning_failure_can_be_repaired_with_a_new_numeric_field() {
-    let mut e = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn typed_warning_failure_can_be_repaired_with_a_new_numeric_field() -> Result<(), EditorError> {
+    let mut e = Editor::try_default()?;
     assert_eq!(
         e.select(Selection {
             view: 1,
@@ -769,6 +816,7 @@ fn typed_warning_failure_can_be_repaired_with_a_new_numeric_field() {
     assert_eq!(e.apply(Edit::SetControls(controls)), Ok(e.revision()));
     assert!(e.preview().config().widgets[0].warning.advanced.latch);
     assert_eq!(e.preview().config().widgets[0].warning.on_ms, 100);
+    Ok(())
 }
 
 #[test]
@@ -792,8 +840,11 @@ fn saved_v1_migrates_layout_labels_and_selection_without_changing_boot_view() {
 
 #[test]
 /// Nonfinite gauge limits remain diagnostic-only until a valid raw repair restores export.
-fn invalid_gauge_limits_are_visible_repairable_and_never_exported() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn invalid_gauge_limits_are_visible_repairable_and_never_exported() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     assert_eq!(
         editor.select(Selection {
             view: 1,
@@ -818,13 +869,17 @@ fn invalid_gauge_limits_are_visible_repairable_and_never_exported() {
     );
     assert!(!editor.has_invalid_draft());
     assert_eq!(editor.preview().config().widgets[0].gauge.min, -0.5);
+    Ok(())
 }
 
 #[test]
 /// High/Low transitions swap trigger and clear thresholds reversibly; an unsupported lambda mode preserves accepted
 /// state.
-fn warning_direction_changes_preserve_hysteresis_and_undo_atomically() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn warning_direction_changes_preserve_hysteresis_and_undo_atomically() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     for id in [1, 3, 5, 8] {
         let original = editor
             .preview()
@@ -875,6 +930,7 @@ fn warning_direction_changes_preserve_hysteresis_and_undo_atomically() {
             .is_err()
     );
     assert_eq!(editor.preview(), &before);
+    Ok(())
 }
 
 /// Returns a validated default editor with no widgets; panics if the fixture configuration is rejected.
@@ -1050,8 +1106,11 @@ fn duplicate_and_delete_preserve_fields_assign_new_ids_and_repair_boot_and_selec
 
 #[test]
 /// Maximum view/widget capacity round-trips; further duplication fails without revision or identity changes.
-fn capacity_failure_is_atomic_and_ids_do_not_renumber_existing_objects() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn capacity_failure_is_atomic_and_ids_do_not_renumber_existing_objects() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     for n in 2..=8 {
         assert_eq!(
             editor.apply(Edit::DuplicateView {
@@ -1083,6 +1142,7 @@ fn capacity_failure_is_atomic_and_ids_do_not_renumber_existing_objects() {
     assert_eq!(editor.preview(), &before);
     assert_eq!(editor.revision(), revision);
     assert_eq!(editor.preview().config().widgets[0].id, 1);
+    Ok(())
 }
 
 #[test]
@@ -1148,8 +1208,11 @@ fn undo_is_bounded_and_a_new_accepted_edit_discards_redo() {
 #[test]
 /// Missing IDs and invalid typed values cannot replace accepted configuration; valid fuel input updates the canonical
 /// ratio.
-fn selection_and_typed_edits_reject_dangling_ids_and_invalid_values() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn selection_and_typed_edits_reject_dangling_ids_and_invalid_values() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     assert_eq!(
         editor.select(Selection {
             view: 200,
@@ -1189,13 +1252,17 @@ fn selection_and_typed_edits_reject_dangling_ids_and_invalid_values() {
         Ok(editor.revision())
     );
     assert_eq!(editor.preview().stoich(), 14.0);
+    Ok(())
 }
 
 #[test]
 /// An incomplete numeric field blocks conflicting actions and export while preserving accepted state; valid completion
 /// creates one undo entry.
-fn partial_numeric_text_is_retained_without_replacing_preview_or_allowing_export() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn partial_numeric_text_is_retained_without_replacing_preview_or_allowing_export() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     assert_eq!(
         editor.select(Selection {
             view: 1,
@@ -1242,12 +1309,16 @@ fn partial_numeric_text_is_retained_without_replacing_preview_or_allowing_export
     assert!(editor.export_json().is_ok());
     assert_eq!(editor.undo(), Ok(editor.revision()));
     assert_eq!(editor.preview(), &preview);
+    Ok(())
 }
 
 #[test]
 /// Hysteresis fields admit together once consistent, and explicit raw discard retires delayed field events.
-fn interdependent_invalid_fields_commit_together_and_explicit_discard_cancels_old_events() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn interdependent_invalid_fields_commit_together_and_explicit_discard_cancels_old_events() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     assert_eq!(
         editor.select(Selection {
             view: 1,
@@ -1295,13 +1366,17 @@ fn interdependent_invalid_fields_commit_together_and_explicit_discard_cancels_ol
         Err(EditorError::StaleToken)
     );
     assert_eq!(editor.preview(), &original);
+    Ok(())
 }
 
 #[test]
 /// Nonfinite fuel text stays invalid; stale selection authority, mismatched widget targets and oversize raw text are
 /// rejected.
-fn raw_nonfinite_values_and_fields_from_old_selections_cannot_enter_exports() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn raw_nonfinite_values_and_fields_from_old_selections_cannot_enter_exports() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     assert_eq!(
         editor.apply(Edit::SetFuel(Fuel::Stoichiometric { ratio: 14.7 })),
         Ok(editor.revision())
@@ -1344,6 +1419,7 @@ fn raw_nonfinite_values_and_fields_from_old_selections_cannot_enter_exports() {
         ),
         Err(EditorError::RawTooLong)
     );
+    Ok(())
 }
 
 #[test]
@@ -1471,10 +1547,14 @@ fn edits_view_changes_undo_and_raw_input_retire_existing_pointer_transactions() 
 
 #[test]
 /// Import replacement is one undoable edit; importing equal content still retires previously captured field callbacks.
-fn imported_replacement_is_one_undoable_transaction_and_cancels_same_document_field_events() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn imported_replacement_is_one_undoable_transaction_and_cancels_same_document_field_events() -> Result<(), EditorError>
+{
     let mut editor = empty();
     let before = editor.preview().clone();
-    let json = Editor::default().export_json().unwrap();
+    let json = Editor::try_default()?.export_json().unwrap();
     let token = editor.begin_import().unwrap();
     assert_eq!(
         editor.complete_import(token, ImportFormat::Json, json.as_bytes()),
@@ -1495,13 +1575,17 @@ fn imported_replacement_is_one_undoable_transaction_and_cancels_same_document_fi
         editor.set_raw(field, RawField::ViewName(1), "Late".into()),
         Err(EditorError::StaleToken)
     );
+    Ok(())
 }
 
 #[test]
 /// Supersession, accepted/raw edits and cancellation retire import handles before their completion can replace state.
-fn older_or_edited_import_requests_cannot_replace_current_state() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn older_or_edited_import_requests_cannot_replace_current_state() -> Result<(), EditorError> {
     let mut editor = empty();
-    let bytes = Editor::default().export_binary().unwrap();
+    let bytes = Editor::try_default()?.export_binary().unwrap();
     let old = editor.begin_import().unwrap();
     let current = editor.begin_import().unwrap();
     assert_eq!(
@@ -1542,13 +1626,17 @@ fn older_or_edited_import_requests_cannot_replace_current_state() {
         editor.complete_import(token, ImportFormat::Binary, &bytes),
         Err(EditorError::StaleToken)
     );
+    Ok(())
 }
 
 #[test]
 /// Malformed JSON and corrupt/oversized binary imports preserve accepted configuration, revision and history.
-fn malformed_oversize_duplicate_unknown_and_trailing_imports_are_atomic() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn malformed_oversize_duplicate_unknown_and_trailing_imports_are_atomic() -> Result<(), EditorError> {
     let mut editor = empty();
-    let good = Editor::default().export_json().unwrap();
+    let good = Editor::try_default()?.export_json().unwrap();
     let version_field = format!("\"version\":{VERSION}");
     let bad_inputs = [
         good.replacen(&version_field, &format!("{version_field}, {version_field}"), 1),
@@ -1571,7 +1659,7 @@ fn malformed_oversize_duplicate_unknown_and_trailing_imports_are_atomic() {
         assert_eq!(editor.revision(), revision);
         assert_eq!(editor.history_len(), (0, 0));
     }
-    let mut corrupt = Editor::default().export_binary().unwrap();
+    let mut corrupt = Editor::try_default()?.export_binary().unwrap();
     corrupt[12] ^= 1;
     let token = editor.begin_import().unwrap();
     assert_eq!(
@@ -1584,13 +1672,17 @@ fn malformed_oversize_duplicate_unknown_and_trailing_imports_are_atomic() {
         Err(EditorError::Codec(ConfigError::Length))
     );
     assert_eq!(editor.preview(), &before);
+    Ok(())
 }
 
 #[test]
 /// Save success requires acknowledgment; storage failures retain the last saved revision while valid exports remain
 /// usable.
-fn persistence_requires_success_acknowledgment_and_failed_storage_keeps_exports_usable() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn persistence_requires_success_acknowledgment_and_failed_storage_keeps_exports_usable() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     assert_eq!(editor.save_status(), SaveStatus::Dirty);
     let request = editor.begin_save().unwrap();
     assert_eq!(editor.save_status(), SaveStatus::Saving);
@@ -1627,12 +1719,16 @@ fn persistence_requires_success_acknowledgment_and_failed_storage_keeps_exports_
     );
     assert_eq!(editor.save_status(), SaveStatus::InvalidDraft);
     assert!(matches!(editor.begin_save(), Err(EditorError::InvalidDraft)));
+    Ok(())
 }
 
 #[test]
 /// Stale successful writes cannot mark newer state saved; raw draft admission remains invalid after late completion.
-fn late_save_acknowledgments_never_mark_newer_edits_or_requests_saved() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn late_save_acknowledgments_never_mark_newer_edits_or_requests_saved() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     let old_revision = editor.revision();
     let old = editor.begin_save().unwrap();
     let current = editor.begin_save().unwrap();
@@ -1664,6 +1760,7 @@ fn late_save_acknowledgments_never_mark_newer_edits_or_requests_saved() {
         Err(EditorError::StaleToken)
     );
     assert_eq!(editor.save_status(), SaveStatus::InvalidDraft);
+    Ok(())
 }
 
 #[test]
@@ -1785,9 +1882,12 @@ fn saved_envelope_restores_selection_separately_from_boot_view_and_rejects_corru
 
 #[test]
 /// Field, pointer, import and save handles cannot cross editor instances even when local counters align.
-fn replacing_editor_instance_cannot_reuse_tokens_from_an_older_instance() {
-    let mut old = Editor::default();
-    let mut replacement = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn replacing_editor_instance_cannot_reuse_tokens_from_an_older_instance() -> Result<(), EditorError> {
+    let mut old = Editor::try_default()?;
+    let mut replacement = Editor::try_default()?;
     assert_eq!(
         replacement.set_raw(old.field_token(), RawField::ViewName(1), "Wrong owner".into()),
         Err(EditorError::StaleToken)
@@ -1811,8 +1911,8 @@ fn replacing_editor_instance_cannot_reuse_tokens_from_an_older_instance() {
         replacement.complete_import(current_import, ImportFormat::Binary, &bytes),
         Ok(replacement.revision())
     );
-    let mut old = Editor::default();
-    let mut replacement = Editor::default();
+    let mut old = Editor::try_default()?;
+    let mut replacement = Editor::try_default()?;
     let old_save = old.begin_save().unwrap();
     let current_save = replacement.begin_save().unwrap();
     assert_eq!(
@@ -1821,12 +1921,16 @@ fn replacing_editor_instance_cannot_reuse_tokens_from_an_older_instance() {
     );
     assert_eq!(replacement.save_status(), SaveStatus::Saving);
     replacement.acknowledge_save(current_save.token(), Ok(())).unwrap();
+    Ok(())
 }
 
 #[test]
 /// Typed inspector callbacks require current selection authority before mutating global settings.
-fn typed_inspector_callbacks_must_still_belong_to_the_current_selection() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn typed_inspector_callbacks_must_still_belong_to_the_current_selection() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     let old = editor.field_token();
     assert_eq!(
         editor.select(Selection {
@@ -1847,6 +1951,7 @@ fn typed_inspector_callbacks_must_still_belong_to_the_current_selection() {
         Ok(editor.revision())
     );
     assert_eq!(editor.preview().stoich(), 14.0);
+    Ok(())
 }
 
 /// Checks JSON, binary, firmware decoder and saved-envelope round trips for `editor`; starts a save and panics on any
@@ -1879,8 +1984,11 @@ fn round_trip(editor: &mut Editor) {
 #[test]
 /// Display flag combinations, fuel assumptions, presentation modes and supported spans survive
 /// editor/decoder/persistence round trips.
-fn every_display_option_fuel_variant_warning_mode_and_span_round_trips() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn every_display_option_fuel_variant_warning_mode_and_span_round_trips() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     assert_eq!(
         editor.apply(Edit::AddView { name: "Wide".into() }),
         Ok(editor.revision())
@@ -1958,13 +2066,17 @@ fn every_display_option_fuel_variant_warning_mode_and_span_round_trips() {
         assert_eq!(editor.apply(Edit::SetFuel(fuel)), Ok(editor.revision()));
         round_trip(&mut editor);
     }
+    Ok(())
 }
 
 #[test]
 /// Every catalogue definition and supported route survives serialization with valid polling choices; this does not
 /// qualify ECU access.
-fn every_catalogue_source_and_route_survives_editor_and_firmware_round_trips() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn every_catalogue_source_and_route_survives_editor_and_firmware_round_trips() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     for id in DEFINITIONS {
         let entry = definition(id);
         let channel = entry.channel.unwrap_or(Channel::Oil);
@@ -1989,12 +2101,16 @@ fn every_catalogue_source_and_route_survives_editor_and_firmware_round_trips() {
             }
         }
     }
+    Ok(())
 }
 
 #[test]
 /// Representative widget, fuel, source and global raw fields update their exact canonical targets and units.
-fn all_raw_inspector_targets_apply_to_the_correct_field() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn all_raw_inspector_targets_apply_to_the_correct_field() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     assert_eq!(
         editor.select(Selection {
             view: 1,
@@ -2113,12 +2229,16 @@ fn all_raw_inspector_targets_apply_to_the_correct_field() {
     );
     assert_eq!(editor.preview().config().warnings.page_ms, 2500);
     assert_eq!(editor.preview().config().views[0].name.as_str(), "Edited");
+    Ok(())
 }
 
 #[test]
 /// Cross-view movement selects the moved widget, and ordering/movement undo restores prior placement and selection.
-fn widget_order_and_cross_view_moves_keep_selection_and_undo_coherent() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn widget_order_and_cross_view_moves_keep_selection_and_undo_coherent() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     assert_eq!(
         editor.apply(Edit::AddView { name: "Other".into() }),
         Ok(editor.revision())
@@ -2157,12 +2277,16 @@ fn widget_order_and_cross_view_moves_keep_selection_and_undo_coherent() {
             widget: None
         }
     );
+    Ok(())
 }
 
 #[test]
 /// Deleting another view repairs a boot reference while retaining a surviving selected widget.
-fn deleting_an_unselected_view_preserves_a_surviving_widget_selection() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn deleting_an_unselected_view_preserves_a_surviving_widget_selection() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     assert_eq!(
         editor.apply(Edit::AddView {
             name: "Remove me".into(),
@@ -2187,13 +2311,17 @@ fn deleting_an_unselected_view_preserves_a_surviving_widget_selection() {
         }
     );
     assert_eq!(editor.preview().config().boot_view, 1);
+    Ok(())
 }
 
 #[test]
 /// An acknowledged older write makes newer content visibly dirty; successful retry restores saved status and duplicate
 /// acknowledgment is harmless.
-fn an_actual_older_write_after_a_newer_success_cannot_leave_a_false_saved_indicator() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn an_actual_older_write_after_a_newer_success_cannot_leave_a_false_saved_indicator() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     let old_revision = editor.revision();
     let old = editor.begin_save().unwrap();
     assert_eq!(
@@ -2223,13 +2351,17 @@ fn an_actual_older_write_after_a_newer_success_cannot_leave_a_false_saved_indica
         Err(EditorError::StaleToken)
     );
     assert_eq!(editor.save_status(), SaveStatus::Saved);
+    Ok(())
 }
 
 #[test]
 /// Prepared-save authority expires on newer save requests or raw edits, allowing adapters to reject stale writes before
 /// storage access.
-fn storage_adapter_can_check_a_prepared_write_before_touching_storage() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn storage_adapter_can_check_a_prepared_write_before_touching_storage() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     let old = editor.begin_save().unwrap();
     assert!(editor.save_is_current(old.token()));
     let new = editor.begin_save().unwrap();
@@ -2240,6 +2372,7 @@ fn storage_adapter_can_check_a_prepared_write_before_touching_storage() {
         Ok(editor.revision())
     );
     assert!(!editor.save_is_current(new.token()));
+    Ok(())
 }
 
 #[test]
@@ -2370,8 +2503,11 @@ fn decimal_raw_and_json_graph_bounds_reject_the_same_equal_endpoints() {
 #[test]
 /// Colour repair preserves rejected text, retires stale callbacks, quantizes to RGB565 and round-trips one reversible
 /// accepted change.
-fn colour_raw_edits_are_repairable_atomic_quantized_and_retire_callbacks() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn colour_raw_edits_are_repairable_atomic_quantized_and_retire_callbacks() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     assert_eq!(
         editor.select(Selection {
             view: 1,
@@ -2436,13 +2572,17 @@ fn colour_raw_edits_are_repairable_atomic_quantized_and_retire_callbacks() {
         Ok(editor.revision())
     );
     assert!(!editor.has_invalid_draft(), "repair pair atomically");
+    Ok(())
 }
 
 #[test]
 /// A light palette can be repaired across all contrast-dependent roles without discarding the draft, then reused by
 /// every gauge kind.
-fn light_background_can_be_repaired_across_all_roles_without_discarding_edits() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn light_background_can_be_repaired_across_all_roles_without_discarding_edits() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     assert_eq!(
         editor.select(Selection {
             view: 1,
@@ -2497,6 +2637,7 @@ fn light_background_can_be_repaired_across_all_roles_without_discarding_edits() 
         widget.gauge.kind = kind;
         assert_eq!(editor.apply(Edit::UpdateWidget(widget)), Ok(editor.revision()));
     }
+    Ok(())
 }
 
 #[test]

@@ -63,7 +63,10 @@ fn artwork(
 /// Builds tiny/maximum artwork outside timing, then prints seven raw native batches
 /// of readiness/save-status queries; --preview instead measures shared startup drawing.
 /// Fixture size, conversion and editor admission failures panic.
-fn run() {
+///
+/// # Errors
+/// Returns a default editor initialization error before readiness timing.
+fn run() -> Result<(), dashboard_configurator::editor::EditorError> {
     let tiny = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00\x3b";
     let small = artwork(
         tiny,
@@ -92,11 +95,11 @@ fn run() {
     if std::env::args().any(|arg| arg == "--preview") {
         preview("small", &small);
         preview("maximum", &maximum);
-        return;
+        return Ok(());
     }
     println!("case,asset_bytes,asset_sha256,batch,iterations,ns_per_readiness_and_save_status");
     for (name, art) in [("none", None), ("small", Some(small)), ("maximum", Some(maximum))] {
-        let mut editor = Editor::default();
+        let mut editor = Editor::try_default()?;
         if let Some(art) = art {
             assert_eq!(
                 editor.set_artwork_if_current(editor.stamp(), art),
@@ -128,6 +131,7 @@ fn run() {
             );
         }
     }
+    Ok(())
 }
 /// Prints seven 128-frame native render batches for `artwork` under fixture label
 /// `name`, after warmup; uses four sample times and panics on shared-render failure.
@@ -170,12 +174,15 @@ fn preview(
 }
 /// Runs the benchmark on a named thread with a 2 MiB stack; thread creation or
 /// fixture/worker panic propagates. Output is host timing, not RP2350 throughput.
-fn main() {
+///
+/// # Errors
+/// Propagates an editor initialization error from the benchmark thread.
+fn main() -> Result<(), dashboard_configurator::editor::EditorError> {
     std::thread::Builder::new()
         .name("readiness-benchmark".into())
         .stack_size(2 * 1024 * 1024)
         .spawn(run)
         .unwrap()
         .join()
-        .unwrap();
+        .unwrap()
 }

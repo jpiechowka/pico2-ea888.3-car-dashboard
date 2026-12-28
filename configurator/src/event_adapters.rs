@@ -139,6 +139,9 @@ impl<const CAP: usize> fmt::Debug for ConsoleCapture<CAP> {
     ///
     /// # Errors
     /// Returns any formatting error from `f`.
+    ///
+    /// A seven-byte capture retains the complete prefix before a two-byte character. See
+    /// [`console_capture_keeps_utf8_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
     #[inline]
     fn fmt(
         &self,
@@ -152,6 +155,9 @@ impl<const CAP: usize> fmt::Debug for ConsoleCapture<CAP> {
 }
 impl<const CAP: usize> ConsoleSink for ConsoleCapture<CAP> {
     /// Retains `severity` and a complete UTF-8 prefix of `text`.
+    ///
+    /// A seven-byte capture retains the complete prefix before a two-byte character. See
+    /// [`console_capture_keeps_utf8_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
     #[inline]
     fn write(
         &mut self,
@@ -727,6 +733,9 @@ pub enum RenderIssue {
 }
 impl fmt::Display for RenderIssue {
     /// Writes bounded diagnostic text to `f`; returns any formatter failure.
+    ///
+    /// A missing canvas context gets its own readable explanation. See
+    /// [`console_capture_keeps_utf8_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
     #[inline]
     fn fmt(
         &self,
@@ -1217,16 +1226,20 @@ pub fn frame_completion_error() -> Notice {
 /// use dashboard_configurator::event_adapters::complete_simulation_frame;
 /// use dashboard_configurator::simulator::ControlSimulator;
 /// use dashboard_core::display::pipeline::{BufferId, FrameToken};
-/// let editor = Editor::default();
-/// let mut sim = ControlSimulator::new(editor.preview().clone());
-/// let token = FrameToken {
-///     buffer: BufferId::A,
-///     sequence: 1,
-/// };
-/// assert!(
-///     complete_simulation_frame(&mut sim, token).is_err(),
-///     "no submitted frame"
-/// );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let mut sim = ControlSimulator::new(editor.preview().clone());
+///     let token = FrameToken {
+///         buffer: BufferId::First,
+///         sequence: 1,
+///     };
+///     assert!(
+///         complete_simulation_frame(&mut sim, token).is_err(),
+///         "no submitted frame"
+///     );
+/// }
 /// ```
 #[inline]
 pub fn complete_simulation_frame(
@@ -1257,30 +1270,34 @@ pub fn complete_simulation_frame(
 /// use dashboard_configurator::preview::Preview;
 /// use dashboard_configurator::simulator::ControlSimulator;
 /// use dashboard_core::display::pipeline::{BufferId, FrameToken};
-/// let editor = Editor::default();
-/// let mut sim = ControlSimulator::new(editor.preview().clone());
-/// let token = FrameToken {
-///     buffer: BufferId::A,
-///     sequence: 1,
-/// };
-/// let mut preview = Preview::new();
-/// assert!(
-///     preview.render_simulation_submitted(&mut sim, token).is_ok(),
-///     "submitted"
-/// );
-/// assert_eq!(
-///     consume_simulation_pixels(&sim, &preview, token, |_| Err(RenderIssue::CanvasDraw)),
-///     Err(RenderIssue::CanvasDraw),
-///     "failed consumption"
-/// );
-/// assert!(
-///     consume_simulation_pixels(&sim, &preview, token, |pixels| {
-///         assert_eq!(pixels.len(), 307_200, "RGBA bytes");
-///         Ok(())
-///     })
-///     .is_ok(),
-///     "pending frame retained"
-/// );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let mut sim = ControlSimulator::new(editor.preview().clone());
+///     let token = FrameToken {
+///         buffer: BufferId::First,
+///         sequence: 1,
+///     };
+///     let mut preview = Preview::new();
+///     assert!(
+///         preview.render_simulation_submitted(&mut sim, token).is_ok(),
+///         "submitted"
+///     );
+///     assert_eq!(
+///         consume_simulation_pixels(&sim, &preview, token, |_| Err(RenderIssue::CanvasDraw)),
+///         Err(RenderIssue::CanvasDraw),
+///         "failed consumption"
+///     );
+///     assert!(
+///         consume_simulation_pixels(&sim, &preview, token, |pixels| {
+///             assert_eq!(pixels.len(), 307_200, "RGBA bytes");
+///             Ok(())
+///         })
+///         .is_ok(),
+///         "pending frame retained"
+///     );
+/// }
 /// ```
 #[inline]
 pub fn consume_simulation_pixels<Consume>(
@@ -1318,32 +1335,36 @@ where
 /// use dashboard_configurator::preview::Preview;
 /// use dashboard_configurator::simulator::ControlSimulator;
 /// use dashboard_core::display::pipeline::{BufferId, FrameToken};
-/// let editor = Editor::default();
-/// let mut sim = ControlSimulator::new(editor.preview().clone());
-/// let token = FrameToken {
-///     buffer: BufferId::A,
-///     sequence: 1,
-/// };
-/// let mut preview = Preview::new();
-/// assert!(
-///     preview.render_simulation_submitted(&mut sim, token).is_ok(),
-///     "submitted"
-/// );
-/// assert_eq!(
-///     complete_simulation_pixels(&mut sim, &mut preview, token, |_| {
-///         Err(RenderIssue::CanvasDraw)
-///     }),
-///     Err(RenderIssue::CanvasDraw),
-///     "failed consumption"
-/// );
-/// assert!(
-///     complete_simulation_pixels(&mut sim, &mut preview, token, |pixels| {
-///         assert_eq!(pixels.len(), 307_200, "RGBA bytes");
-///         Ok(())
-///     })
-///     .is_ok(),
-///     "pending frame retained"
-/// );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let mut sim = ControlSimulator::new(editor.preview().clone());
+///     let token = FrameToken {
+///         buffer: BufferId::First,
+///         sequence: 1,
+///     };
+///     let mut preview = Preview::new();
+///     assert!(
+///         preview.render_simulation_submitted(&mut sim, token).is_ok(),
+///         "submitted"
+///     );
+///     assert_eq!(
+///         complete_simulation_pixels(&mut sim, &mut preview, token, |_| {
+///             Err(RenderIssue::CanvasDraw)
+///         }),
+///         Err(RenderIssue::CanvasDraw),
+///         "failed consumption"
+///     );
+///     assert!(
+///         complete_simulation_pixels(&mut sim, &mut preview, token, |pixels| {
+///             assert_eq!(pixels.len(), 307_200, "RGBA bytes");
+///             Ok(())
+///         })
+///         .is_ok(),
+///         "pending frame retained"
+///     );
+/// }
 /// ```
 #[inline]
 pub fn complete_simulation_pixels<Consume>(
@@ -1372,15 +1393,19 @@ where
 /// use dashboard_configurator::editor::Editor;
 /// use dashboard_configurator::event_adapters::{SimulationObservation, simulation_changes};
 /// use dashboard_configurator::simulator::ControlSimulator;
-/// let editor = Editor::default();
-/// let mut sim = ControlSimulator::new(editor.preview().clone());
-/// let before = SimulationObservation::capture(&sim);
-/// sim.tap(ButtonId::AGp12);
-/// let after = SimulationObservation::capture(&sim);
-/// assert!(
-///     !simulation_changes(&before, &after).is_empty(),
-///     "control changed"
-/// );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let mut sim = ControlSimulator::new(editor.preview().clone());
+///     let before = SimulationObservation::capture(&sim);
+///     sim.tap(ButtonId::AGp12);
+///     let after = SimulationObservation::capture(&sim);
+///     assert!(
+///         !simulation_changes(&before, &after).is_empty(),
+///         "control changed"
+///     );
+/// }
 /// ```
 #[derive(Clone, Copy, Debug)]
 pub struct SimulationObservation {
@@ -1417,15 +1442,19 @@ impl SimulationObservation {
     /// use dashboard_configurator::editor::Editor;
     /// use dashboard_configurator::event_adapters::{SimulationObservation, simulation_changes};
     /// use dashboard_configurator::simulator::ControlSimulator;
-    /// let editor = Editor::default();
-    /// let mut sim = ControlSimulator::new(editor.preview().clone());
-    /// let before = SimulationObservation::capture(&sim);
-    /// sim.tap(ButtonId::AGp12);
-    /// let after = SimulationObservation::capture(&sim);
-    /// assert!(
-    ///     !simulation_changes(&before, &after).is_empty(),
-    ///     "control changed"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let mut sim = ControlSimulator::new(editor.preview().clone());
+    ///     let before = SimulationObservation::capture(&sim);
+    ///     sim.tap(ButtonId::AGp12);
+    ///     let after = SimulationObservation::capture(&sim);
+    ///     assert!(
+    ///         !simulation_changes(&before, &after).is_empty(),
+    ///         "control changed"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn capture(sim: &ControlSimulator) -> Self {
@@ -1460,15 +1489,19 @@ impl SimulationObservation {
 /// use dashboard_configurator::editor::Editor;
 /// use dashboard_configurator::event_adapters::{SimulationObservation, simulation_changes};
 /// use dashboard_configurator::simulator::ControlSimulator;
-/// let editor = Editor::default();
-/// let mut sim = ControlSimulator::new(editor.preview().clone());
-/// let before = SimulationObservation::capture(&sim);
-/// sim.tap(ButtonId::AGp12);
-/// let after = SimulationObservation::capture(&sim);
-/// assert!(
-///     !simulation_changes(&before, &after).is_empty(),
-///     "control changed"
-/// );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let mut sim = ControlSimulator::new(editor.preview().clone());
+///     let before = SimulationObservation::capture(&sim);
+///     sim.tap(ButtonId::AGp12);
+///     let after = SimulationObservation::capture(&sim);
+///     assert!(
+///         !simulation_changes(&before, &after).is_empty(),
+///         "control changed"
+///     );
+/// }
 /// ```
 #[must_use = "publish the changed simulation observations"]
 #[inline]
@@ -1581,26 +1614,30 @@ pub fn checked_wall_clock(value: f64) -> Option<i64> {
 /// ```rust
 /// use dashboard_configurator::editor::{Editor, RawField};
 /// use dashboard_configurator::event_adapters::FieldCommit;
-/// let mut editor = Editor::default();
-/// let mut commit = FieldCommit::begin(&editor);
-/// let before = editor.accepted_config_key();
-/// assert!(
-///     editor
-///         .set_raw(
-///             editor.field_token(),
-///             RawField::ControlHoldMilliseconds,
-///             "700".into()
-///         )
-///         .is_ok(),
-///     "accepted edit"
-/// );
-/// commit.observe(before, &editor);
-/// assert_eq!(
-///     commit.finish(&editor),
-///     Some(editor.accepted_revision()),
-///     "one commit"
-/// );
-/// assert!(commit.finish(&editor).is_none(), "already consumed");
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(mut editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let mut commit = FieldCommit::begin(&editor);
+///     let before = editor.accepted_config_key();
+///     assert!(
+///         editor
+///             .set_raw(
+///                 editor.field_token(),
+///                 RawField::ControlHoldMilliseconds,
+///                 "700".into()
+///             )
+///             .is_ok(),
+///         "accepted edit"
+///     );
+///     commit.observe(before, &editor);
+///     assert_eq!(
+///         commit.finish(&editor),
+///         Some(editor.accepted_revision()),
+///         "one commit"
+///     );
+///     assert!(commit.finish(&editor).is_none(), "already consumed");
+/// }
 /// ```
 #[derive(Clone, Copy, Debug)]
 pub struct FieldCommit {
@@ -1617,26 +1654,30 @@ impl FieldCommit {
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, RawField};
     /// use dashboard_configurator::event_adapters::FieldCommit;
-    /// let mut editor = Editor::default();
-    /// let mut commit = FieldCommit::begin(&editor);
-    /// let before = editor.accepted_config_key();
-    /// assert!(
-    ///     editor
-    ///         .set_raw(
-    ///             editor.field_token(),
-    ///             RawField::ControlHoldMilliseconds,
-    ///             "700".into()
-    ///         )
-    ///         .is_ok(),
-    ///     "accepted edit"
-    /// );
-    /// commit.observe(before, &editor);
-    /// assert_eq!(
-    ///     commit.finish(&editor),
-    ///     Some(editor.accepted_revision()),
-    ///     "one commit"
-    /// );
-    /// assert!(commit.finish(&editor).is_none(), "already consumed");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let mut commit = FieldCommit::begin(&editor);
+    ///     let before = editor.accepted_config_key();
+    ///     assert!(
+    ///         editor
+    ///             .set_raw(
+    ///                 editor.field_token(),
+    ///                 RawField::ControlHoldMilliseconds,
+    ///                 "700".into()
+    ///             )
+    ///             .is_ok(),
+    ///         "accepted edit"
+    ///     );
+    ///     commit.observe(before, &editor);
+    ///     assert_eq!(
+    ///         commit.finish(&editor),
+    ///         Some(editor.accepted_revision()),
+    ///         "one commit"
+    ///     );
+    ///     assert!(commit.finish(&editor).is_none(), "already consumed");
+    /// }
     /// ```
     #[must_use = "track the observed edit episode"]
     #[inline]
@@ -1655,26 +1696,30 @@ impl FieldCommit {
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, RawField};
     /// use dashboard_configurator::event_adapters::FieldCommit;
-    /// let mut editor = Editor::default();
-    /// let mut commit = FieldCommit::begin(&editor);
-    /// let before = editor.accepted_config_key();
-    /// assert!(
-    ///     editor
-    ///         .set_raw(
-    ///             editor.field_token(),
-    ///             RawField::ControlHoldMilliseconds,
-    ///             "700".into()
-    ///         )
-    ///         .is_ok(),
-    ///     "accepted edit"
-    /// );
-    /// commit.observe(before, &editor);
-    /// assert_eq!(
-    ///     commit.finish(&editor),
-    ///     Some(editor.accepted_revision()),
-    ///     "one commit"
-    /// );
-    /// assert!(commit.finish(&editor).is_none(), "already consumed");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let mut commit = FieldCommit::begin(&editor);
+    ///     let before = editor.accepted_config_key();
+    ///     assert!(
+    ///         editor
+    ///             .set_raw(
+    ///                 editor.field_token(),
+    ///                 RawField::ControlHoldMilliseconds,
+    ///                 "700".into()
+    ///             )
+    ///             .is_ok(),
+    ///         "accepted edit"
+    ///     );
+    ///     commit.observe(before, &editor);
+    ///     assert_eq!(
+    ///         commit.finish(&editor),
+    ///         Some(editor.accepted_revision()),
+    ///         "one commit"
+    ///     );
+    ///     assert!(commit.finish(&editor).is_none(), "already consumed");
+    /// }
     /// ```
     #[inline]
     pub fn observe(
@@ -1695,26 +1740,30 @@ impl FieldCommit {
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, RawField};
     /// use dashboard_configurator::event_adapters::FieldCommit;
-    /// let mut editor = Editor::default();
-    /// let mut commit = FieldCommit::begin(&editor);
-    /// let before = editor.accepted_config_key();
-    /// assert!(
-    ///     editor
-    ///         .set_raw(
-    ///             editor.field_token(),
-    ///             RawField::ControlHoldMilliseconds,
-    ///             "700".into()
-    ///         )
-    ///         .is_ok(),
-    ///     "accepted edit"
-    /// );
-    /// commit.observe(before, &editor);
-    /// assert_eq!(
-    ///     commit.finish(&editor),
-    ///     Some(editor.accepted_revision()),
-    ///     "one commit"
-    /// );
-    /// assert!(commit.finish(&editor).is_none(), "already consumed");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let mut commit = FieldCommit::begin(&editor);
+    ///     let before = editor.accepted_config_key();
+    ///     assert!(
+    ///         editor
+    ///             .set_raw(
+    ///                 editor.field_token(),
+    ///                 RawField::ControlHoldMilliseconds,
+    ///                 "700".into()
+    ///             )
+    ///             .is_ok(),
+    ///         "accepted edit"
+    ///     );
+    ///     commit.observe(before, &editor);
+    ///     assert_eq!(
+    ///         commit.finish(&editor),
+    ///         Some(editor.accepted_revision()),
+    ///         "one commit"
+    ///     );
+    ///     assert!(commit.finish(&editor).is_none(), "already consumed");
+    /// }
     /// ```
     #[inline]
     pub fn finish(
@@ -1867,8 +1916,8 @@ impl PauseState {
         snapshot: &EventSnapshot,
     ) {
         self.paused = true;
-        self.anchor = snapshot.newest;
-        self.inserted = snapshot.counters.inserted;
+        self.anchor = snapshot.newest();
+        self.inserted = snapshot.counters().inserted;
     }
 
     /// Resumes live display without clearing the retained anchor or changing the event store.
@@ -1939,15 +1988,15 @@ impl PauseState {
         let gap = self.paused && self.anchor.is_some_and(|seq| !store.contains(seq));
         PauseReport {
             paused: self.paused,
-            anchor: if gap { snapshot.oldest } else { self.anchor },
+            anchor: if gap { snapshot.oldest() } else { self.anchor },
             gap,
             new_events: DiagnosticCount {
                 value: if self.paused {
-                    snapshot.counters.inserted.value.saturating_sub(self.inserted.value)
+                    snapshot.counters().inserted.value.saturating_sub(self.inserted.value)
                 } else {
                     0
                 },
-                saturated: self.paused && (snapshot.counters.inserted.saturated || self.inserted.saturated),
+                saturated: self.paused && (snapshot.counters().inserted.saturated || self.inserted.saturated),
             },
         }
     }
@@ -2104,7 +2153,7 @@ mod tests {
             state.render(RenderLane::Timing, true).checked()?.code,
             "render.recovered"
         );
-        let editor = Editor::default();
+        let editor = Editor::try_default().checked()?;
         let mut sim = ControlSimulator::new(editor.preview().clone());
         let before = SimulationObservation::capture(&sim);
         sim.inject_fault(SensorId::Oil, Quality::TransportError, sim.now_ms().saturating_add(1));

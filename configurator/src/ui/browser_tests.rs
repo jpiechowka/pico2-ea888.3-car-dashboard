@@ -378,7 +378,7 @@ async fn inspected_geometry_cases(ui: Ui) -> Result<(), JsValue> {
     }
     // An orphan in an unapplied JSON candidate stays inspectable without borrowing
     // the selected view's otherwise valid grid or gaining typed edit authority.
-    let mut editor = Editor::default();
+    let mut editor = Editor::try_default().map_err(|error| JsValue::from_str(&error_text(error)))?;
     let mut orphan = default_config();
     orphan.widgets.truncate(1);
     orphan.widgets[0].view = 99;

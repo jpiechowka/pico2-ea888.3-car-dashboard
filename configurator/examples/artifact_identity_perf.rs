@@ -25,13 +25,16 @@ mod fixture;
 /// Returns elapsed nanoseconds for `count` real reducer/identity operations, using
 /// maximum artwork when `large` and the display cache when `cached`. `workload` must be
 /// selection/options/miss/blocked; unknown workload or failed fixture admission panics.
+///
+/// # Errors
+/// Returns editor validation or identity exhaustion before timing starts.
 fn run(
     large: bool,
     cached: bool,
     workload: &str,
     count: usize,
-) -> u128 {
-    let mut editor = Editor::default();
+) -> Result<u128, EditorError> {
+    let mut editor = Editor::try_default()?;
     if large {
         assert_eq!(
             editor.set_artwork_if_current(editor.stamp(), fixture::artwork("performance", 1)),
@@ -84,19 +87,22 @@ fn run(
         };
         assert_eq!(black_box(result).is_err(), workload == "blocked" && index % 2 == 0);
     }
-    started.elapsed().as_nanos()
+    Ok(started.elapsed().as_nanos())
 }
 /// Prints fixture identities and five alternating cached/uncached native batches per
 /// workload/asset size. First CLI argument is 1..=10000 iterations (default100); invalid
 /// input and fixture failures panic. Creates no firmware or physical timing evidence.
-fn main() {
+///
+/// # Errors
+/// Returns editor initialization failure for the fixture or measured batch.
+fn main() -> Result<(), EditorError> {
     let count = std::env::args()
         .nth(1)
         .map(|s| s.parse::<usize>().expect("iteration count"))
         .unwrap_or(100);
     assert!((1..=10000).contains(&count));
     for large in [false, true] {
-        let mut editor = Editor::default();
+        let mut editor = Editor::try_default()?;
         if large {
             assert_eq!(
                 editor.set_artwork_if_current(editor.stamp(), fixture::artwork("performance", 1)),
@@ -117,10 +123,11 @@ fn main() {
                     println!(
                         "sample,large={large},workload={workload},cached={cached},batch={batch},iterations={count},\
                          ns={}",
-                        run(large, cached, workload, count)
+                        run(large, cached, workload, count)?
                     );
                 }
             }
         }
     }
+    Ok(())
 }

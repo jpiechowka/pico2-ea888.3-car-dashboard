@@ -16,26 +16,30 @@ use crate::editor::AcceptedConfigKey;
 /// use dashboard_configurator::build_flash::BuildSelection;
 /// use dashboard_configurator::editor::Editor;
 /// use dashboard_configurator::helper_client::{ArtifactDisplayCache, ArtifactDisplayIdentity};
-/// let editor = Editor::default();
-/// let selection = BuildSelection::default();
-/// let mut cache = ArtifactDisplayCache::default();
-/// let identity = cache.inspect(&editor, &selection);
-/// assert!(identity.is_ok(), "accepted default content");
-/// if let Ok(current) = identity {
-///     let cloned = ArtifactDisplayIdentity::clone(&current);
-///     assert_eq!(
-///         cache.inspect(&editor, &selection),
-///         Ok(cloned),
-///         "repeat inspection"
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let selection = BuildSelection::default();
+///     let mut cache = ArtifactDisplayCache::default();
+///     let identity = cache.inspect(&editor, &selection);
+///     assert!(identity.is_ok(), "accepted default content");
+///     if let Ok(current) = identity {
+///         let cloned = ArtifactDisplayIdentity::clone(&current);
+///         assert_eq!(
+///             cache.inspect(&editor, &selection),
+///             Ok(cloned),
+///             "repeat inspection"
+///         );
+///     }
+///     let mut invalid = selection;
+///     assert!(invalid.select("custom").is_ok(), "custom selected");
+///     invalid.cpu.set("x");
+///     assert!(
+///         cache.inspect(&editor, &invalid).is_err(),
+///         "recheck clock syntax"
 ///     );
 /// }
-/// let mut invalid = selection;
-/// assert!(invalid.select("custom").is_ok(), "custom selected");
-/// invalid.cpu.set("x");
-/// assert!(
-///     cache.inspect(&editor, &invalid).is_err(),
-///     "recheck clock syntax"
-/// );
 /// ```
 pub struct ArtifactDisplayIdentity {
     /// Normalized requested build options; not a captured build request.
@@ -96,16 +100,20 @@ impl ArtifactDisplayIdentity {
     /// };
     /// let artifact = metadata();
     /// assert!(artifact.is_ok(), "synthetic metadata");
-    /// let editor = Editor::default();
-    /// let selection = BuildSelection::default();
-    /// let mut cache = ArtifactDisplayCache::default();
-    /// let identity = cache.inspect(&editor, &selection);
-    /// assert!(identity.is_ok(), "default project");
-    /// if let (Ok(summary), Ok(current)) = (artifact, identity) {
-    ///     assert!(
-    ///         !ArtifactDisplayIdentity::matches_artifact(&current, &summary),
-    ///         "wrong project hashes"
-    ///     );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let selection = BuildSelection::default();
+    ///     let mut cache = ArtifactDisplayCache::default();
+    ///     let identity = cache.inspect(&editor, &selection);
+    ///     assert!(identity.is_ok(), "default project");
+    ///     if let (Ok(summary), Ok(current)) = (artifact, identity) {
+    ///         assert!(
+    ///             !ArtifactDisplayIdentity::matches_artifact(&current, &summary),
+    ///             "wrong project hashes"
+    ///         );
+    ///     }
     /// }
     /// ```
     #[must_use = "check whether the displayed artifact is current"]
@@ -137,26 +145,30 @@ struct ContentKey {
 /// use dashboard_configurator::build_flash::BuildSelection;
 /// use dashboard_configurator::editor::Editor;
 /// use dashboard_configurator::helper_client::{ArtifactDisplayCache, ArtifactDisplayIdentity};
-/// let editor = Editor::default();
-/// let selection = BuildSelection::default();
-/// let mut cache = ArtifactDisplayCache::default();
-/// let identity = cache.inspect(&editor, &selection);
-/// assert!(identity.is_ok(), "accepted default content");
-/// if let Ok(current) = identity {
-///     let cloned = ArtifactDisplayIdentity::clone(&current);
-///     assert_eq!(
-///         cache.inspect(&editor, &selection),
-///         Ok(cloned),
-///         "repeat inspection"
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let selection = BuildSelection::default();
+///     let mut cache = ArtifactDisplayCache::default();
+///     let identity = cache.inspect(&editor, &selection);
+///     assert!(identity.is_ok(), "accepted default content");
+///     if let Ok(current) = identity {
+///         let cloned = ArtifactDisplayIdentity::clone(&current);
+///         assert_eq!(
+///             cache.inspect(&editor, &selection),
+///             Ok(cloned),
+///             "repeat inspection"
+///         );
+///     }
+///     let mut invalid = selection;
+///     assert!(invalid.select("custom").is_ok(), "custom selected");
+///     invalid.cpu.set("x");
+///     assert!(
+///         cache.inspect(&editor, &invalid).is_err(),
+///         "recheck clock syntax"
 ///     );
 /// }
-/// let mut invalid = selection;
-/// assert!(invalid.select("custom").is_ok(), "custom selected");
-/// invalid.cpu.set("x");
-/// assert!(
-///     cache.inspect(&editor, &invalid).is_err(),
-///     "recheck clock syntax"
-/// );
 /// ```
 #[derive(Default)]
 pub struct ArtifactDisplayCache {
@@ -170,6 +182,9 @@ impl fmt::Debug for ArtifactDisplayCache {
     /// # Errors
     ///
     /// Return the first formatting error from `f`.
+    ///
+    /// A verified display identity changes the content presence indicator. See
+    /// [`build_diagnostics_track_cached_content`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
     #[inline]
     fn fmt(
         &self,
@@ -196,26 +211,30 @@ impl ArtifactDisplayCache {
     /// use dashboard_configurator::build_flash::BuildSelection;
     /// use dashboard_configurator::editor::Editor;
     /// use dashboard_configurator::helper_client::{ArtifactDisplayCache, ArtifactDisplayIdentity};
-    /// let editor = Editor::default();
-    /// let selection = BuildSelection::default();
-    /// let mut cache = ArtifactDisplayCache::default();
-    /// let identity = cache.inspect(&editor, &selection);
-    /// assert!(identity.is_ok(), "accepted default content");
-    /// if let Ok(current) = identity {
-    ///     let cloned = ArtifactDisplayIdentity::clone(&current);
-    ///     assert_eq!(
-    ///         cache.inspect(&editor, &selection),
-    ///         Ok(cloned),
-    ///         "repeat inspection"
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let selection = BuildSelection::default();
+    ///     let mut cache = ArtifactDisplayCache::default();
+    ///     let identity = cache.inspect(&editor, &selection);
+    ///     assert!(identity.is_ok(), "accepted default content");
+    ///     if let Ok(current) = identity {
+    ///         let cloned = ArtifactDisplayIdentity::clone(&current);
+    ///         assert_eq!(
+    ///             cache.inspect(&editor, &selection),
+    ///             Ok(cloned),
+    ///             "repeat inspection"
+    ///         );
+    ///     }
+    ///     let mut invalid = selection;
+    ///     assert!(invalid.select("custom").is_ok(), "custom selected");
+    ///     invalid.cpu.set("x");
+    ///     assert!(
+    ///         cache.inspect(&editor, &invalid).is_err(),
+    ///         "recheck clock syntax"
     ///     );
     /// }
-    /// let mut invalid = selection;
-    /// assert!(invalid.select("custom").is_ok(), "custom selected");
-    /// invalid.cpu.set("x");
-    /// assert!(
-    ///     cache.inspect(&editor, &invalid).is_err(),
-    ///     "recheck clock syntax"
-    /// );
     /// ```
     #[inline]
     pub fn inspect(
@@ -283,7 +302,7 @@ mod tests {
     /// # Errors
     /// Return an invalid fixture, unexpected reallocation or stale content identity.
     fn hits_retain_digest_allocations_but_new_owner_changes_key() -> Result<(), String> {
-        let mut editor = Editor::default();
+        let mut editor = Editor::try_default().checked()?;
         let mut selection = BuildSelection::default();
         let mut cache = ArtifactDisplayCache::default();
         let initial = cache.inspect(&editor, &selection).checked()?;
@@ -303,7 +322,7 @@ mod tests {
         check!(initial.options != changed.options);
         check_eq!(cache.content.as_ref().checked()?.1.first().checked()?.as_ptr(), ptr);
         let old = cache.content.as_ref().checked()?.0.config;
-        let replacement = Editor::default();
+        let replacement = Editor::try_default().checked()?;
         check_eq!(cache.inspect(&replacement, &selection).checked()?, changed);
         check!(cache.content.as_ref().checked()?.0.config != old);
         Ok(())
@@ -316,7 +335,7 @@ mod tests {
     #[test]
     fn display_identity_follows_converted_bytes() -> Result<(), String> {
         use dashboard_helper_protocol::{ArtifactId, SessionId, Sha256};
-        let editor = Editor::default();
+        let editor = Editor::try_default().checked()?;
         let selection = BuildSelection::default();
         let prepared = PreparedBuild::capture(&editor, &selection, 0).checked()?;
         let display = prepared.display_identity();

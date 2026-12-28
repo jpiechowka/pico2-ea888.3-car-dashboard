@@ -2,6 +2,7 @@
 //!
 //! Browser timestamps use [High Resolution Time](https://www.w3.org/TR/hr-time-3/);
 //! a later animation callback measures presentation opportunity, never panel scanout.
+#![cfg_attr(doc, doc = include_str!("timing/examples/playback.md"))]
 use core::cmp::Ordering as TimeOrder;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
@@ -124,6 +125,9 @@ pub struct TraceCapture {
 
 impl Default for TraceCapture {
     /// Returns a stopped empty capture, or exhausted capture if the global issuer is full.
+    ///
+    /// A fresh recording starts stopped and accepts an ordered start and stop. See
+    /// [`preview_defaults_isolate_invalid_drafts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
     #[inline]
     fn default() -> Self { Self::with_issuer(&NEXT_TRACE_OWNER) }
 }

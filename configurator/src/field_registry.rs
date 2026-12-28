@@ -5,9 +5,13 @@
 //! ```rust
 //! use dashboard_configurator::field_registry::{Registry,FieldKey,TargetOwner};
 //! use dashboard_configurator::editor::Editor;
-//! let editor=Editor::default();
-//! let target=Registry::target(&editor,FieldKey::ViewName,TargetOwner::View(0));
-//! assert!(matches!(target,Ok(field) if field.dom_id()=="studio-field-v-0-viewname"),"first view name");
+//! let initial = Editor::try_default();
+//! assert!(initial.is_ok(), "default editor admitted");
+//! if let Ok(editor) = initial {
+//!     assert_eq!(editor.revision().get(), 0, "fresh editor");
+//!     let target=Registry::target(&editor,FieldKey::ViewName,TargetOwner::View(0));
+//!     assert!(matches!(target,Ok(field) if field.dom_id()=="studio-field-v-0-viewname"),"first view name");
+//! }
 //! ```
 use core::fmt;
 
@@ -138,6 +142,13 @@ macro_rules! registry {
         const fn widget_requirement(key: FieldKey)->WidgetRequirement{
             match key { $(FieldKey::$key=>WidgetRequirement::$requirement,)* }
         }
+        /// Returns the stable DOM suffix for `key` before ASCII lowercasing.
+        ///
+        /// The generated descriptors retain their numeric ownership in
+        /// [`registry_inventory_preserves_numeric_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/field_registry.rs).
+        const fn field_slug(key:FieldKey)->&'static str{
+            match key { $(FieldKey::$key=>stringify!($key),)* }
+        }
         /// Ordered discovery rows; order also determines capped search result order.
         pub const DESCRIPTORS: &[Descriptor] = &[$(*descriptor_for(FieldKey::$key),)*];
 
@@ -147,12 +158,23 @@ macro_rules! registry {
         /// See [`registry_inventory_preserves_numeric_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/field_registry.rs).
         const fn descriptor_for(key:FieldKey)->&'static Descriptor{
           match key {
-            $(FieldKey::$key=>&Descriptor{key:FieldKey::$key,scope:Scope::$scope,workspace:Workspace::$workspace,group:GroupId::$group,label:$label,aliases:$aliases,slug:stringify!($key)},)*
+            $(FieldKey::$key=>&Descriptor{key:FieldKey::$key,scope:Scope::$scope,workspace:Workspace::$workspace,group:GroupId::$group,label:$label,aliases:$aliases},)*
           }
         }
     };
 }
 /// Static discovery/navigation metadata; neither validation proof nor edit authority.
+/// Read rows from [`Registry::descriptor`]. Only the registry constructs descriptors.
+///
+/// ```compile_fail,E0639
+/// use dashboard_configurator::field_registry::{Descriptor, FieldKey, Registry};
+/// let row = Registry::descriptor(FieldKey::BootView);
+/// let forged = Descriptor {
+///     label: "Other",
+///     ..*row
+/// };
+/// assert_eq!(forged.label, "Other", "replacement row");
+/// ```
 ///
 /// # Examples
 ///
@@ -162,6 +184,7 @@ macro_rules! registry {
 /// assert_eq!(descriptor.key, FieldKey::BootView, "resolve row by key");
 /// ```
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct Descriptor {
     /// Typed identity used by raw/semantic field mappings.
     pub key: FieldKey,
@@ -175,8 +198,6 @@ pub struct Descriptor {
     pub label: &'static str,
     /// Additional case-insensitive substring search terms.
     pub aliases: &'static str,
-    /// Compile-time key spelling used in a lowercased DOM suffix.
-    slug: &'static str,
 }
 registry! {
     BleEnabled, Root, Device, Ble, "Enable BLE prototype", "wireless adapter radio usb", Any;
@@ -415,13 +436,17 @@ impl TargetOwner {
 /// ```rust
 /// use dashboard_configurator::editor::Editor;
 /// use dashboard_configurator::field_registry::{FieldKey, FieldTarget, Registry, TargetOwner};
-/// let editor = Editor::default();
-/// let target = Registry::target(&editor, FieldKey::ViewName, TargetOwner::View(0));
-/// assert_eq!(
-///     target.map(FieldTarget::key),
-///     Ok(FieldKey::ViewName),
-///     "captured key"
-/// );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let target = Registry::target(&editor, FieldKey::ViewName, TargetOwner::View(0));
+///     assert_eq!(
+///         target.map(FieldTarget::key),
+///         Ok(FieldKey::ViewName),
+///         "captured key"
+///     );
+/// }
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FieldTarget {
@@ -440,9 +465,13 @@ impl FieldTarget {
     /// ```rust
     /// use dashboard_configurator::field_registry::{Registry,FieldKey,TargetOwner,FieldTarget};
     /// use dashboard_configurator::editor::Editor;
-    /// let editor=Editor::default();
-    /// let target=Registry::target(&editor,FieldKey::ViewName,TargetOwner::View(0));
-    /// assert!(matches!(target,Ok(field) if FieldTarget::key(field)==FieldKey::ViewName),"first view name");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let target=Registry::target(&editor,FieldKey::ViewName,TargetOwner::View(0));
+    ///     assert!(matches!(target,Ok(field) if FieldTarget::key(field)==FieldKey::ViewName),"first view name");
+    /// }
     /// ```
     #[must_use = "retain typed field identity"]
     #[inline]
@@ -455,9 +484,13 @@ impl FieldTarget {
     /// ```rust
     /// use dashboard_configurator::field_registry::{Registry,FieldKey,TargetOwner,FieldTarget};
     /// use dashboard_configurator::editor::Editor;
-    /// let editor=Editor::default();
-    /// let target=Registry::target(&editor,FieldKey::ViewName,TargetOwner::View(0));
-    /// assert!(matches!(target,Ok(field) if FieldTarget::owner(field)==TargetOwner::View(0)),"first view name");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let target=Registry::target(&editor,FieldKey::ViewName,TargetOwner::View(0));
+    ///     assert!(matches!(target,Ok(field) if FieldTarget::owner(field)==TargetOwner::View(0)),"first view name");
+    /// }
     /// ```
     #[must_use = "identify the exact candidate owner"]
     #[inline]
@@ -470,9 +503,13 @@ impl FieldTarget {
     /// ```rust
     /// use dashboard_configurator::field_registry::{Registry,FieldKey,TargetOwner,FieldTarget};
     /// use dashboard_configurator::editor::Editor;
-    /// let editor=Editor::default();
-    /// let target=Registry::target(&editor,FieldKey::ViewName,TargetOwner::View(0));
-    /// assert!(matches!(target,Ok(field) if editor.inspect(FieldTarget::inspection(field)).is_ok_and(|location|location.view_index==Some(0))),"resolve captured view");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let target=Registry::target(&editor,FieldKey::ViewName,TargetOwner::View(0));
+    ///     assert!(matches!(target,Ok(field) if editor.inspect(FieldTarget::inspection(field)).is_ok_and(|location|location.view_index==Some(0))),"resolve captured view");
+    /// }
     /// ```
     #[must_use = "keep the captured capability"]
     #[inline]
@@ -485,9 +522,13 @@ impl FieldTarget {
     /// ```rust
     /// use dashboard_configurator::field_registry::{Registry,FieldKey,TargetOwner,FieldTarget};
     /// use dashboard_configurator::editor::Editor;
-    /// let editor=Editor::default();
-    /// let target=Registry::target(&editor,FieldKey::ViewName,TargetOwner::View(0));
-    /// assert!(matches!(target,Ok(field) if FieldTarget::dom_id(&field)=="studio-field-v-0-viewname"),"stable numeric owner");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let target=Registry::target(&editor,FieldKey::ViewName,TargetOwner::View(0));
+    ///     assert!(matches!(target,Ok(field) if FieldTarget::dom_id(&field)=="studio-field-v-0-viewname"),"stable numeric owner");
+    /// }
     /// ```
     #[must_use = "focus only the matching control"]
     #[inline]
@@ -593,8 +634,12 @@ impl From<EditorError> for RegistryError {
 /// ```rust
 /// use dashboard_configurator::field_registry::{Registry,SearchResults};
 /// use dashboard_configurator::editor::Editor;
-/// let editor=Editor::default();
-/// assert!(matches!(Registry::search(&editor,""),Ok(SearchResults{results,omitted}) if results.len()==40 && omitted>0),"bounded inventory");
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     assert!(matches!(Registry::search(&editor,""),Ok(SearchResults{results,omitted}) if results.len()==40 && omitted>0),"bounded inventory");
+/// }
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchResults {
@@ -690,18 +735,22 @@ impl SearchQuery {
 /// ```rust
 /// use dashboard_configurator::editor::{Editor, RawField};
 /// use dashboard_configurator::field_registry::{ErrorTarget, Registry};
-/// let mut editor = Editor::default();
-/// let invalid = editor.set_raw(
-///     editor.field_token(),
-///     RawField::ControlHoldMilliseconds,
-///     "?".into(),
-/// );
-/// assert_eq!(invalid, Ok(editor.revision()), "store malformed timing");
-/// let targets: Vec<ErrorTarget> = Registry::error_targets(&editor);
-/// assert!(
-///     targets.iter().any(|target| target.field.is_some()),
-///     "retained input is repairable"
-/// );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(mut editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let invalid = editor.set_raw(
+///         editor.field_token(),
+///         RawField::ControlHoldMilliseconds,
+///         "?".into(),
+///     );
+///     assert_eq!(invalid, Ok(editor.revision()), "store malformed timing");
+///     let targets: Vec<ErrorTarget> = Registry::error_targets(&editor);
+///     assert!(
+///         targets.iter().any(|target| target.field.is_some()),
+///         "retained input is repairable"
+///     );
+/// }
 /// ```
 #[derive(Clone, Debug)]
 pub struct ErrorTarget {
@@ -721,9 +770,13 @@ pub struct ErrorTarget {
 /// ```rust
 /// use dashboard_configurator::field_registry::{Registry,FieldKey,TargetOwner,ResolvedField};
 /// use dashboard_configurator::editor::Editor;
-/// let editor=Editor::default();
-/// let target=Registry::target(&editor,FieldKey::ViewName,TargetOwner::View(0));
-/// assert!(matches!(target.and_then(|field|Registry::resolve(&editor,field)),Ok(ResolvedField{workspace,group:_,dom_id:_,capability:_,inspection:_}) if workspace.id()=="views"),"destination panel");
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let target=Registry::target(&editor,FieldKey::ViewName,TargetOwner::View(0));
+///     assert!(matches!(target.and_then(|field|Registry::resolve(&editor,field)),Ok(ResolvedField{workspace,group:_,dom_id:_,capability:_,inspection:_}) if workspace.id()=="views"),"destination panel");
+/// }
 /// ```
 #[derive(Clone, Debug)]
 pub struct ResolvedField {
@@ -761,13 +814,17 @@ pub struct Registry;
 /// ```rust
 /// use dashboard_configurator::editor::{Editor, RawField};
 /// use dashboard_configurator::field_registry::FieldId;
-/// let editor = Editor::default();
-/// let field = FieldId::Raw(RawField::ViewName(1));
-/// assert_eq!(
-///     field.resolve(&editor).as_deref(),
-///     Ok("studio-field-v-0-viewname"),
-///     "stable id to first position"
-/// );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let field = FieldId::Raw(RawField::ViewName(1));
+///     assert_eq!(
+///         field.resolve(&editor).as_deref(),
+///         Ok("studio-field-v-0-viewname"),
+///         "stable id to first position"
+///     );
+/// }
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FieldId {
@@ -797,19 +854,23 @@ impl FieldId {
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, RawField};
     /// use dashboard_configurator::field_registry::{FieldId, RegistryError};
-    /// let editor = Editor::default();
-    /// let valid = FieldId::Raw(RawField::ViewName(1));
-    /// let absent = FieldId::Raw(RawField::ViewName(0));
-    /// assert_eq!(
-    ///     valid.resolve(&editor).as_deref(),
-    ///     Ok("studio-field-v-0-viewname"),
-    ///     "valid binding"
-    /// );
-    /// assert_eq!(
-    ///     absent.resolve(&editor),
-    ///     Err(RegistryError::Unavailable),
-    ///     "missing view"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let valid = FieldId::Raw(RawField::ViewName(1));
+    ///     let absent = FieldId::Raw(RawField::ViewName(0));
+    ///     assert_eq!(
+    ///         valid.resolve(&editor).as_deref(),
+    ///         Ok("studio-field-v-0-viewname"),
+    ///         "valid binding"
+    ///     );
+    ///     assert_eq!(
+    ///         absent.resolve(&editor),
+    ///         Err(RegistryError::Unavailable),
+    ///         "missing view"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn resolve(
@@ -854,19 +915,23 @@ impl FieldId {
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, RawField};
     /// use dashboard_configurator::field_registry::{FieldId, RegistryError};
-    /// let editor = Editor::default();
-    /// let valid = FieldId::Raw(RawField::ViewName(1));
-    /// let absent = FieldId::Raw(RawField::ViewName(0));
-    /// assert_eq!(
-    ///     valid.preset(&editor).as_deref(),
-    ///     Ok("studio-field-v-0-viewname-preset"),
-    ///     "valid binding"
-    /// );
-    /// assert_eq!(
-    ///     absent.preset(&editor),
-    ///     Err(RegistryError::Unavailable),
-    ///     "missing view"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let valid = FieldId::Raw(RawField::ViewName(1));
+    ///     let absent = FieldId::Raw(RawField::ViewName(0));
+    ///     assert_eq!(
+    ///         valid.preset(&editor).as_deref(),
+    ///         Ok("studio-field-v-0-viewname-preset"),
+    ///         "valid binding"
+    ///     );
+    ///     assert_eq!(
+    ///         absent.preset(&editor),
+    ///         Err(RegistryError::Unavailable),
+    ///         "missing view"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn preset(
@@ -887,17 +952,21 @@ impl Registry {
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, RawField};
     /// use dashboard_configurator::field_registry::Registry;
-    /// let mut editor = Editor::default();
-    /// let invalid = editor.set_raw(
-    ///     editor.field_token(),
-    ///     RawField::ControlHoldMilliseconds,
-    ///     "?".into(),
-    /// );
-    /// assert_eq!(invalid, Ok(editor.revision()), "store malformed timing");
-    /// assert!(
-    ///     !Registry::error_targets(&editor).is_empty(),
-    ///     "malformed timing needs repair"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(mut editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let invalid = editor.set_raw(
+    ///         editor.field_token(),
+    ///         RawField::ControlHoldMilliseconds,
+    ///         "?".into(),
+    ///     );
+    ///     assert_eq!(invalid, Ok(editor.revision()), "store malformed timing");
+    ///     assert!(
+    ///         !Registry::error_targets(&editor).is_empty(),
+    ///         "malformed timing needs repair"
+    ///     );
+    /// }
     /// ```
     #[must_use = "route the reported issues"]
     #[inline]
@@ -993,12 +1062,16 @@ impl Registry {
     /// ```rust
     /// use dashboard_configurator::editor::Editor;
     /// use dashboard_configurator::field_registry::Registry;
-    /// let editor = Editor::default();
-    /// assert!(Registry::layout_widget(&editor, 0).is_none(), "missing ID");
-    /// assert!(
-    ///     Registry::layout_widget(&editor, 1).is_some(),
-    ///     "first widget"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert!(Registry::layout_widget(&editor, 0).is_none(), "missing ID");
+    ///     assert!(
+    ///         Registry::layout_widget(&editor, 1).is_some(),
+    ///         "first widget"
+    ///     );
+    /// }
     /// ```
     #[must_use = "resolve the current layout target"]
     #[inline]
@@ -1022,18 +1095,25 @@ impl Registry {
     /// ```rust
     /// use dashboard_configurator::editor::Editor;
     /// use dashboard_configurator::field_registry::Registry;
-    /// let editor = Editor::default();
-    /// assert_eq!(
-    ///     Registry::with_candidate(&editor, |config| config.boot_view),
-    ///     1,
-    ///     "boot view"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert_eq!(
+    ///         Registry::with_candidate(&editor, |config| config.boot_view),
+    ///         1,
+    ///         "boot view"
+    ///     );
+    /// }
     /// ```
     #[inline]
-    pub fn with_candidate<R>(
+    pub fn with_candidate<R, Read>(
         editor: &Editor,
-        read: impl FnOnce(&Config) -> R,
-    ) -> R {
+        read: Read,
+    ) -> R
+    where
+        Read: FnOnce(&Config) -> R,
+    {
         editor.with_inspection_config(read)
     }
 
@@ -1049,12 +1129,16 @@ impl Registry {
     /// ```rust
     /// use dashboard_configurator::editor::Editor;
     /// use dashboard_configurator::field_registry::{Registry, RegistryError, TargetOwner};
-    /// let editor = Editor::default();
-    /// assert_eq!(
-    ///     Registry::retained_raw_target(&editor, 0, TargetOwner::Root),
-    ///     Err(RegistryError::Unavailable),
-    ///     "no raw text"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert_eq!(
+    ///         Registry::retained_raw_target(&editor, 0, TargetOwner::Root),
+    ///         Err(RegistryError::Unavailable),
+    ///         "no raw text"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn retained_raw_target(
@@ -1089,22 +1173,26 @@ impl Registry {
     /// use dashboard_configurator::diagnostic::collect_candidate;
     /// use dashboard_configurator::editor::Editor;
     /// use dashboard_configurator::field_registry::{FieldKey, Registry, RegistryError, TargetOwner};
-    /// let editor = Editor::default();
-    /// let mut config = default_config();
-    /// config.led.warning.brightness_percent = 101;
-    /// let report = collect_candidate(&config);
-    /// assert!(!report.issues.is_empty(), "invalid warning level");
-    /// if let Some(issue) = report.issues.first() {
-    ///     assert_eq!(
-    ///         Registry::semantic_target(
-    ///             &editor,
-    ///             issue.location,
-    ///             FieldKey::LedBrightness,
-    ///             TargetOwner::Led(false)
-    ///         ),
-    ///         Err(RegistryError::Unavailable),
-    ///         "normal pattern is a different target"
-    ///     );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let mut config = default_config();
+    ///     config.led.warning.brightness_percent = 101;
+    ///     let report = collect_candidate(&config);
+    ///     assert!(!report.issues.is_empty(), "invalid warning level");
+    ///     if let Some(issue) = report.issues.first() {
+    ///         assert_eq!(
+    ///             Registry::semantic_target(
+    ///                 &editor,
+    ///                 issue.location,
+    ///                 FieldKey::LedBrightness,
+    ///                 TargetOwner::Led(false)
+    ///             ),
+    ///             Err(RegistryError::Unavailable),
+    ///             "normal pattern is a different target"
+    ///         );
+    ///     }
     /// }
     /// ```
     #[inline]
@@ -1261,11 +1349,15 @@ impl Registry {
     /// ```rust
     /// use dashboard_configurator::editor::Editor;
     /// use dashboard_configurator::field_registry::Registry;
-    /// let editor = Editor::default();
-    /// assert!(
-    ///     Registry::candidate_widget(&editor, usize::MAX).is_none(),
-    ///     "index out of range"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert!(
+    ///         Registry::candidate_widget(&editor, usize::MAX).is_none(),
+    ///         "index out of range"
+    ///     );
+    /// }
     /// ```
     #[must_use = "use the inspected widget"]
     #[inline]
@@ -1284,17 +1376,21 @@ impl Registry {
     /// ```rust
     /// use dashboard_configurator::editor::Editor;
     /// use dashboard_configurator::field_registry::Registry;
-    /// let editor = Editor::default();
-    /// assert_eq!(
-    ///     Registry::candidate_view_id(&editor, 0),
-    ///     Some(1),
-    ///     "first view"
-    /// );
-    /// assert_eq!(
-    ///     Registry::candidate_view_id(&editor, usize::MAX),
-    ///     None,
-    ///     "invalid index"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert_eq!(
+    ///         Registry::candidate_view_id(&editor, 0),
+    ///         Some(1),
+    ///         "first view"
+    ///     );
+    ///     assert_eq!(
+    ///         Registry::candidate_view_id(&editor, usize::MAX),
+    ///         None,
+    ///         "invalid index"
+    ///     );
+    /// }
     /// ```
     #[must_use = "use the inspected view identity"]
     #[inline]
@@ -1360,7 +1456,7 @@ impl Registry {
         format!(
             "studio-field-{}-{}",
             owner.prefix(),
-            Self::descriptor(key).slug.to_ascii_lowercase()
+            field_slug(key).to_ascii_lowercase()
         )
     }
 
@@ -1376,12 +1472,16 @@ impl Registry {
     /// ```rust
     /// use dashboard_configurator::editor::Editor;
     /// use dashboard_configurator::field_registry::{FieldKey, Registry, RegistryError, TargetOwner};
-    /// let editor = Editor::default();
-    /// assert_eq!(
-    ///     Registry::target(&editor, FieldKey::ViewName, TargetOwner::Root),
-    ///     Err(RegistryError::Unavailable),
-    ///     "wrong owner scope"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert_eq!(
+    ///         Registry::target(&editor, FieldKey::ViewName, TargetOwner::Root),
+    ///         Err(RegistryError::Unavailable),
+    ///         "wrong owner scope"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn target(
@@ -1466,17 +1566,21 @@ impl Registry {
     /// ```rust
     /// use dashboard_configurator::editor::Editor;
     /// use dashboard_configurator::field_registry::{Registry, RegistryError};
-    /// let editor = Editor::default();
-    /// let rows = Registry::targets(&editor);
-    /// assert_ne!(
-    ///     rows,
-    ///     Err(RegistryError::Unavailable),
-    ///     "all initial owners resolve"
-    /// );
-    /// assert!(
-    ///     rows.is_ok_and(|targets| targets.len() > 40),
-    ///     "inventory exceeds search window"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let rows = Registry::targets(&editor);
+    ///     assert_ne!(
+    ///         rows,
+    ///         Err(RegistryError::Unavailable),
+    ///         "all initial owners resolve"
+    ///     );
+    ///     assert!(
+    ///         rows.is_ok_and(|targets| targets.len() > 40),
+    ///         "inventory exceeds search window"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn targets(editor: &Editor) -> Result<Vec<FieldTarget>, RegistryError> {
@@ -1506,14 +1610,18 @@ impl Registry {
     /// ```rust
     /// use dashboard_configurator::editor::Editor;
     /// use dashboard_configurator::field_registry::{Registry, RegistryError};
-    /// let editor = Editor::default();
-    /// assert!(
-    ///     matches!(
-    ///         Registry::search(&editor, &"x".repeat(129)),
-    ///         Err(RegistryError::QueryTooLong)
-    ///     ),
-    ///     "query too long"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert!(
+    ///         matches!(
+    ///             Registry::search(&editor, &"x".repeat(129)),
+    ///             Err(RegistryError::QueryTooLong)
+    ///         ),
+    ///         "query too long"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn search(
@@ -1578,10 +1686,15 @@ impl Registry {
     /// ```rust
     /// use dashboard_configurator::field_registry::{Registry,FieldKey,TargetOwner,RegistryError};
     /// use dashboard_configurator::editor::Editor;
-    /// let editor=Editor::default();
-    /// let target=Registry::target(&editor,FieldKey::ViewName,TargetOwner::View(0));
-    /// let other=Editor::default();
-    /// assert!(matches!(target,Ok(field) if matches!(Registry::search_context(&other,field),Err(RegistryError::Editor(_)))),"cannot use another editor's target");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// let separate = Editor::try_default();
+    /// assert!(separate.is_ok(), "independent editor admitted");
+    /// if let (Ok(editor), Ok(other)) = (initial, separate) {
+    ///     assert_ne!(editor.stamp(), other.stamp(), "distinct owners");
+    ///     let target=Registry::target(&editor,FieldKey::ViewName,TargetOwner::View(0));
+    ///     assert!(matches!(target,Ok(field) if matches!(Registry::search_context(&other,field),Err(RegistryError::Editor(_)))),"cannot use another editor's target");
+    /// }
     /// ```
     #[inline]
     pub fn search_context(
@@ -1624,10 +1737,15 @@ impl Registry {
     /// ```rust
     /// use dashboard_configurator::field_registry::{Registry,FieldKey,TargetOwner,RegistryError};
     /// use dashboard_configurator::editor::Editor;
-    /// let editor=Editor::default();
-    /// let target=Registry::target(&editor,FieldKey::ViewName,TargetOwner::View(0));
-    /// let other=Editor::default();
-    /// assert!(matches!(target,Ok(field) if matches!(Registry::resolve(&other,field),Err(RegistryError::Editor(_)))),"cannot use another editor's target");
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// let separate = Editor::try_default();
+    /// assert!(separate.is_ok(), "independent editor admitted");
+    /// if let (Ok(editor), Ok(other)) = (initial, separate) {
+    ///     assert_ne!(editor.stamp(), other.stamp(), "distinct owners");
+    ///     let target=Registry::target(&editor,FieldKey::ViewName,TargetOwner::View(0));
+    ///     assert!(matches!(target,Ok(field) if matches!(Registry::resolve(&other,field),Err(RegistryError::Editor(_)))),"cannot use another editor's target");
+    /// }
     /// ```
     #[inline]
     pub fn resolve(
@@ -1783,14 +1901,18 @@ impl Registry {
     /// ```rust
     /// use dashboard_configurator::editor::Editor;
     /// use dashboard_configurator::field_registry::{FieldKey, Registry};
-    /// let editor = Editor::default();
-    /// let first = Registry::candidate_widget(&editor, 0);
-    /// assert!(
-    ///     first.is_some_and(|widget| {
-    ///         Registry::widget_capability(FieldKey::Label, &widget).is_active()
-    ///     }),
-    ///     "default label control"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let first = Registry::candidate_widget(&editor, 0);
+    ///     assert!(
+    ///         first.is_some_and(|widget| {
+    ///             Registry::widget_capability(FieldKey::Label, &widget).is_active()
+    ///         }),
+    ///         "default label control"
+    ///     );
+    /// }
     /// ```
     #[must_use = "respect widget-specific editing limits"]
     #[inline]
@@ -1945,17 +2067,21 @@ impl Registry {
     /// ```rust
     /// use dashboard_configurator::editor::{Editor, RawField};
     /// use dashboard_configurator::field_registry::{Registry, TargetOwner};
-    /// let editor = Editor::default();
-    /// assert_eq!(
-    ///     Registry::raw_owner(&editor, RawField::ViewName(1)),
-    ///     Some(TargetOwner::View(0)),
-    ///     "first view"
-    /// );
-    /// assert_eq!(
-    ///     Registry::raw_owner(&editor, RawField::ViewName(0)),
-    ///     None,
-    ///     "missing ID"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     assert_eq!(
+    ///         Registry::raw_owner(&editor, RawField::ViewName(1)),
+    ///         Some(TargetOwner::View(0)),
+    ///         "first view"
+    ///     );
+    ///     assert_eq!(
+    ///         Registry::raw_owner(&editor, RawField::ViewName(0)),
+    ///         None,
+    ///         "missing ID"
+    ///     );
+    /// }
     /// ```
     #[must_use = "resolve the draft owner before navigating"]
     #[inline]
@@ -2014,7 +2140,7 @@ mod tests {
     /// Reports metadata drift, a stale target accepted, missing disclosure context or exposed query text.
     #[test]
     fn registry_inventory_preserves_numeric_owners() -> Result<(), String> {
-        let editor = Editor::default();
+        let editor = Editor::try_default().checked()?;
         let mut query = SearchQuery::default();
         query.set("private term").checked()?;
         check!(!format!("{query:?}").contains("private term"));
@@ -2030,7 +2156,7 @@ mod tests {
         check_eq!(target.dom_id(), "studio-field-root-fuelratio");
         check!(!Registry::resolve(&editor, target).checked()?.capability.is_active());
         check!(matches!(
-            Registry::resolve(&Editor::default(), target),
+            Registry::resolve(&Editor::try_default().checked()?, target),
             Err(RegistryError::Editor(EditorError::StaleToken))
         ));
         Ok(())

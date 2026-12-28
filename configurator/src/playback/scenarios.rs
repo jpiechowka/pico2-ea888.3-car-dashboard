@@ -292,6 +292,9 @@ pub struct CallbackToken {
 }
 impl Default for CallbackGate {
     /// Returns an epoch-zero callback gate.
+    ///
+    /// Retiring the default generation invalidates a previously captured token. See
+    /// [`preview_defaults_isolate_invalid_drafts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
     #[inline]
     fn default() -> Self { Self::new() }
 }

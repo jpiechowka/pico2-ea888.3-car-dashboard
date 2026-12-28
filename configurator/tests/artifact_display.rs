@@ -35,8 +35,11 @@ fn oracle(
 #[test]
 /// Selection preserves content identity while pending drafts/pointers/imports block it;
 /// startup/config/options and editor replacement are checked against uncached encoding.
-fn display_identity_tracks_complete_content_and_live_readiness() {
-    let mut e = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn display_identity_tracks_complete_content_and_live_readiness() -> Result<(), EditorError> {
+    let mut e = Editor::try_default()?;
     let mut s = BuildSelection::default();
     let mut c = ArtifactDisplayCache::default();
     let initial = oracle(&mut c, &e, &s).unwrap();
@@ -95,20 +98,24 @@ fn display_identity_tracks_complete_content_and_live_readiness() {
     assert!(oracle(&mut c, &e, &s).is_none());
     s.cpu.set("150000000");
     assert!(oracle(&mut c, &e, &s).is_some());
-    let bytes = Editor::default().export_binary().unwrap();
+    let bytes = Editor::try_default()?.export_binary().unwrap();
     let import = e.begin_import().unwrap();
     assert_eq!(
         e.complete_import(import, ImportFormat::Binary, &bytes),
         Ok(e.revision())
     );
     assert!(oracle(&mut c, &e, &s).is_some());
-    assert!(oracle(&mut c, &Editor::default(), &s).is_some());
+    assert!(oracle(&mut c, &Editor::try_default()?, &s).is_some());
+    Ok(())
 }
 #[test]
 /// Recipe label, source identity and converted-pixel changes invalidate hashes; undo and
 /// converted-project import restore the identity dictated by actual serialized content.
-fn artwork_recipe_original_identity_and_undo_never_reuse_old_hashes() {
-    let mut e = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn artwork_recipe_original_identity_and_undo_never_reuse_old_hashes() -> Result<(), EditorError> {
+    let mut e = Editor::try_default()?;
     let s = BuildSelection::default();
     let mut c = ArtifactDisplayCache::default();
     let asset = fixture::artwork("one", 1);
@@ -149,4 +156,5 @@ fn artwork_recipe_original_identity_and_undo_never_reuse_old_hashes() {
     let token = e.begin_import().unwrap();
     assert_eq!(e.complete_project_import(token, &saved), Ok(e.revision()));
     assert!(oracle(&mut c, &e, &s).is_some());
+    Ok(())
 }

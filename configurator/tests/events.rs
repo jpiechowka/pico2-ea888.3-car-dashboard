@@ -55,12 +55,12 @@ fn rolling_storage_reports_eviction_and_exact_filtered_omissions() {
     }
     let snapshot = store.snapshot(&EventFilter::new("event").limit(3));
     assert_eq!(snapshot.records().len(), 3);
-    assert_eq!(snapshot.matching, 512);
-    assert_eq!(snapshot.omitted, 509);
-    assert_eq!(snapshot.oldest.unwrap().get(), 2);
-    assert_eq!(snapshot.newest.unwrap().get(), 513);
-    assert_eq!(snapshot.counters.dropped.value, 1);
-    assert_eq!(snapshot.counters.inserted.value, 513);
+    assert_eq!(snapshot.matching(), 512);
+    assert_eq!(snapshot.omitted(), 509);
+    assert_eq!(snapshot.oldest().unwrap().get(), 2);
+    assert_eq!(snapshot.newest().unwrap().get(), 513);
+    assert_eq!(snapshot.counters().dropped.value, 1);
+    assert_eq!(snapshot.counters().inserted.value, 513);
     assert!(!store.contains(anchor));
     assert_eq!(snapshot.records()[0].message, "event 1");
 }
@@ -177,7 +177,7 @@ fn clear_keeps_sequence_counters_and_console_rate_lineage() {
             ConsoleDisposition::Emit
         );
     }
-    let before = store.snapshot(&EventFilter::default()).newest.unwrap();
+    let before = store.snapshot(&EventFilter::default()).newest().unwrap();
     store.clear();
     assert!(store.snapshot(&EventFilter::default()).records().is_empty());
     let outcome = store.record(input("trace", Severity::Debug, 0)).unwrap();
@@ -217,7 +217,7 @@ fn debug_trace_share_opt_in_rolling_budget_and_info_summaries_stay_retained() {
     assert_eq!(snapshot.records().len(), 1);
     assert_eq!(snapshot.records()[0].severity, Severity::Info);
     assert_eq!(snapshot.records()[0].count.value, 2);
-    assert_eq!(snapshot.counters.console_suppressed.value, 2);
+    assert_eq!(snapshot.counters().console_suppressed.value, 2);
     assert_eq!(
         store.record(input("visible", Severity::Warn, 1000)).unwrap().console,
         ConsoleDisposition::Emit
@@ -307,8 +307,8 @@ fn severity_category_and_bounded_search_filter_retained_records() {
             .minimum(Severity::Warn)
             .category(Category::Editor),
     );
-    assert_eq!(snapshot.matching, 2);
-    assert_eq!(snapshot.omitted, 0);
+    assert_eq!(snapshot.matching(), 2);
+    assert_eq!(snapshot.omitted(), 0);
     assert_eq!(snapshot.records()[0].severity, Severity::Warn);
     assert!(EventFilter::new(&"🦀".repeat(33)).query_truncated());
 }
@@ -374,7 +374,7 @@ fn adapter_emits_only_current_store_admission_and_disabled_console_is_quiet() {
     }
     assert_eq!(console.0.len(), 11);
     assert_eq!(store.counters().console_suppressed.value, 2);
-    assert!(store.snapshot(&EventFilter::new("rate limit")).matching > 0);
+    assert!(store.snapshot(&EventFilter::new("rate limit")).matching() > 0);
 }
 
 #[test]
@@ -429,9 +429,13 @@ fn storage_areas_fail_and_recover_independently() {
 #[test]
 /// Import notices expose bounded failure reasons and format-specific byte caps without echoing rejected private
 /// payloads.
-fn import_mapping_retains_fixed_rejection_reasons_without_input_content() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn import_mapping_retains_fixed_rejection_reasons_without_input_content()
+-> Result<(), dashboard_configurator::editor::EditorError> {
     use dashboard_configurator::editor::{Editor, EditorError, ImportFormat};
-    let mut editor = Editor::default();
+    let mut editor = Editor::try_default()?;
     let token = editor.begin_import().unwrap();
     let error = editor
         .complete_import(token, ImportFormat::Json, br#"{"secret":"CAPABILITY_ENV_C:\\private"}"#)
@@ -458,14 +462,19 @@ fn import_mapping_retains_fixed_rejection_reasons_without_input_content() {
             .message
             .contains("pending")
     );
+    Ok(())
 }
 
 #[test]
 /// Validation notices track validity transitions; repeated invalid typing and selection changes do not imply accepted
 /// edits.
-fn repeated_invalid_keystrokes_and_navigation_emit_no_acceptance() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn repeated_invalid_keystrokes_and_navigation_emit_no_acceptance()
+-> Result<(), dashboard_configurator::editor::EditorError> {
     use dashboard_configurator::editor::{Editor, RawField, Selection};
-    let mut editor = Editor::default();
+    let mut editor = Editor::try_default()?;
     let before = editor.has_invalid_draft();
     let token = editor.field_token();
     assert_eq!(
@@ -491,16 +500,21 @@ fn repeated_invalid_keystrokes_and_navigation_emit_no_acceptance() {
     );
     assert_eq!(editor.accepted_config_key(), accepted);
     assert!(validation_transition(false, false).is_none());
+    Ok(())
 }
 
 #[test]
 /// Synthetic quality and control changes emit notices, while unchanged observations and routine advancement stay quiet.
-fn simulator_changes_use_shared_quality_control_and_reset_state() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn simulator_changes_use_shared_quality_control_and_reset_state()
+-> Result<(), dashboard_configurator::editor::EditorError> {
     use dashboard_configurator::config::ButtonId;
     use dashboard_configurator::editor::Editor;
     use dashboard_configurator::simulator::ControlSimulator;
     use dashboard_core::samples::{Quality, SensorId};
-    let editor = Editor::default();
+    let editor = Editor::try_default()?;
     let mut sim = ControlSimulator::new(editor.preview().clone());
     let before = SimulationObservation::capture(&sim);
     sim.advance_to(sim.now_ms() + 250, Some([1., 90., 95., 80., 30., 700., 13.8, 1.]));
@@ -522,6 +536,7 @@ fn simulator_changes_use_shared_quality_control_and_reset_state() {
     let before = SimulationObservation::capture(&sim);
     sim.advance(10);
     assert!(simulation_changes(&before, &SimulationObservation::capture(&sim)).is_empty());
+    Ok(())
 }
 
 #[test]
@@ -555,7 +570,7 @@ fn paused_log_counts_insertions_and_reports_anchor_eviction_without_identity_res
     assert_eq!(report.anchor.unwrap().get(), 2);
     pause.resume();
     assert!(!pause.report(&store).gap);
-    let newest = store.snapshot(&EventFilter::default()).newest.unwrap();
+    let newest = store.snapshot(&EventFilter::default()).newest().unwrap();
     store.clear();
     let after = store.record(input("after clear", Severity::Info, 600)).unwrap();
     assert!(after.seq.get() > newest.get());
@@ -588,9 +603,13 @@ fn transfer_failures_are_bounded_fixed_events_not_recursive_exports() {
 
 #[test]
 /// A field session reports its last accepted revision once and cannot attribute an unrelated transaction to itself.
-fn field_commit_is_deferred_and_external_replacement_cannot_claim_the_field() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn field_commit_is_deferred_and_external_replacement_cannot_claim_the_field()
+-> Result<(), dashboard_configurator::editor::EditorError> {
     use dashboard_configurator::editor::{Edit, Editor, RawField};
-    let mut editor = Editor::default();
+    let mut editor = Editor::try_default()?;
     let mut commit = FieldCommit::begin(&editor);
     for text in ["600", "700", "800"] {
         let before = editor.accepted_config_key();
@@ -618,20 +637,25 @@ fn field_commit_is_deferred_and_external_replacement_cannot_claim_the_field() {
         Ok(editor.revision())
     );
     assert_eq!(commit.finish(&editor), None);
+    Ok(())
 }
 
 #[test]
 /// Wrong or duplicate frame completion emits rejection without changing completed warning or LED state.
-fn mapped_completion_rejection_preserves_real_presented_state() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn mapped_completion_rejection_preserves_real_presented_state()
+-> Result<(), dashboard_configurator::editor::EditorError> {
     use dashboard_configurator::editor::Editor;
     use dashboard_configurator::preview::Preview;
     use dashboard_configurator::simulator::ControlSimulator;
     use dashboard_core::display::pipeline::{BufferId, FrameToken};
-    let editor = Editor::default();
+    let editor = Editor::try_default()?;
     let mut sim = ControlSimulator::new(editor.preview().clone());
     let mut preview = Preview::new();
     let submitted = FrameToken {
-        buffer: BufferId::A,
+        buffer: BufferId::First,
         sequence: 1,
     };
     assert_eq!(
@@ -644,7 +668,7 @@ fn mapped_completion_rejection_preserves_real_presented_state() {
     let rejected = complete_simulation_frame(
         &mut sim,
         FrameToken {
-            buffer: BufferId::A,
+            buffer: BufferId::First,
             sequence: 2,
         },
     )
@@ -653,15 +677,20 @@ fn mapped_completion_rejection_preserves_real_presented_state() {
     assert_eq!((sim.completed_warning(), sim.led_duty()), before);
     assert!(complete_simulation_frame(&mut sim, submitted).is_ok());
     assert!(complete_simulation_frame(&mut sim, submitted).is_err());
+    Ok(())
 }
 
 #[test]
 /// Reset request and owner acknowledgment produce separate notices; duplicate acknowledgment is silent.
-fn mapped_reset_request_and_acknowledgment_follow_real_owner() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn mapped_reset_request_and_acknowledgment_follow_real_owner() -> Result<(), dashboard_configurator::editor::EditorError>
+{
     use dashboard_configurator::config::ButtonId;
     use dashboard_configurator::editor::Editor;
     use dashboard_configurator::simulator::ControlSimulator;
-    let editor = Editor::default();
+    let editor = Editor::try_default()?;
     let mut sim = ControlSimulator::new(editor.preview().clone());
     let before = SimulationObservation::capture(&sim);
     sim.tap(ButtonId::BGp13);
@@ -680,6 +709,7 @@ fn mapped_reset_request_and_acknowledgment_follow_real_owner() {
     let before = SimulationObservation::capture(&sim);
     sim.acknowledge_reset();
     assert!(simulation_changes(&before, &SimulationObservation::capture(&sim)).is_empty());
+    Ok(())
 }
 
 #[test]
@@ -718,14 +748,18 @@ fn successful_storage_read_cannot_claim_recovery_of_failed_write() {
 
 #[test]
 /// Forced conflict replacement reports its actual read/write failure, then emits recovery only after a successful save.
-fn draft_conflict_replacement_reports_actual_failure_then_one_recovery() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn draft_conflict_replacement_reports_actual_failure_then_one_recovery()
+-> Result<(), dashboard_configurator::editor::EditorError> {
     use dashboard_configurator::editor::{Editor, SaveStatus, StorageFailure};
     for failure in [
         StorageFailure::Quota,
         StorageFailure::Denied,
         StorageFailure::Unavailable,
     ] {
-        let mut editor = Editor::default();
+        let mut editor = Editor::try_default()?;
         let mut adapter = AdapterState::default();
         let mut events = EventStore::default();
         let mut console = CapturedConsole::default();
@@ -773,7 +807,7 @@ fn draft_conflict_replacement_reports_actual_failure_then_one_recovery() {
         assert_eq!(notice.code, "storage.failed");
         let receipt = emit(&mut events, &mut console, true, notice.input(1, None)).unwrap();
         assert!(events.get(receipt.seq).is_some());
-        assert_eq!(events.snapshot(&EventFilter::new("recovered")).matching, 0);
+        assert_eq!(events.snapshot(&EventFilter::new("recovered")).matching(), 0);
         assert_eq!(console.0.len(), 2);
 
         let request = editor.begin_save().unwrap();
@@ -796,8 +830,9 @@ fn draft_conflict_replacement_reports_actual_failure_then_one_recovery() {
         let snapshot = events.snapshot(&EventFilter::default());
         assert_eq!(snapshot.records().len(), 3);
         assert!(snapshot.records().iter().all(|e| e.count.value == 1));
-        assert_eq!(events.snapshot(&EventFilter::new("recovered")).matching, 1);
+        assert_eq!(events.snapshot(&EventFilter::new("recovered")).matching(), 1);
     }
+    Ok(())
 }
 
 #[test]
@@ -849,7 +884,7 @@ fn preset_reload_reports_read_failure_and_recovery_without_recovering_failed_wri
         let (result, read) = reload_preset_attempt(&mut presets, Ok(saved.clone()));
         assert_eq!(result, Ok(()));
         assert!(adapter.storage_read(StorageArea::Presets, read).is_none());
-        assert_eq!(events.snapshot(&EventFilter::new("recovered")).matching, 1);
+        assert_eq!(events.snapshot(&EventFilter::new("recovered")).matching(), 1);
         assert_eq!(console.0.len(), 2);
 
         let write = presets.begin_save().unwrap();

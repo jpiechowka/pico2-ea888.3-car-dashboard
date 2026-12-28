@@ -39,11 +39,11 @@ fn searches_conflicts_and_filters_without_losing_selected_detail() {
         assert!(!state.results().is_empty(), "missing {term}");
     }
     state.set_query("GEAR 210f");
-    state.status = Some(Status::Conflict);
+    state.set_status(Some(Status::Conflict));
     assert_eq!(state.results().len(), 1);
     let id = state.results()[0].id;
     assert!(state.select(id));
-    state.section = Some(Section::Vehicle);
+    state.set_section(Some(Section::Vehicle));
     assert!(state.results().is_empty());
     assert_eq!(state.selected().id, id);
     assert!(!state.select("does-not-exist"));
@@ -55,7 +55,7 @@ fn query_is_utf8_bounded_and_definition_links_are_total() {
     let mut state = ReferenceState::default();
     state.set_query(&"€".repeat(500));
     assert!(state.query().len() <= MAX_QUERY_BYTES);
-    assert!(state.truncated);
+    assert!(state.truncated());
     for id in DEFINITIONS {
         state.open_definition(id);
         assert_eq!(state.selected().definition, Some(id));

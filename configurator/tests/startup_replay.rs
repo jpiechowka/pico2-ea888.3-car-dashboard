@@ -26,7 +26,7 @@ fn project(profile: StartupProfile) -> Project {
 /// Returns a frame identity on buffer A with caller-supplied `sequence`, without allocating pixels.
 fn token(sequence: u64) -> FrameToken {
     FrameToken {
-        buffer: BufferId::A,
+        buffer: BufferId::First,
         sequence,
     }
 }
@@ -137,7 +137,7 @@ fn startup_warnings_keep_acquiring_without_hidden_acknowledgment() {
     let start = sim.now_ms();
     sim.advance_to(start, Some([3., 90., 95., 80., 30., 700., 13.8, 1.]));
     sim.advance_to(start + 1, Some([3., 90., 95., 80., 30., 700., 13.8, 1.]));
-    assert!(sim.snapshot().sequence > 0);
+    assert!(sim.snapshot().sequence() > 0);
     present(&mut sim, &mut preview, 1);
     assert_eq!(sim.startup_phase(), Phase::Splash);
     assert_eq!(sim.completed_warning().rules, 0);

@@ -105,14 +105,18 @@ fn accepted_debug_composes_rotation_toggle_and_expired_feedback() {
 #[test]
 /// Candidate/invalid Debug controls alter only inspection pixels, preserving accepted pending bytes,
 /// clock/source/completion/LED metadata and denying physical-frame acknowledgment.
-fn inspection_debug_overlay_preserves_accepted_pending_bytes_and_metadata() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn inspection_debug_overlay_preserves_accepted_pending_bytes_and_metadata()
+-> Result<(), dashboard_configurator::editor::EditorError> {
+    let mut editor = Editor::try_default()?;
     let mut sim = ControlSimulator::new(editor.preview().clone());
     sim.require_frame_completion();
     sim.tap(ButtonId::YGp15);
     sim.rotate(-1);
     let token = FrameToken {
-        buffer: BufferId::A,
+        buffer: BufferId::First,
         sequence: 71,
     };
     let mut timing = Preview::new();
@@ -188,12 +192,17 @@ fn inspection_debug_overlay_preserves_accepted_pending_bytes_and_metadata() {
             assert!(!sim.complete_frame(token));
         }
     }
+    Ok(())
 }
 
 #[test]
 /// Candidate Logs history remains separate; invalid JSON and Discard restore accepted pixels and scroll anchor.
-fn accepted_logs_keep_history_anchor_during_invalid_json_and_discard() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn accepted_logs_keep_history_anchor_during_invalid_json_and_discard()
+-> Result<(), dashboard_configurator::editor::EditorError> {
+    let mut editor = Editor::try_default()?;
     let mut sim = ControlSimulator::new(editor.preview().clone());
     sim.tap(ButtonId::YGp15);
     sim.tap(ButtonId::YGp15);
@@ -251,4 +260,5 @@ fn accepted_logs_keep_history_anchor_during_invalid_json_and_discard() {
         preview.rgb565() == &expected[..],
         "Discard must preserve accepted HISTORY"
     );
+    Ok(())
 }

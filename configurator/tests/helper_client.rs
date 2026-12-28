@@ -96,7 +96,7 @@ mod tests {
     /// Return upload, authorization, edit or identity mismatches.
     #[test]
     fn build_upload_binds_editor_options_session_and_all_component_hashes() -> Result<(), String> {
-        let mut editor = Editor::default();
+        let mut editor = Editor::try_default().checked()?;
         let selection = BuildSelection::default();
         let prepared = PreparedBuild::capture(&editor, &selection, 4).checked()?;
         let reply = receipt(&prepared)?;
@@ -142,7 +142,7 @@ mod tests {
         );
         check!(
             prepared
-                .authorize(&reply, &connection()?, &Editor::default(), &selection, 4)
+                .authorize(&reply, &connection()?, &Editor::try_default().checked()?, &selection, 4)
                 .is_err()
         );
         Ok(())
@@ -156,7 +156,7 @@ mod tests {
     #[test]
     fn artifact_identity_and_download_are_independently_checked() -> Result<(), String> {
         let selection = BuildSelection::default();
-        let prepared = PreparedBuild::capture(&Editor::default(), &selection, 0).checked()?;
+        let prepared = PreparedBuild::capture(&Editor::try_default().checked()?, &selection, 0).checked()?;
         let response = receipt(&prepared)?;
         let bytes = vec![42_u8; 512];
         let mut artifact = ArtifactSummary {
@@ -377,8 +377,8 @@ mod tests {
         for first in [1_u64, 129, 257, 385, 513] {
             feed.accept(batch(1, first, 128, false)?).checked()?;
         }
-        check_eq!(feed.events.len(), 512);
-        check_eq!(feed.omitted, 128);
+        check_eq!(feed.events().len(), 512);
+        check_eq!(feed.omitted(), 128);
         check_eq!(feed.after(), 640);
         check_eq!(
             feed.accept(batch(1, 513, 128, false)?),
@@ -386,7 +386,7 @@ mod tests {
         );
         check_eq!(feed.after(), 640);
         feed.accept(batch(645, 645, 2, true)?).checked()?;
-        check_eq!(feed.omitted, 134);
+        check_eq!(feed.omitted(), 134);
         check!(feed.drained());
         check!(!feed.active());
         let mut wrong = batch(645, 647, 1, true)?;
@@ -396,7 +396,7 @@ mod tests {
         wrong.validate().checked()?;
         check_eq!(feed.accept(wrong), Err("Helper job identity changed"));
         check_eq!(feed.after(), 646);
-        check_eq!(feed.omitted, 134);
+        check_eq!(feed.omitted(), 134);
         check!(feed.drained());
         Ok(())
     }
@@ -426,7 +426,7 @@ mod tests {
         feed.accept(first).checked()?;
         check!(!feed.drained());
         check_eq!(feed.after(), 2_u64);
-        let retained = feed.events.clone();
+        let retained = feed.events().clone();
 
         let mut altered = last.clone();
         let mut stages = altered.summary.stages.into_vec();
@@ -435,16 +435,16 @@ mod tests {
         altered.validate().checked()?;
         check_eq!(feed.accept(altered), Err("Closed helper job changed"));
         check_eq!(feed.after(), 2_u64);
-        check_eq!(feed.events, retained);
-        check_eq!(feed.omitted, 0_u64);
-        check_eq!(feed.summary.as_ref(), Some(&sealed));
+        check_eq!(feed.events(), &retained);
+        check_eq!(feed.omitted(), 0_u64);
+        check_eq!(feed.summary(), Some(&sealed));
         check!(!feed.drained());
 
         feed.accept(last).checked()?;
-        check_eq!(feed.summary.as_ref(), Some(&sealed));
+        check_eq!(feed.summary(), Some(&sealed));
         check_eq!(feed.after(), 4_u64);
-        check_eq!(feed.omitted, 0_u64);
-        check!(feed.events.iter().eq(records.iter()));
+        check_eq!(feed.omitted(), 0_u64);
+        check!(feed.events().iter().eq(records.iter()));
         check!(feed.drained());
         let mut foreign = summary()?;
         foreign.session_id = SessionId::new("e".repeat(32)).checked()?;
@@ -453,7 +453,7 @@ mod tests {
             Err("Helper session changed; reconnect")
         );
         check_eq!(feed.after(), 4_u64);
-        check_eq!(feed.summary.as_ref(), Some(&sealed));
+        check_eq!(feed.summary(), Some(&sealed));
         check!(feed.drained());
         Ok(())
     }
@@ -474,7 +474,7 @@ mod tests {
         let mut empty = batch(1, 1, 2, false)?;
         empty.records = BoundedVec::default();
         check_eq!(feed.accept(empty), Err("Empty helper batch before pending events"));
-        check!(feed.events.is_empty());
+        check!(feed.events().is_empty());
         feed.accept(batch(1, 1, 2, true)?).checked()?;
         check_eq!(feed.accept(batch(1, 3, 1, false)?), Err("Closed helper job changed"));
         check!(feed.drained());

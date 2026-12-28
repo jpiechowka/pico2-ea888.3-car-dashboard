@@ -1,4 +1,5 @@
 //! Identity of pixels successfully written to the browser canvas.
+#![cfg_attr(doc, doc = include_str!("canvas_frame/examples/publication.md"))]
 use dashboard_config::Geometry;
 
 use crate::editor::{AcceptedConfigKey, Editor, EditorStamp};

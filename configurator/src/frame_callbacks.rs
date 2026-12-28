@@ -1,4 +1,5 @@
 //! Browser frame handles and queue ownership, testable without a browser scheduler.
+#![cfg_attr(doc, doc = include_str!("frame_callbacks/examples/queue.md"))]
 use crate::simulator::CallbackGate;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,9 +17,9 @@ pub struct DrawRequest(
 #[derive(Debug)]
 pub struct FrameCallbacks<H> {
     /// Generation gate shared with simulation frame completions.
-    pub gate: CallbackGate,
+    gate: CallbackGate,
     /// Installed simulation-completion callback handle, if any.
-    pub completion: Option<H>,
+    completion: Option<H>,
     /// Appearance reservation and its optionally installed scheduler handle.
     appearance: Option<(DrawRequest, Option<H>)>,
     /// Last issued appearance request; exhaustion permanently prevents new requests.
@@ -27,11 +28,33 @@ pub struct FrameCallbacks<H> {
 
 impl<H> Default for FrameCallbacks<H> {
     /// Return an empty callback owner with a fresh completion gate.
+    ///
+    /// A fresh queue accepts its first appearance request without a completion handle. See
+    /// [`preview_defaults_isolate_invalid_drafts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
     #[inline]
     fn default() -> Self { Self::new() }
 }
 
 impl<H> FrameCallbacks<H> {
+    /// Borrows the current generation gate for capturing or checking callbacks.
+    #[cfg_attr(doc, doc = include_str!("frame_callbacks/examples/queue.md"))]
+    #[must_use = "Check source and generation before delivery."]
+    #[inline]
+    pub const fn gate(&self) -> &CallbackGate { &self.gate }
+
+    /// Returns whether a simulation completion handle is already installed.
+    #[cfg_attr(doc, doc = include_str!("frame_callbacks/examples/queue.md"))]
+    #[must_use = "Schedule at most one completion."]
+    #[inline]
+    pub const fn has_completion(&self) -> bool { self.completion.is_some() }
+
+    /// Borrows the scheduler slot to install a pending handle or clear a delivered one.
+    /// Retirement takes and cancels any handle still present.
+    #[cfg_attr(doc, doc = include_str!("frame_callbacks/examples/queue.md"))]
+    #[must_use = "Update only the slot owned by the active scheduler."]
+    #[inline]
+    pub const fn completion_mut(&mut self) -> &mut Option<H> { &mut self.completion }
+
     /// Return empty scheduler slots and an unretired completion gate.
     #[cfg_attr(doc, doc = include_str!("frame_callbacks/examples/queue.md"))]
     #[must_use = "Keep the slots for the lifetime of the browser frame queue."]

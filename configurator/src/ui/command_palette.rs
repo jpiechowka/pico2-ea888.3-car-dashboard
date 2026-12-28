@@ -5,6 +5,8 @@ use dashboard_configurator::workspace::{
     ExportFormat,
     FocusRequests,
     ShortcutAction,
+    ShortcutContext,
+    ShortcutModifiers,
     dispatch_with_appearance,
     shortcut_action,
 };
@@ -618,12 +620,16 @@ fn CommandPalette(
         }
         let Some(action) = shortcut_action(
             &event.key(),
-            event.ctrl_key() || event.meta_key(),
-            event.shift_key(),
-            event.alt_key(),
-            event.repeat(),
-            event.is_composing(),
-            editable(&event),
+            ShortcutModifiers {
+                primary: event.ctrl_key() || event.meta_key(),
+                shift: event.shift_key(),
+                alt: event.alt_key(),
+            },
+            ShortcutContext {
+                repeat: event.repeat(),
+                composing: event.is_composing(),
+                editable: editable(&event),
+            },
         ) else {
             return;
         };

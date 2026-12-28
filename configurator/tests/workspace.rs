@@ -186,8 +186,11 @@ fn find_opens_hidden_group_without_accepting_raw_or_changing_selection() {
 #[test]
 /// Open JSON routes to the existing transaction and Diagnostics without applying pending text or changing accepted
 /// history.
-fn open_json_command_reuses_the_owned_clean_or_pending_draft() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn open_json_command_reuses_the_owned_clean_or_pending_draft() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     let mut workspace = WorkspaceState::default();
     let stamp = editor.stamp();
     let key = editor.accepted_config_key();
@@ -214,28 +217,99 @@ fn open_json_command_reuses_the_owned_clean_or_pending_draft() {
         (editor.stamp(), editor.accepted_config_key(), editor.history_len()),
         (stamp, key, (0, 0))
     );
+    Ok(())
 }
 
 #[test]
 /// Palette/undo shortcuts respect composition, editable-native undo, repeated/modifier input and reserved browser
 /// commands.
 fn shortcuts_preserve_ime_editable_undo_and_browser_commands() {
-    let shortcut =
-        |key: &str, editable, composing| shortcut_action(key, true, false, false, false, composing, editable);
+    let shortcut = |key: &str, editable, composing| {
+        shortcut_action(
+            key,
+            ShortcutModifiers {
+                primary: true,
+                shift: false,
+                alt: false,
+            },
+            ShortcutContext {
+                repeat: false,
+                composing,
+                editable,
+            },
+        )
+    };
     assert_eq!(shortcut("k", true, false), Some(ShortcutAction::Palette));
     assert_eq!(shortcut("k", false, true), None);
     assert_eq!(shortcut("z", true, false), None);
     assert_eq!(shortcut("z", false, false), Some(ShortcutAction::Undo));
     assert_eq!(
-        shortcut_action("z", true, true, false, false, false, false),
+        shortcut_action(
+            "z",
+            ShortcutModifiers {
+                primary: true,
+                shift: true,
+                alt: false
+            },
+            ShortcutContext {
+                repeat: false,
+                composing: false,
+                editable: false
+            }
+        ),
         Some(ShortcutAction::Redo)
     );
     for key in ["r", "f", "+", "-", "0", "l"] {
         assert_eq!(shortcut(key, false, false), None);
     }
-    assert_eq!(shortcut_action("k", true, false, true, false, false, false), None);
-    assert_eq!(shortcut_action("k", true, false, false, true, false, false), None);
-    assert_eq!(shortcut_action("k", true, true, false, false, false, false), None);
+    assert_eq!(
+        shortcut_action(
+            "k",
+            ShortcutModifiers {
+                primary: true,
+                shift: false,
+                alt: true
+            },
+            ShortcutContext {
+                repeat: false,
+                composing: false,
+                editable: false
+            }
+        ),
+        None
+    );
+    assert_eq!(
+        shortcut_action(
+            "k",
+            ShortcutModifiers {
+                primary: true,
+                shift: false,
+                alt: false
+            },
+            ShortcutContext {
+                repeat: true,
+                composing: false,
+                editable: false
+            }
+        ),
+        None
+    );
+    assert_eq!(
+        shortcut_action(
+            "k",
+            ShortcutModifiers {
+                primary: true,
+                shift: true,
+                alt: false
+            },
+            ShortcutContext {
+                repeat: false,
+                composing: false,
+                editable: false
+            }
+        ),
+        None
+    );
 }
 
 #[test]
@@ -362,7 +436,7 @@ fn manual_focus_and_activation_are_distinct_and_preserve_editor_and_simulator() 
     let view = sim.session().view_id();
     let mut timing = dashboard_configurator::preview::Preview::new();
     let token = dashboard_core::display::pipeline::FrameToken {
-        buffer: dashboard_core::display::pipeline::BufferId::A,
+        buffer: dashboard_core::display::pipeline::BufferId::First,
         sequence: 1,
     };
     let pending = timing.render_simulation_submitted(&mut sim, token).unwrap().to_vec();

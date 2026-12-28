@@ -146,11 +146,11 @@ fn flush(ui: Ui) {
     state.message.set("Sending bounded diagnostic context…");
     state.changed();
     spawn_local(async move {
-        let result = helper::relay_post(ui, lease.epoch, &body, &abort)
+        let result = helper::relay_post(ui, lease.epoch(), &body, &abort)
             .await
             .ok()
             .and_then(|bytes| decode::<Response>(&bytes).ok())
-            .filter(|r| u16::from(r.admitted) + u16::from(r.dropped) == u16::from(lease.count));
+            .filter(|r| u16::from(r.admitted) + u16::from(r.dropped) == u16::from(lease.count()));
         timer.clear();
         let mut current = false;
         if state
@@ -185,7 +185,7 @@ fn Controls(
     view! {<div class="event-console">
         <label><input type="checkbox" prop:checked=move||state.enabled.get() on:change=move|event|state.enabled.set(event_target_checked(&event))/><span>"Forward Warn/Error context to local helper terminal (this session)"</span></label>
         <p class="hint">"Sends only severity, category, approved code, workspace, event sequence, client time and accepted revision. Messages, subjects, configuration and artwork stay in the browser. The Trunk terminal cannot receive browser events directly."</p>
-        <p class="hint" role="status">{move||{state.changed.track();state.queue.with_value(|q|format!("{} · {} queued · {} admitted · {} dropped{}",state.message.get(),q.queued(),q.admitted,q.dropped,if q.busy(){" · one request pending"}else{""}))}}</p>
+        <p class="hint" role="status">{move||{state.changed.track();state.queue.with_value(|q|format!("{} · {} queued · {} admitted · {} dropped{}",state.message.get(),q.queued(),q.admitted(),q.dropped(),if q.busy(){" · one request pending"}else{""}))}}</p>
     </div>}
 }
 

@@ -7,16 +7,20 @@
 //! use dashboard_configurator::build_flash::BuildSelection;
 //! use dashboard_configurator::editor::Editor;
 //! use dashboard_configurator::helper_client::PreparedBuild;
-//! let editor = Editor::default();
-//! let selection = BuildSelection::default();
-//! let result = PreparedBuild::capture(&editor, &selection, 3);
-//! assert!(result.is_ok(), "accepted default project");
-//! if let Ok(build) = result {
-//!     let decoded = Project::decode(PreparedBuild::bytes(&build));
-//!     assert!(
-//!         decoded.is_ok_and(|project| project.artwork().is_none()),
-//!         "default upload omits originals"
-//!     );
+//! let initial = Editor::try_default();
+//! assert!(initial.is_ok(), "default editor admitted");
+//! if let Ok(editor) = initial {
+//!     assert_eq!(editor.revision().get(), 0, "fresh editor");
+//!     let selection = BuildSelection::default();
+//!     let result = PreparedBuild::capture(&editor, &selection, 3);
+//!     assert!(result.is_ok(), "accepted default project");
+//!     if let Ok(build) = result {
+//!         let decoded = Project::decode(PreparedBuild::bytes(&build));
+//!         assert!(
+//!             decoded.is_ok_and(|project| project.artwork().is_none()),
+//!             "default upload omits originals"
+//!         );
+//!     }
 //! }
 //! ```
 use alloc::collections::VecDeque;
@@ -50,7 +54,7 @@ mod device;
 pub use self::device::DeviceSelection;
 /// Bounded storage response decoding and cleanup eligibility presentation.
 mod storage;
-pub use self::storage::BuildStorageView;
+pub use self::storage::{BuildStorageView, StorageConflict};
 
 /// Default maximum helper JSON response body in bytes.
 pub const MAX_RESPONSE_BYTES: usize = 0x0004_0000;
@@ -66,16 +70,20 @@ pub const MAX_VISIBLE_EVENTS: usize = 512;
 /// use dashboard_configurator::build_flash::BuildSelection;
 /// use dashboard_configurator::editor::Editor;
 /// use dashboard_configurator::helper_client::PreparedBuild;
-/// let editor = Editor::default();
-/// let selection = BuildSelection::default();
-/// let result = PreparedBuild::capture(&editor, &selection, 3);
-/// assert!(result.is_ok(), "accepted default project");
-/// if let Ok(build) = result {
-///     let decoded = Project::decode(PreparedBuild::bytes(&build));
-///     assert!(
-///         decoded.is_ok_and(|project| project.artwork().is_none()),
-///         "default upload omits originals"
-///     );
+/// let initial = Editor::try_default();
+/// assert!(initial.is_ok(), "default editor admitted");
+/// if let Ok(editor) = initial {
+///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+///     let selection = BuildSelection::default();
+///     let result = PreparedBuild::capture(&editor, &selection, 3);
+///     assert!(result.is_ok(), "accepted default project");
+///     if let Ok(build) = result {
+///         let decoded = Project::decode(PreparedBuild::bytes(&build));
+///         assert!(
+///             decoded.is_ok_and(|project| project.artwork().is_none()),
+///             "default upload omits originals"
+///         );
+///     }
 /// }
 /// ```
 #[derive(PartialEq, Eq)]
@@ -100,6 +108,9 @@ impl fmt::Debug for PreparedBuild {
     /// # Errors
     ///
     /// Return the first formatting error from `f`.
+    ///
+    /// The captured options revision and project byte count are visible without hashes. See
+    /// [`build_diagnostics_track_cached_content`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
     #[inline]
     fn fmt(
         &self,
@@ -161,23 +172,27 @@ impl PreparedBuild {
     /// };
     /// let artifact = metadata();
     /// assert!(artifact.is_ok(), "synthetic metadata");
-    /// let editor = Editor::default();
-    /// let selection = BuildSelection::default();
-    /// let result = PreparedBuild::capture(&editor, &selection, 3);
-    /// assert!(result.is_ok(), "accepted default project");
-    /// let bytes = format!(
-    ///     r#"{{"protocol_version":2,"session_id":"{}","capability":"{}"}}"#,
-    ///     "a".repeat(32),
-    ///     "b".repeat(64)
-    /// );
-    /// let decoded = Connection::decode(bytes.as_bytes());
-    /// assert!(decoded.is_ok(), "synthetic session");
-    /// if let (Ok(summary), Ok(build), Ok(session)) = (artifact, result, decoded) {
-    ///     let device = DeviceSelection::default();
-    ///     assert!(
-    ///         PreparedBuild::authorize_flash(&build, &summary, &session, &device).is_err(),
-    ///         "stale artifact cannot authorize a write"
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let selection = BuildSelection::default();
+    ///     let result = PreparedBuild::capture(&editor, &selection, 3);
+    ///     assert!(result.is_ok(), "accepted default project");
+    ///     let bytes = format!(
+    ///         r#"{{"protocol_version":2,"session_id":"{}","capability":"{}"}}"#,
+    ///         "a".repeat(32),
+    ///         "b".repeat(64)
     ///     );
+    ///     let decoded = Connection::decode(bytes.as_bytes());
+    ///     assert!(decoded.is_ok(), "synthetic session");
+    ///     if let (Ok(summary), Ok(build), Ok(session)) = (artifact, result, decoded) {
+    ///         let device = DeviceSelection::default();
+    ///         assert!(
+    ///             PreparedBuild::authorize_flash(&build, &summary, &session, &device).is_err(),
+    ///             "stale artifact cannot authorize a write"
+    ///         );
+    ///     }
     /// }
     /// ```
     #[inline]
@@ -252,15 +267,19 @@ impl PreparedBuild {
     /// };
     /// let artifact = metadata();
     /// assert!(artifact.is_ok(), "synthetic metadata");
-    /// let editor = Editor::default();
-    /// let selection = BuildSelection::default();
-    /// let result = PreparedBuild::capture(&editor, &selection, 3);
-    /// assert!(result.is_ok(), "accepted default project");
-    /// if let (Ok(summary), Ok(build)) = (artifact, result) {
-    ///     assert!(
-    ///         !PreparedBuild::matches_artifact(&build, &summary),
-    ///         "wrong project hashes"
-    ///     );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let selection = BuildSelection::default();
+    ///     let result = PreparedBuild::capture(&editor, &selection, 3);
+    ///     assert!(result.is_ok(), "accepted default project");
+    ///     if let (Ok(summary), Ok(build)) = (artifact, result) {
+    ///         assert!(
+    ///             !PreparedBuild::matches_artifact(&build, &summary),
+    ///             "wrong project hashes"
+    ///         );
+    ///     }
     /// }
     /// ```
     #[must_use = "check whether the displayed artifact is current"]
@@ -281,17 +300,21 @@ impl PreparedBuild {
     /// use dashboard_configurator::build_flash::BuildSelection;
     /// use dashboard_configurator::editor::Editor;
     /// use dashboard_configurator::helper_client::{ArtifactDisplayCache, PreparedBuild};
-    /// let editor = Editor::default();
-    /// let selection = BuildSelection::default();
-    /// let result = PreparedBuild::capture(&editor, &selection, 3);
-    /// assert!(result.is_ok(), "accepted default project");
-    /// if let Ok(build) = result {
-    ///     let mut cache = ArtifactDisplayCache::default();
-    ///     assert_eq!(
-    ///         cache.inspect(&editor, &selection),
-    ///         Ok(PreparedBuild::display_identity(&build)),
-    ///         "same content and options"
-    ///     );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let selection = BuildSelection::default();
+    ///     let result = PreparedBuild::capture(&editor, &selection, 3);
+    ///     assert!(result.is_ok(), "accepted default project");
+    ///     if let Ok(build) = result {
+    ///         let mut cache = ArtifactDisplayCache::default();
+    ///         assert_eq!(
+    ///             cache.inspect(&editor, &selection),
+    ///             Ok(PreparedBuild::display_identity(&build)),
+    ///             "same content and options"
+    ///         );
+    ///     }
     /// }
     /// ```
     #[must_use = "use this identity only for display"]
@@ -313,15 +336,19 @@ impl PreparedBuild {
     /// use dashboard_configurator::build_flash::BuildSelection;
     /// use dashboard_configurator::editor::Editor;
     /// use dashboard_configurator::helper_client::PreparedBuild;
-    /// let editor = Editor::default();
-    /// let selection = BuildSelection::default();
-    /// let mut custom = selection;
-    /// assert!(custom.select("custom").is_ok(), "choose manual input");
-    /// custom.cpu.set("invalid");
-    /// assert!(
-    ///     PreparedBuild::capture(&editor, &custom, 0).is_err(),
-    ///     "no upload for invalid input"
-    /// );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let selection = BuildSelection::default();
+    ///     let mut custom = selection;
+    ///     assert!(custom.select("custom").is_ok(), "choose manual input");
+    ///     custom.cpu.set("invalid");
+    ///     assert!(
+    ///         PreparedBuild::capture(&editor, &custom, 0).is_err(),
+    ///         "no upload for invalid input"
+    ///     );
+    /// }
     /// ```
     #[inline]
     pub fn capture(
@@ -367,16 +394,20 @@ impl PreparedBuild {
     /// use dashboard_configurator::build_flash::BuildSelection;
     /// use dashboard_configurator::editor::Editor;
     /// use dashboard_configurator::helper_client::PreparedBuild;
-    /// let editor = Editor::default();
-    /// let selection = BuildSelection::default();
-    /// let result = PreparedBuild::capture(&editor, &selection, 3);
-    /// assert!(result.is_ok(), "accepted default project");
-    /// if let Ok(build) = result {
-    ///     assert!(
-    ///         Project::decode(PreparedBuild::bytes(&build))
-    ///             .is_ok_and(|project| project.artwork().is_none()),
-    ///         "default upload omits originals"
-    ///     );
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let selection = BuildSelection::default();
+    ///     let result = PreparedBuild::capture(&editor, &selection, 3);
+    ///     assert!(result.is_ok(), "accepted default project");
+    ///     if let Ok(build) = result {
+    ///         assert!(
+    ///             Project::decode(PreparedBuild::bytes(&build))
+    ///                 .is_ok_and(|project| project.artwork().is_none()),
+    ///             "default upload omits originals"
+    ///         );
+    ///     }
     /// }
     /// ```
     #[must_use = "upload only the converted project"]
@@ -399,35 +430,39 @@ impl PreparedBuild {
     /// use dashboard_configurator::editor::Editor;
     /// use dashboard_configurator::helper_client::{Connection, PreparedBuild};
     /// use dashboard_helper_protocol::{Error, ProjectId, ProjectUploadResponse, Sha256};
-    /// let editor = Editor::default();
-    /// let selection = BuildSelection::default();
-    /// let result = PreparedBuild::capture(&editor, &selection, 3);
-    /// assert!(result.is_ok(), "accepted default project");
-    /// let bytes = format!(
-    ///     r#"{{"protocol_version":2,"session_id":"{}","capability":"{}"}}"#,
-    ///     "a".repeat(32),
-    ///     "b".repeat(64)
-    /// );
-    /// let decoded = Connection::decode(bytes.as_bytes());
-    /// assert!(decoded.is_ok(), "synthetic session");
-    /// let synthetic = || -> Result<ProjectUploadResponse, Error> {
-    ///     let hash = || Sha256::new("0".repeat(64));
-    ///     Ok(ProjectUploadResponse {
-    ///         session_id: dashboard_helper_protocol::SessionId::new("a".repeat(32))?,
-    ///         project_id: ProjectId::new("f".repeat(32))?,
-    ///         project_sha256: hash()?,
-    ///         config_sha256: hash()?,
-    ///         startup_profile_sha256: hash()?,
-    ///         startup_asset_sha256: hash()?,
-    ///     })
-    /// };
-    /// let receipt = synthetic();
-    /// assert!(receipt.is_ok(), "well-formed reply");
-    /// if let (Ok(reply), Ok(build), Ok(session)) = (receipt, result, decoded) {
-    ///     assert!(
-    ///         PreparedBuild::authorize(&build, &reply, &session, &editor, &selection, 3).is_err(),
-    ///         "digest mismatch"
+    /// let initial = Editor::try_default();
+    /// assert!(initial.is_ok(), "default editor admitted");
+    /// if let Ok(editor) = initial {
+    ///     assert_eq!(editor.revision().get(), 0, "fresh editor");
+    ///     let selection = BuildSelection::default();
+    ///     let result = PreparedBuild::capture(&editor, &selection, 3);
+    ///     assert!(result.is_ok(), "accepted default project");
+    ///     let bytes = format!(
+    ///         r#"{{"protocol_version":2,"session_id":"{}","capability":"{}"}}"#,
+    ///         "a".repeat(32),
+    ///         "b".repeat(64)
     ///     );
+    ///     let decoded = Connection::decode(bytes.as_bytes());
+    ///     assert!(decoded.is_ok(), "synthetic session");
+    ///     let synthetic = || -> Result<ProjectUploadResponse, Error> {
+    ///         let hash = || Sha256::new("0".repeat(64));
+    ///         Ok(ProjectUploadResponse {
+    ///             session_id: dashboard_helper_protocol::SessionId::new("a".repeat(32))?,
+    ///             project_id: ProjectId::new("f".repeat(32))?,
+    ///             project_sha256: hash()?,
+    ///             config_sha256: hash()?,
+    ///             startup_profile_sha256: hash()?,
+    ///             startup_asset_sha256: hash()?,
+    ///         })
+    ///     };
+    ///     let receipt = synthetic();
+    ///     assert!(receipt.is_ok(), "well-formed reply");
+    ///     if let (Ok(reply), Ok(build), Ok(session)) = (receipt, result, decoded) {
+    ///         assert!(
+    ///             PreparedBuild::authorize(&build, &reply, &session, &editor, &selection, 3).is_err(),
+    ///             "digest mismatch"
+    ///         );
+    ///     }
     /// }
     /// ```
     #[inline]
@@ -595,6 +630,9 @@ impl fmt::Debug for Connection {
     /// # Errors
     ///
     /// Return the first formatting error from `f`.
+    ///
+    /// A live session reports credential presence without revealing its capability. See
+    /// [`closed_jobs_keep_their_terminal_evidence`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/helper_client.rs).
     #[inline]
     fn fmt(
         &self,
@@ -728,11 +766,11 @@ impl Connection {
 /// ```
 pub struct JobFeed {
     /// Latest validated summary, absent before a selected job starts.
-    pub summary: Option<JobSummary>,
+    summary: Option<JobSummary>,
     /// Up to 512 retained events in ascending sequence order.
-    pub events: VecDeque<Event>,
+    events: VecDeque<Event>,
     /// Saturating count omitted by helper retention gaps or local eviction.
-    pub omitted: u64,
+    omitted: u64,
     /// Last consumed sequence, or the predecessor of the helper's retained window.
     after: u64,
     /// Latest producer next-sequence cursor; zero before the first event batch.
@@ -745,6 +783,9 @@ impl fmt::Debug for JobFeed {
     /// # Errors
     ///
     /// Return the first formatting error from `f`.
+    ///
+    /// A sealed feed reports its empty history without printing a job identity. See
+    /// [`closed_jobs_keep_their_terminal_evidence`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/helper_client.rs).
     #[inline]
     fn fmt(
         &self,
@@ -758,6 +799,45 @@ impl fmt::Debug for JobFeed {
     }
 }
 impl JobFeed {
+    /// Borrows the latest validated summary, or None before selection.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::helper_client::JobFeed;
+    /// let feed = JobFeed::default();
+    /// assert!(feed.summary().is_none(), "no job selected");
+    /// ```
+    #[must_use = "Read the captured state."]
+    #[inline]
+    pub const fn summary(&self) -> Option<&JobSummary> { self.summary.as_ref() }
+
+    /// Borrows up to 512 retained events in ascending sequence order.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::helper_client::JobFeed;
+    /// let feed = JobFeed::default();
+    /// assert!(feed.events().is_empty(), "no records yet");
+    /// ```
+    #[must_use = "Read the captured state."]
+    #[inline]
+    pub const fn events(&self) -> &VecDeque<Event> { &self.events }
+
+    /// Returns the saturating count of gaps and local evictions.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::helper_client::JobFeed;
+    /// let feed = JobFeed::default();
+    /// assert_eq!(feed.omitted(), 0_u64, "no history lost");
+    /// ```
+    #[must_use = "Read the captured state."]
+    #[inline]
+    pub const fn omitted(&self) -> u64 { self.omitted }
+
     /// Replace history with validated `summary` only when its session matches
     /// `connection`. Returns `Ok(())` on reset or a diagnostic preserving old state.
     ///
@@ -1159,6 +1239,12 @@ mod tests {
         let original = closed(&session)?;
         let mut feed = JobFeed::default();
         feed.start(&session, original.clone()).checked()?;
+        let session_debug = format!("{session:?}");
+        let feed_debug = format!("{feed:?}");
+        check!(session_debug.contains("has_capability: true"));
+        check!(!session_debug.contains(session.capability()));
+        check!(feed_debug.contains("events_count: 0"));
+        check!(!feed_debug.contains(original.job_id.as_str()));
         let batch = EventBatch {
             session_id: original.session_id.clone(),
             job_id: original.job_id.clone(),
@@ -1229,8 +1315,12 @@ mod tests {
         let mut state = DeviceSelection::default();
         for serial in ["-bad", "bad\nname", "\u{e9}", ""] {
             state.select(descriptor("two words")?).checked()?;
+            let metadata = format!("{state:?}");
+            check!(metadata.contains("has_selected: true"));
+            check!(!metadata.contains("two words"));
             check!(state.select(descriptor(serial)?).is_err(), "unsupported serial");
             check!(state.selected().is_none());
+            check!(format!("{state:?}").contains("has_selected: false"));
         }
         Ok(())
     }

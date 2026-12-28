@@ -335,6 +335,7 @@ mod warning_transport_tests {
 
     use dashboard_config::{default_config, validate};
     use dashboard_core::status_led::PresentedWarning;
+    use dashboard_core::warning_state::Attention;
     use embassy_sync::channel::TryReceiveError;
 
     use super::*;
@@ -372,7 +373,7 @@ mod warning_transport_tests {
         simulation.retry();
         simulation.advance_to(2, None);
         let after = simulation.snapshot();
-        check_eq!(after.sequence, before.sequence);
+        check_eq!(after.sequence(), before.sequence());
         check!(
             after.publication_revision() != before.publication_revision(),
             "command publishes a new revision"
@@ -449,11 +450,16 @@ mod warning_transport_tests {
             (1, 2)
         );
         check!(after.warning_event_serial() > page.event_serial);
-        check!(after.warning_eligibility(RuleIndex::new(0).checked()?, 5001).snoozed);
+        check_eq!(
+            after
+                .warning_eligibility(RuleIndex::new(0).checked()?, 5001)
+                .attention_gate,
+            Attention::Snoozed
+        );
         let newcomer = after.warning_eligibility(RuleIndex::new(1).checked()?, 5001);
         check!(newcomer.attention());
         check!(!newcomer.acknowledged);
-        check!(!newcomer.snoozed);
+        check_eq!(newcomer.attention_gate, Attention::Enabled);
 
         Ok(())
     }

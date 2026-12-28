@@ -15,12 +15,16 @@
 //! These host fixtures do not establish GPIO, DMA, radio or physical display behavior.
 
 use dashboard_configurator::config::*;
+use dashboard_configurator::editor::EditorError;
 use dashboard_configurator::simulator::ControlSimulator;
 
 #[test]
 /// Candidate controls follow candidate view membership/order and proof identity while accepted session and acquisition
 /// remain unchanged.
-fn unapplied_json_controls_use_candidate_view_membership_and_order() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn unapplied_json_controls_use_candidate_view_membership_and_order() -> Result<(), EditorError> {
     let accepted = validate(default_config()).unwrap();
     let mut sim = ControlSimulator::new(accepted.clone());
     let source = sim.source_key();
@@ -41,7 +45,7 @@ fn unapplied_json_controls_use_candidate_view_membership_and_order() {
     for w in &mut raw.widgets {
         w.view = 4;
     }
-    let mut editor = dashboard_configurator::editor::Editor::default();
+    let mut editor = dashboard_configurator::editor::Editor::try_default()?;
     let handle = editor.open_json().unwrap();
     let token = editor
         .set_json_text(handle, serde_json::to_string(&raw).unwrap())
@@ -93,6 +97,7 @@ fn unapplied_json_controls_use_candidate_view_membership_and_order() {
         "invalid/unparsed fallback retires former candidate even with identical bindings"
     );
     assert_eq!(sim.snapshot(), snapshot);
+    Ok(())
 }
 
 #[test]
@@ -107,7 +112,7 @@ fn scenarios_use_real_gate_without_refreshing_unselected_channels() {
         let start = sim.now_ms();
         sim.scenario_step(start + 50).unwrap();
         assert_eq!(sim.projection().scenario, scenario);
-        assert_eq!(sim.snapshot().mode, dashboard_core::samples::DataMode::Demo);
+        assert_eq!(sim.snapshot().mode(), dashboard_core::samples::DataMode::Demo);
     }
     sim.set_scenario(Scenario::Missing).unwrap();
     let start = sim.now_ms();
@@ -188,7 +193,7 @@ fn reset_ack_requires_exact_latest_token_and_only_resets_once() {
     assert!(sim.reset_pending());
     assert!(sim.acknowledge_reset_token(token));
     assert!(!sim.acknowledge_reset_token(token));
-    assert_eq!(sim.snapshot().reset_generation, token);
+    assert_eq!(sim.snapshot().reset_generation(), token);
 }
 
 #[test]
@@ -202,9 +207,9 @@ fn source_restart_does_not_recycle_old_reset_acknowledgment_tokens() {
     let current = sim.pending_reset_token().unwrap();
     assert!(current > old);
     assert!(!sim.acknowledge_reset_token(old));
-    assert_eq!(sim.snapshot().reset_generation, 0);
+    assert_eq!(sim.snapshot().reset_generation(), 0);
     assert!(sim.acknowledge_reset_token(current));
-    assert_eq!(sim.snapshot().reset_generation, current);
+    assert_eq!(sim.snapshot().reset_generation(), current);
 }
 
 #[test]
@@ -225,7 +230,7 @@ fn strict_browser_transport_requires_pixels_even_before_first_submission_and_aft
         assert!(sim.session().backlight().compare() > 0);
         let mut p = Preview::new();
         let feedback = FrameToken {
-            buffer: BufferId::A,
+            buffer: BufferId::First,
             sequence: 1,
         };
         assert_eq!(
@@ -236,7 +241,7 @@ fn strict_browser_transport_requires_pixels_even_before_first_submission_and_aft
         sim.advance(2500);
         assert!(sim.session().backlight().compare() > 0);
         let clear = FrameToken {
-            buffer: BufferId::A,
+            buffer: BufferId::First,
             sequence: 2,
         };
         assert_eq!(
@@ -409,7 +414,7 @@ fn diagnostic_pages_submit_their_shared_pixels_and_complete_once() {
     sim.tap(ButtonId::YGp15);
     assert_eq!(sim.session().page(), ControlPage::Debug);
     let debug = FrameToken {
-        buffer: BufferId::A,
+        buffer: BufferId::First,
         sequence: 1,
     };
     assert_eq!(
@@ -422,7 +427,7 @@ fn diagnostic_pages_submit_their_shared_pixels_and_complete_once() {
     sim.tap(ButtonId::YGp15);
     assert_eq!(sim.session().page(), ControlPage::Logs);
     let logs = FrameToken {
-        buffer: BufferId::A,
+        buffer: BufferId::First,
         sequence: 2,
     };
     assert_eq!(
@@ -509,11 +514,14 @@ fn incompatible_candidate_actions_are_counted_and_layout_is_accepted() {
 #[test]
 /// Every control action is exercised through a permitted page gesture, including unavailable unseen-warning
 /// acknowledgment and reset acknowledgment.
-fn every_catalogue_action_runs_through_gestures_and_shared_session() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn every_catalogue_action_runs_through_gestures_and_shared_session() -> Result<(), EditorError> {
     use dashboard_configurator::editor::{Edit, Editor};
     use dashboard_core::backlight::Brightness;
     use dashboard_core::render::FpsMode;
-    let mut editor = Editor::default();
+    let mut editor = Editor::try_default()?;
     assert_eq!(
         editor.apply(Edit::AddView { name: "Second".into() }),
         Ok(editor.revision())
@@ -588,6 +596,7 @@ fn every_catalogue_action_runs_through_gestures_and_shared_session() {
             }
         }
     }
+    Ok(())
 }
 
 #[test]
@@ -623,13 +632,13 @@ fn persistent_samples_keep_history_and_restart_resets_origin() {
         sim.advance_to(start + offset, Some([1., 95., water, 80., 30., 700., 13.8, 1.]));
     }
     let snap = sim.snapshot();
-    assert_eq!(snap.sequence, 6);
+    assert_eq!(snap.sequence(), 6);
     assert_eq!(snap.sensor(SensorId::Water).minimum(), Some(90.));
     assert_eq!(snap.sensor(SensorId::Water).maximum(), Some(110.));
     assert_eq!(snap.sensor(SensorId::Water).history().count(), 3);
     let identity = snap.sensor(SensorId::Water).graph_cache_identity();
     sim.advance_to(start + 1_000_000_000, None);
-    assert_eq!(sim.snapshot().sequence, 6);
+    assert_eq!(sim.snapshot().sequence(), 6);
     assert_ne!(sim.snapshot().sensor(SensorId::Water).graph_cache_identity(), identity);
     assert_eq!(sim.snapshot().sensor(SensorId::Water).history().bounds(), None);
     assert_eq!(sim.snapshot().value_at(SensorId::Water, sim.now_ms()), None);
@@ -642,7 +651,7 @@ fn persistent_samples_keep_history_and_restart_resets_origin() {
         identity
     );
     sim.restart(cfg);
-    assert_eq!(sim.snapshot().sequence, 0);
+    assert_eq!(sim.snapshot().sequence(), 0);
     assert_eq!(sim.snapshot().sensor(SensorId::Water).maximum(), None);
     assert_ne!(sim.snapshot().sensor(SensorId::Water).graph_cache_identity(), identity);
 }
@@ -663,7 +672,7 @@ fn owned_and_borrowed_ingestion_match_including_rejected_values() {
         assert!(borrowed.ingest_batch(values, start + offset));
         if offset == 200 {
             let snapshot = borrowed.snapshot();
-            for (index, metadata) in snapshot.metadata.iter().enumerate() {
+            for (index, metadata) in snapshot.metadata().iter().enumerate() {
                 let latest = if index == Channel::Water.index() { 200 } else { 250 };
                 assert_eq!(metadata.received_at_ms, Some(start + latest));
             }
@@ -702,7 +711,7 @@ fn boxed_owner_binds_threshold_and_dwell_to_its_immutable_config() {
     raw.widgets[0].warning.trigger = 3.;
     raw.widgets[0].warning.clear = 2.5;
     let mut replacement = AcquisitionOwner::demo_configured(Box::new(validate(raw).unwrap()));
-    assert_eq!(replacement.snapshot().sequence, 0);
+    assert_eq!(replacement.snapshot().sequence(), 0);
     assert_eq!(owned.snapshot().rule_status_at(rule, 250), Status::Pending);
     for at in [500, 750, 1000] {
         assert!(borrowed.ingest_batch(high, at));
@@ -727,10 +736,10 @@ fn reset_acknowledgment_resets_owned_statistics_once_and_time_expires_feedback()
     assert!(sim.reset_pending());
     assert_eq!(sim.snapshot().sensor(SensorId::Boost).maximum(), Some(3.));
     sim.acknowledge_reset();
-    assert_eq!(sim.snapshot().reset_generation, 1);
+    assert_eq!(sim.snapshot().reset_generation(), 1);
     assert_eq!(sim.snapshot().sensor(SensorId::Boost).maximum(), Some(1.));
     sim.acknowledge_reset();
-    assert_eq!(sim.snapshot().reset_generation, 1);
+    assert_eq!(sim.snapshot().reset_generation(), 1);
     sim.advance_to(sim.now_ms() + 10, None);
     sim.advance_to(sim.now_ms() + 3000, None);
     assert_eq!(sim.session().popup(), None);
@@ -766,11 +775,11 @@ fn warnings_require_render_acceptance_and_matching_completion_before_ack() {
     sim.advance_to(sim.now_ms() + 1, Some(values));
     let mut preview = Preview::new();
     let token = FrameToken {
-        buffer: BufferId::A,
+        buffer: BufferId::First,
         sequence: 1,
     };
     let wrong = FrameToken {
-        buffer: BufferId::B,
+        buffer: BufferId::Second,
         sequence: 1,
     };
     assert_eq!(
@@ -805,7 +814,7 @@ fn rendered_transport_off_waits_for_feedback_and_clear_completions() {
     let mut preview = Preview::new();
     let token = |sequence| {
         FrameToken {
-            buffer: BufferId::A,
+            buffer: BufferId::First,
             sequence,
         }
     };
@@ -852,7 +861,7 @@ fn diagnostic_pages_submit_real_shared_rasters_instead_of_dashboard_pixels() {
     ] {
         assert_eq!(sim.session().page(), page);
         let token = FrameToken {
-            buffer: BufferId::A,
+            buffer: BufferId::First,
             sequence,
         };
         assert_eq!(
@@ -861,7 +870,7 @@ fn diagnostic_pages_submit_real_shared_rasters_instead_of_dashboard_pixels() {
         );
         assert!(preview.rgb565() != previous);
         assert!(!sim.complete_frame(FrameToken {
-            buffer: BufferId::B,
+            buffer: BufferId::Second,
             sequence
         }));
         assert!(sim.complete_frame(token));
@@ -903,7 +912,7 @@ fn deadline_interruption_and_dropped_preparation_never_change_completed_identity
     let mut preview = Preview::new();
     let token = |sequence| {
         FrameToken {
-            buffer: BufferId::A,
+            buffer: BufferId::First,
             sequence,
         }
     };
@@ -924,7 +933,7 @@ fn deadline_interruption_and_dropped_preparation_never_change_completed_identity
         preview.render_simulation_submitted(&mut sim, token(2)).map(<[u8]>::len),
         Ok(320 * 240 * 4)
     );
-    assert_eq!(preview.warning_page().unwrap().rules, 1);
+    assert_eq!(preview.warning_page().unwrap().rules(), 1);
     let submitted_rgb = preview.rgb565().to_vec();
     let submitted_rgba = preview.rgba().to_vec();
     assert_eq!(sim.completed_warning(), old);
@@ -934,7 +943,7 @@ fn deadline_interruption_and_dropped_preparation_never_change_completed_identity
         preview.render_simulation_submitted(&mut sim, token(3)).unwrap_err(),
         PreviewError::PendingFrame
     );
-    assert_eq!(preview.warning_page().unwrap().rules, 1);
+    assert_eq!(preview.warning_page().unwrap().rules(), 1);
     assert_eq!(preview.rgb565(), submitted_rgb);
     assert_eq!(preview.rgba(), submitted_rgba);
     assert_eq!(sim.completed_warning(), old);
@@ -949,7 +958,7 @@ fn deadline_interruption_and_dropped_preparation_never_change_completed_identity
     );
     assert_eq!(preview.rgb565(), submitted_rgb);
     assert_eq!(preview.rgba(), submitted_rgba);
-    assert_eq!(preview.warning_page().unwrap().rules, 1);
+    assert_eq!(preview.warning_page().unwrap().rules(), 1);
     assert_eq!(sim.completed_warning(), completed);
     assert_eq!(
         preview.render_simulation_submitted(&mut sim, token(3)).map(<[u8]>::len),
@@ -1037,7 +1046,7 @@ fn led_follows_completed_warning_and_actual_backlight_shutdown() {
     let mut p = Preview::new();
     let token = |sequence| {
         FrameToken {
-            buffer: BufferId::A,
+            buffer: BufferId::First,
             sequence,
         }
     };
@@ -1130,7 +1139,7 @@ fn appearance_inspection_scratch_never_overwrites_retained_timing_candidate() {
     let mut sim = ControlSimulator::new(editor.preview().clone());
     let mut timing = Preview::new();
     let token = FrameToken {
-        buffer: BufferId::A,
+        buffer: BufferId::First,
         sequence: 19,
     };
     let bytes = timing.render_simulation_submitted(&mut sim, token).unwrap().to_vec();

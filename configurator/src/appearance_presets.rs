@@ -1,4 +1,5 @@
 //! Positive appearance allowlist and bounded browser presets. No firmware schema.
+#![cfg_attr(doc, doc = include_str!("playback/examples/appearance-snapshot.md"))]
 use core::fmt;
 use core::ops::Range;
 use core::sync::atomic::{AtomicUsize, Ordering};
@@ -8,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{
     Color,
     ColorRole,
+    DisplayToggle,
     ErrorCode,
     Field,
     GaugeKind,
@@ -44,7 +46,7 @@ pub struct AppearanceSnapshot {
     /// Desired minimum/maximum visibility, copied only where destination supports it.
     pub extrema: bool,
     /// Desired trend visibility, copied only where destination supports it.
-    pub trend: bool,
+    pub trend: DisplayToggle,
 }
 impl AppearanceSnapshot {
     /// Returns the appearance allowlist from `widget` without validating or capturing destination authority.
@@ -59,7 +61,7 @@ impl AppearanceSnapshot {
             graph: widget.display.graph,
             average: widget.display.average,
             extrema: widget.display.extrema,
-            trend: widget.display.trend.enabled(),
+            trend: widget.display.trend,
         }
     }
 
@@ -116,6 +118,9 @@ pub enum SnapshotIssue {
 
 impl From<SnapshotIssue> for EditorError {
     /// Return the corresponding field-level diagnostic for `issue`.
+    ///
+    /// An excessive precision maps to the shared decimals field. See
+    /// [`preset_diagnostics_keep_names_private`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
     #[inline]
     fn from(issue: SnapshotIssue) -> Self {
         let (code, field) = match issue {
@@ -261,7 +266,12 @@ pub(crate) fn apply_snapshot(
     widget.gauge.kind = snapshot.gauge_style;
     widget.display.decimals = snapshot.decimals;
     let fields = [FieldKey::Graph, FieldKey::Average, FieldKey::Extrema, FieldKey::Trend];
-    let values = [snapshot.graph, snapshot.average, snapshot.extrema, snapshot.trend];
+    let values = [
+        snapshot.graph,
+        snapshot.average,
+        snapshot.extrema,
+        snapshot.trend.enabled(),
+    ];
     for (i, ((key, value), omitted)) in fields.into_iter().zip(values).zip(&mut preview.omissions).enumerate() {
         if Registry::widget_capability(key, widget).reason().is_none() {
             match i {
@@ -423,6 +433,9 @@ pub struct AppearanceSession {
 }
 impl Default for AppearanceSession {
     /// Returns an empty session sourcing the selected widget with no palette override or preview.
+    ///
+    /// A fresh offer starts with the selected widget and no override. See
+    /// [`preset_diagnostics_keep_names_private`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
     #[inline]
     fn default() -> Self {
         Self {
@@ -609,9 +622,15 @@ pub struct PresetRecord {
     /// Exact case-sensitive name: 1–32 printable ASCII bytes, not entirely spaces.
     name: heapless::String<32>,
     /// Contrast/precision-validated values when admitted through the store.
-    pub snapshot: AppearanceSnapshot,
+    snapshot: AppearanceSnapshot,
 }
 impl PresetRecord {
+    /// Returns the portable appearance stored under this name, without granting edit authority.
+    #[cfg_attr(doc, doc = include_str!("playback/examples/preset-add.md"))]
+    #[must_use = "Inspect or apply this preset."]
+    #[inline]
+    pub const fn snapshot(&self) -> AppearanceSnapshot { self.snapshot }
+
     /// Returns the exact stored name without trimming or normalization.
     #[cfg_attr(doc, doc = include_str!("playback/examples/preset-add.md"))]
     #[must_use = "Use the case-sensitive preset name."]
@@ -770,6 +789,9 @@ impl fmt::Debug for PresetStore {
     /// # Errors
     ///
     /// Return the first formatting error from `f`.
+    ///
+    /// A named preset contributes to the count without printing its name. See
+    /// [`preset_diagnostics_keep_names_private`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
     #[inline]
     fn fmt(
         &self,
@@ -1311,6 +1333,27 @@ mod exhaustion_tests {
             .map(AppearanceSnapshot::from_widget)
             .checked()
     }
+    /// Check that the v1 preset keeps a strict Boolean trend flag in both directions.
+    ///
+    /// # Errors
+    /// Reports missing defaults, rejected valid data or a changed JSON representation.
+    #[test]
+    fn trend_preserves_boolean_preset_schema() -> Result<(), String> {
+        let mut style = snapshot()?;
+        for enabled in [false, true] {
+            style.trend = DisplayToggle::from(enabled);
+            let mut value = serde_json::to_value(style).checked()?;
+            let trend = value.get_mut("trend").checked()?;
+            check_eq!(trend.as_bool(), Some(enabled));
+            *trend = serde_json::Value::Bool(!enabled);
+            let decoded = serde_json::from_value::<AppearanceSnapshot>(value.clone()).checked()?;
+            check_eq!(decoded.trend.enabled(), !enabled);
+            *value.get_mut("trend").checked()? = serde_json::Value::String(enabled.to_string());
+            check!(serde_json::from_value::<AppearanceSnapshot>(value).is_err());
+        }
+        Ok(())
+    }
+
     /// Sentinel owner zero cannot resolve records even when a caller presents the same sentinel version.
     ///
     /// # Errors

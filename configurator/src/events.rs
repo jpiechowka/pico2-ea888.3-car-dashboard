@@ -464,6 +464,9 @@ impl fmt::Debug for EventInput<'_> {
     /// # Errors
     ///
     /// Return the first formatting error from `f`.
+    ///
+    /// A warning reports its elapsed time without its subject or message. See
+    /// [`event_metadata_omits_private_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
     #[inline]
     fn fmt(
         &self,
@@ -802,7 +805,7 @@ const fn bounded(
 /// if let Ok(receipt) = stored_receipt {
 ///     let filter = EventFilter::new("draft");
 ///     let snapshot = store.snapshot(&filter);
-///     assert_eq!(snapshot.newest, Some(receipt.seq), "retained globally");
+///     assert_eq!(snapshot.newest(), Some(receipt.seq), "retained globally");
 ///     assert_eq!(snapshot.records().len(), 1, "visible records");
 /// }
 /// ```
@@ -825,6 +828,9 @@ impl fmt::Debug for EventFilter {
     /// # Errors
     ///
     /// Return the first formatting error from `f`.
+    ///
+    /// An empty filter finds the warning and a text filter reports only its query size. See
+    /// [`event_metadata_omits_private_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
     #[inline]
     fn fmt(
         &self,
@@ -841,6 +847,9 @@ impl fmt::Debug for EventFilter {
 
 impl Default for EventFilter {
     /// Returns an unrestricted filter over all retained records.
+    ///
+    /// An empty filter finds the warning and a text filter reports only its query size. See
+    /// [`event_metadata_omits_private_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
     #[inline]
     fn default() -> Self { Self::new("") }
 }
@@ -875,7 +884,7 @@ impl EventFilter {
     /// if let Ok(receipt) = stored_receipt {
     ///     let filter = EventFilter::new("FULL");
     ///     let snapshot = store.snapshot(&filter);
-    ///     assert_eq!(snapshot.newest, Some(receipt.seq), "retained globally");
+    ///     assert_eq!(snapshot.newest(), Some(receipt.seq), "retained globally");
     ///     assert_eq!(snapshot.records().len(), 1, "visible records");
     /// }
     /// ```
@@ -922,7 +931,7 @@ impl EventFilter {
     /// if let Ok(receipt) = stored_receipt {
     ///     let filter = EventFilter::default().minimum(Severity::Error);
     ///     let snapshot = store.snapshot(&filter);
-    ///     assert_eq!(snapshot.newest, Some(receipt.seq), "retained globally");
+    ///     assert_eq!(snapshot.newest(), Some(receipt.seq), "retained globally");
     ///     assert_eq!(snapshot.records().len(), 0, "visible records");
     /// }
     /// ```
@@ -966,7 +975,7 @@ impl EventFilter {
     /// if let Ok(receipt) = stored_receipt {
     ///     let filter = EventFilter::default().category(Category::Device);
     ///     let snapshot = store.snapshot(&filter);
-    ///     assert_eq!(snapshot.newest, Some(receipt.seq), "retained globally");
+    ///     assert_eq!(snapshot.newest(), Some(receipt.seq), "retained globally");
     ///     assert_eq!(snapshot.records().len(), 0, "visible records");
     /// }
     /// ```
@@ -1010,7 +1019,7 @@ impl EventFilter {
     /// if let Ok(receipt) = stored_receipt {
     ///     let filter = EventFilter::default().limit(0);
     ///     let snapshot = store.snapshot(&filter);
-    ///     assert_eq!(snapshot.newest, Some(receipt.seq), "retained globally");
+    ///     assert_eq!(snapshot.newest(), Some(receipt.seq), "retained globally");
     ///     assert_eq!(snapshot.records().len(), 0, "visible records");
     /// }
     /// ```
@@ -1100,19 +1109,19 @@ pub struct EventSnapshot {
     /// Cloned matching records in insertion order, limited by the filter.
     records: Vec<Event>,
     /// Store issuance availability at snapshot time.
-    pub status: EventStatus,
+    status: EventStatus,
     /// Lifetime counters at snapshot time, independent of filter.
-    pub counters: EventCounters,
+    counters: EventCounters,
     /// Oldest/newest of the whole retained store, independent of the filter.
-    pub oldest: Option<EventSeq>,
+    oldest: Option<EventSeq>,
     /// Newest identity of the whole retained store, or `None` when empty.
-    pub newest: Option<EventSeq>,
+    newest: Option<EventSeq>,
     /// Total records in the whole retained store.
-    pub retained: usize,
+    retained: usize,
     /// Records satisfying the filter before its result limit.
-    pub matching: usize,
+    matching: usize,
     /// Matching records excluded only by the filter result limit.
-    pub omitted: usize,
+    omitted: usize,
 }
 
 impl fmt::Debug for EventSnapshot {
@@ -1121,6 +1130,9 @@ impl fmt::Debug for EventSnapshot {
     /// # Errors
     ///
     /// Return the first formatting error from `f`.
+    ///
+    /// The snapshot shows one retained message without printing its text. See
+    /// [`event_metadata_omits_private_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
     #[inline]
     fn fmt(
         &self,
@@ -1134,6 +1146,108 @@ impl fmt::Debug for EventSnapshot {
 }
 
 impl EventSnapshot {
+    /// Returns the sequence issuance status when the snapshot was captured.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::events::{EventFilter, EventSnapshot, EventStatus, EventStore};
+    /// let snapshot = EventStore::default().snapshot(&EventFilter::default());
+    /// assert_eq!(
+    ///     EventSnapshot::status(&snapshot),
+    ///     EventStatus::Accepting,
+    ///     "new store accepts events"
+    /// );
+    /// ```
+    #[must_use = "Read the captured state."]
+    #[inline]
+    pub const fn status(&self) -> EventStatus { self.status }
+
+    /// Returns lifetime counts including records outside the filter.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::events::{EventFilter, EventSnapshot, EventStore};
+    /// let snapshot = EventStore::default().snapshot(&EventFilter::default());
+    /// assert_eq!(
+    ///     EventSnapshot::counters(&snapshot).inserted.value,
+    ///     0_u64,
+    ///     "no insertions"
+    /// );
+    /// ```
+    #[must_use = "Read the captured state."]
+    #[inline]
+    pub const fn counters(&self) -> EventCounters { self.counters }
+
+    /// Returns the first retained sequence across all filters, or None for an empty store.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::events::{EventFilter, EventSnapshot, EventStore};
+    /// let snapshot = EventStore::default().snapshot(&EventFilter::default());
+    /// assert!(
+    ///     EventSnapshot::oldest(&snapshot).is_none(),
+    ///     "no retained events"
+    /// );
+    /// ```
+    #[must_use = "Read the captured state."]
+    #[inline]
+    pub const fn oldest(&self) -> Option<EventSeq> { self.oldest }
+
+    /// Returns the last retained sequence across all filters, or None for an empty store.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::events::{EventFilter, EventSnapshot, EventStore};
+    /// let snapshot = EventStore::default().snapshot(&EventFilter::default());
+    /// assert!(EventSnapshot::newest(&snapshot).is_none(), "no anchor");
+    /// ```
+    #[must_use = "Read the captured state."]
+    #[inline]
+    pub const fn newest(&self) -> Option<EventSeq> { self.newest }
+
+    /// Returns the number of records in the store before filtering.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::events::{EventFilter, EventSnapshot, EventStore};
+    /// let snapshot = EventStore::default().snapshot(&EventFilter::default());
+    /// assert_eq!(EventSnapshot::retained(&snapshot), 0, "empty store");
+    /// ```
+    #[must_use = "Read the captured state."]
+    #[inline]
+    pub const fn retained(&self) -> usize { self.retained }
+
+    /// Returns the number of matches before applying the result limit.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::events::{EventFilter, EventSnapshot, EventStore};
+    /// let snapshot = EventStore::default().snapshot(&EventFilter::default());
+    /// assert_eq!(EventSnapshot::matching(&snapshot), 0, "no matches");
+    /// ```
+    #[must_use = "Read the captured state."]
+    #[inline]
+    pub const fn matching(&self) -> usize { self.matching }
+
+    /// Returns the number of matching records excluded by the result limit.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::events::{EventFilter, EventSnapshot, EventStore};
+    /// let snapshot = EventStore::default().snapshot(&EventFilter::default());
+    /// assert_eq!(EventSnapshot::omitted(&snapshot), 0, "no hidden matches");
+    /// ```
+    #[must_use = "Read the captured state."]
+    #[inline]
+    pub const fn omitted(&self) -> usize { self.omitted }
+
     /// Returns the snapshot's oldest-first matching retained records.
     ///
     /// # Examples
@@ -1324,6 +1438,9 @@ impl JsonlWriter {
 impl Write for JsonlWriter {
     /// Appends all `buf` bytes and returns their count, or marks overflow and errors without appending any of this
     /// chunk.
+    ///
+    /// Flushing preserves the full two MiB prefix even after an excess newline was refused. See
+    /// [`jsonl_writer_checks_exact_two_mib_boundary_before_appending`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/events.rs).
     fn write(
         &mut self,
         buf: &[u8],
@@ -1337,6 +1454,9 @@ impl Write for JsonlWriter {
     }
 
     /// Returns success; all writes already reside in memory and require no flush operation.
+    ///
+    /// Flushing preserves the full two MiB prefix even after an excess newline was refused. See
+    /// [`jsonl_writer_checks_exact_two_mib_boundary_before_appending`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/events.rs).
     fn flush(&mut self) -> io::Result<()> { Ok(()) }
 }
 
@@ -1389,6 +1509,9 @@ impl fmt::Debug for EventStore {
     /// # Errors
     ///
     /// Return the first formatting error from `f`.
+    ///
+    /// A fresh store assigns a retrievable sequence to the first warning. See
+    /// [`event_metadata_omits_private_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
     #[inline]
     fn fmt(
         &self,
@@ -1404,6 +1527,9 @@ impl fmt::Debug for EventStore {
 
 impl Default for EventStore {
     /// Returns an empty store issuing from sequence one, with debug console opt-in disabled.
+    ///
+    /// A fresh store assigns a retrievable sequence to the first warning. See
+    /// [`event_metadata_omits_private_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
     #[inline]
     fn default() -> Self {
         Self {
@@ -1650,7 +1776,7 @@ impl EventStore {
     /// if let Ok(receipt) = stored_receipt {
     ///     let filter = EventFilter::default();
     ///     let snapshot = store.snapshot(&filter);
-    ///     assert_eq!(snapshot.newest, Some(receipt.seq), "retained globally");
+    ///     assert_eq!(snapshot.newest(), Some(receipt.seq), "retained globally");
     ///     assert_eq!(snapshot.records().len(), 1, "visible records");
     /// }
     /// ```
@@ -1769,6 +1895,9 @@ impl EventSink for EventStore {
     /// Exact untruncated Warn/Error repeats among the last 64 keys coalesce; other records allocate identity.
     /// Debug/Trace console output requires opt-in and at most ten emissions per rolling 1000 ms.
     /// Invalid codes/exhausted identity return errors before mutation; no browser I/O occurs here.
+    ///
+    /// A fresh store assigns a retrievable sequence to the first warning. See
+    /// [`event_metadata_omits_private_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
     #[inline]
     fn record(
         &mut self,
@@ -1942,9 +2071,12 @@ mod tests {
     fn jsonl_writer_checks_exact_two_mib_boundary_before_appending() -> Result<(), String> {
         let mut writer = JsonlWriter::new();
         writer.write_all(&vec![b'x'; 2 * 1024 * 1024]).checked()?;
+        writer.flush().checked()?;
         check_eq!(writer.bytes.len(), 2 * 1024 * 1024);
         check!(writer.write_all(b"\n").is_err());
+        writer.flush().checked()?;
         check_eq!(writer.bytes.len(), 2 * 1024 * 1024);
+        check!(writer.bytes.iter().all(|byte| *byte == b'x'));
         check!(writer.too_large);
         Ok(())
     }

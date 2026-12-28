@@ -22,11 +22,14 @@ use dashboard_configurator::editor::*;
 #[test]
 /// 256 seeded orientation/raw/JSON/import/reduced-motion transactions preserve accepted
 /// codec bytes, exact undo/redo, bounded history and rejection of retired async tokens.
-fn seeded_editor_transactions_preserve_snapshots_and_retire_async_callbacks() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn seeded_editor_transactions_preserve_snapshots_and_retire_async_callbacks() -> Result<(), EditorError> {
     /// Frozen xorshift seed reproducing this editor operation sequence.
     const SEED: u32 = 0x17ED_1702;
     let mut rng = SEED;
-    let mut editor = Editor::default();
+    let mut editor = Editor::try_default()?;
     for step in 0..256 {
         let _case = generated::Case::new("editor", u64::from(SEED), step);
         rng ^= rng << 13;
@@ -116,4 +119,5 @@ fn seeded_editor_transactions_preserve_snapshots_and_retire_async_callbacks() {
         assert_eq!(decode(&bytes).unwrap(), *editor.preview());
         assert_eq!(editor.action_readiness().block, None);
     }
+    Ok(())
 }

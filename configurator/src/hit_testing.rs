@@ -1,5 +1,6 @@
 //! Checked mapping from an actual canvas content rectangle to the Pico grid.
 
+#![cfg_attr(doc, doc = include_str!("playback/examples/point.md"))]
 use dashboard_config::{
     Config,
     Geometry,

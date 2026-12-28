@@ -13,7 +13,7 @@ pub(super) fn capture_callback(ui: Ui) -> Option<CallbackToken> {
     let source = ui.dock.sim.try_with_untracked(ControlSimulator::source_key)?;
     ui.dock
         .callbacks
-        .try_with_value(|callbacks| callbacks.gate.capture_for_editor(source, editor))
+        .try_with_value(|callbacks| callbacks.gate().capture_for_editor(source, editor))
         .flatten()
 }
 
@@ -42,7 +42,7 @@ pub(super) fn current_callback(
     };
     ui.dock
         .callbacks
-        .try_with_value(|callbacks| callbacks.gate.is_current_for_editor(callback, source, editor))
+        .try_with_value(|callbacks| callbacks.gate().is_current_for_editor(callback, source, editor))
         .unwrap_or(false)
 }
 
@@ -265,7 +265,7 @@ pub(super) fn submit(
             return;
         };
         let token = dashboard_core::display::pipeline::FrameToken {
-            buffer: dashboard_core::display::pipeline::BufferId::A,
+            buffer: dashboard_core::display::pipeline::BufferId::First,
             sequence: next,
         };
         ui.simulate(|sim| {
@@ -304,7 +304,7 @@ pub(super) fn submit(
 /// Stale/mode/inspection changes suppress execution; scheduling failure leaves manual completion available with
 /// retained pixels.
 fn schedule_completion(ui: Ui) {
-    if ui.dock.callbacks.with_value(|callbacks| callbacks.completion.is_some()) {
+    if ui.dock.callbacks.with_value(|callbacks| callbacks.has_completion()) {
         return;
     }
     let Some(callback) = capture_callback(ui) else {
@@ -315,7 +315,9 @@ fn schedule_completion(ui: Ui) {
         if !current_callback(ui, callback) {
             return;
         }
-        ui.dock.callbacks.update_value(|callbacks| callbacks.completion = None);
+        ui.dock
+            .callbacks
+            .update_value(|callbacks| *callbacks.completion_mut() = None);
         if pending == ui.dock.pending.get_untracked()
             && ui.dock.mode.get_untracked() == PreviewMode::Simulation
             && !ui.inspection_active()
@@ -326,7 +328,7 @@ fn schedule_completion(ui: Ui) {
         Ok(handle) => {
             ui.dock
                 .callbacks
-                .update_value(|callbacks| callbacks.completion = Some(handle))
+                .update_value(|callbacks| *callbacks.completion_mut() = Some(handle))
         }
         Err(_) => {
             ui.dock
@@ -596,7 +598,7 @@ fn Panel(
                 <button on:click=move |_|cancel(ui)>"Cancel physical inputs"</button>
             </div>
             <p class="hint">"Hold multiple keys with Press; Release samples the real edge. Cancel, pointer cancellation, blur and hiding the tab release trackers without a tap or hold. Y hold always recovers Dashboard Full."</p>
-            <output aria-label="Statistics reset tokens">{move||sim.with(|s|format!("Reset requested {:?} · producer generation {}",s.pending_reset_token(),s.snapshot().reset_generation))}</output>
+            <output aria-label="Statistics reset tokens">{move||sim.with(|s|format!("Reset requested {:?} · producer generation {}",s.pending_reset_token(),s.snapshot().reset_generation()))}</output>
             <label class="field"><span>"Exact reset acknowledgment token"</span><input aria-label="Reset acknowledgment token" type="text" inputmode="numeric" maxlength="20" prop:value=move||ui.dock.ack_text.with(|v|v.text().to_owned()) on:input=move|e|{let value=event_target_value(&e);ui.dock.ack_text.update(|v|{let admitted = v.observe(&value); debug_assert_eq!(admitted, !v.is_blocked());});}/></label>
             <output role="status">{move||if ui.dock.ack_text.with(|v|v.is_blocked()){"Reset input exceeds 20 UTF-8 bytes; delivery blocked until corrected"}else{""}}</output>
             <div class="simulator-actions"><button disabled=move||ui.inspection_active()||ui.dock.ack_text.with(|v|v.is_blocked()) on:click=move |_|deliver_reset_token(ui)>"Deliver exact reset acknowledgment"</button><button disabled=move||ui.inspection_active() on:click=move |_|ui.simulate_accepted(ControlSimulator::acknowledge_reset)>"Acknowledge current reset"</button><button disabled=move||ui.inspection_active() on:click=move |_|ui.simulate_accepted(|s|s.producer_step(None))>"Process warning acknowledgment result"</button></div>
@@ -609,14 +611,14 @@ fn Panel(
                     <small>{format!("Synthetic testing range {}..{}; canonical units",channel.domain().0,channel.domain().1)}</small>
                     <button disabled=move||ui.inspection_active()||ui.dock.inputs.with(|v|v[channel.index()].is_blocked()) on:click=move |_|submit_channel_input(ui,channel,false)>"Submit channel"</button>
                     <button disabled=move||ui.inspection_active()||ui.dock.inputs.with(|v|v[channel.index()].is_blocked()) on:click=move |_|submit_channel_input(ui,channel,true)>"Inject diagnostic value (bypass UI range)"</button>
-                    <output>{move||sim.with(|s|{let p=s.projection();let m=p.snapshot.metadata[channel.index()];format!("{} · last good {:?} · {:?} · sample time {:?}",p.outcomes[channel.index()].map_or("No custom outcome",|o|o.label()),p.snapshot.sensor(dashboard_core::samples::SensorId::from_channel(channel)).value(),p.snapshot.quality(dashboard_core::samples::SensorId::from_channel(channel),p.now_ms),m.received_at_ms)})}</output>
+                    <output>{move||sim.with(|s|{let p=s.projection();let m=p.snapshot.metadata()[channel.index()];format!("{} · last good {:?} · {:?} · sample time {:?}",p.outcomes[channel.index()].map_or("No custom outcome",|o|o.label()),p.snapshot.sensor(dashboard_core::samples::SensorId::from_channel(channel)).value(),p.snapshot.quality(dashboard_core::samples::SensorId::from_channel(channel),p.now_ms),m.received_at_ms)})}</output>
                     <div class="simulator-actions">{[("Reject NaN",f32::NAN),("Reject Infinity",f32::INFINITY),("Reject magnitude",1_000_001.)].into_iter().map(|(label,value)|view!{<button disabled=move||ui.inspection_active() on:click=move |_|ui.simulate_accepted(|s|{if let Some(at_ms)=s.now_ms().checked_add(1){report_refusal(ui, s.inject(SimulationInput::Channel{channel,value,at_ms}));}})>{label}</button>}).collect_view()}<button disabled=move||ui.inspection_active() on:click=move |_|ui.simulate_accepted(|s|{let at_ms=s.now_ms().saturating_sub(1);report_refusal(ui, s.inject(SimulationInput::Channel{channel,value:1.,at_ms}));})>"Inject backdated"</button><button disabled=move||ui.inspection_active() on:click=move |_|ui.simulate_accepted(|s|{if let Some(at_ms)=s.now_ms().checked_add(1){report_refusal(ui, s.inject(SimulationInput::Fault{sensor:dashboard_core::samples::SensorId::from_channel(channel),quality:dashboard_core::samples::Quality::TransportError,at_ms}));}})>"Source fault"</button></div>
                     <small>{move||ui.editor.with(|e|{let d=definition(e.preview().config().sources[channel.index()].definition);format!("Configured catalogue: {} · {} · {:?}; synthetic values are not decoded ECU replies",d.name,d.interpretation,d.unavailable)})}</small>
                 </details>
             }).collect_view()}</div>
             <label class="field"><span>"Inspect shared history"</span><select aria-label="Simulation channel" on:change=move|e|{if let Ok(i)=event_target_value(&e).parse::<usize>()&&let Some(c)=Channel::ALL.get(i){ui.dock.channel.set(*c);}}>{Channel::ALL.into_iter().map(|c|view!{<option value=c.index().to_string()>{c.label()}</option>}).collect_view()}</select></label>
             <output aria-label="History gaps and duration">{move||sim.with(|s|{let c=ui.dock.channel.get();let snapshot=s.snapshot();let h=snapshot.sensor(dashboard_core::samples::SensorId::from_channel(c)).history();format!("{} · {} s · {} / 60 filled buckets; gaps remain blank",c.label(),h.duration_seconds(),h.count())})}</output>
-            <ul aria-label="Accepted warning episode state">{move||sim.with(|s|{let snap=s.snapshot();s.config().config().widgets.iter().enumerate().filter(|(_,w)|w.warning.enabled).map(|(i,w)|{let e=snap.warning_eligibility(dashboard_core::alarms::RuleIndex::new(i).unwrap(),s.now_ms());let witness=match s.warning_fixture(i){WarningFixture::Available(witness)=>format!("witness {}", witness.value),WarningFixture::Unavailable(reason)=>format!("Unavailable: {reason}"),WarningFixture::Disabled=>"Disabled".into()};view!{<li>{format!("Accepted {} · {} · {}{}{}",w.label,e.label(),witness,if e.snoozed{" · SNOOZED"}else{""},if e.latched{" · LATCHED"}else{""})}</li>}}).collect_view()})}</ul>
+            <ul aria-label="Accepted warning episode state">{move||sim.with(|s|{let snap=s.snapshot();s.config().config().widgets.iter().enumerate().filter(|(_,w)|w.warning.enabled).map(|(i,w)|{let e=snap.warning_eligibility(dashboard_core::alarms::RuleIndex::new(i).unwrap(),s.now_ms());let witness=match s.warning_fixture(i){WarningFixture::Available(witness)=>format!("witness {}", witness.value),WarningFixture::Unavailable(reason)=>format!("Unavailable: {reason}"),WarningFixture::Disabled=>"Disabled".into()};view!{<li>{format!("Accepted {} · {} · {}{}{}",w.label,e.label(),witness,if e.attention_gate == dashboard_core::warning_state::Attention::Snoozed{" · SNOOZED"}else{""},if e.latched{" · LATCHED"}else{""})}</li>}}).collect_view()})}</ul>
             <output aria-label="Warning acknowledgment state">{move||sim.with(|s|if let Some(dashboard_core::popup::Popup::Warnings(_,feedback))=s.session().popup(){feedback.label()}else if s.pending_warning_command().is_some(){"ACK PENDING"}else{"No accepted warning acknowledgment pending"})}</output>
         </section>
     }

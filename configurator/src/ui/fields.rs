@@ -118,7 +118,7 @@ fn DiagnosticFocus(
         ui.editor.with(|e| {
             match e.json_draft().map(|d| d.state()) {
                 Some(dashboard_configurator::json_draft::JsonState::SyntaxError { line, column, .. }) => {
-                    Some((*line, *column))
+                    Some((line, column))
                 }
                 _ => None,
             }

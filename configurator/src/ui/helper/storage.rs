@@ -33,7 +33,7 @@ fn Panel(
         <div class="helper-actions"><button disabled=move ||operation_unavailable(ui) on:click=move |_|send(ui,Action::Storage)>"Refresh build storage"</button></div>
         {move ||ui.helper.view.with(|v|v.storage.clone()).map(|storage| {
             let message=storage.explanation().to_string();
-            view! {<p class="build-note" role="status">{message}</p>{if let BuildStorageView::Ready(report)=storage {
+            view! {<p class="build-note" role="status">{message}</p>{if let Ok(report)=storage.report() {
                 let bytes=report.attempts.iter().map(|a|a.bytes).sum::<u64>();
                 Some(view! {<p>{format!("{} attempts · {:.1} MiB retained",report.attempts.len(),bytes as f64/1048576.0)}</p>
                     {report.attempts.iter().map(|attempt| {

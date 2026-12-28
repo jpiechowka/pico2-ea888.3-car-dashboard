@@ -1,5 +1,6 @@
 //! Exact shared framebuffer rendering with explicitly synthetic inputs.
 
+#![cfg_attr(doc, doc = include_str!("playback/examples/preview-storage.md"))]
 use core::fmt;
 
 use dashboard_config::startup_asset::Asset;
@@ -240,6 +241,9 @@ impl fmt::Debug for Preview {
     /// # Errors
     ///
     /// Return the first formatting error from `f`.
+    ///
+    /// A fresh preview has no samples or pending display transfer. See
+    /// [`preview_defaults_isolate_invalid_drafts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
     #[inline]
     fn fmt(
         &self,
@@ -255,6 +259,9 @@ impl fmt::Debug for Preview {
 
 impl Default for Preview {
     /// Returns a newly allocated empty appearance preview.
+    ///
+    /// A fresh preview has no samples or pending display transfer. See
+    /// [`preview_defaults_isolate_invalid_drafts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
     #[inline]
     fn default() -> Self { Self::new() }
 }
@@ -822,7 +829,7 @@ impl Preview {
                 .sources
                 .iter()
                 .zip(&config.config().sources)
-                .zip(previous.sensors.iter().zip(&mut snapshot.sensors))
+                .zip(previous.sensors().iter().zip(snapshot.sensors_mut()))
             {
                 if before == current {
                     new.retain_extrema_from(retained);

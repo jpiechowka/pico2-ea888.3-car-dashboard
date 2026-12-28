@@ -19,9 +19,12 @@ use dashboard_configurator::json_draft::JsonState;
 
 #[test]
 /// Equal-text input and parse completion advance draft projection without changing accepted identity or history.
-fn draft_projection_tracks_equal_text_and_parse_phase_without_accepted_mutation() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn draft_projection_tracks_equal_text_and_parse_phase_without_accepted_mutation() -> Result<(), EditorError> {
     use dashboard_configurator::json_draft::JsonPhase;
-    let mut editor = Editor::default();
+    let mut editor = Editor::try_default()?;
     let stamp = editor.stamp();
     let key = editor.accepted_config_key();
     let handle = editor.open_json().unwrap();
@@ -59,6 +62,7 @@ fn draft_projection_tracks_equal_text_and_parse_phase_without_accepted_mutation(
         editor.json_draft().unwrap().projection().phase(),
         JsonPhase::SyntaxError
     );
+    Ok(())
 }
 
 #[test]
@@ -97,8 +101,11 @@ fn parse_text(
 
 #[test]
 /// Opening JSON preserves export authority; even identical typed text requires apply or discard before export.
-fn opening_is_clean_but_the_first_identical_keystroke_blocks_export_until_discard() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn opening_is_clean_but_the_first_identical_keystroke_blocks_export_until_discard() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     let before = editor.stamp();
     let bytes = editor.export_binary().unwrap();
     let draft = editor.open_json().unwrap();
@@ -116,12 +123,16 @@ fn opening_is_clean_but_the_first_identical_keystroke_blocks_export_until_discar
     editor.discard_json().unwrap();
     assert_eq!(editor.stamp(), before);
     assert_eq!(editor.export_binary().unwrap(), bytes);
+    Ok(())
 }
 
 #[test]
 /// Semantic and syntax errors retain inspectable draft diagnostics while preserving accepted configuration and history.
-fn semantic_invalid_and_syntax_invalid_candidates_do_not_replace_accepted_state() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn semantic_invalid_and_syntax_invalid_candidates_do_not_replace_accepted_state() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     let bytes = editor.export_binary().unwrap();
     let json = editor.export_json().unwrap();
     parse_text(&mut editor, json.replacen("\"decimals\":2", "\"decimals\":255", 1));
@@ -142,12 +153,16 @@ fn semantic_invalid_and_syntax_invalid_candidates_do_not_replace_accepted_state(
     assert!(editor.apply_json().is_err());
     editor.discard_json().unwrap();
     assert_eq!(editor.export_binary().unwrap(), bytes);
+    Ok(())
 }
 
 #[test]
 /// Parse completion rejects handles from earlier text, discarded transactions, and another editor owner.
-fn parse_tokens_track_each_keystroke_transaction_and_editor_owner() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn parse_tokens_track_each_keystroke_transaction_and_editor_owner() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     let text = editor.export_json().unwrap();
     let draft = editor.open_json().unwrap();
     let old = editor.set_json_text(draft, text.clone()).unwrap();
@@ -158,15 +173,19 @@ fn parse_tokens_track_each_keystroke_transaction_and_editor_owner() {
     let draft = editor.open_json().unwrap();
     let newer = editor.set_json_text(draft, text.clone()).unwrap();
     assert_eq!(editor.finish_json_parse(current), Err(EditorError::StaleToken));
-    let mut replacement = Editor::default();
+    let mut replacement = Editor::try_default()?;
     parse_text(&mut replacement, text);
     assert_eq!(replacement.finish_json_parse(newer), Err(EditorError::StaleToken));
+    Ok(())
 }
 
 #[test]
 /// Discarding typed JSON does not revive import or prepared-save authority captured before typing.
-fn typing_retires_existing_import_and_prepared_save_even_after_discard() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn typing_retires_existing_import_and_prepared_save_even_after_discard() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     let bytes = editor.export_binary().unwrap();
     let text = editor.export_json().unwrap();
     let import = editor.begin_import().unwrap();
@@ -196,12 +215,16 @@ fn typing_retires_existing_import_and_prepared_save_even_after_discard() {
         editor.acknowledge_save(save.token(), Ok(())),
         Err(EditorError::StaleToken)
     );
+    Ok(())
 }
 
 #[test]
 /// An accepted import invalidates the old clean JSON handle and its delayed parser completion.
-fn accepted_import_retires_clean_json_handles_and_parse_callbacks() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn accepted_import_retires_clean_json_handles_and_parse_callbacks() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     let text = editor.export_json().unwrap();
     let handle = editor.open_json().unwrap();
     let token = editor.begin_import().unwrap();
@@ -210,12 +233,16 @@ fn accepted_import_retires_clean_json_handles_and_parse_callbacks() {
         Ok(editor.revision())
     );
     assert_eq!(editor.set_json_text(handle, text), Err(EditorError::StaleToken));
+    Ok(())
 }
 
 #[test]
 /// The exact byte limit is accepted; multibyte overflow preserves current text and parser authority.
-fn utf8_limit_rejects_overflow_without_accepting_text_or_retiring_the_current_parse() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn utf8_limit_rejects_overflow_without_accepting_text_or_retiring_the_current_parse() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     let text = editor.export_json().unwrap();
     let mut exact = text.clone();
     exact.push_str(&" ".repeat(MAX_JSON_BYTES - exact.len()));
@@ -230,13 +257,17 @@ fn utf8_limit_rejects_overflow_without_accepting_text_or_retiring_the_current_pa
     assert_eq!(editor.apply_json(), Ok(editor.revision()));
     assert_eq!(editor.preview().config(), &default_config());
     assert_eq!(editor.history_len(), (1, 0));
+    Ok(())
 }
 
 #[test]
 /// Apply creates one undo entry, distinguishes accepted revision from content identity, and reparses current text
 /// before admission.
-fn apply_is_one_atomic_undo_entry_and_reparses_the_current_text() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn apply_is_one_atomic_undo_entry_and_reparses_the_current_text() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     let before = editor.export_binary().unwrap();
     let json = editor.export_json().unwrap();
     parse_text(
@@ -270,13 +301,17 @@ fn apply_is_one_atomic_undo_entry_and_reparses_the_current_text() {
     assert!(editor.apply_json().is_err());
     assert!(editor.has_pending_json());
     assert_eq!(editor.history_len(), (1, 0));
+    Ok(())
 }
 
 #[test]
 /// Pending JSON blocks visual edits, selection, history, imports, pointer sessions, save and export without advancing
 /// accepted state.
-fn all_public_visual_and_persistence_actions_recheck_pending_json() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn all_public_visual_and_persistence_actions_recheck_pending_json() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     let text = editor.export_json().unwrap();
     let field = editor.field_token();
     parse_text(&mut editor, text);
@@ -309,16 +344,20 @@ fn all_public_visual_and_persistence_actions_recheck_pending_json() {
     assert_eq!(editor.export_binary(), Err(EditorError::JsonPending));
     assert_eq!(editor.stamp(), stamp);
     assert_eq!(editor.history_len(), (0, 0));
+    Ok(())
 }
 
 #[test]
 /// Inspection checks candidate indices, reports duplicate parent identity, and expires when the draft is discarded.
-fn semantic_inspection_checks_exact_candidate_indices_and_duplicate_parent_view_ids() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn semantic_inspection_checks_exact_candidate_indices_and_duplicate_parent_view_ids() -> Result<(), EditorError> {
     let mut large = default_config();
     large.widgets[7].display.decimals = 255;
     let report = dashboard_configurator::diagnostic::collect_candidate(&large);
     let old_location = report.issues[0].location;
-    let mut editor = Editor::default();
+    let mut editor = Editor::try_default()?;
     let mut small = default_config();
     small.widgets.truncate(1);
     small.views.push(small.views[0].clone()).unwrap();
@@ -339,12 +378,16 @@ fn semantic_inspection_checks_exact_candidate_indices_and_duplicate_parent_view_
     assert!(!editor.inspect(target).unwrap().id_lookup_unambiguous);
     editor.discard_json().unwrap();
     assert_eq!(editor.inspect(target), Err(EditorError::StaleToken));
+    Ok(())
 }
 
 #[test]
 /// JSON inspection of an invalid raw draft cannot edit text and its handle stays stale after raw repair.
-fn visual_raw_inspection_is_read_only_and_needs_a_fresh_transaction_after_repair() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn visual_raw_inspection_is_read_only_and_needs_a_fresh_transaction_after_repair() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     assert_eq!(
         editor.set_raw(editor.field_token(), RawField::ViewName(1), "".into()),
         Ok(editor.revision())
@@ -366,13 +409,17 @@ fn visual_raw_inspection_is_read_only_and_needs_a_fresh_transaction_after_repair
     let fresh = editor.open_json().unwrap();
     assert!(!editor.json_draft().unwrap().is_read_only());
     assert!(editor.set_json_text(fresh, "{}".into()).is_ok());
+    Ok(())
 }
 
 #[test]
 /// Duplicate widget IDs remain inspectable by candidate position without selection changes; new text retires the
 /// target.
-fn indexed_inspection_of_duplicate_ids_is_read_only_and_stales_on_new_text() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn indexed_inspection_of_duplicate_ids_is_read_only_and_stales_on_new_text() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     let mut config = default_config();
     config.widgets[1].id = config.widgets[0].id;
     let text = serde_json::to_string(&config).unwrap();
@@ -401,12 +448,16 @@ fn indexed_inspection_of_duplicate_ids_is_read_only_and_stales_on_new_text() {
             .is_some_and(|draft| draft.is_current_parse(parse_token))
     );
     assert_eq!(editor.inspect(target), Err(EditorError::StaleToken));
+    Ok(())
 }
 
 #[test]
 /// Raw-field inspection preserves invalid text, accepted revision, selection and history, then expires on discard.
-fn raw_inspection_resolves_another_invalid_field_without_selecting_or_accepting_it() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn raw_inspection_resolves_another_invalid_field_without_selecting_or_accepting_it() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     assert_eq!(
         editor.select(Selection {
             view: 1,
@@ -431,13 +482,17 @@ fn raw_inspection_resolves_another_invalid_field_without_selecting_or_accepting_
     assert_eq!(editor.raw_fields()[0].text, "bad");
     assert_eq!(editor.discard_raw(), Ok(editor.revision()));
     assert_eq!(editor.inspect(target), Err(EditorError::StaleToken));
+    Ok(())
 }
 
 #[test]
 /// Current-schema parsing rejects duplicate or unknown fields, wrong versions, trailing values, oversize bytes and
 /// nested invalid documents.
-fn strict_current_parser_preserves_duplicate_unknown_version_and_size_checks() {
-    let text = Editor::default().export_json().unwrap();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn strict_current_parser_preserves_duplicate_unknown_version_and_size_checks() -> Result<(), EditorError> {
+    let text = Editor::try_default()?.export_json().unwrap();
     assert_eq!(parse_current_json_candidate(text.as_bytes()).unwrap(), default_config());
     let version_field = format!("\"version\":{VERSION}");
     for bad in [
@@ -490,4 +545,5 @@ fn strict_current_parser_preserves_duplicate_unknown_version_and_size_checks() {
             Err(ConfigError::Json { .. })
         ));
     }
+    Ok(())
 }

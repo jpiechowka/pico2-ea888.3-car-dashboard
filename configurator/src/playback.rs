@@ -1,5 +1,6 @@
 //! Deterministic single-owner adapter for the same gestures and dispatcher as firmware.
 //! Presentation completion is synthetic; this module does not render screen pixels.
+#![cfg_attr(doc, doc = include_str!("playback/examples/producer.md"))]
 use alloc::sync::Arc;
 use core::num::NonZeroUsize;
 use core::sync::atomic::{AtomicUsize, Ordering};
@@ -184,6 +185,9 @@ impl fmt::Debug for ControlSimulator {
     /// # Errors
     ///
     /// Return the first formatting error from `f`.
+    ///
+    /// The default accepted document starts with a valid synthetic source. See
+    /// [`preview_defaults_isolate_invalid_drafts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
     #[inline]
     fn fmt(
         &self,
@@ -803,7 +807,7 @@ impl ControlSimulator {
                 .backlight_mut()
                 .frame_unchanged(self.simulation.now_ms);
         }
-        self.simulation.prepare(effects.view_changed);
+        self.simulation.prepare(effects.navigation.view);
         if was_startup && !self.simulation.startup_active() {
             self.gestures.suppress_held();
         }
@@ -1336,7 +1340,7 @@ impl ControlSimulator {
             SimulationInput::Channel { channel, value, at_ms } => {
                 let Some(sequence) = self
                     .snapshot()
-                    .metadata
+                    .metadata()
                     .get(channel.index())
                     .and_then(|meta| meta.sequence.checked_add(1))
                 else {
@@ -1572,7 +1576,7 @@ mod lifecycle_limits {
         let sim = ControlSimulator::with_source(config, None);
         let preview = Preview::new();
         let token = FrameToken {
-            buffer: BufferId::A,
+            buffer: BufferId::First,
             sequence: 1,
         };
         check!(preview.pending_pixels(&sim, token).is_none());
@@ -1603,7 +1607,7 @@ mod lifecycle_limits {
         check_eq!(sim.source_key(), None);
         let mut preview = Preview::new();
         let token = FrameToken {
-            buffer: BufferId::A,
+            buffer: BufferId::First,
             sequence: 1,
         };
         check_eq!(

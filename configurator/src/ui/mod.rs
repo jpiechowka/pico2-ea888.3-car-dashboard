@@ -74,6 +74,7 @@ use dashboard_configurator::events::{Category, EventStore};
 use dashboard_configurator::field_registry::{FieldId, FieldKey, FieldTarget, Registry, TargetOwner};
 use dashboard_configurator::resources::{ResourceCache, ResourceReport};
 use dashboard_configurator::workspace::{Command, GroupId, Workspace, WorkspaceState};
+use leptos::either::Either;
 use leptos::leptos_dom::helpers::{event_target_checked, event_target_value};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -760,13 +761,49 @@ impl Ui {
     }
 }
 
+/// Validated startup state before opening the current project store.
+struct RestoredDraft {
+    /// A fully admitted editor with a unique callback owner.
+    editor: Editor,
+    /// Legacy read or migration message, empty on an ordinary start.
+    notice: String,
+    /// Observed envelope for conflict detection, including invalid data.
+    saved: Option<String>,
+    /// Original read outcome for diagnostics.
+    status: Result<(), StorageIssue>,
+}
+
 /// Returns the mounted Studio editor with restored browser preferences/projects,
-/// persistent preview and explicit helper controls. Registers owned listeners/timers
+/// persistent preview and explicit helper controls. A failed initialization offers a fresh page load
+/// without installing editor callbacks or changing storage. Registers owned listeners/timers
 /// and cleanup; native helper connection, device operations and flashing require actions.
 #[component]
 fn Studio() -> impl IntoView {
     let mount_started = now();
-    let (editor, initial_notice, saved_bytes, draft_storage) = io::restore();
+    let RestoredDraft {
+        editor,
+        notice: initial_notice,
+        saved: saved_bytes,
+        status: draft_storage,
+    } = match io::restore() {
+        Ok(draft) => draft,
+        Err(error) => {
+            let reason = match error {
+                EditorError::CounterExhausted => {
+                    "This page has run out of editor identities. Reload to start a new session."
+                }
+                _ => "The built-in dashboard failed validation. Reload Studio or install a corrected build.",
+            };
+            return Either::Left(view! {
+                <main role="alert">
+                    <h1>"Studio could not start"</h1>
+                    <p>{reason}</p>
+                    <p>"No saved projects or drafts were changed."</p>
+                    <a href="./">"Reload Studio"</a>
+                </main>
+            });
+        }
+    };
     let (workspace, preference_notice, preference_storage) = workspaces::restore();
     let (presets, preset_storage) = io::restore_presets();
     let dock = PreviewDockState::new(&editor);
@@ -853,7 +890,7 @@ fn Studio() -> impl IntoView {
         storage_listener.remove();
         io::cancel_presets(ui);
     });
-    view! {
+    Either::Right(view! {
         <div class="studio" on:pointermove=move |e| stage::drag_move(ui, e)
             on:pointerup=move |e| stage::drag_end(ui,e) on:pointercancel=move |e| {stage::cancel_event(ui,e);simulation::cancel(ui);}
             on:lostpointercapture=move |e| {stage::cancel_event(ui,e);simulation::cancel(ui);}
@@ -872,7 +909,7 @@ fn Studio() -> impl IntoView {
             <div class="notice" role="status" hidden=move || ui.notice.get().is_empty()><span>{move || ui.notice.get()}</span><button aria-label="Dismiss notice" on:click=move |_| ui.notice.set(String::new())>"×"</button></div>
             {widget_menu::popup(ui)}
         </div>
-    }
+    })
 }
 
 /// Return `ui`'s project actions, command palette and live display dimensions.

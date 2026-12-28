@@ -75,7 +75,10 @@ fn hold_repairs_preserve_rejected_bindings_and_stale_tokens_are_blocked() {
 
 #[test]
 /// Illegal dwell, reserved Y hold, screen actions and unreachable routes remain repairable but cannot serialize.
-fn every_rejected_control_kind_can_be_repaired_and_never_serialized() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn every_rejected_control_kind_can_be_repaired_and_never_serialized() -> Result<(), EditorError> {
     let mut maps = Vec::new();
     let mut map = ControlMap {
         hold_ms: 399,
@@ -99,7 +102,7 @@ fn every_rejected_control_kind_can_be_repaired_and_never_serialized() {
     map.screens[0].buttons[1].hold = ControlAction::None;
     maps.push(map);
     for map in maps {
-        let mut editor = Editor::default();
+        let mut editor = Editor::try_default()?;
         assert!(editor.apply(Edit::SetControls(map)).is_err());
         assert_eq!(editor.editing_config().controls, map);
         assert!(editor.export_json().is_err());
@@ -111,12 +114,16 @@ fn every_rejected_control_kind_can_be_repaired_and_never_serialized() {
         );
         assert!(!editor.has_invalid_draft());
     }
+    Ok(())
 }
 
 #[test]
 /// Map/hold repairs preserve unrelated raw warning failures; final repair admits all changes in one history step.
-fn mapping_repairs_preserve_unrelated_invalid_edits_and_explain_parse_blockers() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn mapping_repairs_preserve_unrelated_invalid_edits_and_explain_parse_blockers() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     assert_eq!(
         editor.set_raw(editor.field_token(), RawField::WarningPageMilliseconds, "bad".into()),
         Ok(editor.revision())
@@ -180,12 +187,16 @@ fn mapping_repairs_preserve_unrelated_invalid_edits_and_explain_parse_blockers()
         editor.preview().config().controls.screens[0].buttons[0].tap,
         ControlAction::CycleFps
     );
+    Ok(())
 }
 
 #[test]
 /// Repair can add existing fields to a rejected map, while missing IDs leave its draft unchanged.
-fn rejected_map_allows_new_existing_fields_but_rejects_missing_targets() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn rejected_map_allows_new_existing_fields_but_rejects_missing_targets() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     assert_eq!(
         editor.set_raw(editor.field_token(), RawField::WarningPageMilliseconds, "0".into()),
         Ok(editor.revision())
@@ -221,12 +232,16 @@ fn rejected_map_allows_new_existing_fields_but_rejects_missing_targets() {
     );
     assert_eq!(editor.preview().config().controls, map);
     assert!(editor.export_binary().is_ok());
+    Ok(())
 }
 
 #[test]
 /// Repairing warning text or hold time preserves separate invalid map/fuel settings until those are repaired.
-fn retained_raw_repair_does_not_drop_another_rejected_setting() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn retained_raw_repair_does_not_drop_another_rejected_setting() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     assert_eq!(
         editor.set_raw(editor.field_token(), RawField::WarningPageMilliseconds, "0".into()),
         Ok(editor.revision())
@@ -251,7 +266,7 @@ fn retained_raw_repair_does_not_drop_another_rejected_setting() {
     assert_eq!(editor.preview().config(), &default_config());
 
     // A distinct typed rejection also survives control and hold-text repairs.
-    let mut editor = Editor::default();
+    let mut editor = Editor::try_default()?;
     assert!(
         editor
             .apply(Edit::SetFuel(Fuel::Stoichiometric { ratio: 0.0 }))
@@ -277,16 +292,20 @@ fn retained_raw_repair_does_not_drop_another_rejected_setting() {
     );
     assert!(!editor.has_invalid_draft());
     assert_eq!(editor.preview().config().fuel, Fuel::Stoichiometric { ratio: 14.7 });
+    Ok(())
 }
 
 #[test]
 /// Frozen v1/v2 imports acquire current default controls; undo restores the pre-import customized map.
-fn historical_imports_receive_default_controls_in_the_editor() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn historical_imports_receive_default_controls_in_the_editor() -> Result<(), EditorError> {
     for bytes in [
         include_bytes!("../../crates/dashboard-config/tests/fixtures/v1-default.json").as_slice(),
         include_bytes!("../../crates/dashboard-config/tests/fixtures/v2-default.json").as_slice(),
     ] {
-        let mut editor = Editor::default();
+        let mut editor = Editor::try_default()?;
         let map = ControlMap {
             hold_ms: 1000,
             ..ControlMap::default()
@@ -301,6 +320,7 @@ fn historical_imports_receive_default_controls_in_the_editor() {
         assert_eq!(editor.undo(), Ok(editor.revision()));
         assert_eq!(editor.editing_config().controls, map);
     }
+    Ok(())
 }
 #[test]
 /// Callback ownership rejects another source, retired generations and absent source identity, while recapture works.
@@ -321,10 +341,13 @@ fn callback_lifecycle_retires_hidden_cleanup_and_source_changed_work() {
 
 #[test]
 /// Actual accepted editor identity invalidates a callback even before its reactive simulator source updates.
-fn callback_admission_rejects_changed_editor_before_reactive_source_sync() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn callback_admission_rejects_changed_editor_before_reactive_source_sync() -> Result<(), EditorError> {
     use dashboard_configurator::editor::{Edit, Editor};
     use dashboard_configurator::simulator::{CallbackGate, ControlSimulator};
-    let mut editor = Editor::default();
+    let mut editor = Editor::try_default()?;
     let sim = ControlSimulator::new(editor.preview().clone());
     let gate = CallbackGate::new();
     let token = gate
@@ -334,6 +357,7 @@ fn callback_admission_rejects_changed_editor_before_reactive_source_sync() {
     // The actual Editor changed; the reactive source observer has not run yet.
     assert_eq!(editor.apply(Edit::SetReducedMotion(true)), Ok(editor.revision()));
     assert!(!gate.is_current_for_editor(token, sim.source_key(), editor.accepted_config_key()));
+    Ok(())
 }
 
 #[test]
@@ -378,7 +402,7 @@ fn rejected_visible_utf8_text_cannot_dispatch_previous_channel_or_reset_value() 
         assert!(sim.acknowledge_reset_token(text.parse().unwrap()));
     }
     assert_eq!(sim.pending_reset_token(), Some(token));
-    assert_eq!(sim.snapshot().reset_generation, 0);
+    assert_eq!(sim.snapshot().reset_generation(), 0);
     assert!(ack.observe(&token.to_string()));
     assert!(sim.acknowledge_reset_token(ack.admitted().unwrap().parse().unwrap()));
 }

@@ -19,7 +19,10 @@ if let Some(request) = first {
         Err(8_u8),
         "caller still owns this handle"
     );
-    queue.completion = Some(6_u8);
+    assert!(queue.gate().capture(None).is_none(), "no source");
+    assert!(queue.completion_mut().is_none(), "completion starts vacant");
+    *queue.completion_mut() = Some(6_u8);
+    assert!(queue.has_completion(), "completion installed");
     let mut cancelled = Vec::new();
     queue.retire(|handle| cancelled.push(handle));
     assert_eq!(cancelled, [6_u8, 7_u8], "both installed handles released");

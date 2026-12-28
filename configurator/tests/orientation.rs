@@ -18,8 +18,11 @@ use dashboard_configurator::editor::*;
 
 #[test]
 /// Default shape change repacks positions while preserving widget order/settings and exact complete-project undo.
-fn default_repack_preserves_order_settings_and_exact_history() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn default_repack_preserves_order_settings_and_exact_history() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     let original = editor
         .export_project(dashboard_config_tools::project::ExportMode::Complete)
         .unwrap();
@@ -46,12 +49,16 @@ fn default_repack_preserves_order_settings_and_exact_history() {
     );
     assert_eq!(editor.redo(), Ok(editor.revision()));
     assert_eq!(editor.preview().config().orientation, Orientation::Portrait);
+    Ok(())
 }
 
 #[test]
 /// Explicit landscape views ignore default portrait changes, and mounting inversion keeps placement unchanged.
-fn explicit_override_is_unchanged_and_flip_does_not_repack() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn explicit_override_is_unchanged_and_flip_does_not_repack() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     assert_eq!(
         editor.apply(Edit::SetViewOrientation {
             id: 1,
@@ -73,6 +80,7 @@ fn explicit_override_is_unchanged_and_flip_does_not_repack() {
         Ok(editor.revision())
     );
     assert_eq!(editor.preview().config().widgets, before);
+    Ok(())
 }
 
 #[test]
@@ -243,9 +251,12 @@ fn every_admissible_span_multiset_fits_both_shapes() {
 
 #[test]
 /// Rejected rendering preserves prior pixels/geometry until a successful portrait render publishes both.
-fn published_pixels_and_rejected_render_keep_their_own_geometry() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn published_pixels_and_rejected_render_keep_their_own_geometry() -> Result<(), EditorError> {
     use dashboard_configurator::preview::{Preview, PreviewOptions};
-    let mut e = Editor::default();
+    let mut e = Editor::try_default()?;
     let mut p = Preview::new();
     assert_eq!(
         p.render(e.preview(), 1, PreviewOptions::default()).map(<[u8]>::len),
@@ -263,14 +274,18 @@ fn published_pixels_and_rejected_render_keep_their_own_geometry() {
     );
     assert_eq!(p.geometry(), Geometry::Portrait);
     assert_eq!(p.rgba().len(), 320 * 240 * 4);
+    Ok(())
 }
 
 #[test]
 /// Diagnostic rendering uses the rejected portrait candidate geometry so last-row widgets remain inspectable.
-fn invalid_portrait_draft_projects_candidate_geometry() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn invalid_portrait_draft_projects_candidate_geometry() -> Result<(), EditorError> {
     use dashboard_configurator::diagnostic::Draft;
     use dashboard_configurator::preview::{Preview, PreviewOptions};
-    let e = Editor::default();
+    let e = Editor::try_default()?;
     let mut p = Preview::new();
     let mut raw = e.preview().config().clone();
     raw.orientation = Orientation::Portrait;
@@ -287,6 +302,7 @@ fn invalid_portrait_draft_projects_candidate_geometry() {
     );
     assert_eq!(p.geometry(), Geometry::Portrait);
     assert!(p.rgb565()[246 * 240 * 2..].iter().any(|&b| b != 0));
+    Ok(())
 }
 
 #[test]
@@ -308,7 +324,7 @@ fn pending_pixels_keep_shape_through_startup_transition() {
     sim.restart_project(&project).unwrap();
     let mut preview = Preview::new();
     let token = FrameToken {
-        buffer: BufferId::A,
+        buffer: BufferId::First,
         sequence: 1,
     };
     assert_eq!(
@@ -403,11 +419,14 @@ fn ambiguous_repack_inputs_are_rejected_without_mutation() {
 #[test]
 /// Renamed invalid JSON candidate views remain visible in portrait inspection without changing accepted boot view or
 /// text.
-fn renamed_invalid_candidate_keeps_its_portrait_view_and_widgets() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn renamed_invalid_candidate_keeps_its_portrait_view_and_widgets() -> Result<(), EditorError> {
     use dashboard_configurator::diagnostic::Draft;
     use dashboard_configurator::preview::{Preview, PreviewOptions};
     use dashboard_configurator::simulator::ControlSimulator;
-    let mut accepted = Editor::default();
+    let mut accepted = Editor::try_default()?;
     let mut config = accepted.preview().config().clone();
     config.views[0].id = 99;
     config.views[0].orientation = Some(Orientation::Portrait);
@@ -455,4 +474,5 @@ fn renamed_invalid_candidate_keeps_its_portrait_view_and_widgets() {
     assert!(accepted.export_binary().is_err());
     assert_eq!(accepted.json_draft().unwrap().text(), text);
     assert_eq!(accepted.preview().config().boot_view, 1);
+    Ok(())
 }

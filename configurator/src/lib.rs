@@ -44,6 +44,26 @@
 //! `stamp` tracks action provenance, `accepted_revision` tracks accepted state,
 //! and `accepted_config_key` tracks canonical configuration transitions for the
 //! persistent acquisition owner. They are distinct identities.
+//!
+//! # Examples
+//!
+//! ```rust
+//! use dashboard_configurator::editor::Editor;
+//! let initial = Editor::try_default();
+//! assert!(initial.is_ok(), "admitted project");
+//! if let Ok(editor) = initial {
+//!     assert_eq!(
+//!         editor.selection().view,
+//!         editor.preview().config().boot_view,
+//!         "boot view"
+//!     );
+//!     assert!(editor.export_binary().is_ok(), "ready for export");
+//! }
+//! ```
+
+#[cfg(test)]
+/// Construction, redaction and workspace ownership regressions.
+mod state_contracts;
 
 extern crate alloc;
 

@@ -77,7 +77,11 @@ fn exercise_runtime(config: &ValidatedConfig) {
         1
     );
     let acknowledged = owner.snapshot().warning_eligibility(rule, 1200);
-    assert!(acknowledged.acknowledged && acknowledged.snoozed && acknowledged.visible());
+    assert!(
+        acknowledged.acknowledged
+            && acknowledged.attention_gate == dashboard_core::warning_state::Attention::Snoozed
+            && acknowledged.visible()
+    );
 }
 
 #[test]
@@ -133,7 +137,10 @@ fn ordinary_exports_and_persisted_envelope_reach_current_boot_and_advanced_runti
 #[test]
 /// Frozen v1-v3 JSON/EAV imports migrate through saved envelopes to current default bytes and admitted boot
 /// acquisition.
-fn all_supported_legacy_json_and_binary_inputs_reach_current_boot_with_defaults() {
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn all_supported_legacy_json_and_binary_inputs_reach_current_boot_with_defaults() -> Result<(), EditorError> {
     for (format, bytes) in [
         (
             ImportFormat::Json,
@@ -160,7 +167,7 @@ fn all_supported_legacy_json_and_binary_inputs_reach_current_boot_with_defaults(
             include_bytes!("../../crates/dashboard-config/tests/fixtures/v3-default.eav").as_slice(),
         ),
     ] {
-        let mut editor = Editor::default();
+        let mut editor = Editor::try_default()?;
         let import = editor.begin_import().unwrap();
         assert_eq!(editor.complete_import(import, format, bytes), Ok(editor.revision()));
         let save = editor.begin_save().unwrap();
@@ -175,4 +182,5 @@ fn all_supported_legacy_json_and_binary_inputs_reach_current_boot_with_defaults(
         assert!(owner.ingest_batch([1., 90., 95., 80., 30., 700., 13.8, 1.], 1000));
         assert_eq!(owner.snapshot().value_at(SensorId::Boost, 1000), Some(1.));
     }
+    Ok(())
 }

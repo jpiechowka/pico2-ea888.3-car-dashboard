@@ -21,8 +21,11 @@ use dashboard_configurator::resources::*;
 #[test]
 /// Resource counts match actual JSON/EAV/saved-envelope bytes without changing save state; selection affects only
 /// envelope identity/size.
-fn actual_serializations_and_read_only_saved_envelope_share_bytes() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn actual_serializations_and_read_only_saved_envelope_share_bytes() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     let before_status = editor.save_status();
     let before_revision = editor.revision();
     let saved = editor.saved_envelope_json().unwrap();
@@ -54,12 +57,16 @@ fn actual_serializations_and_read_only_saved_envelope_share_bytes() {
     assert_eq!(editor.export_binary().unwrap(), eav);
     assert_ne!(selected.stamp, current.stamp);
     assert_ne!(selected.saved_bytes, current.saved_bytes);
+    Ok(())
 }
 
 #[test]
 /// Pending JSON hides current exportability even when editor stamp and cached accepted report remain unchanged.
-fn blocked_json_rechecks_readiness_even_with_unchanged_editor_stamp() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn blocked_json_rechecks_readiness_even_with_unchanged_editor_stamp() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     let mut cache = ResourceCache::default();
     let current = cache.inspect(&editor).unwrap().accepted.unwrap();
     let stamp = editor.stamp();
@@ -87,12 +94,16 @@ fn blocked_json_rechecks_readiness_even_with_unchanged_editor_stamp() {
         cache.inspect(&editor).unwrap().availability,
         ResourceAvailability::Current
     );
+    Ok(())
 }
 
 #[test]
 /// Invalid draft, active pointer and import block admission; storage failure leaves a valid exportable project.
-fn invalid_pointer_import_and_storage_failure_are_distinct() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn invalid_pointer_import_and_storage_failure_are_distinct() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     let mut cache = ResourceCache::default();
     assert_eq!(
         editor.set_raw(editor.field_token(), RawField::ViewName(1), "".into()),
@@ -126,6 +137,7 @@ fn invalid_pointer_import_and_storage_failure_are_distinct() {
         ResourceAvailability::Current
     );
     assert!(editor.export_binary().is_ok());
+    Ok(())
 }
 
 #[test]
@@ -219,8 +231,11 @@ fn maximum_counts_and_mixed_spans_use_actual_occupied_cells() {
 
 #[test]
 /// Source reports preserve catalogue evidence/unavailability and canonical units without claiming exact ECU support.
-fn source_catalogue_and_unit_basis_are_explicitly_unqualified() {
-    let editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn source_catalogue_and_unit_basis_are_explicitly_unqualified() -> Result<(), EditorError> {
+    let editor = Editor::try_default()?;
     let report = ResourceCache::default().inspect(&editor).unwrap().accepted.unwrap();
     assert_eq!(report.sources.len(), Channel::ALL.len());
     let water = &report.sources[Channel::Water.index()];
@@ -254,6 +269,7 @@ fn source_catalogue_and_unit_basis_are_explicitly_unqualified() {
     assert_eq!(boost_display_unit(true), "PSI");
     assert_eq!(report.stoich_ratio, editor.preview().stoich());
     assert_eq!(report.afr_for_lambda(1.0), report.stoich_ratio);
+    Ok(())
 }
 
 #[test]
@@ -412,8 +428,11 @@ fn gates() -> GateEvidence {
 #[test]
 /// Artifact matching requires live editor/session selection and all target measurements; equal bytes in another editor
 /// are stale.
-fn one_matcher_requires_complete_current_local_and_manifest_identity() {
-    let editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn one_matcher_requires_complete_current_local_and_manifest_identity() -> Result<(), EditorError> {
+    let editor = Editor::try_default()?;
     let selection = 1_u64;
     let opts = options();
     let current = CurrentEvidence {
@@ -446,14 +465,14 @@ fn one_matcher_requires_complete_current_local_and_manifest_identity() {
         match_artifact(&editor, &current, &captured, Some(&artifact)),
         ArtifactEvidenceState::Matching
     );
-    let replacement = Editor::default();
+    let replacement = Editor::try_default()?;
     assert_eq!(replacement.accepted_revision(), editor.accepted_revision());
     assert_eq!(replacement.export_binary().unwrap(), editor.export_binary().unwrap());
     assert_eq!(
         match_artifact(&replacement, &current, &captured, Some(&artifact)),
         ArtifactEvidenceState::Stale
     );
-    let mut blocked = Editor::default();
+    let mut blocked = Editor::try_default()?;
     let pointer = blocked.begin_pointer(1, PointerTarget::Widget(1)).unwrap();
     let blocked_capture = CapturedAttempt {
         stamp: blocked.stamp(),
@@ -480,13 +499,17 @@ fn one_matcher_requires_complete_current_local_and_manifest_identity() {
         match_artifact(&editor, &exhausted_selection, &captured, Some(&artifact)),
         ArtifactEvidenceState::Stale
     );
+    Ok(())
 }
 
 #[test]
 /// Each changed option/provenance/revision, missing target fact and failed/unknown gate independently invalidates a
 /// match.
-fn every_option_family_and_required_provenance_mismatch_is_stale() {
-    let editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn every_option_family_and_required_provenance_mismatch_is_stale() -> Result<(), EditorError> {
+    let editor = Editor::try_default()?;
     let selection = 1_u64;
     let opts = options();
     let current = CurrentEvidence {
@@ -712,6 +735,7 @@ fn every_option_family_and_required_provenance_mismatch_is_stale() {
             ArtifactEvidenceState::Stale
         );
     }
+    Ok(())
 }
 
 #[test]
@@ -737,8 +761,11 @@ fn helper_summaries_enter_only_the_existing_bounded_common_event_sink() {
 
 #[test]
 /// Resource occupancy tracks each resolved view grid and restores inherited geometry through undo.
-fn occupancy_reports_each_views_resolved_grid_after_override_and_undo() {
-    let mut editor = Editor::default();
+///
+/// # Errors
+/// Returns a default configuration or editor identity error during fixture setup.
+fn occupancy_reports_each_views_resolved_grid_after_override_and_undo() -> Result<(), EditorError> {
+    let mut editor = Editor::try_default()?;
     let mut cache = ResourceCache::default();
     assert_eq!(
         editor.apply(Edit::AddView {
@@ -762,4 +789,5 @@ fn occupancy_reports_each_views_resolved_grid_after_override_and_undo() {
         cache.inspect(&editor).unwrap().accepted.unwrap().views[1].geometry,
         Geometry::Landscape
     );
+    Ok(())
 }

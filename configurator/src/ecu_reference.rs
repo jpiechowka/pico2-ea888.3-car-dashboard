@@ -257,11 +257,11 @@ pub struct ReferenceState {
     /// At most 256 UTF-8 bytes; normalized only during search.
     query: String,
     /// Whether the most recent query replacement discarded a suffix.
-    pub truncated: bool,
+    truncated: bool,
     /// Category restriction, or all categories when absent.
-    pub section: Option<Section>,
+    section: Option<Section>,
     /// Status restriction, or all statuses when absent.
-    pub status: Option<Status>,
+    status: Option<Status>,
     /// Exact entry in the immutable catalogue. Absence denotes the first card.
     selected: Option<&'static Entry>,
 }
@@ -293,6 +293,92 @@ impl fmt::Debug for ReferenceState {
     }
 }
 impl ReferenceState {
+    /// Returns whether the last query exceeded the 256-byte search limit.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::ecu_reference::ReferenceState;
+    /// let mut state = ReferenceState::default();
+    /// state.set_query(&"a".repeat(257));
+    /// assert!(state.truncated(), "query capped");
+    /// ```
+    #[must_use = "Read the captured state."]
+    #[inline]
+    pub const fn truncated(&self) -> bool { self.truncated }
+
+    /// Returns the selected section filter, or None to include every section.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::ecu_reference::{ReferenceState, Section};
+    /// let mut state = ReferenceState::default();
+    /// assert!(state.section().is_none(), "no section filter");
+    /// state.set_section(Some(Section::Vehicle));
+    /// assert_eq!(state.section(), Some(Section::Vehicle), "selected filter");
+    /// ```
+    #[must_use = "Read the captured state."]
+    #[inline]
+    pub const fn section(&self) -> Option<Section> { self.section }
+
+    /// Restricts results to `section` without changing the open detail. None clears this filter.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::ecu_reference::{ReferenceState, Section};
+    /// let mut state = ReferenceState::default();
+    /// assert!(state.section().is_none(), "no section filter");
+    /// state.set_section(Some(Section::Vehicle));
+    /// assert_eq!(state.section(), Some(Section::Vehicle), "selected filter");
+    /// state.set_section(None);
+    /// assert!(state.section().is_none(), "filter cleared");
+    /// ```
+    #[inline]
+    pub const fn set_section(
+        &mut self,
+        section: Option<Section>,
+    ) {
+        self.section = section;
+    }
+
+    /// Returns the selected status filter, or None to include every status.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::ecu_reference::{ReferenceState, Status};
+    /// let mut state = ReferenceState::default();
+    /// assert!(state.status().is_none(), "no status filter");
+    /// state.set_status(Some(Status::Conflict));
+    /// assert_eq!(state.status(), Some(Status::Conflict), "selected filter");
+    /// ```
+    #[must_use = "Read the captured state."]
+    #[inline]
+    pub const fn status(&self) -> Option<Status> { self.status }
+
+    /// Restricts results to `status` without changing the open detail. None clears this filter.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::ecu_reference::{ReferenceState, Status};
+    /// let mut state = ReferenceState::default();
+    /// assert!(state.status().is_none(), "no status filter");
+    /// state.set_status(Some(Status::Conflict));
+    /// assert_eq!(state.status(), Some(Status::Conflict), "selected filter");
+    /// state.set_status(None);
+    /// assert!(state.status().is_none(), "filter cleared");
+    /// ```
+    #[inline]
+    pub const fn set_status(
+        &mut self,
+        status: Option<Status>,
+    ) {
+        self.status = status;
+    }
+
     /// Returns retained, possibly truncated query text without normalization.
     ///
     /// # Examples
@@ -321,7 +407,7 @@ impl ReferenceState {
     ///     255_usize,
     ///     "whole three-byte characters"
     /// );
-    /// assert!(state.truncated, "discarded final character");
+    /// assert!(state.truncated(), "discarded final character");
     /// ```
     #[inline]
     pub fn set_query(
@@ -416,7 +502,8 @@ impl ReferenceState {
     /// use dashboard_configurator::ecu_reference::{ReferenceState, Status};
     /// let mut state = ReferenceState::default();
     /// state.set_query("GEAR 210f");
-    /// state.status = Some(Status::Conflict);
+    /// assert!(state.status().is_none(), "no status filter");
+    /// state.set_status(Some(Status::Conflict));
     /// assert_eq!(
     ///     ReferenceState::results(&state).len(),
     ///     1_usize,

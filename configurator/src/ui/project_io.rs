@@ -421,7 +421,9 @@ pub(super) async fn browser_cases(ui: Ui) -> Result<(), JsValue> {
     let tx = db.transaction_with_str_and_mode(STORE, web_sys::IdbTransactionMode::Readwrite)?;
     drop(tx.object_store(STORE)?.put_with_key(&record, &CURRENT.into())?);
     settled(&tx).await?;
-    let snapshot = Editor::default().begin_save().unwrap();
+    let snapshot = Editor::try_default()
+        .and_then(|mut editor| editor.begin_save())
+        .map_err(|error| JsValue::from_str(&error_text(error)))?;
     let outcome = write(&db, ui, snapshot.token(), None, false, record.clone().into()).await?;
     if outcome != WriteOutcome::Stale {
         return Err("foreign token wrote project".into());

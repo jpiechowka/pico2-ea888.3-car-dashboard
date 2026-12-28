@@ -154,15 +154,20 @@ pub(super) fn reload_presets(ui: Ui) {
 /// Invalid/unavailable data falls back to defaults without overwriting storage. Migrates
 /// a bounded separate startup profile only when the envelope has no startup property.
 /// Legacy getItem reads allocate the browser string before codec bounds are checked.
-pub(super) fn restore() -> (Editor, String, Option<String>, Result<(), StorageIssue>) {
+///
+/// # Errors
+///
+/// Propagates identity exhaustion or default validation failure before any browser write.
+pub(super) fn restore() -> Result<RestoredDraft, EditorError> {
     let (mut editor, mut notice, saved, status) =
         match storage().and_then(|s| s.get_item(STORAGE_KEY).map_err(storage_error)) {
             Ok(Some(json)) => {
                 match Editor::from_saved_state(json.as_bytes()) {
                     Ok(editor) => (editor, String::new(), Some(json), Ok(())),
+                    Err(EditorError::CounterExhausted) => return Err(EditorError::CounterExhausted),
                     Err(_) => {
                         (
-                            Editor::default(),
+                            Editor::try_default()?,
                             "The browser draft is invalid or incompatible. Default view loaded; the old draft has not \
                              been overwritten."
                                 .into(),
@@ -172,10 +177,10 @@ pub(super) fn restore() -> (Editor, String, Option<String>, Result<(), StorageIs
                     }
                 }
             }
-            Ok(None) => (Editor::default(), String::new(), None, Ok(())),
+            Ok(None) => (Editor::try_default()?, String::new(), None, Ok(())),
             Err(failure) => {
                 (
-                    Editor::default(),
+                    Editor::try_default()?,
                     "Browser storage is unavailable. You can still export your configuration to a file.".into(),
                     None,
                     Err(StorageIssue::Failure(failure)),
@@ -199,7 +204,12 @@ pub(super) fn restore() -> (Editor, String, Option<String>, Result<(), StorageIs
         notice =
             "Earlier startup settings migrated into the complete project. Export .eavp for a portable backup.".into();
     }
-    (editor, notice, saved, status)
+    Ok(RestoredDraft {
+        editor,
+        notice,
+        saved,
+        status,
+    })
 }
 
 // web-sys 0.3.106 still gates Web Locks behind a global unstable flag. This
