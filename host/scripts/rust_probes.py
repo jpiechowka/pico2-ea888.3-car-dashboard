@@ -448,7 +448,9 @@ def prepare(directory: Path, inputs: Mapping[str, bytes]) -> str:
 def command(route: str) -> list[str]:
     """Use only the normal selector, offline resolution and diagnostic format."""
     if route == "fmt":
-        return ["cargo", "fmt", "--all", "--", "--check"]
+        # Rustfmt can prepend ANSI codes to diff markers on hosted Windows
+        # even with CARGO_TERM_COLOR=never. Keep the two-line check exact.
+        return ["cargo", "fmt", "--all", "--", "--check", "--color", "never"]
     if route == "test":
         return ["cargo", "test", "--offline", "--locked", "--doc"]
     if route == "example":

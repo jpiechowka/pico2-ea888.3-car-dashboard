@@ -531,6 +531,14 @@ def contracts(data: Record, crate: str, target: str, *, library: bool) -> list[C
                 methods[type_id].update(children(ident))
                 owner_ids.update((item, type_id) for item in methods[type_id])
 
+    def public_members(parent: int) -> Iterator[int]:
+        """Yield locally defined public members, including transitive re-exports."""
+        for member in children(parent):
+            if member in index and (
+                kinds[parent] == "trait" or index[member]["visibility"] == "public"
+            ):
+                yield member
+
     exported: set[int] = set()
     aliases: dict[int, set[str]] = defaultdict(set)
     pending = [root] if library else []
@@ -544,13 +552,22 @@ def contracts(data: Record, crate: str, target: str, *, library: bool) -> list[C
             dest = inner[current]["id"]
             if dest is not None:
                 child = integer_value(dest, "invalid re-export")
-                pending.append(child)
-                if not inner[current]["is_glob"]:
-                    aliases[child].add(string_value(inner[current]["name"], "invalid export alias"))
-        elif kind in {"module", "trait"}:
-            for child in children(current):
-                if child in index and (kind == "trait" or index[child]["visibility"] == "public"):
+                glob = inner[current]["is_glob"]
+                if type(glob) is not bool:
+                    raise ValueError("invalid rustdoc glob flag")
+                if glob and kinds.get(child) == "module":
+                    # pub use implementation::* exports its public members.
+                    # Only a separate public path exports the module itself.
+                    # Queue item IDs so chained and cyclic uses keep their identity.
+                    pending.extend(public_members(child))
+                else:
                     pending.append(child)
+                    if not glob:
+                        aliases[child].add(
+                            string_value(inner[current]["name"], "invalid export alias")
+                        )
+        elif kind in {"module", "trait"}:
+            pending.extend(public_members(current))
         for method in methods[current]:
             if index[method]["visibility"] == "public":
                 pending.append(method)
@@ -1149,6 +1166,13 @@ def strict_snippets(
             if re.search(r"(?m)^\s*fn\s+main\s*\(", case.code):
                 source += case.code
             else:
+                if case.returns_result:
+                    # Import only the module. Bringing Debug into scope would
+                    # change method lookup inside the documented source.
+                    fmt_alias = "dashboard_doc_fmt_" + digest(case.code)[:16]
+                    while fmt_alias in tokens:
+                        fmt_alias += "_"
+                    source += f"use core::fmt as {fmt_alias};\n"
                 source += (
                     "/// Evaluate the documented input and verify its observable result.\n"
                     "///\n"
@@ -1165,7 +1189,7 @@ def strict_snippets(
                     source += "#[inline]\npub "
                 source += "fn main()"
                 if case.returns_result:
-                    source += " -> Result<(), impl core::fmt::Debug>"
+                    source += f" -> Result<(), impl {fmt_alias}::Debug>"
                 source += " {\n" + case.code + "\n}\n"
             err = tools.run(
                 [*flags, *imports, "--out-dir", directory, "--crate-name", "doc_example", "-"],

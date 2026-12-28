@@ -1,6 +1,7 @@
 """Verify that unrelated failures, missing outputs and weak controls cannot pass."""
 
 import json
+import os
 from pathlib import Path
 import tempfile
 import tomllib
@@ -154,6 +155,27 @@ class ProbeChecks(unittest.TestCase):
                 rust_matrix.Capture(1, b"-fn f( ) {}\n+fn f() {}", b""),
                 formatting.changed(),
             )
+
+    def test_format_mutation_is_visible_even_in_colored_ci_logs(self) -> None:
+        """Run the real control, malformed example and restoration under hosted color defaults."""
+        with tempfile.TemporaryDirectory(prefix="rust-probes-") as tmp:
+            directory = Path(tmp)
+            prefix = probes.prepare(directory, probes.policies())
+            env = rust_matrix.environment(
+                rust_matrix.toolchain(None),
+                {**os.environ, "GITHUB_ACTIONS": "true", "CI": "true", "TERM": "xterm-256color"},
+            )
+            env.update(
+                CARGO_HOME=str(directory / "cargo-home"), CARGO_TARGET_DIR=str(directory / "target")
+            )
+            lock = probes.process(directory, env, ["cargo", "generate-lockfile", "--offline"])
+            self.assertEqual(lock.code, 0, lock.stderr)
+            rows = probes.run_probe(directory, env, prefix, fixture("doctest formatting"))
+            self.assertEqual([row["phase"] for row in rows], ["control", "mutation", "restored"])
+            self.assertEqual([row["exit"] for row in rows], [0, 1, 0])
+            self.assertEqual([row["error"] for row in rows if "error" in row], [])
+            self.assertEqual(rows[0]["source_sha256"], rows[2]["source_sha256"])
+            self.assertNotEqual(rows[0]["source_sha256"], rows[1]["source_sha256"])
 
     def test_native_inheritance_requires_both_lint_and_warning_denial(self) -> None:
         case = fixture("cargo::missing_lints_inheritance")

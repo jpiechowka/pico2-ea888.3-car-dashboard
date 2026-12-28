@@ -438,6 +438,151 @@ pub use internal::{Decode as FrameReader, Header};
 class PinnedRustdocTests(unittest.TestCase):
     """Run isolated controls without relying on any prebuilt project artifact."""
 
+    def test_globs_export_members_without_publishing_the_private_parent(self) -> None:
+        """Check effective visibility on real rustdoc JSON, including nested and aliased exports."""
+        source = """//! Two wire formats with a shared application-facing entry point.
+mod hidden {
+    //! Implementation detail; only the public members are exported.
+    /// Retained for the local decoder.
+    fn payload() -> u8 { 4 }
+
+    /// Return the decoded header byte.
+    pub fn decode() -> u8 { payload() }
+
+    /// Revision-specific field.
+    pub mod nested {
+        /// Supported revision.
+        pub const REVISION: u8 = 2;
+    }
+}
+
+mod bridge {
+    //! Forward public operations without introducing another public path.
+    pub use super::hidden::*;
+}
+pub use bridge::*;
+
+mod outer {
+    //! Internal storage for the explicitly named namespace.
+    /// Also exported under a stable public alias.
+    pub mod fields {
+        /// Raw wire value.
+        pub struct Value(pub u8);
+        impl Value {
+            /// Return the stored byte.
+            pub fn get(&self) -> u8 { self.0 }
+        }
+    }
+}
+pub use outer::fields::*;
+pub use outer::fields as wire;
+"""
+        with tempfile.TemporaryDirectory(prefix="rustdoc-glob-") as directory:
+            root = Path(directory)
+            (root / "lib.rs").write_text(source, encoding="utf-8")
+            env = dict(os.environ)
+            result = run_bounded(
+                [
+                    "rustdoc",
+                    "+" + guard.PIN,
+                    "--edition=2024",
+                    "-Zunstable-options",
+                    "--output-format=json",
+                    "--document-private-items",
+                    "--crate-name",
+                    "docprobe",
+                    "lib.rs",
+                ],
+                cwd=root,
+                env=env,
+                timeout=60,
+            )
+            result.check_returncode()
+            data = json.loads((root / "doc/docprobe.json").read_text(encoding="utf-8"))
+            items = guard.contracts(data, "docprobe", data["target"]["triple"], library=True)
+            selected = {item.name: item for item in items}
+            for name in ("hidden", "bridge", "outer", "payload"):
+                self.assertFalse(selected[name].public, name)
+            for name in ("nested", "REVISION", "decode", "fields", "Value", "get"):
+                self.assertTrue(selected[name].public, name)
+            self.assertIn("wire", selected["fields"].aliases)
+            _, _, errors = guard.reconcile(items, [], "docprobe", [])
+            for name in ("decode", "fields", "nested", "Value", "get"):
+                self.assertTrue(
+                    any(f" {name}: missing working # Examples" in e for e in errors), name
+                )
+            self.assertTrue(any(" payload: missing documented scenario" in e for e in errors))
+            self.assertFalse(any(" hidden: " in e or " bridge: " in e for e in errors))
+            private = guard.contracts(data, "docprobe", data["target"]["triple"], library=False)
+            self.assertFalse(any(item.public for item in private))
+
+    def test_result_wrapper_and_documented_code_both_use_scoped_imports(self) -> None:
+        """A fallible example must not gain a lint in the generated entry point or hide its own."""
+        with tempfile.TemporaryDirectory(prefix="rustdoc-result-") as directory:
+            root = Path(directory)
+            (root / "src").mkdir()
+            (root / "src/lib.rs").write_text(SOURCE, encoding="utf-8")
+            manifest = root / "Cargo.toml"
+            manifest.write_text(
+                MANIFEST + '\n[lints.clippy]\nabsolute_paths = "deny"\n', encoding="utf-8"
+            )
+            env = {**os.environ, "CARGO_TARGET_DIR": str(root / "target")}
+            tools = guard.Tools()
+            details = tools.run(["rustdoc", "-Vv"], cwd=root, env=env)
+            (target,) = [row[6:] for row in details.splitlines() if row.startswith("host: ")]
+            built = tools.run(
+                ["cargo", "build", "--offline", "--target", target, "--message-format=json"],
+                cwd=root,
+                env=env,
+            )
+            logs = [json.loads(row) for row in built.splitlines()]
+            (artifact,) = [record for record in logs if record.get("reason") == "compiler-artifact"]
+            package: dict[str, object] = dict(
+                name="docprobe",
+                id=artifact["package_id"],
+                dependencies=[],
+                manifest_path=str(manifest),
+            )
+            example = "let width = u8::try_from(docprobe::length([0, 9]))?;\nassert_eq!(width, 9);\nOk::<(), core::num::TryFromIntError>(())"
+            # A generated trait import would wrongly make the unqualified bound compile.
+            unbound = guard.Doctest(
+                "unbound",
+                (
+                    'fn debug<T: ExampleError>(value: T) -> String { format!("{value:?}") }\n'
+                    "use core::num::TryFromIntError;\n"
+                    "let width = u8::try_from(docprobe::length([0, 3]))?;\n"
+                    'assert_eq!(debug(width), "3");\nOk::<(), TryFromIntError>(())'
+                ),
+                "",
+                False,
+                False,
+                (),
+                returns_result=True,
+            )
+            with self.assertRaisesRegex(ValueError, "E0405"):
+                guard.strict_snippets(
+                    tools, package, root, "docprobe", target, "2024", [], [unbound], logs
+                )
+            for change in (False, True):
+                code = (
+                    example
+                    if change
+                    else "use core::num::TryFromIntError;\n" + example.replace("core::num::", "")
+                )
+                case = guard.Doctest("length", code, "", False, False, (), returns_result=True)
+                if change:
+                    with self.assertRaisesRegex(ValueError, "clippy::absolute_paths"):
+                        guard.strict_snippets(
+                            tools, package, root, "docprobe", target, "2024", [], [case], logs
+                        )
+                else:
+                    self.assertEqual(
+                        guard.strict_snippets(
+                            tools, package, root, "docprobe", target, "2024", [], [case], logs
+                        ),
+                        {"length"},
+                    )
+
     def test_real_doctest_formatting_execution_and_coverage(self) -> None:
         with tempfile.TemporaryDirectory(prefix="rustdoc-fixture-") as directory:
             root = Path(directory)
