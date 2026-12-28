@@ -11,31 +11,44 @@
 #![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
 #![doc(test(attr(deny(warnings))))]
 #![deny(clippy::print_stderr, clippy::print_stdout)]
-//! Hardware-facing adapters shared by dashboard and the standalone BLE probe.
-//! Pure state, rendering and protocol models are re-exported from dashboard-core.
+//! Hardware adapters shared by the dashboard and standalone BLE utilities.
+//!
+//! Pure state, rendering and protocol models come from `dashboard-core`.
+//! The linker defines the core 0 stack bounds. The build-selected clock
+//! configuration describes a request and cannot establish the running frequency.
+//!
+//! # Examples
+//!
+//! This check needs the RP2350 linker symbols and the current core 0 stack.
+//! Run on core 0 after startup, before entering the executor.
+//!
+//! ```no_run
+//! use dashboard_pico2::memory::{core0_stack_bounds, stack_pointer};
+//!
+//! let (bottom, top) = core0_stack_bounds();
+//! assert!(bottom < top, "empty core 0 stack");
+//! assert!(
+//!     (bottom..=top).contains(&stack_pointer()),
+//!     "SP outside the core 0 reservation"
+//! );
+//! ```
 #![no_std]
 // A write-condition snapshot must be consumed by one flash operation.
 #![feature(negative_impls)]
 
 pub use dashboard_core::*;
-/// Build-selected clock configuration and emitted identity metadata.
 pub mod clock_profile;
-/// Release-only checked flash ownership and physical-region admission.
 pub mod flash_guard;
 #[path = "drivers/st7789.rs"]
-/// Retained SPI/DMA panel owner shared by both images.
 pub mod panel;
 #[path = "drivers/watchdog.rs"]
-/// RP2350 watchdog reset mask and retained boot/failure evidence.
 pub mod recovery_watchdog;
-/// Bounded Adafruit 5880 register transport and identity checks.
 pub mod seesaw;
 
-/// Hardware cycle/stack observations exported without duplicating implementations.
+/// Shared hardware timing and stack measurements.
 mod profiling {
-    /// Per-core DWT progress checks and checked elapsed-cycle arithmetic.
     pub mod cpu_cycles;
-    /// Linked main-SRAM bounds and instantaneous stack samples.
-    pub mod memory;
+    #[path = "memory.rs"]
+    pub mod sram;
 }
-pub use profiling::{cpu_cycles, memory};
+pub use self::profiling::{cpu_cycles, sram as memory};
