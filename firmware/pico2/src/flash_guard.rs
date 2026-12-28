@@ -1,17 +1,54 @@
 //! Shared RP2350 flash preconditions. Callers own park/resume and region policy.
 //!
-//! Checks are snapshots, not locks: retain sole peripheral ownership and the
+//! Retain sole peripheral ownership and the
 //! maintenance barrier until each synchronous ROM operation returns. The HAL
 //! parks core1 before taking its critical section; an outer critical section can
 //! deadlock that handshake. ROM stalls are bounded only by the armed watchdog.
 //! See the [RP2350 flash API](https://datasheets.raspberrypi.com/rp2350/rp2350-datasheet.pdf)
 //! and [Pico 2 W flash hardware](https://datasheets.raspberrypi.com/picow/pico-2-w-datasheet.pdf).
-use embassy_rp::flash::{Blocking, Flash};
+//!
+//! # Examples
+//!
+//! This diagnostic requires privileged core 0 thread mode with interrupts enabled.
+//! The observations alone never grant permission to erase or program.
+//!
+//! ```no_run
+//! use dashboard_pico2::flash_guard::{core1_ready, interrupt_ready};
+//! assert!(interrupt_ready(), "interrupts unmasked");
+//! assert!(
+//!     !core1_ready(),
+//!     "core 0 cannot acknowledge on behalf of core 1"
+//! );
+//! ```
+use core::fmt;
+
+use cortex_m::peripheral::NVIC;
+use dashboard_core::discovery::capture_store::FLASH_OFFSET as CAPTURE_START;
+use dashboard_core::settings::region::BASE as SETTINGS_START;
+use embassy_rp::flash::{Blocking, Error as FlashError, Flash};
+use embassy_rp::pac::otp_data::regs::FlashDevinfo;
+use embassy_rp::pac::pads::vals::VoltageSelect;
 use embassy_rp::peripherals::FLASH;
 use embassy_rp::{Peri, pac, rom_data};
 
 #[derive(Clone, Copy, Debug, defmt::Format)]
 /// Rejected precondition or underlying HAL failure; rejection does not authorize retry without rechecking.
+///
+/// # Examples
+///
+/// This conversion requires the RP2350 HAL and preserves its wrong-core failure.
+///
+/// ```no_run
+/// use dashboard_pico2::flash_guard::Error;
+/// use embassy_rp::flash::Error as FlashError;
+/// assert!(
+///     matches!(
+///         Error::from(FlashError::InvalidCore),
+///         Error::Hardware(FlashError::InvalidCore)
+///     ),
+///     "retain the HAL cause"
+/// );
+/// ```
 pub enum Error {
     /// Unoptimized builds have no qualified RAM flash-operation artifact.
     DebugBuild,
@@ -40,16 +77,35 @@ pub enum Error {
     /// HAL rejected or failed the flash operation.
     Hardware(
         /// Original HAL failure, retained without reinterpretation.
-        embassy_rp::flash::Error,
+        FlashError,
     ),
 }
-impl From<embassy_rp::flash::Error> for Error {
+impl From<FlashError> for Error {
     /// Returns `error` wrapped as a hardware failure without changing its cause.
-    fn from(error: embassy_rp::flash::Error) -> Self { Self::Hardware(error) }
+    #[inline]
+    fn from(error: FlashError) -> Self { Self::Hardware(error) }
 }
 
 #[derive(Clone, Copy, Debug)]
 /// Immutable write partition within the conservative first 2 MiB of flash.
+///
+/// # Examples
+///
+/// At probe boot, settings offsets are outside the capture partition. Requires the RP2350 singleton.
+///
+/// ```no_run
+/// use dashboard_pico2::flash_guard::{CheckedFlash, Error, Region};
+/// use dashboard_pico2::settings::region::BASE;
+/// use embassy_rp::config::Config;
+/// use embassy_rp::init;
+/// let board = init(Config::default());
+/// let mut flash = CheckedFlash::new(board.FLASH, Region::Captures);
+///
+/// assert!(
+///     matches!(flash.read(BASE, &mut [0_u8]), Err(Error::Range)),
+///     "settings are outside the probe journal"
+/// );
+/// ```
 pub enum Region {
     /// Final two 4 KiB sectors used by the dashboard preferences journal.
     Settings,
@@ -58,10 +114,10 @@ pub enum Region {
 }
 impl Region {
     /// Returns this partition's physical byte offsets as a half-open `(start, end)`.
-    fn bounds(self) -> (u32, u32) {
+    const fn bounds(self) -> (u32, u32) {
         match self {
-            Self::Settings => (0x1FE000, 0x200000),
-            Self::Captures => (dashboard_core::discovery::capture_store::FLASH_OFFSET, 0x1FE000),
+            Self::Settings => (SETTINGS_START, 0x0020_0000),
+            Self::Captures => (CAPTURE_START, SETTINGS_START),
         }
     }
 
@@ -84,6 +140,20 @@ impl Region {
 
 /// Returns whether the current core is in thread mode with PRIMASK/FAULTMASK
 /// clear and BASEPRI zero, so HAL lockout acknowledgements can run.
+///
+/// # Examples
+///
+/// Requires privileged ARM thread mode with all interrupt masks clear, before maintenance.
+///
+/// ```no_run
+/// use dashboard_pico2::flash_guard::interrupt_ready;
+/// assert!(
+///     interrupt_ready(),
+///     "lockout requires interruptible thread mode"
+/// );
+/// ```
+#[must_use = "Keep interrupts available for the multicore pause handshake."]
+#[inline]
 pub fn interrupt_ready() -> bool {
     use cortex_m::peripheral::SCB;
     use cortex_m::peripheral::scb::VectActive;
@@ -95,19 +165,65 @@ pub fn interrupt_ready() -> bool {
 }
 /// Returns whether core1 can receive the secure FIFO lockout IRQ now.
 /// This does not park the core or establish ownership of any peripheral.
+///
+/// # Examples
+///
+/// Requires execution on RP2350 core 0, which cannot certify the peer IRQ.
+///
+/// ```no_run
+/// use dashboard_pico2::flash_guard::core1_ready;
+/// assert!(!core1_ready(), "only core1 can provide this observation");
+/// ```
+#[must_use = "Core 1 must be able to acknowledge the pause request."]
+#[inline]
 pub fn core1_ready() -> bool {
-    pac::SIO.cpuid().read() == 1
-        && interrupt_ready()
-        && cortex_m::peripheral::NVIC::is_enabled(pac::Interrupt::SIO_IRQ_FIFO)
+    pac::SIO.cpuid().read() == 1 && interrupt_ready() && NVIC::is_enabled(pac::Interrupt::SIO_IRQ_FIFO)
 }
 /// Returns whether I2C0 reports no bus/master activity, empty TX, and no RX data.
 /// A future completing with an error alone is insufficient evidence of this state.
+///
+/// # Examples
+///
+/// On the board, require the input owner to finish its transaction and drain RX before parking.
+///
+/// ```no_run
+/// use dashboard_pico2::flash_guard::i2c_idle;
+/// assert!(
+///     i2c_idle(),
+///     "wait for an idle I2C controller with empty FIFOs"
+/// );
+/// ```
+#[must_use = "Do not enter flash maintenance while the bus is active."]
+#[inline]
 pub fn i2c_idle() -> bool {
     let status = pac::I2C0.ic_status().read();
     !status.activity() && !status.mst_activity() && status.tfe() && !status.rfne()
 }
 
 /// Caller-owned barrier observations rechecked alongside live hardware state.
+///
+/// # Examples
+///
+/// Requires the RP2350 flash singleton before qualification. The owner rejects writes.
+/// Neither a parked display nor a parked radio replaces the maintenance grant.
+///
+/// ```no_run
+/// use dashboard_pico2::flash_guard::{CheckedFlash, Error, Region, WriteConditions};
+/// use dashboard_pico2::settings::region::BASE;
+/// use embassy_rp::config::Config;
+/// use embassy_rp::init;
+/// let board = init(Config::default());
+/// let mut flash = CheckedFlash::new(board.FLASH, Region::Settings);
+/// let conditions = WriteConditions {
+///     maintenance_valid: false,
+///     display_idle: true,
+///     radio_idle: true,
+/// };
+/// assert!(
+///     matches!(flash.erase(BASE, conditions), Err(Error::Unqualified)),
+///     "reject before touching flash"
+/// );
+/// ```
 #[derive(Debug)]
 pub struct WriteConditions {
     /// Current request generation is admitted and still within its write deadline.
@@ -122,15 +238,33 @@ pub struct WriteConditions {
 impl !Copy for WriteConditions {}
 
 /// Sole core0 flash handle with immutable partition and successful-qualification latch.
+///
+/// # Examples
+///
+/// Requires exclusive RP2350 initialization. An empty destination fails before the read.
+///
+/// ```no_run
+/// use dashboard_pico2::flash_guard::{CheckedFlash, Error, Region};
+/// use dashboard_pico2::settings::region::BASE;
+/// use embassy_rp::config::Config;
+/// use embassy_rp::init;
+/// let board = init(Config::default());
+/// let mut flash = CheckedFlash::new(board.FLASH, Region::Settings);
+///
+/// assert!(
+///     matches!(flash.read(BASE, &mut []), Err(Error::Range)),
+///     "zero-length read"
+/// );
+/// ```
 pub struct CheckedFlash {
     /// Blocking HAL handle; its operations own the core1/XIP lockout sequence.
-    flash: Flash<'static, FLASH, Blocking, 0x20_0000>,
+    flash: Flash<'static, FLASH, Blocking, 0x0020_0000>,
     /// Physical byte range admitted for every read and mutation.
     region: Region,
     /// Set only after successful JEDEC and mapping checks; false at construction.
     qualified: bool,
 }
-impl core::fmt::Debug for CheckedFlash {
+impl fmt::Debug for CheckedFlash {
     /// Return the formatting result for software metadata without touching QMI.
     ///
     /// # Errors
@@ -138,8 +272,8 @@ impl core::fmt::Debug for CheckedFlash {
     #[inline]
     fn fmt(
         &self,
-        f: &mut core::fmt::Formatter<'_>,
-    ) -> core::fmt::Result {
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
         f.debug_struct("CheckedFlash")
             .field("region", &self.region)
             .field("qualified", &self.qualified)
@@ -149,6 +283,26 @@ impl core::fmt::Debug for CheckedFlash {
 impl CheckedFlash {
     /// Consumes exclusive `peripheral` ownership and fixes `region`; returns an
     /// unqualified handle without probing, reading, erasing, or programming flash.
+    ///
+    /// # Examples
+    ///
+    /// Requires exclusive RP2350 startup. Constructing the handle does not qualify it.
+    ///
+    /// ```no_run
+    /// use dashboard_pico2::flash_guard::{CheckedFlash, Error, Region};
+    /// use dashboard_pico2::settings::region::BASE;
+    /// use embassy_rp::config::Config;
+    /// use embassy_rp::init;
+    /// let board = init(Config::default());
+    /// let mut flash = CheckedFlash::new(board.FLASH, Region::Settings);
+    ///
+    /// assert!(
+    ///     matches!(flash.read(BASE, &mut [0_u8]), Err(Error::Unqualified)),
+    ///     "not yet qualified"
+    /// );
+    /// ```
+    #[must_use = "Retain the region-bound flash owner and qualify it before use."]
+    #[inline]
     pub fn new(
         peripheral: Peri<'static, FLASH>,
         region: Region,
@@ -161,13 +315,39 @@ impl CheckedFlash {
     }
 
     /// Qualifies before core1/peripheral startup, with the watchdog armed.
-    /// Returns the 24-bit JEDEC ID (`0xEF4016`) and latches admission on success.
+    /// Returns the 24-bit JEDEC ID (`0x00EF_4016`) and latches admission on success.
     /// Rejects debug builds, context/configuration/mapping, DMA activity or another
     /// identity. Capacity metadata is configured state, not a physical measurement.
     /// The synchronous probe can fail-stop in SRAM until watchdog reset.
     ///
     /// # Errors
     /// Every failure clears prior qualification. Do not retry during live traffic.
+    ///
+    /// # Examples
+    ///
+    /// Requires stock board startup before core 1 or peripheral activity. The watchdog bounds a stalled probe.
+    ///
+    /// ```no_run
+    /// use dashboard_pico2::flash_guard::{CheckedFlash, Error, Region};
+    /// use dashboard_pico2::recovery_watchdog::RecoveryWatchdog;
+    /// use dashboard_pico2::settings::region::BASE;
+    /// use embassy_rp::config::Config;
+    /// use embassy_rp::init;
+    /// let board = init(Config::default());
+    /// let mut flash = CheckedFlash::new(board.FLASH, Region::Settings);
+    ///
+    /// let _watchdog = RecoveryWatchdog::start(board.WATCHDOG);
+    /// let qualification = flash.qualify();
+    /// if let Ok(id) = qualification {
+    ///     assert_eq!(id, 0x00EF_4016, "qualified JEDEC identity");
+    /// }
+    /// assert_eq!(
+    ///     qualification.is_err(),
+    ///     matches!(flash.read(BASE, &mut [0_u8]), Err(Error::Unqualified)),
+    ///     "failed qualification revokes read admission"
+    /// );
+    /// ```
+    #[inline]
     pub fn qualify(&mut self) -> Result<u32, Error> {
         // A failed second qualification must revoke the earlier admission.
         self.qualified = false;
@@ -184,7 +364,7 @@ impl CheckedFlash {
             return Err(Error::Busy);
         }
         let id = self.flash.blocking_jedec_id()?;
-        if id != 0xEF4016 {
+        if id != 0x00EF_4016 {
             let [reserved, maker, kind, capacity] = id.to_be_bytes();
             if reserved != 0 {
                 return Err(Error::Configuration);
@@ -197,6 +377,9 @@ impl CheckedFlash {
     }
 
     /// Returns success only on core0 in interruptible thread mode.
+    ///
+    /// # Errors
+    /// Reject core1, an exception or an interrupt mask that could block lockout.
     fn context() -> Result<(), Error> {
         if pac::SIO.cpuid().read() != 0 || !interrupt_ready() {
             return Err(Error::Context);
@@ -206,21 +389,28 @@ impl CheckedFlash {
 
     /// Returns success for the admitted 3.3 V QSPI mux and boot flash metadata;
     /// malformed ROM replies, configured CS1, and unsupported capacity reject it.
+    ///
+    /// # Errors
+    /// Reject a changed QSPI configuration, unsupported ROM response or incompatible chip-select sizes.
     fn configuration() -> Result<(), Error> {
-        if pac::PADS_QSPI.voltage_select().read().voltage_select() != pac::pads::vals::VoltageSelect::_3V3
+        if pac::PADS_QSPI.voltage_select().read().voltage_select() != VoltageSelect::_3V3
             || (2..8).any(|i| pac::IO_QSPI.gpio(i).ctrl().read().0 != 0)
         {
             return Err(Error::Configuration);
         }
-        let mut words = [0u32; 2];
+        let mut words = [0_u32; 2];
         // Configured BOOTRAM metadata, not a measurement of flash capacity.
         // SAFETY: two aligned, writable u32 words live through this synchronous
         // ROM call. The length is in words and flag 8 requests FLASH_DEVINFO.
         let count = unsafe { rom_data::get_sys_info(words.as_mut_ptr(), words.len(), 8) };
-        if count != 2 || words[0] != 8 {
+        let [supported, device] = words;
+        if count != 2_i32 || supported != 8 {
             return Err(Error::Configuration);
         }
-        let info = pac::otp_data::regs::FlashDevinfo(words[1] as u16);
+        // The ROM supplies a word. FLASH_DEVINFO is the low halfword,
+        // with CS0_SIZE in bits 11:8 and CS1_SIZE in bits 15:12.
+        let [low, high, _, _] = device.to_le_bytes();
+        let info = FlashDevinfo(u16::from_le_bytes([low, high]));
         if info.cs1_size().to_bits() != 0 || !(9..=12).contains(&info.cs0_size().to_bits()) {
             return Err(Error::Configuration);
         }
@@ -229,6 +419,9 @@ impl CheckedFlash {
 
     /// Returns success only when direct/streaming access is inactive and both
     /// endpoints of this handle's region map to identical storage addresses.
+    ///
+    /// # Errors
+    /// Reject a live direct or streaming path, a short or relocated mapping, or either failed ROM translation.
     fn mapping(&self) -> Result<(), Error> {
         let direct = pac::QMI.direct_csr().read();
         let map = pac::QMI.atrans(0).read();
@@ -246,9 +439,13 @@ impl CheckedFlash {
             return Err(Error::Mapping);
         }
         let (start, end) = self.region.bounds();
-        for address in [0x10000000 + start, 0x10000000 + end - 1] {
-            // SAFETY: a previously checked direct mapping covers both endpoints
-            // of the reserved partition. The ROM only translates the address.
+        // Both immutable regions are nonempty and bounded by the first 2 MiB.
+        let first = 0x1000_0000_u32.strict_add(start);
+        let last = 0x1000_0000_u32.strict_add(end.strict_sub(1));
+        for address in [first, last] {
+            // SAFETY: the boot owner or the maintenance barrier excludes
+            // concurrent QMI remapping. The checked CS0 window covers both
+            // endpoints. The ROM translates the address without reading data.
             let mapped = unsafe { rom_data::flash_runtime_to_storage_addr(address) };
             if u32::try_from(mapped) != Ok(address) {
                 return Err(Error::Mapping);
@@ -259,6 +456,9 @@ impl CheckedFlash {
 
     /// Returns success after rechecking qualification, core0 context and mapping,
     /// or the first rejected precondition, without touching payload bytes.
+    ///
+    /// # Errors
+    /// Reject an unqualified handle, unsuitable execution context or changed XIP mapping.
     fn check_read(&self) -> Result<(), Error> {
         if !self.qualified {
             return Err(Error::Unqualified);
@@ -267,8 +467,11 @@ impl CheckedFlash {
         self.mapping()
     }
 
-    /// Returns success when `conditions` and all live bus/DMA observations admit
+    /// Returns success when `conditions` and all live bus and DMA observations admit
     /// mutation; it neither acquires the barrier nor cancels active operations.
+    ///
+    /// # Errors
+    /// Reject failed read checks, expired permission, incompatible configuration or an active owner or peripheral.
     fn check_write(
         &self,
         conditions: WriteConditions,
@@ -279,14 +482,13 @@ impl CheckedFlash {
         }
         Self::configuration()?;
         let spi = pac::SPI0.sr().read();
-        if !conditions.display_idle
-            || !conditions.radio_idle
+        if !conditions.owners_idle()
             || (0..16).any(|n| pac::DMA.ch(n).ctrl_trig().read().busy())
             || pac::DMA.ch(0).ctrl_trig().read().chain_to() != 0
             || spi.bsy()
             || !spi.tfe()
             || !i2c_idle()
-            || pac::SIO.gpio_out(0).value().read() & (1 << 17) == 0
+            || pac::SIO.gpio_out(0).value().read() & (1_u32 << 17_u32) == 0
         {
             return Err(Error::Busy);
         }
@@ -295,6 +497,34 @@ impl CheckedFlash {
 
     /// Copies flash at physical `offset` into nonempty `bytes` after region and
     /// read checks. Returns a range/precondition/HAL error; success fills the slice.
+    ///
+    /// # Errors
+    /// Reject an empty or out-of-partition destination range before accessing flash. Propagate read checks and HAL
+    /// errors.
+    ///
+    /// # Examples
+    ///
+    /// The settings partition cannot read past the final byte. Requires the RP2350 singleton.
+    ///
+    /// ```no_run
+    /// use dashboard_pico2::flash_guard::{CheckedFlash, Error, Region};
+    /// use dashboard_pico2::settings::region::BASE;
+    /// use embassy_rp::config::Config;
+    /// use embassy_rp::init;
+    /// let board = init(Config::default());
+    /// let mut flash = CheckedFlash::new(board.FLASH, Region::Settings);
+    ///
+    /// assert!(
+    ///     matches!(flash.read(0x001F_FFFF, &mut [0_u8; 2]), Err(Error::Range)),
+    ///     "read crosses the exclusive end"
+    /// );
+    /// assert!(
+    ///     matches!(flash.read(BASE, &mut [0_u8]), Err(Error::Unqualified)),
+    ///     "valid range still needs qualification"
+    /// );
+    /// ```
+    // Keep this shared guard out of the adapters' call frames on Cortex-M33.
+    #[inline(never)]
     pub fn read(
         &mut self,
         offset: u32,
@@ -311,19 +541,50 @@ impl CheckedFlash {
     /// `conditions` still admit mutation. Returns precondition/HAL errors; this
     /// does not erase, verify readback, or atomically commit a journal record.
     /// Retain the maintenance barrier throughout the synchronous ROM call.
+    ///
+    /// # Errors
+    /// Reject a misaligned or out-of-range page, failed maintenance checks or a source outside lower SRAM.
+    /// A HAL error cannot roll back programmed bits. Verify the journal separately.
+    ///
+    /// # Examples
+    ///
+    /// Requires the RP2350 singleton. The fresh handle rejects even an aligned page.
+    ///
+    /// ```no_run
+    /// use dashboard_pico2::flash_guard::{CheckedFlash, Error, Region, WriteConditions};
+    /// use dashboard_pico2::settings::region::BASE;
+    /// use embassy_rp::config::Config;
+    /// use embassy_rp::init;
+    /// let board = init(Config::default());
+    /// let mut flash = CheckedFlash::new(board.FLASH, Region::Settings);
+    /// let conditions = WriteConditions {
+    ///     maintenance_valid: false,
+    ///     display_idle: false,
+    ///     radio_idle: false,
+    /// };
+    ///
+    /// assert!(
+    ///     matches!(
+    ///         flash.program(BASE, &[0xFF; 256], conditions),
+    ///         Err(Error::Unqualified)
+    ///     ),
+    ///     "no page is programmed"
+    /// );
+    /// ```
+    #[inline]
     pub fn program(
         &mut self,
         offset: u32,
         bytes: &[u8; 256],
         conditions: WriteConditions,
     ) -> Result<(), Error> {
-        if offset % 256 != 0 || !self.region.admits(offset, bytes.len()) {
+        if !offset.is_multiple_of(256) || !self.region.admits(offset, bytes.len()) {
             return Err(Error::Range);
         }
         self.check_write(conditions)?;
         let start = bytes.as_ptr().addr();
-        if !(0x20000000..0x20080000).contains(&start)
-            || start.checked_add(bytes.len()).is_none_or(|end| end > 0x20080000)
+        if !(0x2000_0000..0x2008_0000).contains(&start)
+            || start.checked_add(bytes.len()).is_none_or(|end| end > 0x2008_0000)
         {
             return Err(Error::RamBuffer);
         }
@@ -335,15 +596,55 @@ impl CheckedFlash {
     /// Erases one 4096-byte sector at aligned physical `offset` when `conditions`
     /// admit mutation. Returns precondition/HAL errors; no readback is performed.
     /// Once ROM work starts, async cancellation cannot bound or undo the erase.
+    ///
+    /// # Errors
+    /// Reject misaligned or out-of-range sectors, failed maintenance checks or a HAL error.
+    /// A started erase has no rollback or automatic verification.
+    ///
+    /// # Examples
+    ///
+    /// Requires the RP2350 singleton. The range check rejects this unaligned address before erasing.
+    ///
+    /// ```no_run
+    /// use dashboard_pico2::flash_guard::{CheckedFlash, Error, Region, WriteConditions};
+    /// use dashboard_pico2::settings::region::BASE;
+    /// use embassy_rp::config::Config;
+    /// use embassy_rp::init;
+    /// let board = init(Config::default());
+    /// let mut flash = CheckedFlash::new(board.FLASH, Region::Settings);
+    /// let conditions = WriteConditions {
+    ///     maintenance_valid: false,
+    ///     display_idle: false,
+    ///     radio_idle: false,
+    /// };
+    ///
+    /// assert!(
+    ///     matches!(
+    ///         flash.erase(BASE.strict_add(1), conditions),
+    ///         Err(Error::Range)
+    ///     ),
+    ///     "never erase across sector boundaries"
+    /// );
+    /// ```
+    // Keep this shared guard out of the adapters' call frames on Cortex-M33.
+    #[inline(never)]
     pub fn erase(
         &mut self,
         offset: u32,
         conditions: WriteConditions,
     ) -> Result<(), Error> {
-        if offset % 4096 != 0 || !self.region.admits(offset, 4096) {
+        if !offset.is_multiple_of(4096) || !self.region.admits(offset, 4096) {
             return Err(Error::Range);
         }
         self.check_write(conditions)?;
-        self.flash.blocking_erase(offset, offset + 4096).map_err(Error::from)
+        self.flash
+            .blocking_erase(offset, offset.strict_add(4096))
+            .map_err(Error::from)
     }
+}
+
+impl WriteConditions {
+    /// Consume the one-shot snapshot and return whether both bus owners have parked.
+    /// The caller checks permission first, then samples the physical peripherals separately.
+    const fn owners_idle(self) -> bool { self.display_idle && self.radio_idle }
 }
