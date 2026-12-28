@@ -30,6 +30,8 @@
 //! ```
 #[cfg(feature = "alloc")]
 use alloc::boxed::Box;
+#[cfg(all(feature = "alloc", target_has_atomic = "ptr"))]
+use alloc::sync::Arc;
 #[cfg(test)]
 use core::any::Any;
 use core::num::{NonZeroU32, NonZeroU64};
@@ -1388,7 +1390,7 @@ impl AcquisitionState {
     }
 }
 
-/// An immutable configuration binding to a borrowed or boxed validated document.
+/// An immutable configuration binding to one admitted document.
 ///
 /// Only this module can implement the trait. A switchable provider could
 /// otherwise apply one document's alarm state to another document's readings.
@@ -1438,6 +1440,14 @@ impl ConfigurationHandle for &ValidatedConfig {
 #[cfg(feature = "alloc")]
 impl ConfigurationHandle for Box<ValidatedConfig> {
     /// Returns the boxed validated document as a shared borrow.
+    #[inline]
+    fn configuration(&self) -> &ValidatedConfig { self }
+}
+
+#[cfg(all(feature = "alloc", target_has_atomic = "ptr"))]
+impl ConfigurationHandle for Arc<ValidatedConfig> {
+    /// Returns the admitted shared document. Cloning the handle cannot replace
+    /// the owner's policy. See [`shared_policy_cannot_be_replaced_through_a_clone`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
     #[inline]
     fn configuration(&self) -> &ValidatedConfig { self }
 }
@@ -1530,7 +1540,7 @@ pub struct AcquisitionOwner<C: ConfigurationHandle> {
     state: AcquisitionState,
 }
 /// Existing constructor path for the acquisition owner. Typed borrows specify
-/// `AcquisitionModel<&ValidatedConfig>`. Browser owners store a boxed handle.
+/// `AcquisitionModel<&ValidatedConfig>`. Studio shares the same document.
 pub use self::AcquisitionOwner as AcquisitionModel;
 
 impl Default for AcquisitionOwner<&ValidatedConfig> {
@@ -1740,7 +1750,7 @@ impl<C: ConfigurationHandle> AcquisitionOwner<C> {
         }
     }
 
-    /// Returns a synthetic owner bound to immutable `config` (borrowed or boxed)
+    /// Returns a synthetic owner bound to immutable `config` (borrowed, boxed or shared)
     /// with Demo sources for all channels; preserves the configuration's policy/history.
     ///
     /// # Examples
@@ -2531,6 +2541,29 @@ mod cache_tests {
         assert!(displayed.accept(model.snapshot()));
         assert_eq!(displayed.reset_generation, 1);
         assert_eq!(displayed.publication_identity(), None);
+    }
+
+    #[cfg(all(feature = "alloc", target_has_atomic = "ptr"))]
+    /// Confirm two handles share one document until the caller replaces its copy.
+    ///
+    /// # Errors
+    /// Return a fixture failure on invalid documents, changed policy or lost ownership.
+    #[test]
+    fn shared_policy_cannot_be_replaced_through_a_clone() -> Result<(), String> {
+        use dashboard_config::{default_config, validate};
+
+        let mut policy = Arc::new(validate(default_config()).checked()?);
+        let owner = AcquisitionOwner::demo_configured(Arc::clone(&policy));
+        check!(ptr::eq(owner.configuration().checked()?, Arc::as_ptr(&policy)));
+        check!(Arc::get_mut(&mut policy).is_none());
+        let original = policy.config().reduced_motion;
+        let mut replacement = default_config();
+        replacement.reduced_motion = !original;
+        *Arc::make_mut(&mut policy) = validate(replacement).checked()?;
+        check_eq!(owner.configuration().checked()?.config().reduced_motion, original);
+        check_eq!(policy.config().reduced_motion, !original);
+        check!(!ptr::eq(owner.configuration().checked()?, Arc::as_ptr(&policy)));
+        Ok(())
     }
 
     #[cfg(feature = "alloc")]

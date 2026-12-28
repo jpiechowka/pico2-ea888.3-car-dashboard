@@ -119,6 +119,46 @@ impl<const N: usize> Text<N> {
         }
     }
 
+    /// Return a UTF-8 diagnostic prefix of `value` within `N` bytes.
+    ///
+    /// If truncated, reserve up to three bytes for ASCII dots. A zero-byte
+    /// budget returns empty text. This does not filter control characters.
+    /// Use [`Self::new`] for identifiers and other lossless fields.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_helper_protocol::Text;
+    ///
+    /// let summary = Text::<5>::summary("\u{e9}\u{e9}\u{e9}");
+    /// assert_eq!(summary.as_str(), "\u{e9}...", "preserve a complete scalar");
+    /// assert_eq!(Text::<2>::summary("abc").as_str(), "..", "short marker");
+    /// assert!(Text::<0>::summary("abc").is_empty(), "zero capacity");
+    /// ```
+    #[must_use = "the original text is unchanged"]
+    #[inline]
+    pub fn summary(value: &str) -> Self {
+        if value.len() <= N {
+            return Self(value.to_owned());
+        }
+        let marker = match N {
+            0 => "",
+            1 => ".",
+            2 => "..",
+            _ => "...",
+        };
+        let mut bounded = String::with_capacity(N);
+        let budget = N.saturating_sub(marker.len());
+        for scalar in value.chars() {
+            if bounded.len().saturating_add(scalar.len_utf8()) > budget {
+                break;
+            }
+            bounded.push(scalar);
+        }
+        bounded.push_str(marker);
+        Self(bounded)
+    }
+
     /// Return the fixed setup reason selected by `interrupted` for a failed or unnecessary step.
     /// Both literals must fit at compile time. No command output is copied.
     ///

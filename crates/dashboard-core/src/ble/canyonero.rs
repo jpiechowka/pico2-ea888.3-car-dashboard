@@ -1,6 +1,6 @@
-//! CANyonero INFO framing and separately confirmed fixed diagnostic read collection.
+//! `CANyonero` INFO framing and separately confirmed fixed diagnostic read collection.
 //!
-//! Bounded CANyonero codecs. The identity session issues INFO only; the separate
+//! Bounded `CANyonero` codecs. The identity session issues INFO only; the separate
 //! collection policy uses a closed diagnostic-read catalogue and owns no I/O.
 //!
 //! Wire framing and field order follow the public [CANyonero encoder](https://github.com/Automotive-Swift/Swift-CANyonero/blob/78091bb5599c4f5e3002fbd5700b826a625e8b04/Sources/libCANyonero/Protocol.cpp).

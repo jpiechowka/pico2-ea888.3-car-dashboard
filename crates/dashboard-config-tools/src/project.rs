@@ -1006,6 +1006,31 @@ impl Project {
     #[must_use = "inspect the optional custom artwork"]
     pub const fn artwork(&self) -> Option<&Arc<Artwork>> { self.artwork.as_ref() }
 
+    /// Consume this project and return its existing artwork handle.
+    ///
+    /// Procedural themes return `None`. Read the profile and dashboard before
+    /// consuming the project. Original and converted images remain shared.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use dashboard_config_tools::project::{Project, ProjectError};
+    /// # let data = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/v2-schema6-artwork.eavp"));
+    /// let project = Project::decode(data)?;
+    /// let observed = project.artwork().cloned();
+    /// let retained = project.into_artwork();
+    /// assert!(
+    ///     matches!((observed, retained), (Some(before), Some(after)) if Arc::ptr_eq(&before, &after)),
+    ///     "custom artwork keeps its allocation"
+    /// );
+    /// # Ok::<(), ProjectError>(())
+    /// ```
+    #[inline]
+    #[must_use = "retain the admitted artwork for the editor"]
+    pub fn into_artwork(self) -> Option<Arc<Artwork>> { self.artwork }
+
     /// Return canonical dashboard binary bytes without decoding or copying.
     ///
     /// # Examples
