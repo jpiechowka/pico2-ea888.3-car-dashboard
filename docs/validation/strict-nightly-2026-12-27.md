@@ -351,3 +351,38 @@ manifest retains it. The merged revision also includes unrelated decoder
 changes since the release, including palette admission. No unreleased
 parser or older compression backend was substituted to silence Clippy.
 These gaps block release. No lint exception or threshold adjustment was made.
+
+## Cross-platform image admission
+
+[Hosted run 52215122802](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/actions/runs/52215122802)
+rejected the CPU280 dashboard without BLE. A clean Linux build at `557cdbc1`
+reproduced the `dcdd` formatter tuple. Review of 76 functions in 19 files
+matched instructions after resolving relocated constants and call destinations.
+For `b/h/t/u`, the respective (body, frame) byte pairs remain (38, 0),
+(288, 32), (272, 32) and (16, 0). The additional reviewed local tuples
+are `dcdd` and `dddd`. Ordinary BLE `pppp` requires paired build evidence.
+BLE `prpp` still requires a benchmark. The observed batch has a 220-byte
+body and a 48-byte frame. Its presence must agree with the captured
+`target-bench` feature independently of transport.
+
+The checker previously requested a top-level feature list absent from all
+2,560 planned dashboard release jobs. Two original records reproduced the
+failure. The new reader checks the versioned command shape, environment,
+feature catalogue and variant. Both the 2,560 job records and 80 retained
+capture recipes decoded. This exercise checked metadata only. The producer's
+effective features can differ from the normalized Studio recipe, for example
+through the legacy backend selection or a benchmark flag.
+
+The first fix still accepted a benchmark symbol redirected to an undefined,
+metadata or data section when the test paired the altered ELF with a new hash.
+The revised checker combines the [Arm Thumb entry rule](https://github.com/ARM-software/abi-aa/blob/main/aaelf32/aaelf32.rst#symbol-values)
+with [ELF section flags](https://refspecs.linuxfoundation.org/elf/gabi4+/ch4.sheader.html)
+and [load mappings](https://refspecs.linuxfoundation.org/elf/gabi4+/ch5.pheader.html).
+Requiring one read/execute flash mapping is specific to these images.
+The 29 comparison files used reconstructed source and feature pairings. Nine
+retained captures used their actual sidecars. All 38 inputs passed the
+practical check. All 1,228 raw symbol mutations failed, including the six
+previously accepted section changes. Separate tests rejected 912 formatter
+mutations, 50 benchmark marker faults and 38 backend or benchmark mismatches.
+Configuration remained 5,048 B and the boot bound 6,104 B. This evidence
+covers named paths and does not establish a physical stack high-water mark.

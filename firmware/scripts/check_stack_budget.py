@@ -9,6 +9,7 @@ See docs/configurator/configuration-storage.md. Never increase budgets to pass.
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import NotRequired, TypeAlias, TypedDict
+from config_build_source import SourceContext, inspect_source_context
 from elf_image import InspectableImage
 import re
 import struct
@@ -309,19 +310,104 @@ _REVIEWED_OWNERS = {
     # formatter can be emitted in trouble-host, but its body/frame are fixed.
     "ble-bench": {"pcpp", "pppp", "prpp"},
     "longan-rx12": {"dcdc", "dddd", "pppc", "pcpc"},
-    "local": {"pppd", "pcpd"},
+    "local": {"pppd", "pcpd", "dcdd", "dddd"},
 }
+
+
+_BLE_TASK = "5pico25tasks3ble17___radio_task_task"
+_LONGAN_PORT = "5pico27drivers6longan12HardwarePort"
+_BATCH = "12target_bench5batch"
+_PRIMITIVE_TAG = re.compile(r"4core3fmtR[bhtu]NtB6_5Debug3fmt")
+
+
+def _check_configuration_text(elf: InspectableImage) -> None:
+    """Bind the reviewed symbols to distinct file-backed Thumb bodies in executable flash."""
+    text = elf.named.get(".text")
+    if text is None:
+        raise AssertionError("missing configuration text")
+    _, kind, flags, base, offset, length, *_ = text
+    require(
+        kind == 1
+        and flags == 6
+        and offset + length <= len(elf.data)
+        and 0x10000000 <= base < base + length <= 0x101FE000,
+        "invalid configuration text section",
+    )
+    loads = [
+        (file_offset, virtual, physical, file_size, mode)
+        for tag, file_offset, virtual, physical, file_size, memory_size, mode, _ in elf.segments
+        if tag == 1 and virtual < base + length and base < virtual + memory_size
+    ]
+    require(len(loads) == 1, "ambiguous configuration text mapping")
+    file_offset, virtual, physical, file_size, mode = loads[0]
+    require(
+        mode == 5
+        and physical == virtual <= base
+        and offset == file_offset + base - virtual
+        and offset + length <= file_offset + file_size,
+        "configuration text must map to executable flash",
+    )
+    # Include other function extents in the sweep to detect aliases and
+    # partial overlaps, without requiring disjoint unrelated runtime aliases.
+    end = selected_end = 0
+    for name, (entry, size, index) in sorted(elf.functions.items(), key=lambda item: item[1][0]):
+        start = entry & ~1
+        require(start >= selected_end, "overlapping configuration body")
+        if (
+            _BATCH in name
+            or _BLE_TASK in name
+            or _LONGAN_PORT in name
+            or _PRIMITIVE_TAG.search(name)
+            or "dashboard_config" in name
+            or "9from_utf8" in name
+            or re.sub(r"Cs[A-Za-z0-9]+_", "Cs_", name).split(".", 1)[0] in _SHARED_DEBUG_FRAMES
+        ):
+            require(
+                0 < index < len(elf.sections)
+                and elf.sections[index] == text
+                and entry & 1
+                and start >= end
+                and base <= start < start + size <= base + length,
+                "invalid mapped configuration body: " + name,
+            )
+            selected_end = start + size
+        end = max(end, start + size)
 
 
 def _configuration_backend(functions: FunctionTable) -> str:
     """Distinguish linked transports independently of the optional Debug adapters."""
-    ble = any("5pico25tasks3ble17___radio_task_task" in name for name in functions)
-    longan = any("5pico27drivers6longan12HardwarePort" in name for name in functions)
+    ble = any(_BLE_TASK in name for name in functions)
+    longan = any(_LONGAN_PORT in name for name in functions)
     require(not (ble and longan), "mixed dashboard transport markers")
     return "ble-obd" if ble else "longan-rx12" if longan else "local"
 
 
-def _december_configuration_frames(functions: FunctionTable, sizes: FrameSizes) -> int:
+def _benchmark_linked(functions: FunctionTable) -> str | None:
+    """Require one unambiguous Thumb batch when the benchmark is linked."""
+    matches = [name for name in functions if _BATCH in name]
+    if not matches:
+        return None
+    name = matches[0]
+    entry, length, _ = functions[name]
+    require(
+        len(matches) == 1
+        and re.fullmatch(r"_RNvNtNtCs[A-Za-z0-9]+_5pico29profiling12target_bench5batch", name)
+        and entry > 1
+        and entry & 1
+        and length > 0
+        and all(
+            (addr & ~1) != (entry & ~1)
+            for other, (addr, _, _) in functions.items()
+            if other != name
+        ),
+        "invalid or ambiguous dashboard benchmark marker",
+    )
+    return name
+
+
+def _december_configuration_frames(
+    functions: FunctionTable, sizes: FrameSizes, context: SourceContext | None
+) -> int:
     """Sum every reviewed configuration, formatting and UTF-8 frame, even siblings.
 
     The caller adds the unchanged executor, memory builtins and panic allowance.
@@ -335,7 +421,7 @@ def _december_configuration_frames(functions: FunctionTable, sizes: FrameSizes) 
     primitive_owners: dict[str, str] = {}
     addresses: set[int] = set()
     for name, (entry, length, _) in functions.items():
-        primitive = re.search(r"4core3fmtR[bhtu]NtB6_5Debug3fmt", name)
+        primitive = _PRIMITIVE_TAG.search(name)
         identity = re.sub(r"Cs[A-Za-z0-9]+_", "Cs_", name)
         shared_name = identity.split(".", 1)[0]
         if (
@@ -396,13 +482,27 @@ def _december_configuration_frames(functions: FunctionTable, sizes: FrameSizes) 
     backend = _configuration_backend(functions)
     require(shared == _SHARED_DEBUG_FRAMES.keys(), "missing shared config formatter")
     owners = "".join(primitive_owners.get(tag, "?") for tag in "bhtu")
-    profile = backend
-    if backend == "ble-obd" and any(
-        "5pico29profiling12target_bench5batch" in name for name in functions
-    ):
-        profile = "ble-bench"
+    batch = _benchmark_linked(functions)
+    if context is not None:
+        captured_backend, benchmark = context.dashboard_selection()
+        require(
+            captured_backend == backend, "captured features disagree with linked dashboard backend"
+        )
+        require(
+            benchmark == (batch is not None), "captured features disagree with linked benchmark"
+        )
+        if batch is not None:
+            entry, length, _ = functions[batch]
+            require(
+                (length, sizes.get(entry & ~1)) == (220, 48),
+                "changed or missing benchmark batch metadata",
+            )
+    profile = "ble-bench" if backend == "ble-obd" and batch is not None else backend
+    # Ordinary Linux BLE can retain the same four pico2 copies as a benchmark.
+    # Require the paired build options to distinguish it from a lost batch.
+    captured_ordinary = context is not None and profile == "ble-obd" and owners == "pppp"
     require(
-        owners in _REVIEWED_OWNERS[profile],
+        owners in _REVIEWED_OWNERS[profile] or captured_ordinary,
         f"unreviewed or missing {profile} primitive formatters: {owners}",
     )
     require(debug == _DECEMBER_DEBUG, "unreviewed or missing config formatters for " + backend)
@@ -418,7 +518,9 @@ def _current_validator(functions: FunctionTable) -> bool:
     )
 
 
-def configuration_frames(functions: FunctionTable, sizes: FrameSizes) -> int:
+def configuration_frames(
+    functions: FunctionTable, sizes: FrameSizes, *, context: SourceContext | None = None
+) -> int:
     """Reviewed slot call tree, with sibling branches taking their maximum.
 
     Required emitted boundaries come from the traced LLVM 23 ARM captures.
@@ -428,7 +530,7 @@ def configuration_frames(functions: FunctionTable, sizes: FrameSizes) -> int:
     This is intentionally a named-path gate, not an instruction decoder.
     """
     if _current_validator(functions):
-        return _december_configuration_frames(functions, sizes)
+        return _december_configuration_frames(functions, sizes, context)
 
     covered: set[str] = set()
 
@@ -938,16 +1040,11 @@ def constructor_frames(functions: FunctionTable, sizes: FrameSizes) -> int:
 
 def check(elf: InspectableImage, headroom: int, source_context: object = None) -> FrameAdmission:
     if source_context is not None:
-        from config_build_source import SourceContext, inspect_source_context
-
         inspect_source_context(source_context, elf)
-        if _current_validator(elf.functions):
-            if type(source_context) is not SourceContext:
-                raise AssertionError("missing source context for dashboard backend")
-            require(
-                source_context.dashboard_backend() == _configuration_backend(elf.functions),
-                "captured features disagree with linked dashboard backend",
-            )
+        if type(source_context) is not SourceContext:
+            raise AssertionError("missing source context for dashboard backend")
+    if _current_validator(elf.functions):
+        _check_configuration_text(elf)
     require(".stack_sizes" in elf.named, "build with -Z emit-stack-sizes")
     section = elf.named[".stack_sizes"]
     require(section[1] == 1 and not section[2] & 2, "stack metadata must not be allocated")
@@ -976,7 +1073,7 @@ def check(elf: InspectableImage, headroom: int, source_context: object = None) -
     dashboard = task("dashboard_task_task")
     acquisition = task("acquisition_task_task")
     initializer = selected(lambda n: "view_config" in n and "initialize" in n, True)
-    configuration = configuration_frames(elf.functions, sizes)
+    configuration = configuration_frames(elf.functions, sizes, context=source_context)
     constructor = constructor_frames(elf.functions, sizes)
     snapshots = publication_frames(elf.functions, sizes)
     # 1024 includes resident executor/entry frames, ordinary constructors'

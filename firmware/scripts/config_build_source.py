@@ -121,6 +121,128 @@ def _read_member(value: object, limit: int) -> bytes:
     return raw
 
 
+# Release receipts accompany the reviewed December ELF family. Keep this
+# decoder self-contained so replay never consults a newer checkout or runs Cargo.
+_MATRIX_FIELDS = frozenset(
+    {
+        "argv",
+        "variant",
+        "label",
+        "action",
+        "package",
+        "images",
+        "cwd",
+        "env",
+        "pool",
+        "profile",
+        "target",
+        "expected",
+        "extern_manifest",
+    }
+)
+_MATRIX_CLOCKS = frozenset(
+    {
+        "cpu132-spi66-1v10",
+        "cpu140-spi70-1v10",
+        "cpu150-spi15-1v10",
+        "cpu150-spi62-1v10",
+        "cpu250-spi62-1v10",
+        "cpu280-spi70-1v30",
+        "cpu290-spi72-1v30",
+        "cpu300-spi75-1v30",
+    }
+)
+_MATRIX_SWITCHES = frozenset(
+    {
+        "ble-obd",
+        "demo",
+        "longan-rx12",
+        "frame-trace",
+        "te-trace",
+        "full-frame",
+        "serial-display",
+        "target-bench",
+    }
+)
+_MATRIX_ENV = {
+    "CARGO_PROFILE_RELEASE_STRIP": "none",
+    "RUSTDOCFLAGS": "-D warnings -C target-cpu=cortex-m33",
+}
+_MATRIX_CUSTOM = _MATRIX_ENV | {
+    "DASHBOARD_CPU_HZ": "50000000",
+    "DASHBOARD_SPI_HZ": "25000000",
+    "DASHBOARD_VSEL_MV": "1100",
+}
+
+
+def _matrix_features(options: dict[str, object], attempt: str) -> list[str]:
+    """Recover features only from a matching dashboard release job, never from its label alone.
+
+    The verification matrix binds Job.record() rather than the capture CLI's
+    normalized recipe. Check the actual Cargo arguments against the independent
+    job identity. The optional custom clock suffix belongs to the environment.
+    """
+    target = "thumbv8m.main-none-eabihf"
+    package = "dashboard-pico2"
+    variant = string_value(options.get("variant"), "missing dashboard variant")
+    require(
+        re.fullmatch(r"matrix-[1-9][0-9]*", attempt)
+        and options.keys() == _MATRIX_FIELDS
+        and options["label"] == f"firmware/{package}/{target}/{variant}/release/build"
+        and options["action"] == "build"
+        and options["cwd"] == "firmware"
+        and options["package"] == package
+        and options["target"] == target
+        and options["profile"] == "release"
+        and options["pool"] == "build"
+        and options["images"] == ["pico2"]
+        and options["expected"] == ["firmware/pico2/src/lib.rs", "firmware/pico2/src/main.rs"]
+        and options["extern_manifest"] == "",
+        "invalid dashboard release job",
+    )
+    argv = array_items(options["argv"], "invalid matrix argv")
+    require(
+        len(argv) >= 11
+        and argv[0] == "cargo"
+        and argv[1] == "+nightly-2026-12-27"
+        and argv[2:10]
+        == [
+            "build",
+            "--locked",
+            "--keep-going",
+            "--message-format=json",
+            "-p",
+            package,
+            "--target",
+            target,
+        ]
+        and argv[-1] == "--release",
+        "invalid dashboard build command",
+    )
+    flags = argv[10:-1]
+    no_defaults = flags[:1] == ["--no-default-features"]
+    if no_defaults:
+        flags = flags[1:]
+    names: list[str] = []
+    if flags:
+        require(len(flags) == 2 and flags[0] == "--features", "invalid matrix feature flags")
+        names = string_value(flags[1], "invalid matrix features").split(",")
+    env = object_fields(options["env"], "invalid dashboard build environment")
+    require(env in (_MATRIX_ENV, _MATRIX_CUSTOM), "unreviewed dashboard matrix environment")
+    custom = env == _MATRIX_CUSTOM
+    require(
+        set(names) <= _MATRIX_SWITCHES | _MATRIX_CLOCKS
+        and len(_MATRIX_CLOCKS.intersection(names)) + int(custom) <= 1,
+        "unknown or conflicting matrix features",
+    )
+    parts = ["no-default" if no_defaults else "default", *names]
+    if custom:
+        parts.append("custom")
+    require(variant == "+".join(parts), "matrix features disagree with job variant")
+    # Default enables only simple-outline, which cannot change transport or benchmarking.
+    return sorted(names)
+
+
 @dataclass(frozen=True)
 class SourceContext:
     elf_sha256: str
@@ -157,9 +279,16 @@ class SourceContext:
 
     def dashboard_backend(self) -> str:
         """Resolve the dashboard backend from the captured build's effective features."""
+        return self.dashboard_selection()[0]
+
+    def dashboard_selection(self) -> tuple[str, bool]:
+        """Resolve the transport and target-bench flag from one consistent build record."""
         options = object_fields(_json(self.build_options), "expected captured build options")
-        features = array_items(options.get("features"), "expected captured features")
-        names = [string_value(feature, "invalid captured feature") for feature in features]
+        if options.keys() & _MATRIX_FIELDS:
+            names = _matrix_features(options, self.attempt)
+        else:
+            features = array_items(options.get("features"), "expected captured features")
+            names = [string_value(feature, "invalid captured feature") for feature in features]
         require(
             len(names) <= 16
             and all(re.fullmatch("[a-z0-9-]+", name) for name in names)
@@ -168,7 +297,12 @@ class SourceContext:
         )
         backends = {"ble-obd", "longan-rx12", "demo"}.intersection(names)
         require(len(backends) <= 1, "conflicting dashboard backend features")
-        return next(iter(backends - {"demo"}), "local")
+        benchmark = "target-bench" in names
+        if "benchmark" in options or options.get("schema_version") == 2:
+            require(
+                options.get("benchmark") is benchmark, "inconsistent captured benchmark feature"
+            )
+        return next(iter(backends - {"demo"}), "local"), benchmark
 
     def to_record(self) -> SourceContextRecord:
         return dict(

@@ -42,9 +42,19 @@ The required Debug adapters include shared vtable targets. Rust may place
 identical formatters under different crate names on Windows and Linux.
 The complete observed owner tuple must match the linked backend, with
 exact per-function lengths and stack bytes for these shared targets.
-The captured build
-features must agree. Distinct names at one selected entry, repeated function
-names, missing sizes and unreviewed shapes fail admission.
+The captured effective features must agree with the linked transport and
+benchmark. The capture CLI records a feature list. The strict release matrix
+records the Cargo arguments, variant, label and environment. Its decoder
+checks the reviewed command and clock choices without consulting a different
+checkout. Both routes require a unique benchmark batch only for
+`target-bench`. A regular Linux BLE link can retain the same four
+application-owned formatters as a benchmark. Their names alone cannot
+establish the build mode.
+
+The December checker verifies that configuration helpers, shared formatters
+and transport/benchmark markers have disjoint Thumb bodies in file-backed,
+executable flash. Missing sizes, conflicting aliases and unreviewed shapes
+fail admission. See the [cross-platform replay](../validation/strict-nightly-2026-12-27.md#cross-platform-image-admission).
 
 For the earlier schema 7 family the gate counts the popup selector decoder under AdvancedDisplay and
 its serializer under Widget and canonical comparison. `Readout::compatible_widget`

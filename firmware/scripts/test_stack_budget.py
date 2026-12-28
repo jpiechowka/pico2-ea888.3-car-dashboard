@@ -6,7 +6,7 @@ import struct
 import unittest
 from typing import TypeAlias
 from unittest.mock import patch
-from config_build_source import SOURCE_PATHS, make_source_context
+from config_build_source import SOURCE_PATHS, SourceContext, make_source_context
 from script_values import array_items, integer_value, object_fields, string_value
 from check_stack_budget import (
     frames,
@@ -182,6 +182,8 @@ class StackBudget(unittest.TestCase):
             (longan, "dddd"),
             ("", "pppd"),
             ("", "pcpd"),
+            ("", "dcdd"),
+            ("", "dddd"),
         ):
             profile = dict(functions)
             if backend:
@@ -193,6 +195,10 @@ class StackBudget(unittest.TestCase):
                 with self.subTest(backend=backend, lost=tag), self.assertRaises(AssertionError):
                     configuration_frames({k: v for k, v in profile.items() if k != tag}, metadata)
                 address, length, section = profile[tag]
+                with self.assertRaisesRegex(AssertionError, "primitive formatter changed"):
+                    configuration_frames(
+                        profile, metadata | {address & ~1: metadata[address & ~1] + 4}
+                    )
                 with self.assertRaises(AssertionError):
                     configuration_frames(profile | {tag: (address, length + 2, section)}, metadata)
                 with self.assertRaises(AssertionError):
@@ -227,6 +233,219 @@ class StackBudget(unittest.TestCase):
                     configuration_frames(profile | {tag: (address, length + 2, section)}, sizes)
                 with self.assertRaisesRegex(AssertionError, "primitive formatter changed"):
                     configuration_frames(profile, sizes | {address & ~1: sizes[address & ~1] + 4})
+
+    def test_captured_formatter_owners_require_independent_benchmark_evidence(self) -> None:
+        """Ordinary BLE and target-bench both emit pppp. Neither can stand in for the other."""
+        functions, sizes = self.december_fixture()
+        profile = {n: row for n, row in functions.items() if "CsTarget_" not in n}
+        names = self.add_primitive_formatters(profile, sizes, "pppp")
+        marker = "_RNvNtNtCsTest_5pico29profiling12target_bench5batch"
+        batch = (0x10000009, 220, 1)
+        bench = profile | {marker: batch}
+        metadata = sizes | {0x10000008: 48}
+
+        def captured(features: list[str], benchmark: object) -> SourceContext:
+            return make_source_context(
+                b"elf",
+                "feature-test",
+                json.dumps({"features": features, "benchmark": benchmark}).encode(),
+                dict.fromkeys(SOURCE_PATHS, b"source"),
+            )
+
+        ordinary = captured(["ble-obd"], False)
+        measured = captured(["ble-obd", "target-bench"], True)
+        self.assertEqual(configuration_frames(profile, sizes, context=ordinary), 5048)
+        self.assertEqual(configuration_frames(bench, metadata, context=measured), 5048)
+        for tag in names:
+            address, length, section = profile[tag]
+            with (
+                self.subTest(tag=tag),
+                self.assertRaisesRegex(AssertionError, "primitive formatter"),
+            ):
+                configuration_frames(
+                    profile | {tag: (address, length + 2, section)}, sizes, context=ordinary
+                )
+            with (
+                self.subTest(tag=tag),
+                self.assertRaisesRegex(AssertionError, "primitive formatter"),
+            ):
+                configuration_frames(
+                    profile, sizes | {address & ~1: sizes[address & ~1] + 4}, context=ordinary
+                )
+        for wrong in (True, 0, "false", None):
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(AssertionError, "benchmark"):
+                configuration_frames(profile, sizes, context=captured(["ble-obd"], wrong))
+        for mismatch in (captured([], False), captured(["longan-rx12"], False)):
+            with self.assertRaisesRegex(AssertionError, "dashboard backend"):
+                configuration_frames(profile, sizes, context=mismatch)
+        with self.assertRaisesRegex(AssertionError, "benchmark"):
+            configuration_frames(bench, metadata, context=ordinary)
+        with self.assertRaisesRegex(AssertionError, "benchmark"):
+            configuration_frames(profile, sizes, context=measured)
+        with self.assertRaisesRegex(AssertionError, "benchmark"):
+            configuration_frames(bench, sizes, context=measured)
+        with self.assertRaisesRegex(AssertionError, "benchmark"):
+            configuration_frames(bench, metadata | {0x10000008: 52}, context=measured)
+        for invalid in (
+            profile | {marker + ".42": batch},
+            bench | {marker.replace("CsTest_", "CsOther_"): (0x10002001, 220, 1)},
+            bench | {marker: (0x10000008, 220, 1)},
+            bench | {marker: (0x10000009, 0, 1)},
+            bench | {marker: (0x10000009, 222, 1)},
+            bench | {marker: profile[names[0]]},
+        ):
+            with self.assertRaisesRegex(AssertionError, "benchmark"):
+                configuration_frames(invalid, metadata, context=measured)
+        for owners in ("prpp", "pppc"):
+            other = {n: row for n, row in profile.items() if n not in names}
+            self.add_primitive_formatters(other, sizes, owners)
+            with self.assertRaisesRegex(AssertionError, "unreviewed or missing ble-obd"):
+                configuration_frames(other, sizes, context=ordinary)
+
+    def test_stack_evidence_must_name_distinct_mapped_thumb_code(self) -> None:
+        """A valid name and frame size cannot relocate code to metadata, data or another body."""
+        from check_stack_budget import _check_configuration_text
+        from image_test_support import ImageFixture
+        from elf_image import Segment
+
+        batch = "_RNvNtNtCsTest_5pico29profiling12target_bench5batch"
+        fmt = "_RNvXs1g_NtCsLocal_4core3fmtRhNtB6_5Debug3fmtCsTarget_5pico2"
+        base = 0x10000000
+        segment = (1, 16, base, base, 512, 512, 5, 8)
+        text = (1, 1, 6, base, 16, 512, 0, 0, 8, 0)
+        metadata = (2, 1, 0, 0, 528, 32, 0, 0, 4, 0)
+        image = ImageFixture(
+            data=bytes(560),
+            segments=[segment],
+            sections=[(0, 0, 0, 0, 0, 0, 0, 0, 0, 0), text, metadata],
+            named={".text": text, ".stack_sizes": metadata},
+            functions={batch: (base + 1, 220, 1), fmt: (base + 221, 288, 1)},
+        )
+        _check_configuration_text(image)
+        for name in (fmt, batch):
+            entry, size, index = image.functions[name]
+            for bad in (
+                (entry, size, 0),
+                (entry, size, 2),
+                (entry, size, 0xFFF1),
+                (entry, size, -1),
+                (entry, size, 3),
+                (entry + 512, size, index),
+                (entry - 1, size, index),
+                (entry, 0, index),
+            ):
+                image.functions[name] = bad
+                with self.subTest(name=name, bad=bad), self.assertRaises(AssertionError):
+                    _check_configuration_text(image)
+            image.functions[name] = (entry, size, index)
+        image.functions["other"] = (base + 219, 4, 1)
+        with self.assertRaises(AssertionError):
+            _check_configuration_text(image)
+        del image.functions["other"]
+        invalid_segments: list[list[Segment]] = [
+            [],
+            [segment, segment],
+            [(1, 16, base, base, 512, 512, 4, 8)],
+            [(1, 16, base, base, 500, 512, 5, 8)],
+            [(1, 0, base, base, 512, 512, 5, 8)],
+        ]
+        for invalid in invalid_segments:
+            image.segments = invalid
+            with self.assertRaises(AssertionError):
+                _check_configuration_text(image)
+
+    def test_dashboard_matrix_receipt_matches_exact_release_command(self) -> None:
+        """Matrix Job.record stores argv and a variant, distinct from CaptureOptions.features."""
+        target = "thumbv8m.main-none-eabihf"
+
+        def selection(job: dict[str, object], attempt: str = "matrix-1") -> tuple[str, bool]:
+            return make_source_context(
+                b"elf", attempt, json.dumps(job).encode(), dict.fromkeys(SOURCE_PATHS, b"source")
+            ).dashboard_selection()
+
+        for variant, flags, expected in (
+            ("default", [], ("local", False)),
+            ("no-default", ["--no-default-features"], ("local", False)),
+            ("default+longan-rx12", ["--features", "longan-rx12"], ("longan-rx12", False)),
+            (
+                "no-default+ble-obd+te-trace+target-bench",
+                ["--no-default-features", "--features", "ble-obd,te-trace,target-bench"],
+                ("ble-obd", True),
+            ),
+        ):
+            argv = [
+                "cargo",
+                "+nightly-2026-12-27",
+                "build",
+                "--locked",
+                "--keep-going",
+                "--message-format=json",
+                "-p",
+                "dashboard-pico2",
+                "--target",
+                target,
+                *flags,
+                "--release",
+            ]
+            job: dict[str, object] = dict(
+                label=f"firmware/dashboard-pico2/{target}/{variant}/release/build",
+                action="build",
+                argv=argv,
+                cwd="firmware",
+                package="dashboard-pico2",
+                env={
+                    "CARGO_PROFILE_RELEASE_STRIP": "none",
+                    "RUSTDOCFLAGS": "-D warnings -C target-cpu=cortex-m33",
+                },
+                expected=["firmware/pico2/src/lib.rs", "firmware/pico2/src/main.rs"],
+                extern_manifest="",
+                images=["pico2"],
+                pool="build",
+                profile="release",
+                target=target,
+                variant=variant,
+            )
+            self.assertEqual(selection(job), expected)
+            with self.assertRaises(AssertionError):
+                selection(job, "not-a-matrix-job")
+            missing = {key: value for key, value in job.items() if key != "argv"}
+            with self.assertRaises(AssertionError):
+                selection(missing | {"features": []})
+            mutations: list[dict[str, object]] = [
+                dict(argv=[argv[0], "+nightly-1999-12-01", *argv[2:]]),
+                dict(env={}),
+                dict(env={"RUSTFLAGS": "-Ctarget-cpu=other"}),
+                dict(argv=argv[:-1]),
+                dict(argv=[*argv, "--features", "demo"]),
+                dict(argv=[*argv[:-1], "--all-features", "--release"]),
+                dict(features=[]),
+                dict(benchmark=False),
+                dict(action="check"),
+                dict(package="dashboard-ble-probe"),
+                dict(images=["ble-probe"]),
+                dict(target="wasm32-unknown-unknown"),
+                dict(profile="dev"),
+                dict(label="other"),
+                dict(variant="default+demo"),
+            ]
+            for mutation in mutations:
+                with (
+                    self.subTest(variant=variant, mutation=mutation),
+                    self.assertRaises(AssertionError),
+                ):
+                    selection(job | mutation)
+            if variant == "default":
+                for invalid in ("bogus", "cpu280-spi70-1v30,cpu250-spi62-1v10", "demo,demo"):
+                    altered = "default+" + invalid.replace(",", "+")
+                    with self.subTest(invalid=invalid), self.assertRaises(AssertionError):
+                        selection(
+                            job
+                            | dict(
+                                argv=[*argv[:-1], "--features", invalid, "--release"],
+                                variant=altered,
+                                label=f"firmware/dashboard-pico2/{target}/{altered}/release/build",
+                            )
+                        )
 
     def test_unreviewed_complete_formatter_set_still_fails(self) -> None:
         """Even equal total frame bytes cannot qualify a foreign formatter set."""
