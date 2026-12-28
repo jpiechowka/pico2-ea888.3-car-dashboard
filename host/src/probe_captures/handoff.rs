@@ -8,6 +8,9 @@ use serde_json::{Value, json};
 
 /// Returns canonical display text for an admitted 16-, 32- or 128-bit Bluetooth `uuid`.
 ///
+/// The two-byte and four-byte aliases of `0xfff1` expand to the same Bluetooth base UUID.
+/// See [`uuid_normalization_preserves_original_width_bytes_and_base_aliases`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_handoff.rs).
+///
 /// # Errors
 ///
 /// Rejects a width outside the capture schema before emitting any hint.
@@ -32,6 +35,9 @@ fn canonical(uuid: Uuid) -> Result<String, String> {
 
 /// Return both the original wire-order bytes and canonical display text for `uuid`.
 ///
+/// The two-byte alias keeps wire hex `f1ff` even though its display UUID begins with `0000fff1`.
+/// See [`uuid_normalization_preserves_original_width_bytes_and_base_aliases`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_handoff.rs).
+///
 /// # Errors
 ///
 /// Rejects a width outside the capture schema.
@@ -45,6 +51,9 @@ pub(super) fn uuid(uuid: Uuid) -> Result<Value, String> {
 }
 
 /// Returns all eight GATT characteristic-property booleans from `bits`; advertised properties prove no access rights.
+///
+/// Bit `0x04` advertises a write command, while `0x08` advertises a write request.
+/// See [`properties_keep_write_request_command_notify_and_indicate_distinct`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_handoff.rs).
 pub(super) fn properties(bits: u8) -> Value {
     json!({
         "broadcast":bits & 0x01 != 0,
@@ -63,6 +72,9 @@ pub(super) fn properties(bits: u8) -> Value {
 /// Uses shared address admission and UUID-pair uniqueness; saved handles remain explicitly nonreusable.
 /// Scope and unobserved categories cover standard advertisement/GATT hints only;
 /// independent INFO/CoC evidence is referenced at the separate `ngm_identity` export path.
+///
+/// Two aliases of service `0xfff0` leave all three exported endpoints ambiguous.
+/// See [`duplicate_services_and_characteristics_are_never_silently_selected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_handoff.rs).
 ///
 /// # Errors
 ///

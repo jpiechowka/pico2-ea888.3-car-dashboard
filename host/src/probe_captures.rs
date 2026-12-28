@@ -1,4 +1,16 @@
-//! Read-only probe capture recovery, separate from hardware discovery.
+//! Read-only capture export, source assessment and disabled Studio handoff hints, separate from hardware discovery.
+//!
+//! # Examples
+//!
+//! Preserve raw wire order for diagnostics even when a short prefix cannot decode.
+//!
+//! ```
+//! use dashboard_host_validation::probe_captures::{decode_json, hex};
+//!
+//! let prefix = [0x02, 0x01, 0x06];
+//! assert_eq!(hex(&prefix), "020106", "keep leading zeroes");
+//! assert!(decode_json(&prefix).is_err(), "a packet is not a capture");
+//! ```
 /// Derived termination policy kept separate from historical capture flags.
 mod assessment;
 /// Separate offline raw engine collection evidence; legacy exports remain unchanged.
@@ -59,6 +71,9 @@ pub struct Reply {
 impl Debug for Reply {
     /// Summarize framing without dumping peer identifiers or capture bytes.
     ///
+    /// A three-byte reply reports `payload_len: 3` and the header without the payload.
+    /// See [`capture_debug_summaries_expose_lengths_without_private_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/src/probe_captures.rs).
+    ///
     /// # Errors
     ///
     /// Returns any error writing the summary to `f`.
@@ -77,6 +92,9 @@ impl Debug for Reply {
 ///
 /// Returns Err for expiry, EOF or other I/O failure; a prefix may already have been overwritten.
 /// Individual reads must have finite timeouts because the deadline is checked only between calls.
+///
+/// Single-byte reads still reconstruct four empty directory entries followed by End.
+/// See [`list_requires_four_unique_slots_and_end_with_fragmented_io`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_export.rs).
 ///
 /// # Errors
 ///
@@ -129,8 +147,8 @@ where
 /// let mut stream = Cursor::new(Vec::new());
 /// let result = exchange(&mut stream, Request::Get(4), Duration::from_secs(1));
 /// assert_eq!(
-///     result.err().as_deref(),
-///     Some("slot must be 1..4"),
+///     result.map(|replies| replies.len()),
+///     Err("slot must be 1..4".to_owned()),
 ///     "out-of-range slot"
 /// );
 /// assert!(stream.into_inner().is_empty(), "rejected before writing");
@@ -254,12 +272,18 @@ pub fn hex(bytes: &[u8]) -> String {
         .collect()
 }
 /// Returns JSON null for absent `reason`, otherwise its category and optional raw HCI/ATT/hardware byte.
+///
+/// A protected ATT read retains raw failure code 5 in the exported record.
+/// See [`structured_export_includes_every_gatt_row_raw_status_link_and_cleanup`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_export.rs).
 fn reason(reason: Option<FailureReason>) -> Value {
     reason.map_or(Value::Null, |failure| {
         json!({"kind":format!("{failure:?}").split('(').next().unwrap_or("Unknown"),"raw_code":failure.code()})
     })
 }
 /// Returns raw hex, truncation and optional boot-time/RSSI/kind observation from packet evidence `packet_data`.
+///
+/// An advertising flags field retains its exact wire bytes as `020106`.
+/// See [`json_contains_raw_selected_peer_packet_and_truthful_boot_relative_identity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_export.rs).
 fn packet(packet_data: &PacketEvidence) -> Value {
     json!({"raw_hex":hex(packet_data.bytes()),"truncated":packet_data.truncated(),"observation":packet_data.observation().map(|observation|json!({"at_boot_ms":observation.at_ms,"rssi_dbm":observation.rssi,"kind":format!("{:?}",observation.kind)}))})
 }
@@ -277,8 +301,8 @@ fn packet(packet_data: &PacketEvidence) -> Value {
 /// ```
 /// use dashboard_host_validation::probe_captures::decode_json;
 /// assert_eq!(
-///     decode_json(&[]).err().as_deref(),
-///     Some("capture schema rejected: Truncated"),
+///     decode_json(&[]),
+///     Err("capture schema rejected: Truncated".to_owned()),
 ///     "no fabricated evidence"
 /// );
 /// ```
@@ -288,6 +312,9 @@ pub fn decode_json(bytes: &[u8]) -> Result<Value, String> { decode_export(bytes)
 /// Returns JSON and artifact identity from validated capture `bytes`, hashing the entire binary.
 ///
 /// Schema failures return Err before projection; raw metadata is retained alongside explicitly derived assessments.
+///
+/// The export uses a full binary digest for identity and only its first 16 digits in the filename.
+/// See [`name_address_and_full_content_id_are_derived_from_validated_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_identity.rs).
 ///
 /// # Errors
 ///
@@ -416,10 +443,16 @@ pub fn text_report(value: &Value) -> String {
 ///     file_stem: "synthetic-peer".into(),
 ///     capture_id: "synthetic-id".into(),
 /// };
+/// let summary = format!("{publication:?}");
 /// assert!(
-///     !format!("{publication:?}").contains("synthetic"),
-///     "debug omits identity"
+///     !summary.contains(&publication.file_stem),
+///     "omit the basename"
 /// );
+/// assert!(
+///     !summary.contains(&publication.capture_id),
+///     "omit the capture ID"
+/// );
+/// assert!(!summary.contains("synthetic"), "omit the shared prefix");
 /// ```
 pub struct PublishedCapture {
     /// Portable ASCII basename shared by binary, JSON and text artifacts, without an extension.
@@ -430,6 +463,9 @@ pub struct PublishedCapture {
 
 impl Debug for PublishedCapture {
     /// Keep filenames, device addresses and stable capture identifiers out of logs.
+    ///
+    /// A 14-byte stem and 12-byte ID appear only as their lengths.
+    /// See [`capture_debug_summaries_expose_lengths_without_private_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/src/probe_captures.rs).
     ///
     /// # Errors
     ///
@@ -471,8 +507,11 @@ impl Debug for PublishedCapture {
 /// use dashboard_host_validation::probe_captures::publish;
 /// let rejected = publish(Path::new("."), &[], Some(0), None);
 /// assert_eq!(
-///     rejected.err().as_deref(),
-///     Some("invalid export envelope: expected slot 0..3 and nonzero generation, or neither"),
+///     rejected.map(|capture| capture.file_stem),
+///     Err(
+///         "invalid export envelope: expected slot 0..3 and nonzero generation, or neither"
+///             .to_owned()
+///     ),
 ///     "no partial envelope"
 /// );
 /// ```
@@ -568,6 +607,9 @@ pub const fn is_candidate(port: &SerialPortInfo) -> bool {
 /// ending in the same enumerated `port_name`. Arbitrary suffixes never qualify.
 ///
 /// serialport's Windows backend obtains this field from `SPDRP_FRIENDLYNAME`.
+///
+/// For COM7, a collector label ending in `(COM7)` qualifies and one ending in `(COM8)` fails.
+/// See [`collector_product_is_automatically_selected_without_accepting_lookalikes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_export.rs).
 fn matches_product(
     product: &str,
     port_name: &str,
@@ -596,8 +638,11 @@ fn matches_product(
 /// ```
 /// use dashboard_host_validation::probe_captures::select_port;
 /// assert_eq!(
-///     select_port(&[], None).err().as_deref(),
-///     Some("no uniquely identified capture product; run ports and pass --port COMx explicitly"),
+///     select_port(&[], None),
+///     Err(
+///         "no uniquely identified capture product; run ports and pass --port COMx explicitly"
+///             .to_owned()
+///     ),
 ///     "no fallback port"
 /// );
 /// ```
@@ -627,4 +672,36 @@ pub fn select_port(
         return Err("multiple capture devices; choose --port COMx explicitly".into());
     }
     Ok(port.port_name.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    //! Offline formatting checks for the two capture export summaries.
+    use dashboard_core::discovery::capture_wire::{FrameHeader, FrameKind, FrameStatus};
+
+    use super::{PublishedCapture, Reply};
+
+    /// Checks that logs expose framing and lengths while retaining the payload and identity only in memory.
+    ///
+    /// # Errors
+    /// Returns a fixture or format mismatch if the bounded header fails or either summary leaks raw fields.
+    #[test]
+    fn capture_debug_summaries_expose_lengths_without_private_fields() -> Result<(), String> {
+        let payload = vec![0xAA, 0xBB, 0xCC];
+        let header = FrameHeader::new(FrameKind::Capture, FrameStatus::Ok, Some(0), 1, &payload)
+            .map_err(|error| format!("invalid fixture header: {error:?}"))?;
+        let expected = format!("Reply {{ header: {header:?}, payload_len: 3 }}");
+        let reply = Reply { header, payload };
+        if format!("{reply:?}") != expected {
+            return Err("reply debug output must contain only framing and payload length".to_owned());
+        }
+        let publication = PublishedCapture {
+            file_stem: "synthetic-peer".into(),
+            capture_id: "synthetic-id".into(),
+        };
+        if format!("{publication:?}") != "PublishedCapture { file_stem_len: 14, capture_id_len: 12 }" {
+            return Err("published capture debug output must contain only lengths".to_owned());
+        }
+        Ok(())
+    }
 }

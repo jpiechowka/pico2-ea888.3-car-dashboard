@@ -7,6 +7,9 @@ use serde_json::{Value, json};
 ///
 /// Distinguishes unobserved/local-error/unconfirmed/conflicting/missing/normal/abnormal evidence;
 /// clean eligibility also requires link and end time, but does not certify complete inspection.
+///
+/// Disconnect code `0x22` remains abnormal even when the saved completion flag is true.
+/// See [`old_complete_flag_does_not_suppress_derived_abnormal_termination_assessment`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_handoff.rs).
 pub(super) fn termination(metadata: &CaptureMetadata) -> Value {
     let reason = metadata.disconnect_reason;
     let consistent = metadata

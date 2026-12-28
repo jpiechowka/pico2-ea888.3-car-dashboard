@@ -11,6 +11,9 @@ use super::{hex, reason};
 pub(super) const POLICY: &str = "manual-selected-peer-no-pairing-configured-spsm129-info-only-v1";
 
 /// Returns an explicit decoder category and optional received message byte from `error`.
+///
+/// A negative reply preserves its message type `0xe1` as decimal 225.
+/// See [`partial_and_negative_replies_preserve_raw_failures`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_ngm_export.rs).
 fn protocol_error(error: DecodeError) -> Value {
     let code = match error {
         DecodeError::UnexpectedType(code) | DecodeError::Remote(code) => Some(code),
@@ -30,6 +33,9 @@ fn protocol_error(error: DecodeError) -> Value {
 /// `evidence` must have passed the capture decoder; absent fields remain null and no I/O is performed.
 ///
 /// A missing submission timestamp means unconfirmed completion, never proof of zero transmitted bytes.
+///
+/// An L2CAP connection error retains code `0x1234` without inventing a channel or reply.
+/// See [`connection_error_exports_raw_domain_code_without_inventing_channel_or_reply`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_ngm_export.rs).
 pub(super) fn project(evidence: Option<&Evidence>) -> Value {
     let Some(trial) = evidence else { return Value::Null };
     let mut decoder = FrameDecoder::new();

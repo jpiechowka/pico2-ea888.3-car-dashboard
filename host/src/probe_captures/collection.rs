@@ -7,6 +7,9 @@ use super::hex;
 
 /// Returns an explicitly unqualified family candidate from complete response `raw` for `id`.
 /// Unknown schemas, negatives, mismatches and incomplete replies return JSON null.
+///
+/// The complete negative reply `7f2231` has no candidate value.
+/// See [`negative_response_does_not_make_a_completed_collection_successful`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_collection_captures.rs).
 fn candidate(
     id: ReadId,
     raw: &[u8],
@@ -25,6 +28,9 @@ fn candidate(
 }
 /// Returns the collection-only JSON for admitted `view`, or null for legacy/identity-only captures.
 /// All raw bytes remain lossless; candidate values are segregated from raw outcome and completeness.
+///
+/// Cancellation retains row prefix `62f1` and terminal prefix `010203` without a measurement.
+/// See [`partial_row_and_terminal_prefix_survive_cancellation_without_false_completion`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_collection_captures.rs).
 pub(super) fn project(view: &CaptureView<'_>) -> Value {
     let Some(summary) = view.metadata().collection else {
         return Value::Null;

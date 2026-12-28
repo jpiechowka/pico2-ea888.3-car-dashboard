@@ -15,30 +15,68 @@
 //!
 //! This crate is deliberately outside the embedded Cargo workspace.
 //!
-//! A framebuffer cannot be reused after its lease moves into a DMA request:
-//! ```compile_fail
-//! use dashboard_host_validation::display::{FrameBuffer, pipeline::*};
-//! let (mut a, mut b) = (FrameBuffer::new(), FrameBuffer::new());
-//! let [mut lease, _] = FrameLease::pair(&mut a, &mut b);
-//! let token = FrameLifecycle::new().begin(lease.id()).unwrap();
-//! let request = lease.submit(token, dashboard_host_validation::display::telemetry::RenderTrace::instant(0));
-//! lease.buffer()[0] = 1;
+//! # Examples
+//!
+//! A host renderer can inspect a submitted frame. Here no transfer starts,
+//! so the owner can reclaim the request after the last read of its pixels.
+//!
+//! ```
+//! use dashboard_host_validation::AlignedFrame;
+//! use dashboard_host_validation::display::pipeline::{FrameLease, FrameLifecycle};
+//! use dashboard_host_validation::display::telemetry::RenderTrace;
+//!
+//! let mut first = AlignedFrame::boxed();
+//! let mut second = AlignedFrame::boxed();
+//! let [lease, _] = FrameLease::pair(&mut first.0, &mut second.0);
+//! let id = lease.id();
+//! let observed = FrameLifecycle::new().begin(id).map(|token| {
+//!     let request = lease.submit(token, RenderTrace::instant(0));
+//!     let first_byte = request.pixels().first().copied();
+//!     (first_byte, request.into_lease().id())
+//! });
+//! assert_eq!(
+//!     observed,
+//!     Ok((Some(0), id)),
+//!     "reclaim the original black frame"
+//! );
 //! ```
 //!
-//! Nor can a request be released while its pixels are still borrowed:
-//! ```compile_fail
-//! use dashboard_host_validation::display::{FrameBuffer, pipeline::*};
-//! let (mut a, mut b) = (FrameBuffer::new(), FrameBuffer::new());
-//! let [lease, _] = FrameLease::pair(&mut a, &mut b);
-//! let token = FrameLifecycle::new().begin(lease.id()).unwrap();
-//! let request = lease.submit(token, dashboard_host_validation::display::telemetry::RenderTrace::instant(0));
+//! Submission moves the lease. Attempting to draw through it again fails.
+//!
+//! ```compile_fail,E0382
+//! use dashboard_host_validation::display::FrameBuffer;
+//! use dashboard_host_validation::display::pipeline::{FrameLease, FrameLifecycle};
+//! use dashboard_host_validation::display::telemetry::RenderTrace;
+//!
+//! let (mut first, mut second) = (FrameBuffer::new(), FrameBuffer::new());
+//! let [mut lease, _] = FrameLease::pair(&mut first, &mut second);
+//! let Ok(token) = FrameLifecycle::new().begin(lease.id()) else {
+//!     return;
+//! };
+//! let request = lease.submit(token, RenderTrace::instant(0));
+//! lease.buffer().fill(1);
+//! assert_eq!(request.pixels().first(), Some(&1), "submitted pixels");
+//! ```
+//!
+//! Moving the request also fails while a subsequent read still borrows its pixels.
+//!
+//! ```compile_fail,E0505
+//! use dashboard_host_validation::display::FrameBuffer;
+//! use dashboard_host_validation::display::pipeline::{FrameLease, FrameLifecycle};
+//! use dashboard_host_validation::display::telemetry::RenderTrace;
+//!
+//! let (mut first, mut second) = (FrameBuffer::new(), FrameBuffer::new());
+//! let [lease, _] = FrameLease::pair(&mut first, &mut second);
+//! let Ok(token) = FrameLifecycle::new().begin(lease.id()) else {
+//!     return;
+//! };
+//! let request = lease.submit(token, RenderTrace::instant(0));
 //! let pixels = request.pixels();
-//! let lease = request.into_lease();
-//! std::hint::black_box(pixels);
+//! let returned = request.into_lease();
+//! assert_eq!(pixels.len(), returned.pixels().len(), "same buffer");
 //! ```
 
 pub use dashboard_core::*;
-/// Read-only host capture export, source assessment and disabled Studio handoff hints.
 pub mod probe_captures;
 pub use display::framebuffer as renderer;
 pub use renderer::FRAME_BYTES;
@@ -51,7 +89,7 @@ pub use renderer::FRAME_BYTES;
 /// use dashboard_host_validation::AlignedFrame;
 ///
 /// let frame = AlignedFrame::boxed();
-/// assert_eq!(frame.pixel(319, 239), 0);
+/// assert_eq!(frame.pixel(319, 239), 0, "last landscape pixel");
 /// ```
 #[derive(Debug)]
 pub struct AlignedFrame(
@@ -69,7 +107,7 @@ impl AlignedFrame {
     /// use dashboard_host_validation::AlignedFrame;
     ///
     /// let frame = AlignedFrame::boxed();
-    /// assert_eq!(frame.pixel(0, 0), 0);
+    /// assert_eq!(frame.pixel(0, 0), 0, "first pixel");
     /// ```
     #[inline]
     #[must_use = "retain the allocated pixels for rendering"]
@@ -90,9 +128,14 @@ impl AlignedFrame {
     /// ```
     /// use dashboard_host_validation::AlignedFrame;
     /// let mut frame = AlignedFrame::boxed();
-    /// frame.0[0] = 0x12;
-    /// frame.0[1] = 0x34;
-    /// assert_eq!(frame.pixel(0, 0), 0x1234, "panel byte order");
+    /// if let Some(pixel) = frame.0.first_chunk_mut::<2>() {
+    ///     *pixel = [0x12, 0x34];
+    /// }
+    /// assert_eq!(
+    ///     AlignedFrame::pixel(&frame, 0, 0),
+    ///     0x1234,
+    ///     "panel byte order"
+    /// );
     /// ```
     #[inline]
     #[must_use = "reading a pixel does not modify the framebuffer"]

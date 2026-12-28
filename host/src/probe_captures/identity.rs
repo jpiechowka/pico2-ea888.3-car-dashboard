@@ -9,6 +9,9 @@ use super::{PublishedCapture, hex};
 
 /// Returns at most 32 ASCII lowercase letters/digits/separators from untrusted `name`.
 /// Missing or unusable names become `unnamed`; separators collapse and trailing separators are removed.
+///
+/// All 256 possible middle bytes of a three-byte name keep their original hex in the export.
+/// See [`every_name_byte_and_slug_boundary_remain_portable_and_lossless`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_identity.rs).
 fn slug(name: Option<&str>) -> String {
     let mut slug = String::with_capacity(32);
     for character in name.unwrap_or("").chars() {
@@ -38,6 +41,9 @@ fn slug(name: Option<&str>) -> String {
 ///
 /// Returns JSON identity and portable artifact names from validated `view`, preserving raw name provenance.
 /// The label uses the first 16 digits of the supplied 64-digit hash.
+///
+/// The observed name `NEEWER-TL21C` yields a `blecap-neewer-tl21c-` filename prefix.
+/// See [`name_address_and_full_content_id_are_derived_from_validated_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_identity.rs).
 pub(super) fn derive(
     view: &CaptureView<'_>,
     digest: &str,
