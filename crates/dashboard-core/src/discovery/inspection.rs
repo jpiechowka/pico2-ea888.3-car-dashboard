@@ -242,12 +242,87 @@ pub const fn info_length_valid(
     }
 }
 
+impl Characteristic {
+    /// Return whether the declaration and value are strictly ordered inside
+    /// the nonzero service beginning at this row's parent handle and ending at `end`.
+    /// Attribute handles may have gaps. See the [GATT characteristic definition](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-61/out/en/host/generic-attribute-profile--gatt-.html).
+    /// [`descriptor_ranges_end_before_the_next_declaration_and_never_wrap`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/tests/discovery_evidence.rs) rejects an out-of-service value.
+    pub(super) const fn fits_service(
+        &self,
+        end: u16,
+    ) -> bool {
+        self.service_start != 0
+            && self.service_start < self.declaration
+            && self.declaration < self.handle
+            && self.handle <= end
+    }
+
+    /// Return whether this declaration/value span overlaps `declaration` through `handle`.
+    /// Both rows must already belong to valid, nonoverlapping service ranges.
+    /// Handles are global on one server, so a cross-service collision also fails.
+    /// An adjacent declaration after the previous value stays usable in
+    /// [`descriptor_ownership_is_stable_across_out_of_order_characteristics`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/tests/discovery_evidence.rs).
+    pub(super) const fn overlaps(
+        &self,
+        declaration: u16,
+        handle: u16,
+    ) -> bool {
+        self.declaration <= handle && declaration <= self.handle
+    }
+}
+
+impl Descriptor {
+    /// Return whether a declaration at `declaration` under `service_start` separates
+    /// this descriptor from its value, including a collision at the descriptor itself.
+    /// [`descriptor_ownership_is_stable_across_out_of_order_characteristics`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/tests/discovery_evidence.rs) covers both orders.
+    pub(super) const fn separated_by(
+        &self,
+        service_start: u16,
+        declaration: u16,
+    ) -> bool {
+        self.service_start == service_start && self.characteristic_handle < declaration && declaration <= self.handle
+    }
+}
+
 /// A partial characteristic list cannot define its final characteristic's end.
 /// Returns the inclusive descriptor range after `rows[index]` within `service`.
 /// `index` selects the owning characteristic in `rows`.
 /// `rows` must preserve declaration order; `complete` permits using the service end
 /// for the final row. Returns `None` for missing/mismatched rows, arithmetic limits,
-/// empty/reversed bounds, or an incomplete final range. Performs no discovery itself.
+/// empty/reversed bounds, or an incomplete final range. Both the selected and
+/// next row must fit their declared service. Performs no discovery itself.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::{Characteristic, Service, Uuid, descriptor_range};
+/// let uuid = Uuid {
+///     bytes: [0; 16],
+///     len: 16,
+/// };
+/// let service = Service {
+///     start: 1,
+///     end: 5,
+///     uuid,
+/// };
+/// let owner = Characteristic {
+///     service_start: 1,
+///     declaration: 2,
+///     handle: 3,
+///     properties: 2,
+///     uuid,
+/// };
+/// assert_eq!(
+///     descriptor_range(service, &[owner], 0, true),
+///     Some((4, 5)),
+///     "includes service end"
+/// );
+/// assert_eq!(
+///     descriptor_range(service, &[owner], 0, false),
+///     None,
+///     "unknown final boundary"
+/// );
+/// ```
 pub fn descriptor_range(
     service: Service,
     rows: &[Characteristic],
@@ -255,11 +330,13 @@ pub fn descriptor_range(
     complete: bool,
 ) -> Option<(u16, u16)> {
     let row = rows.get(index)?;
-    if row.service_start != service.start {
+    if row.service_start != service.start || !row.fits_service(service.end) {
         return None;
     }
-    let end = match rows.get(index + 1) {
-        Some(next) if next.service_start == service.start => next.declaration.checked_sub(1)?,
+    let end = match rows.get(index.checked_add(1)?) {
+        Some(next) if next.service_start == service.start && next.fits_service(service.end) => {
+            next.declaration.checked_sub(1)?
+        }
         Some(_) => return None,
         None if complete => service.end,
         None => return None,
@@ -422,22 +499,14 @@ impl Inspection {
             }
             InspectionItem::Characteristic(characteristic) => {
                 let valid = self.services.iter().any(|service| {
-                    service.start == characteristic.service_start
-                        && characteristic.declaration > service.start
-                        && characteristic.handle > characteristic.declaration
-                        && characteristic.handle <= service.end
+                    service.start == characteristic.service_start && characteristic.fits_service(service.end)
                 });
                 if !valid
                     || !matches!(characteristic.uuid.len, 2 | 4 | 16)
-                    || self.characteristics.iter().any(|c| {
-                        c.handle == characteristic.handle
-                            || c.declaration == characteristic.declaration
-                            || c.handle == characteristic.declaration
-                            || c.declaration == characteristic.handle
-                            || (c.service_start == characteristic.service_start
-                                && characteristic.declaration <= c.handle
-                                && c.declaration <= characteristic.handle)
-                    })
+                    || self.characteristics.iter().any(|prior| characteristic.overlaps(prior.declaration, prior.handle))
+                    // Normal inventory finishes characteristics first. Do not let a
+                    // late row silently move an already accepted descriptor.
+                    || self.descriptors.iter().any(|saved| saved.separated_by(characteristic.service_start, characteristic.declaration))
                 {
                     self.malformed = self.malformed.saturating_add(1);
                     return;
@@ -477,16 +546,15 @@ impl Inspection {
                     && self.characteristics.iter().any(|c| {
                         c.handle == descriptor.characteristic_handle
                             && c.service_start == descriptor.service_start
-                            && descriptor.handle > c.handle
+                            && descriptor.handle > descriptor.characteristic_handle
                             && self
                                 .services
                                 .iter()
                                 .any(|s| s.start == c.service_start && descriptor.handle <= s.end)
-                            && !self.characteristics.iter().any(|next| {
-                                next.service_start == c.service_start
-                                    && next.declaration > c.handle
-                                    && next.declaration <= descriptor.handle
-                            })
+                            && !self
+                                .characteristics
+                                .iter()
+                                .any(|next| descriptor.separated_by(next.service_start, next.declaration))
                     });
                 if !valid || self.descriptors.iter().any(|d| d.handle == descriptor.handle) {
                     self.malformed = self.malformed.saturating_add(1);

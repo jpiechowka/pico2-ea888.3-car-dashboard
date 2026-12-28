@@ -77,6 +77,70 @@ fn repeated_dis_instances_retain_separate_handle_values_and_exact_errors() {
     assert_eq!(inspection.values[1].elapsed_ms, 37);
 }
 
+/// A late declaration may follow a descriptor, but must never reassign one.
+/// Both arrival orders reject the conflicting record and keep the first evidence.
+#[test]
+fn descriptor_ownership_is_stable_across_out_of_order_characteristics() {
+    let service = Service {
+        start: 1,
+        end: 12,
+        uuid: uuid(0x1801),
+    };
+    let first = Characteristic {
+        service_start: 1,
+        declaration: 2,
+        handle: 3,
+        properties: 2,
+        uuid: uuid(0x2A05),
+    };
+    let descriptor = Descriptor {
+        service_start: 1,
+        characteristic_handle: 3,
+        handle: 7,
+        uuid: uuid(0x2901),
+    };
+    let mut inspection = Inspection::new();
+    for (declaration, handle) in [(4, 5), (5, 7), (7, 8), (8, 9)] {
+        let next = Characteristic {
+            declaration,
+            handle,
+            ..first
+        };
+        let conflict = declaration <= descriptor.handle;
+        for descriptor_first in [true, false] {
+            inspection.clear();
+            inspection.accept(InspectionItem::Service(service));
+            inspection.accept(InspectionItem::Characteristic(first));
+            let mut events = [
+                InspectionItem::Descriptor(descriptor),
+                InspectionItem::Characteristic(next),
+            ];
+            if !descriptor_first {
+                events.reverse();
+            }
+            for event in events {
+                inspection.accept(event);
+            }
+            assert_eq!(
+                inspection.malformed,
+                u32::from(conflict),
+                "declaration {declaration}, descriptor first {descriptor_first}"
+            );
+            assert_eq!(
+                inspection.descriptors.contains(&descriptor),
+                !conflict || descriptor_first,
+                "retain only an admitted descriptor"
+            );
+            assert_eq!(
+                inspection.characteristics.contains(&next),
+                !conflict || !descriptor_first,
+                "retain only an admitted declaration"
+            );
+            assert_eq!(inspection.characteristics.first(), Some(&first), "preserve the owner");
+        }
+    }
+}
+
 #[test]
 /// Checks descriptor ranges require complete next-declaration knowledge and never wrap a final handle.
 fn descriptor_ranges_end_before_the_next_declaration_and_never_wrap() {
@@ -110,6 +174,45 @@ fn descriptor_ranges_end_before_the_next_declaration_and_never_wrap() {
         ..rows[1]
     };
     assert_eq!(descriptor_range(service, &[final_row], 0, true), None);
+    let [owner, following] = rows;
+    for invalid in [
+        Characteristic {
+            declaration: 1,
+            ..owner
+        },
+        Characteristic { handle: 2, ..owner },
+        Characteristic { handle: 1, ..owner },
+    ] {
+        assert_eq!(
+            descriptor_range(service, &[invalid, following], 0, true),
+            None,
+            "invalid owner"
+        );
+    }
+    let short = Service { end: 7, ..service };
+    assert_eq!(
+        descriptor_range(short, &rows, 0, true),
+        None,
+        "next value exceeds service"
+    );
+    assert_eq!(
+        descriptor_range(service, &rows, usize::MAX, true),
+        None,
+        "invalid index"
+    );
+    assert_eq!(
+        descriptor_range(
+            Service { start: 0, ..service },
+            &[Characteristic {
+                service_start: 0,
+                ..owner
+            }],
+            0,
+            true
+        ),
+        None,
+        "zero service handle"
+    );
 }
 
 #[test]

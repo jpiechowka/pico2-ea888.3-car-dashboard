@@ -700,8 +700,14 @@ fn descriptor_disposition_must_acknowledge_the_exact_stop() {
         fixture.service(1, end, 0x180A);
         fixture.characteristic(2, 0x2A29, true);
         let (result, events) = run(&fixture);
-        assert_eq!(result.map_err(|failure| (failure.stage, failure.reason, failure.range)),
-            Err((dashboard_core::discovery::FailureStage::Descriptors, FailureReason::UnexpectedResponse, Some((4, end)))));
+        assert_eq!(
+            result.map_err(|failure| (failure.stage, failure.reason, failure.range)),
+            Err((
+                dashboard_core::discovery::FailureStage::Descriptors,
+                FailureReason::UnexpectedResponse,
+                Some((4, end))
+            ))
+        );
         assert!(!complete(&events, InventoryStage::Descriptors));
         assert_eq!(fixture.calls.borrow().last(), Some(&Request::Find(4, end)));
     }

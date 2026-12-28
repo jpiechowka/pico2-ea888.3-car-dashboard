@@ -1639,15 +1639,10 @@ fn relationships(view: &CaptureView<'_>) -> Result<(), CaptureError> {
             Record::Characteristic(c) => {
                 let prior = chars;
                 chars += 1;
-                let mut valid = find_service(view, c.service_start)?
-                    .is_some_and(|s| c.declaration > s.start && c.handle > c.declaration && c.handle <= s.end);
+                let mut valid = find_service(view, c.service_start)?.is_some_and(|s| c.fits_service(s.end));
                 for body in bodies(view, 2).take(usize::from(prior)) {
                     let v = characteristic_ref(body?)?;
-                    valid &= c.declaration != v.declaration
-                        && c.handle != v.handle
-                        && c.handle != v.declaration
-                        && c.declaration != v.handle
-                        && (c.service_start != v.service_start || c.declaration > v.handle || v.declaration > c.handle);
+                    valid &= !c.overlaps(v.declaration, v.handle);
                 }
                 valid
             }
@@ -1657,13 +1652,11 @@ fn relationships(view: &CaptureView<'_>) -> Result<(), CaptureError> {
                 let mut valid = false;
                 if let Some(c) = find_characteristic(view, d.characteristic_handle)? {
                     valid = c.service_start == d.service_start
-                        && d.handle > c.handle
+                        && d.handle > d.characteristic_handle
                         && find_service(view, d.service_start)?.is_some_and(|s| d.handle <= s.end);
                     for body in bodies(view, 2) {
                         let v = characteristic_ref(body?)?;
-                        valid &= !(v.service_start == d.service_start
-                            && v.declaration > c.handle
-                            && v.declaration <= d.handle);
+                        valid &= !d.separated_by(v.service_start, v.declaration);
                     }
                 }
                 for body in bodies(view, 3).take(usize::from(prior)) {

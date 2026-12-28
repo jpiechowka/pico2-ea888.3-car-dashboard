@@ -322,6 +322,13 @@ for both firmware paths, numeric validity, tests and remaining device checks.
 | Saved evidence | Four numbered slots; one selected peer per capture; maximum 8192 encoded bytes; binary/JSON/text USB export |
 | Deadlines | Scan start 3 s; stop/terminal disconnect 5 s; connect 8 s; each ATT operation 3 s; entire GATT inspection 30 s |
 
+[GATT](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-61/out/en/host/generic-attribute-profile--gatt-.html)
+assigns descriptors to the preceding characteristic. The selected and following
+declaration/value pairs must fit the service. Enumeration excludes the next
+declaration handle and skips a partial final range. A late declaration that
+would reassign an admitted descriptor increments the malformed counter.
+Saved evidence with a contradictory relationship is rejected.
+
 Active scanning sends BLE scan requests to obtain scan responses. Manual inspection
 sends connection, MTU, primary-service/characteristic/descriptor discovery and allowlisted
 read requests, then disconnects. It **does not send OBD commands, characteristic

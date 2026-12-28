@@ -324,6 +324,36 @@ fn invalid_live_relationships_and_small_buffers_never_silently_drop_evidence() {
     let mut p = probe();
     p.inspection.descriptors[0].characteristic_handle = 19;
     assert_eq!(encode(&p, build(), 60, &mut output), Err(CaptureError::Relationships));
+    // A forged saved inventory must pass the same descriptor boundary as live
+    // events. The first descriptor occupies handle 4, immediately after value 3.
+    for declaration in [4, 5] {
+        let mut candidate = probe();
+        let row = Characteristic {
+            service_start: 1,
+            declaration,
+            handle: 6,
+            properties: 2,
+            uuid: Uuid {
+                bytes: [0; 16],
+                len: 16,
+            },
+        };
+        assert_eq!(
+            candidate.inspection.characteristics.push(row),
+            Ok(()),
+            "room for second characteristic"
+        );
+        let encoded = encode(&candidate, build(), 60, &mut output);
+        if declaration == 4 {
+            assert_eq!(
+                encoded,
+                Err(CaptureError::Relationships),
+                "declaration collides with descriptor"
+            );
+        } else {
+            assert!(encoded.is_ok(), "an adjacent declaration is valid: {encoded:?}");
+        }
+    }
     let mut p = probe();
     p.inspection.values[0].handle = 4;
     assert_eq!(encode(&p, build(), 60, &mut output), Err(CaptureError::Relationships));

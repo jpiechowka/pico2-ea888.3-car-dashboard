@@ -218,7 +218,11 @@ fn usb_read_result_is_bound_to_the_returned_lease_and_slot() {
     assert_eq!(size_of::<UsbReply>(), size_of::<usize>() * 2);
     lease.bytes.fill(0x5A);
     let meta = journal::StoredCapture {
-        slot: 2, copy: 0, generation: 1, length: 3, payload_crc: journal::crc32(&[0x5A; 3]),
+        slot: 2,
+        copy: 0,
+        generation: 1,
+        length: 3,
+        payload_crc: journal::crc32(&[0x5A; 3]),
     };
     lease.result = Ok(meta);
     assert_eq!(lease.prefix(2), Ok((meta, &[0x5A; 3][..])));
@@ -226,7 +230,10 @@ fn usb_read_result_is_bound_to_the_returned_lease_and_slot() {
     for rejected in [
         journal::StoredCapture { length: 0, ..meta },
         journal::StoredCapture { length: 8193, ..meta },
-        journal::StoredCapture { length: u32::MAX, ..meta },
+        journal::StoredCapture {
+            length: u32::MAX,
+            ..meta
+        },
         journal::StoredCapture { generation: 0, ..meta },
         journal::StoredCapture { slot: 4, ..meta },
     ] {
