@@ -98,7 +98,7 @@
     "src/dma.rs": "d62de865a02ae2acf1b87be33b379e880f95c12082320a1c88c354f8d80a790e",
     "src/executor.rs": "006e7f06bda55f452406b23a4057da652fca4370f758df447b9f6aa1957be1dd",
     "src/executor_start.rs": "e5d22ccded14fd3f7aab1c88316669afe4a96d22ab344fe51cd2149e215dd2b6",
-    "src/flash.rs": "5f75658cfad8dfa0212febc0114896a62a478f1cb41fe9183852ecfe42ded149",
+    "src/flash.rs": "1e8c76aec5a7479d79e714806ee7f82bb8c54c1928d8a3378c1275485f48087f",
     "src/flash_probe.rs": "e3d1cfca9179a8552171741b3a6e2e46c1bb61ba7cb7637ae800d926e7c91a3b",
     "src/flash_read.rs": "38b4085523f643e205dc5426024706889beca80706a7c8ce66f910b1eb6640a0",
     "src/flash_write.rs": "d6a1c04392de8b28bdfc0259ce8685f2d508f7f8e9865bfdd8f50f0c8d8053bf",

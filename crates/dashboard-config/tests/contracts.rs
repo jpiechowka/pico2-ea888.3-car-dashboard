@@ -13,6 +13,9 @@
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Shared binary/JSON, geometry and fuel admission contracts.
 #[cfg(test)]
+#[path = "support/fixtures.rs"]
+mod fixtures;
+#[cfg(test)]
 pub mod support;
 #[cfg(test)]
 mod tests {
@@ -65,6 +68,9 @@ mod tests {
         fn(&mut Config) -> Result<(), String>,
     );
     /// Returns schema, identity, geometry and text mutations in fixture order.
+    ///
+    /// The invalid drafts must fail as whole documents in
+    /// [`geometry_identity_text_and_numeric_errors_reject_the_whole_document`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-config/tests/contracts.rs).
     fn structural_mutations() -> [Mutation; 14] {
         [
             Mutation(|draft| {
@@ -126,6 +132,9 @@ mod tests {
         ]
     }
     /// Returns invalid display, warning, fuel and freshness edits in fixture order.
+    ///
+    /// The invalid drafts must fail as whole documents in
+    /// [`geometry_identity_text_and_numeric_errors_reject_the_whole_document`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-config/tests/contracts.rs).
     fn numeric_mutations() -> [Mutation; 11] {
         [
             Mutation(|draft| {

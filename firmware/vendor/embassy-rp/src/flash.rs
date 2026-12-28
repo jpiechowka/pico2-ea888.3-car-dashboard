@@ -1187,7 +1187,7 @@ mod ram_helpers {
         );
     }
 
-    /// Checks non-Arm ROM arguments without accessing the bus. If `erase` is
+    /// Returns whether non-Arm ROM arguments describe a valid range. If `erase` is
     /// enabled, both flash-relative `addr` and byte count `len` must be sector
     /// aligned even with program `data`. Otherwise require whole pages and a
     /// source. The caller still owns capacity and SRAM checks.
@@ -1206,7 +1206,7 @@ mod ram_helpers {
             && data.is_none_or(|bytes| bytes.len() >= len as usize)
     }
 
-    /// Checks non-Arm SSI loop preconditions on `cmd`, without reading either
+    /// Returns whether `cmd` satisfies SSI loop preconditions, without reading either
     /// buffer. CTRLR1 holds the receive count minus one, including dummy bytes.
     #[cfg(all(feature = "rp2040", not(target_arch = "arm")))]
     fn valid_read_command(cmd: &FlashCommand) -> bool {

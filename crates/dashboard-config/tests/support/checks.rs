@@ -3,11 +3,12 @@ use core::fmt::Debug;
 use core::panic::Location;
 
 /// Extract the value required by a fixture, retaining a diagnostic on failure.
-pub trait Checked {
+pub(crate) trait Checked {
     /// Successful fixture type, including borrowed data.
     type Value;
 
-    /// Returns the required value.
+    /// Return a present value or identify a missing fixture as in
+    /// [`fixture_errors_point_to_the_caller`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-config/tests/support/fixtures.rs).
     ///
     /// # Errors
     /// Reports an absent value or the operation's original diagnostic at the caller.
@@ -22,7 +23,8 @@ where
     /// Value produced by the successful operation.
     type Value = Value;
 
-    /// Returns the operation result without losing its error context.
+    /// Return the operation result with its original failure detail as in
+    /// [`fixture_errors_point_to_the_caller`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-config/tests/support/fixtures.rs).
     ///
     /// # Errors
     /// Formats a rejected operation with the location that required success.
@@ -38,7 +40,8 @@ impl<Value> Checked for Option<Value> {
     /// Required element or optional metadata.
     type Value = Value;
 
-    /// Returns the required fixture element.
+    /// Return the element or report the missing caller input as in
+    /// [`fixture_errors_point_to_the_caller`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-config/tests/support/fixtures.rs).
     ///
     /// # Errors
     /// Reports the caller location when the element is missing.
@@ -52,6 +55,9 @@ impl<Value> Checked for Option<Value> {
 
 /// Return the failed expression, optional context and invocation site.
 /// The condition is evaluated exactly once, including fallible fixture setup.
+///
+/// False conditions return the displayed expression and seed as in
+/// [`failed_condition_preserves_context`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-config/tests/support/fixtures.rs).
 macro_rules! check {
     ($condition:expr $(,$context:literal $(,$argument:expr)*)? $(,)?) => {
         let passed: bool = $condition;
@@ -64,6 +70,9 @@ macro_rules! check {
 
 /// Compare borrowed values once using the same equality operation as `assert_eq!`.
 /// A mismatch returns the invocation site, exact actual and expected values and optional context.
+///
+/// The expected and observed counters are preserved in
+/// [`comparison_reports_both_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-config/tests/support/fixtures.rs).
 macro_rules! check_eq {
     ($actual:expr,$expected:expr $(,$context:literal $(,$argument:expr)*)? $(,)?) => {
         match (&$actual,&$expected) {

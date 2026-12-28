@@ -28,6 +28,9 @@ mod tests {
     /// Fixed nonzero xorshift seed for reproducible generated regressions.
     const SEED: u32 = 0x17EA_5005;
     /// Advance deterministic xorshift `state` and return the next u32; zero would remain zero.
+    ///
+    /// The fixed seed selects mutations for both publication paths in
+    /// [`seeded_resealed_eav_mutations_agree_with_boot_publication`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-config/tests/generated_formats.rs).
     fn next(state: &mut u32) -> u32 {
         *state ^= *state << 13_i32;
         *state ^= *state >> 17_i32;
@@ -36,6 +39,9 @@ mod tests {
     }
     /// Return 512 cases by default or an environment override clamped to 16 through 8192; malformed overrides fail the
     /// test.
+    ///
+    /// The case budget bounds each resealed payload sweep in
+    /// [`seeded_resealed_eav_mutations_agree_with_boot_publication`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-config/tests/generated_formats.rs).
     ///
     /// # Errors
     /// Returns the first fixture failure or violated comparison with its source location.
@@ -46,6 +52,9 @@ mod tests {
         })
     }
     /// Refresh CRC in complete current envelope `bytes` without validating the payload.
+    ///
+    /// A mutated payload with a repaired checksum reaches both decoders in
+    /// [`seeded_resealed_eav_mutations_agree_with_boot_publication`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-config/tests/generated_formats.rs).
     ///
     /// # Errors
     /// Returns a setup error for an incomplete header.

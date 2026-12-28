@@ -107,4 +107,19 @@ mod tests {
         check!(from_json_bytes(&serde_json::to_vec(&json).checked()?).is_err());
         Ok(())
     }
+    /// Return success when the rejected operation preserves its error or reports the unexpected value.
+    ///
+    /// # Errors
+    /// Returns a diagnostic if an error changes or a successful result is accepted.
+    #[test]
+    fn unexpected_success_identifies_the_actual_value() -> Result<(), String> {
+        let rejected = Err::<u8, _>("CRC").rejected()?;
+        if rejected != "CRC" {
+            return Err(format!("lost rejection detail: {rejected}"));
+        }
+        match Ok::<_, u8>(42_u8).rejected() {
+            Err(message) if message.contains(file!()) && message.contains("got 42") => Ok(()),
+            observed => Err(format!("missing unexpected value: {observed:?}")),
+        }
+    }
 }
