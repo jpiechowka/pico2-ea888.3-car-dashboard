@@ -57,7 +57,7 @@ fn context(
     id: SensorId,
 ) -> [Option<Context>; 8] {
     let snapshot = model.snapshot();
-    let meta = snapshot.metadata[id as usize];
+    let meta = snapshot.metadata()[id as usize];
     let mut contexts = [None; 8];
     contexts[id as usize] = Some(Context {
         source: meta.source,
@@ -389,10 +389,10 @@ fn chatter_clock_sequence_faults_and_context_age_have_exact_boundaries() {
     for corrupt in [0, 1, 2, 3] {
         let mut bad = valid;
         match corrupt {
-            0 => bad.metadata[id as usize].sequence -= 1,
-            1 => bad.metadata[id as usize].received_at_ms = Some(1599),
-            2 => bad.metadata[id as usize].source = Source::Unknown,
-            _ => bad.metadata[id as usize].quality = dashboard_host_validation::samples::Quality::TransportError,
+            0 => bad.metadata_mut()[id as usize].sequence -= 1,
+            1 => bad.metadata_mut()[id as usize].received_at_ms = Some(1599),
+            2 => bad.metadata_mut()[id as usize].source = Source::Unknown,
+            _ => bad.metadata_mut()[id as usize].quality = dashboard_host_validation::samples::Quality::TransportError,
         }
         assert_eq!(alarm.update(&bad, &[None; 8], 1600).status(id), Status::Unavailable);
     }
@@ -595,9 +595,9 @@ fn producer_alarm_timing_is_independent_of_twenty_forty_sixty_and_irregular_disp
                 );
             }
             if now >= next_display {
-                let has_new_sample = displayed.sequence != pending.sequence;
+                let has_new_sample = displayed.sequence() != pending.sequence();
                 assert_eq!(displayed.accept(pending), has_new_sample);
-                assert_eq!(displayed.sequence, pending.sequence);
+                assert_eq!(displayed.sequence(), pending.sequence());
                 assert_eq!(
                     displayed.alerts_at(now).active(SensorId::Water),
                     (1000..1800).contains(&(now / 100 * 100))

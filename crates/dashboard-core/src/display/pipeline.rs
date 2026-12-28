@@ -17,17 +17,17 @@ use super::timing::RenderTrace;
 /// ```
 /// use dashboard_core::display::pipeline::BufferId;
 /// assert_ne!(
-///     BufferId::A.index(),
-///     BufferId::B.index(),
+///     BufferId::First.index(),
+///     BufferId::Second.index(),
 ///     "distinct physical storage"
 /// );
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BufferId {
     /// First exclusively borrowed allocation, array index zero.
-    A,
+    First,
     /// Second exclusively borrowed allocation, array index one.
-    B,
+    Second,
 }
 
 impl BufferId {
@@ -37,14 +37,14 @@ impl BufferId {
     ///
     /// ```
     /// use dashboard_core::display::pipeline::BufferId;
-    /// assert_eq!(BufferId::B.index(), 1, "second buffer");
+    /// assert_eq!(BufferId::Second.index(), 1, "second buffer");
     /// ```
     #[must_use = "select the matching framebuffer"]
     #[inline]
     pub const fn index(self) -> usize {
         match self {
-            Self::A => 0,
-            Self::B => 1,
+            Self::First => 0,
+            Self::Second => 1,
         }
     }
 }
@@ -56,7 +56,7 @@ impl BufferId {
 /// ```
 /// use dashboard_core::display::pipeline::{BufferId, FrameToken};
 /// let first = FrameToken {
-///     buffer: BufferId::A,
+///     buffer: BufferId::First,
 ///     sequence: 1,
 /// };
 /// let later = FrameToken {
@@ -80,7 +80,7 @@ pub struct FrameToken {
 /// ```
 /// use dashboard_core::display::pipeline::{BufferId, BufferState, FrameLifecycle};
 /// assert_eq!(
-///     FrameLifecycle::new().state(BufferId::B),
+///     FrameLifecycle::new().state(BufferId::Second),
 ///     BufferState::Free,
 ///     "boot ownership"
 /// );
@@ -123,9 +123,9 @@ pub enum BufferState {
 /// ```
 /// use dashboard_core::display::pipeline::{BufferId, FrameLifecycle, LifecycleError};
 /// let mut lifecycle = FrameLifecycle::new();
-/// assert!(lifecycle.begin(BufferId::A).is_ok(), "first claim");
+/// assert!(lifecycle.begin(BufferId::First).is_ok(), "first claim");
 /// assert_eq!(
-///     lifecycle.begin(BufferId::A),
+///     lifecycle.begin(BufferId::First),
 ///     Err(LifecycleError::UnexpectedState),
 ///     "no double claim"
 /// );
@@ -150,7 +150,7 @@ impl !Copy for FrameLifecycle {}
 /// ```
 /// use dashboard_core::display::pipeline::{BufferId, FrameLifecycle};
 /// let mut lifecycle = FrameLifecycle::new();
-/// let result = lifecycle.begin(BufferId::A).and_then(|token| {
+/// let result = lifecycle.begin(BufferId::First).and_then(|token| {
 ///     lifecycle.ready(token)?;
 ///     lifecycle.queue(token)?;
 ///     lifecycle.started(token)?;
@@ -181,7 +181,9 @@ impl FrameLifecycle {
     /// use dashboard_core::display::pipeline::{BufferId, FrameLifecycle};
     /// let mut lifecycle = FrameLifecycle::new();
     /// assert_eq!(
-    ///     lifecycle.begin(BufferId::B).map(|token| token.sequence),
+    ///     lifecycle
+    ///         .begin(BufferId::Second)
+    ///         .map(|token| token.sequence),
     ///     Ok(1),
     ///     "first sequence"
     /// );
@@ -202,10 +204,10 @@ impl FrameLifecycle {
     /// ```
     /// use dashboard_core::display::pipeline::{BufferId, BufferState, FrameLifecycle};
     /// let mut lifecycle = FrameLifecycle::new();
-    /// let generation = lifecycle.begin(BufferId::A);
+    /// let generation = lifecycle.begin(BufferId::First);
     /// assert_eq!(
     ///     generation.map(BufferState::Rendering),
-    ///     Ok(lifecycle.state(BufferId::A)),
+    ///     Ok(lifecycle.state(BufferId::First)),
     ///     "acquired"
     /// );
     /// ```
@@ -216,8 +218,8 @@ impl FrameLifecycle {
         buffer: BufferId,
     ) -> BufferState {
         match buffer {
-            BufferId::A => self.states[0],
-            BufferId::B => self.states[1],
+            BufferId::First => self.states[0],
+            BufferId::Second => self.states[1],
         }
     }
 
@@ -228,8 +230,8 @@ impl FrameLifecycle {
         buffer: BufferId,
     ) -> &mut BufferState {
         match buffer {
-            BufferId::A => &mut self.states[0],
-            BufferId::B => &mut self.states[1],
+            BufferId::First => &mut self.states[0],
+            BufferId::Second => &mut self.states[1],
         }
     }
 
@@ -244,9 +246,9 @@ impl FrameLifecycle {
     /// ```
     /// use dashboard_core::display::pipeline::{BufferId, FrameLifecycle, LifecycleError};
     /// let mut lifecycle = FrameLifecycle::new();
-    /// assert!(lifecycle.begin(BufferId::A).is_ok(), "free at boot");
+    /// assert!(lifecycle.begin(BufferId::First).is_ok(), "free at boot");
     /// assert_eq!(
-    ///     lifecycle.begin(BufferId::A),
+    ///     lifecycle.begin(BufferId::First),
     ///     Err(LifecycleError::UnexpectedState),
     ///     "already rendering"
     /// );
@@ -277,7 +279,7 @@ impl FrameLifecycle {
     /// ```
     /// use dashboard_core::display::pipeline::{BufferId, FrameLifecycle, LifecycleError};
     /// let mut lifecycle = FrameLifecycle::new();
-    /// let first = lifecycle.begin(BufferId::A);
+    /// let first = lifecycle.begin(BufferId::First);
     /// assert!(first.is_ok(), "claim A");
     /// if let Ok(token) = first {
     ///     assert_eq!(lifecycle.ready(token), Ok(()), "ready once");
@@ -307,7 +309,7 @@ impl FrameLifecycle {
     /// ```
     /// use dashboard_core::display::pipeline::{BufferId, FrameLifecycle, LifecycleError};
     /// let mut lifecycle = FrameLifecycle::new();
-    /// let first = lifecycle.begin(BufferId::A);
+    /// let first = lifecycle.begin(BufferId::First);
     /// assert!(first.is_ok(), "claim A");
     /// if let Ok(token) = first {
     ///     assert_eq!(lifecycle.ready(token), Ok(()), "ready once");
@@ -346,7 +348,7 @@ impl FrameLifecycle {
     /// ```
     /// use dashboard_core::display::pipeline::{BufferId, FrameLifecycle, LifecycleError};
     /// let mut lifecycle = FrameLifecycle::new();
-    /// let first = lifecycle.begin(BufferId::A);
+    /// let first = lifecycle.begin(BufferId::First);
     /// assert!(first.is_ok(), "claim A");
     /// if let Ok(token) = first {
     ///     assert_eq!(lifecycle.ready(token), Ok(()), "ready once");
@@ -377,7 +379,7 @@ impl FrameLifecycle {
     /// ```
     /// use dashboard_core::display::pipeline::{BufferId, FrameLifecycle, LifecycleError};
     /// let mut lifecycle = FrameLifecycle::new();
-    /// let first = lifecycle.begin(BufferId::A);
+    /// let first = lifecycle.begin(BufferId::First);
     /// assert!(first.is_ok(), "claim A");
     /// if let Ok(token) = first {
     ///     assert_eq!(lifecycle.ready(token), Ok(()), "ready once");
@@ -409,7 +411,7 @@ impl FrameLifecycle {
     /// ```
     /// use dashboard_core::display::pipeline::{BufferId, FrameLifecycle, LifecycleError};
     /// let mut lifecycle = FrameLifecycle::new();
-    /// let first = lifecycle.begin(BufferId::A);
+    /// let first = lifecycle.begin(BufferId::First);
     /// assert!(first.is_ok(), "claim A");
     /// if let Ok(token) = first {
     ///     assert_eq!(lifecycle.ready(token), Ok(()), "ready once");
@@ -442,7 +444,7 @@ impl FrameLifecycle {
     /// ```
     /// use dashboard_core::display::pipeline::{BufferId, FrameLifecycle, LifecycleError};
     /// let mut lifecycle = FrameLifecycle::new();
-    /// let first = lifecycle.begin(BufferId::A);
+    /// let first = lifecycle.begin(BufferId::First);
     /// assert!(first.is_ok(), "claim A");
     /// if let Ok(token) = first {
     ///     assert_eq!(lifecycle.ready(token), Ok(()), "ready once");
@@ -507,7 +509,7 @@ impl FrameLifecycle {
 /// let [front, back] = FrameLease::pair(&mut first, &mut second);
 /// assert_eq!(
 ///     (front.id(), back.id()),
-///     (BufferId::A, BufferId::B),
+///     (BufferId::First, BufferId::Second),
 ///     "disjoint labels"
 /// );
 /// ```
@@ -530,8 +532,8 @@ impl<'pixels> FrameLease<'pixels> {
     /// let mut first = FrameBuffer::new();
     /// let mut second = FrameBuffer::new();
     /// let [front, back] = FrameLease::pair(&mut first, &mut second);
-    /// assert_eq!(front.id(), BufferId::A, "first");
-    /// assert_eq!(back.id(), BufferId::B, "second");
+    /// assert_eq!(front.id(), BufferId::First, "first");
+    /// assert_eq!(back.id(), BufferId::Second, "second");
     /// ```
     #[inline]
     pub const fn pair(
@@ -540,11 +542,11 @@ impl<'pixels> FrameLease<'pixels> {
     ) -> [Self; 2] {
         [
             Self {
-                id: BufferId::A,
+                id: BufferId::First,
                 buffer: first,
             },
             Self {
-                id: BufferId::B,
+                id: BufferId::Second,
                 buffer: second,
             },
         ]
@@ -561,7 +563,7 @@ impl<'pixels> FrameLease<'pixels> {
     /// let mut second = FrameBuffer::new();
     /// let [front, back] = FrameLease::pair(&mut first, &mut second);
     /// assert_ne!(front.id(), back.id(), "two allocations");
-    /// assert_eq!(back.id(), BufferId::B, "second");
+    /// assert_eq!(back.id(), BufferId::Second, "second");
     /// ```
     #[must_use = "keep the allocation label with the lease"]
     #[inline]
@@ -577,7 +579,7 @@ impl<'pixels> FrameLease<'pixels> {
     /// let mut first = FrameBuffer::new();
     /// let mut second = FrameBuffer::new();
     /// let [mut front, back] = FrameLease::pair(&mut first, &mut second);
-    /// assert_eq!(front.id(), BufferId::A, "first");
+    /// assert_eq!(front.id(), BufferId::First, "first");
     /// front.buffer().fill(42);
     /// assert_eq!(front.pixels().first(), Some(&42), "renderer writes A");
     /// assert_eq!(back.pixels().first(), Some(&0), "B stays clear");
@@ -595,7 +597,7 @@ impl<'pixels> FrameLease<'pixels> {
     /// let mut first = FrameBuffer::new();
     /// let mut second = FrameBuffer::new();
     /// let [front, back] = FrameLease::pair(&mut first, &mut second);
-    /// assert_eq!(front.id(), BufferId::A, "first");
+    /// assert_eq!(front.id(), BufferId::First, "first");
     /// assert_eq!(back.pixels().len(), 153_600, "entire RGB565 plane");
     /// ```
     #[must_use = "compare only an owned generation"]
@@ -946,12 +948,13 @@ impl<'pixels> FrameRequest<'pixels> {
 /// assert!(called.get(), "first poll reported");
 /// ```
 #[inline]
-pub async fn after_first_poll<Transfer>(
+pub async fn after_first_poll<Transfer, Notify>(
     future: Transfer,
-    callback: impl FnOnce(),
+    callback: Notify,
 ) -> Transfer::Output
 where
     Transfer: Future,
+    Notify: FnOnce(),
 {
     let mut transfer = pin!(future);
     let mut start = Some(callback);
@@ -1016,11 +1019,11 @@ mod tests {
             last_sequence: u64::MAX - 1,
         };
         assert_eq!(
-            lifecycle.begin(BufferId::A).map(|token| token.sequence),
+            lifecycle.begin(BufferId::First).map(|token| token.sequence),
             Ok(u64::MAX),
             "last sequence"
         );
-        assert_eq!(lifecycle.begin(BufferId::B), Err(LifecycleError::Exhausted));
-        assert_eq!(lifecycle.state(BufferId::B), BufferState::Free);
+        assert_eq!(lifecycle.begin(BufferId::Second), Err(LifecycleError::Exhausted));
+        assert_eq!(lifecycle.state(BufferId::Second), BufferState::Free);
     }
 }

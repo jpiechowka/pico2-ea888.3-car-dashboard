@@ -31,7 +31,7 @@ use super::{
 };
 use crate::cache_diagnostics::{CacheExhaustionCause, CacheExhaustionStatus};
 use crate::cylinders::{Cylinder, FRESHNESS_MS, IgnitionSnapshot};
-use crate::warning_state::{CommandResult, WarningCommand, WarningEligibility};
+use crate::warning_state::{Attention, CommandResult, WarningCommand, WarningEligibility};
 
 /// One-byte status plus group marker and current four-cylinder membership.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -336,7 +336,7 @@ impl RuleAlerts {
         let mut fresh = 0;
         for cylinder in Cylinder::ALL {
             let bit = 1 << cylinder.index();
-            if mask & bit != 0 && samples.ignition.value_at(cylinder, samples.mode, now).is_some() {
+            if mask & bit != 0 && samples.ignition().value_at(cylinder, samples.mode(), now).is_some() {
                 fresh |= bit;
             }
         }
@@ -361,7 +361,11 @@ impl RuleAlerts {
             latched: self.latched & bit != 0,
             cleared: self.cleared & bit != 0,
             acknowledged: self.acknowledged & bit != 0,
-            snoozed: self.snoozed & bit != 0,
+            attention_gate: if self.snoozed & bit != 0 {
+                Attention::Snoozed
+            } else {
+                Attention::Enabled
+            },
         }
     }
 

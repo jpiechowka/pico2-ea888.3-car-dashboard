@@ -23,30 +23,30 @@ use dashboard_host_validation::display::pipeline::{BufferId, BufferState, FrameL
 #[test]
 fn two_buffers_overlap_but_inflight_storage_cannot_be_reacquired() {
     let mut lifecycle = FrameLifecycle::new();
-    let a = lifecycle.begin(BufferId::A).unwrap();
-    assert!(lifecycle.begin(BufferId::A).is_err());
+    let a = lifecycle.begin(BufferId::First).unwrap();
+    assert!(lifecycle.begin(BufferId::First).is_err());
     lifecycle.ready(a).unwrap();
     lifecycle.queue(a).unwrap();
     assert!(lifecycle.complete(a).is_err());
     lifecycle.started(a).unwrap();
-    let b = lifecycle.begin(BufferId::B).unwrap();
+    let b = lifecycle.begin(BufferId::Second).unwrap();
     lifecycle.ready(b).unwrap();
     assert!(lifecycle.queue(b).is_err());
-    assert_eq!(lifecycle.state(BufferId::A), BufferState::InFlight(a));
-    assert!(lifecycle.begin(BufferId::A).is_err());
+    assert_eq!(lifecycle.state(BufferId::First), BufferState::InFlight(a));
+    assert!(lifecycle.begin(BufferId::First).is_err());
     lifecycle.complete(a).unwrap();
     lifecycle.queue(b).unwrap();
     lifecycle.started(b).unwrap();
     lifecycle.complete(b).unwrap();
-    assert!(lifecycle.begin(BufferId::A).is_ok());
+    assert!(lifecycle.begin(BufferId::First).is_ok());
 }
 
 /// Wrong, duplicate and stale lifecycle events cannot release or advance a current buffer lease.
 #[test]
 fn old_wrong_duplicate_and_out_of_order_events_leave_ownership_unchanged() {
     let mut lifecycle = FrameLifecycle::new();
-    let a = lifecycle.begin(BufferId::A).unwrap();
-    let b = lifecycle.begin(BufferId::B).unwrap();
+    let a = lifecycle.begin(BufferId::First).unwrap();
+    let b = lifecycle.begin(BufferId::Second).unwrap();
     assert!(lifecycle.queue(a).is_err());
     assert!(lifecycle.started(a).is_err());
     lifecycle.ready(a).unwrap();
@@ -58,12 +58,12 @@ fn old_wrong_duplicate_and_out_of_order_events_leave_ownership_unchanged() {
     assert!(lifecycle.started(a).is_err());
     lifecycle.complete(a).unwrap();
     assert!(lifecycle.complete(a).is_err());
-    let next_a = lifecycle.begin(BufferId::A).unwrap();
+    let next_a = lifecycle.begin(BufferId::First).unwrap();
     lifecycle.ready(next_a).unwrap();
     lifecycle.queue(next_a).unwrap();
     lifecycle.started(next_a).unwrap();
     assert!(lifecycle.complete(a).is_err());
-    assert_eq!(lifecycle.state(BufferId::A), BufferState::InFlight(next_a));
+    assert_eq!(lifecycle.state(BufferId::First), BufferState::InFlight(next_a));
 }
 
 /// Timeout quarantines queued or started storage and blocks further transfers until reset.
@@ -71,7 +71,7 @@ fn old_wrong_duplicate_and_out_of_order_events_leave_ownership_unchanged() {
 fn timeout_quarantines_the_exact_buffer_without_releasing_it() {
     for started in [false, true] {
         let mut lifecycle = FrameLifecycle::new();
-        let a = lifecycle.begin(BufferId::A).unwrap();
+        let a = lifecycle.begin(BufferId::First).unwrap();
         lifecycle.ready(a).unwrap();
         lifecycle.queue(a).unwrap();
         if started {
@@ -79,9 +79,9 @@ fn timeout_quarantines_the_exact_buffer_without_releasing_it() {
         }
         lifecycle.quarantine(a).unwrap();
         assert!(lifecycle.complete(a).is_err());
-        assert!(lifecycle.begin(BufferId::A).is_err());
-        assert_eq!(lifecycle.state(BufferId::A), BufferState::Quarantined(a));
-        let b = lifecycle.begin(BufferId::B).unwrap();
+        assert!(lifecycle.begin(BufferId::First).is_err());
+        assert_eq!(lifecycle.state(BufferId::First), BufferState::Quarantined(a));
+        let b = lifecycle.begin(BufferId::Second).unwrap();
         lifecycle.ready(b).unwrap();
         // A fault requires resetting the peripheral; no new transfers may start.
         assert!(lifecycle.queue(b).is_err());
@@ -149,7 +149,7 @@ fn bounded_channel_moves_the_lease_and_retains_delayed_completion() {
     lifecycle.started(request.token()).unwrap();
     for _ in 0..100 {
         assert!(completions.try_receive().is_err());
-        assert!(lifecycle.begin(BufferId::A).is_err());
+        assert!(lifecycle.begin(BufferId::First).is_err());
         b.buffer()[0] = b.buffer()[0].wrapping_add(1);
         assert_eq!(request.pixels()[0], 123);
     }
@@ -193,7 +193,7 @@ fn queued_orientation_survives_new_selection_and_delayed_completion() {
     lifecycle.started(token).unwrap();
     // Rendering and discarding a newer maintenance frame cannot change the old
     // submitted orientation, completed history, or ownership.
-    let discarded = lifecycle.begin(BufferId::B).unwrap();
+    let discarded = lifecycle.begin(BufferId::Second).unwrap();
     history.begin_render_in(discarded, desired).unwrap();
     lifecycle.ready(discarded).unwrap();
     lifecycle.discard(discarded).unwrap();
@@ -242,7 +242,7 @@ fn dark_transition_remains_bound_to_the_rotated_clear_frame() {
     let mut history = PanelHistory::new();
     let mut light = Backlight::new();
     let popup = light.encoder(Page::Dashboard, 0, 2, 100).popup.unwrap();
-    let popup_token = lifecycle.begin(BufferId::A).unwrap();
+    let popup_token = lifecycle.begin(BufferId::First).unwrap();
     history.begin_render_in(popup_token, Orientation::Landscape).unwrap();
     lifecycle.ready(popup_token).unwrap();
     history.queue(popup_token, None).unwrap();
@@ -253,7 +253,7 @@ fn dark_transition_remains_bound_to_the_rotated_clear_frame() {
     history.complete(popup_token).unwrap();
     light.frame_completed(popup_token, 200);
     assert!(light.expire_popup(popup, 2200));
-    let clear_token = lifecycle.begin(BufferId::B).unwrap();
+    let clear_token = lifecycle.begin(BufferId::Second).unwrap();
     history
         .begin_render_in(clear_token, Orientation::PortraitInverted)
         .unwrap();

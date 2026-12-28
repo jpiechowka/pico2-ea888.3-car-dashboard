@@ -438,7 +438,7 @@ fn qualified_session_discovers_support_and_reports_only_the_matching_value() {
     assert_eq!(vehicle.link().state, LinkState::Polling);
     assert_eq!(vehicle.link().diagnostics.completed, 2);
     assert!(vehicle.reset_statistics(1));
-    assert_eq!(vehicle.snapshot().reset_generation, 1);
+    assert_eq!(vehicle.snapshot().reset_generation(), 1);
 }
 
 /// Buffered replies remain unread until both flush and wire-busy report TX completion.
@@ -709,9 +709,9 @@ fn parked_vehicle_forwards_timer_publication_without_transport_or_samples() {
     let reads = hw.0.borrow().reads;
     tick(&mut vehicle, 2_000);
     let scrolled = vehicle.snapshot();
-    assert_eq!(scrolled.sequence, displayed.sequence);
-    assert_eq!(scrolled.metadata, displayed.metadata);
-    assert_eq!(scrolled.sensors[0].history().newest_ordinal(), 1);
+    assert_eq!(scrolled.sequence(), displayed.sequence());
+    assert_eq!(scrolled.metadata(), displayed.metadata());
+    assert_eq!(scrolled.sensors()[0].history().newest_ordinal(), 1);
     assert!(displayed.accept(scrolled));
     assert_eq!(hw.0.borrow().reads, reads);
 }
@@ -764,7 +764,7 @@ fn queued_command_observes_activation_from_the_same_vehicle_receive_pass() {
             assert_eq!(after.warning_event_serial(), 1);
             assert_eq!(after.warning_command_result().rejected, 1);
             assert_eq!(after.warning_command_result().accepted, 0);
-            let seq = after.sequence;
+            let seq = after.sequence();
             let revision = after.publication_revision();
             vehicle.step_with_warning(
                 &mut Context::from_waker(Waker::noop()),
@@ -776,7 +776,7 @@ fn queued_command_observes_activation_from_the_same_vehicle_receive_pass() {
                     rules: 1,
                 }),
             );
-            assert_eq!(vehicle.snapshot().sequence, seq);
+            assert_eq!(vehicle.snapshot().sequence(), seq);
             assert_ne!(vehicle.snapshot().publication_revision(), revision);
             assert_eq!(vehicle.snapshot().warning_command_result().accepted, 1);
             return;

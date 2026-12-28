@@ -7,7 +7,7 @@ use dashboard_core::display::damage::DamagePlan;
 use dashboard_core::display::transfer::flush_plan;
 use dashboard_core::health::reset::RecoveryCause;
 use dashboard_core::health::{Progress, ProgressMonitor};
-use dashboard_core::input_model::{DebouncedButton, DeferredButton};
+use dashboard_core::input_model::{DebouncedButton, DeferredButton, Gesture};
 use dashboard_pico2::panel::St7789Flusher;
 use dashboard_pico2::recovery_watchdog::RecoveryWatchdog;
 use dashboard_pico2::seesaw;
@@ -120,7 +120,7 @@ pub(crate) async fn probe_inputs_task(
                         continue;
                     }
                     let edges = deferred[i].update(button.is_low(), now);
-                    if edges.short {
+                    if edges.gesture == Gesture::Short {
                         bridge::emit_control(
                             match i {
                                 0 => UiInput::Rotate(-1),
@@ -132,7 +132,7 @@ pub(crate) async fn probe_inputs_task(
                         )
                         .await;
                     }
-                    if edges.held {
+                    if edges.gesture == Gesture::Hold {
                         bridge::emit_control(
                             match i {
                                 0 => UiInput::Click,

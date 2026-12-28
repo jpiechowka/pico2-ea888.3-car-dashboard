@@ -78,19 +78,25 @@ fn independent_origins_and_reset_do_not_reuse_graph_identity() {
     assert!(second.ingest_batch([3.0; 8], 2_000));
     let a = first.snapshot();
     let b = second.snapshot();
-    assert_ne!(a.sensors[0].graph_cache_identity(), b.sensors[0].graph_cache_identity());
-    assert_ne!(a.sensors[0].graph_cache_identity(), a.sensors[1].graph_cache_identity());
+    assert_ne!(
+        a.sensors()[0].graph_cache_identity(),
+        b.sensors()[0].graph_cache_identity()
+    );
+    assert_ne!(
+        a.sensors()[0].graph_cache_identity(),
+        a.sensors()[1].graph_cache_identity()
+    );
     assert!(!first.ingest_batch([3.0; 8], 2_000));
     assert_eq!(
-        a.sensors[0].graph_cache_identity(),
-        first.snapshot().sensors[0].graph_cache_identity()
+        a.sensors()[0].graph_cache_identity(),
+        first.snapshot().sensors()[0].graph_cache_identity()
     );
     assert!(first.reset_statistics(1));
     assert_ne!(
-        a.sensors[0].graph_cache_identity(),
-        first.snapshot().sensors[0].graph_cache_identity()
+        a.sensors()[0].graph_cache_identity(),
+        first.snapshot().sensors()[0].graph_cache_identity()
     );
-    assert_eq!(DashboardSnapshot::EMPTY.sensors[0].graph_cache_identity(), None);
+    assert_eq!(DashboardSnapshot::EMPTY.sensors()[0].graph_cache_identity(), None);
 }
 
 /// Two issuer and eight channel causes have distinct bits and fit the existing 40-byte firmware log budget.

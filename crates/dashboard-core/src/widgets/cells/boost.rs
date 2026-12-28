@@ -6,39 +6,40 @@ use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::text::Text;
 
-use super::value_style_for_color;
+use super::{BoostDisplay, CellBounds, value_style_for_color};
 use crate::ui::{BLACK, CENTERED, LABEL_FONT, LABEL_STYLE_ORANGE, LABEL_STYLE_WHITE, PINK, WHITE};
 use crate::widgets::cell_text;
 use crate::widgets::primitives::{cell_bounds, draw_cell_background};
 
-/// Draws into `display` at bounded panel pixel `left`, `top`, width `width`, height `height`.
+/// Draws relative `boost_bar` and `max_boost` in bar into clipped `display` at `bounds`.
 ///
-/// `boost_bar` and `max_boost` are relative bar; `show_psi` selects primary units.
-/// `show_easter_egg` replaces maximum text with decorative feedback whose colors
-/// follow `blink_on`; `shake_offset` moves only the primary value horizontally.
-///
-/// Caller supplies fitting geometry/values and clipping.
-/// Origins and dimensions must be at most 320 pixels. Width must be at least 16.
+/// `options` selects units, decorative feedback, blink phase and horizontal displacement.
 /// Shake outside `-320..=320` leaves the target unchanged.
+///
+/// Supply qualified values and fitting geometry. Invalid [`CellBounds`] leave the target unchanged.
 ///
 /// # Examples
 ///
 /// ```
 /// use dashboard_core::display::{FrameBuffer, St7789Renderer};
-/// use dashboard_core::widgets::draw_boost_cell;
+/// use dashboard_core::widgets::{BoostDisplay, CellBounds, draw_boost_cell};
 /// let mut frame = FrameBuffer::new();
 /// draw_boost_cell(
 ///     &mut St7789Renderer::new(&mut frame),
-///     0,
-///     26,
-///     80,
-///     107,
+///     CellBounds {
+///         left: 0,
+///         top: 26,
+///         width: 80,
+///         height: 107,
+///     },
 ///     1.5,
 ///     2.0,
-///     false,
-///     false,
-///     false,
-///     0,
+///     BoostDisplay {
+///         show_psi: false,
+///         show_easter_egg: false,
+///         blink_on: false,
+///         shake_offset: 0,
+///     },
 /// );
 /// assert!(
 ///     frame.as_chunks::<2>().0.contains(&[255_u8, 255_u8]),
@@ -48,19 +49,25 @@ use crate::widgets::primitives::{cell_bounds, draw_cell_background};
 #[inline]
 pub fn draw_boost_cell<D>(
     display: &mut D,
-    left: u32,
-    top: u32,
-    width: u32,
-    height: u32,
+    bounds: CellBounds,
     boost_bar: f32,
     max_boost: f32,
-    show_psi: bool,
-    show_easter_egg: bool,
-    blink_on: bool,
-    shake_offset: i32,
+    options: BoostDisplay,
 ) where
     D: DrawTarget<Color = Rgb565, Error = Infallible>,
 {
+    let BoostDisplay {
+        show_psi,
+        show_easter_egg,
+        blink_on,
+        shake_offset,
+    } = options;
+    let CellBounds {
+        left,
+        top,
+        width,
+        height,
+    } = bounds;
     let Some(area) = cell_bounds(left, top, width, height) else {
         return;
     };
@@ -139,13 +146,29 @@ pub fn draw_boost_cell<D>(
 mod tests {
     use embedded_graphics::mock_display::MockDisplay;
 
-    use super::{Rgb565, draw_boost_cell};
+    use super::{BoostDisplay, CellBounds, Rgb565, draw_boost_cell};
     /// # Panics
     /// Panics if a malformed shake reaches glyph or background drawing.
     #[test]
     fn excessive_shake_is_inert() {
         let mut target = MockDisplay::<Rgb565>::new();
-        draw_boost_cell(&mut target, 0, 0, 60, 60, 1.0, 2.0, false, true, true, i32::MAX);
+        draw_boost_cell(
+            &mut target,
+            CellBounds {
+                left: 0,
+                top: 0,
+                width: 60,
+                height: 60,
+            },
+            1.0,
+            2.0,
+            BoostDisplay {
+                show_psi: false,
+                show_easter_egg: true,
+                blink_on: true,
+                shake_offset: i32::MAX,
+            },
+        );
         assert!(target.affected_area().is_zero_sized(), "unexpected cell background");
     }
 }

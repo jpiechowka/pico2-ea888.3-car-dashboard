@@ -160,8 +160,8 @@ fn complete_paging(c: &mut Series<'_, Criterion>) {
         let mut seen = 0u64;
         for (now, snapshot) in &snapshots {
             let page = pager.select(&config, snapshot, 1, *now, true).unwrap();
-            assert_eq!(seen & page.rules, 0);
-            seen |= page.rules;
+            assert_eq!(seen & page.rules(), 0);
+            seen |= page.rules();
         }
         assert_eq!(seen, u64::MAX);
         c.bench_function(&format!("advanced/all64_warning_cycle_{mode:?}"), |b| {

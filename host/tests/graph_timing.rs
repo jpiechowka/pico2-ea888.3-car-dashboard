@@ -120,16 +120,16 @@ fn irregular_acquisition_selects_real_samples_without_backfill_or_fps_ticks() {
 fn graph_identity_tracks_only_history_changes_and_reset_not_display_ticks() {
     let mut model = AcquisitionModel::demo();
     assert!(model.ingest_batch([1.0; 8], 0));
-    let first = model.snapshot().sensors[0].graph_cache_identity();
+    let first = model.snapshot().sensors()[0].graph_cache_identity();
     assert!(model.ingest_batch([2.0; 8], 1000));
-    assert_ne!(model.snapshot().sensors[0].graph_cache_identity(), first);
+    assert_ne!(model.snapshot().sensors()[0].graph_cache_identity(), first);
     assert!(model.ingest_batch([3.0; 8], 2000));
-    let sampled = model.snapshot().sensors[0].graph_cache_identity();
+    let sampled = model.snapshot().sensors()[0].graph_cache_identity();
     assert_ne!(sampled, first);
     assert!(!model.ingest_batch([4.0; 8], 2000));
-    assert_eq!(model.snapshot().sensors[0].graph_cache_identity(), sampled);
+    assert_eq!(model.snapshot().sensors()[0].graph_cache_identity(), sampled);
     assert!(model.reset_statistics(1));
-    assert_ne!(model.snapshot().sensors[0].graph_cache_identity(), sampled);
+    assert_ne!(model.snapshot().sensors()[0].graph_cache_identity(), sampled);
 }
 
 /// Adjacent valid buckets connect, missing/faulted buckets break segments, and isolated newest samples remain visible.
@@ -137,6 +137,8 @@ fn graph_identity_tracks_only_history_changes_and_reset_not_display_ticks() {
 fn timed_graph_connects_only_adjacent_buckets_and_draws_isolated_points() {
     use dashboard_host_validation::history::History;
     use dashboard_host_validation::widgets::primitives::draw_history_graph;
+    use embedded_graphics::geometry::{Point, Size};
+    use embedded_graphics::primitives::Rectangle;
     let mut history = History::new(10);
     history.observe(1.0, 9500); // bucket57
     history.observe(1.0, 9667); // bucket58
@@ -144,10 +146,7 @@ fn timed_graph_connects_only_adjacent_buckets_and_draws_isolated_points() {
     let mut frame = AlignedFrame::boxed();
     draw_history_graph(
         &mut St7789Renderer::new(&mut frame.0),
-        0,
-        0,
-        240,
-        30,
+        Rectangle::new(Point::new(0, 0), Size::new(240, 30)),
         history.view(),
         history.view().bounds(),
         |_| colors::WHITE,
@@ -161,10 +160,7 @@ fn timed_graph_connects_only_adjacent_buckets_and_draws_isolated_points() {
     let mut gap = AlignedFrame::boxed();
     draw_history_graph(
         &mut St7789Renderer::new(&mut gap.0),
-        0,
-        0,
-        240,
-        30,
+        Rectangle::new(Point::new(0, 0), Size::new(240, 30)),
         history.view(),
         history.view().bounds(),
         |_| colors::WHITE,
@@ -207,7 +203,7 @@ fn timer_scrolls_repeated_values_in_both_retained_buffers() {
         assert!(frames[0].0 == frames[1].0);
         // Oil's newest graph point moves left when the new bucket is absent.
         assert_eq!(frames[0].pixel(69, 196), if now == 2000 { 0xFFFF } else { 0 });
-        assert_eq!(snapshot.sequence, before.sequence);
+        assert_eq!(snapshot.sequence(), before.sequence());
         assert_eq!(snapshot.sensor(SensorId::Oil).value(), Some(1.0));
     }
 }

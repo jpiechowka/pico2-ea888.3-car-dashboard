@@ -14,6 +14,40 @@ use crate::redraw::FpsMode;
 use crate::view_state::{PopupText, ViewSelection};
 use crate::warning_state::WarningFeedback;
 
+/// Navigation changes observed during one control transaction.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::control_session::NavigationChanges;
+/// let initial = NavigationChanges::default();
+/// assert!(!initial.page && !initial.view, "no navigation yet");
+/// ```
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct NavigationChanges {
+    /// Effective page differs from transaction entry. Self-navigation has no effect.
+    pub page: bool,
+    /// The selected named view changed.
+    pub view: bool,
+}
+
+/// Changes to user display preferences, independent of navigation.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::control_session::PreferenceChanges;
+/// let initial = PreferenceChanges::default();
+/// assert!(!initial.units && !initial.fps, "no dirty preferences");
+/// ```
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct PreferenceChanges {
+    /// Physical bar/PSI preference changed. Fixed per-widget units stay fixed.
+    pub units: bool,
+    /// The FPS text mode advanced.
+    pub fps: bool,
+}
+
 /// Bounded effects for hardware/producer adapters after one shared control transaction.
 ///
 /// # Examples
@@ -26,14 +60,10 @@ use crate::warning_state::WarningFeedback;
 /// ```
 #[derive(Copy, Clone, Default, Debug)]
 pub struct ControlEffects {
-    /// Effective page differs from transaction entry; self-navigation is a no-op.
-    pub page_changed: bool,
-    /// Selected named view changed.
-    pub view_changed: bool,
-    /// Physical bar/PSI preference changed; fixed per-widget units remain fixed.
-    pub units_changed: bool,
-    /// FPS text mode advanced.
-    pub fps_changed: bool,
+    /// Page and view transitions. A single input batch can affect both.
+    pub navigation: NavigationChanges,
+    /// Preferences changed in the batch, even when navigation also occurred.
+    pub preferences: PreferenceChanges,
     /// Protected recovery applied Dashboard/Full, even when page was already Dashboard.
     pub recovered: bool,
     /// Adapter must request producer statistics reset; popup awaits acknowledgment.
@@ -557,17 +587,17 @@ impl ControlSession {
                 ) {
                     return false;
                 }
-                effects.view_changed = true;
+                effects.navigation.view = true;
                 self.feedback(Popup::View(now));
             }
             ControlAction::ToggleBoostUnits => {
                 self.boost_psi = !self.boost_psi;
-                effects.units_changed = true;
+                effects.preferences.units = true;
                 self.feedback(Popup::BoostUnit(now));
             }
             ControlAction::CycleFps => {
                 self.fps = self.fps.next();
-                effects.fps_changed = true;
+                effects.preferences.fps = true;
                 self.feedback(Popup::Fps(now));
             }
             ControlAction::ResetStatistics => {
@@ -675,7 +705,7 @@ impl ControlSession {
             RotationAction::Views => {
                 let moved = self.views.rotate(config, self.page, delta);
                 if moved {
-                    result.view_changed = true;
+                    result.navigation.view = true;
                     self.feedback(Popup::View(self.last_ms));
                 }
                 moved
@@ -761,7 +791,7 @@ impl ControlSession {
         }
         self.last_ms = now_ms;
         if let Some(recovery) = buttons.recovery.filter(|event| timely(*event, now_ms)) {
-            result.page_changed = self.page != Page::Dashboard;
+            result.navigation.page = self.page != Page::Dashboard;
             self.navigate(Page::Dashboard);
             self.backlight.wake_full();
             result.recovered = true;
@@ -786,7 +816,7 @@ impl ControlSession {
             (target != page && timely(event.observation, now_ms)).then_some((index, target, event.observation))
         }) {
             self.navigate(destination);
-            result.page_changed = true;
+            result.navigation.page = true;
             result.observations = Some(observed);
             // Adding the rejected counts individually avoids subtracting from a saturated total.
             result.ignored = actions.iter().enumerate().filter(|&(index, _)| index != selected).fold(
@@ -809,7 +839,7 @@ impl ControlSession {
             && let Some(target) = click.destination(page).filter(|target| *target != page)
         {
             self.navigate(target);
-            result.page_changed = true;
+            result.navigation.page = true;
             result.observations = Some(Observation { events: 1, ..event });
             result.ignored = result
                 .ignored

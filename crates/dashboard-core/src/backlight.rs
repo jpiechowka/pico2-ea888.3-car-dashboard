@@ -520,7 +520,7 @@ impl Backlight {
     /// let event = light.encoder(Page::Dashboard, 0, 2, 10);
     /// assert_eq!(light.brightness(), Brightness::Off, "requested off");
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// light.frame_submitted(token);
@@ -567,7 +567,7 @@ impl Backlight {
     /// let event = light.encoder(Page::Dashboard, 0, 2, 10);
     /// assert_eq!(light.brightness(), Brightness::Off, "requested off");
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// light.frame_submitted(token);
@@ -665,11 +665,11 @@ mod tests {
     fn deferred_off_cannot_survive_recovery() {
         let popup = FrameToken {
             sequence: 10,
-            buffer: BufferId::A,
+            buffer: BufferId::First,
         };
         let clear = FrameToken {
             sequence: 11,
-            buffer: BufferId::B,
+            buffer: BufferId::Second,
         };
         for stage in 0_u8..=3 {
             let mut light = Backlight::default();

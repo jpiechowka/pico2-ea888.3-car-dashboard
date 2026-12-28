@@ -65,7 +65,7 @@ fn trace(
 ) -> FrameTrace {
     FrameTrace::finish(
         FrameToken {
-            buffer: BufferId::A,
+            buffer: BufferId::First,
             sequence: id,
         },
         RenderTrace {
@@ -170,7 +170,7 @@ fn invalid_frame_or_replayed_input_is_rejected_atomically_across_reports() {
     let with_input = |id, at, input_id| {
         FrameTrace::finish(
             FrameToken {
-                buffer: BufferId::B,
+                buffer: BufferId::Second,
                 sequence: id,
             },
             RenderTrace {
@@ -223,7 +223,7 @@ fn maximum_clock_and_zero_duration_have_defined_results() {
     let at = u64::MAX - WINDOW_US;
     let t = FrameTrace::finish(
         FrameToken {
-            buffer: BufferId::A,
+            buffer: BufferId::First,
             sequence: 1,
         },
         RenderTrace::instant(at),

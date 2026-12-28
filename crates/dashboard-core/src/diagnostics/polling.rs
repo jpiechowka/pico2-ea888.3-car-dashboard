@@ -672,7 +672,7 @@ impl<'config> Session<'config> {
     ///     (
     ///         Session::reset_statistics(&mut link, 7),
     ///         Session::reset_statistics(&mut link, 7),
-    ///         link.snapshot().reset_generation,
+    ///         link.snapshot().reset_generation(),
     ///     )
     /// });
     /// assert_eq!(ack, Ok((true, false, 7)), "duplicate reset has no effect");

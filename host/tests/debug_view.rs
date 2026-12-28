@@ -39,7 +39,7 @@ fn measured() -> DebugData<'static> {
         trace: Some(
             FrameTrace::finish(
                 FrameToken {
-                    buffer: BufferId::A,
+                    buffer: BufferId::First,
                     sequence: 1,
                 },
                 RenderTrace {
@@ -362,7 +362,7 @@ fn every_operation_clips_maximum_values_to_row_column_panel_and_actual_target() 
     data.trace = Some(
         FrameTrace::finish(
             FrameToken {
-                buffer: BufferId::B,
+                buffer: BufferId::Second,
                 sequence: 1,
             },
             RenderTrace {

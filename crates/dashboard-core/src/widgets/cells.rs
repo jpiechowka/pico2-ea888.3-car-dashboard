@@ -28,6 +28,136 @@ use crate::ui::{
     YELLOW,
 };
 
+/// Unsigned legacy cell geometry, before any clipping by the caller.
+///
+/// The four legacy cell renderers reject origins or sizes above 320 pixels
+/// and widths below 16 pixels. Callers must reserve enough height for text.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::widgets::CellBounds;
+/// let cell = CellBounds {
+///     left: 80,
+///     top: 26,
+///     width: 80,
+///     height: 107,
+/// };
+/// assert_eq!(
+///     cell.top.strict_add(cell.height),
+///     133,
+///     "second row starts after the header and first row"
+/// );
+/// ```
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CellBounds {
+    /// Left edge in pixels from the panel's left edge.
+    pub left: u32,
+    /// Top edge in pixels below the panel's top edge.
+    pub top: u32,
+    /// Horizontal span in pixels, including the inset.
+    pub width: u32,
+    /// Vertical span in pixels, including the inset.
+    pub height: u32,
+}
+
+/// Background and statistic contrast of a temperature or voltage cell.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::display::{FrameBuffer, St7789Renderer};
+/// use dashboard_core::history::History;
+/// use dashboard_core::widgets::{CellBounds, CellStyle, SensorDisplayData, draw_temp_cell};
+/// use embedded_graphics::pixelcolor::Rgb565;
+/// use embedded_graphics::prelude::RgbColor as _;
+/// let style = CellStyle {
+///     background: Rgb565::BLACK,
+///     critical: true,
+/// };
+/// let history = History::new(10);
+/// let state = SensorDisplayData {
+///     trend: None,
+///     is_new_peak: false,
+///     history: history.view(),
+///     average: None,
+/// };
+/// let bounds = CellBounds {
+///     left: 0,
+///     top: 26,
+///     width: 80,
+///     height: 107,
+/// };
+/// let mut frame = FrameBuffer::new();
+/// draw_temp_cell(
+///     &mut St7789Renderer::new(&mut frame),
+///     bounds,
+///     "OIL",
+///     85.0,
+///     95.0,
+///     &state,
+///     style,
+/// );
+/// assert!(
+///     frame
+///         .as_slice()
+///         .get(75520..81920)
+///         .is_some_and(|rows| rows.as_chunks::<2>().0.contains(&[255_u8, 255_u8])),
+///     "white maximum during an alarm"
+/// );
+/// ```
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CellStyle {
+    /// RGB565 fill for this frame, including any warning blink.
+    pub background: Rgb565,
+    /// Use white statistics instead of orange on a dark background during an alarm.
+    pub critical: bool,
+}
+
+/// Primary unit and per-frame visual effects for legacy relative boost.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::display::{FrameBuffer, St7789Renderer};
+/// use dashboard_core::widgets::{BoostDisplay, CellBounds, draw_boost_cell};
+/// let options = BoostDisplay {
+///     show_psi: true,
+///     show_easter_egg: false,
+///     blink_on: true,
+///     shake_offset: 0,
+/// };
+/// let bounds = CellBounds {
+///     left: 0,
+///     top: 26,
+///     width: 80,
+///     height: 107,
+/// };
+/// let mut frame = FrameBuffer::new();
+/// draw_boost_cell(
+///     &mut St7789Renderer::new(&mut frame),
+///     bounds,
+///     1.0,
+///     2.0,
+///     options,
+/// );
+/// assert!(
+///     frame.as_chunks::<2>().0.contains(&[0xFC_u8, 0]),
+///     "a blink alone preserves the orange maximum"
+/// );
+/// ```
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BoostDisplay {
+    /// Show PSI as primary and bar as secondary when true, the reverse otherwise.
+    pub show_psi: bool,
+    /// Replace the maximum label with decorative text.
+    pub show_easter_egg: bool,
+    /// Highlight the primary reading during decorative feedback. Ignored for a maximum label.
+    pub blink_on: bool,
+    /// Horizontal primary-value shift in pixels. Outside -320..=320 the entire draw is inert.
+    pub shake_offset: i32,
+}
+
 /// Borrowed acquisition statistics for a synchronous legacy cell draw.
 ///
 /// # Examples

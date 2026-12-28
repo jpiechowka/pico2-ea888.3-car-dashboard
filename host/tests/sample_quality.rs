@@ -33,7 +33,7 @@ fn coolant(
 #[test]
 fn vehicle_startup_and_channel_absence_never_publish_zero_as_a_measurement() {
     let mut model = AcquisitionModel::new();
-    assert_eq!(model.snapshot().mode, DataMode::Vehicle);
+    assert_eq!(model.snapshot().mode(), DataMode::Vehicle);
     for sensor in SensorId::ALL {
         assert_eq!(model.snapshot().quality(sensor, 0), Quality::Unknown);
         assert_eq!(model.snapshot().value_at(sensor, 0), None);
@@ -46,7 +46,7 @@ fn vehicle_startup_and_channel_absence_never_publish_zero_as_a_measurement() {
     let snapshot = model.snapshot();
     assert_eq!(snapshot.value_at(SensorId::Water, 10), Some(90.0));
     assert_eq!(snapshot.value_at(SensorId::Oil, 10), None);
-    assert_eq!(snapshot.metadata[SensorId::Water as usize].sequence, 1);
+    assert_eq!(snapshot.metadata()[SensorId::Water as usize].sequence, 1);
 }
 
 /// Freshness is inclusive at its deadline; stale/backdated presentation never mutates raw history.
@@ -154,10 +154,10 @@ fn demo_is_explicit_and_cannot_cross_into_vehicle_or_masquerade_as_an_obd_source
     assert_eq!(vehicle.ingest_sample(demo_sample, 0), Err(SampleError::Source));
     let mut demo = AcquisitionModel::demo();
     demo.ingest_sample(demo_sample, 0).unwrap();
-    assert_eq!(demo.snapshot().mode, DataMode::Demo);
+    assert_eq!(demo.snapshot().mode(), DataMode::Demo);
     assert_eq!(demo.snapshot().value_at(SensorId::Lambda, 0), Some(1.0));
     assert_eq!(demo.ingest_sample(coolant(80.0, 1, 10), 10), Err(SampleError::Source));
-    assert_eq!(DashboardSnapshot::EMPTY.mode, DataMode::Vehicle);
+    assert_eq!(DashboardSnapshot::EMPTY.mode(), DataMode::Vehicle);
 }
 
 /// Demo batches increment each channel's own sequence and preflight exhaustion before any channel mutation.
@@ -176,7 +176,7 @@ fn demo_batches_preserve_each_typed_channel_sequence_and_preflight_exhaustion() 
         )
         .unwrap();
     assert!(model.ingest_batch([1.0; 8], 1));
-    assert_eq!(model.snapshot().metadata[SensorId::Lambda as usize].sequence, 101);
+    assert_eq!(model.snapshot().metadata()[SensorId::Lambda as usize].sequence, 101);
     assert_eq!(
         model.ingest_sample(
             Sample {

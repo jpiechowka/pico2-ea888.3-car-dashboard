@@ -21,7 +21,7 @@
 //!     "demo input rejected"
 //! );
 //! assert_eq!(
-//!     vehicle.snapshot().ignition.quality_at(Cylinder::Two, 10),
+//!     vehicle.snapshot().ignition().quality_at(Cylinder::Two, 10),
 //!     Quality::Unsupported,
 //!     "vehicle remains unsupported"
 //! );
@@ -31,7 +31,7 @@
 //!     Ok(()),
 //!     "synthetic session"
 //! );
-//! let group = demo.snapshot().ignition;
+//! let group = demo.snapshot().ignition();
 //! assert_eq!(
 //!     group.value_at(Cylinder::Two, DataMode::Demo, 10),
 //!     Some(-2.5),
@@ -61,7 +61,7 @@ pub const FRESHNESS_MS: u64 = 500;
 ///     demo.ingest_ignition_demo([0.0, -2.5, 1.25, -0.0], 0),
 ///     "first batch"
 /// );
-/// let group = demo.snapshot().ignition;
+/// let group = demo.snapshot().ignition();
 /// assert_eq!(
 ///     group.value_at(Cylinder::Two, DataMode::Demo, 0),
 ///     Some(-2.5),
@@ -157,7 +157,7 @@ impl Cylinder {
 ///     demo.ingest_ignition_demo([f32::NAN, -2.5, f32::NAN, f32::NAN], 0),
 ///     "only cylinder two admitted"
 /// );
-/// let group = demo.snapshot().ignition;
+/// let group = demo.snapshot().ignition();
 /// assert_eq!(
 ///     group.source(Cylinder::One),
 ///     IgnitionSource::Unknown,
@@ -313,7 +313,7 @@ impl IgnitionSnapshot {
     ///     demo.ingest_ignition_demo([0.0, -2.5, 1.25, -0.0], 0),
     ///     "first batch"
     /// );
-    /// let group = demo.snapshot().ignition;
+    /// let group = demo.snapshot().ignition();
     /// let cylinder = Cylinder::Four;
     /// let correction = IgnitionSnapshot::value_at(&group, cylinder, DataMode::Demo, 0);
     /// assert_eq!(
@@ -362,7 +362,7 @@ impl IgnitionSnapshot {
     /// use dashboard_core::samples::Quality;
     /// let mut demo = AcquisitionOwner::demo();
     /// assert!(demo.ingest_ignition_demo([-1.0; 4], 1), "received at 1 ms");
-    /// let group = demo.snapshot().ignition;
+    /// let group = demo.snapshot().ignition();
     /// let cylinder = Cylinder::One;
     /// assert_eq!(
     ///     IgnitionSnapshot::quality_at(&group, cylinder, 0),
@@ -424,7 +424,7 @@ impl IgnitionSnapshot {
     ///     Err(SampleError::InvalidValue),
     ///     "numeric fault"
     /// );
-    /// let group = demo.snapshot().ignition;
+    /// let group = demo.snapshot().ignition();
     /// assert_eq!(
     ///     IgnitionSnapshot::source(&group, Cylinder::One),
     ///     IgnitionSource::Demo,
@@ -453,7 +453,7 @@ impl IgnitionSnapshot {
     /// let mut demo = AcquisitionOwner::demo();
     /// let cylinder = Cylinder::Three;
     /// assert_eq!(
-    ///     IgnitionSnapshot::received_at_ms(&demo.snapshot().ignition, cylinder),
+    ///     IgnitionSnapshot::received_at_ms(&demo.snapshot().ignition(), cylinder),
     ///     None,
     ///     "not sampled"
     /// );
@@ -463,7 +463,7 @@ impl IgnitionSnapshot {
     ///     "later fault"
     /// );
     /// assert_eq!(
-    ///     IgnitionSnapshot::received_at_ms(&demo.snapshot().ignition, cylinder),
+    ///     IgnitionSnapshot::received_at_ms(&demo.snapshot().ignition(), cylinder),
     ///     Some(0),
     ///     "fault preserves receipt"
     /// );
@@ -504,7 +504,7 @@ impl IgnitionSnapshot {
     ///     demo.mark_ignition_fault(cylinder, Quality::TransportError, 20),
     ///     "later failure"
     /// );
-    /// let group = demo.snapshot().ignition;
+    /// let group = demo.snapshot().ignition();
     /// assert_eq!(
     ///     IgnitionSnapshot::status_at_ms(&group, cylinder),
     ///     20,
@@ -550,7 +550,7 @@ impl IgnitionSnapshot {
     ///     demo.mark_ignition_fault(cylinder, Quality::TransportError, 6),
     ///     "subsequent explicit fault"
     /// );
-    /// let group = demo.snapshot().ignition;
+    /// let group = demo.snapshot().ignition();
     /// assert_eq!(
     ///     IgnitionSnapshot::sequence(&group, cylinder),
     ///     2,

@@ -894,7 +894,7 @@ fn vehicle_gauges_expand_only_on_accepted_samples_and_reset_with_statistics() {
         };
         assert_eq!(model.ingest_sample(sample, now).is_ok(), value.is_finite());
         let snapshot = model.snapshot();
-        assert_eq!(snapshot.mode, DataMode::Vehicle);
+        assert_eq!(snapshot.mode(), DataMode::Vehicle);
         let reading = Reading::new(w, &snapshot, now);
         assert_eq!(
             (reading.min, reading.max),

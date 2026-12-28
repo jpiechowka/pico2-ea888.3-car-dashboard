@@ -183,13 +183,15 @@ impl WorkWindow {
 /// assert_eq!(times.get(), Some((5, 5)), "ready poll also recorded");
 /// ```
 #[inline]
-pub fn measure<F>(
+pub fn measure<F, Clock, Record>(
     future: F,
-    now: impl FnMut() -> u64,
-    record: impl FnMut(u64, u64),
+    now: Clock,
+    record: Record,
 ) -> impl Future<Output = F::Output>
 where
     F: Future,
+    Clock: FnMut() -> u64,
+    Record: FnMut(u64, u64),
 {
     Measured { future, now, record }
 }
@@ -265,7 +267,7 @@ mod tests {
         let report = |start, end| sample.set(Some((start, end)));
         let mut context = Context::from_waker(Waker::noop());
         {
-            let mut task = pin!(measure::<Pending<()>>(pending(), now, report));
+            let mut task = pin!(measure::<Pending<()>, _, _>(pending(), now, report));
             assert_eq!(task.as_mut().poll(&mut context), Poll::Pending);
         }
         assert_eq!(sample.get(), Some((10, 11)));

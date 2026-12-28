@@ -48,7 +48,7 @@ use crate::readouts::{Unit, format_value, number};
 use crate::redraw::format_fps;
 use crate::samples::{DataMode, Quality, SensorId};
 use crate::ui::{CENTERED, LABEL_FONT, LEFT_ALIGNED, RED, RIGHT_ALIGNED, TITLE_STYLE_WHITE, WHITE};
-use crate::warning_state::WarningEligibility;
+use crate::warning_state::{Attention, WarningEligibility};
 use crate::widgets::cell_text::CellText;
 use crate::widgets::primitives::{draw_history_graph, draw_trend_arrow};
 use crate::widgets::value_text::{draw_fitted_value, draw_fixed_value, fit_value};
@@ -116,7 +116,7 @@ impl WidgetWarning {
         let marker = if !eligibility.visible() {
             WarningMarker::None
         } else if active && eligibility.acknowledged {
-            if eligibility.snoozed {
+            if eligibility.attention_gate == Attention::Snoozed {
                 WarningMarker::ActiveSnoozed
             } else {
                 WarningMarker::ActiveAck
@@ -124,7 +124,7 @@ impl WidgetWarning {
         } else if eligibility.latched {
             if eligibility.status != Status::Unavailable && eligibility.cleared {
                 WarningMarker::Cleared
-            } else if eligibility.snoozed {
+            } else if eligibility.attention_gate == Attention::Snoozed {
                 WarningMarker::LatchedSnoozed
             } else if eligibility.acknowledged {
                 WarningMarker::LatchedAck
@@ -154,7 +154,7 @@ impl WidgetWarning {
 /// assert!(admission.is_ok(), "default passes validation");
 /// if let Ok(config) = admission {
 ///     assert_eq!(
-///         Layout::new(&config, 1, true).map(|layout| (layout.id(), layout.fault)),
+///         Layout::new(&config, 1, true).map(|layout| (layout.id(), layout.fault())),
 ///         Some((1, true)),
 ///         "retain fallback flag"
 ///     );
@@ -171,7 +171,7 @@ pub struct Layout<'config> {
     /// Number of visible widgets, at most eight.
     count: usize,
     /// Show fallback configuration diagnostics without replacing transport status.
-    pub fault: bool,
+    fault: bool,
 }
 
 /// The view reference occupies the previous index word on 32-bit firmware.
@@ -179,6 +179,21 @@ pub struct Layout<'config> {
 const _: () = assert!(size_of::<Layout<'static>>() <= 24, "bounded eight-slot layout");
 
 impl<'config> Layout<'config> {
+    /// Return the caller's fallback flag independently of live radio status.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{default_config, validate};
+    /// use dashboard_core::configured_scene::Layout;
+    /// let fallback = validate(default_config())
+    ///     .is_ok_and(|config| Layout::new(&config, 1, true).is_some_and(|layout| layout.fault()));
+    /// assert!(fallback, "fallback banner retained on the boot view");
+    /// ```
+    #[inline]
+    #[must_use = "Preserve the fallback indication when presenting the layout."]
+    pub const fn fault(&self) -> bool { self.fault }
+
     /// Returns the lookup for stable view ID `view` in `configuration`, retaining
     /// `fault` for the header. Returns `None` for an unknown view or more than
     /// eight matching widgets (the latter is excluded by normal validation).
@@ -641,7 +656,7 @@ pub(crate) fn draw_header<D>(
     let Ok(()) = Rectangle::new(Point::zero(), Size::new(320, 26))
         .into_styled(PrimitiveStyle::with_fill(RED))
         .draw(display);
-    let status = if scene.measurements.mode == DataMode::Demo {
+    let status = if scene.measurements.mode() == DataMode::Demo {
         "DEMO"
     } else {
         scene.status.label()
@@ -1004,16 +1019,7 @@ impl ScalarPaint<'_> {
             GraphRange::Auto => history.bounds(),
             GraphRange::Fixed { min, max } => Some((min, max)),
         };
-        draw_history_graph(
-            display,
-            lane.top_left.x,
-            lane.top_left.y,
-            lane.size.width,
-            lane.size.height,
-            history,
-            bounds,
-            |_| self.foreground(self.palette.graph),
-        );
+        draw_history_graph(display, lane, history, bounds, |_| self.foreground(self.palette.graph));
     }
 }
 
@@ -1294,7 +1300,7 @@ fn draw_portrait_header<D>(
     let area = Rectangle::new(Point::zero(), Size::new(240, 26));
     let Ok(()) = display.fill_solid(&area, RED);
     let tiny = MonoTextStyle::new(&FONT_4X6, WHITE);
-    let status = if scene.measurements.mode == DataMode::Demo {
+    let status = if scene.measurements.mode() == DataMode::Demo {
         "DEMO"
     } else {
         scene.status.label()

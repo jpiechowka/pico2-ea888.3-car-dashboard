@@ -476,20 +476,45 @@ impl WarningRequests {
         }
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-/// Current rule qualification plus persistent latch/acknowledgment/snooze state.
+/// Producer-owned attention gate. The rule remains visible during a snooze.
 ///
 /// # Examples
 ///
 /// ```
 /// use dashboard_core::alarms::Status;
-/// use dashboard_core::warning_state::WarningEligibility;
+/// use dashboard_core::warning_state::{Attention, WarningEligibility};
+/// let active = WarningEligibility {
+///     status: Status::Active,
+///     latched: false,
+///     cleared: false,
+///     acknowledged: true,
+///     attention_gate: Attention::Snoozed,
+/// };
+/// assert!(active.visible(), "keep the active warning");
+/// assert!(!active.attention(), "suppress attention until expiry");
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Attention {
+    /// Apply normal visibility policy.
+    Enabled,
+    /// Suppress attention until the producer observes expiration.
+    Snoozed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Current rule qualification plus persistent latch, acknowledgment and snooze state.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::alarms::Status;
+/// use dashboard_core::warning_state::{Attention, WarningEligibility};
 /// let rule = WarningEligibility {
 ///     status: Status::Active,
 ///     latched: false,
 ///     cleared: false,
 ///     acknowledged: false,
-///     snoozed: true,
+///     attention_gate: Attention::Snoozed,
 /// };
 /// assert!(rule.visible(), "the warning remains displayed");
 /// assert!(!rule.attention(), "snoozed for now");
@@ -503,8 +528,8 @@ pub struct WarningEligibility {
     pub cleared: bool,
     /// The current episode was explicitly acknowledged.
     pub acknowledged: bool,
-    /// Its temporary attention-suppression interval is still active.
-    pub snoozed: bool,
+    /// Whether a temporary snooze is still in effect at publication.
+    pub attention_gate: Attention,
 }
 impl WarningEligibility {
     /// Returns whether active threshold state or a retained latch remains visible, including snooze.
@@ -513,13 +538,13 @@ impl WarningEligibility {
     ///
     /// ```
     /// use dashboard_core::alarms::Status;
-    /// use dashboard_core::warning_state::WarningEligibility;
+    /// use dashboard_core::warning_state::{Attention, WarningEligibility};
     /// let rule = WarningEligibility {
     ///     status: Status::Normal,
     ///     latched: true,
     ///     cleared: true,
     ///     acknowledged: false,
-    ///     snoozed: false,
+    ///     attention_gate: Attention::Enabled,
     /// };
     /// assert!(
     ///     rule.visible(),
@@ -536,24 +561,24 @@ impl WarningEligibility {
     ///
     /// ```
     /// use dashboard_core::alarms::Status;
-    /// use dashboard_core::warning_state::WarningEligibility;
+    /// use dashboard_core::warning_state::{Attention, WarningEligibility};
     /// let rule = WarningEligibility {
     ///     status: Status::Active,
     ///     latched: false,
     ///     cleared: false,
     ///     acknowledged: false,
-    ///     snoozed: true,
+    ///     attention_gate: Attention::Snoozed,
     /// };
     /// assert!(!rule.attention(), "snooze suppresses attention");
     /// let awake = WarningEligibility {
-    ///     snoozed: false,
+    ///     attention_gate: Attention::Enabled,
     ///     ..rule
     /// };
     /// assert!(awake.attention(), "attention resumes when snooze expires");
     /// ```
     #[inline]
     #[must_use = "Use current attention state for indications."]
-    pub const fn attention(self) -> bool { self.visible() && !self.snoozed }
+    pub const fn attention(self) -> bool { self.visible() && matches!(self.attention_gate, Attention::Enabled) }
 
     /// Returns the highest-priority explanatory state label, or empty text for no retained state.
     ///
@@ -561,13 +586,13 @@ impl WarningEligibility {
     ///
     /// ```
     /// use dashboard_core::alarms::Status;
-    /// use dashboard_core::warning_state::WarningEligibility;
+    /// use dashboard_core::warning_state::{Attention, WarningEligibility};
     /// let rule = WarningEligibility {
     ///     status: Status::Unavailable,
     ///     latched: true,
     ///     cleared: false,
     ///     acknowledged: true,
-    ///     snoozed: false,
+    ///     attention_gate: Attention::Enabled,
     /// };
     /// assert_eq!(
     ///     rule.label(),

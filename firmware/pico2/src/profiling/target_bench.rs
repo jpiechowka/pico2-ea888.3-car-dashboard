@@ -6,7 +6,17 @@ use core::sync::atomic::Ordering;
 use dashboard_pico2::display::FrameBuffer;
 use dashboard_pico2::display::framebuffer::FRAME_BYTES;
 use dashboard_pico2::microbench::workload::{Fixture, Kernel};
-use dashboard_pico2::microbench::{self, Budget, Counter, Error, ITERATIONS, Measurement, Timebase, TimerPort};
+use dashboard_pico2::microbench::{
+    self,
+    Budget,
+    Counter,
+    Error,
+    ITERATIONS,
+    Measurement,
+    Timebase,
+    TimerPort,
+    TimerSource,
+};
 use embassy_rp::{clocks, pac};
 use embassy_time::Instant;
 
@@ -18,7 +28,10 @@ impl TimerPort for HardwareTimer {
         let tick = pac::TICKS.timer0_ctrl().read();
         Timebase {
             paused: pac::TIMER0.pause().read().pause(),
-            system_source: pac::TIMER0.source().read().clk_sys() != pac::timer::vals::ClkSys::TICK,
+            source: match pac::TIMER0.source().read().clk_sys() {
+                pac::timer::vals::ClkSys::TICK => TimerSource::Tick,
+                pac::timer::vals::ClkSys::CLK_SYS => TimerSource::System,
+            },
             tick_enabled: tick.enable(),
             tick_running: tick.running(),
             tick_cycles: pac::TICKS.timer0_cycles().read().0,

@@ -154,35 +154,77 @@ pub fn draw_trend_arrow<D>(
     }
 }
 
-/// Draws `count` chronological samples from circular `buffer` starting at
-/// `start_idx`, wrapping within `buffer_size`, into `display` at `left`, `top`, width
-/// `width`, height `height` pixels.
-///
-/// Invalid ring bounds are inert; nonfinite samples break
-/// lines. `data_min`/`data_max` define a finite nondecreasing scale, clamping
-/// indicators only. `color_fn` receives each finite raw value; work is linear in
-/// `count`, which callers must bound. Geometry is capped by the shared graph helper.
+/// Chronological window in a borrowed ring of raw graph samples.
 ///
 /// # Examples
 ///
 /// ```
 /// use dashboard_core::display::{FrameBuffer, St7789Renderer};
-/// use dashboard_core::widgets::primitives::draw_mini_graph;
+/// use dashboard_core::widgets::primitives::{GraphRing, draw_mini_graph};
+/// use embedded_graphics::geometry::{Point, Size};
 /// use embedded_graphics::pixelcolor::Rgb565;
 /// use embedded_graphics::prelude::RgbColor as _;
+/// use embedded_graphics::primitives::Rectangle;
+/// let ring = GraphRing {
+///     buffer: &[4.0, 3.0],
+///     capacity: 2,
+///     start: 1,
+///     count: 2,
+/// };
+/// let mut frame = FrameBuffer::new();
+/// let area = Rectangle::new(Point::zero(), Size::new(10, 10));
+/// draw_mini_graph(
+///     &mut St7789Renderer::new(&mut frame),
+///     area,
+///     ring,
+///     (3.0, 4.0),
+///     |_| Rgb565::RED,
+/// );
+/// assert_eq!(
+///     frame.as_slice().get(1294..1296),
+///     Some([0xF8_u8, 0].as_slice()),
+///     "slot zero wraps to upper right"
+/// );
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct GraphRing<'samples> {
+    /// Physical sample storage. Nonfinite values are gaps.
+    pub buffer: &'samples [f32],
+    /// Number of leading slots in use, at most the length of the buffer.
+    pub capacity: usize,
+    /// Physical slot of the oldest selected sample, strictly below capacity.
+    pub start: usize,
+    /// Number of consecutive samples, wrapping at capacity. Zero draws nothing.
+    pub count: usize,
+}
+
+/// Draws `ring` into pixel rectangle `area` on `display`. Origins outside -320..=320,
+/// dimensions outside 5..=320, invalid ring metadata and counts above capacity are inert.
+///
+/// `range` gives the canonical minimum and maximum. Its span must be finite and
+/// nonnegative. Values clamp only for positioning. `color_fn` receives each finite
+/// raw value. Callers must bound the linear work by limiting the sample count.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::display::{FrameBuffer, St7789Renderer};
+/// use dashboard_core::widgets::primitives::{GraphRing, draw_mini_graph};
+/// use embedded_graphics::geometry::{Point, Size};
+/// use embedded_graphics::pixelcolor::Rgb565;
+/// use embedded_graphics::prelude::RgbColor as _;
+/// use embedded_graphics::primitives::Rectangle;
 /// let mut frame = FrameBuffer::new();
 /// draw_mini_graph(
 ///     &mut St7789Renderer::new(&mut frame),
-///     0,
-///     0,
-///     10,
-///     10,
-///     &[1.0],
-///     1,
-///     0,
-///     1,
-///     0.0,
-///     1.0,
+///     Rectangle::new(Point::zero(), Size::new(10, 10)),
+///     GraphRing {
+///         buffer: &[1.0],
+///         capacity: 1,
+///         start: 0,
+///         count: 1,
+///     },
+///     (0.0, 1.0),
 ///     |_| Rgb565::RED,
 /// );
 /// assert_eq!(
@@ -194,47 +236,39 @@ pub fn draw_trend_arrow<D>(
 #[inline]
 pub fn draw_mini_graph<D, F>(
     display: &mut D,
-    left: i32,
-    top: i32,
-    width: u32,
-    height: u32,
-    buffer: &[f32],
-    buffer_size: usize,
-    start_idx: usize,
-    count: usize,
-    data_min: f32,
-    data_max: f32,
+    area: Rectangle,
+    ring: GraphRing<'_>,
+    range: (f32, f32),
     color_fn: F,
 ) where
     D: DrawTarget<Color = Rgb565, Error = Infallible>,
     F: Fn(f32) -> Rgb565,
 {
-    let Some(ring) = buffer.get(..buffer_size) else {
+    let GraphRing {
+        buffer,
+        capacity,
+        start,
+        count,
+    } = ring;
+    let Some(slots) = buffer.get(..capacity) else {
         return;
     };
-    if count == 0 || count > buffer_size || start_idx >= buffer_size {
+    if count == 0 || count > capacity || start >= capacity {
         return;
     }
-    let (wrapped, current) = ring.split_at(start_idx);
+    let (wrapped, current) = slots.split_at(start);
     let samples = current
         .iter()
         .chain(wrapped)
         .take(count)
         .map(|&sample| sample.is_finite().then_some(sample));
-    draw_graph_points(
-        display,
-        Rectangle::new(Point::new(left, top), Size::new(width, height)),
-        count,
-        (data_min, data_max),
-        samples,
-        color_fn,
-    );
+    draw_graph_points(display, area, count, range, samples, color_fn);
 }
 
 /// The window always occupies sixty positions; absent buckets break connectivity.
 ///
-/// Draws `history` and its seconds label into `display` at `left`, `top`, width `width`,
-/// height `height` pixels. `bounds` supplies canonical min/max, or `None` draws only
+/// Draws `history` and its seconds label into pixel rectangle `area` on `display`.
+/// `bounds` supplies canonical min/max, or `None` draws only
 /// duration. `color_fn` receives raw values for segments and zero for the label.
 /// Width outside `5..=320`, height outside `12..=320`, or origins
 /// outside `-320..=320` are inert; finite bounds are validated by the point renderer.
@@ -246,17 +280,16 @@ pub fn draw_mini_graph<D, F>(
 /// use dashboard_core::display::{FrameBuffer, St7789Renderer};
 /// use dashboard_core::samples::SensorId;
 /// use dashboard_core::widgets::primitives::draw_history_graph;
+/// use embedded_graphics::geometry::{Point, Size};
 /// use embedded_graphics::pixelcolor::Rgb565;
 /// use embedded_graphics::prelude::RgbColor as _;
+/// use embedded_graphics::primitives::Rectangle;
 /// let snapshot = AcquisitionOwner::new().snapshot();
 /// let history = snapshot.sensor(SensorId::Oil).history();
 /// let mut frame = FrameBuffer::new();
 /// draw_history_graph(
 ///     &mut St7789Renderer::new(&mut frame),
-///     0,
-///     0,
-///     80,
-///     30,
+///     Rectangle::new(Point::zero(), Size::new(80, 30)),
 ///     history,
 ///     None,
 ///     |_| Rgb565::RED,
@@ -269,10 +302,7 @@ pub fn draw_mini_graph<D, F>(
 #[inline]
 pub fn draw_history_graph<D, F>(
     display: &mut D,
-    left: i32,
-    top: i32,
-    width: u32,
-    height: u32,
+    area: Rectangle,
     history: HistoryView<'_>,
     bounds: Option<(f32, f32)>,
     color_fn: F,
@@ -280,8 +310,9 @@ pub fn draw_history_graph<D, F>(
     D: DrawTarget<Color = Rgb565, Error = Infallible>,
     F: Fn(f32) -> Rgb565,
 {
-    let origin = Point::new(left, top);
-    if width < 5 || height < 12 || !panel_bounds(Rectangle::new(origin, Size::new(width, height))) {
+    let origin = area.top_left;
+    let Size { width, height } = area.size;
+    if width < 5 || height < 12 || !panel_bounds(area) {
         return;
     }
     let anchor = translated(
@@ -296,9 +327,9 @@ pub fn draw_history_graph<D, F>(
     let Ok(_) =
         Text::with_text_style(&label, anchor, MonoTextStyle::new(&FONT_4X6, color_fn(0.0)), CENTERED).draw(display);
     if let Some(range) = bounds {
-        let area = Rectangle::new(origin, Size::new(width, height.strict_sub(7)));
+        let plot = Rectangle::new(origin, Size::new(width, height.strict_sub(7)));
         let samples = (0..60).map(|index| history.point(index)?.1);
-        draw_graph_points(display, area, 60, range, samples, color_fn);
+        draw_graph_points(display, plot, 60, range, samples, color_fn);
     }
 }
 

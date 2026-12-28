@@ -178,8 +178,8 @@ fn retained_peak_and_trend_expire_without_a_new_snapshot() {
         backgrounds: [colors::BLACK; 8],
         overlay: None,
     };
-    assert!(snapshot.sensors[1].is_new_peak_at(scene.now_ms));
-    assert!(snapshot.sensors[1].get_trend_at(scene.now_ms).is_some());
+    assert!(snapshot.sensors()[1].is_new_peak_at(scene.now_ms));
+    assert!(snapshot.sensors()[1].get_trend_at(scene.now_ms).is_some());
     let mut cache = DashboardCache::new();
     let mut retained = AlignedFrame::boxed();
     let mut reference = AlignedFrame::boxed();
@@ -342,9 +342,9 @@ fn public_untracked_snapshots_force_each_physical_buffer_dirty() {
     let mut sensor = SensorState::new();
     assert!(sensor.ingest(90.0, 0, PeakMode::Maximum));
     let mut snapshot = DashboardSnapshot::EMPTY;
-    snapshot.mode = DataMode::Demo;
-    snapshot.sensors = [sensor.snapshot(); 8];
-    snapshot.metadata = [SampleMeta {
+    snapshot.set_mode(DataMode::Demo);
+    *snapshot.sensors_mut() = [sensor.snapshot(); 8];
+    *snapshot.metadata_mut() = [SampleMeta {
         received_at_ms: Some(0),
         status_at_ms: 0,
         sequence: 1,
@@ -399,7 +399,7 @@ fn identities_cover_independent_histories_channel_reassignment_and_config_republ
     let first = a.snapshot();
     let second = b.snapshot();
     let mut reassigned = second;
-    reassigned.sensors.swap(1, 2);
+    reassigned.sensors_mut().swap(1, 2);
     assert!(a.reset_statistics(1));
     assert!(a.ingest_batch([1.0, 90.0, 95.0, 80.0, 30.0, 750.0, 13.8, 1.0], 4000));
     let reset = a.snapshot();

@@ -55,7 +55,8 @@ fn navigation_hints_follow_current_page_actions_and_never_advertise_reserved_or_
     assert!(
         session
             .apply(&c, &map, batch, EncoderBatch::default(), &logs, 0)
-            .page_changed
+            .navigation
+            .page
     );
     let mut gestures = ControlGestures::new();
     for (pressed, now) in [
@@ -68,7 +69,8 @@ fn navigation_hints_follow_current_page_actions_and_never_advertise_reserved_or_
         assert_eq!(
             session
                 .apply(&c, &map, batch, EncoderBatch::default(), &logs, now)
-                .page_changed,
+                .navigation
+                .page,
             now == 900
         );
     }
@@ -165,10 +167,22 @@ fn physical_transition_discards_encoder_and_old_release_then_maintenance_disarms
         let buttons = gestures.update(&map, session.page(), pressed, now);
         session.apply(&c, &map, buttons, encoder, &logs, now)
     };
-    assert!(!tick([false; 4], 0, EncoderBatch::default()).page_changed);
-    assert!(!tick([true, false, false, true], 100, EncoderBatch::default()).page_changed);
-    assert!(!tick([true, false, false, true], 150, EncoderBatch::default()).page_changed);
-    assert!(!tick([true, false, false, false], 200, EncoderBatch::default()).page_changed);
+    assert!(!tick([false; 4], 0, EncoderBatch::default()).navigation.page);
+    assert!(
+        !tick([true, false, false, true], 100, EncoderBatch::default())
+            .navigation
+            .page
+    );
+    assert!(
+        !tick([true, false, false, true], 150, EncoderBatch::default())
+            .navigation
+            .page
+    );
+    assert!(
+        !tick([true, false, false, false], 200, EncoderBatch::default())
+            .navigation
+            .page
+    );
     let effect = tick(
         [true, false, false, false],
         250,
@@ -187,7 +201,7 @@ fn physical_transition_discards_encoder_and_old_release_then_maintenance_disarms
             }),
         },
     );
-    assert!(effect.page_changed);
+    assert!(effect.navigation.page);
     assert_eq!(effect.observations.unwrap().events, 1);
     assert_eq!(effect.ignored, 5);
     drop(tick);
@@ -202,7 +216,8 @@ fn physical_transition_discards_encoder_and_old_release_then_maintenance_disarms
         assert!(
             !session
                 .apply(&c, &map, b, EncoderBatch::default(), &logs, now)
-                .page_changed
+                .navigation
+                .page
         );
     }
     gestures.reset();
@@ -216,7 +231,7 @@ fn physical_transition_discards_encoder_and_old_release_then_maintenance_disarms
         assert!(b.actions.is_empty());
         assert!(b.recovery.is_none());
         let e = session.apply(&c, &map, b, EncoderBatch::default(), &logs, now);
-        assert!(!e.page_changed && !e.recovered);
+        assert!(!e.navigation.page && !e.recovered);
     }
     assert_eq!(session.page(), Page::Debug);
 }
@@ -255,7 +270,11 @@ fn reset_acknowledgment_after_navigation_clears_pending_without_late_popup() {
             observation: Observation::new(300000, 300000).unwrap(),
         })
         .unwrap();
-    assert!(s.apply(&c, &map, b, EncoderBatch::default(), &logs, 300).page_changed);
+    assert!(
+        s.apply(&c, &map, b, EncoderBatch::default(), &logs, 300)
+            .navigation
+            .page
+    );
     assert!(s.popup().is_none());
     assert!(!requests.acknowledge(requested - 1));
     assert!(s.popup().is_none());
@@ -535,7 +554,7 @@ fn completed_diagnostic_scene_and_pending_return_use_the_same_led_owner() {
     let mut led = LedController::new();
     let token = |sequence| {
         FrameToken {
-            buffer: BufferId::A,
+            buffer: BufferId::First,
             sequence,
         }
     };

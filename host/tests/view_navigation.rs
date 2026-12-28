@@ -105,7 +105,7 @@ fn warning_pages_cycle_on_time_and_scope_resets_without_frame_counting() {
                 "OIL 3"
             }
         );
-        assert!(!next.blink);
+        assert!(!next.blink());
         assert!(pager.select(&cfg, &snap, 1, 3002, true).is_none());
         assert!(
             pager.select(&cfg, &snap, 1, 3001, true).is_none(),
@@ -270,11 +270,11 @@ fn multiple_warning_pixels_and_indicator_follow_the_same_completed_overlay() {
     let mut reference = AlignedFrame::boxed();
     let mut led = PresentedLed::new();
     let first = FrameToken {
-        buffer: BufferId::A,
+        buffer: BufferId::First,
         sequence: 1,
     };
     let wrong = FrameToken {
-        buffer: BufferId::B,
+        buffer: BufferId::Second,
         sequence: 1,
     };
     let warning = Overlay::warnings(pager.select(&cfg, &snapshot, 1, 1, true).unwrap());
@@ -285,7 +285,7 @@ fn multiple_warning_pixels_and_indicator_follow_the_same_completed_overlay() {
     assert_eq!(led.output(true), StatusLed::Red);
     let feedback = Overlay::View(PopupText::new("Second").unwrap());
     let second = FrameToken {
-        buffer: BufferId::B,
+        buffer: BufferId::Second,
         sequence: 2,
     };
     assert!(led.submit(second, Some(feedback)));
@@ -315,7 +315,7 @@ fn multiple_warning_pixels_and_indicator_follow_the_same_completed_overlay() {
         }
         if !led.unchanged(overlay) {
             let token = FrameToken {
-                buffer: BufferId::A,
+                buffer: BufferId::First,
                 sequence: 10 + sequence as u64,
             };
             assert!(led.submit(token, overlay));
@@ -345,11 +345,11 @@ fn rotation_cancels_only_old_off_completion_even_when_new_off_is_requested() {
     let mut bl = Backlight::new();
     let popup = bl.encoder(Page::Dashboard, 0, 2, 0).popup.unwrap();
     let first = FrameToken {
-        buffer: BufferId::A,
+        buffer: BufferId::First,
         sequence: 1,
     };
     let clear = FrameToken {
-        buffer: BufferId::B,
+        buffer: BufferId::Second,
         sequence: 2,
     };
     bl.frame_submitted(first);
@@ -366,7 +366,7 @@ fn rotation_cancels_only_old_off_completion_even_when_new_off_is_requested() {
         "new Off still awaits its own presented popup"
     );
     let current = FrameToken {
-        buffer: BufferId::A,
+        buffer: BufferId::First,
         sequence: 3,
     };
     bl.frame_submitted(current);
@@ -425,8 +425,8 @@ fn all64_warnings_are_reached_in_both_modes_and_feedback_restarts_cleanly() {
                 assert!(model.ingest_batch(values, now));
             }
             let page = pager.select(&cfg, &model.snapshot(), 1, now, true).unwrap();
-            assert_eq!(usize::from(page.number), p + 1);
-            assert_eq!(usize::from(page.total), pages);
+            assert_eq!(usize::from(page.number()), p + 1);
+            assert_eq!(usize::from(page.total()), pages);
             for line in page.lines() {
                 assert!(seen.insert(line.as_str().to_owned()));
             }
@@ -483,7 +483,7 @@ fn warning_palettes_follow_actual_rule_and_list_mode_even_for_a_single_line() {
             let page = pager.select(&config, &model.snapshot(), 1, at, blink).unwrap();
             assert_eq!(page.lines().len(), 1);
             assert_eq!(page.lines()[0].as_str(), "OIL 4");
-            assert_eq!(page.colors, expected);
+            assert_eq!(page.colors(), expected);
             let mut frame = AlignedFrame::boxed();
             draw_warning_page(&mut St7789Renderer::new(&mut frame.0), page);
             let at = (60 * 320 + 60) * 2;
@@ -496,7 +496,7 @@ fn warning_palettes_follow_actual_rule_and_list_mode_even_for_a_single_line() {
         }
         let mut old = pager.select(&config, &model.snapshot(), 1, 3, true).unwrap();
         let before = old;
-        old.colors.background = Color(0xF800);
+        old.colors_mut().background = Color(0xF800);
         assert_ne!(old, before, "overlay retained key must include palette");
     }
 }
@@ -556,7 +556,7 @@ fn repeated_new_episodes_interrupt_without_erasing_scheduled_rotation() {
         };
         sample(&mut m, 150., 0);
         sample(&mut m, 150., 1);
-        assert_eq!(pager.select(&c, &m.snapshot(), 1, 1, true).unwrap().rules, 1);
+        assert_eq!(pager.select(&c, &m.snapshot(), 1, 1, true).unwrap().rules(), 1);
         let mut seen = std::collections::BTreeSet::new();
         for cycle in 1..=4 {
             let boundary = 1 + cycle * 1000;
@@ -723,23 +723,23 @@ fn interruption_churn_and_long_stall_keep_bounded_rotation_and_run_reset() {
     };
     sample(&mut m, 150., 0);
     sample(&mut m, 150., 1);
-    assert_eq!(p.select(&c, &m.snapshot(), 1, 1, true).unwrap().rules, 1);
-    assert_eq!(p.select(&c, &m.snapshot(), 1, 501, true).unwrap().rules, 2);
+    assert_eq!(p.select(&c, &m.snapshot(), 1, 1, true).unwrap().rules(), 1);
+    assert_eq!(p.select(&c, &m.snapshot(), 1, 501, true).unwrap().rules(), 2);
     sample(&mut m, 135., 550);
     sample(&mut m, 135., 551);
     sample(&mut m, 142., 600);
     sample(&mut m, 142., 601);
-    assert_eq!(p.select(&c, &m.snapshot(), 1, 601, true).unwrap().rules, 1);
+    assert_eq!(p.select(&c, &m.snapshot(), 1, 601, true).unwrap().rules(), 1);
     sample(&mut m, 150., 650);
     sample(&mut m, 150., 651);
-    assert_eq!(p.select(&c, &m.snapshot(), 1, 651, true).unwrap().rules, 1);
-    assert_eq!(p.select(&c, &m.snapshot(), 1, 1001, true).unwrap().rules, 4);
+    assert_eq!(p.select(&c, &m.snapshot(), 1, 651, true).unwrap().rules(), 1);
+    assert_eq!(p.select(&c, &m.snapshot(), 1, 1001, true).unwrap().rules(), 4);
     m.tick(4501);
-    assert_eq!(p.select(&c, &m.snapshot(), 1, 4501, true).unwrap().rules, 2);
+    assert_eq!(p.select(&c, &m.snapshot(), 1, 4501, true).unwrap().rules(), 2);
     let mut replacement = AcquisitionModel::demo_configured(&c);
     sample(&mut replacement, 150., 4501);
     sample(&mut replacement, 150., 4502);
-    assert_eq!(p.select(&c, &replacement.snapshot(), 1, 4502, true).unwrap().rules, 1);
+    assert_eq!(p.select(&c, &replacement.snapshot(), 1, 4502, true).unwrap().rules(), 1);
 }
 
 /// A new warning outside the current view interrupts snooze without displaying that out-of-scope rule.
@@ -763,7 +763,7 @@ fn out_of_view_event_interrupts_snooze_without_overriding_current_view_scope() {
     for at in [0, 1] {
         assert!(m.ingest_batch([1., 135., 95., 80., 30., 700., 13.8, 1.], at));
     }
-    assert_eq!(p.select(&c, &m.snapshot(), 1, 1, true).unwrap().rules, 1);
+    assert_eq!(p.select(&c, &m.snapshot(), 1, 1, true).unwrap().rules(), 1);
     let before = m.snapshot();
     assert_eq!(
         m.apply_warning_command(
@@ -783,7 +783,7 @@ fn out_of_view_event_interrupts_snooze_without_overriding_current_view_scope() {
         assert!(m.ingest_batch([1., 150., 95., 80., 30., 700., 13.8, 1.], at));
     }
     let page = p.select(&c, &m.snapshot(), 1, 101, true).unwrap();
-    assert_eq!(page.rules, 1);
+    assert_eq!(page.rules(), 1);
     assert_eq!(page.lines()[0].as_str(), "OIL 0");
 }
 

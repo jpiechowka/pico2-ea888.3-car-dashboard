@@ -12,13 +12,23 @@
 #![doc(test(attr(deny(warnings))))]
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Target benchmark admission/restoration and deterministic workload oracles, without timing hardware.
-use dashboard_host_validation::microbench::{self, Budget, Counter, Error, Measurement, SUITE_US, Timebase, TimerPort};
+use dashboard_host_validation::microbench::{
+    self,
+    Budget,
+    Counter,
+    Error,
+    Measurement,
+    SUITE_US,
+    Timebase,
+    TimerPort,
+    TimerSource,
+};
 
 /// Returns an independent running 12MHz reference divided to 1MHz, with both debug-pause bits initially set.
 fn timer() -> Timebase {
     Timebase {
         paused: false,
-        system_source: false,
+        source: TimerSource::Tick,
         tick_enabled: true,
         tick_running: true,
         tick_cycles: 12,
@@ -143,7 +153,7 @@ fn every_normal_exit_restores_debug_pause_and_failed_timebases_never_run() {
         let mut p = port();
         match field {
             0 => p.state.paused = true,
-            1 => p.state.system_source = true,
+            1 => p.state.source = TimerSource::System,
             2 => p.state.tick_enabled = false,
             3 => p.state.tick_running = false,
             4 => p.state.tick_cycles = 13,
@@ -207,8 +217,8 @@ fn total_budget_operation_cap_and_regressed_clocks_close_admission() {
 fn target_workloads_match_reference_pixels_and_history_after_every_bounded_batch() {
     use dashboard_host_validation::display::FrameBuffer;
     use dashboard_host_validation::microbench::workload::{Fixture, Kernel};
-    use dashboard_host_validation::widgets::draw_boost_cell;
-    use dashboard_host_validation::widgets::primitives::draw_mini_graph;
+    use dashboard_host_validation::widgets::primitives::{GraphRing, draw_mini_graph};
+    use dashboard_host_validation::widgets::{BoostDisplay, CellBounds, draw_boost_cell};
     use embedded_graphics::pixelcolor::Rgb565;
     use embedded_graphics::prelude::*;
     use embedded_graphics::primitives::Rectangle;
@@ -262,10 +272,35 @@ fn target_workloads_match_reference_pixels_and_history_after_every_bounded_batch
             Kernel::GraphWidget => {
                 let mut graph = core::array::from_fn::<_, 60, _>(|i| (i % 11) as f32 * 0.25);
                 graph[16] = 8.0;
-                draw_mini_graph(&mut reference, 160, 184, 155, 55, &graph, 60, 17, 60, 0.0, 8.0, |_| {
-                    Rgb565::WHITE
-                });
-                draw_boost_cell(&mut reference, 0, 0, 160, 110, 1.6, 2.7, true, false, true, 0);
+                draw_mini_graph(
+                    &mut reference,
+                    Rectangle::new(Point::new(160, 184), Size::new(155, 55)),
+                    GraphRing {
+                        buffer: &graph,
+                        capacity: 60,
+                        start: 17,
+                        count: 60,
+                    },
+                    (0.0, 8.0),
+                    |_| Rgb565::WHITE,
+                );
+                draw_boost_cell(
+                    &mut reference,
+                    CellBounds {
+                        left: 0,
+                        top: 0,
+                        width: 160,
+                        height: 110,
+                    },
+                    1.6,
+                    2.7,
+                    BoostDisplay {
+                        show_psi: true,
+                        show_easter_egg: false,
+                        blink_on: true,
+                        shake_offset: 0,
+                    },
+                );
                 assert_eq!(reference.0[186 * 320 + 312], Rgb565::WHITE.into_storage());
             }
             Kernel::History => {

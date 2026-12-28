@@ -59,7 +59,7 @@ pub enum Exit {
 /// use dashboard_core::display::pipeline::{BufferId, FrameToken};
 /// use dashboard_core::startup::{Phase, Startup, StartupProfile};
 /// let token = FrameToken {
-///     buffer: BufferId::A,
+///     buffer: BufferId::First,
 ///     sequence: 1,
 /// };
 /// let mut startup = Startup::new(StartupProfile::DEFAULT, 0);
@@ -340,7 +340,7 @@ impl Startup {
     /// use dashboard_core::display::pipeline::{BufferId, FrameToken};
     /// use dashboard_core::startup::{Startup, StartupProfile};
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// let mut startup = Startup::new(StartupProfile::DEFAULT, 0);
@@ -370,7 +370,7 @@ impl Startup {
     /// use dashboard_core::display::pipeline::{BufferId, FrameToken};
     /// use dashboard_core::startup::{Startup, StartupProfile};
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// let mut startup = Startup::new(StartupProfile::DEFAULT, 0);
@@ -472,7 +472,7 @@ impl Startup {
     /// use dashboard_core::display::pipeline::{BufferId, FrameToken};
     /// use dashboard_core::startup::{Startup, StartupProfile};
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// let mut startup = Startup::new(StartupProfile::DEFAULT, 0);

@@ -13,6 +13,7 @@
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Producer warning episodes, completed-page acknowledgment fences and stale-data latch behavior.
 
+use dashboard_core::warning_state::Attention;
 use dashboard_host_validation::acquisition::AcquisitionModel;
 use dashboard_host_validation::alarms::{RuleIndex, Status};
 use dashboard_host_validation::samples::{Quality, SensorId};
@@ -101,10 +102,16 @@ fn commands_reject_newer_episodes_old_runs_and_replays_are_idempotent() {
     let accepted = m.apply_warning_command(old, 100);
     assert_eq!(accepted.accepted, 1);
     let first = m.snapshot();
-    assert!(first.warning_eligibility(index(0), 100).snoozed);
+    assert_eq!(
+        first.warning_eligibility(index(0), 100).attention_gate,
+        Attention::Snoozed
+    );
     assert_eq!(m.apply_warning_command(old, 200), accepted);
     m.tick(5100);
-    assert!(!m.snapshot().warning_eligibility(index(0), 5100).snoozed);
+    assert_eq!(
+        m.snapshot().warning_eligibility(index(0), 5100).attention_gate,
+        Attention::Enabled
+    );
     assert_ne!(first.publication_identity(), m.snapshot().publication_identity());
     sample(&mut m, 0., 5200);
     sample(&mut m, 0., 5300);
@@ -180,11 +187,14 @@ fn statistics_reset_preserves_unacknowledged_latch_and_new_event_cancels_every_s
     let cmd = command(&m, 1);
     assert_eq!(m.apply_warning_command(cmd, 100).accepted, 1);
     m.tick(100);
-    assert!(m.snapshot().warning_eligibility(index(0), 100).snoozed);
+    assert_eq!(
+        m.snapshot().warning_eligibility(index(0), 100).attention_gate,
+        Attention::Snoozed
+    );
     sample(&mut m, 4., 200);
     sample(&mut m, 4., 300);
     let s = m.snapshot();
-    assert!(!s.warning_eligibility(index(0), 300).snoozed);
+    assert_eq!(s.warning_eligibility(index(0), 300).attention_gate, Attention::Enabled);
     assert!(s.warning_eligibility(index(0), 300).acknowledged);
     assert!(!s.warning_eligibility(index(1), 300).acknowledged);
     // This completed-page watermark predates rule1: producer admits the new event first.
@@ -269,7 +279,10 @@ fn snooze_saturates_at_maximum_clock_and_expiry_resumes_attention() {
     let cmd = command(&m, 1);
     assert_eq!(m.apply_warning_command(cmd, u64::MAX - 200).accepted, 1);
     m.tick(u64::MAX - 1);
-    assert!(m.snapshot().warning_eligibility(index(0), u64::MAX - 1).snoozed);
+    assert_eq!(
+        m.snapshot().warning_eligibility(index(0), u64::MAX - 1).attention_gate,
+        Attention::Snoozed
+    );
     m.tick(u64::MAX);
     assert!(m.snapshot().warning_eligibility(index(0), u64::MAX).attention());
 }
@@ -401,7 +414,10 @@ fn exact_transport_retry_does_not_mutate_publication_or_snooze_deadline() {
     assert_eq!(before.publication_identity(), m.snapshot().publication_identity());
     assert_eq!(m.apply_warning_command(cmd, 200).accepted, cmd.rules);
     m.tick(5100);
-    assert!(!m.snapshot().warning_eligibility(index(0), 5100).snoozed);
+    assert_eq!(
+        m.snapshot().warning_eligibility(index(0), 5100).attention_gate,
+        Attention::Enabled
+    );
 }
 
 /// Feedback appears once for the pending result; replacement acquisition runs reject and retire old requests.
@@ -460,7 +476,7 @@ fn old_completed_page_cannot_ack_new_hidden_episode_with_same_bit() {
     );
     let mut shown = PresentedLed::new();
     let first = FrameToken {
-        buffer: BufferId::A,
+        buffer: BufferId::First,
         sequence: 1,
     };
     assert!(shown.submit(first, old));
@@ -479,7 +495,7 @@ fn old_completed_page_cannot_ack_new_hidden_episode_with_same_bit() {
         500,
     );
     let second = FrameToken {
-        buffer: BufferId::B,
+        buffer: BufferId::Second,
         sequence: 2,
     };
     assert!(shown.submit(second, next));

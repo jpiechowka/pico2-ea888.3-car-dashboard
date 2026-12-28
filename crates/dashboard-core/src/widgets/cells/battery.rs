@@ -4,9 +4,17 @@ use core::convert::Infallible;
 use embedded_graphics::mono_font::MonoTextStyle;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
+use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::Text;
 
-use super::{SensorDisplayData, label_color_for_bg, label_style_for_text, peak_highlight_for_text};
+use super::{
+    CellBounds,
+    CellStyle,
+    SensorDisplayData,
+    label_color_for_bg,
+    label_style_for_text,
+    peak_highlight_for_text,
+};
 use crate::ui::{BLACK, CENTERED, LABEL_FONT, ORANGE, VALUE_FONT_MEDIUM, WHITE};
 use crate::widgets::cell_text;
 use crate::widgets::primitives::{
@@ -17,16 +25,10 @@ use crate::widgets::primitives::{
     draw_value_with_outline,
 };
 
-/// Draws voltage/extrema/history into `display` at pixel `left`, `top`, width `width` and
-/// height `height`, with `voltage`, `min_voltage`, `max_voltage` in volts and `state`
-/// providing trend/peak/history.
+/// Draws current `voltage`, `min_voltage` and `max_voltage` in volts with `state` trend,
+/// peak and history into clipped `display` at `bounds`. `style` controls fill and statistic contrast.
 ///
-///
-/// Uses `bg_color`; `is_critical` chooses contrast
-/// for extrema text. Caller supplies bounded panel
-/// coordinates, `width >= 16`, adequate legacy-cell height and a clipped target;
-/// invalid geometry leaves the target unchanged.
-/// Origins and dimensions must be at most 320 pixels. Width must be at least 16.
+/// Supply qualified values and fitting geometry. Invalid [`CellBounds`] leave the target unchanged.
 ///
 /// # Examples
 ///
@@ -34,29 +36,33 @@ use crate::widgets::primitives::{
 /// use dashboard_core::acquisition::AcquisitionOwner;
 /// use dashboard_core::display::{FrameBuffer, St7789Renderer};
 /// use dashboard_core::samples::SensorId;
-/// use dashboard_core::widgets::{SensorDisplayData, draw_batt_cell};
+/// use dashboard_core::widgets::{CellBounds, CellStyle, SensorDisplayData, draw_batt_cell};
 /// use embedded_graphics::pixelcolor::Rgb565;
 /// use embedded_graphics::prelude::RgbColor as _;
 /// let snapshot = AcquisitionOwner::new().snapshot();
 /// let state = SensorDisplayData {
 ///     trend: None,
 ///     is_new_peak: false,
-///     history: snapshot.sensor(SensorId::Oil).history(),
+///     history: snapshot.sensor(SensorId::Battery).history(),
 ///     average: None,
 /// };
 /// let mut frame = FrameBuffer::new();
 /// draw_batt_cell(
 ///     &mut St7789Renderer::new(&mut frame),
-///     0,
-///     26,
-///     80,
-///     107,
+///     CellBounds {
+///         left: 0,
+///         top: 26,
+///         width: 80,
+///         height: 107,
+///     },
 ///     13.8,
 ///     12.0,
 ///     14.2,
 ///     &state,
-///     Rgb565::RED,
-///     false,
+///     CellStyle {
+///         background: Rgb565::RED,
+///         critical: false,
+///     },
 /// );
 /// assert_eq!(
 ///     frame.as_slice().get(17924..17926),
@@ -67,19 +73,21 @@ use crate::widgets::primitives::{
 #[inline]
 pub fn draw_batt_cell<D>(
     display: &mut D,
-    left: u32,
-    top: u32,
-    width: u32,
-    height: u32,
+    bounds: CellBounds,
     voltage: f32,
     min_voltage: f32,
     max_voltage: f32,
     state: &SensorDisplayData<'_>,
-    bg_color: Rgb565,
-    is_critical: bool,
+    style: CellStyle,
 ) where
     D: DrawTarget<Color = Rgb565, Error = Infallible>,
 {
+    let CellBounds {
+        left,
+        top,
+        width,
+        height,
+    } = bounds;
     let Some(area) = cell_bounds(left, top, width, height) else {
         return;
     };
@@ -87,9 +95,9 @@ pub fn draw_batt_cell<D>(
         return;
     }
     let [value, low, high, ..] = cell_text::battery(voltage, min_voltage, max_voltage).0;
-    draw_cell_background(display, left, top, width, height, bg_color);
+    draw_cell_background(display, left, top, width, height, style.background);
 
-    let base_text = label_color_for_bg(bg_color);
+    let base_text = label_color_for_bg(style.background);
     let label_style = label_style_for_text(base_text);
     let peak_color = peak_highlight_for_text(base_text);
 
@@ -134,10 +142,7 @@ pub fn draw_batt_cell<D>(
     let graph_line_color = base_text;
     draw_history_graph(
         display,
-        graph_x,
-        graph_y,
-        graph_w,
-        graph_h,
+        Rectangle::new(Point::new(graph_x, graph_y), Size::new(graph_w, graph_h)),
         state.history,
         state.history.bounds(),
         |_| graph_line_color,
@@ -145,7 +150,7 @@ pub fn draw_batt_cell<D>(
 
     let minmax_color = if base_text == BLACK {
         BLACK
-    } else if is_critical {
+    } else if style.critical {
         WHITE
     } else {
         ORANGE

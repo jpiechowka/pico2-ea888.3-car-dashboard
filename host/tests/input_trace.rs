@@ -40,7 +40,7 @@ fn visible_warning_without_feedback_excludes_unrelated_input_damage() {
     tracker.exclude_obscured(alerts.priority().is_some());
     let completed = FrameTrace::finish(
         FrameToken {
-            buffer: BufferId::A,
+            buffer: BufferId::First,
             sequence: 1,
         },
         RenderTrace {
@@ -122,7 +122,7 @@ fn reset_acknowledgement_keeps_original_consumption_and_old_completions_stay_sep
     assert_eq!((trace.observed_us, trace.consumed_us), (10, 80));
     let old = FrameTrace::finish(
         FrameToken {
-            buffer: BufferId::A,
+            buffer: BufferId::First,
             sequence: 1,
         },
         old,
@@ -138,7 +138,7 @@ fn reset_acknowledgement_keeps_original_consumption_and_old_completions_stay_sep
     };
     let completed = FrameTrace::finish(
         FrameToken {
-            buffer: BufferId::B,
+            buffer: BufferId::Second,
             sequence: 2,
         },
         rendered,

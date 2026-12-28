@@ -30,10 +30,10 @@ impl SettingsFlash {
         let id = self.flash.qualify().map_err(settings::Error::Storage)?;
         crate::log_info!("Flash JEDEC: {:06x}", id);
         let scan = settings::load(self)?;
-        if scan.invalid_records != 0 {
-            crate::log_info!("Settings torn slots: {}", scan.invalid_records);
+        if scan.invalid_records() != 0 {
+            crate::log_info!("Settings torn slots: {}", scan.invalid_records());
         }
-        Ok(scan.latest.map(|record| record.settings))
+        Ok(scan.latest().map(|record| record.settings))
     }
 
     /// Returns current permission/display/radio observations for the flash guard;

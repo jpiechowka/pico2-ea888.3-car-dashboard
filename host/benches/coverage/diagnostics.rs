@@ -314,7 +314,7 @@ pub(crate) fn verify_replay() {
         assert_eq!(snapshot.value_at(SensorId::Water, step.at), step.value);
         assert_eq!(snapshot.sensor(SensorId::Water).sampled_at_ms(), step.sample_at);
         assert_eq!(
-            snapshot.metadata[SensorId::Water as usize]
+            snapshot.metadata()[SensorId::Water as usize]
                 .received_at_ms
                 .map(|t| step.at - t),
             step.sample_at.map(|t| step.at - t)

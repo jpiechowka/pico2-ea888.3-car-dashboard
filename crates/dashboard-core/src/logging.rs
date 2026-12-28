@@ -116,7 +116,7 @@ impl QualityTransitions {
     /// let mut observer = QualityTransitions::new();
     /// let mut snapshot = DashboardSnapshot::EMPTY;
     /// observer.log(&store, &snapshot, 0);
-    /// snapshot.metadata[0].quality = Quality::TransportError;
+    /// snapshot.metadata_mut()[0].quality = Quality::TransportError;
     /// let newest = {
     ///     observer.log(&store, &snapshot, 4);
     ///     store.window(None).and_then(|window| window.newest)
@@ -1137,7 +1137,7 @@ mod tests {
         store.push(Level::Fault, 0, format_args!("sensitive"));
         let lock = store.history.try_lock();
         assert!(lock.is_ok());
-        snapshot.metadata[0].quality = Quality::TransportError;
+        snapshot.metadata_mut()[0].quality = Quality::TransportError;
         observer.log(&store, &snapshot, 1);
         let mut report = String::<256>::new();
         assert_eq!(write!(&mut report, "{store:?}"), Ok(()));

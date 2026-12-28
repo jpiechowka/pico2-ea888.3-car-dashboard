@@ -55,7 +55,7 @@ fn trace_roundtrips_all_optional_fields_without_reserving_any_cycle_value() {
                         ..RenderTrace::instant(at)
                     };
                     let token = FrameToken {
-                        buffer: BufferId::B,
+                        buffer: BufferId::Second,
                         sequence: u64::MAX,
                     };
                     let trace = FrameTrace::finish(token, render, at, at, 153600).unwrap();
@@ -89,7 +89,7 @@ fn full_trace_ring_preserves_missing_zero_and_max_cycles_through_overwrites() {
     let make = |sequence, at| {
         FrameTrace::finish(
             FrameToken {
-                buffer: BufferId::A,
+                buffer: BufferId::First,
                 sequence,
             },
             RenderTrace {
@@ -181,7 +181,7 @@ fn compact_trace_still_rejects_invalid_tokens_payloads_and_input_metadata() {
 fn frame(sequence: u64) -> FrameTrace {
     FrameTrace::finish(
         FrameToken {
-            buffer: BufferId::A,
+            buffer: BufferId::First,
             sequence,
         },
         RenderTrace {

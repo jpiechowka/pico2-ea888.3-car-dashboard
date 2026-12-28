@@ -92,7 +92,7 @@ fn brightness_recovery_and_round_trip() {
             .is_some()
     );
     assert_eq!(s.backlight().compare(), 5000);
-    assert!(apply_action(&mut s, &c, ControlAction::NextScreen, 200).page_changed);
+    assert!(apply_action(&mut s, &c, ControlAction::NextScreen, 200).navigation.page);
     assert_eq!(s.page(), Page::Debug);
     let b = ControlBatch {
         recovery: Observation::new(300000, 300000),
@@ -222,7 +222,8 @@ fn matrix_setup(
                 },
                 0,
             )
-            .page_changed
+            .navigation
+            .page
         );
     }
     if page == Page::Debug {
@@ -346,10 +347,10 @@ fn assert_action_result(
     assert_eq!(ExpectedState::capture(s), expected, "{page:?}/{action:?}");
     assert_eq!(
         (
-            effect.page_changed,
-            effect.view_changed,
-            effect.units_changed,
-            effect.fps_changed,
+            effect.navigation.page,
+            effect.navigation.view,
+            effect.preferences.units,
+            effect.preferences.fps,
             effect.recovered,
             effect.reset_requested
         ),
@@ -422,18 +423,22 @@ fn all_compatible_actions_and_invalid_page_pairs() {
 fn default_dashboard_actions_and_view_preservation() {
     let c = multi_config();
     let mut s = ControlSession::new(&c, FpsMode::Off, false);
-    assert!(apply_action(&mut s, &c, ControlAction::ToggleBoostUnits, 1).units_changed);
+    assert!(
+        apply_action(&mut s, &c, ControlAction::ToggleBoostUnits, 1)
+            .preferences
+            .units
+    );
     assert!(s.boost_psi());
-    assert!(apply_action(&mut s, &c, ControlAction::CycleFps, 2).fps_changed);
+    assert!(apply_action(&mut s, &c, ControlAction::CycleFps, 2).preferences.fps);
     assert_eq!(s.fps(), FpsMode::Instant);
-    assert!(apply_action(&mut s, &c, ControlAction::PreviousView, 3).view_changed);
+    assert!(apply_action(&mut s, &c, ControlAction::PreviousView, 3).navigation.view);
     assert_eq!(s.view_id(), 9);
     for t in 4..7 {
-        assert!(apply_action(&mut s, &c, ControlAction::NextScreen, t).page_changed);
+        assert!(apply_action(&mut s, &c, ControlAction::NextScreen, t).navigation.page);
     }
     assert_eq!(s.page(), Page::Dashboard);
     assert_eq!(s.view_id(), 9);
-    assert!(apply_action(&mut s, &c, ControlAction::NextView, 7).view_changed);
+    assert!(apply_action(&mut s, &c, ControlAction::NextView, 7).navigation.view);
     assert_eq!(s.view_id(), 1);
     s.expire_feedback(1507);
     assert!(s.popup().is_none());
@@ -443,7 +448,7 @@ fn default_dashboard_actions_and_view_preservation() {
 fn debug_defaults_saturate_and_toggle() {
     let c = config();
     let mut s = ControlSession::new(&c, FpsMode::Off, false);
-    assert!(apply_action(&mut s, &c, ControlAction::Debug, 1).page_changed);
+    assert!(apply_action(&mut s, &c, ControlAction::Debug, 1).navigation.page);
     assert_eq!(apply_action(&mut s, &c, ControlAction::BrightnessUp, 2).ignored, 1);
     assert_eq!(apply_action(&mut s, &c, ControlAction::BrightnessDown, 3).ignored, 0);
     assert_eq!(
@@ -470,7 +475,7 @@ fn logs_actions_use_actual_history() {
     let c = config();
     let mut s = ControlSession::new(&c, FpsMode::Off, false);
     let logs = LogStore::<NoopRawMutex>::new();
-    assert!(apply_action(&mut s, &c, ControlAction::Logs, 0).page_changed);
+    assert!(apply_action(&mut s, &c, ControlAction::Logs, 0).navigation.page);
     let action = |s: &mut ControlSession, a, t| {
         let mut b = ControlBatch::default();
         b.actions
@@ -695,10 +700,10 @@ fn ordinary_feedback_interrupts_pending_off_and_ack_off_dashboard_is_quiet() {
             .is_some()
     );
     assert_eq!(s.backlight().brightness(), dashboard_core::backlight::Brightness::Off);
-    assert!(apply_action(&mut s, &c, ControlAction::CycleFps, 3).fps_changed);
+    assert!(apply_action(&mut s, &c, ControlAction::CycleFps, 3).preferences.fps);
     assert_eq!(s.backlight().compare(), 5000);
     assert!(apply_action(&mut s, &c, ControlAction::ResetStatistics, 4).reset_requested);
-    assert!(apply_action(&mut s, &c, ControlAction::Debug, 5).page_changed);
+    assert!(apply_action(&mut s, &c, ControlAction::Debug, 5).navigation.page);
     s.statistics_acknowledged(6);
     assert!(s.popup().is_none());
 }
@@ -706,7 +711,7 @@ fn ordinary_feedback_interrupts_pending_off_and_ack_off_dashboard_is_quiet() {
 /// Returns a buffer-A token with caller-selected `sequence`; does not enforce monotonicity or reserve a buffer.
 fn frame(sequence: u64) -> dashboard_core::display::pipeline::FrameToken {
     dashboard_core::display::pipeline::FrameToken {
-        buffer: dashboard_core::display::pipeline::BufferId::A,
+        buffer: dashboard_core::display::pipeline::BufferId::First,
         sequence,
     }
 }
@@ -717,7 +722,7 @@ fn recovery_cancels_all_shutdown_phases_on_every_screen_and_retains_preferences(
         for phase in 0..7 {
             let c = multi_config();
             let mut s = ControlSession::new(&c, FpsMode::Combined, true);
-            assert!(apply_action(&mut s, &c, ControlAction::NextView, 0).view_changed);
+            assert!(apply_action(&mut s, &c, ControlAction::NextView, 0).navigation.view);
             if page != Page::Dashboard {
                 assert!(
                     apply_action(
@@ -730,7 +735,8 @@ fn recovery_cancels_all_shutdown_phases_on_every_screen_and_retains_preferences(
                         },
                         0,
                     )
-                    .page_changed
+                    .navigation
+                    .page
                 );
             }
             // Existing frame owner may complete a shutdown independently of the UI page.
@@ -897,7 +903,7 @@ fn encoder_custom_actions_respect_every_page_pair_and_count_saturated_clicks() {
     }
     let c = config();
     let mut s = ControlSession::new(&c, FpsMode::Off, false);
-    assert!(apply_action(&mut s, &c, Debug, 0).page_changed);
+    assert!(apply_action(&mut s, &c, Debug, 0).navigation.page);
     assert!(apply_action(&mut s, &c, BrightnessDown, 0).observations.is_some());
     let mut map = ControlMap::default();
     map.screens[1].encoder_click = BrightnessUp;
@@ -1100,7 +1106,9 @@ fn view_feedback_does_not_panic_or_relabel_an_absent_view() {
     let two = multi_config();
     let mut session = ControlSession::new(&two, FpsMode::Off, false);
     assert!(
-        apply_action(&mut session, &two, ControlAction::NextView, 1).view_changed,
+        apply_action(&mut session, &two, ControlAction::NextView, 1)
+            .navigation
+            .view,
         "select second"
     );
     assert_eq!(session.view_id(), 9, "retain selected view identity");

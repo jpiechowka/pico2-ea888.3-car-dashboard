@@ -244,7 +244,7 @@ mod tests {
         let expired = owner.snapshot();
         check_eq!(expired.peak_at(rule, 200), None);
         check_eq!(expired.value_at(SensorId::Boost, 200), Some(0.0));
-        check_eq!(held.sequence, expired.sequence);
+        check_eq!(held.sequence(), expired.sequence());
         check!(owner.ingest_batch([-1.0; 8], 201));
         check_eq!(owner.snapshot().peak_at(rule, 201), Some(-1.0));
         check!(owner.mark_fault(SensorId::Boost, Quality::TransportError, 202));

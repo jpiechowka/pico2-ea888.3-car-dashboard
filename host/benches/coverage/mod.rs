@@ -1,4 +1,8 @@
 //! Fixed inputs and acceptance checks shared by benchmarks and host tests.
+use dashboard_host_validation::primitives::{GraphRing, draw_mini_graph};
+use embedded_graphics::geometry::{Point, Size};
+use embedded_graphics::primitives::Rectangle;
+
 /// Deterministic terminal and replay workloads for diagnostic acquisition.
 pub(crate) mod diagnostics;
 /// Fill primitives verified against an independent coordinate oracle.
@@ -40,18 +44,16 @@ fn history(c: &mut crate::registration::Series<'_, criterion::Criterion>) {
     let samples = [2.0; 60];
     c.bench_function("mini_graph/60_samples_constant", |b| {
         b.iter(|| {
-            dashboard_host_validation::primitives::draw_mini_graph(
+            draw_mini_graph(
                 &mut St7789Renderer::new(&mut frame),
-                0,
-                0,
-                64,
-                20,
-                black_box(&samples),
-                60,
-                0,
-                60,
-                2.0,
-                2.0,
+                Rectangle::new(Point::new(0, 0), Size::new(64, 20)),
+                GraphRing {
+                    buffer: black_box(&samples),
+                    capacity: 60,
+                    start: 0,
+                    count: 60,
+                },
+                (2.0, 2.0),
                 |_| Rgb565::WHITE,
             );
             black_box(&frame).as_ptr()
@@ -75,18 +77,16 @@ pub(crate) fn verify_history() {
         assert_eq!(state.snapshot(), before);
     }
     let mut frame = Box::new(FrameBuffer::new());
-    dashboard_host_validation::primitives::draw_mini_graph(
+    draw_mini_graph(
         &mut St7789Renderer::new(&mut frame),
-        0,
-        0,
-        64,
-        20,
-        &[2.0; 60],
-        60,
-        0,
-        60,
-        2.0,
-        2.0,
+        Rectangle::new(Point::new(0, 0), Size::new(64, 20)),
+        GraphRing {
+            buffer: &[2.0; 60],
+            capacity: 60,
+            start: 0,
+            count: 60,
+        },
+        (2.0, 2.0),
         |_| Rgb565::WHITE,
     );
     for y in 0..240 {

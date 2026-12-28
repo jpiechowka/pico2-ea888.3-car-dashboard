@@ -413,8 +413,8 @@ pub enum ImageError {
 /// assert_eq!(
 ///     load(&mut torn).map(|scan| {
 ///         (
-///             scan.latest.map(|record| record.generation),
-///             scan.invalid_records,
+///             scan.latest().map(|record| record.generation),
+///             scan.invalid_records(),
 ///         )
 ///     }),
 ///     Ok((Some(1), 1)),
@@ -436,7 +436,7 @@ impl<'image> JournalImage<'image> {
     /// let mut bytes = [255; STORAGE_SIZE];
     /// let mut image = JournalImage::new(&mut bytes);
     /// assert_eq!(
-    ///     load(&mut image).map(|scan| scan.latest),
+    ///     load(&mut image).map(|scan| scan.latest()),
     ///     Ok(None),
     ///     "blank journal"
     /// );
@@ -617,28 +617,61 @@ pub struct Record {
 /// use dashboard_core::settings::{JournalImage, STORAGE_SIZE, Scan, load};
 /// let mut bytes = [255; STORAGE_SIZE];
 /// let mut image = JournalImage::new(&mut bytes);
-/// assert!(
-///     matches!(
-///         load(&mut image),
-///         Ok(Scan {
-///             latest: None,
-///             invalid_records: 0,
-///             ..
-///         })
-///     ),
+/// let scan: Result<Scan, _> = load(&mut image);
+/// assert_eq!(
+///     scan.map(|found| (found.latest(), found.invalid_records())),
+///     Ok((None, 0)),
 ///     "empty journal"
 /// );
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Scan {
     /// Valid record with greatest generation, or absent if no committed record survives.
-    pub latest: Option<Record>,
+    latest: Option<Record>,
     /// Nonempty rejected/torn records, at most sixteen; erased slots do not count.
-    pub invalid_records: u8,
+    invalid_records: u8,
     /// Physical record index of `latest`, absent when no valid record exists.
     latest_slot: Option<usize>,
     /// One bit per completely erased two-page record slot.
     erased: u16,
+}
+
+impl Scan {
+    /// Return the highest committed generation, or `None` if no valid entry survived.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::settings::{JournalImage, STORAGE_SIZE, Scan, Settings, load, save};
+    /// let mut bytes = [255; STORAGE_SIZE];
+    /// let mut image = JournalImage::new(&mut bytes);
+    /// let saved = save(&mut image, Settings::default());
+    /// assert!(saved.is_ok(), "first save committed");
+    /// let latest = load(&mut image).map(Scan::latest);
+    /// assert_eq!(latest, saved.map(Some), "committed record");
+    /// ```
+    #[inline]
+    #[must_use = "Only committed settings are eligible for restoration."]
+    pub const fn latest(self) -> Option<Record> { self.latest }
+
+    /// Return the number of nonempty rejected slots, from zero to sixteen.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::settings::{JournalImage, STORAGE_SIZE, Scan, load};
+    /// let mut bytes = [255; STORAGE_SIZE];
+    /// bytes[0] = 0;
+    /// let mut image = JournalImage::new(&mut bytes);
+    /// assert_eq!(
+    ///     load(&mut image).map(Scan::invalid_records),
+    ///     Ok(1),
+    ///     "one torn slot"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "Report damage independently of the surviving settings."]
+    pub const fn invalid_records(self) -> u8 { self.invalid_records }
 }
 
 /// CRC-32/ISO-HDLC: reflected 0x04C11DB7, init/xorout FFFFFFFF.
@@ -754,7 +787,11 @@ fn decode(
 /// use dashboard_core::settings::{Error, JournalImage, STORAGE_SIZE, Settings, load, save};
 /// let mut bytes = [255; STORAGE_SIZE];
 /// let mut image = JournalImage::new(&mut bytes);
-/// assert_eq!(load(&mut image).map(|scan| scan.latest), Ok(None), "erased");
+/// assert_eq!(
+///     load(&mut image).map(|scan| scan.latest()),
+///     Ok(None),
+///     "erased"
+/// );
 /// assert_eq!(
 ///     save(&mut image, Settings::default()).map(|record| record.generation),
 ///     Ok(1),

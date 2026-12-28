@@ -61,6 +61,9 @@ use crate::vehicle_status::VehicleStatus;
 use crate::view_state::{PopupText, WarningPage};
 use crate::widgets::cell_text::{self, CellText};
 use crate::widgets::{
+    BoostDisplay,
+    CellBounds,
+    CellStyle,
     SensorDisplayData,
     draw_batt_cell,
     draw_boost_cell,
@@ -178,8 +181,8 @@ impl Overlay {
     /// [`only_warning_overlays_retain_rules`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/instrument_panel.rs).
     pub(crate) const fn warning_rules(self) -> Option<u64> {
         match self {
-            Self::SingleWarning(page) => Some(page.rules),
-            Self::Warnings(page) => Some(page.rules),
+            Self::SingleWarning(page) => Some(page.rules()),
+            Self::Warnings(page) => Some(page.rules()),
             Self::Reset
             | Self::Fps(_)
             | Self::BoostUnit(_)
@@ -236,8 +239,8 @@ impl Overlay {
     pub const fn warning_phase(self) -> Option<bool> {
         match self {
             Self::Critical(_, phase) => Some(phase),
-            Self::SingleWarning(page) => Some(page.blink),
-            Self::Warnings(page) => Some(page.blink),
+            Self::SingleWarning(page) => Some(page.blink()),
+            Self::Warnings(page) => Some(page.blink()),
             Self::Reset | Self::Fps(_) | Self::BoostUnit(_) | Self::Brightness(_) | Self::View(_) => None,
         }
     }
@@ -681,7 +684,7 @@ impl DashboardScene<'_> {
         }
         draw_status_header(
             display,
-            self.measurements.mode,
+            self.measurements.mode(),
             self.status,
             self.fps_mode,
             self.fps_instant,
@@ -819,16 +822,7 @@ impl DashboardScene<'_> {
         }
         if graph {
             let history = self.measurements.sensor(sensor).history();
-            primitives::draw_history_graph(
-                &mut target,
-                lanes.graph.top_left.x,
-                lanes.graph.top_left.y,
-                lanes.graph.size.width,
-                lanes.graph.size.height,
-                history,
-                history.bounds(),
-                |_| WHITE,
-            );
+            primitives::draw_history_graph(&mut target, lanes.graph, history, history.bounds(), |_| WHITE);
         }
     }
 
@@ -867,7 +861,7 @@ impl DashboardScene<'_> {
             draw_unavailable(target, left, top, sensor.label(), quality);
             return;
         }
-        let demo = self.measurements.mode == DataMode::Demo;
+        let demo = self.measurements.mode() == DataMode::Demo;
         let critical = self.measurements.alarm_active_at(sensor, self.now_ms);
         let data = display_data(state, self.now_ms);
         let background = if critical && self.blink_on {
@@ -878,64 +872,44 @@ impl DashboardScene<'_> {
         } else {
             BLACK
         };
+        let geometry = CellBounds {
+            left,
+            top,
+            width: COL_WIDTH,
+            height: ROW_HEIGHT,
+        };
+        let style = CellStyle { background, critical };
         match cell {
             0 => {
                 draw_boost_cell(
                     target,
-                    left,
-                    top,
-                    COL_WIDTH,
-                    ROW_HEIGHT,
+                    geometry,
                     value,
                     maximum,
-                    self.boost_psi,
-                    demo && value >= BOOST_EASTER_EGG_BAR,
-                    self.blink_on,
-                    0,
+                    BoostDisplay {
+                        show_psi: self.boost_psi,
+                        show_easter_egg: demo && value >= BOOST_EASTER_EGG_BAR,
+                        blink_on: self.blink_on,
+                        shake_offset: 0,
+                    },
                 );
             }
             1 => {
-                draw_lambda_cell(
-                    target,
-                    left,
-                    top,
-                    COL_WIDTH,
-                    ROW_HEIGHT,
-                    value,
-                    &data,
-                    0,
-                    Some(background),
-                );
+                draw_lambda_cell(target, geometry, value, &data, 0, Some(background));
             }
             2 => {
                 draw_batt_cell(
                     target,
-                    left,
-                    top,
-                    COL_WIDTH,
-                    ROW_HEIGHT,
+                    geometry,
                     value,
                     state.minimum().unwrap_or(0.0),
                     maximum,
                     &data,
-                    background,
-                    critical,
+                    style,
                 );
             }
             _ => {
-                draw_temp_cell(
-                    target,
-                    left,
-                    top,
-                    COL_WIDTH,
-                    ROW_HEIGHT,
-                    sensor.label(),
-                    value,
-                    maximum,
-                    &data,
-                    background,
-                    critical,
-                );
+                draw_temp_cell(target, geometry, sensor.label(), value, maximum, &data, style);
             }
         }
     }
@@ -1083,8 +1057,8 @@ impl DashboardScene<'_> {
             // independently qualified by the group formatter and warning owner.
             return if Cylinder::ALL.into_iter().any(|cylinder| {
                 self.measurements
-                    .ignition
-                    .value_at(cylinder, self.measurements.mode, self.now_ms)
+                    .ignition()
+                    .value_at(cylinder, self.measurements.mode(), self.now_ms)
                     .is_some()
             }) {
                 Quality::Valid
@@ -1149,7 +1123,7 @@ impl DashboardScene<'_> {
                 ))
             }),
             quality: self.quality(cell),
-            source: sensor.lane(&self.measurements.metadata).source,
+            source: sensor.lane(self.measurements.metadata()).source,
             text: CellText::default(),
             background: *self.backgrounds.get(cell)?,
             flags: [false; 3],
@@ -1208,7 +1182,7 @@ impl DashboardScene<'_> {
         let value = state.value().unwrap_or(0.0);
         let maximum = state.maximum().unwrap_or(0.0);
         key.graph = if cell == 0 { None } else { state.graph_cache_identity() };
-        let demo = self.measurements.mode == DataMode::Demo;
+        let demo = self.measurements.mode() == DataMode::Demo;
         let critical = self.measurements.alarm_active_at(sensor, self.now_ms);
         if !critical || !self.blink_on {
             key.background = BLACK;
@@ -1649,11 +1623,11 @@ impl DashboardCache {
             None
         };
         let header = HeaderKey {
-            mode: scene.measurements.mode,
+            mode: scene.measurements.mode(),
             status: scene.status,
             fps: format_fps(scene.fps_mode, scene.fps_instant, scene.fps_average),
             name,
-            fault: scene.layout.as_ref().is_some_and(|layout| layout.fault),
+            fault: scene.layout.as_ref().is_some_and(Layout::fault),
         };
         let header_dirty = clear || frame.header.as_ref() != Some(&header);
         frame.header = Some(header);
@@ -1937,15 +1911,16 @@ mod tests {
     #[test]
     fn only_warning_overlays_retain_rules() {
         let mut sample = WarningPage::palette_sample(WarningColors::default(), false);
-        sample.rules = 0x8000_0000_0000_0001;
+        sample.set_rules(0x8000_0000_0000_0001);
+        assert_eq!(sample.rules(), 0x8000_0000_0000_0001, "both synthetic rule bits");
         assert_eq!(
             Overlay::warnings(sample).warning_rules(),
-            Some(sample.rules),
+            Some(sample.rules()),
             "compact warning identity"
         );
         assert_eq!(
             Overlay::Warnings(sample).warning_rules(),
-            Some(sample.rules),
+            Some(sample.rules()),
             "full warning identity"
         );
         assert_eq!(Overlay::Reset.warning_rules(), None, "reset has no rules");

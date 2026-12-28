@@ -202,7 +202,7 @@ impl Default for PresentedScene {
 /// use dashboard_core::display::pipeline::{BufferId, FrameToken};
 /// use dashboard_core::status_led::PresentedLed;
 /// let token = FrameToken {
-///     buffer: BufferId::A,
+///     buffer: BufferId::First,
 ///     sequence: 1,
 /// };
 /// let mut led = PresentedLed::new();
@@ -250,7 +250,7 @@ impl PresentedLed {
     /// use dashboard_core::display::pipeline::{BufferId, FrameToken};
     /// use dashboard_core::status_led::PresentedLed;
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// let mut led = PresentedLed::new();
@@ -285,7 +285,7 @@ impl PresentedLed {
     /// use dashboard_core::display::pipeline::{BufferId, FrameToken};
     /// use dashboard_core::status_led::PresentedLed;
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// let mut led = PresentedLed::new();
@@ -312,14 +312,14 @@ impl PresentedLed {
     /// use dashboard_core::display::pipeline::{BufferId, FrameToken};
     /// use dashboard_core::status_led::PresentedLed;
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// let mut led = PresentedLed::new();
     /// assert!(led.submit(token, None), "enqueue");
     /// assert!(
     ///     !led.complete(FrameToken {
-    ///         buffer: BufferId::B,
+    ///         buffer: BufferId::Second,
     ///         ..token
     ///     }),
     ///     "wrong buffer"
@@ -352,7 +352,7 @@ impl PresentedLed {
     /// use dashboard_core::display::pipeline::{BufferId, FrameToken};
     /// use dashboard_core::status_led::PresentedLed;
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// let mut led = PresentedLed::new();
@@ -383,7 +383,7 @@ impl PresentedLed {
     /// use dashboard_core::display::pipeline::{BufferId, FrameToken};
     /// use dashboard_core::status_led::PresentedLed;
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// let mut led = PresentedLed::new();

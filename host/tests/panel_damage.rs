@@ -168,7 +168,11 @@ fn token(
 /// Partial updates require the exact completed, unmodified buffer generation; stale identities reject.
 #[test]
 fn partial_base_must_be_the_exact_completed_and_unmodified_generation() {
-    let (a1, b2, a3) = (token(BufferId::A, 1), token(BufferId::B, 2), token(BufferId::A, 3));
+    let (a1, b2, a3) = (
+        token(BufferId::First, 1),
+        token(BufferId::Second, 2),
+        token(BufferId::First, 3),
+    );
     let mut history = PanelHistory::new();
     assert_eq!(history.reference(), None);
     history.begin_render(a1).unwrap();
@@ -197,15 +201,15 @@ fn partial_base_must_be_the_exact_completed_and_unmodified_generation() {
 #[test]
 fn stationary_render_can_repeat_without_changing_the_panel_generation() {
     let mut history = PanelHistory::new();
-    let a1 = token(BufferId::A, 1);
+    let a1 = token(BufferId::First, 1);
     history.begin_render(a1).unwrap();
     history.queue(a1, None).unwrap();
     history.complete(a1).unwrap();
     for sequence in 2..100 {
-        history.begin_render(token(BufferId::B, sequence)).unwrap();
+        history.begin_render(token(BufferId::Second, sequence)).unwrap();
         assert_eq!(history.reference(), Some(a1));
     }
-    assert!(history.begin_render(token(BufferId::B, 0)).is_err());
+    assert!(history.begin_render(token(BufferId::Second, 0)).is_err());
     assert_eq!(history.reference(), Some(a1));
 }
 
@@ -214,13 +218,13 @@ fn stationary_render_can_repeat_without_changing_the_panel_generation() {
 fn only_ready_frames_can_be_discarded_without_a_transfer() {
     use dashboard_host_validation::display::pipeline::{BufferState, FrameLifecycle};
     let mut lifecycle = FrameLifecycle::new();
-    let a = lifecycle.begin(BufferId::A).unwrap();
+    let a = lifecycle.begin(BufferId::First).unwrap();
     assert!(lifecycle.discard(a).is_err());
     lifecycle.ready(a).unwrap();
     lifecycle.discard(a).unwrap();
-    assert_eq!(lifecycle.state(BufferId::A), BufferState::Free);
+    assert_eq!(lifecycle.state(BufferId::First), BufferState::Free);
     assert!(lifecycle.discard(a).is_err());
-    let next = lifecycle.begin(BufferId::A).unwrap();
+    let next = lifecycle.begin(BufferId::First).unwrap();
     lifecycle.ready(next).unwrap();
     lifecycle.queue(next).unwrap();
     assert!(lifecycle.discard(next).is_err());
@@ -264,8 +268,8 @@ fn changed_orientation_requires_full_base_even_for_identical_black_pixels() {
     use dashboard_config::Orientation;
     use dashboard_host_validation::display::damage::GenerationError;
     let mut history = PanelHistory::new();
-    let a = token(BufferId::A, 1);
-    let b = token(BufferId::B, 2);
+    let a = token(BufferId::First, 1);
+    let b = token(BufferId::Second, 2);
     history.begin_render_in(a, Orientation::Landscape).unwrap();
     history.queue(a, None).unwrap();
     history.complete(a).unwrap();
@@ -332,8 +336,8 @@ fn both_geometries_reconstruct_every_tile_boundary_and_random_union() {
 fn render_transition_follows_pending_orientation_before_old_completion() {
     use dashboard_config::Orientation;
     let mut history = PanelHistory::new();
-    let a = token(BufferId::A, 1);
-    let b = token(BufferId::B, 2);
+    let a = token(BufferId::First, 1);
+    let b = token(BufferId::Second, 2);
     history.begin_render_in(a, Orientation::Landscape).unwrap();
     history.queue(a, None).unwrap();
     history.complete(a).unwrap();
@@ -341,7 +345,7 @@ fn render_transition_follows_pending_orientation_before_old_completion() {
     assert_eq!(history.target_orientation(), Some(Orientation::Landscape));
     history.queue(b, None).unwrap();
     assert_eq!(history.target_orientation(), Some(Orientation::Portrait));
-    let next = token(BufferId::A, 3);
+    let next = token(BufferId::First, 3);
     history.begin_render_in(next, Orientation::Landscape).unwrap();
     assert_eq!(history.target_orientation(), Some(Orientation::Portrait));
     history.complete(b).unwrap();

@@ -33,7 +33,7 @@ fn debug_unavailable_trace_fault_clocks_and_nonfinite_fps_are_not_measured_zero(
         trace: Some(
             FrameTrace::finish(
                 FrameToken {
-                    buffer: BufferId::A,
+                    buffer: BufferId::First,
                     sequence: 1,
                 },
                 RenderTrace {

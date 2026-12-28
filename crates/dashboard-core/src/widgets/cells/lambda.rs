@@ -4,23 +4,20 @@ use core::convert::Infallible;
 use embedded_graphics::mono_font::MonoTextStyle;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
+use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::Text;
 
-use super::{SensorDisplayData, label_color_for_bg, label_style_for_text};
+use super::{CellBounds, SensorDisplayData, label_color_for_bg, label_style_for_text};
 use crate::ui::{BLACK, CENTERED, LABEL_FONT, VALUE_FONT};
 use crate::widgets::cell_text;
 use crate::widgets::primitives::{cell_bounds, draw_cell_background, draw_history_graph, draw_value_with_outline};
 
-/// Draws lambda-ratio `lambda` and `state` raw history into `display` at bounded
-/// panel `left`, `top`, width `width`, height `height`.
+/// Draws the `lambda` ratio and `state` raw history into clipped `display` at `bounds`.
 ///
-/// `shake_offset` shifts only the value;
-/// `bg_override` selects background or defaults black.
+/// `bg_override` replaces the default black background when present. `shake_offset` moves
+/// the value horizontally in pixels. Outside `-320..=320` it suppresses the entire draw.
 ///
-/// Caller supplies qualified values, `width >= 16`, fitting legacy-cell geometry and
-/// clipping; invalid geometry leaves the target unchanged.
-/// Origins and dimensions must be at most 320 pixels. Width must be at least 16.
-/// Shake outside `-320..=320` leaves the target unchanged.
+/// Supply qualified values and fitting geometry. Invalid [`CellBounds`] leave the target unchanged.
 ///
 /// # Examples
 ///
@@ -28,23 +25,25 @@ use crate::widgets::primitives::{cell_bounds, draw_cell_background, draw_history
 /// use dashboard_core::acquisition::AcquisitionOwner;
 /// use dashboard_core::display::{FrameBuffer, St7789Renderer};
 /// use dashboard_core::samples::SensorId;
-/// use dashboard_core::widgets::{SensorDisplayData, draw_lambda_cell};
+/// use dashboard_core::widgets::{CellBounds, SensorDisplayData, draw_lambda_cell};
 /// use embedded_graphics::pixelcolor::Rgb565;
 /// use embedded_graphics::prelude::RgbColor as _;
 /// let snapshot = AcquisitionOwner::new().snapshot();
 /// let state = SensorDisplayData {
 ///     trend: None,
 ///     is_new_peak: false,
-///     history: snapshot.sensor(SensorId::Oil).history(),
+///     history: snapshot.sensor(SensorId::Lambda).history(),
 ///     average: None,
 /// };
 /// let mut frame = FrameBuffer::new();
 /// draw_lambda_cell(
 ///     &mut St7789Renderer::new(&mut frame),
-///     0,
-///     26,
-///     80,
-///     107,
+///     CellBounds {
+///         left: 0,
+///         top: 26,
+///         width: 80,
+///         height: 107,
+///     },
 ///     1.0,
 ///     &state,
 ///     0,
@@ -59,10 +58,7 @@ use crate::widgets::primitives::{cell_bounds, draw_cell_background, draw_history
 #[inline]
 pub fn draw_lambda_cell<D>(
     display: &mut D,
-    left: u32,
-    top: u32,
-    width: u32,
-    height: u32,
+    bounds: CellBounds,
     lambda: f32,
     state: &SensorDisplayData<'_>,
     shake_offset: i32,
@@ -70,6 +66,12 @@ pub fn draw_lambda_cell<D>(
 ) where
     D: DrawTarget<Color = Rgb565, Error = Infallible>,
 {
+    let CellBounds {
+        left,
+        top,
+        width,
+        height,
+    } = bounds;
     let Some(area) = cell_bounds(left, top, width, height) else {
         return;
     };
@@ -121,10 +123,7 @@ pub fn draw_lambda_cell<D>(
     let graph_line_color = text_color;
     draw_history_graph(
         display,
-        graph_x,
-        graph_y,
-        graph_w,
-        graph_h,
+        Rectangle::new(Point::new(graph_x, graph_y), Size::new(graph_w, graph_h)),
         state.history,
         state.history.bounds(),
         |_| graph_line_color,

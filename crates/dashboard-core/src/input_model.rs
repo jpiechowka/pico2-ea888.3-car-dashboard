@@ -678,7 +678,44 @@ impl DebouncedButton {
     }
 }
 
-/// Independent edge flags: a delayed poll can qualify hold and release together.
+/// Committed action for one debounced gesture. A short action and a hold
+/// are mutually exclusive even if the polling task was delayed.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::input_model::{DeferredButton, Gesture};
+/// let mut button = DeferredButton::new();
+/// assert_eq!(
+///     button.update(false, 0).gesture,
+///     Gesture::None,
+///     "initial idle"
+/// );
+/// assert_eq!(button.update(true, 1).gesture, Gesture::None, "candidate");
+/// assert!(button.update(true, 51).pressed, "accepted press");
+/// assert_eq!(
+///     button.update(true, 2051).gesture,
+///     Gesture::Hold,
+///     "two seconds"
+/// );
+/// assert_eq!(
+///     button.update(true, 2052).gesture,
+///     Gesture::None,
+///     "only once"
+/// );
+/// ```
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub enum Gesture {
+    /// No new action, including release after a previously reported hold.
+    #[default]
+    None,
+    /// Debounced release without a qualified hold.
+    Short,
+    /// Two seconds elapsed since the accepted press, possibly with delayed release.
+    Hold,
+}
+
+/// Independent physical edges and one action. A delayed poll can qualify hold and release together.
 ///
 /// # Examples
 ///
@@ -697,10 +734,8 @@ pub struct ButtonEdges {
     pub pressed: bool,
     /// An armed press reached debounced release.
     pub released: bool,
-    /// Release occurred without a qualified hold; caller may commit a short action.
-    pub short: bool,
-    /// Fires once per accepted press, never again on its later release.
-    pub held: bool,
+    /// Action committed by this sample. Release does not repeat a prior hold.
+    pub gesture: Gesture,
 }
 
 /// Stable press/release with a deferred short action and a two-second hold.
@@ -709,10 +744,14 @@ pub struct ButtonEdges {
 /// # Examples
 ///
 /// ```rust
-/// use dashboard_core::input_model::DeferredButton;
+/// use dashboard_core::input_model::{DeferredButton, Gesture};
 /// let mut button = DeferredButton::new();
 /// assert!(!button.update(true, 0).pressed, "suppress boot-held press");
-/// assert!(!button.update(true, 5000).held, "unarmed hold stays quiet");
+/// assert_eq!(
+///     button.update(true, 5000).gesture,
+///     Gesture::None,
+///     "unarmed hold stays quiet"
+/// );
 /// ```
 #[derive(Debug)]
 pub struct DeferredButton {
@@ -754,8 +793,8 @@ impl DeferredButton {
         }
     }
 
-    /// Samples raw `pressed` at monotonic `now_ms` milliseconds and returns independent
-    /// press/release/short/hold flags. Hold starts at accepted press and fires once after
+    /// Samples raw `pressed` at monotonic `now_ms` milliseconds and returns physical
+    /// edges and the committed gesture. Hold starts at accepted press and fires once after
     /// 2000 ms; a delayed qualified release may also emit hold, but uses the observed
     /// release origin so an earlier short release cannot become long after a stall.
     /// Reversed time returns empty edges without state changes.
@@ -763,7 +802,7 @@ impl DeferredButton {
     /// # Examples
     ///
     /// ```rust
-    /// use dashboard_core::input_model::DeferredButton;
+    /// use dashboard_core::input_model::{DeferredButton, Gesture};
     /// let mut button = DeferredButton::new();
     /// assert!(!button.update(false, 0).pressed, "initial release");
     /// assert!(!button.update(true, 5).pressed, "candidate");
@@ -773,8 +812,16 @@ impl DeferredButton {
     ///     "early release observed"
     /// );
     /// let edges = button.update(false, 3000);
-    /// assert!(edges.short, "a delayed poll cannot turn it into a hold");
-    /// assert!(!edges.held, "no simultaneous short and hold");
+    /// assert_eq!(
+    ///     edges.gesture,
+    ///     Gesture::Short,
+    ///     "a delayed poll cannot turn it into a hold"
+    /// );
+    /// assert_ne!(
+    ///     edges.gesture,
+    ///     Gesture::Hold,
+    ///     "no simultaneous short and hold"
+    /// );
     /// ```
     #[inline]
     pub fn update(
@@ -803,15 +850,20 @@ impl DeferredButton {
             && (pressed || released)
             && end.checked_sub(start).is_some_and(|elapsed| elapsed >= BUTTON_HOLD_MS);
         self.held |= held;
-        let short = released && !self.held;
+        let gesture = if held {
+            Gesture::Hold
+        } else if released && !self.held {
+            Gesture::Short
+        } else {
+            Gesture::None
+        };
         if released {
             self.pressed_at = None;
         }
         ButtonEdges {
             pressed: false,
             released,
-            short,
-            held,
+            gesture,
         }
     }
 }
@@ -954,8 +1006,7 @@ mod tests {
                 ButtonEdges {
                     pressed: false,
                     released: true,
-                    held,
-                    short: !held
+                    gesture: if held { Gesture::Hold } else { Gesture::Short },
                 }
             );
             assert_eq!(button.update(false, u64::MAX), ButtonEdges::default());

@@ -263,16 +263,20 @@ fn assert_boost_peak_text(
     let mut reference = AlignedFrame::boxed();
     widgets::draw_boost_cell(
         &mut St7789Renderer::new(&mut actual.0),
-        0,
-        26,
-        80,
-        107,
+        widgets::CellBounds {
+            left: 0,
+            top: 26,
+            width: 80,
+            height: 107,
+        },
         1.0,
         max_boost_bar,
-        psi,
-        false,
-        true,
-        0,
+        widgets::BoostDisplay {
+            show_psi: psi,
+            show_easter_egg: false,
+            blink_on: true,
+            shake_offset: 0,
+        },
     );
     assert_eq!(
         Text::with_text_style(expected, Point::new(40, 125), ui::LABEL_STYLE_ORANGE, ui::CENTERED)
@@ -311,31 +315,27 @@ fn newest_graph_impulse_is_visible_at_full_history_capacity() {
     let mut impulse = AlignedFrame::boxed();
     primitives::draw_mini_graph(
         &mut St7789Renderer::new(&mut steady.0),
-        0,
-        0,
-        64,
-        20,
-        &samples,
-        60,
-        0,
-        60,
-        0.0,
-        100.0,
+        Rectangle::new(Point::new(0, 0), Size::new(64, 20)),
+        primitives::GraphRing {
+            buffer: &samples,
+            capacity: 60,
+            start: 0,
+            count: 60,
+        },
+        (0.0, 100.0),
         |_| Rgb565::WHITE,
     );
     samples[59] = 100.0;
     primitives::draw_mini_graph(
         &mut St7789Renderer::new(&mut impulse.0),
-        0,
-        0,
-        64,
-        20,
-        &samples,
-        60,
-        0,
-        60,
-        0.0,
-        100.0,
+        Rectangle::new(Point::new(0, 0), Size::new(64, 20)),
+        primitives::GraphRing {
+            buffer: &samples,
+            capacity: 60,
+            start: 0,
+            count: 60,
+        },
+        (0.0, 100.0),
         |_| Rgb565::WHITE,
     );
     assert!(steady.0 != impulse.0, "newest impulse must change graph pixels");
@@ -351,16 +351,14 @@ fn newest_graph_point_reaches_right_edge_at_every_partial_and_wrapped_count() {
             let mut frame = AlignedFrame::boxed();
             primitives::draw_mini_graph(
                 &mut St7789Renderer::new(&mut frame.0),
-                10,
-                20,
-                64,
-                20,
-                &samples,
-                60,
-                start,
-                count,
-                0.0,
-                100.0,
+                Rectangle::new(Point::new(10, 20), Size::new(64, 20)),
+                primitives::GraphRing {
+                    buffer: &samples,
+                    capacity: 60,
+                    start,
+                    count,
+                },
+                (0.0, 100.0),
                 |_| Rgb565::WHITE,
             );
             // Graph padding is two pixels; inclusive right edge is x+w-3.
@@ -380,16 +378,14 @@ fn graph_frame(
     let mut frame = AlignedFrame::boxed();
     primitives::draw_mini_graph(
         &mut St7789Renderer::new(&mut frame.0),
-        0,
-        0,
-        64,
-        20,
-        samples,
-        size,
-        start,
-        count,
-        0.0,
-        100.0,
+        Rectangle::new(Point::new(0, 0), Size::new(64, 20)),
+        primitives::GraphRing {
+            buffer: samples,
+            capacity: size,
+            start,
+            count,
+        },
+        (0.0, 100.0),
         |_| Rgb565::WHITE,
     );
     frame
@@ -455,16 +451,14 @@ fn constant_graph_uses_the_middle_row() {
     let mut frame = AlignedFrame::boxed();
     primitives::draw_mini_graph(
         &mut St7789Renderer::new(&mut frame.0),
-        0,
-        0,
-        64,
-        20,
-        &[5.0; 60],
-        60,
-        0,
-        60,
-        5.0,
-        5.0,
+        Rectangle::new(Point::new(0, 0), Size::new(64, 20)),
+        primitives::GraphRing {
+            buffer: &[5.0; 60],
+            capacity: 60,
+            start: 0,
+            count: 60,
+        },
+        (5.0, 5.0),
         |_| Rgb565::WHITE,
     );
     for x in 2..62 {
@@ -488,16 +482,14 @@ fn graph_rejects_invalid_scales_and_unrepresentable_geometry() {
         let mut frame = AlignedFrame::boxed();
         primitives::draw_mini_graph(
             &mut St7789Renderer::new(&mut frame.0),
-            x,
-            y,
-            w,
-            h,
-            &[0.0, 100.0],
-            2,
-            0,
-            2,
-            min,
-            max,
+            Rectangle::new(Point::new(x, y), Size::new(w, h)),
+            primitives::GraphRing {
+                buffer: &[0.0, 100.0],
+                capacity: 2,
+                start: 0,
+                count: 2,
+            },
+            (min, max),
             |_| Rgb565::WHITE,
         );
         assert!(frame.0.iter().all(|byte| *byte == 0));
@@ -523,16 +515,14 @@ fn small_finite_graph_range_still_uses_the_full_height() {
     let mut frame = AlignedFrame::boxed();
     primitives::draw_mini_graph(
         &mut St7789Renderer::new(&mut frame.0),
-        0,
-        0,
-        64,
-        20,
-        &[12.0, 12.05],
-        2,
-        0,
-        2,
-        12.0,
-        12.05,
+        Rectangle::new(Point::new(0, 0), Size::new(64, 20)),
+        primitives::GraphRing {
+            buffer: &[12.0, 12.05],
+            capacity: 2,
+            start: 0,
+            count: 2,
+        },
+        (12.0, 12.05),
         |_| Rgb565::WHITE,
     );
     assert_eq!(frame.pixel(2, 17), Rgb565::WHITE.into_storage());

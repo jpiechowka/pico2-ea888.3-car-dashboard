@@ -91,7 +91,7 @@ impl Raster {
             readings: None,
             layout: None,
             measurements: black_box(snapshot),
-            now_ms: snapshot.sensors[0].sampled_at_ms().unwrap(),
+            now_ms: snapshot.sensors()[0].sampled_at_ms().unwrap(),
             status: VehicleStatus::Demo,
             blink_on: step.is_multiple_of(2),
             boost_psi: step.is_multiple_of(2),

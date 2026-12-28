@@ -29,8 +29,8 @@ use embedded_graphics::primitives::Rectangle;
 use super::Error;
 use crate::display::{FrameBuffer, St7789Renderer};
 use crate::sensor_state::{PeakMode, SensorSnapshot, SensorState};
-use crate::widgets::draw_boost_cell;
-use crate::widgets::primitives::draw_mini_graph;
+use crate::widgets::primitives::{GraphRing, draw_mini_graph};
+use crate::widgets::{BoostDisplay, CellBounds, draw_boost_cell};
 
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,30 +199,32 @@ impl Fixture {
             Kernel::GraphWidget => {
                 draw_mini_graph(
                     &mut display,
-                    160,
-                    184,
-                    155,
-                    55,
-                    black_box(&self.graph),
-                    60,
-                    17,
-                    60,
-                    0.0,
-                    8.0,
+                    Rectangle::new(Point::new(160, 184), Size::new(155, 55)),
+                    GraphRing {
+                        buffer: black_box(&self.graph),
+                        capacity: 60,
+                        start: 17,
+                        count: 60,
+                    },
+                    (0.0, 8.0),
                     |_| Rgb565::WHITE,
                 );
                 draw_boost_cell(
                     &mut display,
-                    0,
-                    0,
-                    160,
-                    110,
+                    CellBounds {
+                        left: 0,
+                        top: 0,
+                        width: 160,
+                        height: 110,
+                    },
                     black_box(1.6),
                     black_box(2.7),
-                    true,
-                    false,
-                    true,
-                    0,
+                    BoostDisplay {
+                        show_psi: true,
+                        show_easter_egg: false,
+                        blink_on: true,
+                        shake_offset: 0,
+                    },
                 );
             }
             Kernel::History => {

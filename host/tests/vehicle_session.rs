@@ -206,7 +206,7 @@ fn known_wire_loss_blocks_queries_until_a_new_epoch_and_late_replies_cannot_rest
     let mut session = Session::new(0x7E8, 1).unwrap();
     exchange(&mut session, 0, 0, &0x0800_0000u32.to_be_bytes());
     exchange(&mut session, 22, 5, &[130]);
-    let sequence = session.snapshot().metadata[SensorId::Water as usize].sequence;
+    let sequence = session.snapshot().metadata()[SensorId::Water as usize].sequence;
     session.transport_fault(25).unwrap();
     assert_eq!(session.poll(30), Err(SessionError::Client(TransactionError::WireFault)));
     assert_eq!(session.snapshot().value_at(SensorId::Water, 30), None);
@@ -245,10 +245,10 @@ fn known_wire_loss_blocks_queries_until_a_new_epoch_and_late_replies_cannot_rest
     );
     let after = session.snapshot();
     assert_eq!(after.value_at(SensorId::Water, 58), Some(100.0));
-    assert!(after.metadata[SensorId::Water as usize].sequence > sequence);
+    assert!(after.metadata()[SensorId::Water as usize].sequence > sequence);
     assert!(session.reset_statistics(1));
     assert!(!session.reset_statistics(1));
-    assert_eq!(session.snapshot().reset_generation, 1);
+    assert_eq!(session.snapshot().reset_generation(), 1);
 }
 
 /// Foreign ECU replies, negative responses, clock reversal and missing TX completion preserve explicit

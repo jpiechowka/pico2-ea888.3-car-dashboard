@@ -114,7 +114,7 @@ fn invalid_and_out_of_order_samples_are_isolated_per_channel() {
     }
     assert!(model.ingest_batch([f32::NAN, -20.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0], 103));
     let after = model.snapshot();
-    assert_eq!(after.sequence, 2);
+    assert_eq!(after.sequence(), 2);
     assert_eq!(after.sensor(SensorId::Boost), before.sensor(SensorId::Boost));
     assert_eq!(after.sensor(SensorId::Oil).minimum(), Some(-20.0));
     // Retry can fill the one channel without reaccepting the others' timestamp.
@@ -138,8 +138,8 @@ fn reset_generation_is_acknowledged_atomically_and_replays_do_nothing() {
     assert!(model.reset_statistics(commands.try_take().unwrap()));
     assert!(commands.try_take().is_none());
     let reset = model.snapshot();
-    assert_eq!(reset.sequence, old.sequence);
-    assert_eq!(reset.reset_generation, 2);
+    assert_eq!(reset.sequence(), old.sequence());
+    assert_eq!(reset.reset_generation(), 2);
     let oil = reset.sensor(SensorId::Oil);
     assert_eq!(oil.value(), Some(2.0));
     assert_eq!(oil.maximum(), Some(2.0));
@@ -196,14 +196,14 @@ fn concurrent_watch_publication_is_coherent_and_eventually_latest() {
         });
         let mut display = DashboardSnapshot::EMPTY;
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while display.sequence < 10_000 {
+        while display.sequence() < 10_000 {
             assert!(std::time::Instant::now() < deadline, "publication stalled");
             if let Some(snapshot) = receiver.try_changed() {
                 assert!(display.accept(snapshot));
-                for sensor in display.sensors {
-                    assert_eq!(sensor.value(), Some(display.sequence as f32));
-                    assert_eq!(sensor.sampled_at_ms(), Some(display.sequence * 10));
-                    assert_eq!(sensor.maximum(), Some(display.sequence as f32));
+                for sensor in display.sensors() {
+                    assert_eq!(sensor.value(), Some(display.sequence() as f32));
+                    assert_eq!(sensor.sampled_at_ms(), Some(display.sequence() * 10));
+                    assert_eq!(sensor.maximum(), Some(display.sequence() as f32));
                     assert_eq!(sensor.minimum(), Some(1.0));
                 }
             } else {
@@ -236,8 +236,8 @@ fn untracked_public_snapshots_do_not_invent_diagnostic_events() {
     let mut state = SensorState::new();
     assert!(state.update_at(10.0, false, 0));
     state.reset_graph();
-    snapshot.sensors[0] = state.snapshot();
-    assert_eq!(snapshot.sensors[0].graph_cache_identity(), None);
+    snapshot.sensors_mut()[0] = state.snapshot();
+    assert_eq!(snapshot.sensors()[0].graph_cache_identity(), None);
     assert_eq!(seen.observe(snapshot.cache_exhaustion_status()).causes().count(), 0);
     assert_eq!(
         snapshot.publication_identity(),
@@ -254,8 +254,8 @@ fn timer_only_publication_is_accepted_without_advancing_sample_identity() {
     let mut displayed = model.snapshot();
     model.tick(2_000);
     let scrolled = model.snapshot();
-    assert_eq!(scrolled.sequence, displayed.sequence);
-    assert_eq!(scrolled.metadata, displayed.metadata);
+    assert_eq!(scrolled.sequence(), displayed.sequence());
+    assert_eq!(scrolled.metadata(), displayed.metadata());
     assert!(displayed.accept(scrolled), "timer changes must reach the receiver");
     assert!(!displayed.accept(scrolled), "duplicate publication remains suppressed");
 }
@@ -271,13 +271,13 @@ fn freshness_gap_preserves_prior_qualified_buckets_until_eviction() {
     let before = model.snapshot();
     model.tick(8_000);
     let gap = model.snapshot();
-    assert_eq!(gap.metadata, before.metadata);
-    assert_eq!(gap.sensors[1].history().bounds(), Some((1.0, 3.0)));
-    assert_eq!(gap.sensors[1].history().iter().last().unwrap().1, None);
+    assert_eq!(gap.metadata(), before.metadata());
+    assert_eq!(gap.sensors()[1].history().bounds(), Some((1.0, 3.0)));
+    assert_eq!(gap.sensors()[1].history().iter().last().unwrap().1, None);
     assert!(model.ingest_batch([4.0; 8], 8_001));
     let recovered = model.snapshot();
-    assert_eq!(recovered.sensors[1].history().count(), 4);
-    assert_eq!(recovered.sensors[1].minimum(), Some(1.0));
+    assert_eq!(recovered.sensors()[1].history().count(), 4);
+    assert_eq!(recovered.sensors()[1].minimum(), Some(1.0));
 }
 
 /// Two unit views share canonical channel history; a replacement owner starts empty and blocks older-owner publication.
@@ -308,9 +308,9 @@ fn configured_dual_units_share_channel_history_and_new_owner_clears_it() {
     assert!(model.ingest_batch([1.0; 8], 0));
     assert!(model.ingest_batch([2.0; 8], 167));
     let snapshot = model.snapshot();
-    assert_eq!(snapshot.sensors[7].history().duration_seconds(), 10);
+    assert_eq!(snapshot.sensors()[7].history().duration_seconds(), 10);
     assert_eq!(
-        snapshot.sensors[7].history().iter().collect::<Vec<_>>(),
+        snapshot.sensors()[7].history().iter().collect::<Vec<_>>(),
         [(0, Some(1.0)), (167, Some(2.0))]
     );
     assert_eq!(
@@ -324,7 +324,7 @@ fn configured_dual_units_share_channel_history_and_new_owner_clears_it() {
     );
     let mut replacement = AcquisitionModel::demo_configured(&config);
     let empty = replacement.snapshot();
-    assert_eq!(empty.sensors[7].history().bounds(), None);
+    assert_eq!(empty.sensors()[7].history().bounds(), None);
     let mut displayed = snapshot;
     assert!(displayed.accept(empty), "new run can begin with sequence zero");
     assert!(!displayed.accept(snapshot), "old run cannot replace new run");

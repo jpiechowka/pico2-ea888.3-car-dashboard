@@ -129,7 +129,7 @@ impl VehicleStatus {
         samples: &DashboardSnapshot,
         now: u64,
     ) -> Self {
-        if samples.mode == DataMode::Demo {
+        if samples.mode() == DataMode::Demo {
             return Self::Demo;
         }
         if !enabled {

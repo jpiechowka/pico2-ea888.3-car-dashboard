@@ -88,16 +88,20 @@ fn widgets_and_history(c: &mut Criterion) {
         b.iter(|| {
             widgets::draw_boost_cell(
                 &mut St7789Renderer::new(&mut frame.0),
-                0,
-                26,
-                80,
-                107,
+                widgets::CellBounds {
+                    left: 0,
+                    top: 26,
+                    width: 80,
+                    height: 107,
+                },
                 black_box(1.0),
                 black_box(2.0),
-                true,
-                false,
-                true,
-                0,
+                widgets::BoostDisplay {
+                    show_psi: true,
+                    show_easter_egg: false,
+                    blink_on: true,
+                    shake_offset: 0,
+                },
             );
             black_box(&frame.0).as_ptr()
         });
@@ -112,16 +116,14 @@ fn widgets_and_history(c: &mut Criterion) {
         b.iter(|| {
             primitives::draw_mini_graph(
                 &mut St7789Renderer::new(&mut frame.0),
-                0,
-                0,
-                64,
-                20,
-                black_box(&samples),
-                60,
-                0,
-                60,
-                0.0,
-                3.0,
+                Rectangle::new(Point::new(0, 0), Size::new(64, 20)),
+                primitives::GraphRing {
+                    buffer: black_box(&samples),
+                    capacity: 60,
+                    start: 0,
+                    count: 60,
+                },
+                (0.0, 3.0),
                 |_| Rgb565::WHITE,
             );
             black_box(&frame.0).as_ptr()
@@ -291,8 +293,8 @@ fn dashboard_scene(c: &mut Criterion) {
     );
     let alternate = model.snapshot();
     for index in 1..8 {
-        assert_eq!(alternate.sensors[index], snapshot.sensors[index]);
-        assert_eq!(alternate.metadata[index], snapshot.metadata[index]);
+        assert_eq!(alternate.sensors()[index], snapshot.sensors()[index]);
+        assert_eq!(alternate.metadata()[index], snapshot.metadata()[index]);
     }
     let alternate_scene = DashboardScene {
         measurements: &alternate,
@@ -1055,7 +1057,7 @@ fn frame_window(c: &mut Criterion) {
     let trace = |id, at| {
         FrameTrace::finish(
             FrameToken {
-                buffer: BufferId::A,
+                buffer: BufferId::First,
                 sequence: id,
             },
             RenderTrace {

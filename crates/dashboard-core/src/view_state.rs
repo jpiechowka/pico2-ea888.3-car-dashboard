@@ -281,7 +281,7 @@ impl ViewSelection {
 ///     Some("COLOUR PREVIEW"),
 ///     "only the palette sample"
 /// );
-/// assert_eq!(sample.rules, 0, "no rule ownership");
+/// assert_eq!(sample.rules(), 0, "no rule ownership");
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WarningPage<const ROWS: usize = 3> {
@@ -290,15 +290,15 @@ pub struct WarningPage<const ROWS: usize = 3> {
     /// Initialized row count in `1..=ROWS` for selected and sample pages.
     count: u8,
     /// One-based visible page number in the current eligible set.
-    pub number: u8,
+    number: u8,
     /// Total ordinary pages plus dedicated grouped cylinder pages.
-    pub total: u8,
+    total: u8,
     /// Caller-resolved blink phase, independent of rendered frame count.
-    pub blink: bool,
+    blink: bool,
     /// Per-rule palette for `CycleOne` and cylinder pages, shared `ListThree` palette otherwise.
-    pub colors: dashboard_config::WarningColors,
+    colors: dashboard_config::WarningColors,
     /// Widget-index rule mask for acknowledgment; duplicate messages retain distinct bits.
-    pub rules: u64,
+    rules: u64,
     /// Status label identity for each rendered row; included in retained equality keys.
     statuses: [WarningLabel; ROWS],
     /// Dedicated cylinder-page membership; zero selects ordinary stored rows.
@@ -315,8 +315,8 @@ impl WarningPage {
     /// use dashboard_core::view_state::WarningPage;
     ///
     /// let page = WarningPage::palette_sample(dashboard_config::WarningColors::default(), false);
-    /// assert_eq!(page.rules, 0, "no live evidence");
-    /// assert!(!page.blink, "caller selected the dark phase");
+    /// assert_eq!(page.rules(), 0, "no live evidence");
+    /// assert!(!page.blink(), "caller selected the dark phase");
     /// ```
     #[must_use = "the sample does not affect the live alarm engine"]
     #[inline]
@@ -362,6 +362,113 @@ impl WarningPage {
 }
 
 impl<const ROWS: usize> WarningPage<ROWS> {
+    /// Returns the one-based page number among currently eligible warnings.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::view_state::WarningPage;
+    /// let colors = dashboard_config::WarningColors::default();
+    /// let page = WarningPage::palette_sample(colors, false);
+    /// assert_eq!(page.number(), 1, "preview starts on page one");
+    /// ```
+    #[must_use = "Show the selected page beside the total."]
+    #[inline]
+    pub const fn number(&self) -> u8 { self.number }
+
+    /// Returns the total number of ordinary pages and dedicated cylinder pages.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::view_state::WarningPage;
+    /// let colors = dashboard_config::WarningColors::default();
+    /// let page = WarningPage::palette_sample(colors, false);
+    /// assert_eq!(page.total(), 1, "the preview has one page");
+    /// ```
+    #[must_use = "Use the total from this selection."]
+    #[inline]
+    pub const fn total(&self) -> u8 { self.total }
+
+    /// Returns the supplied blink phase. False exchanges the foreground and background colors.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::view_state::WarningPage;
+    /// let colors = dashboard_config::WarningColors::default();
+    /// let page = WarningPage::palette_sample(colors, false);
+    /// assert!(!page.blink(), "the caller requested swapped colors");
+    /// ```
+    #[must_use = "Match the warning colors to the selected phase."]
+    #[inline]
+    pub const fn blink(&self) -> bool { self.blink }
+
+    /// Returns the rule or list palette before the blink phase swaps its colors.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::view_state::WarningPage;
+    /// let colors = dashboard_config::WarningColors::default();
+    /// let page = WarningPage::palette_sample(colors, false);
+    /// assert_eq!(page.colors(), colors, "keep the supplied preview palette");
+    /// ```
+    #[must_use = "Use the palette selected for this warning."]
+    #[inline]
+    pub const fn colors(&self) -> dashboard_config::WarningColors { self.colors }
+
+    /// Returns the widget-index mask for acknowledgment. A fresh palette sample has no rule bits.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::view_state::WarningPage;
+    /// let colors = dashboard_config::WarningColors::default();
+    /// let page = WarningPage::palette_sample(colors, false);
+    /// assert_eq!(page.rules(), 0, "no live evidence in a palette sample");
+    /// ```
+    #[must_use = "Associate the mask with its completed warning frame."]
+    #[inline]
+    pub const fn rules(&self) -> u64 { self.rules }
+
+    /// Borrows the palette for editing this page only. The blink phase, rules and source configuration remain intact.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{Color, WarningColors};
+    /// use dashboard_core::view_state::WarningPage;
+    /// let mut page = WarningPage::palette_sample(WarningColors::default(), true);
+    /// let original = page;
+    /// page.colors_mut().background = Color(0x07E0);
+    /// assert_eq!(page.colors().background, Color(0x07E0), "green background");
+    /// assert_ne!(page, original, "the retained page includes the palette");
+    /// ```
+    #[inline]
+    pub const fn colors_mut(&mut self) -> &mut dashboard_config::WarningColors { &mut self.colors }
+
+    /// Sets the widget-index mask to `rules` for a synthetic overlay. Every bit is retained, including zero.
+    /// This does not publish an alarm or acknowledge a frame. Live callers should retain the pager's mask.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::view_state::WarningPage;
+    /// let mut sample = WarningPage::palette_sample(dashboard_config::WarningColors::default(), false);
+    /// sample.set_rules(1_u64 << 63);
+    /// assert_eq!(sample.rules(), 1_u64 << 63, "retain the highest widget bit");
+    /// sample.set_rules(0);
+    /// assert_eq!(sample.rules(), 0, "remove all synthetic evidence");
+    /// ```
+    #[inline]
+    pub const fn set_rules(
+        &mut self,
+        rules: u64,
+    ) {
+        self.rules = rules;
+    }
+
     /// Return the fixed ASCII status for zero-based `row`. Unused rows have
     /// empty labels, as do indices outside the fixed storage. Iterate over
     /// [`Self::lines`] to select initialized rows.
@@ -653,7 +760,7 @@ impl WarningPager {
     ///     let snapshot = model.snapshot();
     ///     let page = pager.select(&config, &snapshot, 1, 1000, true);
     ///     assert!(
-    ///         page.is_some_and(|warning| warning.rules != 0),
+    ///         page.is_some_and(|warning| warning.rules() != 0),
     ///         "persistent hot oil"
     ///     );
     ///     assert_eq!(

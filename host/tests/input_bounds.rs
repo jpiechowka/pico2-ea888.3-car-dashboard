@@ -157,7 +157,7 @@ fn stable_release_survives_bounce_and_never_completes_a_phantom_short_press() {
 /// stall.
 #[test]
 fn deferred_buttons_separate_short_release_long_hold_and_a_late_held_release() {
-    use dashboard_host_validation::input_model::{ButtonEdges, DeferredButton};
+    use dashboard_host_validation::input_model::{ButtonEdges, DeferredButton, Gesture};
     let mut button = DeferredButton::new();
     assert_eq!(button.update(false, 0), ButtonEdges::default());
     assert_eq!(button.update(true, 10), ButtonEdges::default());
@@ -175,7 +175,7 @@ fn deferred_buttons_separate_short_release_long_hold_and_a_late_held_release() {
         button.update(false, 170),
         ButtonEdges {
             released: true,
-            short: true,
+            gesture: Gesture::Short,
             ..ButtonEdges::default()
         }
     );
@@ -191,7 +191,7 @@ fn deferred_buttons_separate_short_release_long_hold_and_a_late_held_release() {
     assert_eq!(
         button.update(true, 2250),
         ButtonEdges {
-            held: true,
+            gesture: Gesture::Hold,
             ..ButtonEdges::default()
         }
     );
@@ -217,7 +217,7 @@ fn deferred_buttons_separate_short_release_long_hold_and_a_late_held_release() {
         button.update(false, 5050),
         ButtonEdges {
             released: true,
-            held: true,
+            gesture: Gesture::Hold,
             ..ButtonEdges::default()
         }
     );
@@ -235,7 +235,7 @@ fn deferred_buttons_separate_short_release_long_hold_and_a_late_held_release() {
         button.update(false, 9000),
         ButtonEdges {
             released: true,
-            short: true,
+            gesture: Gesture::Short,
             ..ButtonEdges::default()
         }
     );

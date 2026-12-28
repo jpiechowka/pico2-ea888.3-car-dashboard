@@ -228,7 +228,7 @@ mod accumulation {
         /// use dashboard_core::display::window::FrameWindow;
         ///
         /// let token = FrameToken {
-        ///     buffer: BufferId::A,
+        ///     buffer: BufferId::First,
         ///     sequence: 1,
         /// };
         /// let trace = FrameTrace::finish(token, RenderTrace::instant(0), 0, 0, 2);
@@ -475,7 +475,7 @@ mod accumulation {
             );
             let observation = FrameTrace::finish(
                 FrameToken {
-                    buffer: BufferId::A,
+                    buffer: BufferId::First,
                     sequence: 1,
                 },
                 RenderTrace {

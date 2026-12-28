@@ -8,11 +8,11 @@
 //! use dashboard_core::display::pipeline::{BufferId, FrameToken};
 //! let mut history = PanelHistory::new();
 //! let first = FrameToken {
-//!     buffer: BufferId::A,
+//!     buffer: BufferId::First,
 //!     sequence: 1,
 //! };
 //! let second = FrameToken {
-//!     buffer: BufferId::B,
+//!     buffer: BufferId::Second,
 //!     sequence: 2,
 //! };
 //! assert_eq!(history.begin_render(first), Ok(()), "render A");
@@ -676,7 +676,7 @@ const _: () = assert!(
 /// use dashboard_core::display::pipeline::{BufferId, FrameToken};
 /// let mut history = PanelHistory::new();
 /// let token = FrameToken {
-///     buffer: BufferId::A,
+///     buffer: BufferId::First,
 ///     sequence: 1,
 /// };
 /// assert_eq!(
@@ -708,7 +708,7 @@ impl !Copy for PanelHistory {}
 /// use dashboard_core::display::pipeline::{BufferId, FrameToken};
 /// let mut history = PanelHistory::new();
 /// let token = FrameToken {
-///     buffer: BufferId::A,
+///     buffer: BufferId::First,
 ///     sequence: 1,
 /// };
 /// assert_eq!(history.begin_render(token), Ok(()), "lease A");
@@ -781,7 +781,7 @@ impl PanelHistory {
     /// use dashboard_core::display::pipeline::{BufferId, FrameToken};
     /// let mut history = PanelHistory::new();
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// assert_eq!(history.begin_render(token), Ok(()), "lease A");
@@ -815,7 +815,7 @@ impl PanelHistory {
     /// use dashboard_core::display::pipeline::{BufferId, FrameToken};
     /// let mut history = PanelHistory::new();
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// assert_eq!(history.begin_render(token), Ok(()), "lease A");
@@ -863,8 +863,8 @@ impl PanelHistory {
         buffer: BufferId,
     ) -> Orientation {
         match buffer {
-            BufferId::A => self.orientations[0],
-            BufferId::B => self.orientations[1],
+            BufferId::First => self.orientations[0],
+            BufferId::Second => self.orientations[1],
         }
     }
 
@@ -878,7 +878,7 @@ impl PanelHistory {
     /// use dashboard_core::display::pipeline::{BufferId, FrameToken};
     /// let mut history = PanelHistory::new();
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// assert_eq!(history.begin_render(token), Ok(()), "lease A");
@@ -911,7 +911,7 @@ impl PanelHistory {
     /// use dashboard_core::display::pipeline::{BufferId, FrameToken};
     /// let mut history = PanelHistory::new();
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// assert_eq!(history.begin_render(token), Ok(()), "lease A");
@@ -945,7 +945,7 @@ impl PanelHistory {
     /// use dashboard_core::display::pipeline::{BufferId, FrameToken};
     /// let mut history = PanelHistory::new();
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// assert_eq!(history.begin_render(token), Ok(()), "lease A");
@@ -976,7 +976,7 @@ impl PanelHistory {
     /// use dashboard_core::display::pipeline::{BufferId, FrameToken};
     /// let mut history = PanelHistory::new();
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// assert_eq!(history.begin_render(token), Ok(()), "lease A");
@@ -1014,14 +1014,14 @@ impl PanelHistory {
     /// use dashboard_core::display::pipeline::{BufferId, FrameToken};
     /// let mut history = PanelHistory::new();
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// assert_eq!(history.begin_render(token), Ok(()), "lease A");
     /// assert_eq!(history.queue(token, None), Ok(()), "full transfer");
     /// assert_eq!(history.complete(token), Ok(()), "transfer completed");
     /// let next = FrameToken {
-    ///     buffer: BufferId::B,
+    ///     buffer: BufferId::Second,
     ///     sequence: 2,
     /// };
     /// assert_eq!(
@@ -1075,7 +1075,7 @@ impl PanelHistory {
     /// use dashboard_core::display::pipeline::{BufferId, FrameToken};
     /// let mut history = PanelHistory::new();
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// assert_eq!(history.begin_render(token), Ok(()), "lease A");
@@ -1143,11 +1143,11 @@ mod tests {
     fn sequence_exhaustion_preserves_pending_frame() {
         let mut history = PanelHistory::new();
         let last = FrameToken {
-            buffer: BufferId::A,
+            buffer: BufferId::First,
             sequence: u64::MAX,
         };
         let wrapped = FrameToken {
-            buffer: BufferId::B,
+            buffer: BufferId::Second,
             sequence: 0,
         };
         assert_eq!(history.begin_render(last), Ok(()), "final nonzero generation");

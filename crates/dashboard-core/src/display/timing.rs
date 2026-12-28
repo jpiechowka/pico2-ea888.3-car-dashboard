@@ -152,7 +152,7 @@ impl RenderTrace {
 /// use dashboard_core::display::telemetry::{FrameTrace, RenderTrace};
 ///
 /// let token = FrameToken {
-///     buffer: BufferId::A,
+///     buffer: BufferId::First,
 ///     sequence: 1,
 /// };
 /// let result = FrameTrace::finish(token, RenderTrace::instant(10), 15, 25, 2);
@@ -209,7 +209,7 @@ impl FrameTrace {
     /// use dashboard_core::display::telemetry::{FrameTrace, RenderTrace};
     ///
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// let result = FrameTrace::finish(token, RenderTrace::instant(10), 15, 25, 2);
@@ -267,7 +267,7 @@ impl FrameTrace {
     /// use dashboard_core::display::telemetry::{FrameTrace, RenderTrace};
     ///
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// let result = FrameTrace::finish(token, RenderTrace::instant(10), 15, 25, 2);
@@ -290,7 +290,7 @@ impl FrameTrace {
     /// use dashboard_core::display::telemetry::{FrameTrace, RenderTrace};
     ///
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// let mut render = RenderTrace::instant(10);
@@ -325,7 +325,7 @@ impl FrameTrace {
     /// use dashboard_core::display::telemetry::{FrameTrace, RenderTrace};
     ///
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// let result = FrameTrace::finish(token, RenderTrace::instant(10), 15, 25, 2);
@@ -348,7 +348,7 @@ impl FrameTrace {
     /// use dashboard_core::display::telemetry::{FrameTrace, RenderTrace};
     ///
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// let result = FrameTrace::finish(token, RenderTrace::instant(10), 15, 25, 2);
@@ -371,7 +371,7 @@ impl FrameTrace {
     /// use dashboard_core::display::telemetry::{FrameTrace, RenderTrace};
     ///
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// let result = FrameTrace::finish(token, RenderTrace::instant(10), 15, 25, 2);
@@ -394,7 +394,7 @@ impl FrameTrace {
     /// use dashboard_core::display::telemetry::{FrameTrace, RenderTrace};
     ///
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// let result = FrameTrace::finish(token, RenderTrace::instant(10), 15, 25, 2);
@@ -417,7 +417,7 @@ impl FrameTrace {
     /// use dashboard_core::display::telemetry::{FrameTrace, RenderTrace};
     ///
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// let result = FrameTrace::finish(token, RenderTrace::instant(10), 15, 25, 2);
@@ -440,7 +440,7 @@ impl FrameTrace {
     /// use dashboard_core::display::telemetry::{FrameTrace, RenderTrace};
     ///
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// let result = FrameTrace::finish(token, RenderTrace::instant(10), 15, 25, 2);
@@ -463,7 +463,7 @@ impl FrameTrace {
     /// use dashboard_core::display::telemetry::{FrameTrace, RenderTrace};
     ///
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// let result = FrameTrace::finish(token, RenderTrace::instant(10), 15, 25, 2);
@@ -486,7 +486,7 @@ impl FrameTrace {
     /// use dashboard_core::display::telemetry::{FrameTrace, RenderTrace};
     ///
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// let result = FrameTrace::finish(token, RenderTrace::instant(10), 15, 25, 2);
@@ -519,7 +519,7 @@ impl FrameTrace {
     /// use dashboard_core::input_trace::InputTrace;
     ///
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// let result = FrameTrace::finish(token, RenderTrace::instant(10), 15, 25, 2);
@@ -559,7 +559,7 @@ impl FrameTrace {
     /// use dashboard_core::input_trace::InputTrace;
     ///
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// let result = FrameTrace::finish(token, RenderTrace::instant(10), 15, 25, 2);
@@ -598,7 +598,7 @@ impl FrameTrace {
 /// use dashboard_core::display::telemetry::{FrameTrace, RenderTrace, TraceRing};
 ///
 /// let token = FrameToken {
-///     buffer: BufferId::A,
+///     buffer: BufferId::First,
 ///     sequence: 1,
 /// };
 /// let result = FrameTrace::finish(token, RenderTrace::instant(10), 15, 25, 2);
@@ -664,7 +664,7 @@ impl<const N: usize> TraceRing<N> {
     /// use dashboard_core::display::telemetry::{FrameTrace, RenderTrace, TraceRing};
     ///
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// let result = FrameTrace::finish(token, RenderTrace::instant(10), 15, 25, 2);
@@ -688,7 +688,7 @@ impl<const N: usize> TraceRing<N> {
     /// use dashboard_core::display::telemetry::{FrameTrace, RenderTrace, TraceRing};
     ///
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// let result = FrameTrace::finish(token, RenderTrace::instant(10), 15, 25, 2);
@@ -712,7 +712,7 @@ impl<const N: usize> TraceRing<N> {
     /// use dashboard_core::display::telemetry::{FrameTrace, RenderTrace, TraceRing};
     ///
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// let result = FrameTrace::finish(token, RenderTrace::instant(10), 15, 25, 2);
@@ -722,7 +722,7 @@ impl<const N: usize> TraceRing<N> {
     ///     "retain first frame"
     /// );
     /// let next = FrameToken {
-    ///     buffer: BufferId::B,
+    ///     buffer: BufferId::Second,
     ///     sequence: 2,
     /// };
     /// let newer = FrameTrace::finish(next, RenderTrace::instant(25), 25, 30, 2);
@@ -745,7 +745,7 @@ impl<const N: usize> TraceRing<N> {
     /// use dashboard_core::display::telemetry::{FrameTrace, RenderTrace, TraceRing};
     ///
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// let result = FrameTrace::finish(token, RenderTrace::instant(10), 15, 25, 2);
@@ -775,7 +775,7 @@ impl<const N: usize> TraceRing<N> {
     /// use dashboard_core::display::telemetry::{FrameTrace, RenderTrace, TraceRing};
     ///
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// let result = FrameTrace::finish(token, RenderTrace::instant(10), 15, 25, 2);
@@ -821,7 +821,7 @@ impl<const N: usize> TraceRing<N> {
     /// use dashboard_core::display::telemetry::{FrameTrace, RenderTrace, TraceRing};
     ///
     /// let token = FrameToken {
-    ///     buffer: BufferId::A,
+    ///     buffer: BufferId::First,
     ///     sequence: 1,
     /// };
     /// let result = FrameTrace::finish(token, RenderTrace::instant(10), 15, 25, 2);
@@ -1137,7 +1137,7 @@ mod tests {
             render.active_cycles = cycles;
             render.sample_us = Some(0);
             let token = FrameToken {
-                buffer: BufferId::A,
+                buffer: BufferId::First,
                 sequence,
             };
             let trace = FrameTrace::finish(token, render, u64::MAX, u64::MAX, 153_600);

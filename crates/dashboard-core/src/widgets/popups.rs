@@ -278,9 +278,9 @@ pub fn draw_warning_page<D, const ROWS: usize>(
     D: DrawTarget<Color = Rgb565, Error = Infallible>,
 {
     let mid = center(display.bounding_box().size);
-    let foreground = panel_color(page.colors.foreground);
-    let background = panel_color(page.colors.background);
-    let (ink, fill) = if page.blink {
+    let foreground = panel_color(page.colors().foreground);
+    let background = panel_color(page.colors().background);
+    let (ink, fill) = if page.blink() {
         (foreground, background)
     } else {
         (background, foreground)
@@ -337,7 +337,7 @@ pub fn draw_warning_page<D, const ROWS: usize>(
         }
     }
     let mut page_text: heapless::String<8> = heapless::String::new();
-    if write!(page_text, "{}/{}", page.number, page.total).is_err() {
+    if write!(page_text, "{}/{}", page.number(), page.total()).is_err() {
         page_text = cell_text::label("--");
     }
     let small = MonoTextStyle::new(LABEL_FONT, ink);

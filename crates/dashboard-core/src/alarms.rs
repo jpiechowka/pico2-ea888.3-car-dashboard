@@ -1149,7 +1149,7 @@ impl AlarmEngine {
         now: u64,
     ) -> Alerts {
         let input = Inputs {
-            metadata: &samples.metadata,
+            metadata: samples.metadata(),
             values: SensorId::ALL.map(|id| samples.value_at(id, now)),
             freshness: samples.freshness_caps(),
         };
@@ -1333,7 +1333,7 @@ pub fn demo_rules() -> [Option<Rule>; 8] { DEMO_RULES }
 #[inline]
 #[must_use = "Pair the generated context with the original synthetic snapshot"]
 pub fn demo_contexts(samples: &DashboardSnapshot) -> [Option<Context>; 8] {
-    demo_contexts_for(samples.mode, &samples.metadata)
+    demo_contexts_for(samples.mode(), samples.metadata())
 }
 
 /// Returns per-channel synthetic context from explicit `mode` and `metadata`,

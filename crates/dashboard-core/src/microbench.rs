@@ -226,6 +226,37 @@ impl Measurement {
     }
 }
 
+/// Clock driving the benchmark timer. Only the independent tick can bound cycle counts.
+///
+/// # Examples
+///
+/// A system-clock timer fails admission even when the independent tick is running.
+///
+/// ```rust
+/// use dashboard_core::microbench::{Error, Timebase, TimerSource, with_running_timer};
+/// let mut timer = Timebase {
+///     paused: false,
+///     source: TimerSource::System,
+///     tick_enabled: true,
+///     tick_running: true,
+///     tick_cycles: 12,
+///     reference_hz: 12_000_000,
+///     debug_pause: 7,
+/// };
+/// assert_eq!(
+///     with_running_timer(&mut timer, |snapshot| Ok(snapshot.debug_pause)),
+///     Err(Error::Timebase),
+///     "system clock cannot serve as an independent reference"
+/// );
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimerSource {
+    /// Dedicated tick generator, subject to frequency and run-state checks.
+    Tick,
+    /// System clock, ineligible for independent timing.
+    System,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Hardware timer admission snapshot; debug pause is modified/restored separately.
 ///
@@ -234,10 +265,10 @@ impl Measurement {
 /// Replay a misconfigured clock locally. No counter is sampled.
 ///
 /// ```rust
-/// use dashboard_core::microbench::{Error, Timebase, with_running_timer};
+/// use dashboard_core::microbench::{Error, Timebase, TimerSource, with_running_timer};
 /// let mut timer = Timebase {
 ///     paused: false,
-///     system_source: false,
+///     source: TimerSource::Tick,
 ///     tick_enabled: true,
 ///     tick_running: true,
 ///     tick_cycles: 12,
@@ -254,8 +285,8 @@ impl Measurement {
 pub struct Timebase {
     /// Timer pause status; must be false.
     pub paused: bool,
-    /// Timer uses system clock rather than the independent tick; must be false.
-    pub system_source: bool,
+    /// Selected timer clock, independent of whether the tick generator is enabled.
+    pub source: TimerSource,
     /// Independent tick generator is enabled.
     pub tick_enabled: bool,
     /// Tick generator reports running.
@@ -274,7 +305,7 @@ impl Timebase {
     /// See [`timer_replay_preserves_failure_and_pause_word`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/microbench.rs).
     const fn valid(self) -> bool {
         !self.paused
-            && !self.system_source
+            && matches!(self.source, TimerSource::Tick)
             && self.tick_enabled
             && self.tick_running
             && self.reference_hz >= 1_000_000
@@ -286,10 +317,10 @@ impl Timebase {
 /// # Examples
 ///
 /// ```rust
-/// use dashboard_core::microbench::{Timebase, TimerPort};
+/// use dashboard_core::microbench::{Timebase, TimerPort, TimerSource};
 /// let mut timer = Timebase {
 ///     paused: false,
-///     system_source: false,
+///     source: TimerSource::Tick,
 ///     tick_enabled: true,
 ///     tick_running: true,
 ///     tick_cycles: 12,
@@ -305,10 +336,10 @@ pub trait TimerPort {
     /// # Examples
     ///
     /// ```rust
-    /// use dashboard_core::microbench::{Timebase, TimerPort};
+    /// use dashboard_core::microbench::{Timebase, TimerPort, TimerSource};
     /// let timer = Timebase {
     ///     paused: false,
-    ///     system_source: false,
+    ///     source: TimerSource::Tick,
     ///     tick_enabled: true,
     ///     tick_running: true,
     ///     tick_cycles: 12,
@@ -327,10 +358,10 @@ pub trait TimerPort {
     /// # Examples
     ///
     /// ```rust
-    /// use dashboard_core::microbench::{Timebase, TimerPort};
+    /// use dashboard_core::microbench::{Timebase, TimerPort, TimerSource};
     /// let mut timer = Timebase {
     ///     paused: false,
-    ///     system_source: false,
+    ///     source: TimerSource::Tick,
     ///     tick_enabled: true,
     ///     tick_running: true,
     ///     tick_cycles: 12,
@@ -392,10 +423,10 @@ impl TimerPort for Timebase {
 /// Use a recorded snapshot to exercise the wrapper without writing any hardware.
 ///
 /// ```rust
-/// use dashboard_core::microbench::{Error, Timebase, with_running_timer};
+/// use dashboard_core::microbench::{Error, Timebase, TimerSource, with_running_timer};
 /// let mut timer = Timebase {
 ///     paused: false,
-///     system_source: false,
+///     source: TimerSource::Tick,
 ///     tick_enabled: true,
 ///     tick_running: true,
 ///     tick_cycles: 12,
@@ -408,17 +439,19 @@ impl TimerPort for Timebase {
 ///     "clear just bits one and two"
 /// );
 /// assert_eq!(timer.debug_pause, 7, "restored after success");
-/// let result = with_running_timer::<Timebase, ()>(&mut timer, |_snapshot| Err(Error::Watchdog));
+/// let result =
+///     with_running_timer::<Timebase, (), _>(&mut timer, |_snapshot| Err(Error::Watchdog));
 /// assert_eq!(result, Err(Error::Watchdog), "preserve the rejection");
 /// assert_eq!(timer.debug_pause, 7, "restored after failure");
 /// ```
 #[inline]
-pub fn with_running_timer<P, R>(
+pub fn with_running_timer<P, R, Run>(
     port: &mut P,
-    run: impl FnOnce(&mut P) -> Result<R, Error>,
+    run: Run,
 ) -> Result<R, Error>
 where
     P: TimerPort,
+    Run: FnOnce(&mut P) -> Result<R, Error>,
 {
     let saved = port.read();
     if !saved.valid() {
@@ -589,7 +622,7 @@ impl !Copy for Budget {}
 #[cfg(test)]
 /// Synchronous timer replay without hardware access.
 mod tests {
-    use super::{Error, Timebase, TimerPort as _, with_running_timer};
+    use super::{Error, Timebase, TimerPort as _, TimerSource, with_running_timer};
     /// Exercises invalid starts, drift, callback failure and exact debug-pause restoration.
     ///
     /// # Panics
@@ -599,7 +632,7 @@ mod tests {
     fn timer_replay_preserves_failure_and_pause_word() {
         let mut timer = Timebase {
             paused: false,
-            system_source: false,
+            source: TimerSource::Tick,
             tick_enabled: true,
             tick_running: true,
             tick_cycles: u32::MAX,
@@ -617,14 +650,14 @@ mod tests {
         assert_eq!(calls, 0);
         assert_eq!(timer.debug_pause, 0x8000_0007);
         timer.tick_cycles = 12;
-        let result = with_running_timer::<Timebase, ()>(&mut timer, |snapshot| {
+        let result = with_running_timer::<Timebase, (), _>(&mut timer, |snapshot| {
             calls = calls.strict_add(1);
             assert_eq!(snapshot.read().debug_pause, 0x8000_0001);
             Err(Error::Watchdog)
         });
         assert_eq!(result, Err(Error::Watchdog));
         assert_eq!(timer.read().debug_pause, 0x8000_0007);
-        let drift = with_running_timer::<Timebase, ()>(&mut timer, |snapshot| {
+        let drift = with_running_timer::<Timebase, (), _>(&mut timer, |snapshot| {
             calls = calls.strict_add(1);
             snapshot.tick_running = false;
             Err(Error::Clock)

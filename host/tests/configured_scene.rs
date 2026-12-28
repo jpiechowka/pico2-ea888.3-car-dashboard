@@ -44,7 +44,7 @@ fn configuration_fault_keeps_mode_visible_and_repairs_both_headers() {
         (DataMode::Vehicle, VehicleStatus::ResetRequired, "RESET REQ"),
     ] {
         let mut snapshot = AcquisitionModel::demo().snapshot();
-        snapshot.mode = mode;
+        snapshot.set_mode(mode);
         let mut cache = DashboardCache::new();
         let mut buffers = [AlignedFrame::boxed(), AlignedFrame::boxed()];
         let mut full = AlignedFrame::boxed();

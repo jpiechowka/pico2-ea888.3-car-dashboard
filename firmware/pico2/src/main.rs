@@ -474,7 +474,7 @@ async fn dashboard_task(
 
     let mut measurements = DashboardSnapshot::EMPTY;
     let mut quality_transitions = dashboard_pico2::logging::QualityTransitions::new();
-    measurements.mode = data_mode();
+    measurements.set_mode(data_mode());
     let mut reset_requests = ResetRequests::default();
 
     log_info!("Main loop starting");
@@ -541,13 +541,13 @@ async fn dashboard_task(
             }
         }
 
-        if input.fps_changed {
+        if input.preferences.fps {
             log_info!("FPS: {}", session.fps().label());
         }
-        if input.units_changed {
+        if input.preferences.units {
             log_info!("Boost: {}", if session.boost_psi() { "PSI" } else { "BAR" });
         }
-        if input.page_changed {
+        if input.navigation.page {
             fps_meter = CompletionRate::new(Instant::now().as_micros(), COMPLETED_FRAMES.load(Ordering::Relaxed));
             log_info!(
                 "Page: {}",
@@ -558,7 +558,7 @@ async fn dashboard_task(
                 }
             );
         }
-        if input.view_changed {
+        if input.navigation.view {
             presentation.reset();
             dashboard_layout = dashboard_pico2::configured_scene::Layout::new(
                 &dashboard_configuration.config,
@@ -586,7 +586,7 @@ async fn dashboard_task(
             cache_reporting::report(&mut cache_seen, snapshot.cache_exhaustion_status(), |cause| {
                 log_info!("{}", cause)
             });
-            if measurements.accept(snapshot) && reset_requests.acknowledge(measurements.reset_generation) {
+            if measurements.accept(snapshot) && reset_requests.acknowledge(measurements.reset_generation()) {
                 log_info!("Stats reset acknowledged");
                 if let Some((observation, consumed_us)) = reset_input.take() {
                     if session.page() == Page::Dashboard {
@@ -1037,7 +1037,7 @@ async fn dashboard_task(
             queued_us: Instant::now().as_micros(),
             blocked_us,
             sample_us: measurements
-                .sensors
+                .sensors()
                 .iter()
                 .filter_map(|s| s.sampled_at_ms())
                 .min()

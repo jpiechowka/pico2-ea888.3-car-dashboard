@@ -36,11 +36,11 @@ fn normal_indicator_is_continuous_green_including_black_screen() {
 fn indicator_changes_only_on_matching_completed_or_unchanged_presentation() {
     let mut presenter = PresentedLed::new();
     let first = FrameToken {
-        buffer: BufferId::A,
+        buffer: BufferId::First,
         sequence: 1,
     };
     let second = FrameToken {
-        buffer: BufferId::B,
+        buffer: BufferId::Second,
         sequence: 2,
     };
     let warning = Some(Overlay::Critical(SensorId::Water, true));
@@ -58,7 +58,7 @@ fn indicator_changes_only_on_matching_completed_or_unchanged_presentation() {
     assert_eq!(presenter.output(true), StatusLed::Green);
     assert!(!presenter.unchanged(Some(Overlay::Critical(SensorId::Water, false))));
     let third = FrameToken {
-        buffer: BufferId::A,
+        buffer: BufferId::First,
         sequence: 3,
     };
     assert!(presenter.submit(third, Some(Overlay::Critical(SensorId::Water, false))));
@@ -116,11 +116,11 @@ fn hidden_warnings_are_green_during_feedback_and_on_diagnostic_pages() {
 fn completed_warning_metadata_is_immutable_until_matching_transfer() {
     use dashboard_host_validation::status_led::{PresentedScene, PresentedWarning};
     let first = FrameToken {
-        buffer: BufferId::A,
+        buffer: BufferId::First,
         sequence: 1,
     };
     let second = FrameToken {
-        buffer: BufferId::B,
+        buffer: BufferId::Second,
         sequence: 2,
     };
     let mut old = PresentedScene::legacy(Some(Overlay::Critical(SensorId::Oil, true)));

@@ -55,7 +55,7 @@ fn token(
 }
 /// Returns buffer A/B ownership states from immutable `lifecycle` in that order.
 fn states(lifecycle: &FrameLifecycle) -> [BufferState; 2] {
-    [lifecycle.state(BufferId::A), lifecycle.state(BufferId::B)]
+    [lifecycle.state(BufferId::First), lifecycle.state(BufferId::Second)]
 }
 
 /// Fabricated, previous-generation and wrong-buffer events leave every legal lifecycle phase unchanged.
@@ -72,7 +72,11 @@ fn stale_and_wrong_buffer_events_never_release_a_live_generation() {
         let mut previous = None;
         for cycle in 0..64 {
             let _cycle = generated::Case::new("pipeline", seed, cycle);
-            let buffer = if cycle % 2 == 0 { BufferId::A } else { BufferId::B };
+            let buffer = if cycle % 2 == 0 {
+                BufferId::First
+            } else {
+                BufferId::Second
+            };
             let orientation = [
                 Orientation::Landscape,
                 Orientation::Portrait,
@@ -91,10 +95,10 @@ fn stale_and_wrong_buffer_events_never_release_a_live_generation() {
                         0 => {
                             token(
                                 current.sequence,
-                                if buffer == BufferId::A {
-                                    BufferId::B
+                                if buffer == BufferId::First {
+                                    BufferId::Second
                                 } else {
-                                    BufferId::A
+                                    BufferId::First
                                 },
                             )
                         }
@@ -141,35 +145,35 @@ fn quarantine_is_absorbing_despite_arbitrary_late_events() {
         let _case = generated::Case::new("runtime", seed, 0);
         let mut rng = Generator(seed);
         let mut owner = FrameLifecycle::new();
-        let active = owner.begin(BufferId::A).unwrap();
+        let active = owner.begin(BufferId::First).unwrap();
         owner.ready(active).unwrap();
         owner.queue(active).unwrap();
         if seed % 2 == 0 {
             owner.started(active).unwrap();
         }
         owner.quarantine(active).unwrap();
-        let other = owner.begin(BufferId::B).unwrap();
+        let other = owner.begin(BufferId::Second).unwrap();
         owner.ready(other).unwrap();
         for step in 0..256 {
             let _step = generated::Case::new("quarantine", seed, step);
             let event = match rng.below(3) {
                 0 => active,
                 1 => other,
-                _ => token(rng.next(), BufferId::A),
+                _ => token(rng.next(), BufferId::First),
             };
             match rng.below(5) {
                 0 => assert!(owner.complete(event).is_err()),
                 1 => assert!(owner.started(event).is_err()),
                 2 => assert!(owner.queue(event).is_err()),
                 3 => assert!(owner.ready(event).is_err()),
-                _ => assert!(owner.begin(BufferId::A).is_err()),
+                _ => assert!(owner.begin(BufferId::First).is_err()),
             }
             assert_eq!(
-                owner.state(BufferId::A),
+                owner.state(BufferId::First),
                 BufferState::Quarantined(active),
                 "seed={seed} step={step}"
             );
-            assert_eq!(owner.state(BufferId::B), BufferState::Ready(other));
+            assert_eq!(owner.state(BufferId::Second), BufferState::Ready(other));
         }
     }
 }
@@ -185,13 +189,13 @@ fn off_requires_visible_feedback_then_its_own_clear_completion() {
         let click = 100 + rng.below(10_000);
         let popup = light.encoder(Page::Dashboard, 0, 2, click).popup.unwrap();
         assert_eq!(light.compare(), 5000);
-        let feedback = token(1, BufferId::A);
-        let clear = token(2, BufferId::B);
+        let feedback = token(1, BufferId::First);
+        let clear = token(2, BufferId::Second);
         let visible = click + rng.below(30_000);
         light.frame_submitted(feedback);
         // Even a long unpresented interval cannot consume the visible two seconds.
         assert!(!light.expire_popup(popup, visible));
-        light.frame_completed(token(0, BufferId::A), visible);
+        light.frame_completed(token(0, BufferId::First), visible);
         assert!(!light.expire_popup(popup, visible));
         light.frame_completed(feedback, visible);
         for _ in 0..32 {
@@ -242,9 +246,9 @@ fn startup_deadlines_follow_completed_frames_across_random_poll_cadences() {
         let delay = rng.below(500);
         let visible = start + delay;
         let mut state = Startup::new(profile, start);
-        let first = token(1, BufferId::A);
+        let first = token(1, BufferId::First);
         state.submitted(first);
-        state.completed(token(1, BufferId::B), visible);
+        state.completed(token(1, BufferId::Second), visible);
         assert_eq!(state.elapsed(visible + 100), 0);
         state.completed(first, visible);
         let mut now = visible;
@@ -275,14 +279,14 @@ fn stalled_startup_and_clock_faults_are_bounded_without_completion() {
             ..StartupProfile::DEFAULT
         };
         let mut state = Startup::new(profile, 100);
-        state.submitted(token(1, BufferId::A));
+        state.submitted(token(1, BufferId::First));
         state.advance(profile, 2599, false, false);
         assert_eq!(state.phase(), Phase::Status);
         state.advance(profile, 2600, false, false);
         if duration > 0 {
             assert_eq!(state.phase(), Phase::Splash);
-            state.submitted(token(2, BufferId::B));
-            state.completed(token(1, BufferId::A), 2601);
+            state.submitted(token(2, BufferId::Second));
+            state.completed(token(1, BufferId::First), 2601);
             assert_eq!(state.elapsed(3000), 0);
             state.advance(profile, 2600 + u64::from(duration) + 500, false, false);
         }

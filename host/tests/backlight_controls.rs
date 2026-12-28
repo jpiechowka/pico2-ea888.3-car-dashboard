@@ -22,7 +22,7 @@ use dashboard_host_validation::settings::Settings;
 /// Returns a buffer-A fixture token with caller-selected `sequence` identity.
 fn frame(sequence: u64) -> FrameToken {
     FrameToken {
-        buffer: BufferId::A,
+        buffer: BufferId::First,
         sequence,
     }
 }
@@ -144,7 +144,7 @@ fn dashboard_click_cycles_exact_pwm_levels_and_ignores_rotation() {
     bl.frame_submitted(frame(2));
     bl.frame_completed(
         FrameToken {
-            buffer: BufferId::B,
+            buffer: BufferId::Second,
             sequence: 2,
         },
         2300,

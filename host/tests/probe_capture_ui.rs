@@ -288,7 +288,7 @@ fn abandoned_results_keep_original_slot_and_reject_wrong_operation_or_empty_page
 /// Producer-debounced short/hold semantics prevent release bounce from creating an inspection or duplicate hold action.
 #[test]
 fn semantic_x_uses_producer_hold_and_cannot_inspect_from_release_bounce() {
-    use dashboard_core::input_model::DeferredButton;
+    use dashboard_core::input_model::{DeferredButton, Gesture};
     let mut button = DeferredButton::new();
     let mut state = CaptureUi::new();
     let mut actions = Vec::new();
@@ -301,12 +301,12 @@ fn semantic_x_uses_producer_hold_and_cannot_inspect_from_release_bounce() {
         (false, 2100),
     ] {
         let event = button.update(raw, at);
-        if event.short
+        if event.gesture == Gesture::Short
             && let Some(action) = state.input(Input::XShort, at, context())
         {
             actions.push(action);
         }
-        if event.held
+        if event.gesture == Gesture::Hold
             && let Some(action) = state.input(Input::XHold, at, context())
         {
             actions.push(action);

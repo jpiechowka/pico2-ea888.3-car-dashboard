@@ -99,7 +99,7 @@ fn acknowledge(
     let scene = PresentedScene::capture(c, &s, Page::Dashboard, 1, Some(Overlay::warnings(page)), now);
     let mut presented = PresentedLed::new();
     let token = FrameToken {
-        buffer: BufferId::A,
+        buffer: BufferId::First,
         sequence: 1,
     };
     assert!(presented.submit(token, scene));
@@ -110,7 +110,7 @@ fn acknowledge(
     let before = model.snapshot();
     assert_eq!(model.apply_warning_command(command, now).accepted, 1);
     let after = model.snapshot();
-    assert_eq!(before.sensors, after.sensors, "ack changed raw statistics");
+    assert_eq!(before.sensors(), after.sensors(), "ack changed raw statistics");
     assert_eq!(
         before.rule_status_at(RuleIndex::new(0).unwrap(), now),
         after.rule_status_at(RuleIndex::new(0).unwrap(), now)

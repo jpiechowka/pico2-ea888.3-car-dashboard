@@ -72,7 +72,7 @@ fn raw_extremes_survive_coalescing_with_independent_durations() {
     assert_eq!(peak(&m, 0, 220), None);
     assert_eq!(peak(&m, 1, 220), Some(3.));
     assert_eq!(peak(&m, 2, 220), Some(-0.5));
-    assert_eq!(before.sequence, after.sequence);
+    assert_eq!(before.sequence(), after.sequence());
     assert_ne!(before.publication_identity(), after.publication_identity());
     m.tick(240);
     assert_eq!(peak(&m, 2, 240), None);

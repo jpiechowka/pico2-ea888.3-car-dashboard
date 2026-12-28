@@ -114,11 +114,11 @@ fn accepted_same_batch_view_round_trip_resets_the_prepared_filter() {
         1101,
     );
     assert_eq!(effect.ignored, 0);
-    assert!(effect.view_changed);
+    assert!(effect.navigation.view);
     assert_eq!(effect.observations.unwrap().events, 2);
     assert_eq!(session.view_id(), 1);
     // Firmware consumes this sticky effect before preparing the frozen frame.
-    if effect.view_changed {
+    if effect.navigation.view {
         state.reset();
     }
     let actual = state
@@ -589,16 +589,16 @@ fn identity_exhaustion_and_source_changes_cannot_reuse_filtered_value() {
     );
     // Public untracked snapshots cannot accidentally adopt a tracked owner's state.
     let mut untracked = DashboardSnapshot::EMPTY;
-    untracked.sensors = snapshot.sensors;
-    untracked.metadata = snapshot.metadata;
-    untracked.mode = DataMode::Demo;
+    *untracked.sensors_mut() = *snapshot.sensors();
+    *untracked.metadata_mut() = *snapshot.metadata();
+    untracked.set_mode(DataMode::Demo);
     assert_eq!(
         state.prepare(&cfg, &untracked, 1, 101, false).widget(0).unwrap().value,
         Some(1.)
     );
     // An unavailable/mismatched source clears immediately; valid recovery snaps.
     let mut bad = snapshot;
-    bad.metadata[0].source = Source::Unknown;
+    bad.metadata_mut()[0].source = Source::Unknown;
     assert_eq!(state.prepare(&cfg, &bad, 1, 102, false).widget(0).unwrap().value, None);
     assert_eq!(
         state.prepare(&cfg, &snapshot, 1, 103, false).widget(0).unwrap().value,

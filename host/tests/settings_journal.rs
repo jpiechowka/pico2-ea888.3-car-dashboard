@@ -141,11 +141,11 @@ fn settings_ranges_default_and_crc_check_vector() {
 #[test]
 fn blank_roundtrip_unchanged_and_multi_sector_rollovers() {
     let mut flash = Flash::blank();
-    assert_eq!(settings::load(&mut flash).unwrap().latest, None);
+    assert_eq!(settings::load(&mut flash).unwrap().latest(), None);
     for n in 1..=45 {
         let record = settings::save(&mut flash, choice(n)).unwrap();
         assert_eq!(record.generation, u64::from(n));
-        assert_eq!(settings::load(&mut flash).unwrap().latest, Some(record));
+        assert_eq!(settings::load(&mut flash).unwrap().latest(), Some(record));
         let operations = flash.operations;
         assert_eq!(settings::save(&mut flash, choice(n)).unwrap(), record);
         assert_eq!(flash.operations, operations, "unchanged settings wrote flash");
@@ -163,7 +163,7 @@ fn every_page_cut_preserves_previous_or_fully_committed_new_record() {
             flash.operations = 0;
             flash.cut = Some((operation, byte));
             assert!(settings::save(&mut flash, choice(2)).is_err());
-            let latest = settings::load(&mut flash).unwrap().latest.unwrap();
+            let latest = settings::load(&mut flash).unwrap().latest().unwrap();
             assert!(latest == previous || (latest.generation == 2 && latest.settings == choice(2)));
             flash.cut = None;
             let recovered = settings::save(&mut flash, choice(3)).unwrap();
@@ -187,7 +187,7 @@ fn every_rollover_erase_cut_preserves_the_latest_other_sector() {
         flash.operations = 0;
         flash.cut = Some((0, byte));
         assert!(settings::save(&mut flash, choice(17)).is_err());
-        assert_eq!(settings::load(&mut flash).unwrap().latest, previous);
+        assert_eq!(settings::load(&mut flash).unwrap().latest(), previous);
     }
 }
 
@@ -196,15 +196,15 @@ fn every_rollover_erase_cut_preserves_the_latest_other_sector() {
 fn every_single_corrupt_bit_in_a_record_pair_is_rejected() {
     let mut base = Flash::blank();
     assert_eq!(settings::save(&mut base, choice(1)).unwrap().settings, choice(1));
-    let previous = settings::load(&mut base).unwrap().latest;
+    let previous = settings::load(&mut base).unwrap().latest();
     assert_eq!(settings::save(&mut base, choice(2)).unwrap().settings, choice(2));
     for byte in 512..1024 {
         for bit in 0..8 {
             let mut flash = base.clone();
             flash.bytes[byte] ^= 1 << bit;
             let scan = settings::load(&mut flash).unwrap();
-            assert_eq!(scan.latest, previous, "byte {byte}, bit {bit}");
-            assert_eq!(scan.invalid_records, 1);
+            assert_eq!(scan.latest(), previous, "byte {byte}, bit {bit}");
+            assert_eq!(scan.invalid_records(), 1);
         }
     }
 }
@@ -225,10 +225,10 @@ fn read_errors_and_silent_program_or_erase_failures_never_report_saved() {
     for n in 1..=16 {
         assert_eq!(settings::save(&mut flash, choice(n)).unwrap().settings, choice(n));
     }
-    let previous = settings::load(&mut flash).unwrap().latest;
+    let previous = settings::load(&mut flash).unwrap().latest();
     flash.silent_erase = true;
     assert_eq!(settings::save(&mut flash, choice(17)), Err(Error::Readback));
-    assert_eq!(settings::load(&mut flash).unwrap().latest, previous);
+    assert_eq!(settings::load(&mut flash).unwrap().latest(), previous);
 }
 
 /// Duplicate committed generations block writes as ambiguous; a wholly corrupt journal can start a new generation 1.
@@ -243,8 +243,8 @@ fn duplicated_generation_blocks_mutation_and_all_corrupt_records_fall_back() {
     assert_eq!(flash.operations, operations);
     flash.bytes.fill(0);
     let scan = settings::load(&mut flash).unwrap();
-    assert_eq!(scan.latest, None);
-    assert_eq!(scan.invalid_records, 16);
+    assert_eq!(scan.latest(), None);
+    assert_eq!(scan.invalid_records(), 16);
     assert_eq!(settings::save(&mut flash, choice(3)).unwrap().generation, 1);
 }
 
@@ -287,7 +287,7 @@ fn unsupported_schema_and_length_block_saves_and_generation_never_wraps() {
     assert_eq!(flash.operations, base.operations);
     flash.bytes[8..16].fill(0);
     repair_envelope(&mut flash);
-    assert_eq!(settings::load(&mut flash).unwrap().latest, None);
+    assert_eq!(settings::load(&mut flash).unwrap().latest(), None);
 }
 
 /// Repaired CRCs do not admit invalid setting bytes or a commit page copied from another record.
@@ -301,14 +301,14 @@ fn intact_crc_cannot_authorize_invalid_values_or_a_foreign_commit() {
             flash.bytes[offset] = value;
             repair_envelope(&mut flash);
             assert_eq!(
-                settings::load(&mut flash).unwrap().latest.is_some(),
+                settings::load(&mut flash).unwrap().latest().is_some(),
                 value <= limit && !(offset == 17 && value == 0)
             );
         }
     }
     assert_eq!(settings::save(&mut base, choice(2)).unwrap().settings, choice(2));
     base.bytes.copy_within(256..512, 768);
-    assert_eq!(settings::load(&mut base).unwrap().latest.unwrap().generation, 1);
+    assert_eq!(settings::load(&mut base).unwrap().latest().unwrap().generation, 1);
 }
 
 /// Every save-path read failure and deterministic torn NOR bit pattern yields only the old or fully committed new
@@ -326,7 +326,7 @@ fn arbitrary_torn_bit_patterns_and_every_read_failure_remain_recoverable() {
         flash.fail_read = Some(read);
         assert_eq!(settings::save(&mut flash, choice(2)), Err(Error::Storage(())));
         flash.fail_read = None;
-        let latest = settings::load(&mut flash).unwrap().latest.unwrap();
+        let latest = settings::load(&mut flash).unwrap().latest().unwrap();
         assert!(latest == old || latest == new);
     }
     let mut random = 0x1A38_D27Bu32;
@@ -336,7 +336,7 @@ fn arbitrary_torn_bit_patterns_and_every_read_failure_remain_recoverable() {
             random = random.wrapping_mul(1664525).wrapping_add(1013904223);
             flash.bytes[byte] = complete.bytes[byte] | (random >> 24) as u8;
         }
-        let latest = settings::load(&mut flash).unwrap().latest.unwrap();
+        let latest = settings::load(&mut flash).unwrap().latest().unwrap();
         assert!(latest == old || latest == new);
     }
 }

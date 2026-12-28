@@ -201,8 +201,8 @@ fn time_only_ticks_invalidate_expired_dwell_without_sampling_or_rebinding() {
     let pending = model.snapshot();
     model.tick(500);
     assert_eq!(model.snapshot().rule_status_at(index(63), 500), Status::Pending);
-    assert_eq!(model.snapshot().sequence, pending.sequence);
-    assert_eq!(model.snapshot().sensors, pending.sensors);
+    assert_eq!(model.snapshot().sequence(), pending.sequence());
+    assert_eq!(model.snapshot().sensors(), pending.sensors());
     model.tick(1_000_000);
     assert_eq!(
         model.snapshot().rule_status_at(index(63), 1_000_000),

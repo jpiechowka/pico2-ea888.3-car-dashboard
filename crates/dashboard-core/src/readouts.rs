@@ -28,6 +28,8 @@ use crate::alarms::Status;
 use crate::configured_scene::Layout;
 use crate::samples::{SensorId, Source};
 use crate::ui::animations::MotionPolicy;
+#[cfg(feature = "alloc")]
+use crate::warning_state::Attention;
 use crate::warning_state::WarningEligibility;
 use crate::widgets::cell_text;
 
@@ -604,11 +606,11 @@ impl PresentationState {
         appearance: bool,
     ) {
         let run = snapshot.warning_run_id();
-        let sources = snapshot.metadata.map(|meta| meta.source);
+        let sources = snapshot.metadata().map(|meta| meta.source);
         if self.config != config.cache_identity()
             || config.cache_identity().is_none()
             || self.view != Some(view)
-            || self.reset != snapshot.reset_generation
+            || self.reset != snapshot.reset_generation()
             || self.appearance != appearance
             || now_ms < self.now_ms
             || run.is_none()
@@ -618,7 +620,7 @@ impl PresentationState {
         }
         self.config = config.cache_identity();
         self.run = run;
-        self.reset = snapshot.reset_generation;
+        self.reset = snapshot.reset_generation();
         self.view = Some(view);
         self.now_ms = now_ms;
         self.boost_psi = boost_psi;
@@ -849,7 +851,7 @@ impl DisplayReadings<'_> {
                     latched: false,
                     cleared: false,
                     acknowledged: false,
-                    snoozed: false,
+                    attention_gate: Attention::Enabled,
                 },
             )
         };

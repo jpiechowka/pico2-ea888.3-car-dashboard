@@ -84,7 +84,7 @@ fn actual_fresh_sample_is_required_and_staleness_changes_without_new_publication
         VehicleStatus::derive(true, polling, &snapshot, 9),
         VehicleStatus::Waiting
     );
-    snapshot.metadata[2].source = Source::Unknown;
+    snapshot.metadata_mut()[2].source = Source::Unknown;
     assert_eq!(
         VehicleStatus::derive(true, polling, &snapshot, 10),
         VehicleStatus::Waiting

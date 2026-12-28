@@ -49,7 +49,7 @@ fn duplicate_regressed_and_nonfinite_samples_do_not_change_history_or_peak() {
     let count = state.history().count();
     let (min, max) = state.history().bounds().unwrap();
     assert_eq!((count, min, max), (1, -20.0, -20.0));
-    assert!(!state.is_new_peak);
+    assert!(!state.is_new_peak());
     assert!(state.update_at(-21.0, false, 200));
 }
 
@@ -59,15 +59,15 @@ fn peak_hold_uses_elapsed_time_and_reset_clears_it() {
     let mut state = SensorState::new();
     assert!(state.update_at(1.0, true, 100));
     state.tick(849);
-    assert!(state.is_new_peak);
+    assert!(state.is_new_peak());
     state.tick(850);
-    assert!(!state.is_new_peak);
+    assert!(!state.is_new_peak());
     assert!(state.update_at(2.0, true, 900));
-    assert!(state.is_new_peak);
+    assert!(state.is_new_peak());
     state.reset_peak();
-    assert!(!state.is_new_peak);
+    assert!(!state.is_new_peak());
     state.tick(1_000);
-    assert!(!state.is_new_peak);
+    assert!(!state.is_new_peak());
 }
 
 /// Full graph wrap evicts the oldest negative minimum and recomputes bounds from retained values.
@@ -122,7 +122,7 @@ fn long_gaps_do_not_fabricate_samples_and_resets_restart_each_window() {
     state.reset_peak();
     assert_eq!(state.get_average(), None);
     assert_eq!(state.history().count(), 0);
-    assert!(!state.is_new_peak);
+    assert!(!state.is_new_peak());
     assert!(state.update_at(5.0, false, 100_002));
     assert_eq!(state.get_average(), Some(5.0));
     assert_eq!(state.history().count(), 1);
@@ -144,7 +144,7 @@ fn replay_with_render_ticks(render_ticks: &[u64]) -> (Option<f32>, Vec<f32>, Opt
     }
     state.tick(10_000);
     let graph = state.history().iter().filter_map(|(_, value)| value).collect();
-    (state.get_average(), graph, state.get_trend(), state.is_new_peak)
+    (state.get_average(), graph, state.get_trend(), state.is_new_peak())
 }
 
 /// Regular and irregular render schedules produce identical statistics from the same timestamped samples.
@@ -186,13 +186,13 @@ fn old_tick_and_late_peak_do_not_resurrect_expired_highlight() {
     assert!(state.update_at(1.0, false, 100));
     state.tick(1_000);
     assert!(state.update_at(2.0, true, 200));
-    assert!(!state.is_new_peak);
+    assert!(!state.is_new_peak());
     state.tick(300);
-    assert!(!state.is_new_peak);
+    assert!(!state.is_new_peak());
     assert!(state.update_at(3.0, true, 1_001));
-    assert!(state.is_new_peak);
+    assert!(state.is_new_peak());
     state.tick(1_751);
-    assert!(!state.is_new_peak);
+    assert!(!state.is_new_peak());
 }
 
 /// Each graph bucket keeps its latest observation and expires after a full window without new samples.

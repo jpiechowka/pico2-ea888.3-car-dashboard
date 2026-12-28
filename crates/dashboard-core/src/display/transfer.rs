@@ -415,14 +415,15 @@ impl PanelBus for WireCapture<'_> {
 /// assert!(!bus.selected(), "returned error released CS");
 /// ```
 #[inline]
-pub async fn flush_plan<Bus>(
+pub async fn flush_plan<Bus, Notify>(
     bus: &mut Bus,
     frame: &FrameBuffer,
     plan: &DamagePlan,
-    on_started: impl FnOnce(),
+    on_started: Notify,
 ) -> Result<(), Bus::Error>
 where
     Bus: PanelBus,
+    Notify: FnOnce(),
 {
     let mut start = Some(on_started);
     for region in plan.regions() {
@@ -671,16 +672,17 @@ pub enum FlushError<E> {
 /// assert!(bus.bytes().is_empty(), "rejected before MADCTL");
 /// ```
 #[inline]
-pub async fn flush_oriented_plan<Bus>(
+pub async fn flush_oriented_plan<Bus, Notify>(
     bus: &mut Bus,
     state: &mut PanelState,
     frame: &FrameBuffer,
     plan: &DamagePlan,
     orientation: Orientation,
-    on_started: impl FnOnce(),
+    on_started: Notify,
 ) -> Result<(), FlushError<Bus::Error>>
 where
     Bus: PanelBus,
+    Notify: FnOnce(),
 {
     if plan.geometry() != orientation.geometry() {
         return Err(FlushError::GeometryMismatch);

@@ -181,15 +181,15 @@ fn afr_disappears_with_stale_invalid_faulted_or_unqualified_lambda() {
         Quality::InvalidPayload,
     ] {
         let mut snapshot = fresh;
-        snapshot.metadata[SensorId::Lambda as usize].quality = quality;
+        snapshot.metadata_mut()[SensorId::Lambda as usize].quality = quality;
         cases.push((snapshot, 0));
     }
     cases.push((fresh, 501));
     let mut wrong_source = fresh;
-    wrong_source.metadata[SensorId::Lambda as usize].source = Source::Unknown;
+    wrong_source.metadata_mut()[SensorId::Lambda as usize].source = Source::Unknown;
     cases.push((wrong_source, 0));
     let mut future = fresh;
-    future.metadata[SensorId::Lambda as usize].received_at_ms = Some(1);
+    future.metadata_mut()[SensorId::Lambda as usize].received_at_ms = Some(1);
     cases.push((future, 0));
     for (snapshot, now_ms) in cases {
         let mut cache = DashboardCache::new();

@@ -23,7 +23,7 @@ fn main() {
     let mut window = FrameWindow::new(0);
     let frame = FrameTrace::finish(
         FrameToken {
-            buffer: BufferId::A,
+            buffer: BufferId::First,
             sequence: 1,
         },
         RenderTrace::instant(10),

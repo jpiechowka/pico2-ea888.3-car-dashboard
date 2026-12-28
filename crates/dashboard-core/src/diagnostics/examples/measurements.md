@@ -17,7 +17,7 @@ if let Ok(mut owner) = result {
     assert!(Vehicle::reset_statistics(&mut owner, 7), "fresh reset");
     assert!(!Vehicle::reset_statistics(&mut owner, 7), "duplicate");
     assert_eq!(
-        Vehicle::snapshot(&owner).reset_generation,
+        Vehicle::snapshot(&owner).reset_generation(),
         7,
         "recorded generation"
     );

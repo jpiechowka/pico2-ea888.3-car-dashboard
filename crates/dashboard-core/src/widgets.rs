@@ -26,6 +26,9 @@ mod popups;
 pub mod primitives;
 
 pub use cells::{
+    BoostDisplay,
+    CellBounds,
+    CellStyle,
     SensorDisplayData,
     draw_batt_cell,
     draw_boost_cell,

@@ -89,9 +89,9 @@ const TREND_WINDOW_MS: u64 = 2_000;
 /// use dashboard_core::sensor_state::{PeakMode, SensorState};
 /// let mut channel = SensorState::new();
 /// assert!(channel.ingest(10.0, 0, PeakMode::Range), "first sample");
-/// assert!(!channel.is_new_peak, "initial extrema do not flash");
+/// assert!(!channel.is_new_peak(), "initial extrema do not flash");
 /// assert!(channel.ingest(9.0, 1, PeakMode::Range), "lower endpoint");
-/// assert!(channel.is_new_peak, "range includes new minima");
+/// assert!(channel.is_new_peak(), "range includes new minima");
 /// ```
 #[derive(Clone, Copy, Debug)]
 pub enum PeakMode {
@@ -445,7 +445,7 @@ impl SensorSnapshot {
 /// assert!(channel.update_at(2.0, false, 0), "first reading");
 /// assert!(!channel.update_at(7.0, true, 0), "duplicate time");
 /// assert_eq!(channel.value(), Some(2.0), "original sample preserved");
-/// assert!(!channel.is_new_peak, "no false peak");
+/// assert!(!channel.is_new_peak(), "no false peak");
 /// ```
 pub struct SensorState {
     /// Last accepted canonical value, independent of outer source/quality metadata.
@@ -472,7 +472,7 @@ pub struct SensorState {
     peak_until_ms: Option<u64>,
 
     /// Cached legacy highlight state; snapshot readers also evaluate timestamp expiry.
-    pub is_new_peak: bool,
+    is_new_peak: bool,
 
     /// Five-second-decimated canonical samples for the rolling arithmetic mean.
     avg_buffer: [f32; AVG_BUFFER_SIZE],
@@ -490,6 +490,25 @@ pub struct SensorState {
 }
 
 impl SensorState {
+    /// Return the highlight at the last accepted sample or timer update.
+    /// Use [`SensorSnapshot::is_new_peak_at`] to check a later presentation time.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::sensor_state::{PeakMode, SensorState};
+    /// let mut state = SensorState::new();
+    /// assert!(state.ingest(1.0, 0, PeakMode::Maximum), "seed");
+    /// assert!(!state.is_new_peak(), "first sample");
+    /// assert!(state.ingest(2.0, 1, PeakMode::Maximum), "new maximum");
+    /// assert!(state.is_new_peak(), "peak visible");
+    /// state.tick(1_000);
+    /// assert!(!state.is_new_peak(), "expired");
+    /// ```
+    #[inline]
+    #[must_use = "Use this observation only until the next sample or tick."]
+    pub const fn is_new_peak(&self) -> bool { self.is_new_peak }
+
     #[cfg(test)]
     /// Forces graph `revision` for exhaustion fixtures without altering graph contents.
     ///
@@ -697,7 +716,7 @@ impl SensorState {
     ///     channel.ingest(4.0, 11, PeakMode::Maximum),
     ///     "timestamp still available"
     /// );
-    /// assert!(channel.is_new_peak, "strictly higher");
+    /// assert!(channel.is_new_peak(), "strictly higher");
     /// ```
     #[inline]
     pub fn ingest(
@@ -835,7 +854,7 @@ impl SensorState {
     /// let mut channel = SensorState::new();
     /// assert!(channel.update_at(1.0, true, 0), "highlight");
     /// channel.tick(750);
-    /// assert!(!channel.is_new_peak, "expired");
+    /// assert!(!channel.is_new_peak(), "expired");
     /// channel.tick(5000);
     /// assert_eq!(channel.history().count(), 1, "no invented samples");
     /// ```

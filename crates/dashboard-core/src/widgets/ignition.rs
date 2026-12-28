@@ -86,7 +86,7 @@ pub fn text(
     ] = &mut result.0;
     let decimals = usize::from(widget.display.decimals.min(3));
     for (cylinder, out) in Cylinder::ALL.into_iter().zip([one, two, three, four]) {
-        let sample = snapshot.ignition.value_at(cylinder, snapshot.mode, now_ms);
+        let sample = snapshot.ignition().value_at(cylinder, snapshot.mode(), now_ms);
         let quality = effective_quality(snapshot, cylinder, now_ms);
 
         if let Some(value) = sample {
@@ -129,7 +129,7 @@ pub fn text(
         );
         append_key(
             sources,
-            match snapshot.ignition.source(cylinder) {
+            match snapshot.ignition().source(cylinder) {
                 IgnitionSource::Unknown => 'U',
                 IgnitionSource::Demo => 'D',
             },
@@ -137,7 +137,7 @@ pub fn text(
     }
     append_key(
         sources,
-        match snapshot.mode {
+        match snapshot.mode() {
             DataMode::Demo => 'D',
             DataMode::Vehicle => 'V',
         },
@@ -171,11 +171,16 @@ fn effective_quality(
     cylinder: Cylinder,
     now_ms: u64,
 ) -> Quality {
-    if snapshot.mode != DataMode::Demo {
+    if snapshot.mode() != DataMode::Demo {
         return Quality::Unsupported;
     }
-    let quality = snapshot.ignition.quality_at(cylinder, now_ms);
-    if quality == Quality::Valid && snapshot.ignition.value_at(cylinder, snapshot.mode, now_ms).is_none() {
+    let quality = snapshot.ignition().quality_at(cylinder, now_ms);
+    if quality == Quality::Valid
+        && snapshot
+            .ignition()
+            .value_at(cylinder, snapshot.mode(), now_ms)
+            .is_none()
+    {
         Quality::InvalidPayload
     } else {
         quality

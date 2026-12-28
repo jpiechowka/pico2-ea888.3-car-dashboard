@@ -19,7 +19,7 @@
 //! );
 //! assert!(display.accept(owner.snapshot()), "consume the publication");
 //! assert!(
-//!     resets.acknowledge(display.reset_generation),
+//!     resets.acknowledge(display.reset_generation()),
 //!     "the owner applied the reset"
 //! );
 //! assert_eq!(
@@ -226,17 +226,17 @@ pub struct PublicationIdentity {
 #[derive(Clone, Copy, Debug)]
 pub struct DashboardSnapshot {
     /// Independently qualified synthetic cylinder corrections; Vehicle is unsupported.
-    pub ignition: IgnitionSnapshot,
+    ignition: IgnitionSnapshot,
     /// Last-good canonical values/statistics by channel; not inherently fresh.
-    pub sensors: [SensorSnapshot; SENSOR_COUNT],
+    sensors: [SensorSnapshot; SENSOR_COUNT],
     /// Source, sample identity and quality corresponding to each channel's statistics.
-    pub metadata: [SampleMeta; SENSOR_COUNT],
+    metadata: [SampleMeta; SENSOR_COUNT],
     /// Explicit vehicle/synthetic source admission mode.
-    pub mode: DataMode,
+    mode: DataMode,
     /// Checked raw sample/fault publication count; timing-only changes do not advance it.
-    pub sequence: u64,
+    sequence: u64,
     /// Latest applied statistics-reset request, zero before any reset.
-    pub reset_generation: u64,
+    reset_generation: u64,
     /// Legacy per-channel alarm state; disabled for configured owners.
     alerts: Alerts,
     /// Configured per-widget episodes and command acknowledgment state.
@@ -270,6 +270,174 @@ impl DashboardSnapshot {
         publication: 0,
         peaks: PeakSnapshot::EMPTY,
     };
+
+    /// Return the four frozen cylinder observations. Check freshness with the
+    /// consuming clock and [`Self::mode`] before presenting a value.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::acquisition::DashboardSnapshot;
+    /// use dashboard_core::ignition::Cylinder;
+    /// use dashboard_core::samples::Quality;
+    /// let group = DashboardSnapshot::EMPTY.ignition();
+    /// assert_eq!(
+    ///     group.quality_at(Cylinder::One, 0),
+    ///     Quality::Unsupported,
+    ///     "vehicle startup"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "An observation is not necessarily fresh."]
+    pub const fn ignition(&self) -> IgnitionSnapshot { self.ignition }
+
+    /// Borrow all retained channel statistics in [`SensorId::ALL`] order.
+    /// This does not evaluate freshness or source admission.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::acquisition::DashboardSnapshot;
+    /// assert!(
+    ///     DashboardSnapshot::EMPTY
+    ///         .sensors()
+    ///         .iter()
+    ///         .all(|lane| lane.value().is_none()),
+    ///     "no fabricated startup readings"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "Read qualified values through value_at."]
+    pub const fn sensors(&self) -> &[SensorSnapshot; SENSOR_COUNT] { &self.sensors }
+
+    /// Borrow the corresponding timestamp, quality and source records in lane order.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::acquisition::DashboardSnapshot;
+    /// use dashboard_core::samples::SampleMeta;
+    /// assert!(
+    ///     DashboardSnapshot::EMPTY
+    ///         .metadata()
+    ///         .iter()
+    ///         .all(|entry| *entry == SampleMeta::UNKNOWN),
+    ///     "no startup source"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "Evaluate the retained quality at the consumption time."]
+    pub const fn metadata(&self) -> &[SampleMeta; SENSOR_COUNT] { &self.metadata }
+
+    /// Return the source policy used to interpret measurements in this snapshot.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::acquisition::DashboardSnapshot;
+    /// use dashboard_core::samples::DataMode;
+    /// assert_eq!(
+    ///     DashboardSnapshot::EMPTY.mode(),
+    ///     DataMode::Vehicle,
+    ///     "no synthetic fallback"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "Check source policy before displaying a retained reading."]
+    pub const fn mode(&self) -> DataMode { self.mode }
+
+    /// Return the accepted sample and fault count. Clock-only updates do not advance it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::acquisition::{AcquisitionOwner, DashboardSnapshot};
+    /// let mut owner = AcquisitionOwner::demo();
+    /// assert!(owner.ingest_batch([1.0; 8], 0), "initial batch");
+    /// let snapshot: DashboardSnapshot = owner.snapshot();
+    /// assert_eq!(snapshot.sequence(), 1, "one batch");
+    /// ```
+    #[inline]
+    #[must_use = "Use publication_identity for transport deduplication."]
+    pub const fn sequence(&self) -> u64 { self.sequence }
+
+    /// Return the last applied statistics reset generation. Zero means no reset.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::acquisition::{AcquisitionOwner, DashboardSnapshot};
+    /// let mut owner = AcquisitionOwner::demo();
+    /// assert!(owner.reset_statistics(1), "first reset");
+    /// let snapshot: DashboardSnapshot = owner.snapshot();
+    /// assert_eq!(snapshot.reset_generation(), 1, "applied generation");
+    /// ```
+    #[inline]
+    #[must_use = "Match the request before acknowledging a reset."]
+    pub const fn reset_generation(&self) -> u64 { self.reset_generation }
+
+    /// Select `mode` for an empty boot or offline sample set before live publication.
+    /// Clear the transport revision without changing observations or issuing a run identity.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::acquisition::DashboardSnapshot;
+    /// use dashboard_core::samples::DataMode;
+    /// let mut frame = DashboardSnapshot::EMPTY;
+    /// frame.set_mode(DataMode::Demo);
+    /// assert_eq!(frame.mode(), DataMode::Demo, "boot placeholder");
+    /// assert_eq!(frame.publication_identity(), None, "no producer");
+    /// ```
+    #[inline]
+    pub const fn set_mode(
+        &mut self,
+        mode: DataMode,
+    ) {
+        self.publication = 0;
+        self.mode = mode;
+    }
+
+    /// Borrow the retained statistics for offline reconstruction or appearance preview.
+    /// Retire the copy's transport revision before exposing mutable storage. The
+    /// original producer is unaffected. The historical warning run ID is retained.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::acquisition::{AcquisitionOwner, DashboardSnapshot};
+    /// let original = AcquisitionOwner::demo().snapshot();
+    /// let mut copy: DashboardSnapshot = original;
+    /// copy.sensors_mut().swap(0, 1);
+    /// assert_eq!(copy.publication_identity(), None, "edited copy");
+    /// assert!(
+    ///     original.publication_identity().is_some(),
+    ///     "original retained"
+    /// );
+    /// ```
+    #[inline]
+    pub const fn sensors_mut(&mut self) -> &mut [SensorSnapshot; SENSOR_COUNT] {
+        self.publication = 0;
+        &mut self.sensors
+    }
+
+    /// Borrow the source records for offline replay. Invalidate this copy's
+    /// transport revision even if the caller ultimately leaves all lanes unchanged.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::acquisition::{AcquisitionOwner, DashboardSnapshot};
+    /// use dashboard_core::samples::SampleMeta;
+    /// let mut frame: DashboardSnapshot = AcquisitionOwner::demo().snapshot();
+    /// frame.metadata_mut().fill(SampleMeta::UNKNOWN);
+    /// assert_eq!(frame.publication_revision(), None, "manual replay");
+    /// ```
+    #[inline]
+    pub const fn metadata_mut(&mut self) -> &mut [SampleMeta; SENSOR_COUNT] {
+        self.publication = 0;
+        &mut self.metadata
+    }
 
     /// Transport equality includes diagnostic-only transitions without advancing
     /// the raw sample sequence (or warning dwell).
@@ -995,7 +1163,7 @@ impl AcquisitionState {
                 previous.history().newest_ordinal(),
                 previous.history().validity(),
                 previous.graph_revision(),
-                previous.is_new_peak,
+                previous.is_new_peak(),
             );
             self.prepare_history(id, now);
             let sensor = id.lane_mut(&mut self.sensors);
@@ -1005,7 +1173,7 @@ impl AcquisitionState {
                     sensor.history().newest_ordinal(),
                     sensor.history().validity(),
                     sensor.graph_revision(),
-                    sensor.is_new_peak,
+                    sensor.is_new_peak(),
                 );
         }
         if changed {
@@ -1559,7 +1727,7 @@ impl<'cfg> AcquisitionOwner<&'cfg ValidatedConfig> {
     /// use dashboard_core::samples::DataMode;
     /// let mut vehicle = AcquisitionOwner::new();
     /// assert_eq!(
-    ///     vehicle.snapshot().mode,
+    ///     vehicle.snapshot().mode(),
     ///     DataMode::Vehicle,
     ///     "vehicle startup"
     /// );
@@ -1586,11 +1754,11 @@ impl<'cfg> AcquisitionOwner<&'cfg ValidatedConfig> {
     /// use dashboard_core::samples::DataMode;
     /// let replay = AcquisitionOwner::demo();
     /// assert_eq!(
-    ///     replay.snapshot().mode,
+    ///     replay.snapshot().mode(),
     ///     DataMode::Demo,
     ///     "synthetic input only"
     /// );
-    /// assert_eq!(replay.snapshot().sequence, 0, "no fabricated reading");
+    /// assert_eq!(replay.snapshot().sequence(), 0, "no fabricated reading");
     /// ```
     #[inline]
     #[must_use = "retain the synthetic owner for the duration of the replay"]
@@ -1868,7 +2036,7 @@ impl<C: ConfigurationHandle> AcquisitionOwner<C> {
     ///     "partial batch"
     /// );
     /// assert_eq!(
-    ///     owner.snapshot().ignition.sequence(Cylinder::Two),
+    ///     owner.snapshot().ignition().sequence(Cylinder::Two),
     ///     0,
     ///     "bad lane unchanged"
     /// );
@@ -2087,7 +2255,7 @@ impl<C: ConfigurationHandle> AcquisitionOwner<C> {
     /// assert!(!owner.ingest_batch([f32::NAN; 8], 0), "all malformed");
     /// assert!(owner.ingest_batch([1.0; 8], 0), "fresh batch");
     /// assert_eq!(
-    ///     owner.snapshot().sequence,
+    ///     owner.snapshot().sequence(),
     ///     1,
     ///     "one measurement identity for the batch"
     /// );
@@ -2168,7 +2336,7 @@ impl<C: ConfigurationHandle> AcquisitionOwner<C> {
     /// assert!(owner.ingest_ignition_demo([-1.0; 4], 20), "seed");
     /// owner.tick(19);
     /// assert_eq!(
-    ///     owner.snapshot().ignition.quality_at(Cylinder::One, 20),
+    ///     owner.snapshot().ignition().quality_at(Cylinder::One, 20),
     ///     Quality::InvalidPayload,
     ///     "reversal remains visible"
     /// );
@@ -2242,7 +2410,7 @@ impl<C: ConfigurationHandle> AcquisitionOwner<C> {
     /// assert!(owner.reset_statistics(7), "new generation");
     /// assert!(!owner.reset_statistics(7), "already applied");
     /// assert_eq!(
-    ///     owner.snapshot().reset_generation,
+    ///     owner.snapshot().reset_generation(),
     ///     7,
     ///     "published acknowledgment"
     /// );
@@ -2291,7 +2459,7 @@ impl<C: ConfigurationHandle> AcquisitionOwner<C> {
     /// let held = owner.snapshot();
     /// assert!(owner.ingest_batch([1.0; 8], 0), "seed");
     /// assert_eq!(
-    ///     (held.sequence, owner.snapshot().sequence),
+    ///     (held.sequence(), owner.snapshot().sequence()),
     ///     (0, 1),
     ///     "copies stay frozen"
     /// );
@@ -2348,6 +2516,39 @@ mod cache_tests {
     use crate::instrument_panel::{DashboardCache, DashboardScene};
     use crate::redraw::FpsMode;
     use crate::vehicle_status::VehicleStatus;
+
+    /// A replay edit must not compare equal to a live transport proof.
+    ///
+    /// # Errors
+    /// Reports an untracked owner, stale suppression of an edited copy, or
+    /// unexpected changes to the original sample, warning run or sequence.
+    #[test]
+    fn offline_edits_retire_only_the_copied_transport_revision() -> Result<(), String> {
+        let mut owner = AcquisitionOwner::demo();
+        check!(owner.ingest_batch([70.0; SENSOR_COUNT], 0));
+        let published = owner.snapshot();
+        let identity = published.publication_identity().checked()?;
+        let mut reader = published;
+        check!(!reader.accept(published));
+        let mut edited = published;
+        edited.metadata_mut().fill(SampleMeta::UNKNOWN);
+        check_eq!(edited.publication_identity(), None);
+        check!(reader.accept(edited));
+        check_eq!(reader.quality(SensorId::Water, 0), Quality::Unknown);
+        check_eq!(reader.warning_run_id(), published.warning_run_id());
+        check_eq!(reader.sequence(), published.sequence());
+        check!(reader.accept(published));
+        check_eq!(reader.value_at(SensorId::Water, 0), Some(70.0));
+        check_eq!(owner.snapshot().publication_identity(), Some(identity));
+        reader.sensors_mut().fill(SensorSnapshot::EMPTY);
+        check_eq!(reader.publication_identity(), None);
+        check!(reader.accept(published));
+        reader.set_mode(DataMode::Vehicle);
+        check_eq!(reader.publication_identity(), None);
+        check_eq!(reader.value_at(SensorId::Water, 0), None);
+        check_eq!(owner.snapshot().mode(), DataMode::Demo);
+        Ok(())
+    }
 
     /// Compare the shared bank to the standalone policy through activation,
     /// time reversal, replay, clear dwell and expiry.
