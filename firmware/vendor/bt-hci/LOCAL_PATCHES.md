@@ -92,6 +92,9 @@ status byte followed by two two-byte counts. No selected LE image calls this API
 
 ## BIG Create Sync lint review
 
-The local `LeBigCreateSync::new` constructor no longer suppresses
-`clippy::too_many_arguments`. Its eight parameters and the separate BIG and
-periodic synchronization handles remain unchanged.
+The local `LeBigCreateSync::new` takes the existing `LeBigCreateSyncParams`
+value. External Rust callers using eight positional arguments must name their
+fields. The opcode and wire order are unchanged. The constructor borrows the
+BIS list and retains the distinct BIG and periodic synchronization handles.
+The wire regression covers both serializers and rejects a mismatched count
+before output. No dashboard or probe sends this command.

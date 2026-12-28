@@ -1742,31 +1742,11 @@ cmd! {
 }
 
 impl<'a> LeBigCreateSync<'a> {
-    /// Returns a request for host BIG ID `big_sync_handle` and periodic `sync_handle`.
-    /// `encryption` selects use of `broadcast_code`; `mse` limits subevents (zero means any),
-    /// `big_sync_timeout` is in 10 ms units, and `num_bis` must match borrowed indices `bis`.
-    /// Construction preserves values; size/serialization panic on a count mismatch.
-    pub fn new(
-        big_sync_handle: BigHandle,
-        sync_handle: SyncHandle,
-        encryption: EncryptionMode,
-        broadcast_code: BroadcastCode,
-        mse: u8,
-        big_sync_timeout: u16,
-        num_bis: u8,
-        bis: &'a [u8],
-    ) -> Self {
-        Self(LeBigCreateSyncParams {
-            big_sync_handle,
-            sync_handle,
-            encryption,
-            broadcast_code,
-            mse,
-            big_sync_timeout,
-            num_bis,
-            bis,
-        })
-    }
+    /// Return the command with the exact borrowed synchronization `params`.
+    /// Keep the host BIG identifier and periodic synchronization handle distinct.
+    /// No bytes are emitted here. The serializers require `num_bis == bis.len()`
+    /// and panic before output on mismatch. The list is never copied.
+    pub const fn new(params: LeBigCreateSyncParams<'a>) -> Self { Self(params) }
 }
 
 /// Parameters for LE BIG Create Sync command [📖](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-54/out/en/host-controller-interface/host-controller-interface-functional-specification.html)

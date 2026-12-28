@@ -328,8 +328,17 @@ async fn big_sync_encodes_both_handles_and_rejects_mismatched_count() {
     let mut bytes = [0xAA; 26];
     bytes[..4].copy_from_slice(&[7, 0x34, 2, 0]);
     bytes[20..].copy_from_slice(&[3, 0x23, 1, 2, 1, 3]);
+    let command = LeBigCreateSync::new(value);
+    assert_eq!(command.params(), &value, "all BIG synchronization fields");
+    assert!(
+        core::ptr::eq(command.params().bis, value.bis),
+        "the BIS list stays borrowed"
+    );
+    assert_wire(command.params(), &bytes).await;
     assert_wire(&value, &bytes).await;
-    rejects_before_write(&LeBigCreateSyncParams { num_bis: 1, ..value });
+    let invalid = LeBigCreateSyncParams { num_bis: 1, ..value };
+    rejects_before_write(LeBigCreateSync::new(invalid).params());
+    rejects_before_write(&invalid);
 }
 
 /// RF test PHY is an encoded selection, not a bitmask; RX disallows TX-only S=2 selection.

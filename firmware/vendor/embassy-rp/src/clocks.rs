@@ -9,6 +9,7 @@
 //! See the [SDK PLL sequence](https://github.com/raspberrypi/pico-sdk/blob/master/src/rp2_common/hardware_pll/pll.c)
 //! and [RP2350 clock registers](https://github.com/raspberrypi/pico-sdk/blob/master/src/rp2350/hardware_regs/include/hardware/regs/clocks.h).
 
+#[cfg(target_arch = "arm")]
 use core::arch::asm;
 use core::marker::PhantomData;
 #[cfg(feature = "rp2040")]
@@ -18,6 +19,7 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use pac::clocks::vals::*;
 
 use crate::gpio::{AnyPin, SealedPin};
+#[cfg(target_arch = "arm")]
 use crate::pac::common::{RW, Reg};
 use crate::{Peri, pac, reset};
 
@@ -2114,6 +2116,11 @@ mod tests {
             let params = find_pll_params(16_000_000, 125_000_000).unwrap();
             let vco_freq = (16_000_000 / params.refdiv as u32) as u64 * params.fbdiv as u64;
             let output_freq = (vco_freq / ((params.post_div1 * params.post_div2) as u64)) as u32;
+
+            // With fixed refdiv=1, 16 MHz * 78 / (5 * 2) is the nearest
+            // supported rate. This trial must be checked before shadowing it.
+            assert_eq!(output_freq, 124_800_000);
+            assert!((u64::from(VCO_MIN)..=u64::from(VCO_MAX)).contains(&vco_freq));
 
             // Test non-standard crystal with 15 MHz
             let params = find_pll_params(15_000_000, 125_000_000).unwrap();

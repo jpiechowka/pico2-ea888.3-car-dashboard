@@ -239,3 +239,8 @@ symbols, so both redundant hints have been removed.
   identical. The scripted flash-probe tests cover the register transcript.
 - The executor, SPI and multicore test modules import the host panic runtime
   explicitly inside the HAL's `no_std` boundary. No device build links it.
+- The inline assembler and read/write register imports used only by
+  `dormant_sleep` follow its Arm target guard. Host-side arithmetic and timer
+  tests do not compile that sleep path.
+- The RP2040 comparison now checks the nearest 16 MHz crystal result of
+  124.8 MHz as well as the earlier 15 MHz case. PLL selection is unchanged.

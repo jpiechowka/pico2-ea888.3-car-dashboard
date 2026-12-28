@@ -54,7 +54,9 @@ that rule.
 These repairs preserve command names but necessarily change invalid retained
 parameter types and constructors. Create BIG Test no longer needs a lifetime or
 handle slice; Create CIS no longer takes CIG ID; normal CIG takes latency fields;
-CIG test records take NSE; BIG Create Sync takes the synchronization handle;
+CIG test records take NSE. BIG Create Sync now accepts a named
+`LeBigCreateSyncParams` value containing both synchronization handles.
+Existing positional Rust callers must supply that struct.
 RF V3 takes `PhyKind`. Callers using RX `LeCodedS2` receive a pre-write panic,
 because that selection is only valid for the transmitter. Generic writer error
 types cannot represent a local parameter error. Normal writer failure or
