@@ -1,33 +1,73 @@
 //! Debounced onboard gestures and deterministic transaction precedence.
-use dashboard_config::{ButtonId, ControlAction, ControlMap, ControlPage};
+use core::fmt::Write as _;
 
+use dashboard_config::{ButtonId, ControlAction, ControlMap, ControlPage, ScreenBindings};
+
+use crate::input_model::{BUTTON_HOLD_MS, DEBOUNCE_MS};
 use crate::input_trace::Observation;
 
+/// Return bindings in dashboard/debug/log order for `page` of `map`.
+///
+/// The default Dashboard tap of Y advances to Debug in
+/// [the navigation tests](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/control_gestures.rs).
+pub(crate) const fn bindings(
+    map: &ControlMap,
+    page: ControlPage,
+) -> &ScreenBindings {
+    let [dashboard, debug, logs] = map.screens.each_ref();
+    match page {
+        ControlPage::Dashboard => dashboard,
+        ControlPage::Debug => debug,
+        ControlPage::Logs => logs,
+    }
+}
+
 /// A bounded factual route from the actual current-page map, followed by the
-/// immutable recovery gesture. No route is invented for unreachable/raw maps.
+/// immutable recovery gesture.
+///
+/// No route is invented for unreachable/raw maps.
 /// Returns ASCII guidance for `requested` from `page` using `map`: prefer matching
 /// onboard tap/hold, then encoder click; otherwise show the first actual transition.
-/// Always includes fixed Y recovery. Output is at most52bytes; no mapping is executed.
+/// Always includes fixed Y recovery. Output is at most 52 bytes. No mapping is executed.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{ControlMap, ControlPage};
+/// use dashboard_core::controls::navigation_hint;
+/// let hint = navigation_hint(
+///     &ControlMap::default(),
+///     ControlPage::Dashboard,
+///     ControlPage::Debug,
+/// );
+/// assert_eq!(
+///     hint.as_str(),
+///     "Y tap:Debug | Y hold 2s:Dash/Full",
+///     "reserved hold remains visible"
+/// );
+/// ```
+#[must_use = "show only routes available from this page"]
+#[inline]
 pub fn navigation_hint(
     map: &ControlMap,
     page: ControlPage,
     requested: ControlPage,
 ) -> heapless::String<52> {
-    use core::fmt::Write;
-    let screen = &map.screens[page.index()];
+    /// Protected fallback shown even when the map has no navigation bindings.
+    const RECOVERY: &str = "Y hold 2s:Dash/Full";
+    let screen = bindings(map, page);
     let mut fallback = None;
     let mut selected = None;
     for hold in [false, true] {
-        for button in ButtonId::ALL {
+        for (button, binding) in ButtonId::ALL.into_iter().zip(screen.buttons) {
             if hold && button == ButtonId::YGp15 {
                 continue;
             }
-            let binding = screen.buttons[button.index()];
             let action = if hold { binding.hold } else { binding.tap };
             if !action.allowed_on(page) {
                 continue;
             }
-            if let Some(destination) = action.destination(page).filter(|p| *p != page) {
+            if let Some(destination) = action.destination(page).filter(|target| *target != page) {
                 let route = (button.label(), if hold { "hold" } else { "tap" }, destination);
                 if fallback.is_none() {
                     fallback = Some(route);
@@ -39,7 +79,7 @@ pub fn navigation_hint(
         }
     }
     if screen.encoder_click.allowed_on(page)
-        && let Some(destination) = screen.encoder_click.destination(page).filter(|p| *p != page)
+        && let Some(destination) = screen.encoder_click.destination(page).filter(|target| *target != page)
     {
         let route = ("Enc", "tap", destination);
         if fallback.is_none() {
@@ -49,7 +89,7 @@ pub fn navigation_hint(
             selected = Some(route);
         }
     }
-    let mut text = heapless::String::new();
+    let mut text = heapless::String::<52>::new();
     // Finite labels: longest dynamic part plus separator is 16 ASCII bytes.
     // Fixed recovery has its own budget and can never be truncated by a label.
     if let Some((input, gesture, destination)) = selected.or(fallback) {
@@ -58,13 +98,37 @@ pub fn navigation_hint(
             ControlPage::Debug => "Debug",
             ControlPage::Logs => "Logs",
         };
-        let _ = write!(text, "{input} {gesture}:{label} | ");
+        if write!(text.as_mut_view(), "{input} {gesture}:{label} | ").is_err() {
+            text.clear();
+        }
     }
-    text.push_str("Y hold 2s:Dash/Full").expect("finite control hint fits");
+    if text.push_str(RECOVERY).is_err() {
+        return heapless::String::try_from(RECOVERY).unwrap_or_default();
+    }
     text
 }
 
 /// One qualified onboard gesture, already resolved against the captured page's mapping.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{ButtonId, ControlAction};
+/// use dashboard_core::controls::ControlEvent;
+/// use dashboard_core::input_trace::Observation;
+/// let tap = Observation::new(1_000, 52_000).map(|observation| {
+///     ControlEvent {
+///         button: ButtonId::BGp13,
+///         action: ControlAction::ResetStatistics,
+///         observation,
+///     }
+/// });
+/// assert_eq!(
+///     tap.map(|event| event.observation.events),
+///     Some(1),
+///     "one qualified tap"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ControlEvent {
     /// Physical A/B/X/Y identity; defines deterministic precedence.
@@ -76,6 +140,19 @@ pub struct ControlEvent {
 }
 
 /// At most one event per button, after recovery/navigation precedence and startup filtering.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::ControlPage;
+/// use dashboard_core::controls::ControlBatch;
+/// let idle = ControlBatch::default();
+/// assert_eq!(
+///     idle.transition(ControlPage::Debug),
+///     None,
+///     "no startup navigation"
+/// );
+/// ```
 #[derive(Default, Debug)]
 pub struct ControlBatch {
     /// Qualified startup gesture, including a button mapped to None.
@@ -91,6 +168,30 @@ impl ControlBatch {
     /// The first surviving navigation that actually changes the captured page.
     /// Returns a destination different from `page`, or None; recovery on Dashboard
     /// still suppresses other actions but needs no page transition. Does not validate timestamps.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::ControlPage;
+    /// use dashboard_core::controls::ControlBatch;
+    /// use dashboard_core::input_trace::Observation;
+    /// let recovery = ControlBatch {
+    ///     recovery: Observation::new(10, 2_000_010),
+    ///     ..ControlBatch::default()
+    /// };
+    /// assert_eq!(
+    ///     recovery.transition(ControlPage::Logs),
+    ///     Some(ControlPage::Dashboard),
+    ///     "recovery exits Logs"
+    /// );
+    /// assert_eq!(
+    ///     recovery.transition(ControlPage::Dashboard),
+    ///     None,
+    ///     "no self-transition"
+    /// );
+    /// ```
+    #[must_use = "apply at most one page transition"]
+    #[inline]
     pub fn transition(
         &self,
         page: ControlPage,
@@ -107,24 +208,107 @@ impl ControlBatch {
     }
 }
 
-/// One key's raw/debounced state and one-shot gesture arming.
+/// A key starts suppressed if already down. Stable release arms the next press.
+/// One accepted hold consumes the gesture until that release.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+enum Gesture {
+    /// Initial or cancelled contact awaiting a stable release.
+    #[default]
+    Suppressed,
+    /// A hold or tap may still fire.
+    Armed,
+    /// A hold already fired for the current debounced press.
+    Fired,
+}
+
+/// Physical tap versus hold, before resolving a mapping or recovery.
+#[derive(Clone, Copy)]
+enum Edge {
+    /// Released after an armed press.
+    Tap,
+    /// Still pressed at its threshold.
+    Hold,
+}
+
+/// Raw candidate, debounced level and original press timestamp of one key.
 #[derive(Clone, Copy, Default, Debug)]
 struct ButtonState {
-    /// Accepted pressed level after50ms candidate stability.
+    /// Pressed after 50 ms of stable samples.
     stable: bool,
-    /// Most recently sampled pressed level.
+    /// Latest raw pressed level.
     candidate: bool,
-    /// First observation of current candidate in monotonic milliseconds.
+    /// Candidate onset in monotonic milliseconds.
     candidate_at: u64,
-    /// A stable release has permitted a subsequent gesture; false suppresses spanning/boot-held keys.
-    armed: bool,
-    /// Origin of the accepted press candidate in monotonic milliseconds, before debounce delay.
+    /// Press onset in milliseconds before debounce.
     press_at: u64,
-    /// Hold fired or the spanning press was suppressed; prevents a later tap.
-    fired: bool,
+    /// Release and one-shot gate.
+    gesture: Gesture,
+}
+
+impl ButtonState {
+    /// Record a changed raw `level` at monotonic `now_ms`, retaining identical samples' origin.
+    /// See [candidate bounce](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/control_gestures.rs).
+    const fn observe(
+        &mut self,
+        level: bool,
+        now_ms: u64,
+    ) {
+        if self.candidate != level {
+            self.candidate = level;
+            self.candidate_at = now_ms;
+        }
+    }
+
+    /// Return one qualified edge after sampling `level` at monotonic `now_ms`.
+    /// `hold_ms` is measured from the first press candidate, or absent for tap-only keys.
+    /// A sampled release cannot trigger a delayed hold. A cancelled press candidate
+    /// must still observe 50 ms of release before rearming.
+    /// See [release and hold boundaries](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/control_gestures.rs).
+    fn sample(
+        &mut self,
+        level: bool,
+        now_ms: u64,
+        hold_ms: Option<u64>,
+    ) -> Option<Edge> {
+        self.observe(level, now_ms);
+        if now_ms.saturating_sub(self.candidate_at) >= DEBOUNCE_MS {
+            if !level {
+                let tapped = self.stable && self.gesture == Gesture::Armed;
+                self.stable = false;
+                self.gesture = Gesture::Armed;
+                return tapped.then_some(Edge::Tap);
+            }
+            if !self.stable {
+                self.stable = true;
+                self.press_at = self.candidate_at;
+            }
+        }
+        if level
+            && self.stable
+            && self.gesture == Gesture::Armed
+            && hold_ms.is_some_and(|threshold| now_ms.saturating_sub(self.press_at) >= threshold)
+        {
+            self.gesture = Gesture::Fired;
+            return Some(Edge::Hold);
+        }
+        None
+    }
 }
 
 /// Four-key sampled gesture owner; screen changes preserve release debounce while cancelling old presses.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{ControlMap, ControlPage};
+/// use dashboard_core::controls::ControlGestures;
+/// let mut gestures = ControlGestures::new();
+/// let map = ControlMap::default();
+/// let page = ControlPage::Dashboard;
+/// let boot = gestures.update(&map, page, [true; 4], 0);
+/// assert!(boot.actions.is_empty(), "held keys do not execute at boot");
+/// assert!(boot.recovery.is_none(), "Y also needs release");
+/// ```
 #[derive(Default, Debug)]
 pub struct ControlGestures {
     /// Fixed A/B/X/Y state, with no dynamic input allocation.
@@ -136,24 +320,105 @@ pub struct ControlGestures {
 }
 impl ControlGestures {
     /// Returns an unsynchronized owner that suppresses any key held on its first sample.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{ControlMap, ControlPage};
+    /// use dashboard_core::controls::ControlGestures;
+    /// let mut gestures = ControlGestures::new();
+    /// let map = ControlMap::default();
+    /// let page = ControlPage::Dashboard;
+    /// let empty = gestures.update(&map, page, [false; 4], 500);
+    /// assert_eq!(empty.discarded, 0, "sync is not a rejected gesture");
+    /// ```
+    #[must_use = "retain the owner between samples"]
+    #[inline]
     pub fn new() -> Self { Self::default() }
 
     /// Maintenance requires a fresh release before any held button can act.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{ControlMap, ControlPage};
+    /// use dashboard_core::controls::ControlGestures;
+    /// let mut gestures = ControlGestures::new();
+    /// let map = ControlMap::default();
+    /// let page = ControlPage::Dashboard;
+    /// let held = [false, false, false, true];
+    /// let initial = gestures.update(&map, page, [false; 4], 0);
+    /// assert!(initial.recovery.is_none(), "initial synchronization");
+    /// let press = gestures.update(&map, page, held, 1);
+    /// assert!(press.recovery.is_none(), "press alone cannot recover");
+    /// gestures.reset();
+    /// assert!(
+    ///     gestures.update(&map, page, held, 2_001).recovery.is_none(),
+    ///     "held across maintenance"
+    /// );
+    /// ```
+    #[inline]
     pub fn reset(&mut self) { *self = Self::new(); }
 
     /// Retain debounce history while cancelling presses spanning startup exit.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{ControlMap, ControlPage};
+    /// use dashboard_core::controls::ControlGestures;
+    /// let mut gestures = ControlGestures::new();
+    /// let map = ControlMap::default();
+    /// let page = ControlPage::Dashboard;
+    /// let held = [false, false, false, true];
+    /// let initial = gestures.update(&map, page, [false; 4], 0);
+    /// assert!(initial.recovery.is_none(), "initial synchronization");
+    /// let press = gestures.update(&map, page, held, 1);
+    /// assert!(press.recovery.is_none(), "press alone cannot recover");
+    /// gestures.suppress_held();
+    /// assert!(
+    ///     gestures.update(&map, page, held, 2_001).recovery.is_none(),
+    ///     "cancel startup contact"
+    /// );
+    /// ```
+    #[inline]
     pub fn suppress_held(&mut self) {
         for state in &mut self.buttons {
             if state.stable || state.candidate {
-                state.armed = false;
-                state.fired = true;
+                state.gesture = Gesture::Suppressed;
             }
         }
     }
 
     /// Samples A/B/X/Y `pressed` levels for `page` using `map` at monotonic `now_ms`.
-    /// Returns startup_skip for a qualified ordinary gesture, even mapped None; fixed Y
+    /// Returns `startup_skip` for a qualified ordinary gesture, even mapped None; fixed Y
     /// recovery survives and ordinary actions are omitted. Uses the same debounce/order guards as update.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{ControlMap, ControlPage};
+    /// use dashboard_core::controls::ControlGestures;
+    /// let mut gestures = ControlGestures::new();
+    /// let map = ControlMap::default();
+    /// let page = ControlPage::Dashboard;
+    /// let key = [true, false, false, false];
+    /// for (time, levels) in [(0, [false; 4]), (1, key), (51, key), (52, [false; 4])] {
+    ///     assert!(
+    ///         !gestures
+    ///             .update_startup(&map, page, levels, time)
+    ///             .startup_skip,
+    ///         "no stable release yet"
+    ///     );
+    /// }
+    /// let release = gestures.update_startup(&map, page, [false; 4], 102);
+    /// assert!(release.startup_skip, "skip on stable release");
+    /// assert!(
+    ///     release.actions.is_empty(),
+    ///     "skip does not toggle boost units"
+    /// );
+    /// ```
+    #[inline]
     pub fn update_startup(
         &mut self,
         map: &ControlMap,
@@ -165,9 +430,37 @@ impl ControlGestures {
     }
 
     /// Samples A/B/X/Y `pressed` levels for captured `page` using `map` at monotonic
-    /// `now_ms`. Returns bounded events after50ms debounce, tap-on-release or one-shot
-    /// configured hold (clamped400..1500ms); Y hold is fixed2000ms. Holds require the
+    /// `now_ms`. Returns bounded events after 50 ms debounce, tap-on-release or one-shot
+    /// configured hold (clamped to 400..=1500 ms); Y hold is fixed at 2000 ms. Holds require the
     /// current raw level still pressed. Reversal/initial-page synchronization produces no actions.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{ControlMap, ControlPage};
+    /// use dashboard_core::controls::ControlGestures;
+    /// let mut gestures = ControlGestures::new();
+    /// let map = ControlMap::default();
+    /// let page = ControlPage::Dashboard;
+    /// let held = [false, false, false, true];
+    /// let initial = gestures.update(&map, page, [false; 4], 0);
+    /// assert!(initial.recovery.is_none(), "initial synchronization");
+    /// let press = gestures.update(&map, page, held, 1);
+    /// assert!(press.recovery.is_none(), "press alone cannot recover");
+    /// assert!(
+    ///     gestures.update(&map, page, held, 2_000).recovery.is_none(),
+    ///     "one millisecond early"
+    /// );
+    /// assert!(
+    ///     gestures.update(&map, page, held, 2_001).recovery.is_some(),
+    ///     "exact threshold"
+    /// );
+    /// assert!(
+    ///     gestures.update(&map, page, held, 4_001).recovery.is_none(),
+    ///     "one shot"
+    /// );
+    /// ```
+    #[inline]
     pub fn update(
         &mut self,
         map: &ControlMap,
@@ -183,6 +476,7 @@ impl ControlGestures {
     /// Returns recovery before navigation before other actions, with discarded counts.
     /// Page changes cancel spanning presses; failed microsecond conversion discards the
     /// gesture. No hold is synthesized on a sampled release, even after a long stall.
+    /// See [the release-before-threshold case](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/control_gestures.rs).
     fn update_context(
         &mut self,
         map: &ControlMap,
@@ -196,132 +490,105 @@ impl ControlGestures {
             return batch;
         }
         self.last_ms = Some(now_ms);
+
         if self.page != Some(page) {
-            let bootstrap = self.page.is_none();
-            self.page = Some(page);
-            for (state, level) in self.buttons.iter_mut().zip(pressed) {
-                if bootstrap {
-                    *state = ButtonState {
-                        stable: level,
-                        candidate: level,
-                        candidate_at: now_ms,
-                        armed: !level,
-                        ..ButtonState::default()
-                    };
-                } else {
-                    // Keep release qualification from the old page. A raw
-                    // released sample may be bounce rather than a stable edge.
-                    if state.stable || state.candidate || level {
-                        state.armed = false;
-                    }
-                    if state.candidate != level {
-                        state.candidate = level;
-                        state.candidate_at = now_ms;
-                    }
-                    state.press_at = now_ms;
-                    state.fired = true;
-                }
-            }
+            self.synchronize(page, pressed, now_ms);
             return batch;
         }
-        for button in ButtonId::ALL {
-            let index = button.index();
-            let level = pressed[index];
-            let state = &mut self.buttons[index];
-            if state.candidate != level {
-                state.candidate = level;
-                state.candidate_at = now_ms;
-            }
-            let mut tap = false;
-            if state.stable != state.candidate && now_ms - state.candidate_at >= 50 {
-                state.stable = state.candidate;
-                if state.stable {
-                    state.press_at = state.candidate_at;
-                    state.fired = false;
-                } else {
-                    tap = state.armed && !state.fired;
-                    state.armed = true;
-                }
-            }
-            // A page switch may cancel a press candidate before it becomes
-            // stable. Its release still qualifies after the same debounce.
-            if !state.stable && !state.candidate && now_ms - state.candidate_at >= 50 {
-                state.armed = true;
-            }
-            let binding = map.screens[page.index()].buttons[index];
+        let screen = bindings(map, page);
+        for (((button, state), level), binding) in ButtonId::ALL
+            .into_iter()
+            .zip(&mut self.buttons)
+            .zip(pressed)
+            .zip(screen.buttons)
+        {
             let recovery = button == ButtonId::YGp15;
             let threshold = if recovery {
-                2000
+                Some(BUTTON_HOLD_MS)
             } else {
-                u64::from(map.hold_ms.clamp(400, 1500))
+                (binding.hold != ControlAction::None).then_some(u64::from(map.hold_ms.clamp(400, 1500)))
             };
-            let hold = state.armed
-                && state.stable
-                && level
-                && !state.fired
-                && (recovery || binding.hold != ControlAction::None)
-                && now_ms - state.press_at >= threshold;
-            if !(tap || hold) {
+            let Some(edge) = state.sample(level, now_ms, threshold) else {
                 continue;
-            }
-            if hold {
-                state.fired = true;
-            }
+            };
             let Some(observation) = state
                 .press_at
                 .checked_mul(1000)
                 .zip(now_ms.checked_mul(1000))
                 .and_then(|(observed, accepted)| Observation::new(observed, accepted))
             else {
-                batch.discarded += 1;
+                batch.discarded = batch.discarded.saturating_add(1);
                 continue;
             };
-            if recovery && hold {
+            if recovery && matches!(edge, Edge::Hold) {
                 batch.recovery = Some(observation);
-                continue;
-            }
-            if startup {
+            } else if startup {
                 batch.startup_skip = true;
-                continue;
-            }
-            let action = if hold { binding.hold } else { binding.tap };
-            if !action.allowed_on(page) {
-                batch.discarded += 1;
-            } else if action != ControlAction::None {
-                // At most one event per button, bounded by the four inputs.
-                let _ = batch.actions.push(ControlEvent {
-                    button,
-                    action,
-                    observation,
-                });
+            } else {
+                let action = match edge {
+                    Edge::Tap => binding.tap,
+                    Edge::Hold => binding.hold,
+                };
+                if !action.allowed_on(page)
+                    || (action != ControlAction::None
+                        && batch
+                            .actions
+                            .push(ControlEvent {
+                                button,
+                                action,
+                                observation,
+                            })
+                            .is_err())
+                {
+                    batch.discarded = batch.discarded.saturating_add(1);
+                }
             }
         }
-        if batch.recovery.is_some() {
-            batch.discarded += batch.actions.len() as u32;
-            batch.actions.clear();
-            for state in &mut self.buttons {
-                if state.stable || state.candidate {
-                    state.armed = false;
+        // Keep only the first real transition unless recovery takes priority.
+        if batch.recovery.is_some() || batch.transition(page).is_some() {
+            let mut retain_transition = batch.recovery.is_none();
+            batch.actions.retain(|event| {
+                if retain_transition && event.action.destination(page).is_some_and(|target| target != page) {
+                    retain_transition = false;
+                    true
+                } else {
+                    batch.discarded = batch.discarded.saturating_add(1);
+                    false
                 }
-            }
-        } else if let Some(index) = batch.actions.iter().position(|event| {
-            event
-                .action
-                .destination(page)
-                .is_some_and(|destination| destination != page)
-        }) {
-            let transition = batch.actions[index];
-            batch.discarded += (batch.actions.len() - 1) as u32;
-            batch.actions.clear();
-            let _ = batch.actions.push(transition);
-            // Suppress old-page releases before the caller applies navigation.
-            for state in &mut self.buttons {
-                if state.stable || state.candidate {
-                    state.armed = false;
-                }
-            }
+            });
+            self.suppress_held();
         }
         batch
+    }
+
+    /// Align `pressed` A/B/X/Y levels with `page` at `now_ms`. Boot-held keys are
+    /// suppressed. On navigation retain release debounce so a bouncing key cannot
+    /// rearm on its new screen. See [page-change traces](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/control_gestures.rs).
+    fn synchronize(
+        &mut self,
+        page: ControlPage,
+        pressed: [bool; 4],
+        now_ms: u64,
+    ) {
+        let bootstrap = self.page.is_none();
+        self.page = Some(page);
+        for (state, level) in self.buttons.iter_mut().zip(pressed) {
+            if bootstrap {
+                *state = ButtonState {
+                    stable: level,
+                    candidate: level,
+                    candidate_at: now_ms,
+                    gesture: if level { Gesture::Suppressed } else { Gesture::Armed },
+                    ..ButtonState::default()
+                };
+            } else {
+                if state.stable || state.candidate || level {
+                    state.gesture = Gesture::Suppressed;
+                }
+                state.observe(level, now_ms);
+                state.press_at = now_ms;
+            }
+        }
     }
 }
 

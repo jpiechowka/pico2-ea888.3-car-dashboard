@@ -3,16 +3,27 @@ use dashboard_config::{ButtonId, ControlAction, ControlMap, RotationAction, Vali
 use embassy_sync::blocking_mutex::raw::RawMutex;
 
 use crate::backlight::Backlight;
-use crate::controls::ControlBatch;
-use crate::input_model::EncoderBatch;
+use crate::controls::{ControlBatch, bindings};
+use crate::dashboard::Overlay;
+use crate::input_model::{EncoderBatch, MAX_DELTA, MAX_PRESSES};
 use crate::input_trace::Observation;
 use crate::logging::LogStore;
 use crate::pages::Page;
 use crate::popup::Popup;
 use crate::render::FpsMode;
-use crate::view_state::ViewSelection;
+use crate::view_state::{PopupText, ViewSelection};
+use crate::warning_state::WarningFeedback;
 
 /// Bounded effects for hardware/producer adapters after one shared control transaction.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::control_session::ControlEffects;
+/// let idle = ControlEffects::default();
+/// assert!(!idle.reset_requested, "idle cannot reset statistics");
+/// assert_eq!(idle.observations, None, "no software latency claim");
+/// ```
 #[derive(Copy, Clone, Default, Debug)]
 pub struct ControlEffects {
     /// Effective page differs from transaction entry; self-navigation is a no-op.
@@ -37,36 +48,54 @@ pub struct ControlEffects {
     pub ignored: u32,
 }
 
-/// Returns `o`'s event count, at least one for malformed present observations, or zero for None.
-fn count(o: Option<Observation>) -> u32 { o.map_or(0, |o| o.events.max(1)) }
-/// Returns whether `o` has nonzero count and observation no later than acceptance.
-fn valid(o: Observation) -> bool { o.events != 0 && o.observed_us <= o.accepted_us }
-// Input sources are independently timestamped. Transaction aggregation is
-// commutative, unlike the chronological publisher's Observation::merge.
-/// Merges valid `o` into optional `target`, preserving min observation/max acceptance
-/// and checked count. Returns false without mutation for invalid input or overflow;
-/// unlike publisher merge, independent source acceptance order need not be chronological.
-fn aggregate(
-    target: &mut Option<Observation>,
-    o: Observation,
+/// Return the event count, treating a malformed present `observation` as one discard.
+/// See [missing encoder metadata](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/control_session.rs).
+fn count(observation: Option<Observation>) -> u32 { observation.map_or(0, |event| event.events.max(1)) }
+
+/// Accept a nonempty `event` only through the end of the `now_ms` bucket.
+/// Sub-millisecond input and render clocks differ in precision. See
+/// [current bucket recovery](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/control_session.rs).
+const fn timely(
+    event: Observation,
+    now_ms: u64,
 ) -> bool {
-    if !valid(o) {
-        return false;
-    }
-    if let Some(old) = target {
-        let Some(events) = old.events.checked_add(o.events) else {
-            return false;
-        };
-        old.observed_us = old.observed_us.min(o.observed_us);
-        old.accepted_us = old.accepted_us.max(o.accepted_us);
-        old.events = events;
-    } else {
-        *target = Some(o);
-    }
-    true
+    event.events != 0 && event.observed_us <= event.accepted_us && event.accepted_us.strict_div(1000) <= now_ms
+}
+
+/// Return the union of `prior` and a validated `event`, or None on event count overflow.
+/// Sources are independent, unlike the ordered publisher in [`Observation::merge`].
+/// See [reverse-order aggregation](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/control_session.rs).
+fn aggregate(
+    prior: Option<Observation>,
+    event: Observation,
+) -> Option<Observation> {
+    let Some(old) = prior else { return Some(event) };
+    Some(Observation {
+        observed_us: old.observed_us.min(event.observed_us),
+        accepted_us: old.accepted_us.max(event.accepted_us),
+        events: old.events.checked_add(event.events)?,
+    })
 }
 
 /// Render-owner controls shared by firmware and simulator; adapters own reset/ack correlation and I/O.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{default_config, validate};
+/// use dashboard_core::control_session::ControlSession;
+/// use dashboard_core::render::FpsMode;
+/// let admission = validate(default_config());
+/// assert!(admission.is_ok(), "admit stock controls");
+/// if let Ok(config) = admission {
+///     let session = ControlSession::new(&config, FpsMode::Off, true);
+///     assert_eq!(
+///         session.view_id(),
+///         config.config().boot_view,
+///         "boot selection"
+///     );
+/// }
+/// ```
 #[derive(Debug)]
 pub struct ControlSession {
     /// Current Dashboard/Debug/Logs page.
@@ -77,7 +106,7 @@ pub struct ControlSession {
     backlight: Backlight,
     /// Current optional frame-rate overlay mode.
     fps: FpsMode,
-    /// Physical unit toggle: true PSI, false bar for FollowBoost displays.
+    /// Physical unit toggle: true PSI, false bar for `FollowBoost` displays.
     boost_psi: bool,
     /// Latest button feedback with precedence over dashboard warning overlays.
     popup: Option<Popup>,
@@ -92,6 +121,26 @@ impl ControlSession {
     /// Returns Dashboard at `config`'s boot view and Full brightness, initial `fps`
     /// mode and physical `boost_psi` toggle. Caller must keep the supplied configuration
     /// compatible with the retained view identity in subsequent operations.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{default_config, validate};
+    /// use dashboard_core::control_session::ControlSession;
+    /// use dashboard_core::render::FpsMode;
+    /// let admission = validate(default_config());
+    /// assert!(admission.is_ok(), "admit stock controls");
+    /// if let Ok(config) = admission {
+    ///     let session = ControlSession::new(&config, FpsMode::Off, true);
+    ///     assert_eq!(
+    ///         session.backlight().compare(),
+    ///         10_000,
+    ///         "start at full brightness"
+    ///     );
+    /// }
+    /// ```
+    #[must_use = "retain the session for later observations"]
+    #[inline]
     pub fn new(
         config: &ValidatedConfig,
         fps: FpsMode,
@@ -111,34 +160,193 @@ impl ControlSession {
     }
 
     /// Returns the active screen.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{default_config, validate};
+    /// use dashboard_core::control_session::ControlSession;
+    /// use dashboard_core::pages::Page;
+    /// use dashboard_core::render::FpsMode;
+    /// let admission = validate(default_config());
+    /// assert!(admission.is_ok(), "admit stock controls");
+    /// if let Ok(config) = admission {
+    ///     let session = ControlSession::new(&config, FpsMode::Off, true);
+    ///     assert_eq!(session.page(), Page::Dashboard, "initial page");
+    /// }
+    /// ```
+    #[must_use = "select the active screen"]
+    #[inline]
     pub const fn page(&self) -> Page { self.page }
 
     /// Returns retained named-view selection, independent of active screen.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{default_config, validate};
+    /// use dashboard_core::control_session::ControlSession;
+    /// use dashboard_core::render::FpsMode;
+    /// let admission = validate(default_config());
+    /// assert!(admission.is_ok(), "admit stock controls");
+    /// if let Ok(config) = admission {
+    ///     let session = ControlSession::new(&config, FpsMode::Off, true);
+    ///     assert_eq!(
+    ///         session.view_selection().id(),
+    ///         session.view_id(),
+    ///         "same selected view"
+    ///     );
+    /// }
+    /// ```
+    #[must_use = "keep the retained view across screens"]
+    #[inline]
     pub const fn view_selection(&self) -> &ViewSelection { &self.views }
 
     /// Returns the retained configuration view identifier, not a positional index.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{default_config, validate};
+    /// use dashboard_core::control_session::ControlSession;
+    /// use dashboard_core::render::FpsMode;
+    /// let admission = validate(default_config());
+    /// assert!(admission.is_ok(), "admit stock controls");
+    /// if let Ok(config) = admission {
+    ///     let session = ControlSession::new(&config, FpsMode::Off, true);
+    ///     assert_eq!(session.view_id(), 1, "stock Overview ID");
+    /// }
+    /// ```
+    #[must_use = "match this identifier to the validated configuration"]
+    #[inline]
     pub const fn view_id(&self) -> u8 { self.views.id() }
 
     /// Returns brightness policy, including pending feedback/clear-frame shutdown gates.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{default_config, validate};
+    /// use dashboard_core::backlight::Brightness;
+    /// use dashboard_core::control_session::ControlSession;
+    /// use dashboard_core::render::FpsMode;
+    /// let admission = validate(default_config());
+    /// assert!(admission.is_ok(), "admit stock controls");
+    /// if let Ok(config) = admission {
+    ///     let session = ControlSession::new(&config, FpsMode::Off, true);
+    ///     assert_eq!(
+    ///         session.backlight().brightness(),
+    ///         Brightness::Full,
+    ///         "boot preset"
+    ///     );
+    /// }
+    /// ```
+    #[must_use = "inspect the current display policy"]
+    #[inline]
     pub const fn backlight(&self) -> &Backlight { &self.backlight }
 
     /// Returns exclusive policy access for adapter presentation acknowledgments and recovery.
-    pub fn backlight_mut(&mut self) -> &mut Backlight { &mut self.backlight }
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{default_config, validate};
+    /// use dashboard_core::control_session::ControlSession;
+    /// use dashboard_core::pages::Page;
+    /// use dashboard_core::render::FpsMode;
+    /// let admission = validate(default_config());
+    /// assert!(admission.is_ok(), "admit stock controls");
+    /// if let Ok(config) = admission {
+    ///     let mut session = ControlSession::new(&config, FpsMode::Off, true);
+    ///     let input = session.backlight_mut().encoder(Page::Dashboard, 0, 1, 10);
+    ///     assert!(input.press_applied, "accepted click");
+    ///     assert_eq!(session.backlight().compare(), 5_000, "dim until recovery");
+    ///     session.backlight_mut().wake_full();
+    ///     assert_eq!(session.backlight().compare(), 10_000, "wake");
+    /// }
+    /// ```
+    #[inline]
+    pub const fn backlight_mut(&mut self) -> &mut Backlight { &mut self.backlight }
 
     /// Returns current FPS text mode.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{default_config, validate};
+    /// use dashboard_core::control_session::ControlSession;
+    /// use dashboard_core::render::FpsMode;
+    /// let admission = validate(default_config());
+    /// assert!(admission.is_ok(), "admit stock controls");
+    /// if let Ok(config) = admission {
+    ///     let session = ControlSession::new(&config, FpsMode::Off, true);
+    ///     assert!(!session.fps().is_visible(), "start with FPS disabled");
+    /// }
+    /// ```
+    #[must_use = "choose the matching frame-rate text"]
+    #[inline]
     pub const fn fps(&self) -> FpsMode { self.fps }
 
     /// Returns true for the physical PSI preference, false for bar.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{default_config, validate};
+    /// use dashboard_core::control_session::ControlSession;
+    /// use dashboard_core::render::FpsMode;
+    /// let admission = validate(default_config());
+    /// assert!(admission.is_ok(), "admit stock controls");
+    /// if let Ok(config) = admission {
+    ///     let session = ControlSession::new(&config, FpsMode::Off, true);
+    ///     assert!(session.boost_psi(), "physical PSI preference");
+    /// }
+    /// ```
+    #[must_use = "apply to widgets following the physical setting"]
+    #[inline]
     pub const fn boost_psi(&self) -> bool { self.boost_psi }
 
     /// Returns current feedback without checking expiry or proving it was presented.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{default_config, validate};
+    /// use dashboard_core::control_session::ControlSession;
+    /// use dashboard_core::render::FpsMode;
+    /// let admission = validate(default_config());
+    /// assert!(admission.is_ok(), "admit stock controls");
+    /// if let Ok(config) = admission {
+    ///     let session = ControlSession::new(&config, FpsMode::Off, true);
+    ///     assert_eq!(session.popup(), None, "no feedback until input");
+    /// }
+    /// ```
+    #[must_use = "include feedback in the presented frame"]
+    #[inline]
     pub const fn popup(&self) -> Option<Popup> { self.popup }
 
     /// Returns frozen log sequence anchor, or None for live/newest log view.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{default_config, validate};
+    /// use dashboard_core::control_session::ControlSession;
+    /// use dashboard_core::render::FpsMode;
+    /// let admission = validate(default_config());
+    /// assert!(admission.is_ok(), "admit stock controls");
+    /// if let Ok(config) = admission {
+    ///     let session = ControlSession::new(&config, FpsMode::Off, true);
+    ///     assert_eq!(session.log_anchor(), None, "start at live logs");
+    /// }
+    /// ```
+    #[must_use = "scroll relative to the retained sequence"]
+    #[inline]
     pub const fn log_anchor(&self) -> Option<u64> { self.log_anchor }
 
-    /// Replaces feedback with `popup`, first applying page-specific cancellation of pending shutdown.
-    fn feedback(
+    /// Replace feedback with `popup`, cancelling pending shutdown before showing the new overlay.
+    /// See [pending Off interruption](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/control_session.rs).
+    const fn feedback(
         &mut self,
         popup: Popup,
     ) {
@@ -148,7 +356,8 @@ impl ControlSession {
 
     /// Changes to `page`, cancelling shutdown feedback and returning logs to live;
     /// retains named view, unit/FPS choices and outstanding producer reset.
-    fn navigate(
+    /// See [view round trip](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/control_session.rs).
+    const fn navigate(
         &mut self,
         page: Page,
     ) {
@@ -161,6 +370,27 @@ impl ControlSession {
     /// Expires feedback at monotonic `now_ms`, delegating brightness presentation
     /// gates. Reversed time is ignored; pending/busy warning-command feedback persists
     /// until replaced by its producer result rather than timing out.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{default_config, validate};
+    /// use dashboard_core::control_session::ControlSession;
+    /// use dashboard_core::render::FpsMode;
+    /// use dashboard_core::warning_state::WarningFeedback;
+    /// let admission = validate(default_config());
+    /// assert!(admission.is_ok(), "admit stock controls");
+    /// if let Ok(config) = admission {
+    ///     let mut session = ControlSession::new(&config, FpsMode::Off, true);
+    ///     session.warning_feedback(WarningFeedback::Busy, 1);
+    ///     session.expire_feedback(5_000);
+    ///     assert!(session.popup().is_some(), "producer still busy");
+    ///     session.warning_feedback(WarningFeedback::Accepted, 5_001);
+    ///     session.expire_feedback(8_001);
+    ///     assert_eq!(session.popup(), None, "result expired");
+    /// }
+    /// ```
+    #[inline]
     pub fn expire_feedback(
         &mut self,
         now_ms: u64,
@@ -171,10 +401,7 @@ impl ControlSession {
         self.last_ms = now_ms;
         if matches!(
             self.popup,
-            Some(Popup::Warnings(
-                _,
-                crate::warning_state::WarningFeedback::Pending | crate::warning_state::WarningFeedback::Busy
-            ))
+            Some(Popup::Warnings(_, WarningFeedback::Pending | WarningFeedback::Busy))
         ) {
             return;
         }
@@ -188,6 +415,26 @@ impl ControlSession {
     /// Accepts adapter-qualified reset acknowledgment at monotonic `now_ms`. Clears
     /// pending state and shows Reset only on Dashboard; no pending request or reversed
     /// time is ignored. Adapter must correlate generation before calling this method.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{default_config, validate};
+    /// use dashboard_core::control_session::ControlSession;
+    /// use dashboard_core::render::FpsMode;
+    /// let admission = validate(default_config());
+    /// assert!(admission.is_ok(), "admit stock controls");
+    /// if let Ok(config) = admission {
+    ///     let mut session = ControlSession::new(&config, FpsMode::Off, true);
+    ///     session.statistics_acknowledged(10);
+    ///     assert_eq!(
+    ///         session.popup(),
+    ///         None,
+    ///         "unsolicited receipt cannot confirm reset"
+    ///     );
+    /// }
+    /// ```
+    #[inline]
     pub fn statistics_acknowledged(
         &mut self,
         now_ms: u64,
@@ -204,9 +451,32 @@ impl ControlSession {
 
     /// Publishes `feedback` at monotonic `now` milliseconds only on Dashboard;
     /// reversed time is ignored. Accepted timestamps advance even on other screens.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{default_config, validate};
+    /// use dashboard_core::control_session::ControlSession;
+    /// use dashboard_core::popup::Popup;
+    /// use dashboard_core::render::FpsMode;
+    /// use dashboard_core::warning_state::WarningFeedback;
+    /// let admission = validate(default_config());
+    /// assert!(admission.is_ok(), "admit stock controls");
+    /// if let Ok(config) = admission {
+    ///     let mut session = ControlSession::new(&config, FpsMode::Off, true);
+    ///     session.warning_feedback(WarningFeedback::Pending, 5);
+    ///     session.warning_feedback(WarningFeedback::Rejected, 4);
+    ///     assert_eq!(
+    ///         session.popup(),
+    ///         Some(Popup::Warnings(5, WarningFeedback::Pending)),
+    ///         "reject reversed time"
+    ///     );
+    /// }
+    /// ```
+    #[inline]
     pub fn warning_feedback(
         &mut self,
-        feedback: crate::warning_state::WarningFeedback,
+        feedback: WarningFeedback,
         now: u64,
     ) {
         if now < self.last_ms {
@@ -218,62 +488,64 @@ impl ControlSession {
         }
     }
 
-    /// Returns the current feedback overlay, resolving selected-view text through
-    /// `config`, or None. Panics if a retained view is absent from this configuration;
-    /// validated bounded labels fit PopupText. Caller separately handles expiry and warning priority.
+    /// Resolve current feedback against `config`. Missing feedback, an absent
+    /// selected view or a label outside [`PopupText`]'s bounds returns None.
+    /// The caller handles expiration and warning priority.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{default_config, validate};
+    /// use dashboard_core::control_session::ControlSession;
+    /// use dashboard_core::render::FpsMode;
+    /// use dashboard_core::warning_state::WarningFeedback;
+    /// use dashboard_core::dashboard::Overlay;
+    /// let admission = validate(default_config());
+    /// assert!(admission.is_ok(), "admit stock controls");
+    /// if let Ok(config) = admission {
+    ///     let mut session = ControlSession::new(&config, FpsMode::Off, true);
+    ///     assert_eq!(session.overlay(&config), None, "no button feedback");
+    ///     session.warning_feedback(WarningFeedback::Rejected, 15);
+    ///     assert!(matches!(session.overlay(&config), Some(Overlay::View(label)) if label.as_str() == "ACK REJECTED"), "preserve failure reason");
+    /// }
+    /// ```
+    #[must_use = "draw only feedback available for this configuration"]
+    #[inline]
     pub fn overlay(
         &self,
         config: &ValidatedConfig,
-    ) -> Option<crate::dashboard::Overlay> {
-        use crate::dashboard::Overlay;
-        self.popup.map(|popup| {
-            match popup {
-                Popup::Reset(_) => Overlay::Reset,
-                Popup::Warnings(_, feedback) => {
-                    Overlay::View(crate::view_state::PopupText::new(feedback.label()).unwrap())
-                }
-                Popup::Fps(_) => Overlay::Fps(self.fps),
-                Popup::BoostUnit(_) => Overlay::BoostUnit(self.boost_psi),
-                Popup::Brightness(_, b) => Overlay::Brightness(b),
-                Popup::View(_) => {
-                    Overlay::View(
-                        crate::view_state::PopupText::new(
-                            &config
-                                .config()
-                                .views
-                                .iter()
-                                .find(|v| v.id == self.view_id())
-                                .expect("validated selected view")
-                                .name,
-                        )
-                        .unwrap(),
-                    )
-                }
+    ) -> Option<Overlay> {
+        Some(match self.popup? {
+            Popup::Reset(_) => Overlay::Reset,
+            Popup::Warnings(_, feedback) => Overlay::View(PopupText::new(feedback.label())?),
+            Popup::Fps(_) => Overlay::Fps(self.fps),
+            Popup::BoostUnit(_) => Overlay::BoostUnit(self.boost_psi),
+            Popup::Brightness(_, brightness) => Overlay::Brightness(brightness),
+            Popup::View(_) => {
+                let view = config.config().views.iter().find(|view| view.id == self.view_id())?;
+                Overlay::View(PopupText::new(&view.name)?)
             }
         })
     }
 
     /// Applies compatible `action` using `config` and bounded `logs` at `now`
     /// milliseconds, updating `effects`. Returns true for an applied effect, false for
-    /// incompatible/no-op actions; producer reset/ack merely set request flags.
-    fn action<M: RawMutex>(
+    /// incompatible/no-op actions. The caller handles page navigation separately.
+    /// Reset and acknowledgment set intents, as exercised by
+    /// [the action matrix](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/control_session.rs).
+    fn action<Mutex>(
         &mut self,
         config: &ValidatedConfig,
         action: ControlAction,
-        logs: &LogStore<M>,
+        logs: &LogStore<Mutex>,
         now: u64,
         effects: &mut ControlEffects,
-    ) -> bool {
+    ) -> bool
+    where
+        Mutex: RawMutex,
+    {
         if !action.allowed_on(self.page) {
             return false;
-        }
-        if let Some(destination) = action.destination(self.page) {
-            if destination == self.page {
-                return false;
-            }
-            self.navigate(destination);
-            effects.page_changed = true;
-            return true;
         }
         match action {
             ControlAction::AcknowledgeWarnings => effects.acknowledge_requested = true,
@@ -302,22 +574,10 @@ impl ControlSession {
                 self.reset_pending = true;
                 effects.reset_requested = true;
             }
-            ControlAction::CycleBrightness
-            | ControlAction::ToggleBacklight
-            | ControlAction::BrightnessUp
-            | ControlAction::BrightnessDown => {
-                let (page, delta, presses) = match action {
-                    ControlAction::CycleBrightness => (Page::Dashboard, 0, 1),
-                    ControlAction::ToggleBacklight => (Page::Debug, 0, 1),
-                    ControlAction::BrightnessUp => (Page::Debug, 1, 0),
-                    _ => (Page::Debug, -1, 0),
-                };
-                let effect = self.backlight.encoder(page, delta, presses, now);
-                if !(effect.motion_applied || effect.press_applied) {
-                    return false;
-                }
-                self.popup = effect.popup;
-            }
+            ControlAction::CycleBrightness => return self.brightness(Page::Dashboard, 0, 1, now),
+            ControlAction::ToggleBacklight => return self.brightness(Page::Debug, 0, 1, now),
+            ControlAction::BrightnessUp => return self.brightness(Page::Debug, 1, 0, now),
+            ControlAction::BrightnessDown => return self.brightness(Page::Debug, -1, 0, now),
             ControlAction::ScrollOlder | ControlAction::ScrollNewer => {
                 let old = self.log_anchor;
                 if !logs.scroll(
@@ -333,107 +593,223 @@ impl ControlSession {
                     return false;
                 }
             }
-            _ => return false,
+
+            // All real navigation has already been resolved against the entry screen.
+            ControlAction::NextScreen
+            | ControlAction::PreviousScreen
+            | ControlAction::Dashboard
+            | ControlAction::Debug
+            | ControlAction::Logs
+            | ControlAction::None => return false,
         }
         true
     }
 
-    /// All mappings and precedence use the page captured at transaction entry.
-    /// `config` resolves named views; `map` supplies page mappings; `buttons` and
-    /// `encoder` contain qualified observations; `logs` supplies bounded sequence-based
-    /// scrolling; `now_ms` is monotonic control time. Returns effects/ignored counts.
-    /// Recovery wins, then first A/B/X/Y real navigation, then encoder navigation;
-    /// otherwise actions run A/B/X/Y, rotation, clicks. Invalid/future observations,
-    /// reversed time or microsecond overflow cannot apply actions. Acceptance within
-    /// the current millisecond bucket is allowed; reset observations remain deferred.
-    pub fn apply<M: RawMutex>(
+    /// Apply `delta` detents and `presses` at `now` ms for `page`. Publish a popup only
+    /// when the backlight accepted a change. See [saturated clicks](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/control_session.rs).
+    fn brightness(
+        &mut self,
+        page: Page,
+        delta: i32,
+        presses: u8,
+        now: u64,
+    ) -> bool {
+        let effect = self.backlight.encoder(page, delta, presses, now);
+        if effect.motion_applied || effect.press_applied {
+            self.popup = effect.popup;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Consume `event` for `action` at the current admitted millisecond using `config` and `logs`.
+    /// Check count capacity before mutating state. Keep deferred reset evidence separate in `result`.
+    /// See [overflow and reversal](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/control_session.rs).
+    fn dispatch<Mutex>(
+        &mut self,
+        config: &ValidatedConfig,
+        logs: &LogStore<Mutex>,
+        action: ControlAction,
+        event: Observation,
+        result: &mut ControlEffects,
+    ) where
+        Mutex: RawMutex,
+    {
+        let reset = action == ControlAction::ResetStatistics;
+        let prior = if reset {
+            result.reset_observation
+        } else {
+            result.observations
+        };
+        if timely(event, self.last_ms)
+            && let Some(candidate) = aggregate(prior, event)
+            && self.action(config, action, logs, self.last_ms, result)
+        {
+            if reset {
+                result.reset_observation = Some(candidate);
+            } else {
+                result.observations = Some(candidate);
+            }
+        } else {
+            result.ignored = result.ignored.saturating_add(event.events.max(1));
+        }
+    }
+
+    /// Apply `rotation` to admitted `delta` detents on the captured screen using
+    /// `config` and `logs`. Return false for a disabled or unchanged target.
+    /// Record view feedback in `result`. See [view and brightness ordering](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/control_session.rs).
+    fn rotate<Mutex>(
+        &mut self,
+        config: &ValidatedConfig,
+        logs: &LogStore<Mutex>,
+        rotation: RotationAction,
+        delta: i32,
+        result: &mut ControlEffects,
+    ) -> bool
+    where
+        Mutex: RawMutex,
+    {
+        match rotation {
+            RotationAction::Views => {
+                let moved = self.views.rotate(config, self.page, delta);
+                if moved {
+                    result.view_changed = true;
+                    self.feedback(Popup::View(self.last_ms));
+                }
+                moved
+            }
+            RotationAction::Brightness => self.brightness(Page::Debug, delta, 0, self.last_ms),
+            RotationAction::Logs => {
+                let old = self.log_anchor;
+                logs.scroll(&mut self.log_anchor, delta) && old != self.log_anchor
+            }
+            RotationAction::None => false,
+        }
+    }
+
+    /// Resolve `buttons` and `encoder` under `map` on the entry page at `now_ms`.
+    ///
+    /// `config` supplies view order and `logs` provides bounded scrolling.
+    /// Return adapter intents and counts. Recovery precedes A/B/X/Y navigation
+    /// then encoder navigation. Other actions execute A/B/X/Y, motion, clicks.
+    /// A reversed or overflowing millisecond clock rejects the entire batch.
+    /// Acceptance within the current millisecond is valid. Reset effects await acknowledgment.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{ControlMap, default_config, validate};
+    /// use dashboard_core::control_session::ControlSession;
+    /// use dashboard_core::controls::ControlBatch;
+    /// use dashboard_core::input_model::EncoderBatch;
+    /// use dashboard_core::input_trace::Observation;
+    /// use dashboard_core::logging::LogStore;
+    /// use dashboard_core::render::FpsMode;
+    /// use embassy_sync::blocking_mutex::raw::NoopRawMutex;
+    /// let admission = validate(default_config());
+    /// assert!(admission.is_ok(), "admit stock controls");
+    /// if let Ok(config) = admission {
+    ///     let mut session = ControlSession::new(&config, FpsMode::Off, true);
+    ///
+    ///     let clicks = EncoderBatch {
+    ///         presses: 1,
+    ///         button: Observation::new(0, 1_500),
+    ///         ..EncoderBatch::default()
+    ///     };
+    ///     let logs = LogStore::<NoopRawMutex>::new();
+    ///     let map = ControlMap::default();
+    ///     let early = session.apply(&config, &map, ControlBatch::default(), clicks, &logs, 0);
+    ///     assert_eq!(early.ignored, 1, "future click");
+    ///     let accepted = session.apply(&config, &map, ControlBatch::default(), clicks, &logs, 1);
+    ///     assert_eq!(accepted.observations, clicks.button, "current millisecond");
+    ///     assert_eq!(session.backlight().compare(), 5_000, "one accepted click");
+    /// }
+    /// ```
+    #[inline]
+    pub fn apply<Mutex>(
         &mut self,
         config: &ValidatedConfig,
         map: &ControlMap,
         buttons: ControlBatch,
         encoder: EncoderBatch,
-        logs: &LogStore<M>,
+        logs: &LogStore<Mutex>,
         now_ms: u64,
-    ) -> ControlEffects {
+    ) -> ControlEffects
+    where
+        Mutex: RawMutex,
+    {
         let mut result = ControlEffects {
             ignored: buttons.discarded,
-            ..Default::default()
+            ..ControlEffects::default()
         };
-        let motion_count = count(encoder.motion).max(u32::from(encoder.delta != 0));
+        let motion_count = count(encoder.motion).max(u32::from(encoder.delta != 0_i32));
         let click_count = count(encoder.button).max(u32::from(encoder.presses));
-        let button_count = buttons.actions.iter().fold(count(buttons.recovery), |n, e| {
-            n.saturating_add(e.observation.events.max(1))
-        });
-        let total = button_count.saturating_add(motion_count).saturating_add(click_count);
-        if now_ms < self.last_ms {
-            result.ignored = result.ignored.saturating_add(total);
+        let encoder_count = motion_count.saturating_add(click_count);
+        let actions = buttons.actions;
+        let action_count = actions
+            .iter()
+            .fold(0_u32, |sum, event| sum.saturating_add(event.observation.events.max(1)));
+        let button_count = action_count.saturating_add(count(buttons.recovery));
+        if now_ms < self.last_ms || now_ms.checked_mul(1000).is_none() {
+            result.ignored = result
+                .ignored
+                .saturating_add(button_count)
+                .saturating_add(encoder_count);
             return result;
         }
-        let Some(_) = now_ms.checked_mul(1000) else {
-            result.ignored = result.ignored.saturating_add(total);
-            return result;
-        };
-        // The caller supplies a millisecond bucket, while producers retain
-        // microsecond precision. All instants within this bucket are eligible.
-        let valid_before = |o: Observation| valid(o) && o.accepted_us / 1000 <= now_ms;
         self.last_ms = now_ms;
-        if let Some(o) = buttons.recovery
-            && valid_before(o)
-        {
+        if let Some(recovery) = buttons.recovery.filter(|event| timely(*event, now_ms)) {
             result.page_changed = self.page != Page::Dashboard;
             self.navigate(Page::Dashboard);
             self.backlight.wake_full();
             result.recovered = true;
-            result.observations = Some(o);
-            let discarded = buttons
-                .actions
-                .iter()
-                .fold(0u32, |n, e| n.saturating_add(e.observation.events.max(1)));
+            result.observations = Some(recovery);
             result.ignored = result
                 .ignored
-                .saturating_add(discarded)
-                .saturating_add(motion_count)
-                .saturating_add(click_count);
+                .saturating_add(action_count)
+                .saturating_add(encoder_count);
             return result;
         }
         let page = self.page;
-        let click = map.screens[page.index()].encoder_click;
-        let click_valid = encoder.presses > 0
-            && encoder.presses <= 8
-            && encoder
-                .button
-                .is_some_and(|o| valid_before(o) && o.events == u32::from(encoder.presses))
-            && click.allowed_on(page);
-        // Button index order is explicit even for manually constructed batches.
-        let transition = ButtonId::ALL.iter().find_map(|id| {
-            buttons.actions.iter().find(|e| {
-                e.button == *id && valid_before(e.observation) && e.action.destination(page).is_some_and(|p| p != page)
-            })
-        });
-        if let Some(event) = transition {
-            self.navigate(event.action.destination(page).unwrap());
-            result.page_changed = true;
-            result.observations = Some(event.observation);
-            let discarded = buttons
-                .actions
+        let screen = bindings(map, page);
+        // Stable ordering also covers hand-built batches and duplicate keys.
+        let ordered = ButtonId::ALL.into_iter().flat_map(|button| {
+            actions
                 .iter()
-                .filter(|e| !core::ptr::eq(*e, event))
-                .fold(count(buttons.recovery), |n, e| {
-                    n.saturating_add(e.observation.events.max(1))
-                });
-            result.ignored = result
-                .ignored
-                .saturating_add(discarded)
-                .saturating_add(motion_count)
-                .saturating_add(click_count);
-            return result;
-        }
-        if click_valid && let Some(destination) = click.destination(page).filter(|p| *p != page) {
+                .enumerate()
+                .filter(move |&(_, event)| event.button == button)
+        });
+        if let Some((selected, destination, observed)) = ordered.clone().find_map(|(index, event)| {
+            let target = event.action.destination(page)?;
+            (target != page && timely(event.observation, now_ms)).then_some((index, target, event.observation))
+        }) {
             self.navigate(destination);
             result.page_changed = true;
-            let mut o = encoder.button.unwrap();
-            o.events = 1;
-            result.observations = Some(o);
+            result.observations = Some(observed);
+            // Adding the rejected counts individually avoids subtracting from a saturated total.
+            result.ignored = actions.iter().enumerate().filter(|&(index, _)| index != selected).fold(
+                result
+                    .ignored
+                    .saturating_add(count(buttons.recovery))
+                    .saturating_add(encoder_count),
+                |sum, (_, event)| sum.saturating_add(event.observation.events.max(1)),
+            );
+            return result;
+        }
+        let click = screen.encoder_click;
+        let click_event = encoder.button.filter(|event| {
+            (1..=MAX_PRESSES).contains(&encoder.presses)
+                && timely(*event, now_ms)
+                && event.events == u32::from(encoder.presses)
+                && click.allowed_on(page)
+        });
+        if let Some(event) = click_event
+            && let Some(target) = click.destination(page).filter(|target| *target != page)
+        {
+            self.navigate(target);
+            result.page_changed = true;
+            result.observations = Some(Observation { events: 1, ..event });
             result.ignored = result
                 .ignored
                 .saturating_add(button_count)
@@ -442,84 +818,24 @@ impl ControlSession {
             return result;
         }
         result.ignored = result.ignored.saturating_add(count(buttons.recovery));
-        for id in ButtonId::ALL {
-            for e in buttons.actions.iter().filter(|e| e.button == id) {
-                let target = if e.action == ControlAction::ResetStatistics {
-                    &mut result.reset_observation
-                } else {
-                    &mut result.observations
-                };
-                let mut candidate = *target;
-                if valid_before(e.observation)
-                    && aggregate(&mut candidate, e.observation)
-                    && self.action(config, e.action, logs, now_ms, &mut result)
-                {
-                    if e.action == ControlAction::ResetStatistics {
-                        result.reset_observation = candidate;
-                    } else {
-                        result.observations = candidate;
-                    }
-                } else {
-                    result.ignored = result.ignored.saturating_add(e.observation.events.max(1));
-                }
-            }
+        for (_, event) in ordered {
+            self.dispatch(config, logs, event.action, event.observation, &mut result);
         }
-        let rotation = map.screens[page.index()].encoder_rotation;
-        let mut candidate = result.observations;
-        let motion_valid = encoder.delta != 0
-            && (-128..=128).contains(&encoder.delta)
+        let rotation = screen.encoder_rotation;
+        if encoder.delta != 0_i32
+            && (-MAX_DELTA..=MAX_DELTA).contains(&encoder.delta)
             && rotation.allowed_on(page)
-            && encoder
-                .motion
-                .is_some_and(|o| valid_before(o) && aggregate(&mut candidate, o));
-        let mut changed = false;
-        if motion_valid {
-            changed = match rotation {
-                RotationAction::Views => {
-                    let changed = self.views.rotate(config, page, encoder.delta);
-                    if changed {
-                        result.view_changed = true;
-                        self.feedback(Popup::View(now_ms));
-                    }
-                    changed
-                }
-                RotationAction::Brightness => {
-                    let e = self.backlight.encoder(Page::Debug, encoder.delta, 0, now_ms);
-                    if e.motion_applied {
-                        self.popup = e.popup;
-                    }
-                    e.motion_applied
-                }
-                RotationAction::Logs => {
-                    let old = self.log_anchor;
-                    logs.scroll(&mut self.log_anchor, encoder.delta) && old != self.log_anchor
-                }
-                RotationAction::None => false,
-            };
-        }
-        if changed {
-            result.observations = candidate;
+            && let Some(motion) = encoder.motion.filter(|event| timely(*event, now_ms))
+            && let Some(candidate) = aggregate(result.observations, motion)
+            && self.rotate(config, logs, rotation, encoder.delta, &mut result)
+        {
+            result.observations = Some(candidate);
         } else {
             result.ignored = result.ignored.saturating_add(motion_count);
         }
-        if click_valid {
-            let mut o = encoder.button.unwrap();
-            o.events = 1;
+        if let Some(event) = click_event {
             for _ in 0..encoder.presses {
-                let mut candidate = if click == ControlAction::ResetStatistics {
-                    result.reset_observation
-                } else {
-                    result.observations
-                };
-                if aggregate(&mut candidate, o) && self.action(config, click, logs, now_ms, &mut result) {
-                    if click == ControlAction::ResetStatistics {
-                        result.reset_observation = candidate;
-                    } else {
-                        result.observations = candidate;
-                    }
-                } else {
-                    result.ignored = result.ignored.saturating_add(1);
-                }
+                self.dispatch(config, logs, click, Observation { events: 1, ..event }, &mut result);
             }
         } else {
             result.ignored = result.ignored.saturating_add(click_count);

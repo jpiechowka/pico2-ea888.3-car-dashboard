@@ -26,12 +26,12 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use crate::input_trace::Observation;
 
 /// Maximum absolute admitted/pending encoder detents per batch.
-const MAX_DELTA: i32 = 128;
+pub(crate) const MAX_DELTA: i32 = 128;
 /// Maximum queued debounced clicks before subsequent presses are counted dropped.
-const MAX_PRESSES: u8 = 8;
-/// Stable candidate interval in milliseconds for both press and release.
-const DEBOUNCE_MS: u64 = 50;
-/// `DeferredButton` hold threshold in milliseconds from accepted press; configurable controls use their own policy.
+pub(crate) const MAX_PRESSES: u8 = 8;
+/// Stable candidate interval in milliseconds for onboard and encoder press and release.
+pub(crate) const DEBOUNCE_MS: u64 = 50;
+/// Two-second hold from accepted press for `DeferredButton`, or from the first debounced press candidate for Y.
 pub const BUTTON_HOLD_MS: u64 = 2000;
 
 /// Returns whether `hw_id` is SAMD09 0x55 and big-endian `version` has product 4991

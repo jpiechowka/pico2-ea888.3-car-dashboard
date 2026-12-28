@@ -1090,3 +1090,20 @@ fn warning_feedback_remains_pending_until_result_and_never_confirms_reset() {
     s.statistics_acknowledged(23002);
     assert!(s.popup().is_none());
 }
+
+/// Replacing two views with the stock one cannot render the absent view's stale label.
+#[test]
+fn view_feedback_does_not_panic_or_relabel_an_absent_view() {
+    let two = multi_config();
+    let mut session = ControlSession::new(&two, FpsMode::Off, false);
+    assert!(
+        apply_action(&mut session, &two, ControlAction::NextView, 1).view_changed,
+        "select second"
+    );
+    assert_eq!(session.view_id(), 9, "retain selected view identity");
+    assert_eq!(session.overlay(&config()), None, "no label for the missing view");
+    assert!(
+        session.overlay(&two).is_some(),
+        "original configuration still resolves the view"
+    );
+}
