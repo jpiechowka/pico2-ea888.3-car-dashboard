@@ -707,7 +707,9 @@ mod tests {
         create_exclusive,
         history,
     };
-    use crate::fixture_checks::{Checked as _, check, check_eq};
+    #[cfg(windows)]
+    use crate::fixture_checks::check;
+    use crate::fixture_checks::{Checked as _, check_eq};
     #[test]
     /// Acknowledged generations recover coherently, with history capacity reclaimed only by explicit owned cleanup.
     ///
