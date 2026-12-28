@@ -150,7 +150,15 @@ another framebuffer. Boot validation is incremental, yielding between bounded
 chunks, with a separate 250 ms readiness deadline. Invalid assets exit startup.
 Per-frame CRC is also checked during rendering before submission.
 
+The converter resizes once per sampled source interval and coalesces identical
+neighboring frames. Compressed payloads request release of spare capacity before retention.
+The serialization limit covers the file. Decoded source pixels, a previous
+native frame, encoder scratch and the output buffer also use host or browser memory.
+
 Set `DASHBOARD_STARTUP_ASSET` to the EASA file when the EASP selects Custom.
+Both startup inputs must name regular files. Requested and resolved paths must
+be nonempty Unicode without control characters because Cargo tracks them as
+single-line directives. Keep those files and their paths stable during builds.
 Custom without an asset, procedural profiles with an asset, and assets whose
 geometry differs from the effective Splash orientation fail the build. The build
 resolves inheritance from the prepared dashboard configuration before embedding.

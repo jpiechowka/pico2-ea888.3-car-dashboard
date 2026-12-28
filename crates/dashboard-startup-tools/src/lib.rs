@@ -49,13 +49,15 @@ mod encode;
 mod gif_source;
 mod png_source;
 mod preflight;
+use core::error::Error;
 use core::fmt::{self, Debug, Formatter};
 
+use dashboard_config::Geometry;
 use serde::{Deserialize, Serialize};
 /// Maximum compressed input bytes, checked before source parsing or decoder creation.
 pub const MAX_SOURCE_BYTES: usize = 8 * 1024 * 1024;
 /// Maximum pixels in a PNG or GIF logical canvas and each GIF frame rectangle.
-pub const MAX_PIXELS: usize = 1_048_576;
+pub const MAX_PIXELS: usize = 0x0010_0000;
 /// Maximum nonzero source dimension, in pixels; the area limit also applies.
 pub const MAX_SIDE: u32 = 4096;
 /// Maximum GIF images or sprite cells, including frames outside the selected clip.
@@ -222,7 +224,7 @@ pub struct Sheet {
 #[serde(deny_unknown_fields)]
 pub struct Options {
     /// Output dimensions/stride; both geometries contain exactly 76,800 pixels.
-    pub geometry: dashboard_config::Geometry,
+    pub geometry: Geometry,
     /// Selected source decoder and optional sprite interpretation.
     pub kind: SourceKind,
     /// Resize/crop policy applied before RGB565 quantization.
@@ -236,7 +238,7 @@ pub struct Options {
     /// Exclusive requested end in milliseconds, at most 60,000 and 10,000 after start.
     /// Conversion clamps this to source duration; clips below 34 ms are extended in output.
     pub trim_end_ms: u32,
-    /// Required nonzero grid for SpriteSheet; PNG and GIF conversion reject `Some`.
+    /// Required nonzero grid for `SpriteSheet`; PNG and GIF conversion reject `Some`.
     pub sheet: Option<Sheet>,
     /// GIF-only canvas/disposal background; ignored for PNG and sprite sources.
     pub gif_background: GifBackground,
@@ -283,7 +285,7 @@ impl Options {
         if self.kind == SourceKind::SpriteSheet
             && self
                 .sheet
-                .is_none_or(|s| s.columns == 0 || s.rows == 0 || s.frame_ms == 0)
+                .is_none_or(|sheet| sheet.columns == 0 || sheet.rows == 0 || sheet.frame_ms == 0)
         {
             return Err(ConvertError::Options);
         }
@@ -295,9 +297,10 @@ impl Default for Options {
     /// no grid and logical GIF background. A still PNG clamps to its 1000 ms source duration.
     ///
     /// [`default_options_and_error_messages`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-startup-tools/tests/conversion.rs) checks the initial recipe.
+    #[inline]
     fn default() -> Self {
         Self {
-            geometry: dashboard_config::Geometry::Landscape,
+            geometry: Geometry::Landscape,
             kind: SourceKind::Png,
             fit: Fit::Contain,
             matte_rgb: [0; 3],
@@ -357,11 +360,12 @@ impl fmt::Display for ConvertError {
     ///
     /// Propagates an output failure. A truncated signature gives the stable diagnosis tested in
     /// [`default_options_and_error_messages`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-startup-tools/tests/conversion.rs).
+    #[inline]
     fn fmt(
         &self,
         f: &mut Formatter<'_>,
     ) -> fmt::Result {
-        f.write_str(match self {
+        f.write_str(match *self {
             Self::SourceLimit => "Source exceeds 8 MiB",
             Self::Dimensions => "Image exceeds 4096 per side or 1048576 pixels",
             Self::Frames => "Source exceeds 300 frames or 32 million decoded pixels",
@@ -376,7 +380,7 @@ impl fmt::Display for ConvertError {
         })
     }
 }
-impl std::error::Error for ConvertError {}
+impl Error for ConvertError {}
 /// Validated output and bounded source facts; original bytes and options are retained by callers.
 ///
 /// # Examples
@@ -432,19 +436,19 @@ pub struct Converted {
     pub trim_end_ms: u32,
 }
 impl Debug for Converted {
-    /// Write source metadata and encoded byte count to `formatter`. Omit the artwork payload.
+    /// Write source metadata and encoded byte count to `f`. Omit the artwork payload.
     ///
     /// A two-frame conversion stays under 256 diagnostic bytes in [`debug_summary_omits_artwork_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-startup-tools/tests/conversion.rs).
     ///
     /// # Errors
     ///
     /// Return a write error if the sink cannot accept the complete conversion summary.
+    #[inline]
     fn fmt(
         &self,
-        formatter: &mut Formatter<'_>,
+        f: &mut Formatter<'_>,
     ) -> fmt::Result {
-        formatter
-            .debug_struct("Converted")
+        f.debug_struct("Converted")
             .field("asset_bytes", &self.asset.len())
             .field("source_width", &self.source_width)
             .field("source_height", &self.source_height)
@@ -498,7 +502,50 @@ pub fn convert(
     }
     options.validate()?;
     match options.kind {
-        SourceKind::Gif => gif_source::convert(source, options),
-        SourceKind::Png | SourceKind::SpriteSheet => png_source::convert(source, options),
+        SourceKind::Gif if options.sheet.is_some() => Err(ConvertError::Options),
+        SourceKind::Gif => GifInfo::try_from(source)?.convert_gif(source, options),
+        SourceKind::Png | SourceKind::SpriteSheet => Dimensions::try_from(source)?.convert_png(source, options),
     }
+}
+
+/// Source extent and the pixel count used for allocation or cumulative GIF admission.
+struct Dimensions {
+    /// Nonzero image width in pixels, at most `MAX_SIDE`.
+    width: u32,
+    /// Nonzero image height in pixels, at most `MAX_SIDE`.
+    height: u32,
+    /// Checked product of both sides, at most `MAX_PIXELS`.
+    pixels: usize,
+}
+
+/// Properties of a complete GIF stream. Each delay corresponds to one image block.
+struct GifInfo {
+    /// Validated logical screen size and allocation area.
+    canvas: Dimensions,
+    /// Image delays in milliseconds. Missing and zero delays normalize to 100 ms.
+    durations: Vec<u32>,
+    /// Checked sum of normalized delays, at most 60,000 ms.
+    total: u32,
+    /// Explicit zero-delay controls, excluding absent controls.
+    zero: u16,
+}
+
+/// Append-only converted animation builder; discard it after any `emit` error.
+struct Output {
+    /// Immutable native output shape/stride, captured from admitted options.
+    geometry: Geometry,
+    /// Relative exclusive end milliseconds, encoding tag (0 raw/1 RLE), owned payload per frame.
+    frames: Vec<(u32, u8, Vec<u8>)>,
+    /// Last emitted full RGB565 frame for adjacent identical-frame coalescing; initially empty.
+    previous: Vec<u8>,
+    /// Header, table and payload byte budget; may have advanced before an `emit` error.
+    bytes: usize,
+    /// Absolute source time in milliseconds of the next sample, monotonically advancing to end.
+    next: u32,
+    /// Exclusive absolute source end, clamped to source duration.
+    end: u32,
+    /// Absolute source clip start; serialized frame deadlines subtract this value.
+    start: u32,
+    /// Integer sample step floor(1000 / admitted fps), 50..=1000 ms.
+    step: u32,
 }

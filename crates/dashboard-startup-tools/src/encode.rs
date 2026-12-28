@@ -1,27 +1,20 @@
 //! Integer resampling, alpha flattening and native asset serialization shared by PNG/GIF.
 use dashboard_config::Geometry;
-use dashboard_config::startup_asset::*;
+use dashboard_config::startup_asset::{
+    Asset,
+    ENTRY_BYTES,
+    FRAME_BYTES,
+    HEADER_BYTES,
+    MAGIC,
+    MAX_ASSET_BYTES,
+    MAX_FRAMES,
+    MIN_FRAME_MS,
+    VERSION,
+    asset_crc32,
+    crc32,
+};
 
-use crate::{ConvertError as Error, Fit, Options};
-/// Append-only converted animation builder; discard it after any `emit` error.
-pub(super) struct Output {
-    /// Immutable native output shape/stride, captured from admitted options.
-    geometry: Geometry,
-    /// Relative exclusive end milliseconds, encoding tag (0 raw/1 RLE), owned payload per frame.
-    frames: Vec<(u32, u8, Vec<u8>)>,
-    /// Last emitted full RGB565 frame for adjacent identical-frame coalescing; initially empty.
-    previous: Vec<u8>,
-    /// Header, table and payload byte budget; may have advanced before an `emit` error.
-    bytes: usize,
-    /// Absolute source time in milliseconds of the next sample, monotonically advancing to end.
-    next: u32,
-    /// Exclusive absolute source end, clamped to source duration.
-    pub(super) end: u32,
-    /// Absolute source clip start; serialized frame deadlines subtract this value.
-    start: u32,
-    /// Integer sample step floor(1000 / admitted fps), 50..=1000 ms.
-    step: u32,
-}
+use crate::{ConvertError as Error, Fit, Options, Output};
 impl Output {
     /// Return an empty builder for validated `options` and source duration `total` in milliseconds.
     ///
@@ -53,9 +46,9 @@ impl Output {
         })
     }
 
-    /// Sample straight-alpha `rgba` (exactly `w` × `h` × 4 bytes) until exclusive `source_end` ms.
+    /// Sample straight-alpha `rgba` (exactly `width` × `height` pixels) until exclusive `source_end` ms.
     ///
-    /// `w`/`h` must be nonzero admitted dimensions; `options` must retain this builder's geometry
+    /// `width`/`height` must be nonzero admitted dimensions; `options` must retain this builder's geometry
     /// and rate. Source images arrive in timeline order. Return `Ok(())` if no sample is due.
     /// Resize with the recipe, coalesce adjacent identical pixels and merge final intervals below
     /// 34 ms. A one-ms clip becomes one 34 ms frame in
@@ -63,42 +56,52 @@ impl Output {
     ///
     /// # Errors
     ///
+    /// Return `Dimensions` for invalid source shapes or `Timeline` for overflow.
     /// Return `AssetLimit` or `Frames` when output exceeds the shared bounds.
+    /// A malformed internal RGB565 frame returns `Asset`.
     /// Earlier frames/budgets may already be changed on error; discard the builder rather than retry.
     pub(super) fn emit(
         &mut self,
-        rgba: &[u8],
-        w: usize,
-        h: usize,
+        rgba: &[[u8; 4]],
+        width: usize,
+        height: usize,
         options: &Options,
         source_end: u32,
     ) -> Result<(), Error> {
-        while self.next < source_end && self.next < self.end {
-            let mut end = (self.next + self.step).min(self.end);
-            if self.end - end < MIN_FRAME_MS {
-                end = self.end;
-            }
-            let relative_end = (end - self.start).max(MIN_FRAME_MS);
-            let raw = resize(rgba, w, h, options);
-            if let Some(last) = self.frames.last_mut().filter(|_| raw == self.previous) {
-                last.0 = relative_end;
-            } else {
-                let encoded = encode_frame(&raw, self.geometry);
-                let encoding = if encoded.len() < raw.len() { 1 } else { 0 };
-                let payload = if encoding == 1 { encoded } else { raw.clone() };
-                self.bytes = self
-                    .bytes
-                    .checked_add(ENTRY_BYTES + payload.len())
-                    .filter(|n| *n <= MAX_ASSET_BYTES)
-                    .ok_or(Error::AssetLimit)?;
-                if self.frames.len() >= MAX_FRAMES {
-                    return Err(Error::Frames);
-                }
-                self.frames.push((relative_end, encoding, payload));
-                self.previous = raw;
-            }
-            self.next = end;
+        if self.next >= source_end.min(self.end) {
+            return Ok(());
         }
+        // Every sample in this source interval sees identical pixels. Resize only once.
+        while self.next < source_end && self.next < self.end {
+            let end = self.next.checked_add(self.step).ok_or(Error::Timeline)?.min(self.end);
+            self.next = if self.end.abs_diff(end) < MIN_FRAME_MS {
+                self.end
+            } else {
+                end
+            };
+        }
+        let relative_end = self
+            .next
+            .checked_sub(self.start)
+            .ok_or(Error::Timeline)?
+            .max(MIN_FRAME_MS);
+        let raw = resize(rgba, width, height, options)?;
+        if let Some(last) = self.frames.last_mut().filter(|_| raw == self.previous) {
+            last.0 = relative_end;
+            return Ok(());
+        }
+        if self.frames.len() >= MAX_FRAMES {
+            return Err(Error::Frames);
+        }
+        let (encoding, payload) = encode_frame(&raw, self.geometry)?;
+        self.bytes = self
+            .bytes
+            .checked_add(ENTRY_BYTES)
+            .and_then(|size| size.checked_add(payload.len()))
+            .filter(|size| *size <= MAX_ASSET_BYTES)
+            .ok_or(Error::AssetLimit)?;
+        self.frames.push((relative_end, encoding, payload));
+        self.previous = raw;
         Ok(())
     }
 
@@ -110,34 +113,59 @@ impl Output {
     ///
     /// # Errors
     ///
-    /// Empty output returns `Timeline`, unrepresentable counts return `Frames` and an
-    /// invalid container or mismatched geometry, frame count or duration returns `Asset`.
+    /// Empty output returns `Timeline`, unrepresentable counts return `Frames` and unrepresentable offsets return
+    /// `AssetLimit`. An invalid container or mismatched geometry, frame count or duration returns `Asset`.
     pub(super) fn finish(self) -> Result<Vec<u8>, Error> {
         let cycle = self.frames.last().ok_or(Error::Timeline)?.0;
         let count = self.frames.len();
-        let table_end = HEADER_BYTES + count * ENTRY_BYTES;
+        let mut offset = count
+            .checked_mul(ENTRY_BYTES)
+            .and_then(|table| HEADER_BYTES.checked_add(table))
+            .ok_or(Error::AssetLimit)?;
         let mut out = Vec::with_capacity(self.bytes);
-        out.resize(table_end, 0);
-        out[..8].copy_from_slice(MAGIC);
-        put16(&mut out, 8, VERSION);
-        put16(&mut out, 10, 32);
-        put32(&mut out, 12, self.bytes as u32);
-        put16(&mut out, 16, self.geometry.width());
-        put16(&mut out, 18, self.geometry.height());
-        put16(&mut out, 20, u16::try_from(count).map_err(|_overflow| Error::Frames)?);
-        put32(&mut out, 24, cycle);
-        for (index, (end, encoding, payload)) in self.frames.into_iter().enumerate() {
-            let at = HEADER_BYTES + index * ENTRY_BYTES;
-            let offset = out.len() as u32;
-            put32(&mut out, at, end);
-            put32(&mut out, at + 4, offset);
-            put32(&mut out, at + 8, payload.len() as u32);
-            put32(&mut out, at + 12, crc32(&payload));
-            out[at + 16] = encoding;
+        out.extend_from_slice(MAGIC);
+        out.extend_from_slice(&VERSION.to_le_bytes());
+        out.extend_from_slice(
+            &u16::try_from(HEADER_BYTES)
+                .map_err(|_overflow| Error::Asset)?
+                .to_le_bytes(),
+        );
+        out.extend_from_slice(
+            &u32::try_from(self.bytes)
+                .map_err(|_overflow| Error::AssetLimit)?
+                .to_le_bytes(),
+        );
+        out.extend_from_slice(&self.geometry.width().to_le_bytes());
+        out.extend_from_slice(&self.geometry.height().to_le_bytes());
+        out.extend_from_slice(&u16::try_from(count).map_err(|_overflow| Error::Frames)?.to_le_bytes());
+        out.extend_from_slice(&[0; 2]);
+        out.extend_from_slice(&cycle.to_le_bytes());
+        out.extend_from_slice(&[0; 4]);
+        for frame in &self.frames {
+            let (end, encoding, payload) = (frame.0, frame.1, &frame.2);
+            out.extend_from_slice(&end.to_le_bytes());
+            out.extend_from_slice(
+                &u32::try_from(offset)
+                    .map_err(|_overflow| Error::AssetLimit)?
+                    .to_le_bytes(),
+            );
+            out.extend_from_slice(
+                &u32::try_from(payload.len())
+                    .map_err(|_overflow| Error::AssetLimit)?
+                    .to_le_bytes(),
+            );
+            out.extend_from_slice(&crc32(payload).to_le_bytes());
+            out.push(encoding);
+            out.extend_from_slice(&[0; 3]);
+            offset = offset.checked_add(payload.len()).ok_or(Error::AssetLimit)?;
+        }
+        for (_, _, payload) in self.frames {
             out.extend(payload);
         }
         let crc = asset_crc32(&out).ok_or(Error::Asset)?;
-        put32(&mut out, 28, crc);
+        out.get_mut(28..32)
+            .ok_or(Error::Asset)?
+            .copy_from_slice(&crc.to_le_bytes());
         let parsed = Asset::parse(&out).map_err(|_invalid| Error::Asset)?;
         if parsed.geometry() != self.geometry || parsed.frame_count() != count || parsed.cycle_ms() != cycle {
             return Err(Error::Asset);
@@ -145,135 +173,308 @@ impl Output {
         Ok(out)
     }
 }
-/// Store `v` little-endian at byte offset `at` in `b`.
-///
-/// Offset eight carries the format version in [`conversion_emits_current_native_asset_format`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-startup-tools/tests/conversion.rs).
-///
-/// # Panics
-///
-/// Panics if fewer than two bytes are available at the admitted offset.
-fn put16(
-    b: &mut [u8],
-    at: usize,
-    v: u16,
-) {
-    b[at..at + 2].copy_from_slice(&v.to_le_bytes());
-}
-/// Store `v` little-endian at byte offset `at` in `b`.
-///
-/// Offset 24 carries a 200 ms cycle in [`gif_resampling_and_loop_seeks`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-startup-tools/tests/conversion.rs).
-///
-/// # Panics
-///
-/// Panics if fewer than four bytes are available at the admitted offset.
-fn put32(
-    b: &mut [u8],
-    at: usize,
-    v: u32,
-) {
-    b[at..at + 4].copy_from_slice(&v.to_le_bytes());
-}
 /// Return row-local RLE for a complete big-endian RGB565 `raw` frame in `geometry`.
 ///
 /// A portrait checkerboard falls back to raw bytes in [`raw_fallback_preserves_native_portrait_stride`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-startup-tools/tests/conversion.rs).
 ///
 /// Control words are little-endian run-minus-one; repeat runs need at least two pixels.
-/// Fall back to an owned raw copy as soon as RLE is not smaller. Caller guarantees the exact
-/// native frame length/stride; this encoder is not an admission boundary for arbitrary bytes.
+/// Return tag zero and a raw copy when compression does not reduce size. Tag one
+/// requests release of spare staging capacity before the builder retains the payload.
+/// An allocator may keep more bytes than requested by `Vec::shrink_to_fit`.
+///
+/// # Errors
+///
+/// Return `Asset` for a malformed native frame, stride or run length.
 fn encode_frame(
     raw: &[u8],
     geometry: Geometry,
-) -> Vec<u8> {
-    let width = usize::from(geometry.width());
+) -> Result<(u8, Vec<u8>), Error> {
+    let (pixels, tail) = raw.as_chunks::<2>();
+    let rows = pixels.chunks_exact(usize::from(geometry.width()));
+    if raw.len() != FRAME_BYTES
+        || !tail.is_empty()
+        || !rows.remainder().is_empty()
+        || rows.len() != usize::from(geometry.height())
+    {
+        return Err(Error::Asset);
+    }
     let mut out = Vec::with_capacity(FRAME_BYTES);
-    for row in raw.chunks_exact(width * 2) {
-        let mut x = 0;
-        while x < width {
-            let mut run = 1;
-            while x + run < width && row[x * 2..x * 2 + 2] == row[(x + run) * 2..(x + run) * 2 + 2] {
-                run += 1;
-            }
-            if run >= 2 {
-                out.extend_from_slice(&(0x8000 | (run as u16 - 1)).to_le_bytes());
-                out.extend_from_slice(&row[x * 2..x * 2 + 2]);
-                x += run;
+    for mut row in rows {
+        while let Some(first) = row.first() {
+            let repeated = row.iter().take_while(|pixel| **pixel == *first).count();
+            let (length, flag) = if repeated > 1 {
+                (repeated, 0x8000_u16)
             } else {
-                let start = x;
-                x += 1;
-                while x < width {
-                    if x + 1 < width && row[x * 2..x * 2 + 2] == row[(x + 1) * 2..(x + 1) * 2 + 2] {
-                        break;
-                    }
-                    x += 1;
-                }
-                out.extend_from_slice(&(x as u16 - start as u16 - 1).to_le_bytes());
-                out.extend_from_slice(&row[start * 2..x * 2]);
+                (
+                    row.array_windows::<2>()
+                        .position(|&[left, right]| left == right)
+                        .unwrap_or(row.len()),
+                    0_u16,
+                )
+            };
+            let (packet, rest) = row.split_at_checked(length).ok_or(Error::Asset)?;
+            let control = u16::try_from(length)
+                .map_err(|_overflow| Error::Asset)?
+                .checked_sub(1)
+                .ok_or(Error::Asset)?
+                | flag;
+            let data = if repeated > 1 {
+                first.as_slice()
+            } else {
+                packet.as_flattened()
+            };
+            if out
+                .len()
+                .checked_add(2)
+                .and_then(|size| size.checked_add(data.len()))
+                .is_none_or(|size| size >= FRAME_BYTES)
+            {
+                return Ok((0, raw.to_vec()));
             }
-            if out.len() >= FRAME_BYTES {
-                return raw.to_vec();
-            }
+            out.extend_from_slice(&control.to_le_bytes());
+            out.extend_from_slice(data);
+            row = rest;
         }
     }
-    out
+    out.shrink_to_fit();
+    Ok((1, out))
 }
-/// Return one native big-endian RGB565 frame from straight-alpha `rgba`, dimensions `w`/`h`, recipe `o`.
+
+/// Map `screen` display pixels onto `source` pixels after scaling to `scaled`.
 ///
-/// Four stripes yield centered crops or matte bands in
+/// The trailing side gets the odd pixel. Two pixels on five display columns
+/// leave one matte column on the left and two on the right in
+/// [`odd_margins_and_invalid_shapes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-startup-tools/src/encode.rs).
+///
+/// # Errors
+///
+/// Return `Dimensions` on an empty scale or coordinate overflow.
+fn axis(
+    screen: usize,
+    source: usize,
+    scaled: usize,
+) -> Result<Vec<Option<usize>>, Error> {
+    if scaled == 0 || source == 0 {
+        return Err(Error::Dimensions);
+    }
+    let margin = screen.abs_diff(scaled).midpoint(0);
+    (0..screen)
+        .map(|coord| {
+            let local = if scaled > screen {
+                coord.checked_add(margin).ok_or(Error::Dimensions)?
+            } else if let Some(local) = coord.checked_sub(margin).filter(|value| *value < scaled) {
+                local
+            } else {
+                return Ok(None);
+            };
+            let index = local
+                .checked_mul(source)
+                .and_then(|value| value.checked_div(scaled))
+                .ok_or(Error::Dimensions)?;
+            Ok(Some(index))
+        })
+        .collect()
+}
+
+/// Round `foreground` over `matte` with byte opacity `alpha` in the encoded color space.
+///
+/// Half-red over blue yields red 128 and blue 127 in
+/// [`png_alpha_matte_and_determinism`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-startup-tools/tests/conversion.rs).
+///
+/// # Errors
+///
+/// Return `Dimensions` if a channel cannot fit a byte. Complementary weights bound the numerator to 65,152.
+fn blend(
+    foreground: u8,
+    matte: u8,
+    alpha: u8,
+) -> Result<u8, Error> {
+    let weighted = u16::from(foreground)
+        .checked_mul(u16::from(alpha))
+        .ok_or(Error::Dimensions)?;
+    let background = u16::from(matte)
+        .checked_mul(u16::from(!alpha))
+        .ok_or(Error::Dimensions)?;
+    let rounded = weighted
+        .checked_add(background)
+        .and_then(|value| value.checked_add(127))
+        .and_then(|value| value.checked_div(255))
+        .ok_or(Error::Dimensions)?;
+    u8::try_from(rounded).map_err(|_overflow| Error::Dimensions)
+}
+
+/// Return one native big-endian RGB565 frame for `rgba` of size `source_width` × `source_height`.
+///
+/// Four stripes yield centered crops or matte bands under the three `options` fit modes in
 /// [`fit_modes_center_letterboxing_crop_and_preserve_every_pixel`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-startup-tools/tests/conversion.rs).
+/// Use integer nearest-neighbor sampling and rounded quantization without gamma correction.
 ///
-/// Caller guarantees nonzero admitted dimensions and exactly four bytes per source pixel.
-/// Use centered integer nearest-neighbor contain/cover/stretch, rounded byte-domain alpha/matte
-/// blending and rounded 5/6/5 quantization; no gamma-linear or ICC transformation is performed.
-/// Invalid internal shape assumptions can panic; public conversion validates them before calling.
+/// # Errors
+///
+/// Reject empty or inconsistent source shapes and coordinate overflow before returning pixels.
 fn resize(
-    rgba: &[u8],
-    w: usize,
-    h: usize,
-    o: &Options,
-) -> Vec<u8> {
-    let mut out = vec![0; FRAME_BYTES];
-    let width = usize::from(o.geometry.width());
-    let height = usize::from(o.geometry.height());
-    // Integer nearest-neighbor, centered contain/cover and deterministic alpha matte.
-    let (scaled_w, scaled_h) = match o.fit {
+    rgba: &[[u8; 4]],
+    source_width: usize,
+    source_height: usize,
+    options: &Options,
+) -> Result<Vec<u8>, Error> {
+    if source_width == 0 || source_height == 0 || source_width.checked_mul(source_height) != Some(rgba.len()) {
+        return Err(Error::Dimensions);
+    }
+    let width = usize::from(options.geometry.width());
+    let height = usize::from(options.geometry.height());
+    let across = source_width.checked_mul(height).ok_or(Error::Dimensions)?;
+    let down = source_height.checked_mul(width).ok_or(Error::Dimensions)?;
+    let (scaled_width, scaled_height) = match options.fit {
         Fit::Stretch => (width, height),
-        Fit::Contain => {
-            if w * height > h * width {
-                (width, (h * width / w).max(1))
+        Fit::Contain | Fit::Cover => {
+            if (across > down) == (options.fit == Fit::Contain) {
+                (width, down.checked_div(source_width).ok_or(Error::Dimensions)?.max(1))
             } else {
-                ((w * height / h).max(1), height)
-            }
-        }
-        Fit::Cover => {
-            if w * height > h * width {
-                ((w * height / h).max(width), height)
-            } else {
-                (width, (h * width / w).max(height))
+                (
+                    across.checked_div(source_height).ok_or(Error::Dimensions)?.max(1),
+                    height,
+                )
             }
         }
     };
-    let ox = (width as i32 - scaled_w as i32) / 2;
-    let oy = (height as i32 - scaled_h as i32) / 2;
-    for y in 0..height {
-        for x in 0..width {
-            let sx = x as i32 - ox;
-            let sy = y as i32 - oy;
-            let mut rgb = o.matte_rgb;
-            if sx >= 0 && sy >= 0 && (sx as usize) < scaled_w && (sy as usize) < scaled_h {
-                let at = (((sy as usize * h / scaled_h).min(h - 1)) * w + (sx as usize * w / scaled_w).min(w - 1)) * 4;
-                let alpha = u32::from(rgba[at + 3]);
-                for c in 0..3 {
-                    rgb[c] = ((u32::from(rgba[at + c]) * alpha + u32::from(rgb[c]) * (255 - alpha) + 127) / 255) as u8;
-                }
-            }
-            // Round each channel before packing. At most 255 * 63 + 127 fits in u16.
-            let [red, green, blue] = rgb;
-            let red = (u16::from(red) * 31 + 127) / 255;
-            let green = (u16::from(green) * 63 + 127) / 255;
-            let blue = (u16::from(blue) * 31 + 127) / 255;
-            let pixel = (red << 11) | (green << 5) | blue;
-            out[(y * width + x) * 2..(y * width + x) * 2 + 2].copy_from_slice(&pixel.to_be_bytes());
+    let columns = axis(width, source_width, scaled_width)?;
+    let rows = axis(height, source_height, scaled_height)?;
+    let mut out = Vec::with_capacity(FRAME_BYTES);
+    let [base_red, base_green, base_blue] = options.matte_rgb;
+    for vertical in rows {
+        for &horizontal in &columns {
+            let [red, green, blue] = if let (Some(row), Some(column)) = (vertical, horizontal) {
+                let index = row
+                    .checked_mul(source_width)
+                    .and_then(|start| start.checked_add(column))
+                    .ok_or(Error::Dimensions)?;
+                let &[red, green, blue, alpha] = rgba.get(index).ok_or(Error::Dimensions)?;
+                [
+                    blend(red, base_red, alpha)?,
+                    blend(green, base_green, alpha)?,
+                    blend(blue, base_blue, alpha)?,
+                ]
+            } else {
+                options.matte_rgb
+            };
+            // The product plus half a denominator fits in u16 even at 255 × 63.
+            let channel = |value: u8, limit: u16| {
+                u16::from(value)
+                    .checked_mul(limit)
+                    .and_then(|scaled| scaled.checked_add(127))
+                    .and_then(|rounded| rounded.checked_div(255))
+                    .ok_or(Error::Dimensions)
+            };
+            let pixel = (channel(red, 31)? << 11_u32) | (channel(green, 63)? << 5_u32) | channel(blue, 31)?;
+            out.extend_from_slice(&pixel.to_be_bytes());
         }
     }
-    out
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    //! Check retained output storage separately from serialized size.
+    use super::{Error, Geometry, Options, Output, axis, blend, encode_frame, resize};
+
+    /// The unmapped edge sits on the trailing side of an odd margin or crop.
+    ///
+    /// # Panics
+    ///
+    /// Panics on incorrect centering, unexpected admission or sample-coordinate overflow.
+    #[test]
+    fn odd_margins_and_invalid_shapes() {
+        assert_eq!(
+            axis(5, 2, 2),
+            Ok(vec![None, Some(0), Some(1), None, None]),
+            "odd padding"
+        );
+        assert_eq!(axis(2, 5, 5), Ok(vec![Some(1), Some(2)]), "odd crop");
+        assert_eq!(axis(2, 1, 0), Err(Error::Dimensions), "empty scale");
+        assert_eq!(axis(3, usize::MAX, 3), Err(Error::Dimensions), "coordinate product");
+        for (width, height) in [(0, 1), (1, 0), (2, 1), (usize::MAX, 2)] {
+            assert_eq!(
+                resize(&[[0; 4]], width, height, &Options::default()),
+                Err(Error::Dimensions),
+                "shape {width} x {height}"
+            );
+        }
+        assert_eq!(
+            encode_frame(&[0, 0, 0], Geometry::Portrait),
+            Err(Error::Asset),
+            "partial pixel"
+        );
+    }
+
+    /// Check every byte opacity against exact endpoints, identity and nearest integer rounding.
+    ///
+    /// # Panics
+    ///
+    /// Panics if channel weights, midpoint rounding or 16-bit intermediate bounds change.
+    #[test]
+    fn opacity_weights_retain_endpoints_and_half_steps() {
+        for alpha in 0..=u8::MAX {
+            assert_eq!(blend(255, 0, alpha), Ok(alpha), "white over black at {alpha}");
+            assert_eq!(blend(0, 255, alpha), Ok(!alpha), "black over white at {alpha}");
+            assert_eq!(blend(255, 255, alpha), Ok(255), "maximal weights at {alpha}");
+            assert_eq!(
+                blend(1, 0, alpha),
+                Ok(u8::from(alpha >= 128)),
+                "nearest channel at {alpha}"
+            );
+        }
+    }
+
+    /// Return success if both literals surrounding a repeat stay inside their own row.
+    ///
+    /// # Errors
+    ///
+    /// Reports an incorrect run length, endian convention or row boundary.
+    #[test]
+    fn literal_repeat_literal_packets() -> Result<(), String> {
+        for geometry in Geometry::ALL {
+            let width = usize::from(geometry.width());
+            let mut row = vec![[0x12, 0x34]; width];
+            *row.first_mut().ok_or("missing first pixel")? = [0x88, 0x99];
+            *row.last_mut().ok_or("missing last pixel")? = [0xAA, 0xBB];
+            let pixels = row.repeat(usize::from(geometry.height()));
+            let (encoding, payload) =
+                encode_frame(pixels.as_flattened(), geometry).map_err(|error| error.to_string())?;
+            let [low, high] = match geometry {
+                Geometry::Landscape => [0x3D, 0x81],
+                Geometry::Portrait => [0xED, 0x80],
+            };
+            let expected = [0, 0, 0x88, 0x99, low, high, 0x12, 0x34, 0, 0, 0xAA, 0xBB];
+            if encoding != 1 || payload != expected.repeat(usize::from(geometry.height())) {
+                return Err(format!("wrong packet bytes in {geometry:?}"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Return success when four solid frames fit the accounted payload budget.
+    ///
+    /// # Errors
+    ///
+    /// Reports conversion failure, coalescing of distinct samples or excessive retained allocations.
+    #[test]
+    fn retained_payloads_fit_serialized_budget() -> Result<(), String> {
+        let options = Options::default();
+        let mut output = Output::new(&options, 200).map_err(|error| error.to_string())?;
+        for (end, red) in [(50, 0), (100, 64), (150, 128), (200, 192)] {
+            output
+                .emit(&[[red, 0, 0, 255]], 1, 1, &options, end)
+                .map_err(|error| error.to_string())?;
+        }
+        let retained: usize = output.frames.iter().map(|frame| frame.2.capacity()).sum();
+        if output.frames.len() != 4 || retained > output.bytes {
+            return Err(format!(
+                "expected four distinct frames within {} bytes, observed {} frames with {retained} retained bytes",
+                output.bytes,
+                output.frames.len()
+            ));
+        }
+        Ok(())
+    }
 }
