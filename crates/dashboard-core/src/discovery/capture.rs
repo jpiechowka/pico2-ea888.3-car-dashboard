@@ -3677,7 +3677,7 @@ mod borrowed_lookup_tests {
         assert_eq!(reader.opt_u64(), Ok(None));
         assert_eq!(read_reason(&mut reader), Ok(None));
         assert_eq!(reader.take(1), Err(CaptureError::Truncated));
-        assert_eq!(reader.bytes, []);
+        assert!(reader.bytes.is_empty(), "decoder left trailing octets");
         assert_eq!(
             read_reason(&mut Reader { bytes: &[1, 5] }),
             Err(CaptureError::InvalidData)
@@ -3749,7 +3749,7 @@ mod borrowed_lookup_tests {
                 Err(CaptureError::InvalidData)
             };
             assert_eq!(read_rssi(&mut reader), expected, "RSSI {dbm} dBm");
-            assert_eq!(reader.bytes, []);
+            assert!(reader.bytes.is_empty(), "decoder left trailing octets");
         }
         assert_eq!(read_rssi(&mut Reader { bytes: &[0] }), Ok(None));
         assert_eq!(read_rssi(&mut Reader { bytes: &[1] }), Err(CaptureError::Truncated));
