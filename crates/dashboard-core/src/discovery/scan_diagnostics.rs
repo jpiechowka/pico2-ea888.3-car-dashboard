@@ -1,5 +1,34 @@
 //! Retained scan-batch framing evidence, independent of catalogue and inspection lifetimes.
 /// Failure to decode a controller's legacy advertising-report batch.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::{ScanDiagnostics, ScanErrorKind, ScanFailure};
+///
+/// let failure = ScanFailure {
+///     kind: ScanErrorKind::InvalidSize,
+///     revision: 7,
+///     index: 0,
+///     total_reports: 1,
+///     report_bytes: 9,
+///     remaining_bytes: 9,
+///     declared_data_len: Some(3),
+///     at_ms: 42,
+/// };
+/// let mut counters = ScanDiagnostics::new();
+/// counters.record(failure);
+/// assert_eq!(
+///     counters.last.map(|item| item.kind),
+///     Some(ScanErrorKind::InvalidSize),
+///     "keep the error category"
+/// );
+/// assert_eq!(
+///     (counters.invalid_size, counters.invalid_value),
+///     (1, 0),
+///     "classify short report"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScanErrorKind {
     /// Batch/record length was insufficient or inconsistent.
@@ -9,6 +38,30 @@ pub enum ScanErrorKind {
 }
 
 /// Bounded context for rejected controller batch framing; never a reconstructed packet.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::{ScanDiagnostics, ScanErrorKind, ScanFailure};
+///
+/// let failure = ScanFailure {
+///     kind: ScanErrorKind::InvalidSize,
+///     revision: 7,
+///     index: 0,
+///     total_reports: 1,
+///     report_bytes: 9,
+///     remaining_bytes: 9,
+///     declared_data_len: Some(3),
+///     at_ms: 42,
+/// };
+/// let mut counters = ScanDiagnostics::new();
+/// counters.record(failure);
+/// assert_eq!(
+///     counters.last,
+///     Some(failure),
+///     "retain cursor and declared length"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScanFailure {
     /// Framing versus value failure classification.
@@ -24,13 +77,33 @@ pub struct ScanFailure {
     pub report_bytes: u16,
     /// Bytes from the failure cursor through batch end; all bytes for invalid count.
     pub remaining_bytes: u16,
-    /// Failed record's Data_Length byte; absent for truncated header or batch-level failure.
+    /// Failed record's `Data_Length` byte; absent for truncated header or batch-level failure.
     pub declared_data_len: Option<u8>,
     /// Boot-relative receipt time in milliseconds.
     pub at_ms: u64,
 }
 
 /// Global counters survive ordinary scan pauses and catalogue clears.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::{ScanDiagnostics, ScanErrorKind, ScanFailure};
+///
+/// let failure = ScanFailure {
+///     kind: ScanErrorKind::InvalidSize,
+///     revision: 7,
+///     index: 0,
+///     total_reports: 1,
+///     report_bytes: 9,
+///     remaining_bytes: 9,
+///     declared_data_len: Some(3),
+///     at_ms: 42,
+/// };
+/// let mut counters = ScanDiagnostics::new();
+/// counters.record(failure);
+/// assert_eq!(counters.total, 1, "one failure in the current lifetime");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScanDiagnostics {
     /// Saturating count of all recorded scan failures.
@@ -45,11 +118,27 @@ pub struct ScanDiagnostics {
 
 impl Default for ScanDiagnostics {
     /// Returns zero counters with no retained failure.
+    ///
+    /// Fresh counters accept a size error and then a value error in
+    /// [`errors_retain_their_kind_and_latest_batch_context`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/scan_diagnostics.rs).
+    #[inline]
     fn default() -> Self { Self::new() }
 }
 
 impl ScanDiagnostics {
     /// Returns zero counters with no retained failure; performs no radio operation.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::ScanDiagnostics;
+    ///
+    /// let counters = ScanDiagnostics::new();
+    /// assert_eq!(counters.last, None, "no rejected report yet");
+    /// assert_eq!(counters.total, 0, "empty counters");
+    /// ```
+    #[must_use = "the returned counters belong to the scan owner"]
+    #[inline]
     pub const fn new() -> Self {
         Self {
             total: 0,
@@ -61,7 +150,38 @@ impl ScanDiagnostics {
 
     /// Adds `failure` to `self`'s total/category counts with saturation and replaces
     /// latest context, returning unit. Does not reject older timestamps or generations.
-    pub fn record(
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::{ScanDiagnostics, ScanErrorKind, ScanFailure};
+    ///
+    /// let failure = ScanFailure {
+    ///     kind: ScanErrorKind::InvalidSize,
+    ///     revision: 7,
+    ///     index: 0,
+    ///     total_reports: 1,
+    ///     report_bytes: 9,
+    ///     remaining_bytes: 9,
+    ///     declared_data_len: Some(3),
+    ///     at_ms: 42,
+    /// };
+    /// let mut counters = ScanDiagnostics {
+    ///     total: u32::MAX,
+    ///     invalid_size: u32::MAX,
+    ///     invalid_value: 0,
+    ///     last: None,
+    /// };
+    /// counters.record(failure);
+    /// assert_eq!(counters.total, u32::MAX, "no wrap");
+    /// assert_eq!(
+    ///     counters.last,
+    ///     Some(failure),
+    ///     "latest evidence still updates"
+    /// );
+    /// ```
+    #[inline]
+    pub const fn record(
         &mut self,
         failure: ScanFailure,
     ) {
@@ -80,10 +200,13 @@ mod tests {
     use super::*;
 
     #[test]
-    /// Returns unit after checking separate category counts and latest context replacement;
-    /// panics if a later failure loses its generation, framing or timestamp evidence.
+    /// Returns unit after checking separate category counts and latest context replacement.
+    ///
+    /// # Panics
+    /// Fails if a later failure loses its generation, framing or timestamp evidence.
     fn errors_retain_their_kind_and_latest_batch_context() {
-        let mut diagnostics = ScanDiagnostics::new();
+        let mut diagnostics = ScanDiagnostics::default();
+        assert_eq!(diagnostics, ScanDiagnostics::new());
         let first = ScanFailure {
             kind: ScanErrorKind::InvalidSize,
             revision: 7,
@@ -116,7 +239,10 @@ mod tests {
 
     #[test]
     /// Returns unit after confirming saturated counters still replace latest evidence
-    /// for both categories; panics on count wrap or frozen diagnostic context.
+    /// for both categories.
+    ///
+    /// # Panics
+    /// Fails on count wrap or frozen diagnostic context.
     fn saturated_counts_still_replace_the_latest_failure() {
         let mut diagnostics = ScanDiagnostics {
             total: u32::MAX,
