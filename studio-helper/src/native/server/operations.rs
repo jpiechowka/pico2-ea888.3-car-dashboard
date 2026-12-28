@@ -5,7 +5,7 @@ use super::*;
 /// Leaves status service running and does not fabricate producer closure; terminal stderr failure can panic.
 fn worker_fault(state: &State) {
     state.fatal.store(true, std::sync::atomic::Ordering::SeqCst);
-    crate::terminal::event(
+    super::super::terminal::event(
         true,
         "worker",
         "Worker panicked; ownership unproven, operations disabled",
@@ -122,7 +122,7 @@ pub(super) async fn start_check(
         OperationKind::PrerequisiteCheck
     };
     let result = inner.jobs.start(id.clone(), operation, None)?;
-    crate::terminal::event(
+    super::super::terminal::event(
         false,
         id.as_str(),
         if device_scan {
@@ -154,13 +154,13 @@ pub(super) async fn start_check(
             progress: false,
         },
     )?;
-    crate::process::reset_cancel();
+    super::super::process::reset_cancel();
     let worker_state = state.clone();
     inner.worker = Some(spawn_worker(&state, move || {
         let _permit = permit;
-        let mut process = crate::process::ProcessContext::default();
+        let mut process = super::super::process::ProcessContext::default();
         let report = if let Some(selected) = selected {
-            serde_json::to_value(crate::device_inspection::inspect(
+            serde_json::to_value(super::super::device_inspection::inspect(
                 &mut process,
                 &worker_state.repo,
                 worker_state.session.clone(),
@@ -168,19 +168,19 @@ pub(super) async fn start_check(
             ))
             .unwrap()
         } else if device_scan {
-            serde_json::to_value(crate::devices::scan(
+            serde_json::to_value(super::super::devices::scan(
                 &mut process,
                 &worker_state.repo,
                 worker_state.session.clone(),
             ))
             .unwrap()
         } else {
-            crate::prerequisites::check_with_process(&mut process, &worker_state.repo)
+            super::super::prerequisites::check_with_process(&mut process, &worker_state.repo)
         };
         let mut inner = worker_state.inner.lock().unwrap();
         if inspection {
             let mut observed: DeviceInspection = serde_json::from_value(report.clone()).unwrap();
-            if crate::process::cancelled()
+            if super::super::process::cancelled()
                 || inner
                     .jobs
                     .poll(&id, PollRequest { after: 0, limit: 1 })
@@ -223,7 +223,7 @@ pub(super) async fn start_check(
             log_report(&mut inner.jobs, &id, &report);
             inner.cached = report.clone();
         }
-        if crate::process::cleanup_failed() {
+        if super::super::process::cleanup_failed() {
             let _ = inner.jobs.note_cleanup_fatal(&id, true);
             worker_state.fatal.store(true, std::sync::atomic::Ordering::SeqCst);
             return;
@@ -247,7 +247,7 @@ pub(super) async fn start_check(
                 Some(Text::new("Operation incomplete; inspect the cached prerequisite or device report").unwrap()),
             )
         };
-        crate::terminal::event(
+        super::super::terminal::event(
             state == StageState::Failed,
             id.as_str(),
             &format!("{stage:?}: {state:?}"),
@@ -282,17 +282,17 @@ pub(super) async fn start_build(
     let mut inner = idle(&state).await?;
     let id = JobId::new(random_hex::<16>().map_err(|_| Error::InvalidState)?)?;
     let result = inner.jobs.start(id.clone(), OperationKind::Build, request.retry_of)?;
-    crate::terminal::event(false, id.as_str(), "Accepted project build started");
+    super::super::terminal::event(false, id.as_str(), "Accepted project build started");
     let prerequisite = StageId::Firmware(FirmwareStage::Prerequisites);
     inner.jobs.transition(&id, prerequisite, StageState::Running, None)?;
-    crate::process::reset_cancel();
+    super::super::process::reset_cancel();
     let worker_state = state.clone();
     inner.worker = Some(spawn_worker(&state, move || {
         let _permit = permit;
-        let mut process = crate::process::ProcessContext::default();
+        let mut process = super::super::process::ProcessContext::default();
         let mut stage = prerequisite;
         let transition = |stage, state, reason| {
-            crate::terminal::event(false, id.as_str(), &format!("{stage:?}: {state:?}"));
+            super::super::terminal::event(false, id.as_str(), &format!("{stage:?}: {state:?}"));
             worker_state
                 .inner
                 .lock()
@@ -332,28 +332,28 @@ pub(super) async fn start_build(
                 lost_chunks = lost_chunks.saturating_add(1);
             }
         };
-        let execution = (|| -> Result<crate::artifacts::Artifact, String> {
-            if !crate::host::host().0 {
+        let execution = (|| -> Result<super::super::artifacts::Artifact, String> {
+            if !super::super::host::host().0 {
                 return Err("Unsupported native host".into());
             }
-            let converter = crate::artifacts::converter(&mut process, &worker_state.repo)?;
+            let converter = super::super::artifacts::converter(&mut process, &worker_state.repo)?;
             transition(stage, StageState::Succeeded, None).map_err(|e| e.to_string())?;
             stage = StageId::Firmware(FirmwareStage::Snapshot);
             transition(stage, StageState::Running, None).map_err(|e| e.to_string())?;
-            let reserved = reservation.insert(crate::build_storage::reserve(&worker_state.repo)?);
-            let frozen = Arc::new(crate::build_input::freeze_at(
+            let reserved = reservation.insert(super::super::build_storage::reserve(&worker_state.repo)?);
+            let frozen = Arc::new(super::super::build_input::freeze_at(
                 &worker_state.repo,
                 &input,
                 reserved.path(),
             )?);
-            let _budget = crate::process::ScratchBudget::new(frozen.attempt_root());
-            if crate::process::cancelled() {
+            let _budget = super::super::process::ScratchBudget::new(frozen.attempt_root());
+            if super::super::process::cancelled() {
                 return Err("Build cancelled after snapshot".into());
             }
             transition(stage, StageState::Succeeded, None).map_err(|e| e.to_string())?;
             stage = StageId::Firmware(FirmwareStage::Compilation);
             transition(stage, StageState::Running, None).map_err(|e| e.to_string())?;
-            let output = crate::build_input::capture(&mut process, &frozen, &mut |stderr, text| {
+            let output = super::super::build_input::capture(&mut process, &frozen, &mut |stderr, text| {
                 log_output(stage, stderr, text);
             });
             let output = output?;
@@ -363,7 +363,7 @@ pub(super) async fn start_build(
             transition(stage, StageState::Succeeded, None).map_err(|e| e.to_string())?;
             stage = StageId::Firmware(FirmwareStage::Validation);
             transition(stage, StageState::Running, None).map_err(|e| e.to_string())?;
-            crate::artifacts::admit(
+            super::super::artifacts::admit(
                 &mut process,
                 frozen,
                 &input,
@@ -401,13 +401,13 @@ pub(super) async fn start_build(
         } else {
             execution
         };
-        let execution = if crate::process::cancelled() {
+        let execution = if super::super::process::cancelled() {
             drop(execution);
             Err("Cancelled before artifact publication".into())
         } else {
             execution
         };
-        let execution = if !crate::process::cleanup_failed() {
+        let execution = if !super::super::process::cleanup_failed() {
             if let Some(mut reservation) = reservation {
                 match reservation.close(execution.is_ok(), execution.as_ref().err().map(String::as_str)) {
                     Ok(()) => execution,
@@ -420,12 +420,12 @@ pub(super) async fn start_build(
             execution
         };
         let mut inner = worker_state.inner.lock().unwrap();
-        if crate::process::cleanup_failed() {
+        if super::super::process::cleanup_failed() {
             let _ = inner.jobs.note_cleanup_fatal(&id, true);
             worker_state.fatal.store(true, std::sync::atomic::Ordering::SeqCst);
             return;
         }
-        let cancelled = crate::process::cancelled()
+        let cancelled = super::super::process::cancelled()
             || inner
                 .jobs
                 .poll(&id, PollRequest { after: 0, limit: 1 })
@@ -446,7 +446,7 @@ pub(super) async fn start_build(
                 )
             }
             Err(reason) => {
-                crate::terminal::event(true, id.as_str(), &reason);
+                super::super::terminal::event(true, id.as_str(), &reason);
                 (
                     if cancelled {
                         StageState::Cancelled
@@ -458,7 +458,7 @@ pub(super) async fn start_build(
                     } else {
                         TerminalCause::Failed
                     },
-                    Some(crate::diagnostics::summary(&reason)),
+                    Some(super::super::diagnostics::summary(&reason)),
                 )
             }
         };
@@ -505,7 +505,7 @@ pub(super) async fn start_flash(
         .get(&request.device_id)
         .cloned()
         .ok_or(Error::NotFoundOrUnavailable)?;
-    crate::flash::admit(&request, &state.session, &artifact, &device, &inspection)?;
+    super::super::flash::admit(&request, &state.session, &artifact, &device, &inspection)?;
     let id = JobId::new(random_hex::<16>().map_err(|_| Error::InvalidState)?)?;
     let id = inner
         .jobs
@@ -521,13 +521,13 @@ pub(super) async fn start_flash(
         None,
     )?;
     let summary = inner.jobs.poll(&id, PollRequest { after: 0, limit: 1 })?.summary;
-    crate::process::reset_cancel();
+    super::super::process::reset_cancel();
     let worker_state = state.clone();
     inner.worker = Some(spawn_worker(&state, move || {
         let _permit = permit;
-        let mut process = crate::process::ProcessContext::default();
+        let mut process = super::super::process::ProcessContext::default();
         let mut transition = |stage, status| {
-            crate::terminal::event(false, id.as_str(), &format!("{stage:?}: {status:?}"));
+            super::super::terminal::event(false, id.as_str(), &format!("{stage:?}: {status:?}"));
             worker_state
                 .inner
                 .lock()
@@ -538,9 +538,9 @@ pub(super) async fn start_flash(
         };
         let mut dropped_bytes = 0u64;
         let mut dropped_chunks = 0u64;
-        let execution = crate::flash::run(
+        let execution = super::super::flash::run(
             &mut process,
-            crate::flash::Operation {
+            super::super::flash::Operation {
                 repo: &worker_state.repo,
                 session: &worker_state.session,
                 job: &id,
@@ -568,7 +568,7 @@ pub(super) async fn start_flash(
             },
         );
         let mut inner = worker_state.inner.lock().unwrap();
-        if crate::process::cleanup_failed() {
+        if super::super::process::cleanup_failed() {
             let _ = inner.jobs.note_cleanup_fatal(&id, true);
             worker_state.fatal.store(true, std::sync::atomic::Ordering::SeqCst);
             return;
@@ -590,7 +590,7 @@ pub(super) async fn start_flash(
             }
             Err(failure) => {
                 let reason = failure.reason;
-                crate::terminal::event(true, id.as_str(), &reason);
+                super::super::terminal::event(true, id.as_str(), &reason);
                 let stage = inner
                     .jobs
                     .poll(&id, PollRequest { after: 0, limit: 1 })
@@ -608,15 +608,15 @@ pub(super) async fn start_flash(
                         LogInput {
                             stage,
                             source: Source::Internal,
-                            text: crate::diagnostics::summary::<512>(&reason).as_str().to_owned(),
+                            text: super::super::diagnostics::summary::<512>(&reason).as_str().to_owned(),
                             progress: false,
                         },
                     );
                 }
                 (
-                    if cancelled && process.last_failure == Some(crate::process::FailureKind::Cancelled) {
+                    if cancelled && process.last_failure == Some(super::super::process::FailureKind::Cancelled) {
                         TerminalCause::Cancelled
-                    } else if process.last_failure == Some(crate::process::FailureKind::Deadline) {
+                    } else if process.last_failure == Some(super::super::process::FailureKind::Deadline) {
                         TerminalCause::Deadline
                     } else {
                         TerminalCause::Failed
@@ -650,11 +650,11 @@ pub(super) async fn start_cleanup(
     let summary = inner.jobs.start(id.clone(), OperationKind::Cleanup, None)?;
     let stage = StageId::Cleanup(CleanupStage::Cleanup);
     inner.jobs.transition(&id, stage, StageState::Running, None)?;
-    crate::process::reset_cancel();
+    super::super::process::reset_cancel();
     let worker_state = state.clone();
     inner.worker = Some(spawn_worker(&state, move || {
         let _permit = permit;
-        let process = crate::process::ProcessContext::default();
+        let process = super::super::process::ProcessContext::default();
         let mut failure = None;
         let mut cancelled = false;
         let protected = worker_state
@@ -667,7 +667,7 @@ pub(super) async fn start_cleanup(
             .filter_map(|a| a.frozen().attempt_root().file_name()?.to_str().map(str::to_owned))
             .collect();
         let prepared = if build {
-            crate::build_storage::prepare(&worker_state.repo, &request, &protected).map(Some)
+            super::super::build_storage::prepare(&worker_state.repo, &request, &protected).map(Some)
         } else {
             Ok(None)
         };
@@ -682,7 +682,7 @@ pub(super) async fn start_cleanup(
             if failure.is_some() {
                 break;
             }
-            if crate::process::cancelled() {
+            if super::super::process::cancelled() {
                 cancelled = true;
                 break;
             }
@@ -692,7 +692,7 @@ pub(super) async fn start_cleanup(
                     .ok_or_else(|| "Missing prepared attempt".to_string())
                     .and_then(|p| p.remove())
             } else {
-                crate::flash_cleanup::remove(&worker_state.repo, attempt)
+                super::super::flash_cleanup::remove(&worker_state.repo, attempt)
             };
             let text = match result {
                 Ok(()) => {
@@ -732,7 +732,7 @@ pub(super) async fn start_cleanup(
             (
                 StageState::Failed,
                 TerminalCause::Failed,
-                Some(crate::diagnostics::summary(&error)),
+                Some(super::super::diagnostics::summary(&error)),
             )
         } else if cancelled {
             (
@@ -770,7 +770,10 @@ async fn idle(state: &State) -> Result<std::sync::MutexGuard<'_, Inner>, Error> 
         return Err(Error::InvalidState);
     }
     let inner = state.inner.lock().unwrap();
-    if inner.stopping || state.fatal.load(std::sync::atomic::Ordering::SeqCst) || crate::process::cleanup_failed() {
+    if inner.stopping
+        || state.fatal.load(std::sync::atomic::Ordering::SeqCst)
+        || super::super::process::cleanup_failed()
+    {
         return Err(Error::InvalidState);
     }
     Ok(inner)

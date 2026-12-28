@@ -6,14 +6,14 @@ use std::path::{Path, PathBuf};
 use dashboard_helper_protocol::*;
 use serde_json::{Value, json};
 /// Maximum UTF-8 JSON bytes in one durable flash observation.
-pub(crate) const MAX_RECORD: usize = 65536;
+pub(super) const MAX_RECORD: usize = 65536;
 /// Maximum immutable published generations per attempt; pending files may coexist with each.
-pub(crate) const MAX_GENERATIONS: u8 = 8;
+pub(super) const MAX_GENERATIONS: u8 = 8;
 /// Maximum recognized published/pending members in one attempt directory.
-pub(crate) const MAX_ATTEMPT_FILES: usize = MAX_GENERATIONS as usize * 2;
+pub(super) const MAX_ATTEMPT_FILES: usize = MAX_GENERATIONS as usize * 2;
 /// Returns `(generation, published)` for exact `name` values `0..7.json`/`0..7.pending`, otherwise None.
 /// Shared history/cleanup admission rejects alternate spelling, unknown generations and unrelated files.
-pub(crate) fn record_name(name: &str) -> Option<(u8, bool)> {
+pub(super) fn record_name(name: &str) -> Option<(u8, bool)> {
     let (generation, published) = match name.strip_suffix(".json") {
         Some(value) => (value, true),
         None => (name.strip_suffix(".pending")?, false),
@@ -23,7 +23,7 @@ pub(crate) fn record_name(name: &str) -> Option<(u8, bool)> {
     (generation < MAX_GENERATIONS).then_some((generation, published))
 }
 /// One generated flash-attempt directory with at most eight immutable published observations.
-pub(crate) struct Journal {
+pub(super) struct Journal {
     /// Generated job-ID directory under the repository's private flash-attempt root.
     directory: PathBuf,
     /// Next unpublished generation in `0..=8`; eight means exhausted.
@@ -40,7 +40,7 @@ impl Journal {
     /// Returns a journal with no published generation; directory/link/open failures or 16 existing attempts reject
     /// creation. Errors can leave newly created empty directories; caller has already admitted the request and owns
     /// operation serialization.
-    pub(crate) fn new(
+    pub(super) fn new(
         repo: &Path,
         job: &JobId,
         session: &SessionId,
@@ -53,7 +53,7 @@ impl Journal {
                 std::fs::create_dir(&path).map_err(|e| e.to_string())?;
             }
             // Validate each parent now. The journal acquires the complete chain below.
-            drop(crate::file_locks::ancestors(&[path.join("sentinel")])?);
+            drop(super::file_locks::ancestors(&[path.join("sentinel")])?);
         }
         let count = std::fs::read_dir(&parent).map_err(|e| e.to_string())?.take(17).count();
         if count >= 16 {
@@ -61,7 +61,7 @@ impl Journal {
         }
         let directory = parent.join(job.as_str());
         std::fs::create_dir(&directory).map_err(|e| e.to_string())?;
-        let parents = crate::file_locks::ancestors(&[directory.join("record")])?;
+        let parents = super::file_locks::ancestors(&[directory.join("record")])?;
         Ok(Self {
             directory,
             generation: 0,
@@ -73,7 +73,7 @@ impl Journal {
 
     /// Adds checked `artifact` and half-open flash-address `ranges` to the in-memory record before publication.
     /// Records 4 MiB as manufacturer/user-confirmed capacity, never measured capacity; does not validate or write here.
-    pub(crate) fn bind_artifact(
+    pub(super) fn bind_artifact(
         &mut self,
         artifact: &ArtifactSummary,
         ranges: &[(u32, u32)],
@@ -90,7 +90,7 @@ impl Journal {
     /// generation. Errors retain prior published observations, but mutate the in-memory candidate and can leave
     /// `.pending` or a published-but-unacknowledged file. Existing pending files prevent automatic retry; eight
     /// generations is the cap.
-    pub(crate) fn publish(
+    pub(super) fn publish(
         &mut self,
         phase: &str,
         outcome: WriteOutcome,
@@ -147,7 +147,7 @@ impl Journal {
 /// bytes.
 fn read(path: &Path) -> Result<Value, String> {
     let mut bytes = Vec::new();
-    let read = crate::file_locks::read_file(path)?
+    let read = super::file_locks::read_file(path)?
         .take((MAX_RECORD + 1) as u64)
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
@@ -246,11 +246,11 @@ fn historical_request(value: &Value) -> Result<HistoricalRequest, String> {
 /// failures fail the whole read instead of falling back to older success. Only explicit Verified remains verified on
 /// recovery; other published outcomes become Unknown. No operation is resumed and running firmware/hardware remain
 /// unobserved.
-pub(crate) fn history(repo: &Path) -> Result<FlashHistory, String> {
+pub(super) fn history(repo: &Path) -> Result<FlashHistory, String> {
     let parent = root(repo);
     let mut result = Vec::new();
     if parent.exists() {
-        let _parents = crate::file_locks::ancestors(&[parent.join("sentinel")])?;
+        let _parents = super::file_locks::ancestors(&[parent.join("sentinel")])?;
         for entry in std::fs::read_dir(&parent).map_err(|e| e.to_string())?.take(17) {
             if result.len() == 16 {
                 return Err("Flash history bound".into());
@@ -262,7 +262,7 @@ pub(crate) fn history(repo: &Path) -> Result<FlashHistory, String> {
                     .ok_or("Invalid attempt name")?,
             )
             .map_err(|_| "Invalid attempt name")?;
-            let _hold = crate::file_locks::ancestors(&[path.join("record")])?;
+            let _hold = super::file_locks::ancestors(&[path.join("record")])?;
             let mut latest = None;
             let mut summary = unpublished(job.clone());
             for (count, member) in std::fs::read_dir(&path)
@@ -276,7 +276,7 @@ pub(crate) fn history(repo: &Path) -> Result<FlashHistory, String> {
                 let member = member.map_err(|e| e.to_string())?;
                 let name = member.file_name();
                 let (generation, published) = name.to_str().and_then(record_name).ok_or("Unknown flash member")?;
-                let file = crate::file_locks::read_file(&member.path())?;
+                let file = super::file_locks::read_file(&member.path())?;
                 let metadata = file.metadata().map_err(|e| e.to_string())?;
                 if !metadata.is_file() || metadata.len() > MAX_RECORD as u64 {
                     return Err("Invalid flash member type or size".into());
@@ -413,7 +413,7 @@ mod tests {
             }
             let next = JobId::new("f".repeat(32)).unwrap();
             assert!(Journal::new(&repo, &next, &session, &request).is_err());
-            crate::flash_cleanup::remove(&repo, &AttemptId::new(job.as_str()).unwrap()).unwrap();
+            super::super::flash_cleanup::remove(&repo, &AttemptId::new(job.as_str()).unwrap()).unwrap();
             drop(Journal::new(&repo, &next, &session, &request).unwrap());
             assert_eq!(history(&repo).unwrap().attempts.len(), 16);
         }
@@ -426,7 +426,7 @@ mod recovery_tests {
     //! Frozen legacy/current history, torn publication and conservative recovery regressions.
     use super::*;
     /// Frozen historical wire shape; never regenerate using the current Journal/FlashRequest.
-    const LEGACY_JOURNAL: &str = include_str!("../tests/fixtures/flash-journal-v1-pico2.json");
+    const LEGACY_JOURNAL: &str = include_str!("../../tests/fixtures/flash-journal-v1-pico2.json");
     /// Returns an isolated temporary repository and unpublished journal; caller drops the journal before cleanup.
     fn fixture() -> (PathBuf, Journal) {
         /// Process-local suffix preventing collisions among concurrent same-timestamp fixtures.

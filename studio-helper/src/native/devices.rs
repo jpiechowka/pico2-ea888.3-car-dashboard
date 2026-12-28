@@ -9,7 +9,7 @@ fn text<const N: usize>(s: Option<&str>) -> Option<Text<N>> {
 }
 /// Returns an incomplete empty descriptor report for `session` with bounded diagnostic `reason`.
 /// No absence-of-device or capacity conclusion follows from this failure report.
-pub(crate) fn empty(
+pub(super) fn empty(
     session: SessionId,
     reason: &str,
 ) -> DeviceScanReport {
@@ -17,7 +17,7 @@ pub(crate) fn empty(
         schema_version: 1,
         session_id: session,
         complete: false,
-        reason: crate::diagnostics::summary(reason),
+        reason: super::diagnostics::summary(reason),
         devices: BoundedVec::new(vec![]).unwrap(),
     }
 }
@@ -92,7 +92,7 @@ fn descriptor_digest(d: &nusb::DeviceInfo) -> Result<Sha256, String> {
             add(&raw, 2048)?;
         }
     }
-    Sha256::new(crate::build_input::digest(&bytes)).map_err(|e| e.to_string())
+    Sha256::new(super::build_input::digest(&bytes)).map_err(|e| e.to_string())
 }
 /// Returns up to 16 RP2350 BOOTSEL VID/PID observations using blocking nusb descriptor enumeration.
 /// More matches return an incomplete empty report; enumeration/entropy/identity/schema errors return `Err`.
@@ -165,8 +165,8 @@ pub fn enumerate_child() -> i32 {
 /// Returns a descriptor report bound to `session`, running this executable's fixed child mode in `repo` under
 /// `process`. Child/timeout/cancellation/schema failures become bounded incomplete reports; decoded raw output
 /// preserves exact wire values. This scan never runs picotool, measures capacity or authorizes a device command.
-pub(crate) fn scan(
-    process: &mut crate::process::ProcessContext,
+pub(super) fn scan(
+    process: &mut super::process::ProcessContext,
     repo: &Path,
     session: SessionId,
 ) -> DeviceScanReport {

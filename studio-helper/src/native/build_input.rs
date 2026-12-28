@@ -36,9 +36,9 @@ use dashboard_helper_protocol::{
 use serde_json::{json, to_vec, to_vec_pretty};
 use sha2::{Digest as _, Sha256 as Hasher};
 
-use crate::file_locks;
-use crate::prerequisites::python_executable;
-use crate::process::{Output, ProcessContext};
+use super::file_locks;
+use super::prerequisites::python_executable;
+use super::process::{Output, ProcessContext};
 /// Maximum aggregate bytes in one admitted repository source snapshot.
 const MAX_SOURCE_BYTES: usize = 128 * 1024 * 1024;
 /// Maximum bytes per copied source or reread frozen input file.
@@ -133,22 +133,22 @@ impl fmt::Debug for AcceptedInput {
 }
 impl AcceptedInput {
     /// Return the immutable accepted startup profile bytes.
-    pub(crate) fn profile(&self) -> &[u8] { &self.profile }
+    pub(super) fn profile(&self) -> &[u8] { &self.profile }
 
     /// Return converted artwork bytes or an empty slice without artwork.
-    pub(crate) fn asset(&self) -> &[u8] { &self.asset }
+    pub(super) fn asset(&self) -> &[u8] { &self.asset }
 
     /// Return the uploaded project bytes or an empty slice for legacy dashboard-only input.
-    pub(crate) fn project(&self) -> &[u8] { &self.project }
+    pub(super) fn project(&self) -> &[u8] { &self.project }
 
     /// Return the canonical validated dashboard bytes.
-    pub(crate) fn eav(&self) -> &[u8] { &self.eav }
+    pub(super) fn eav(&self) -> &[u8] { &self.eav }
 
     /// Borrow the normalized build options reviewed at admission.
-    pub(crate) const fn options(&self) -> &NormalizedBuildOptions { &self.options }
+    pub(super) const fn options(&self) -> &NormalizedBuildOptions { &self.options }
 
     /// Return the accepted editor revision without re-reading live state.
-    pub(crate) const fn revision(&self) -> u64 { self.revision }
+    pub(super) const fn revision(&self) -> u64 { self.revision }
 
     /// Return dashboard-only input from `request` with reviewed startup defaults.
     ///
@@ -239,7 +239,7 @@ impl AcceptedInput {
 ///
 /// Only the helper's reservation owner can create this handle. External
 /// callers cannot construct it or obtain it from a public operation.
-/// The executable [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/build_input.rs)
+/// The executable [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs)
 /// uses a two-member Cargo workspace to verify the retained sources.
 pub struct FrozenInput {
     /// Source/input file and ancestor handles retained for this snapshot's lifetime.
@@ -475,7 +475,7 @@ fn write_new(
 ///
 /// # Errors
 /// Reject source drift and any failed copy, lock, verification or metadata operation.
-pub(crate) fn freeze_at(
+pub(super) fn freeze_at(
     repo: &Path,
     input: &AcceptedInput,
     attempt: &Path,
@@ -770,7 +770,7 @@ impl UploadedProject {
 ///
 /// # Errors
 /// Report input drift, missing tools, scratch conflicts, process or validation failures.
-pub(crate) fn capture(
+pub(super) fn capture(
     process: &mut ProcessContext,
     frozen: &FrozenInput,
     sink: &mut dyn FnMut(bool, &str),
@@ -822,7 +822,7 @@ pub(crate) fn capture(
 ///
 /// # Errors
 /// Return the protocol error if the digest encoding cannot be represented.
-pub(crate) fn identity(bytes: &[u8]) -> Result<Sha256, String> {
+pub(super) fn identity(bytes: &[u8]) -> Result<Sha256, String> {
     Sha256::new(digest(bytes)).map_err(|error| error.to_string())
 }
 #[cfg(test)]
@@ -850,9 +850,9 @@ mod tests {
     };
     use serde_json::{Value, from_slice, json};
 
+    use super::super::build_storage::{list, reserve};
+    use super::file_locks::create_exclusive;
     use super::{AcceptedInput, UploadedProject, digest, freeze_at};
-    use crate::build_storage::{list, reserve};
-    use crate::file_locks::create_exclusive;
     use crate::fixture_checks::{Checked as _, check, check_eq};
 
     /// Public response values must never rebind the privately admitted bytes.
@@ -1047,7 +1047,7 @@ mod tests {
             .checked()?;
         }
         for name in ["rust-toolchain.toml", "firmware/rust-toolchain.toml"] {
-            fs::write(repo.join(name), include_str!("../../rust-toolchain.toml")).checked()?;
+            fs::write(repo.join(name), include_str!("../../../rust-toolchain.toml")).checked()?;
         }
         fs::write(repo.join("firmware/.cargo/config.toml"), "").checked()?;
         fs::write(repo.join("firmware/Cargo.lock"), "version = 4\n").checked()?;

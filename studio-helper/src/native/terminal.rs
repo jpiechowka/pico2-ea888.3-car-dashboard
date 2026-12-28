@@ -11,7 +11,7 @@ static DROPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 /// Removes control characters and keeps at most 512 Unicode scalar values after
 /// formatting. A full/disconnected queue or thread/I/O failure drops output;
 /// callers never block on terminal writes. This function performs no secret redaction.
-pub(crate) fn event(
+pub(super) fn event(
     error: bool,
     context: &str,
     message: &str,

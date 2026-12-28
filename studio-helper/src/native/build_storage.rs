@@ -32,7 +32,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     MoveFileExW,
 };
 
-use crate::file_locks::{self, DeleteFile, create_exclusive};
+use super::file_locks::{self, DeleteFile, create_exclusive};
 /// Bytes per binary gibibyte used for retained and scratch budgets.
 pub(super) const GIB: u64 = 1024 * 1024 * 1024;
 /// Maximum files/directories in one inventory or combined cleanup batch.

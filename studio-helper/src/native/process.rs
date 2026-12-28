@@ -5,11 +5,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Process-wide cancellation latch for the helper's single admitted native operation.
 static CANCEL: AtomicBool = AtomicBool::new(false);
 /// Requests cancellation; active transfer defers observation until its owned command boundary.
-pub(crate) fn request_cancel() { CANCEL.store(true, Ordering::SeqCst); }
+pub(super) fn request_cancel() { CANCEL.store(true, Ordering::SeqCst); }
 /// Clears cancellation before an exclusively admitted new operation; callers must not overlap operations.
-pub(crate) fn reset_cancel() { CANCEL.store(false, Ordering::SeqCst); }
+pub(super) fn reset_cancel() { CANCEL.store(false, Ordering::SeqCst); }
 /// Returns global cancellation, or thread-local injected cancellation in tests.
-pub(crate) fn cancelled() -> bool {
+pub(super) fn cancelled() -> bool {
     #[cfg(test)]
     if TEST_CANCEL.get() {
         return true;
@@ -22,11 +22,11 @@ static TEST_CANCEL:std::cell::Cell<bool> = const {std::cell::Cell::new(false)}; 
 /// Permanent process-wide quarantine after a supervised tree could not be confirmed closed.
 static CLEANUP_FAILED: AtomicBool = AtomicBool::new(false);
 /// Returns whether cleanup quarantine forbids any further native command launch.
-pub(crate) fn cleanup_failed() -> bool { CLEANUP_FAILED.load(Ordering::SeqCst) }
+pub(super) fn cleanup_failed() -> bool { CLEANUP_FAILED.load(Ordering::SeqCst) }
 use std::time::Duration;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Supervisor failure independent of a child's ordinary nonzero exit status.
-pub(crate) enum FailureKind {
+pub(super) enum FailureKind {
     /// Cancellation observed before launch or outside protected transfer.
     Cancelled,
     /// Per-command or enclosing inspection deadline expired.
@@ -45,7 +45,7 @@ pub(crate) enum FailureKind {
 
 #[derive(Debug)]
 /// Supervisor error with bounded sanitized diagnostic tails and explicit incomplete-output accounting.
-pub(crate) struct Failure {
+pub(super) struct Failure {
     /// Typed cause; cleanup failure supersedes the original operation failure.
     pub kind: FailureKind,
     /// Supervisor diagnostic, without machine stdout when masked by ProcessContext.
@@ -93,7 +93,7 @@ impl std::fmt::Display for Failure {
 /// Explicit owner of all child output facts for one operation, including probes
 /// whose failures become report rows instead of aborting the operation.
 #[derive(Default)]
-pub(crate) struct ProcessContext {
+pub(super) struct ProcessContext {
     /// Sticky incomplete-output evidence from any failed child in this operation.
     incomplete: bool,
     /// Saturating sum of known discarded raw bytes across failed children.
@@ -121,7 +121,7 @@ impl ProcessContext {
 
     /// Returns synchronous-worker closure evidence including additional ingress-loss `bytes` and `chunks`.
     /// Tree emptiness is false after any global cleanup failure; loss totals saturate and never imply complete output.
-    pub(crate) fn closure(
+    pub(super) fn closure(
         &self,
         bytes: u64,
         chunks: u64,
@@ -137,7 +137,7 @@ impl ProcessContext {
 
     /// Runs fixed absolute `path` with `args` in `cwd`; returns captured output even for nonzero exit.
     /// Short-probe deadline/output/cancellation/native failures accumulate in this operation and return sanitized text.
-    pub(crate) fn run(
+    pub(super) fn run(
         &mut self,
         path: &Path,
         args: &[&str],
@@ -149,7 +149,7 @@ impl ProcessContext {
     /// Runs fixed absolute `path` with `args` in `cwd`, delivering sanitized `(stderr, text)` chunks to `sink`.
     /// `machine_stdout` removes stdout failure tails, but callers must also filter the sink when stdout is private.
     /// Returns complete captured output/nonzero exit or accumulated supervisor error; sink must not panic or block.
-    pub(crate) fn capture(
+    pub(super) fn capture(
         &mut self,
         path: &Path,
         args: &[&str],
@@ -177,7 +177,7 @@ impl ProcessContext {
     /// Runs fixed absolute `path`/`args` in `cwd` under flash policy; `transfer` defers ordinary cancellation,
     /// `reboot` selects the shorter deadline, and `sink` receives sanitized stream text and must not panic/block.
     /// Returns captured exit/output or accumulated supervisor error; caller separately verifies exact tool semantics.
-    pub(crate) fn flash(
+    pub(super) fn flash(
         &mut self,
         path: &Path,
         args: &[&str],
@@ -191,7 +191,7 @@ impl ProcessContext {
 }
 #[derive(Debug)]
 /// Complete supervised child result; success here means closed process tree/pipes, not successful command semantics.
-pub(crate) struct Output {
+pub(super) struct Output {
     /// Raw interpreted child exit code, or `None` when the platform supplies none.
     pub code: Option<i32>,
     /// Sanitized bounded stdout records joined with newlines.
@@ -210,7 +210,7 @@ static PROBE_DEADLINE:std::cell::Cell<Option<std::time::Instant>>=const{std::cel
 /// Runs synchronous `work` with a thread-local probe budget of `duration`, returning its result.
 /// Nested scopes replace then restore the prior deadline, including unwinding; work itself is not preempted.
 /// Panics if adding an unrepresentable duration to Instant; current callers use a fixed 30 seconds.
-pub(crate) fn with_probe_deadline<T>(
+pub(super) fn with_probe_deadline<T>(
     duration: Duration,
     work: impl FnOnce() -> T,
 ) -> T {
@@ -230,7 +230,7 @@ pub(crate) fn with_probe_deadline<T>(
 /// Runs fixed absolute executable `path` with `args` in `cwd`, returning complete output for any child exit code.
 /// Windows limits each stream to 65,536 raw bytes and time to min(15 seconds, remaining probe budget).
 /// Cancellation, cleanup quarantine, relative paths, unsupported host or supervision failures return typed errors.
-pub(crate) fn run(
+pub(super) fn run(
     path: &Path,
     args: &[&str],
     cwd: &Path,
@@ -281,7 +281,7 @@ pub(crate) fn run(
 /// delivery. Returns complete captured output for any exit, or typed cancellation/host/process error; Windows allows
 /// 1800 seconds and 8 MiB per raw stream. `sink` must not panic or block; caller owns machine-stdout visibility
 /// filtering.
-pub(crate) fn run_capture_stream(
+pub(super) fn run_capture_stream(
     python: &Path,
     args: &[&str],
     cwd: &Path,
@@ -319,14 +319,14 @@ thread_local! { /// True only while this worker owns a non-cancellable ordinary 
 static TRANSFER_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 #[cfg(windows)]
 /// Returns whether this thread's active fixed load command defers ordinary cancellation.
-pub(crate) fn transfer_active() -> bool { TRANSFER_ACTIVE.get() }
+pub(super) fn transfer_active() -> bool { TRANSFER_ACTIVE.get() }
 /// Ordinary cancellation is deferred only while the fixed load command is owned.
 /// Deadlines and fatal cleanup still apply; no retry is performed.
 /// Runs absolute `path` with fixed `args` in `cwd`; `transfer` controls cancellation deferral and `reboot`
 /// selects 15 seconds instead of 120. Each raw stream is capped at 16 MiB; `sink` must not panic/block.
 /// Returns closed-child output for any exit or typed supervision failure. Prelaunch cancellation/quarantine/relative
 /// path rejects dispatch; no subsequent command is launched automatically.
-pub(crate) fn run_flash(
+pub(super) fn run_flash(
     path: &Path,
     args: &[&str],
     cwd: &Path,
@@ -427,10 +427,10 @@ mod flash_tests {
 thread_local! { /// Optional owned attempt path and last scratch-accounting instant for this worker.
 static SCRATCH:std::cell::RefCell<Option<(std::path::PathBuf,std::time::Instant)>>=const{std::cell::RefCell::new(None)};}
 /// Synchronous non-nested scope enabling periodic accounting of one owned build-attempt directory.
-pub(crate) struct ScratchBudget;
+pub(super) struct ScratchBudget;
 impl ScratchBudget {
     /// Returns a guard monitoring owned attempt `path`; replaces any previous scope, so callers must not nest guards.
-    pub(crate) fn new(path: &Path) -> Self {
+    pub(super) fn new(path: &Path) -> Self {
         SCRATCH.with_borrow_mut(|s| *s = Some((path.to_path_buf(), std::time::Instant::now())));
         Self
     }
@@ -442,13 +442,13 @@ impl Drop for ScratchBudget {
 #[cfg(windows)]
 /// Returns success without an active scope or before one second has elapsed; otherwise rechecks owned scratch bounds.
 /// Filesystem/accounting/budget errors stop the supervised command; the next-check timestamp advances even on failure.
-pub(crate) fn check_scratch() -> Result<(), String> {
+pub(super) fn check_scratch() -> Result<(), String> {
     SCRATCH.with_borrow_mut(|s| {
         if let Some((path, last)) = s
             && last.elapsed() >= Duration::from_secs(1)
         {
             *last = std::time::Instant::now();
-            crate::build_storage::check_scratch(path)?;
+            super::build_storage::check_scratch(path)?;
         }
         Ok(())
     })

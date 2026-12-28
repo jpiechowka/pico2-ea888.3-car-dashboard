@@ -32,7 +32,7 @@ fn hex(
 /// Requires one RP2350 A2/A3/A4 group, exact chip/boot identifiers, ARM availability, secure boot off, debug enabled,
 /// and no partition table with admitted ordered UF2 families including secure ARM. Unknown/duplicate fields fail.
 /// Optional flash-size text is a positive KiB count checked through 16 MiB, not measured device capacity.
-pub(crate) fn parse(
+pub(super) fn parse(
     info: &[u8],
     partition: &[u8],
 ) -> Result<BootselFacts, String> {
@@ -178,12 +178,12 @@ pub(crate) fn parse(
 /// and exactly one matches `selected` digest/serial. Scan failure, ambiguity, disappearance or replacement returns
 /// error.
 fn same_descriptor(
-    process: &mut crate::process::ProcessContext,
+    process: &mut super::process::ProcessContext,
     repo: &Path,
     session: &SessionId,
     selected: &DeviceSummary,
 ) -> Result<(), String> {
-    let scan = crate::devices::scan(process, repo, session.clone());
+    let scan = super::devices::scan(process, repo, session.clone());
     if !scan.complete || scan.devices.iter().any(|d| d.status != DeviceStatus::DescriptorOnly) {
         return Err("Descriptor snapshot incomplete or ambiguous".into());
     }
@@ -202,8 +202,8 @@ fn same_descriptor(
 /// reads. Failures return bounded incomplete reports; success hashes admitted facts but leaves capacity and flash
 /// readiness unverified. It does not establish continuous attachment, board model, physical flash size or running
 /// firmware.
-pub(crate) fn inspect(
-    process: &mut crate::process::ProcessContext,
+pub(super) fn inspect(
+    process: &mut super::process::ProcessContext,
     repo: &Path,
     session: SessionId,
     selected: DeviceSummary,
@@ -223,7 +223,7 @@ pub(crate) fn inspect(
         },
         flash_ready: false,
     };
-    let result = crate::process::with_probe_deadline(
+    let result = super::process::with_probe_deadline(
         std::time::Duration::from_secs(30),
         || -> Result<BootselFacts, String> {
             if selected.status != DeviceStatus::DescriptorOnly {
@@ -235,7 +235,7 @@ pub(crate) fn inspect(
             }
             same_descriptor(process, repo, &session, &selected)?;
             let tool = repo.join("target/configurator-tools/bin/picotool.exe");
-            let _tool = crate::artifacts::converter(process, repo)?;
+            let _tool = super::artifacts::converter(process, repo)?;
             let information = process.run(
                 &tool,
                 &[
@@ -271,7 +271,7 @@ pub(crate) fn inspect(
     match result {
         Ok(facts) => {
             report.information_sha256 =
-                Some(Sha256::new(crate::build_input::digest(&serde_json::to_vec(&facts).unwrap())).unwrap());
+                Some(Sha256::new(super::build_input::digest(&serde_json::to_vec(&facts).unwrap())).unwrap());
             report.facts = Some(facts);
             report.complete = true;
             report.reason = Text::new(
@@ -280,7 +280,7 @@ pub(crate) fn inspect(
             )
             .unwrap();
         }
-        Err(reason) => report.reason = crate::diagnostics::summary(&reason),
+        Err(reason) => report.reason = super::diagnostics::summary(&reason),
     }
     report
 }

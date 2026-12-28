@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 use dashboard_helper_protocol::{ArtifactId, ArtifactSummary, MAX_UF2_BYTES, SessionId, Sha256, Wire as _};
 use serde_json::{Value, from_slice, json, to_value, to_vec};
 
-use crate::build_input::{AcceptedInput, FrozenInput, digest, identity};
-use crate::file_locks::{ancestors, read_bounded, read_file};
-use crate::prerequisites::python_executable;
-use crate::process::{Output, ProcessContext, cancelled};
+use super::build_input::{AcceptedInput, FrozenInput, digest, identity};
+use super::file_locks::{ancestors, read_bounded, read_file};
+use super::prerequisites::python_executable;
+use super::process::{Output, ProcessContext, cancelled};
 #[derive(Clone)]
 /// Validated software artifact with immutable transfer bytes and optional retained native authority.
 pub(super) struct Artifact {
@@ -443,9 +443,9 @@ mod diagnostic_tests {
     //! Windows subprocess regression for public diagnostics and private machine reports.
     use std::env::current_dir;
 
+    use super::super::prerequisites::python_executable;
+    use super::super::process::ProcessContext;
     use crate::fixture_checks::{Checked as _, check, check_eq};
-    use crate::prerequisites::python_executable;
-    use crate::process::ProcessContext;
     #[test]
     /// Failed validators expose stderr while their report stdout stays available only in captured output.
     ///

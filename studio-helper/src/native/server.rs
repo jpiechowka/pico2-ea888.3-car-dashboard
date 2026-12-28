@@ -31,9 +31,9 @@ struct Inner {
     /// Last descriptor scan; not proof of current device presence.
     devices: DeviceScanReport,
     /// Latest admitted converted-only upload; replacement retires its old token.
-    project: Option<Arc<crate::build_input::UploadedProject>>,
+    project: Option<Arc<super::build_input::UploadedProject>>,
     /// Last two published artifacts and their immutable bytes/optional held source leases.
-    artifacts: Vec<crate::artifacts::Artifact>,
+    artifacts: Vec<super::artifacts::Artifact>,
     /// Explicit inspection evidence keyed by selected device; scans and completed flashes invalidate entries.
     inspections: std::collections::BTreeMap<DeviceId, DeviceInspection>,
     /// Current or finished blocking operation, reaped before later operation admission.
@@ -50,7 +50,7 @@ struct State {
     /// Random 256-bit lowercase hexadecimal capability returned only by explicit connect.
     capability: String,
     /// Optional metadata-only browser terminal relay.
-    relay: crate::relay::Relay,
+    relay: super::relay::Relay,
     /// Serialized status state; poisoning quarantines stateful routes.
     inner: Mutex<Inner>,
     /// Sticky worker/ownership fault; read-only session status remains available.
@@ -73,12 +73,12 @@ impl State {
             repo,
             session: session.clone(),
             capability: random_hex::<32>()?,
-            relay: crate::relay::Relay::new(),
+            relay: super::relay::Relay::new(),
             fatal: std::sync::atomic::AtomicBool::new(false),
             activity: Arc::new(tokio::sync::Semaphore::new(1)),
             inner: Mutex::new(Inner {
                 jobs: JobStore::new(session.clone()),
-                devices: crate::devices::empty(session, "Device scan not run"),
+                devices: super::devices::empty(session, "Device scan not run"),
                 cached: json!({"schema_version":1,"ready":false,"checks":[],"reason":"Check not run"}),
                 project: None,
                 artifacts: Vec::new(),
@@ -311,7 +311,7 @@ async fn dispatch(
         };
         let session = state.session.clone();
         let (upload, _permit) = match tokio::task::spawn_blocking(move || {
-            (crate::build_input::UploadedProject::admit(session, bytes), permit)
+            (super::build_input::UploadedProject::admit(session, bytes), permit)
         })
         .await
         {
@@ -368,7 +368,7 @@ async fn dispatch(
             }
         }
         ("GET", "/api/v1/build-attempts") => {
-            match read_build_storage(state.clone(), crate::build_storage::list).await {
+            match read_build_storage(state.clone(), super::build_storage::list).await {
                 Ok(report) => response(StatusCode::OK, json!(report), origin),
                 Err(reason) => error(StatusCode::CONFLICT, reason, origin),
             }
@@ -381,7 +381,7 @@ async fn dispatch(
             let repo = state.repo.clone();
             match tokio::task::spawn_blocking(move || {
                 let _permit = permit;
-                crate::flash_intent::history(&repo)
+                super::flash_intent::history(&repo)
             })
             .await
             {
@@ -511,7 +511,7 @@ async fn dispatch(
                     if let Err(e) = result {
                         return store_error(e, origin);
                     }
-                    crate::process::request_cancel();
+                    super::process::request_cancel();
                     match summary(&state, &id) {
                         Ok(job) => response(StatusCode::OK, serde_json::to_value(job).unwrap(), origin),
                         Err(e) => store_error(e, origin),
@@ -526,7 +526,7 @@ async fn dispatch(
 /// errors. Creates a current-thread Tokio runtime with separate blocking workers; no device operation starts merely by
 /// listening. Panics if invoked inside an incompatible Tokio runtime or if standard-error reporting fails.
 pub fn serve(repo: PathBuf) -> Result<(), String> {
-    let (supported, host) = crate::host::host();
+    let (supported, host) = super::host::host();
     if !supported {
         return Err(format!("Unsupported native host: {host}"));
     }
@@ -584,8 +584,8 @@ async fn serve_async(state: Arc<State>) -> Result<(), String> {
                         .serve_connection(hyper_util::rt::TokioIo::new(socket), service);
                     match tokio::time::timeout(Duration::from_secs(30), connection).await {
                         Ok(Ok(())) => {}
-                        Ok(Err(_protocol)) => crate::terminal::event(true, "HTTP", "Local connection failed"),
-                        Err(_elapsed) => crate::terminal::event(true, "HTTP", "Connection deadline expired"),
+                        Ok(Err(_protocol)) => super::terminal::event(true, "HTTP", "Local connection failed"),
+                        Err(_elapsed) => super::terminal::event(true, "HTTP", "Connection deadline expired"),
                     }
                 }));
             }
@@ -612,7 +612,7 @@ async fn serve_async(state: Arc<State>) -> Result<(), String> {
                 }
             }
         }
-        crate::process::request_cancel();
+        super::process::request_cancel();
         inner.worker.take()
     };
     connections.abort_all();
@@ -620,7 +620,7 @@ async fn serve_async(state: Arc<State>) -> Result<(), String> {
     if let Some(worker) = worker {
         worker.await.map_err(|_| "Check worker failed")?;
     }
-    if crate::process::cleanup_failed() {
+    if super::process::cleanup_failed() {
         Err("cleanup fatal: probe cleanup failed".into())
     } else if let Some(e) = listener_error {
         Err(e)
@@ -894,7 +894,7 @@ mod tests {
             .unwrap()
             .encode(dashboard_config_tools::project::ExportMode::ConvertedOnly)
             .unwrap();
-        let project = crate::build_input::UploadedProject::admit(state.session.clone(), bytes).unwrap();
+        let project = super::super::build_input::UploadedProject::admit(state.session.clone(), bytes).unwrap();
         let mut request = ProjectBuildRequest {
             editor_revision: 7,
             project_id: project.response.project_id.clone(),
@@ -956,7 +956,7 @@ mod tests {
             .unwrap()
             .encode(dashboard_config_tools::project::ExportMode::ConvertedOnly)
             .unwrap();
-        let upload = crate::build_input::UploadedProject::admit(state.session.clone(), bytes).unwrap();
+        let upload = super::super::build_input::UploadedProject::admit(state.session.clone(), bytes).unwrap();
         let body = ProjectBuildRequest {
             editor_revision: 1,
             project_id: upload.response.project_id.clone(),
@@ -1004,11 +1004,16 @@ mod tests {
             hardware_qualified: false,
             flash_ready: false,
         };
-        state.inner.lock().unwrap().artifacts.push(crate::artifacts::Artifact {
-            summary: metadata,
-            uf2: vec![7; 512].into(),
-            lease: None,
-        });
+        state
+            .inner
+            .lock()
+            .unwrap()
+            .artifacts
+            .push(super::super::artifacts::Artifact {
+                summary: metadata,
+                uf2: vec![7; 512].into(),
+                lease: None,
+            });
         assert!(state.inner.lock().unwrap().artifacts[0].verify_lease().is_err());
         for authorized in [false, true] {
             let mut builder = Request::builder()

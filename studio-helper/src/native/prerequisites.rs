@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::process;
+use super::process;
 /// Returns the canonical first absolute-PATH file named `name`, or None for absence/canonicalization failure.
 fn find(name: &str) -> Option<PathBuf> { find_on_path(&std::env::var_os("PATH").unwrap_or_default(), name) }
 /// Returns the canonical first file named `name` in absolute entries of PATH value `path`.
@@ -21,7 +21,7 @@ fn find_on_path(
 }
 /// Returns absolute-PATH python.exe, falling back to python3.exe only when that search fails; None means neither
 /// resolved.
-pub(crate) fn python_executable() -> Option<PathBuf> { python_on_path(&std::env::var_os("PATH").unwrap_or_default()) }
+pub(super) fn python_executable() -> Option<PathBuf> { python_on_path(&std::env::var_os("PATH").unwrap_or_default()) }
 /// Returns the canonical Python executable from PATH value `path`, searching all python.exe candidates before
 /// python3.exe. None means no file could be resolved; this does not execute or validate Python.
 fn python_on_path(path: &OsStr) -> Option<PathBuf> {
@@ -126,7 +126,7 @@ pub fn check(repo: &Path) -> Value { check_with_process(&mut process::ProcessCon
 /// Invalid repository/channel yields an early not-ready report; later failures accumulate required rows.
 /// Cancellation/cleanup faults become probe failures, not an interrupted report. Tool/setup suggestions are text only
 /// and are never executed.
-pub(crate) fn check_with_process(
+pub(super) fn check_with_process(
     process: &mut process::ProcessContext,
     repo: &Path,
 ) -> Value {
@@ -143,7 +143,7 @@ pub(crate) fn check_with_process(
             return json!({"schema_version":1,"ready":false,"checks":[{"id":"toolchain","status":"incompatible","required":true,"evidence":e}]});
         }
     };
-    let (native, host_evidence) = crate::host::host();
+    let (native, host_evidence) = super::host::host();
     row(
         &mut rows,
         "host",

@@ -4,7 +4,7 @@ use dashboard_helper_protocol::Text;
 /// Returns `value` bounded to `N` UTF-8 bytes, preserving character boundaries.
 /// Truncated strings end in up to three ASCII dots; `N == 0` returns empty text.
 /// The internal construction cannot exceed `N` and does not expose raw truncation bytes.
-pub(crate) fn summary<const N: usize>(value: &str) -> Text<N> {
+pub(super) fn summary<const N: usize>(value: &str) -> Text<N> {
     let value = if value.len() <= N {
         value.to_owned()
     } else {

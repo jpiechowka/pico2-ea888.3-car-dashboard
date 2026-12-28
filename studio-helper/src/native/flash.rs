@@ -3,13 +3,13 @@ use std::path::Path;
 
 use dashboard_helper_protocol::*;
 
-use crate::artifacts::Artifact;
+use super::artifacts::Artifact;
 use crate::flash_output::Command;
 /// Returns success only when explicit `request` matches `session`, immutable `artifact`, selected `device` and complete
 /// `inspection`, including normalized options and board-acknowledgment identity. Schema/state mismatches reject
 /// admission. A reported estimate above 4 MiB contradicts the board contract; absent/smaller estimates do not measure
 /// capacity. This pure gate does not verify native leases, repeat device inspection or dispatch any command.
-pub(crate) fn admit(
+pub(super) fn admit(
     request: &FlashRequest,
     session: &SessionId,
     artifact: &Artifact,
@@ -45,13 +45,13 @@ pub(crate) fn admit(
 /// descriptor/chip/boot/security/partition facts relative to `inspection`. Content-derived flash estimates may change,
 /// but estimates above 4 MiB fail. Read/cancellation/identity failures prevent subsequent command dispatch.
 fn fresh(
-    process: &mut crate::process::ProcessContext,
+    process: &mut super::process::ProcessContext,
     repo: &Path,
     session: &SessionId,
     device: &DeviceSummary,
     inspection: &DeviceInspection,
 ) -> Result<(), String> {
-    let observed = crate::device_inspection::inspect(process, repo, session.clone(), device.clone());
+    let observed = super::device_inspection::inspect(process, repo, session.clone(), device.clone());
     cancellation(process)?;
     if !observed.complete || observed.descriptor_sha256 != inspection.descriptor_sha256 {
         return Err("Selected device unavailable or changed during fresh inspection".into());
@@ -70,23 +70,23 @@ fn fresh(
     Ok(())
 }
 /// Returns success unless cancellation is latched; on cancellation records the cause in `process` and forbids dispatch.
-fn cancellation(process: &mut crate::process::ProcessContext) -> Result<(), String> {
-    if crate::process::cancelled() {
-        process.last_failure = Some(crate::process::FailureKind::Cancelled);
+fn cancellation(process: &mut super::process::ProcessContext) -> Result<(), String> {
+    if super::process::cancelled() {
+        process.last_failure = Some(super::process::FailureKind::Cancelled);
         Err("cancelled: no further command dispatched".into())
     } else {
         Ok(())
     }
 }
 /// Explicit flash operation failure retaining its last completed process exit observation.
-pub(crate) struct Failure {
+pub(super) struct Failure {
     /// Typed-path diagnostic serialized as bounded job text by the caller.
     pub reason: String,
     /// Last child exit code, if any; not proof of transfer/verification semantics.
     pub exit: Option<RawExit>,
 }
 /// Borrowed immutable authority for one explicitly requested selected-device flash attempt.
-pub(crate) struct Operation<'a> {
+pub(super) struct Operation<'a> {
     /// Canonical repository root for pinned tooling and the private intent journal.
     pub repo: &'a Path,
     /// Current helper session binding all selected authorities.
@@ -108,8 +108,8 @@ pub(crate) struct Operation<'a> {
 /// preserve last exit and best-effort publish interrupted intent. A durable armed journal precedes transfer/reboot.
 /// Cancellation is checked between commands; a dispatched load defers ordinary cancellation until its process boundary.
 /// Errors after load may leave device flash partially/fully changed; no retry or resume occurs automatically.
-pub(crate) fn run(
-    process: &mut crate::process::ProcessContext,
+pub(super) fn run(
+    process: &mut super::process::ProcessContext,
     operation: Operation<'_>,
     transition: &mut dyn FnMut(FirmwareStage, StageState) -> Result<(), String>,
     log: &mut dyn FnMut(FirmwareStage, bool, &str),
@@ -148,7 +148,7 @@ pub(crate) fn run(
             return Err("Invalid stored selector".into());
         }
         let elf = lease.elf().to_str().ok_or("Invalid frozen ELF pathname")?;
-        journal = Some(crate::flash_intent::Journal::new(repo, job, session, request)?);
+        journal = Some(super::flash_intent::Journal::new(repo, job, session, request)?);
         journal
             .as_mut()
             .unwrap()

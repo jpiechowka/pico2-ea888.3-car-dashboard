@@ -4,7 +4,7 @@
 /// Support requires Windows major 10/build ≥10240, native AMD64, and an x86-64
 /// helper build. Version query failure reports unsupported; the text remains
 /// diagnostic evidence and does not establish installed tool or USB capability.
-pub(crate) fn host() -> (bool, String) {
+pub(super) fn host() -> (bool, String) {
     use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
     use windows_sys::Win32::System::SystemInformation::{
         GetNativeSystemInfo,
@@ -36,4 +36,4 @@ pub(crate) fn host() -> (bool, String) {
 }
 #[cfg(not(windows))]
 /// Returns unsupported plus compile-target OS/architecture text on non-Windows hosts.
-pub(crate) fn host() -> (bool, String) { (false, format!("{} {}", std::env::consts::OS, std::env::consts::ARCH)) }
+pub(super) fn host() -> (bool, String) { (false, format!("{} {}", std::env::consts::OS, std::env::consts::ARCH)) }

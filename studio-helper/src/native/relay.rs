@@ -81,7 +81,7 @@ impl Relay {
                 }
             })
         {
-            crate::terminal::event(
+            super::terminal::event(
                 true,
                 "relay",
                 &format!("Failed to start diagnostic sink: {}", error.kind()),

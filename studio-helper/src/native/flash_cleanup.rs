@@ -3,7 +3,7 @@ use std::path::Path;
 
 use dashboard_helper_protocol::*;
 
-use crate::flash_intent::{MAX_ATTEMPT_FILES, MAX_RECORD, record_name};
+use super::flash_intent::{MAX_ATTEMPT_FILES, MAX_RECORD, record_name};
 
 /// Remove only local records for `attempt` below `repo`'s helper flash-attempt root.
 /// Returns `Ok(())` after held-handle removal of all recognized members and the empty
@@ -11,15 +11,15 @@ use crate::flash_intent::{MAX_ATTEMPT_FILES, MAX_RECORD, record_name};
 /// 65,536 bytes; published JSON must match schema/job identity. Preflight failure
 /// removes nothing; later disposition errors can leave a partially removed attempt.
 /// This Windows-only path never writes a device or recursively deletes unknown files.
-pub(crate) fn remove(
+pub(super) fn remove(
     repo: &Path,
     attempt: &AttemptId,
 ) -> Result<(), String> {
     let parent = repo.join("target/studio-helper/flash-attempts");
     let directory = parent.join(attempt.as_str());
     // Hold ancestors against relocation; held_directory below pins the selected directory.
-    let _parents = crate::file_locks::ancestors(std::slice::from_ref(&directory))?;
-    let held_directory = crate::file_locks::DeleteFile::directory(&directory)?;
+    let _parents = super::file_locks::ancestors(std::slice::from_ref(&directory))?;
+    let held_directory = super::file_locks::DeleteFile::directory(&directory)?;
     let entries = std::fs::read_dir(&directory)
         .map_err(|e| e.to_string())?
         .take(MAX_ATTEMPT_FILES + 1)
@@ -33,7 +33,7 @@ pub(crate) fn remove(
         let name = entry.file_name();
         let name = name.to_str().ok_or("Invalid flash record name")?;
         let (_, published) = record_name(name).ok_or("Unexpected flash record member; nothing removed")?;
-        let file = crate::file_locks::DeleteFile::open(&entry.path())?;
+        let file = super::file_locks::DeleteFile::open(&entry.path())?;
         if file.len()? > MAX_RECORD as u64 {
             return Err("Oversized flash record; nothing removed".into());
         }
@@ -111,7 +111,7 @@ mod tests {
     /// Assert an active read lease prevents cleanup until its handle is released.
     fn held_record_prevents_cleanup_without_losing_data() {
         let (repo, id, dir) = fixture();
-        let held = crate::file_locks::read_file(&dir.join("0.json")).unwrap();
+        let held = super::super::file_locks::read_file(&dir.join("0.json")).unwrap();
         assert!(remove(&repo, &id).is_err());
         assert!(dir.join("0.json").exists());
         drop(held);
