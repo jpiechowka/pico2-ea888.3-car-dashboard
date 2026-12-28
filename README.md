@@ -630,6 +630,10 @@ The [HAL fingerprint review](docs/validation/strict-nightly-2026-12-27.md#hal-so
 records the archive and Arm comparisons. Studio build flags keep their JSON
 booleans. Rust consumers should use the typed variants in the migration table.
 Startup inputs must be regular files with single-line paths.
+The [cross-platform checks](docs/validation/strict-nightly-2026-12-27.md#cross-platform-image-admission)
+cover both build records, the linked benchmark marker and the snapshot
+wrapper. The [shared decoder checks](docs/validation/strict-nightly-2026-12-27.md#shared-code-and-linked-image-recheck)
+use synthetic data. They grant no additional ECU access.
 
 Run `python host/scripts/verify_rust.py` from the repository root with Python
 3.11+, Git, rustup and the native build prerequisites. The complete local gate

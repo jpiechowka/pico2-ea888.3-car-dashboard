@@ -386,3 +386,60 @@ previously accepted section changes. Separate tests rejected 912 formatter
 mutations, 50 benchmark marker faults and 38 backend or benchmark mismatches.
 Configuration remained 5,048 B and the boot bound 6,104 B. This evidence
 covers named paths and does not establish a physical stack high-water mark.
+
+## Shared code and linked image recheck
+
+The 28 December follow-up through `16dc7c57` preserved both framebuffers,
+the capture journal and the display transfer thresholds. An intermediate
+motion calculation changed the Machine Spirit image. The original fingerprints
+detected it. After correcting the order of operations, 40,086 Windows RGB565
+frames matched the old renderer byte for byte. The comparison covered all
+ten procedural themes across both geometries and every millisecond of one
+cycle, plus loop, still, endpoint, custom, status and dashboard cases.
+Real panel timing and scanout remain unmeasured.
+
+- The ELM session now encodes before committing its serial, checks its
+  initialized payload spans and retires the fourth pending reply. Tests
+  distinguish 1,024 from 1,025 transaction bytes and check early and stale
+  completions. All 256 byte classifications were exercised. The poller
+  retains its fixed capacities, round-robin ordering and deadline contract.
+- The [shared decoder](../../crates/dashboard-core/src/diagnostics/obd.rs)
+  and synthetic BLE width selection admit the same seven PIDs. Before
+  and after, 2,304 PID/length combinations agreed with the independent
+  test table. The host checks exercise all 65,536 voltage words and every
+  temperature byte. A replacement transport epoch stages empty capability
+  pages before discarding old evidence. No new vehicle commands were enabled.
+- Both display history readers preserve missing timestamps, gaps, overwrite
+  counts and the distinction between absent and zero observations. The tests
+  cover counter reversal, half-range ambiguity and saturation. Completion
+  rates retain their original conversion and rounding order. Clippy still
+  reports precision and conversion diagnostics on those four casts.
+- Each of debug, release and no-default core runs on the explicit Windows
+  host passed 317 native tests, 312 positive doctests and 12 negative cases.
+  The two host outline selections passed 917 each and all 152 benchmark
+  smoke workloads ran. The source scan counted 24,896 items in 773 files
+  without structural gaps. The scoped snippet checks cover 58 session and
+  decoder examples, 24 ELM and polling examples, 47 display timing examples
+  and 56 startup and damage examples. Whole-crate coverage remains blocked.
+  All 188 Python files passed Ruff lint, format and strict Mypy. The five
+  focused firmware suites passed 105 tests each normally and with `-O`.
+
+The shared snapshot wrapper can move between crates. Both reviewed placements
+use the same 10-byte Thumb body with a zero-byte local frame, loading the
+same field and tail-branching to the matching state snapshot (2,174 code
+bytes, 4,208 frame bytes). Check the actual branch against its destination
+using [LLVM's Thumb branch encoding](https://github.com/llvm/llvm-project/blob/main/llvm/lib/Target/ARM/MCTargetDesc/ARMAsmBackend.cpp#L471-L499).
+An application-owned wrapper must match the publisher's crate ID. Longan
+also emitted the reviewed `pppd` primitive tuple. All 35 comparison controls
+passed with reconstructed pairings and all 514 targeted ELF mutations failed.
+An intermediate Longan link used eight extra bytes in the acquisition poll.
+Keeping fault and recovery work out of that frame restored the 28,112 B
+constructor bound, leaving 560 B beyond the 4 KiB reserve.
+
+The fresh BLE dashboard capture with the explicit 280/70 profile, frame
+and TE tracing passed the practical gate. ELF SHA-256
+`7a532ad4a9a5cc49a32d461a1adeccbb95708f3bbb7c40577c116c78fa469515`.
+Static RAM 457,624 B, headroom 66,664 B. Named bounds in bytes were
+6,104 boot, 18,840 construction, 11,096 runtime, 27,864 dashboard and
+21,008 radio. The artifact tests rejected 98 modifications. No physical
+validation, firmware transfer or ECU interaction was performed.
