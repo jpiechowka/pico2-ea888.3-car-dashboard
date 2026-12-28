@@ -340,11 +340,11 @@ pub(super) async fn start_build(
             transition(stage, StageState::Succeeded, None).map_err(|e| e.to_string())?;
             stage = StageId::Firmware(FirmwareStage::Snapshot);
             transition(stage, StageState::Running, None).map_err(|e| e.to_string())?;
-            reservation = Some(crate::build_storage::reserve(&worker_state.repo)?);
+            let reserved = reservation.insert(crate::build_storage::reserve(&worker_state.repo)?);
             let frozen = Arc::new(crate::build_input::freeze_at(
                 &worker_state.repo,
                 &input,
-                &reservation.as_ref().unwrap().path,
+                reserved.path(),
             )?);
             let _budget = crate::process::ScratchBudget::new(frozen.attempt_root());
             if crate::process::cancelled() {
@@ -664,7 +664,7 @@ pub(super) async fn start_cleanup(
             .artifacts
             .iter()
             .filter_map(|a| a.lease.as_ref())
-            .filter_map(|a| a.frozen.attempt_root().file_name()?.to_str().map(str::to_owned))
+            .filter_map(|a| a.frozen().attempt_root().file_name()?.to_str().map(str::to_owned))
             .collect();
         let prepared = if build {
             crate::build_storage::prepare(&worker_state.repo, &request, &protected).map(Some)

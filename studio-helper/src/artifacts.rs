@@ -1,15 +1,20 @@
 //! Publication follows completed capture and independent fixed-tool validation.
-use std::fs::File;
-use std::io::Read;
+use alloc::sync::Arc;
+use core::slice::from_ref;
+use std::fs::{self, File};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
-use dashboard_helper_protocol::*;
+use dashboard_helper_protocol::{ArtifactId, ArtifactSummary, MAX_UF2_BYTES, SessionId, Sha256, Wire as _};
+use serde_json::{Value, from_slice, json, to_value, to_vec};
 
-use crate::build_input::{AcceptedInput, FrozenInput, digest};
+use crate::build_input::{AcceptedInput, FrozenInput, digest, identity};
+use crate::file_locks::{ancestors, read_bounded, read_file};
+use crate::prerequisites::python_executable;
+use crate::process::{Output, ProcessContext, cancelled};
 #[derive(Clone)]
 /// Validated software artifact with immutable transfer bytes and optional retained native authority.
-pub(crate) struct Artifact {
+pub(super) struct Artifact {
     /// Session/input/source identities; software admission leaves hardware qualification false.
     pub summary: ArtifactSummary,
     /// Exact validated UF2 bytes, shared across cache and active operations.
@@ -18,22 +23,39 @@ pub(crate) struct Artifact {
     pub lease: Option<Arc<ArtifactLease>>,
 }
 /// Shared by cache and active operation; eviction cannot release an in-use artifact.
-pub(crate) struct ArtifactLease {
+pub(super) struct ArtifactLease {
     /// Immutable accepted inputs and frozen source with owned build-attempt storage.
-    pub frozen: Arc<FrozenInput>,
+    frozen: Arc<FrozenInput>,
     /// Captured ELF pathname protected by retained file and ancestor handles.
-    pub elf: PathBuf,
+    elf: PathBuf,
     /// Pinned converter executable and its retained identity.
-    pub converter: Converter,
+    converter: Converter,
     /// Sorted, disjoint, non-touching half-open flash-address ranges for verification.
-    pub verification_ranges: Vec<(u32, u32)>,
+    verification_ranges: Vec<(u32, u32)>,
     /// Capture/UF2 files and ancestor handles retained until every lease owner drops.
     _holds: Vec<File>,
 }
+impl ArtifactLease {
+    /// Return the immutable source and input locks for this lease.
+    pub(super) fn frozen(&self) -> &FrozenInput { &self.frozen }
+
+    /// Return the checked linked executable's held path.
+    pub(super) fn elf(&self) -> &Path { &self.elf }
+
+    /// Return the held converter pathname for this exact admission.
+    pub(super) fn converter_path(&self) -> &Path { &self.converter.path }
+
+    /// Return sorted, disjoint physical address intervals, with exclusive ends.
+    pub(super) fn verification_ranges(&self) -> &[(u32, u32)] { &self.verification_ranges }
+}
+
 impl Artifact {
     /// Returns the native lease after rechecking frozen inputs, ELF/UF2/converter digests and range presence.
     /// Missing lease, file/source failures or identity mismatch return errors; this does not inspect a device.
-    pub(crate) fn verify_lease(&self) -> Result<&ArtifactLease, String> {
+    ///
+    /// # Errors
+    /// Report failed checks or missing authority. No device action occurs.
+    pub(super) fn verify_lease(&self) -> Result<&ArtifactLease, String> {
         self.check_lease()?;
         self.lease
             .as_deref()
@@ -46,10 +68,14 @@ impl Artifact {
     /// # Errors
     ///
     /// Reject a missing lease, inaccessible input, changed digest or absent verification ranges.
-    pub(crate) fn check_lease(&self) -> Result<(), String> {
+    pub(super) fn check_lease(&self) -> Result<(), String> {
         let lease = self.lease.as_deref().ok_or("Artifact has no retained native lease")?;
         lease.frozen.verify()?;
-        if digest(&bytes(&mut held(&lease.elf)?, 32 * 1024 * 1024)?) != self.summary.elf_sha256.as_str()
+        if digest(&read_bounded(
+            &read_file(&lease.elf)?,
+            32 * 1024 * 1024,
+            "Artifact byte bound",
+        )?) != self.summary.elf_sha256.as_str()
             || digest(&self.uf2) != self.summary.uf2_sha256.as_str()
             || lease.converter.hash != self.summary.converter_sha256.as_str()
             || lease.verification_ranges.is_empty()
@@ -60,9 +86,9 @@ impl Artifact {
     }
 }
 /// Pinned picotool executable held against replacement for the artifact's lifetime.
-pub(crate) struct Converter {
+pub(super) struct Converter {
     /// Canonical absolute executable path used for conversion and version/capability checks.
-    pub path: PathBuf,
+    path: PathBuf,
     /// Windows handle denying executable writes/deletion while held.
     _file: File,
     /// Ancestor directory handles preventing relocation while held.
@@ -70,36 +96,22 @@ pub(crate) struct Converter {
     /// Lowercase SHA-256 of the bounded executable bytes.
     hash: String,
 }
-/// Returns a read handle for `path` using native sharing/link admission, or its filesystem error.
-fn held(path: &Path) -> Result<File, String> { crate::file_locks::read_file(path) }
-/// Returns bytes from `file`'s current cursor, advancing it, or read/size error above `max` bytes.
-/// Internal callers use at most 64 MiB; `max` must remain below `usize::MAX` for the excess-byte sentinel.
-fn bytes(
-    file: &mut File,
-    max: usize,
-) -> Result<Vec<u8>, String> {
-    let mut result = Vec::new();
-    let read = file
-        .take((max + 1) as u64)
-        .read_to_end(&mut result)
-        .map_err(|e| e.to_string())?;
-    if read > max {
-        return Err("Artifact byte bound".into());
-    }
-    Ok(result)
-}
 /// Validation stdout may be a machine report; stderr is always observable.
+///
 /// Runs `tool` with `args` in `cwd` under owned `process` cancellation/output limits.
 /// `machine_stdout` suppresses stdout relay; `sink` receives `(stderr, text)` for visible output.
 /// Returns captured exit/raw output (including nonzero exit) or process/timeout/cancellation error.
+///
+/// # Errors
+/// Return process setup, cancellation and timeout failures.
 fn run_validation_tool(
-    process: &mut crate::process::ProcessContext,
+    process: &mut ProcessContext,
     tool: &Path,
     args: &[&str],
     cwd: &Path,
     machine_stdout: bool,
     sink: &mut dyn FnMut(bool, &str),
-) -> Result<crate::process::Output, String> {
+) -> Result<Output, String> {
     process.capture(tool, args, cwd, machine_stdout, &mut |stderr, text| {
         if stderr || !machine_stdout {
             sink(stderr, text);
@@ -108,25 +120,29 @@ fn run_validation_tool(
 }
 
 /// Returns the canonical picotool 2.3.1 converter under `repo`, retaining executable/ancestor locks.
+///
 /// `process` supervises version/help probes. Missing executable, lock/read failure, wrong version,
 /// absent UF2 family/platform capability or process failure returns an error and releases partial holds.
-pub(crate) fn converter(
-    process: &mut crate::process::ProcessContext,
+///
+/// # Errors
+/// Reject missing, unreadable, unsupported or failed converters.
+pub(super) fn converter(
+    process: &mut ProcessContext,
     repo: &Path,
 ) -> Result<Converter, String> {
     let path = repo
         .join("target/configurator-tools/bin/picotool.exe")
         .canonicalize()
-        .map_err(|_| "Run Studio.ps1 -Setup to install picotool2.3.1")?;
-    let parents = crate::file_locks::ancestors(std::slice::from_ref(&path))?;
-    let mut file = held(&path)?;
-    let hash = digest(&bytes(&mut file, 64 * 1024 * 1024)?);
+        .map_err(|error| format!("Run Studio.ps1 -Setup to install picotool2.3.1: {error}"))?;
+    let parents = ancestors(from_ref(&path))?;
+    let file = read_file(&path)?;
+    let hash = digest(&read_bounded(&file, 64 * 1024 * 1024, "Artifact byte bound")?);
     let output = process.run(&path, &["version", "-s"], repo)?;
-    if output.code != Some(0) || output.stdout.trim() != "2.3.1" {
+    if output.code != Some(0_i32) || output.stdout.trim() != "2.3.1" {
         return Err("Exact picotool2.3.1 converter required; run Studio.ps1 -Setup".into());
     }
     let help = process.run(&path, &["help", "uf2", "convert"], repo)?;
-    if help.code != Some(0) || !help.stdout.contains("--family") || !help.stdout.contains("--platform") {
+    if help.code != Some(0_i32) || !help.stdout.contains("--family") || !help.stdout.contains("--platform") {
         return Err("Pinned converter capabilities unavailable".into());
     }
     Ok(Converter {
@@ -137,6 +153,7 @@ pub(crate) fn converter(
     })
 }
 /// Converts and validates the completed capture owned by `frozen` against accepted `input` for `session`.
+///
 /// `converter` supplies pinned executable authority; `process` bounds child work and cancellation;
 /// `sink` receives stage/status and tool diagnostics without machine-report stdout.
 /// Returns immutable UF2 plus retained lease only after source/input/image/range validation and a final
@@ -144,8 +161,11 @@ pub(crate) fn converter(
 /// Verification ranges must lie in `[0x10000000, 0x101FE000)`, excluding reserved settings.
 /// Dashboard images may occupy the probe's capture region; export saved captures before switching firmware.
 /// Software admission never asserts hardware qualification or authorizes a flash.
-pub(crate) fn admit(
-    process: &mut crate::process::ProcessContext,
+///
+/// # Errors
+/// Reject failed validation, cancellation or an unavailable retained identity.
+pub(super) fn admit(
+    process: &mut ProcessContext,
     frozen: Arc<FrozenInput>,
     input: &AcceptedInput,
     session: SessionId,
@@ -154,7 +174,7 @@ pub(crate) fn admit(
 ) -> Result<Artifact, String> {
     frozen.verify()?;
     let capture = frozen.source_root().join("firmware/target/bench-captures/native");
-    let mut holds = crate::file_locks::ancestors(&[capture.join("pico2.elf")])?;
+    let mut holds = ancestors(&[capture.join("pico2.elf")])?;
     for name in [
         "pico2.elf",
         "manifest.json",
@@ -165,12 +185,14 @@ pub(crate) fn admit(
         "source-context.json",
         "memory-layout.json",
     ] {
-        holds.push(held(&capture.join(name))?);
+        holds.push(read_file(&capture.join(name))?);
     }
     let elf = capture.join("pico2.elf");
     let uf2 = frozen.attempt_root().join("program.uf2");
-    if uf2.exists() {
-        return Err("Converter output already exists".into());
+    match fs::symlink_metadata(&uf2) {
+        Ok(_) => return Err("Converter output already exists".into()),
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error.to_string()),
     }
     let args = [
         "uf2",
@@ -183,18 +205,18 @@ pub(crate) fn admit(
         "rp2350",
     ];
     sink(true, "Running pinned UF2 converter");
-    let converted = run_validation_tool(process, &converter.path, &args, frozen.source_root(), false, sink)?;
-    if converted.code != Some(0) {
+    let conversion_result = run_validation_tool(process, &converter.path, &args, frozen.source_root(), false, sink)?;
+    if conversion_result.code != Some(0_i32) {
         return Err("Pinned UF2 conversion failed".into());
     }
-    let mut uf2_file = held(&uf2)?;
-    let uf2_bytes = bytes(&mut uf2_file, MAX_UF2_BYTES)?;
-    let python = crate::prerequisites::python_executable().ok_or("Python executable unavailable")?;
+    let held_output = read_file(&uf2)?;
+    let image = read_bounded(&held_output, MAX_UF2_BYTES, "Artifact byte bound")?;
+    let python = python_executable().ok_or("Python executable unavailable")?;
     let script = frozen
         .source_root()
         .join("firmware/scripts/validate_capture_artifact.py");
     let inputs = frozen.attempt_root().join("input");
-    let args = [
+    let validation_args = [
         "-I",
         script.to_str().ok_or("Invalid validator path")?,
         capture.to_str().ok_or("Invalid capture path")?,
@@ -203,69 +225,22 @@ pub(crate) fn admit(
     ];
     // The script uses only its frozen sibling authorities, never current-checkout fallback.
     sink(true, "Running frozen artifact validator");
-    let output = run_validation_tool(process, &python, &args, frozen.source_root(), true, sink)?;
-    if output.code != Some(0) {
+    let output = run_validation_tool(process, &python, &validation_args, frozen.source_root(), true, sink)?;
+    if output.code != Some(0_i32) {
         return Err("Artifact validation failed; no artifact published".into());
     }
-    let report: serde_json::Value =
-        serde_json::from_slice(&output.raw_stdout).map_err(|_| "Invalid artifact validation result")?;
-    validate_qualification(&report)?;
-    for (key, expected) in [
-        ("uf2_sha256", digest(&uf2_bytes)),
-        ("config_sha256", digest(&input.eav)),
-        ("startup_profile_sha256", digest(&input.profile)),
-        ("startup_asset_sha256", digest(&input.asset)),
-    ] {
-        if report[key].as_str() != Some(&expected) {
-            return Err("Artifact input digest mismatch".into());
-        }
-    }
-    if report["uf2_bytes"].as_u64() != Some(uf2_bytes.len() as u64)
-        || report["options"] != serde_json::to_value(&input.options).unwrap()
-    {
-        return Err("Artifact options or length mismatch".into());
-    }
+    let report: Value =
+        from_slice(&output.raw_stdout).map_err(|error| format!("Invalid artifact validation result: {error}"))?;
+    let summary = summary_for(&report, &image, input, &frozen, session, &converter.hash)?;
+    let verification_ranges = ranges(&report)?;
     frozen.verify()?;
-    if crate::process::cancelled() {
+    if cancelled() {
         return Err("Artifact publication cancelled".into());
     }
-    let identity = serde_json::json!({"schema":1,"project_sha256":digest(&input.project),"source_sha256":frozen.source_digest(),"converter_sha256":converter.hash,"validation":report});
-    let summary = ArtifactSummary {
-        artifact_id: ArtifactId::new(digest(&serde_json::to_vec(&identity).unwrap())).unwrap(),
-        session_id: session,
-        editor_revision: input.revision,
-        project_sha256: Sha256::new(digest(&input.project)).unwrap(),
-        config_sha256: Sha256::new(digest(&input.eav)).unwrap(),
-        startup_profile_sha256: Sha256::new(digest(&input.profile)).unwrap(),
-        startup_asset_sha256: Sha256::new(digest(&input.asset)).unwrap(),
-        source_sha256: Sha256::new(frozen.source_digest()).unwrap(),
-        elf_sha256: Sha256::new(report["elf_sha256"].as_str().ok_or("Missing ELF identity")?)
-            .map_err(|e| e.to_string())?,
-        uf2_sha256: Sha256::new(digest(&uf2_bytes)).unwrap(),
-        converter_sha256: Sha256::new(converter.hash.clone()).unwrap(),
-        options: input.options.clone(),
-        uf2_bytes: uf2_bytes.len() as u32,
-        hardware_qualified: false,
-        flash_ready: false,
-    };
-    summary.validate().map_err(|e| e.to_string())?;
-    let verification_ranges: Vec<(u32, u32)> =
-        serde_json::from_value(report["program_image"]["verification_ranges"].clone())
-            .map_err(|_| "Missing qualified verification ranges")?;
-    if verification_ranges.is_empty()
-        || verification_ranges.len() > 1024
-        || verification_ranges
-            .iter()
-            .any(|(a, b)| *a < 0x10000000 || a >= b || *b > 0x101FE000)
-        || verification_ranges.windows(2).any(|p| p[0].1 >= p[1].0)
-    {
-        return Err("Invalid verification ranges".into());
-    }
-    holds.push(uf2_file);
-
+    holds.push(held_output);
     let artifact = Artifact {
         summary,
-        uf2: uf2_bytes.into(),
+        uf2: image.into(),
         lease: Some(Arc::new(ArtifactLease {
             frozen,
             elf,
@@ -278,17 +253,115 @@ pub(crate) fn admit(
     Ok(artifact)
 }
 
+/// Return the checked software summary for `report` and immutable UF2 `image`.
+///
+/// Bind the exact `input`, `frozen` source inventory and `converter_hash` to
+/// `session`. Keep the report inside the original artifact-ID recipe.
+///
+/// # Errors
+/// Reject inconsistent hashes, options, sizes, protocol fields or claims.
+fn summary_for(
+    report: &Value,
+    image: &[u8],
+    input: &AcceptedInput,
+    frozen: &FrozenInput,
+    session: SessionId,
+    converter_hash: &str,
+) -> Result<ArtifactSummary, String> {
+    validate_qualification(report)?;
+    let uf2_sha256 = identity(image)?;
+    let config_sha256 = identity(input.eav())?;
+    let startup_profile_sha256 = identity(input.profile())?;
+    let startup_asset_sha256 = identity(input.asset())?;
+    for (field, expected) in [
+        ("uf2_sha256", &uf2_sha256),
+        ("config_sha256", &config_sha256),
+        ("startup_profile_sha256", &startup_profile_sha256),
+        ("startup_asset_sha256", &startup_asset_sha256),
+    ] {
+        if report.get(field).and_then(Value::as_str) != Some(expected.as_str()) {
+            return Err("Artifact input digest mismatch".into());
+        }
+    }
+    let uf2_bytes = u32::try_from(image.len()).map_err(|_oversized| "Artifact byte bound")?;
+    let options = to_value(input.options()).map_err(|error| error.to_string())?;
+    if report.get("uf2_bytes").and_then(Value::as_u64) != Some(u64::from(uf2_bytes))
+        || report.get("options") != Some(&options)
+    {
+        return Err("Artifact options or length mismatch".into());
+    }
+    let project_sha256 = identity(input.project())?;
+    let recipe = json!({"schema":1_u8,"project_sha256":project_sha256.as_str(),"source_sha256":frozen.source_digest(),"converter_sha256":converter_hash,"validation":report});
+    let serialized = to_vec(&recipe).map_err(|error| error.to_string())?;
+    let summary = ArtifactSummary {
+        artifact_id: ArtifactId::new(digest(&serialized)).map_err(|error| error.to_string())?,
+        session_id: session,
+        editor_revision: input.revision(),
+        project_sha256,
+        config_sha256,
+        startup_profile_sha256,
+        startup_asset_sha256,
+        source_sha256: Sha256::new(frozen.source_digest()).map_err(|error| error.to_string())?,
+        elf_sha256: Sha256::new(
+            report
+                .get("elf_sha256")
+                .and_then(Value::as_str)
+                .ok_or("Missing ELF identity")?,
+        )
+        .map_err(|error| error.to_string())?,
+        uf2_sha256,
+        converter_sha256: Sha256::new(converter_hash).map_err(|error| error.to_string())?,
+        options: input.options().clone(),
+        uf2_bytes,
+        hardware_qualified: false,
+        flash_ready: false,
+    };
+    summary.validate().map_err(|error| error.to_string())?;
+    Ok(summary)
+}
+
+/// Return the sorted, non-touching, half-open dashboard image ranges in `report`.
+/// The reserved settings sector starts at `0x101F_E000`.
+///
+/// # Errors
+/// Reject missing, malformed, empty or excessive ranges or addresses outside the image.
+fn ranges(report: &Value) -> Result<Vec<(u32, u32)>, String> {
+    let entries = report
+        .pointer("/program_image/verification_ranges")
+        .and_then(Value::as_array)
+        .ok_or("Missing qualified verification ranges")?;
+    if entries.is_empty() || entries.len() > 1024 {
+        return Err("Invalid verification ranges".into());
+    }
+    let mut verified = Vec::with_capacity(entries.len());
+    let mut prior = None;
+    for entry in entries {
+        let (start, end): (u32, u32) = serde_json::from_value(entry.clone())
+            .map_err(|error| format!("Missing qualified verification ranges: {error}"))?;
+        if start < 0x1000_0000 || start >= end || end > 0x101F_E000 || prior.is_some_and(|last| last >= start) {
+            return Err("Invalid verification ranges".into());
+        }
+        verified.push((start, end));
+        prior = Some(end);
+    }
+    Ok(verified)
+}
+
 /// The frozen Python authority revalidates every image field; this boundary rejects
 /// legacy or experimental receipts before publishing a native artifact.
+///
 /// Returns success only for `report` explicitly declaring schema 2 practical software admission with
 /// instruction proof, hardware qualification and flash readiness all false; missing fields also fail.
-fn validate_qualification(report: &serde_json::Value) -> Result<(), String> {
-    if report["schema_version"] != 2
-        || report["scope"] != "practical_software_artifact"
-        || report["image_gate"] != "practical"
-        || report["complete_instruction_proof"] != false
-        || report["hardware_qualified"] != false
-        || report["flash_ready"] != false
+///
+/// # Errors
+/// Reject a missing or inconsistent qualification marker.
+fn validate_qualification(report: &Value) -> Result<(), String> {
+    if report.get("schema_version").and_then(Value::as_u64) != Some(2)
+        || report.get("scope").and_then(Value::as_str) != Some("practical_software_artifact")
+        || report.get("image_gate").and_then(Value::as_str) != Some("practical")
+        || report.get("complete_instruction_proof").and_then(Value::as_bool) != Some(false)
+        || report.get("hardware_qualified").and_then(Value::as_bool) != Some(false)
+        || report.get("flash_ready").and_then(Value::as_bool) != Some(false)
     {
         return Err("Unsupported artifact qualification".into());
     }
@@ -300,15 +373,42 @@ mod qualification_tests {
     //! Receipt boundaries must explicitly distinguish practical image checks from physical qualification.
     use serde_json::json;
 
-    use super::validate_qualification;
+    use super::{ranges, validate_qualification};
+    use crate::fixture_checks::{Checked as _, check, check_eq};
+
+    /// Closed settings boundary, reserved-sector intrusion and touching intervals.
+    ///
+    /// # Errors
+    /// Report a mismatch in accepted addresses or range rejection.
+    #[test]
+    fn range_boundaries_preserve_settings() -> Result<(), String> {
+        let low = 0x1000_0000_u32;
+        let high = 0x101F_E000_u32;
+        let report = |pairs: Vec<(u32, u32)>| json!({"program_image":{"verification_ranges":pairs}});
+        check_eq!(ranges(&report(vec![(low, high)]))?, vec![(low, high)]);
+        for pairs in [
+            vec![],
+            vec![(low, high.strict_add(1))],
+            vec![(low.strict_sub(1), high)],
+            vec![(low, low)],
+            vec![(low, low.strict_add(5)), (low.strict_add(5), high)],
+            vec![(low, high); 1025],
+        ] {
+            check!(ranges(&report(pairs)).is_err());
+        }
+        Ok(())
+    }
 
     #[test]
     /// Every qualification field is required and incompatible/overclaiming receipts are rejected.
-    fn only_explicit_practical_receipts_are_admitted() {
-        let valid = json!({"schema_version":2,"scope":"practical_software_artifact",
+    ///
+    /// # Errors
+    /// Report a failed operation or a violated assertion with its location.
+    fn only_explicit_practical_receipts_are_admitted() -> Result<(), String> {
+        let valid = json!({"schema_version":2_u8,"scope":"practical_software_artifact",
             "image_gate":"practical","complete_instruction_proof":false,
             "hardware_qualified":false,"flash_ready":false});
-        assert!(validate_qualification(&valid).is_ok());
+        check!(validate_qualification(&valid).is_ok());
         for key in [
             "schema_version",
             "scope",
@@ -318,11 +418,11 @@ mod qualification_tests {
             "flash_ready",
         ] {
             let mut missing = valid.clone();
-            assert!(missing.as_object_mut().unwrap().remove(key).is_some());
-            assert!(validate_qualification(&missing).is_err(), "missing {key}");
+            check!(missing.as_object_mut().checked()?.remove(key).is_some());
+            check!(validate_qualification(&missing).is_err(), "missing {key}");
         }
         for (key, value) in [
-            ("schema_version", json!(1)),
+            ("schema_version", json!(1_u8)),
             ("scope", json!("conditional_software_artifact")),
             ("image_gate", json!("experimental-full")),
             ("complete_instruction_proof", json!(true)),
@@ -330,23 +430,33 @@ mod qualification_tests {
             ("flash_ready", json!(true)),
         ] {
             let mut invalid = valid.clone();
-            invalid[key] = value;
-            assert!(validate_qualification(&invalid).is_err(), "invalid {key}");
+            *invalid.get_mut(key).checked()? = value;
+            check!(validate_qualification(&invalid).is_err(), "invalid {key}");
         }
+        Ok(())
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
+#[cfg(windows)]
 mod diagnostic_tests {
     //! Windows subprocess regression for public diagnostics and private machine reports.
+    use std::env::current_dir;
+
+    use crate::fixture_checks::{Checked as _, check, check_eq};
+    use crate::prerequisites::python_executable;
+    use crate::process::ProcessContext;
     #[test]
     /// Failed validators expose stderr while their report stdout stays available only in captured output.
-    fn failed_validator_streams_stderr_but_preserves_machine_stdout_privately() {
-        let cmd = crate::prerequisites::python_executable().expect("Python on an absolute PATH");
-        let cwd = std::env::current_dir().unwrap();
+    ///
+    /// # Errors
+    /// Report a failed operation or a violated assertion with its location.
+    fn failed_validator_streams_stderr_but_preserves_machine_stdout_privately() -> Result<(), String> {
+        let cmd = python_executable().checked()?;
+        let cwd = current_dir().checked()?;
         let mut observed = Vec::new();
         let output = super::run_validation_tool(
-            &mut crate::process::ProcessContext::default(),
+            &mut ProcessContext::default(),
             &cmd,
             &[
                 "-I",
@@ -357,14 +467,15 @@ mod diagnostic_tests {
             true,
             &mut |stderr, text| observed.push((stderr, text.to_owned())),
         )
-        .unwrap();
-        assert_eq!(output.code, Some(9));
-        assert!(String::from_utf8_lossy(&output.raw_stdout).contains("machine-report"));
-        assert!(
+        .checked()?;
+        check_eq!(output.code, Some(9_i32));
+        check!(String::from_utf8_lossy(&output.raw_stdout).contains("machine-report"));
+        check!(
             observed
                 .iter()
-                .any(|(stderr, text)| *stderr && text.contains("validator-failure"))
+                .any(|event| event.0 && event.1.contains("validator-failure"))
         );
-        assert!(!observed.iter().any(|(_, text)| text.contains("machine-report")));
+        check!(!observed.iter().any(|event| event.1.contains("machine-report")));
+        Ok(())
     }
 }

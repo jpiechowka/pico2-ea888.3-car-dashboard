@@ -12,7 +12,13 @@
 #![doc(test(attr(deny(warnings))))]
 #![deny(clippy::print_stderr, clippy::print_stdout)]
 #![cfg_attr(windows, feature(windows_process_extensions_raw_attribute))]
-//! Studio jobs, bounded native tool checks, immutable builds and explicit device operations.
+//! Studio jobs, immutable builds and explicit device operations.
+extern crate alloc;
+
+#[cfg(test)]
+#[path = "../../crates/dashboard-config/tests/support/checks.rs"]
+mod fixture_checks;
+
 /// Bounded immutable project snapshots and firmware build recipe admission.
 pub mod build_input;
 /// BOOTSEL identity enumeration and explicit device selection.
@@ -21,11 +27,9 @@ pub mod devices;
 mod diagnostics;
 /// Platform-owned tool process execution and output disposition.
 mod host;
-/// Serialized native job ownership, cancellation and bounded event journals.
 pub mod jobs;
 /// Installed-tool discovery with bounded native probes.
 pub mod prerequisites;
-/// Owned native process supervision and cancellation contracts.
 mod process;
 /// Loopback HTTP framing, capability admission and operation dispatch.
 pub mod server;
@@ -41,10 +45,8 @@ mod artifacts;
 /// Windows file sharing, stable handles and delete-by-handle ownership.
 mod file_locks;
 
-/// Explicit picotool device interrogation and bounded report parsing.
 mod device_inspection;
 
-/// Conservative parsing of picotool transfer/verification/reboot observations.
 pub mod flash_output;
 
 /// Durable attempt intent and restart recovery without automatic retry.

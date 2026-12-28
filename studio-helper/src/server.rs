@@ -134,7 +134,7 @@ async fn read_build_storage(
                 .artifacts
                 .iter()
                 .filter_map(|a| a.lease.as_ref())
-                .filter_map(|a| a.frozen.attempt_root().file_name()?.to_str().map(str::to_owned))
+                .filter_map(|a| a.frozen().attempt_root().file_name()?.to_str().map(str::to_owned))
                 .collect()
         };
         read(&state.repo, &protected).map_err(|_| "BuildStorageQuarantined")

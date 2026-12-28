@@ -147,12 +147,12 @@ pub(crate) fn run(
         if serial.starts_with('-') || !serial.is_ascii() || serial.chars().any(char::is_control) {
             return Err("Invalid stored selector".into());
         }
-        let elf = lease.elf.to_str().ok_or("Invalid frozen ELF pathname")?;
+        let elf = lease.elf().to_str().ok_or("Invalid frozen ELF pathname")?;
         journal = Some(crate::flash_intent::Journal::new(repo, job, session, request)?);
         journal
             .as_mut()
             .unwrap()
-            .bind_artifact(&artifact.summary, &lease.verification_ranges);
+            .bind_artifact(&artifact.summary, lease.verification_ranges());
         journal
             .as_mut()
             .unwrap()
@@ -182,9 +182,9 @@ pub(crate) fn run(
             };
             args.extend(["--vid", "0x2e8a", "--pid", "0x000f", "--ser", serial]);
             let output = process.flash(
-                &lease.converter.path,
+                lease.converter_path(),
                 &args,
-                lease.frozen.source_root(),
+                lease.frozen().source_root(),
                 command == Command::Load,
                 command == Command::Reboot,
                 &mut |stderr, text| log(stage, stderr, text),
@@ -195,7 +195,7 @@ pub(crate) fn run(
                 output.code,
                 &output.raw_stdout,
                 &output.raw_stderr,
-                lease.verification_ranges.len(),
+                lease.verification_ranges().len(),
             ) {
                 return Err(format!(
                     "{stage:?} did not complete the exact pinned command semantics; exit {:?}",
