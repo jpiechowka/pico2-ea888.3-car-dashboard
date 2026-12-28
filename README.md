@@ -642,13 +642,17 @@ For offline recovery from a complete journal backup, Rust tools can borrow
 a [read-only image](docs/vehicle/ble-probe-captures.md#offline-journal-images).
 Individual USB exports still use the existing `.blecap` decoder.
 
-The [latest integration checks](docs/validation/strict-nightly-2026-12-27.md#studio-and-helper-integration)
+The [Studio and helper checks](docs/validation/strict-nightly-2026-12-27.md#studio-and-helper-integration)
 cover the Windows helper, Studio, offline BLE tools and fresh linked images.
 An unsupported USB serial cannot select a board. An estimate above 4 MiB
 prevents confirmation. Cancel between stages skips unstarted work, while an
 active transfer still owns the child process until its command boundary.
 See the [job and history contract](docs/configurator/flashing-design.md#job-and-device-boundaries).
 The original Rust module imports remain available through documented re-exports.
+The [Pico library review](docs/validation/strict-nightly-2026-12-27.md#windows-pico-library-review)
+covers clock and stack observations, flash admission and device drivers. The
+[example checker](docs/validation/rust-documentation.md#rendered-documentation-and-executable-examples)
+uses the dependency versions Cargo actually selected for each feature set.
 
 Run `python host/scripts/verify_rust.py` from the repository root with Python
 3.11+, Git, rustup and the native build prerequisites. The complete local gate

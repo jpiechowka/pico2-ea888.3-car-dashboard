@@ -101,6 +101,22 @@ rustdoc items, exact expanded snippets, imports, features and test receipts.
 It checks de-hidden formatting and invokes the Clippy driver on the original
 code. Review generated pages and semantics independently.
 
+The checker pairs the pinned [Cargo unit graph](https://doc.rust-lang.org/cargo/reference/unstable.html#unit-graph)
+with the [emitted artifacts](https://doc.rust-lang.org/cargo/reference/external-tools.html#artifact-messages).
+The native root is the doctest unit. On ARM and Wasm the root is the selected
+library build. Only active direct edges supply imports, using their Cargo
+aliases. Indirect dependencies still supply search directories. Check the
+package ID, target, features, profile and artifact location, and require a
+single successful build receipt. An unexpected graph schema, missing artifact
+or ambiguous direct mapping fails verification. This relies on Cargo's own
+reported edges and paths.
+
+For example, the Pico library receives no direct `embedded_io_async` import
+in its stock profile, even though its dependencies use both 0.6 and 0.7.
+With `longan-rx12` the direct import selects 0.7. This distinction leaves
+Clippy's duplicate-version checks in force. Matching an ARM snippet to an
+artifact proves neither execution nor private test coverage.
+
 Pair negative examples with a working example and name the expected Rust error.
 The pinned compiler emits no error number for a foreign `ConfigurationHandle`
 implementation. That case requires the exact rejection, primary implementation

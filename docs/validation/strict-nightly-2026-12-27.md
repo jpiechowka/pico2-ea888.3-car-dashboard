@@ -747,3 +747,56 @@ used 8,248 bytes against a 4,136-byte cap. The published
 [upstream dependency removal](https://github.com/image-rs/image-png/pull/710)
 does not by itself qualify a different decoder. Preserve all original
 targets and limits until the unresolved checks have passing receipts.
+
+## Windows Pico library review
+
+The native Windows pass uses the pinned MSVC tools to cross-compile for
+`thumbv8m.main-none-eabihf` and Cortex-M33. No runner or board is involved.
+The package still exposes `dashboard_pico2::memory`. Its private implementation
+module is now named `sram`. The two linker addresses must be four bytes wide
+at compile time. The 512 KiB accounting and out-of-range SP rejection remain
+unchanged. The DWT probe still preserves the running count, checks progress
+over 64 NOPs and publishes availability per core. The HAL crystal tree and
+regulator assignments retain their stock instruction sequence.
+
+The flash guard rechecks the context, mapping, permission, hardware and
+owner state in the original order. It reads the low halfword of the ROM
+device information explicitly. Each write consumes one owner observation.
+The encoder bounds the two-byte selector and at most four payload bytes
+before I²C. The watchdog uses the same reset mask, barriers and ROM calling
+convention. The SPI owner still retains its DMA buffer through completion.
+The locked HAL's SPI error enum is empty. A stalled transfer may never return.
+
+On the first stock BLE utility link at `69dd893a`, the sum of emitted non-radio
+frames rose to 12,300 B, above the 12,288 B limit. The `f2af0865` change
+lets LLVM inline the sector erase path. In the matched stock trial the
+48 B erase frame disappeared and the storage poll frame rose from 840 to
+848 B. The non-radio sum fell to 12,260 B and the aggregate to 17,828 B.
+The [inline attribute](https://doc.rust-lang.org/reference/attributes/codegen.html#the-inline-attribute)
+is a hint. Recheck each linked image. No frame ceiling or reserve changed.
+In the initial stock dashboard comparison the encoder poll frame grew from
+104 to 112 B. Its task storage remained 336 B. None of these static sizes
+measure physical stack high-water or execution time.
+
+The [example checker](rust-documentation.md#rendered-documentation-and-executable-examples)
+now resolves the direct Cargo edge in the presence of multiple transitive
+versions. Windows tests cover the feature off and on with a renamed
+dependency, explicit `rlib` targets, missing or duplicate artifacts and
+non-boolean receipts. The prior check rejected both valid feature states.
+The previous trusted revision also rejected the checker edit as intended.
+Independent review covered 50 graph selections and 28 malformed receipts.
+The checker and tests were committed separately in `d1d4218e`.
+
+In the shared Pico library, the selected stock Clippy check went from
+170 diagnostics to eight. Seven concern the versions of `embassy-hal-internal`,
+`embedded-hal`, `embedded-io`, `embedded-io-async`, `nb`, `rand_core` and
+`syn`. For example, [Embassy RP 0.10.0](https://github.com/embassy-rs/embassy/blob/embassy-rp-v0.10.0/embassy-rp/Cargo.toml)
+directly requires both HAL generations and both random-number traits.
+The eighth diagnostic is `missing_asserts_for_indexing` in the generated
+`defmt::Format` implementation of the flash error. The pinned expansion
+guards the module-name prefix with a length test. No logging format change
+or lint exception was made. The compiler can still stop before checking the
+binaries. The stock ARM example check compiled all 43 snippets under
+Clippy and still reported 21 private functions without matched test
+receipts. Hardware-only behavior remains unverified. No Linux or hosted
+CI rerun is included in this Windows follow-up.
