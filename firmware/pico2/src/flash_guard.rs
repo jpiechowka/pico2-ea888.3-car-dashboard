@@ -626,8 +626,9 @@ impl CheckedFlash {
     ///     "never erase across sector boundaries"
     /// );
     /// ```
-    // Keep this shared guard out of the adapters' call frames on Cortex-M33.
-    #[inline(never)]
+    // Let the utility fuse the erase path with the maintenance owner. An
+    // extra out-of-line erase frame exceeds the probe's non-radio budget.
+    #[inline]
     pub fn erase(
         &mut self,
         offset: u32,
