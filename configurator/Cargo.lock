@@ -345,6 +345,7 @@ dependencies = [
  "heapless",
  "js-sys",
  "leptos",
+ "num-traits",
  "serde",
  "serde_json",
  "wasm-bindgen",

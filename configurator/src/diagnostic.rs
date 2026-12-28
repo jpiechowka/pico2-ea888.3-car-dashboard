@@ -1,15 +1,80 @@
 //! Browser-only inspection of rejected drafts, never a configuration proof.
+//!
+//! # Examples
+//!
+//! ```rust
+//! use dashboard_config::default_config;
+//! use dashboard_configurator::diagnostic::{ValidationReport, collect_candidate};
+//! let mut config = default_config();
+//! config.views.clear();
+//! let report = collect_candidate(&config);
+//! assert!(
+//!     ValidationReport::first_config_error(&report).is_some(),
+//!     "missing views"
+//! );
+//! let valid = collect_candidate(&default_config());
+//! assert!(
+//!     ValidationReport::first_config_error(&valid).is_none(),
+//!     "factory defaults"
+//! );
+//! ```
+use core::fmt;
 use core::ops::ControlFlow;
 
-use dashboard_config::*;
+use dashboard_config::{
+    AdvancedDisplay,
+    Band,
+    Channel,
+    ColorRole,
+    Config,
+    ConfigError,
+    Gauge,
+    Geometry,
+    GraphRange,
+    Orientation,
+    ReferenceMode,
+    Secondary,
+    ValidatedConfig,
+    ValidationIssue,
+    Widget,
+    WidgetChannel,
+    WidgetColors,
+    default_ignition_widget,
+    default_widget_for_channel,
+    validate,
+    visit_validation,
+};
 
-use crate::editor::{EditorError, RawField, RawInput, WidgetField};
+use crate::editor::{EditorError, RawField, RawInput, WidgetField, apply_raw};
 
 /// Shared retention cap for semantic and raw-input diagnostics; traversal still counts omitted issues.
 const ISSUE_LIMIT: usize = 128;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Why a retained raw control could not be replayed into the candidate.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::diagnostic::{Draft, RawDiagnostic, RawDiagnosticCategory};
+/// use dashboard_configurator::editor::{Editor, EditorError, RawField, RawInput};
+/// let editor = Editor::default();
+/// let draft = Draft {
+///     config: editor.preview().config().clone(),
+///     raw: vec![RawInput {
+///         field: RawField::ControlHoldMilliseconds,
+///         text: "invalid".into(),
+///     }],
+///     error: EditorError::InvalidDraft,
+/// };
+/// let report = draft.validation_report();
+/// let issue: Option<&RawDiagnostic> = report.raw_errors.first();
+/// assert_eq!(
+///     issue.map(|raw| raw.category),
+///     Some(RawDiagnosticCategory::Parse),
+///     "repair retained text"
+/// );
+/// ```
 pub enum RawDiagnosticCategory {
     /// Text does not parse as the control's expected scalar/color/address.
     Parse,
@@ -21,8 +86,31 @@ pub enum RawDiagnosticCategory {
     SemanticInput,
 }
 
-#[derive(Clone, Debug, PartialEq, Copy)]
+#[derive(Clone, Debug, PartialEq, Eq, Copy)]
 /// Repair location for one failed raw replay; original text stays in the candidate owner.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::diagnostic::{Draft, RawDiagnostic, RawDiagnosticCategory};
+/// use dashboard_configurator::editor::{Editor, EditorError, RawField, RawInput};
+/// let editor = Editor::default();
+/// let draft = Draft {
+///     config: editor.preview().config().clone(),
+///     raw: vec![RawInput {
+///         field: RawField::ControlHoldMilliseconds,
+///         text: "invalid".into(),
+///     }],
+///     error: EditorError::InvalidDraft,
+/// };
+/// let report = draft.validation_report();
+/// let issue: Option<&RawDiagnostic> = report.raw_errors.first();
+/// assert_eq!(
+///     issue.map(|raw| raw.category),
+///     Some(RawDiagnosticCategory::Parse),
+///     "repair retained text"
+/// );
+/// ```
 pub struct RawDiagnostic {
     /// Index into the exact draft's retained raw vector, not stable across revisions.
     pub raw_index: usize,
@@ -36,6 +124,25 @@ pub struct RawDiagnostic {
 
 /// Retention is shared across categories; traversal continues after the cap.
 /// No raw text is copied into the report. The candidate owns the repair input.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_config::default_config;
+/// use dashboard_configurator::diagnostic::{ValidationReport, collect_candidate};
+/// let mut config = default_config();
+/// config.views.clear();
+/// let report = collect_candidate(&config);
+/// assert!(
+///     ValidationReport::first_config_error(&report).is_some(),
+///     "missing views"
+/// );
+/// let valid = collect_candidate(&default_config());
+/// assert!(
+///     ValidationReport::first_config_error(&valid).is_none(),
+///     "factory defaults"
+/// );
+/// ```
 #[derive(Debug, Default)]
 pub struct ValidationReport {
     /// Shared semantic issues in validator traversal order within the shared retention cap.
@@ -48,55 +155,130 @@ pub struct ValidationReport {
 
 impl ValidationReport {
     /// Returns whether one more raw or semantic diagnostic fits the shared cap.
-    fn has_capacity(&self) -> bool { self.issues.len() + self.raw_errors.len() < ISSUE_LIMIT }
+    ///
+    /// With 129 malformed fields, 128 are retained and semantic failures still count.
+    /// See [`invalid_history_and_shared_issue_limit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/diagnostic.rs).
+    const fn has_capacity(&self) -> bool { self.issues.len().saturating_add(self.raw_errors.len()) < ISSUE_LIMIT }
 
     /// Traverses all shared validation issues in `config`, retaining bounded entries and counting the remainder.
-    /// This inspection visitor does not create a ValidatedConfig proof.
+    /// This inspection visitor does not create a `ValidatedConfig` proof.
+    ///
+    /// With 129 malformed fields, 128 are retained and semantic failures still count.
+    /// See [`invalid_history_and_shared_issue_limit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/diagnostic.rs).
     fn collect(
         &mut self,
         config: &Config,
     ) {
-        let _ = visit_validation(config, |issue| {
+        let outcome = visit_validation(config, |issue| {
             if self.has_capacity() {
                 self.issues.push(issue);
             } else {
-                self.omitted += 1;
+                self.omitted = self.omitted.saturating_add(1);
             }
             ControlFlow::Continue(())
         });
+        debug_assert!(outcome.is_continue(), "a complete report visits every issue");
     }
 
     /// Returns the first retained semantic issue as a codec error, or `None`; raw errors are not folded into it.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_config::default_config;
+    /// use dashboard_configurator::diagnostic::{ValidationReport, collect_candidate};
+    /// let mut config = default_config();
+    /// config.views.clear();
+    /// let report = collect_candidate(&config);
+    /// assert!(
+    ///     ValidationReport::first_config_error(&report).is_some(),
+    ///     "missing views"
+    /// );
+    /// let valid = collect_candidate(&default_config());
+    /// assert!(
+    ///     ValidationReport::first_config_error(&valid).is_none(),
+    ///     "factory defaults"
+    /// );
+    /// ```
+    #[must_use = "inspect the first shared validation error"]
+    #[inline]
     pub fn first_config_error(&self) -> Option<ConfigError> {
         self.issues.first().map(|issue| ConfigError::Validation(issue.error))
     }
 
     /// Returns an inspection label for `issue` using indexed owners in `config`, so duplicate IDs do not redirect
     /// labels. Missing indices omit owner detail; returned user labels must be rendered as text, never markup.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_config::default_config;
+    /// use dashboard_configurator::diagnostic::{ValidationReport, collect_candidate};
+    /// let mut config = default_config();
+    /// config.views.clear();
+    /// let report = collect_candidate(&config);
+    /// let label = report
+    ///     .issues
+    ///     .first()
+    ///     .map(|issue| ValidationReport::describe(&report, &config, issue));
+    /// assert!(
+    ///     label.is_some_and(|text| text.contains(": ")),
+    ///     "location and code"
+    /// );
+    /// ```
+    #[must_use = "present the original location"]
+    #[inline]
     pub fn describe(
         &self,
         config: &Config,
         issue: &ValidationIssue,
     ) -> String {
-        let label = if let Some(widget) = issue.location.widget_index().and_then(|i| config.widgets.get(i)) {
-            format!(
-                " (view {}, widget {}: {:?})",
-                widget.view,
-                widget.id,
-                widget.label.as_str()
-            )
-        } else if let Some(view) = issue.location.view_index().and_then(|i| config.views.get(i)) {
-            format!(" (view {}: {:?})", view.id, view.name.as_str())
-        } else if let Some(channel) = issue.location.channel_index().and_then(|i| Channel::ALL.get(i)) {
-            format!(" ({})", channel.label())
-        } else {
-            String::new()
+        let label = match (
+            issue
+                .location
+                .widget_index()
+                .and_then(|index| config.widgets.get(index)),
+            issue.location.view_index().and_then(|index| config.views.get(index)),
+            issue.location.channel_index().and_then(|index| Channel::ALL.get(index)),
+        ) {
+            (Some(widget), ..) => {
+                format!(
+                    " (view {}, widget {}: {:?})",
+                    widget.view,
+                    widget.id,
+                    widget.label.as_str()
+                )
+            }
+            (None, Some(view), _) => format!(" (view {}: {:?})", view.id, view.name.as_str()),
+            (None, None, Some(channel)) => format!(" ({})", channel.label()),
+            (None, None, None) => String::new(),
         };
         format!("{}{label}: {:?}", issue.location, issue.error.code)
     }
 }
 
 /// Returns all retained/countable semantic issues for candidate `config`, without accepting it or copying raw text.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_config::default_config;
+/// use dashboard_configurator::diagnostic::{ValidationReport, collect_candidate};
+/// let mut config = default_config();
+/// config.views.clear();
+/// let report = collect_candidate(&config);
+/// assert!(
+///     ValidationReport::first_config_error(&report).is_some(),
+///     "missing views"
+/// );
+/// let valid = collect_candidate(&default_config());
+/// assert!(
+///     ValidationReport::first_config_error(&valid).is_none(),
+///     "factory defaults"
+/// );
+/// ```
+#[must_use = "review the validation findings"]
+#[inline]
 pub fn collect_candidate(config: &Config) -> ValidationReport {
     let mut report = ValidationReport::default();
     report.collect(config);
@@ -104,6 +286,29 @@ pub fn collect_candidate(config: &Config) -> ValidationReport {
 }
 
 /// Inspection-only rejected visual configuration and retained raw controls; never export/build authority.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::diagnostic::{Draft, RawDiagnostic, RawDiagnosticCategory};
+/// use dashboard_configurator::editor::{Editor, EditorError, RawField, RawInput};
+/// let editor = Editor::default();
+/// let draft = Draft {
+///     config: editor.preview().config().clone(),
+///     raw: vec![RawInput {
+///         field: RawField::ControlHoldMilliseconds,
+///         text: "invalid".into(),
+///     }],
+///     error: EditorError::InvalidDraft,
+/// };
+/// let report = draft.validation_report();
+/// let issue: Option<&RawDiagnostic> = report.raw_errors.first();
+/// assert_eq!(
+///     issue.map(|raw| raw.category),
+///     Some(RawDiagnosticCategory::Parse),
+///     "repair retained text"
+/// );
+/// ```
 pub struct Draft {
     /// Candidate configuration after best-effort raw replay; may remain invalid.
     pub config: Config,
@@ -113,19 +318,18 @@ pub struct Draft {
     pub error: EditorError,
 }
 
-impl std::fmt::Debug for Draft {
-    /// Write the draft error and number of raw fields without showing their values to `formatter`.
+impl fmt::Debug for Draft {
+    /// Write the draft error and number of raw fields without showing their values to `f`.
     ///
     /// # Errors
     ///
-    /// Return the first formatting error from `formatter`.
+    /// Return the first formatting error from `f`.
     #[inline]
     fn fmt(
         &self,
-        formatter: &mut std::fmt::Formatter<'_>,
-    ) -> std::fmt::Result {
-        formatter
-            .debug_struct("Draft")
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        f.debug_struct("Draft")
             .field("raw_count", &self.raw.len())
             .field("error", &self.error)
             .finish_non_exhaustive()
@@ -135,18 +339,67 @@ impl std::fmt::Debug for Draft {
 impl Draft {
     /// Returns bounded raw/semantic diagnostics after replaying every raw field into a disposable clone.
     /// Replay continues after individual failures; successful unrelated values remain inspectable without acceptance.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::diagnostic::{Draft, RawDiagnostic, RawDiagnosticCategory};
+    /// use dashboard_configurator::editor::{Editor, EditorError, RawField, RawInput};
+    /// let editor = Editor::default();
+    /// let draft = Draft {
+    ///     config: editor.preview().config().clone(),
+    ///     raw: vec![RawInput {
+    ///         field: RawField::ControlHoldMilliseconds,
+    ///         text: "invalid".into(),
+    ///     }],
+    ///     error: EditorError::InvalidDraft,
+    /// };
+    /// let report = draft.validation_report();
+    /// let issue: Option<&RawDiagnostic> = report.raw_errors.first();
+    /// assert_eq!(
+    ///     issue.map(|raw| raw.category),
+    ///     Some(RawDiagnosticCategory::Parse),
+    ///     "repair retained text"
+    /// );
+    /// ```
+    #[must_use = "inspect raw and semantic failures"]
+    #[inline]
     pub fn validation_report(&self) -> ValidationReport {
         let mut report = ValidationReport::default();
         let mut scratch = self.config.clone();
         for (raw_index, input) in self.raw.iter().enumerate() {
-            if let Err(error) = crate::editor::apply_raw(&mut scratch, input) {
+            if let Err(error) = apply_raw(&mut scratch, input) {
                 let category = match error {
                     EditorError::Parse(_) => RawDiagnosticCategory::Parse,
                     EditorError::TextCapacity | EditorError::RawTooLong | EditorError::RawCapacity => {
                         RawDiagnosticCategory::Capacity
                     }
                     EditorError::Validation(_) => RawDiagnosticCategory::SemanticInput,
-                    _ => RawDiagnosticCategory::Unavailable,
+                    EditorError::Project(_)
+                    | EditorError::Codec(_)
+                    | EditorError::MissingView(_)
+                    | EditorError::MissingWidget(_)
+                    | EditorError::LastView
+                    | EditorError::ViewCapacity
+                    | EditorError::WidgetCapacity
+                    | EditorError::InvalidIndex
+                    | EditorError::LayoutCannotFit(_)
+                    | EditorError::SelectionMismatch
+                    | EditorError::NoUndo
+                    | EditorError::NoRedo
+                    | EditorError::CounterExhausted
+                    | EditorError::InvalidDraft
+                    | EditorError::JsonPending
+                    | EditorError::StartupPending
+                    | EditorError::JsonTooLong
+                    | EditorError::PointerActive
+                    | EditorError::ImportPending
+                    | EditorError::AmbiguousTarget
+                    | EditorError::StaleToken
+                    | EditorError::FieldUnavailable
+                    | EditorError::RepairFieldFirst(_)
+                    | EditorError::SavedVersion
+                    | EditorError::Storage(_) => RawDiagnosticCategory::Unavailable,
                 };
                 if report.has_capacity() {
                     report.raw_errors.push(RawDiagnostic {
@@ -156,7 +409,7 @@ impl Draft {
                         error,
                     });
                 } else {
-                    report.omitted += 1;
+                    report.omitted = report.omitted.saturating_add(1);
                 }
             }
         }
@@ -166,10 +419,33 @@ impl Draft {
 
     /// Returns retained raw label for uniquely identified `widget`, otherwise its stored label.
     /// Missing/duplicate candidate identity prevents borrowing another widget's raw text.
-    pub fn label<'a>(
-        &'a self,
-        widget: &'a Widget,
-    ) -> &'a str {
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::diagnostic::Draft;
+    /// use dashboard_configurator::editor::{Editor, EditorError, RawField, RawInput};
+    /// let editor = Editor::default();
+    /// let draft = Draft {
+    ///     config: editor.preview().config().clone(),
+    ///     raw: vec![RawInput {
+    ///         field: RawField::ControlHoldMilliseconds,
+    ///         text: "invalid".into(),
+    ///     }],
+    ///     error: EditorError::InvalidDraft,
+    /// };
+    /// let first = draft.config.widgets.first();
+    /// assert!(
+    ///     first.is_some_and(|widget| draft.label(widget) == widget.label.as_str()),
+    ///     "no raw label override"
+    /// );
+    /// ```
+    #[must_use = "use the display label"]
+    #[inline]
+    pub fn label<'input>(
+        &'input self,
+        widget: &'input Widget,
+    ) -> &'input str {
         if self
             .config
             .widgets
@@ -189,6 +465,25 @@ impl Draft {
     }
 
     /// Returns raw/stored name for `view`, or explicit ambiguous/unknown text; duplicate IDs never select arbitrarily.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::diagnostic::Draft;
+    /// use dashboard_configurator::editor::{Editor, EditorError, RawField, RawInput};
+    /// let editor = Editor::default();
+    /// let draft = Draft {
+    ///     config: editor.preview().config().clone(),
+    ///     raw: vec![RawInput {
+    ///         field: RawField::ControlHoldMilliseconds,
+    ///         text: "invalid".into(),
+    ///     }],
+    ///     error: EditorError::InvalidDraft,
+    /// };
+    /// assert_eq!(draft.name(u8::MAX), "UNKNOWN VIEW", "absent view");
+    /// ```
+    #[must_use = "show the current view name"]
+    #[inline]
     pub fn name(
         &self,
         view: u8,
@@ -206,13 +501,43 @@ impl Draft {
         self.raw
             .iter()
             .find_map(|input| (input.field == RawField::ViewName(view)).then_some(input.text.as_str()))
-            .or_else(|| self.config.views.iter().find(|v| v.id == view).map(|v| v.name.as_str()))
+            .or_else(|| {
+                self.config
+                    .views
+                    .iter()
+                    .find(|candidate| candidate.id == view)
+                    .map(|candidate| candidate.name.as_str())
+            })
             .unwrap_or("UNKNOWN VIEW")
     }
 
     /// Returns candidate widget IDs in `view` affected by differences from `accepted`, relevant raw inputs or
     /// collisions. Both overlap participants are included; the list is diagnostic and duplicate candidate IDs are
     /// not unique authority.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::diagnostic::Draft;
+    /// use dashboard_configurator::editor::{Editor, EditorError, RawField, RawInput};
+    /// let editor = Editor::default();
+    /// let draft = Draft {
+    ///     config: editor.preview().config().clone(),
+    ///     raw: vec![RawInput {
+    ///         field: RawField::ControlHoldMilliseconds,
+    ///         text: "invalid".into(),
+    ///     }],
+    ///     error: EditorError::InvalidDraft,
+    /// };
+    /// assert!(
+    ///     draft
+    ///         .affected(editor.preview(), draft.config.boot_view)
+    ///         .is_empty(),
+    ///     "control timing leaves placements unchanged"
+    /// );
+    /// ```
+    #[must_use = "mark affected widgets"]
+    #[inline]
     pub fn affected(
         &self,
         accepted: &ValidatedConfig,
@@ -222,40 +547,66 @@ impl Draft {
             .config
             .widgets
             .iter()
-            .filter(|w| w.view == view)
-            .filter(|w| {
-                accepted.config().widgets.iter().find(|a| a.id == w.id) != Some(*w)
-                    || self.config.view_orientation(w.view) != accepted.config().view_orientation(w.view)
-                    || (w.channel == WidgetChannel::Lambda && self.config.fuel != accepted.config().fuel)
-                    || w.channel.scalar().is_some_and(|channel| {
-                        self.config.sources[channel.index()] != accepted.config().sources[channel.index()]
+            .filter(|widget| widget.view == view)
+            .filter(|widget| {
+                accepted
+                    .config()
+                    .widgets
+                    .iter()
+                    .find(|original| original.id == widget.id)
+                    != Some(*widget)
+                    || self.config.view_orientation(widget.view) != accepted.config().view_orientation(widget.view)
+                    || (widget.channel == WidgetChannel::Lambda && self.config.fuel != accepted.config().fuel)
+                    || widget.channel.scalar().is_some_and(|channel| {
+                        self.config.sources.get(channel.index()) != accepted.config().sources.get(channel.index())
                     })
                     || self.config.warnings != accepted.config().warnings
-                    || w.channel.scalar().is_some_and(|channel| {
-                        self.config.history_seconds[channel.index()]
-                            != accepted.config().history_seconds[channel.index()]
+                    || widget.channel.scalar().is_some_and(|channel| {
+                        self.config.history_seconds.get(channel.index())
+                            != accepted.config().history_seconds.get(channel.index())
                     })
                     || self.config.reduced_motion != accepted.config().reduced_motion
-                    || self.config.views.iter().find(|v| v.id == w.view)
-                        != accepted.config().views.iter().find(|v| v.id == w.view)
+                    || self.config.views.iter().find(|candidate| candidate.id == widget.view)
+                        != accepted
+                            .config()
+                            .views
+                            .iter()
+                            .find(|candidate| candidate.id == widget.view)
                     || self.raw.iter().any(|input| {
                         match input.field {
-                            RawField::Widget(id, _) => id == w.id,
-                            RawField::Fuel(_) => w.channel == WidgetChannel::Lambda,
-                            RawField::Source(channel, _) => Some(channel) == w.channel.scalar(),
-                            RawField::ViewName(id) => id == w.view,
-                            RawField::WarningPageMilliseconds | RawField::WarningColor { .. } => true,
-                            RawField::HistorySeconds(channel) => Some(channel) == w.channel.scalar(),
-                            RawField::ControlHoldMilliseconds | RawField::Led { .. } | RawField::Ble(_) => false,
+                            RawField::Widget(id, _) => id == widget.id,
+                            RawField::Fuel(_) => widget.channel == WidgetChannel::Lambda,
+                            RawField::Source(channel, _) | RawField::HistorySeconds(channel) => {
+                                Some(channel) == widget.channel.scalar()
+                            }
+                            RawField::ViewName(id) => id == widget.view,
+                            RawField::WarningPageMilliseconds | RawField::WarningColor { foreground: _ } => true,
+
+                            RawField::ControlHoldMilliseconds
+                            | RawField::Led { warning: _, field: _ }
+                            | RawField::Ble(_) => false,
                         }
                     })
             })
-            .map(|w| w.id)
+            .map(|widget| widget.id)
             .collect();
-        // Mark both participants of a collision, even if only one was moved.
-        for (i, a) in self.config.widgets.iter().enumerate().filter(|(_, w)| w.view == view) {
-            for b in self.config.widgets.iter().skip(i + 1).filter(|w| w.view == view) {
-                if a.placement
+        // Mark both participants of original collision, even if only one was moved.
+        for (index, original) in self
+            .config
+            .widgets
+            .iter()
+            .enumerate()
+            .filter(|&(_, widget)| widget.view == view)
+        {
+            for other in self
+                .config
+                .widgets
+                .iter()
+                .skip(index.strict_add(1))
+                .filter(|widget| widget.view == view)
+            {
+                if original
+                    .placement
                     .occupied_in(
                         self.config
                             .view_orientation(view)
@@ -263,20 +614,20 @@ impl Draft {
                             .geometry(),
                     )
                     .zip(
-                        b.placement.occupied_in(
+                        other.placement.occupied_in(
                             self.config
                                 .view_orientation(view)
                                 .unwrap_or(self.config.orientation)
                                 .geometry(),
                         ),
                     )
-                    .is_some_and(|(a, b)| a & b != 0)
+                    .is_some_and(|(first_mask, second_mask)| first_mask & second_mask != 0)
                 {
-                    if !ids.contains(&a.id) {
-                        ids.push(a.id);
+                    if !ids.contains(&original.id) {
+                        ids.push(original.id);
                     }
-                    if !ids.contains(&b.id) {
-                        ids.push(b.id);
+                    if !ids.contains(&other.id) {
+                        ids.push(other.id);
                     }
                 }
             }
@@ -286,6 +637,31 @@ impl Draft {
 
     /// Returns human-inspectable raw/candidate differences from `accepted`, plus explicit display-fallback notes.
     /// Text may contain retained user input and is for escaped local UI only; it is not suitable for helper telemetry.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::diagnostic::Draft;
+    /// use dashboard_configurator::editor::{Editor, EditorError, RawField, RawInput};
+    /// let editor = Editor::default();
+    /// let draft = Draft {
+    ///     config: editor.preview().config().clone(),
+    ///     raw: vec![RawInput {
+    ///         field: RawField::ControlHoldMilliseconds,
+    ///         text: "invalid".into(),
+    ///     }],
+    ///     error: EditorError::InvalidDraft,
+    /// };
+    /// assert!(
+    ///     draft
+    ///         .descriptions(editor.preview())
+    ///         .iter()
+    ///         .any(|text| text.contains("invalid")),
+    ///     "display repair text"
+    /// );
+    /// ```
+    #[must_use = "display the rejected changes"]
+    #[inline]
     pub fn descriptions(
         &self,
         accepted: &ValidatedConfig,
@@ -296,14 +672,19 @@ impl Draft {
             .map(|input| format!("{:?}: {:?}", input.field, input.text))
             .collect();
         for widget in &self.config.widgets {
-            let previous = accepted.config().widgets.iter().find(|w| w.id == widget.id);
-            if previous.is_none_or(|w| w.placement != widget.placement || w.view != widget.view) {
+            let existing = accepted
+                .config()
+                .widgets
+                .iter()
+                .find(|candidate| candidate.id == widget.id);
+            if existing.is_none_or(|candidate| candidate.placement != widget.placement || candidate.view != widget.view)
+            {
                 lines.push(format!(
                     "Widget {}: view {}, column {}, row {}, {}×{}{}",
                     widget.id,
                     widget.view,
-                    u16::from(widget.placement.column) + 1,
-                    u16::from(widget.placement.row) + 1,
+                    u16::from(widget.placement.column).strict_add(1),
+                    u16::from(widget.placement.row).strict_add(1),
                     widget.placement.span.columns(),
                     widget.placement.span.rows(),
                     if widget
@@ -322,7 +703,7 @@ impl Draft {
                     }
                 ));
             }
-            if let Some(previous) = previous {
+            if let Some(previous) = existing {
                 if previous.label != widget.label {
                     lines.push(format!("Widget {} label: {:?}", widget.id, widget.label));
                 }
@@ -351,6 +732,22 @@ impl Draft {
             }
             lines.extend(projection_notes(widget));
         }
+        self.describe_global(accepted, &mut lines);
+        if lines.is_empty() {
+            lines.push(format!("Rejected setting: {:?}", self.error));
+        }
+        lines
+    }
+
+    /// Appends changes outside individual widgets to `lines`, comparing with `accepted`.
+    ///
+    /// A rejected zero-second history remains visible alongside the accepted duration.
+    /// See [`invalid_history_and_shared_issue_limit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/diagnostic.rs).
+    fn describe_global(
+        &self,
+        accepted: &ValidatedConfig,
+        lines: &mut Vec<String>,
+    ) {
         if self.config.fuel != accepted.config().fuel {
             lines.push(format!("Fuel and AFR: {:?}", self.config.fuel));
         }
@@ -364,23 +761,7 @@ impl Draft {
         if self.config.warnings != accepted.config().warnings {
             lines.push(format!("Warning presentation: {:?}", self.config.warnings));
         }
-        for channel in Channel::ALL {
-            if self.config.history_seconds[channel.index()] != accepted.config().history_seconds[channel.index()] {
-                lines.push(format!(
-                    "{} shared history: {} seconds; diagnostic uses the last accepted {} seconds.",
-                    channel.label(),
-                    self.config.history_seconds[channel.index()],
-                    accepted.config().history_seconds[channel.index()]
-                ));
-            }
-            if self.config.sources[channel.index()] != accepted.config().sources[channel.index()] {
-                lines.push(format!(
-                    "{} source: {:?}",
-                    channel.label(),
-                    self.config.sources[channel.index()]
-                ));
-            }
-        }
+        self.describe_channels(accepted.config(), lines);
         if self.config.ble != accepted.config().ble {
             lines.push(format!(
                 "BLE settings: {:?}; physical connection status is unavailable in this browser.",
@@ -400,26 +781,51 @@ impl Draft {
             ));
         }
         for view in &self.config.views {
-            if accepted.config().views.iter().find(|v| v.id == view.id) != Some(view) {
+            if accepted.config().views.iter().find(|candidate| candidate.id == view.id) != Some(view) {
                 lines.push(format!("View {} name: {:?}", view.id, view.name));
             }
         }
         if self.config.boot_view != accepted.config().boot_view {
             lines.push(format!("Boot view: {}", self.config.boot_view));
         }
-        if lines.is_empty() {
-            lines.push(format!("Rejected setting: {:?}", self.error));
+    }
+
+    /// Appends changed history lengths in seconds and source settings to `lines`, comparing with `accepted`.
+    ///
+    /// A rejected zero-second history remains visible alongside the accepted duration.
+    /// See [`invalid_history_and_shared_issue_limit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/diagnostic.rs).
+    fn describe_channels(
+        &self,
+        accepted: &Config,
+        lines: &mut Vec<String>,
+    ) {
+        for ((channel, (history, original)), (source, previous)) in Channel::ALL
+            .into_iter()
+            .zip(self.config.history_seconds.iter().zip(&accepted.history_seconds))
+            .zip(self.config.sources.iter().zip(&accepted.sources))
+        {
+            if history != original {
+                lines.push(format!(
+                    "{} shared history: {history} seconds; diagnostic uses the last accepted {original} seconds.",
+                    channel.label()
+                ));
+            }
+            if source != previous {
+                lines.push(format!("{} source: {source:?}", channel.label()));
+            }
         }
-        lines
     }
 }
 
 /// Render each in-bounds placement independently so overlaps remain visible.
+///
 /// Unsafe numeric/style fields use explicit safe display fallbacks. All labels
 /// (including over-capacity input) are drawn separately under clipping.
 /// Returns a safe one-widget rendering fixture from `accepted` and candidate `widget`, or `None` for missing geometry
 /// or projection/admission failure. The fixture is never used as proof of the original rejected candidate.
 #[cfg(test)]
+/// A nonfinite reference is replaced in the projection without changing the source widget.
+/// See [`review_reference_projection_bounds_only_manual_and_always_bounds_nonfinite`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/diagnostic.rs).
 pub(crate) fn isolated_widget(
     accepted: &ValidatedConfig,
     widget: &Widget,
@@ -432,9 +838,14 @@ pub(crate) fn isolated_widget(
 }
 
 /// Returns a validated one-widget display projection of `widget` in `geometry`, borrowing accepted global
-/// acquisition settings from `accepted`. Clamps placement, substitutes invalid numeric/contrast settings and disables
+/// acquisition settings from `accepted`.
+///
+/// Clamps placement, substitutes invalid numeric/contrast settings and disables
 /// warnings; rejected text/colors are drawn separately by the diagnostic renderer. Returns `None` if construction
 /// fails.
+///
+/// A nonfinite reference is replaced in the projection without changing the source widget.
+/// See [`review_reference_projection_bounds_only_manual_and_always_bounds_nonfinite`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/diagnostic.rs).
 pub(crate) fn isolated_widget_in(
     accepted: &ValidatedConfig,
     widget: &Widget,
@@ -454,12 +865,15 @@ pub(crate) fn isolated_widget_in(
     config.boot_view = widget.view;
     config.widgets.clear();
     let mut safe = widget.clone();
-    let geometry = config.view_orientation(widget.view)?.geometry();
+    let layout = config.view_orientation(widget.view)?.geometry();
     safe.placement.column = safe
         .placement
         .column
-        .min(geometry.columns() - safe.placement.span.columns());
-    safe.placement.row = safe.placement.row.min(geometry.rows() - safe.placement.span.rows());
+        .min(layout.columns().checked_sub(safe.placement.span.columns())?);
+    safe.placement.row = safe
+        .placement
+        .row
+        .min(layout.rows().checked_sub(safe.placement.span.rows())?);
     safe.label = "INVALID".try_into().ok()?;
     safe.display.decimals = safe.display.decimals.min(3);
     let Some(channel) = safe.channel.scalar() else {
@@ -511,25 +925,19 @@ pub(crate) fn isolated_widget_in(
     // bounded ordered lanes. The raw RGB565 colours are reapplied only through
     // draw_diagnostic_widget, never used as a validation proof.
     let mut bands = safe.advanced.bands().to_vec();
-    let valid_bounds = bands.iter().enumerate().all(|(i, b)| {
-        b.min.is_finite()
-            && b.max.is_finite()
-            && b.min >= low
-            && b.max <= high
-            && b.min < b.max
-            && (i == 0 || bands[i - 1].max <= b.min)
-    });
-    let count = bands.len();
-    for (i, band) in bands.iter_mut().enumerate() {
-        if !valid_bounds {
-            let width = (high - low) / count as f32;
-            band.min = low + i as f32 * width;
-            band.max = if i + 1 == count {
-                high
-            } else {
-                low + (i + 1) as f32 * width
-            };
+    if !valid_bands(&bands, low, high) {
+        let count = u16::try_from(bands.len()).ok()?;
+        // Empty sets are valid. Keep the two original rounding steps at each interior boundary.
+        let width = (high - low) / f32::from(count);
+        for (index, band) in (0..count).zip(&mut bands) {
+            let next = index.strict_add(1);
+            let start = f32::from(index) * width;
+            let end = f32::from(next) * width;
+            band.min = low + start;
+            band.max = if next == count { high } else { low + end };
         }
+    }
+    for band in &mut bands {
         band.color = safe.colors.gauge;
     }
     safe.advanced.set_bands(&bands).ok()?;
@@ -540,16 +948,20 @@ pub(crate) fn isolated_widget_in(
 }
 
 /// Returns explicit advanced-setting fallback descriptions for invalid `widget` readout, smoothing, markers or bands.
+///
 /// Does not alter the widget; finite inactive references are retained and therefore receive no fallback note.
+///
+/// A nonfinite reference is replaced in the projection without changing the source widget.
+/// See [`review_reference_projection_bounds_only_manual_and_always_bounds_nonfinite`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/diagnostic.rs).
 fn projection_notes(widget: &Widget) -> Vec<String> {
     let mut notes = Vec::new();
-    let a = widget.advanced;
+    let advanced = widget.advanced;
     let (low, high) = widget.channel.domain();
     let mut add = |field: &str, fallback: &str| {
         notes.push(format!(
             "Widget {} {field}: diagnostic uses {fallback}; rejected input remains stored.",
             widget.id
-        ))
+        ));
     };
     if widget.channel == WidgetChannel::IgnitionRetard {
         add(
@@ -557,29 +969,24 @@ fn projection_notes(widget: &Widget) -> Vec<String> {
             "a bounded four-cylinder projection with scalar features disabled",
         );
     }
-    if !a.readout.compatible_widget(widget.channel) {
+    if !advanced.readout.compatible_widget(widget.channel) {
         add("readout", "the channel's default unit");
     }
-    if widget.channel != WidgetChannel::Boost && a.secondary != Secondary::None {
+    if widget.channel != WidgetChannel::Boost && advanced.secondary != Secondary::None {
         add("secondary unit", "no secondary");
     }
-    if a.smoothing_ms != 0 && !(50..=5000).contains(&a.smoothing_ms) {
+    if advanced.smoothing_ms != 0 && !(50..=5000).contains(&advanced.smoothing_ms) {
         add("smoothing", "Off");
     }
-    if !(100..=60000).contains(&a.peak_hold_ms) {
+    if !(100..=60000).contains(&advanced.peak_hold_ms) {
         add("peak hold", "750 ms");
     }
-    if !a.reference.is_finite() || (a.reference_mode == ReferenceMode::Manual && !(low..=high).contains(&a.reference)) {
+    if !advanced.reference.is_finite()
+        || (advanced.reference_mode == ReferenceMode::Manual && !(low..=high).contains(&advanced.reference))
+    {
         add("reference", "Off");
     }
-    if a.bands().iter().enumerate().any(|(i, b)| {
-        !b.min.is_finite()
-            || !b.max.is_finite()
-            || b.min < low
-            || b.max > high
-            || b.min >= b.max
-            || (i > 0 && a.bands()[i - 1].max > b.min)
-    }) {
+    if !valid_bands(advanced.bands(), low, high) {
         add(
             "band bounds/order",
             "equal ordered lanes in the canonical channel domain, retaining raw colours",
@@ -588,35 +995,73 @@ fn projection_notes(widget: &Widget) -> Vec<String> {
     notes
 }
 
+/// Returns whether `bands` are ordered, finite, nonempty intervals within `low` through `high`.
+/// Adjacent endpoints may touch. An empty set needs no replacement.
+///
+///
+/// Two bands may share an endpoint, but even a one-step overlap fails.
+/// See [`touching_bands_are_distinct_from_overlap`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/diagnostic.rs).
+fn valid_bands(
+    bands: &[Band],
+    low: f32,
+    high: f32,
+) -> bool {
+    bands.iter().all(|band| {
+        band.min.is_finite() && band.max.is_finite() && band.min >= low && band.max <= high && band.min < band.max
+    }) && bands
+        .windows(2)
+        .all(|pair| matches!(pair,[left,right] if left.max<=right.min))
+}
+
 #[cfg(test)]
 mod tests {
     //! Diagnostic projection preserves inactive finite values while isolating unsafe numeric rendering inputs.
+    use dashboard_config::default_config;
+
     use super::*;
+    use crate::fixture_checks::{Checked as _, check, check_eq};
 
     #[test]
     /// Only Manual enforces channel reference bounds, while every mode projects nonfinite references to Off/zero.
-    fn review_reference_projection_bounds_only_manual_and_always_bounds_nonfinite() {
-        let accepted = validate(default_config()).unwrap();
-        let mut widget = accepted.config().widgets[0].clone();
+    /// Returns unit after checking all cases.
+    ///
+    /// # Errors
+    /// Returns the failed fixture operation or comparison.
+    fn review_reference_projection_bounds_only_manual_and_always_bounds_nonfinite() -> Result<(), String> {
+        let accepted = validate(default_config()).checked()?;
+        let mut widget = accepted.config().widgets.first().checked()?.clone();
         for mode in [ReferenceMode::Off, ReferenceMode::Zero] {
             widget.advanced.reference_mode = mode;
             widget.advanced.reference = 999.;
-            let projected = isolated_widget(&accepted, &widget).unwrap();
-            assert_eq!(projected.config().widgets[0].advanced.reference_mode, mode);
-            assert_eq!(projected.config().widgets[0].advanced.reference, 999.);
-            assert!(
+            let projected = isolated_widget(&accepted, &widget).checked()?;
+            check_eq!(
+                projected.config().widgets.first().checked()?.advanced.reference_mode,
+                mode
+            );
+            check_eq!(
+                projected
+                    .config()
+                    .widgets
+                    .first()
+                    .checked()?
+                    .advanced
+                    .reference
+                    .to_bits(),
+                999.0_f32.to_bits()
+            );
+            check!(
                 !projection_notes(&widget)
                     .iter()
                     .any(|line| line.contains(" reference:"))
             );
         }
         widget.advanced.reference_mode = ReferenceMode::Manual;
-        let projected = isolated_widget(&accepted, &widget).unwrap();
-        assert_eq!(
-            projected.config().widgets[0].advanced.reference_mode,
+        let projected = isolated_widget(&accepted, &widget).checked()?;
+        check_eq!(
+            projected.config().widgets.first().checked()?.advanced.reference_mode,
             ReferenceMode::Off
         );
-        assert!(
+        check!(
             projection_notes(&widget)
                 .iter()
                 .any(|line| line.contains(" reference:"))
@@ -625,18 +1070,80 @@ mod tests {
             for number in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
                 widget.advanced.reference_mode = mode;
                 widget.advanced.reference = number;
-                let projected = isolated_widget(&accepted, &widget).unwrap();
-                assert_eq!(
-                    projected.config().widgets[0].advanced.reference_mode,
+                let invalid = isolated_widget(&accepted, &widget).checked()?;
+                check_eq!(
+                    invalid.config().widgets.first().checked()?.advanced.reference_mode,
                     ReferenceMode::Off
                 );
-                assert_eq!(projected.config().widgets[0].advanced.reference, 0.);
-                assert!(
+                check_eq!(
+                    invalid.config().widgets.first().checked()?.advanced.reference.to_bits(),
+                    0.0_f32.to_bits()
+                );
+                check!(
                     projection_notes(&widget)
                         .iter()
                         .any(|line| line.contains(" reference:"))
                 );
             }
         }
+        Ok(())
+    }
+
+    /// Returns unit when raw errors fill the shared cap and all later semantic issues are counted.
+    ///
+    /// # Errors
+    /// Returns the failed fixture operation or comparison.
+    #[test]
+    fn invalid_history_and_shared_issue_limit() -> Result<(), String> {
+        let accepted = validate(default_config()).checked()?;
+        let mut config = accepted.config().clone();
+        *config.history_seconds.first_mut().checked()? = 0;
+        let mut draft = Draft {
+            config,
+            raw: Vec::new(),
+            error: EditorError::InvalidDraft,
+        };
+        let semantic = draft.validation_report();
+        check!(!semantic.issues.is_empty());
+        check!(
+            draft
+                .descriptions(&accepted)
+                .iter()
+                .any(|line| line.contains("shared history: 0 seconds"))
+        );
+        draft.raw = vec![
+            RawInput {
+                field: RawField::ControlHoldMilliseconds,
+                text: "invalid".into()
+            };
+            129
+        ];
+        let report = draft.validation_report();
+        check_eq!(report.raw_errors.len(), 128);
+        check!(report.issues.is_empty());
+        check_eq!(report.omitted, semantic.issues.len().strict_add(1));
+
+        Ok(())
+    }
+
+    /// Returns unit when adjacent endpoints may touch but overlap and NaN fail.
+    ///
+    /// # Errors
+    /// Returns the failed fixture operation or comparison.
+    #[test]
+    fn touching_bands_are_distinct_from_overlap() -> Result<(), String> {
+        let mut lower = Band::EMPTY;
+        lower.min = 0.0;
+        lower.max = 1.0;
+        let mut upper = Band::EMPTY;
+        upper.min = 1.0;
+        upper.max = 2.0;
+        check!(valid_bands(&[lower, upper], 0.0, 2.0));
+        upper.min = 1.0_f32.next_down();
+        check!(!valid_bands(&[lower, upper], 0.0, 2.0));
+        upper.min = f32::NAN;
+        check!(!valid_bands(&[lower, upper], 0.0, 2.0));
+
+        Ok(())
     }
 }

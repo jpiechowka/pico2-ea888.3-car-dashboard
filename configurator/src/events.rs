@@ -1,5 +1,52 @@
 //! Bounded, local Studio diagnostics. Helper job logs have their own store.
-use std::collections::VecDeque;
+//!
+//! # Examples
+//!
+//! ```rust
+//! use dashboard_configurator::events::{
+//!     Category,
+//!     EventInput,
+//!     EventSink,
+//!     EventStore,
+//!     RecordKind,
+//!     Severity,
+//! };
+//! let mut store = EventStore::default();
+//! let stored_receipt = EventSink::record(
+//!     &mut store,
+//!     EventInput {
+//!         category: Category::Storage,
+//!         severity: Severity::Warn,
+//!         code: "storage.failed",
+//!         subject: Some("Draft"),
+//!         message: "full",
+//!         elapsed_ms: 7,
+//!         wall_clock_ms: None,
+//!     },
+//! );
+//! assert!(stored_receipt.is_ok(), "record admitted");
+//! if let Ok(receipt) = stored_receipt {
+//!     let stored_next = EventSink::record(
+//!         &mut store,
+//!         EventInput {
+//!             category: Category::Storage,
+//!             severity: Severity::Warn,
+//!             code: "storage.failed",
+//!             subject: Some("Draft"),
+//!             message: "full",
+//!             elapsed_ms: 7,
+//!             wall_clock_ms: None,
+//!         },
+//!     );
+//!     assert!(stored_next.is_ok(), "record admitted");
+//!     if let Ok(next) = stored_next {
+//!         assert_eq!(next.kind, RecordKind::Repeated, "duplicate warning");
+//!         assert_eq!(next.seq, receipt.seq, "same identity");
+//!     }
+//! }
+//! ```
+use alloc::collections::VecDeque;
+use core::fmt;
 use std::io::{self, Write};
 
 use serde::Serialize;
@@ -13,6 +60,17 @@ const JSONL_CAPACITY: usize = 2 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 /// Stable subsystem tags serialized in diagnostics and mapped explicitly by the optional relay.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::events::Category;
+/// assert_eq!(
+///     Category::ImportExport.label(),
+///     "Import / export",
+///     "display name"
+/// );
+/// ```
 pub enum Category {
     /// Editor commands, revisions and draft lifecycle.
     Editor,
@@ -35,6 +93,19 @@ pub enum Category {
 impl Category {
     /// Human UI text; Serialize retains the stable diagnostic tags above.
     /// Returns the category's display label.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::events::Category;
+    /// assert_eq!(
+    ///     Category::ImportExport.label(),
+    ///     "Import / export",
+    ///     "display name"
+    /// );
+    /// ```
+    #[must_use = "use the display label"]
+    #[inline]
     pub const fn label(self) -> &'static str {
         match self {
             Self::Editor => "Editor",
@@ -51,6 +122,16 @@ impl Category {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 /// Ordered local diagnostic severity, from trace detail through error.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::events::Severity;
+/// assert!(
+///     Severity::Warn > Severity::Info,
+///     "warnings pass an info threshold"
+/// );
+/// ```
 pub enum Severity {
     /// Finest optional debugging detail; console emission requires opt-in and rate admission.
     Trace,
@@ -65,6 +146,18 @@ pub enum Severity {
 }
 
 /// Application-owned tag. Construction rejects user text and oversized keys.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::events::{EventCode, EventError};
+/// assert_eq!(
+///     EventCode::new("Bad tag"),
+///     Err(EventError::InvalidCode),
+///     "reject spaces and capitals"
+/// );
+/// assert!(EventCode::new("editor.saved").is_ok(), "canonical tag");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub struct EventCode(
@@ -74,12 +167,29 @@ pub struct EventCode(
 
 impl EventCode {
     /// Returns a checked static `code`, or invalid-code error for empty/oversized/disallowed characters.
+    ///
+    /// # Errors
+    ///
+    /// Rejects empty, oversized and noncanonical event names.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::events::{EventCode, EventError};
+    /// assert_eq!(
+    ///     EventCode::new("Bad tag"),
+    ///     Err(EventError::InvalidCode),
+    ///     "reject spaces and capitals"
+    /// );
+    /// assert!(EventCode::new("editor.saved").is_ok(), "canonical tag");
+    /// ```
+    #[inline]
     pub fn new(code: &'static str) -> Result<Self, EventError> {
         if code.is_empty()
             || code.len() > 32
             || !code
                 .bytes()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'_' | b'-' | b'.'))
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-' | b'.'))
         {
             return Err(EventError::InvalidCode);
         }
@@ -87,23 +197,110 @@ impl EventCode {
     }
 
     /// Returns the exact admitted static code.
-    pub fn get(self) -> &'static str { self.0 }
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::events::EventCode;
+    /// assert!(
+    ///     EventCode::new("editor.saved").is_ok_and(|code| EventCode::get(code) == "editor.saved"),
+    ///     "exact key"
+    /// );
+    /// ```
+    #[must_use = "inspect the recorded identity or value"]
+    #[inline]
+    pub const fn get(self) -> &'static str { self.0 }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 /// Monotonic store-local event identity; coalescing retains the original sequence.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::events::{
+///     Category,
+///     EventInput,
+///     EventSeq,
+///     EventSink,
+///     EventStore,
+///     Severity,
+/// };
+/// let mut store = EventStore::default();
+/// let stored_receipt = EventSink::record(
+///     &mut store,
+///     EventInput {
+///         category: Category::Storage,
+///         severity: Severity::Warn,
+///         code: "storage.failed",
+///         subject: Some("Draft"),
+///         message: "full",
+///         elapsed_ms: 7,
+///         wall_clock_ms: None,
+///     },
+/// );
+/// assert!(stored_receipt.is_ok(), "record admitted");
+/// if let Ok(receipt) = stored_receipt {
+///     assert_eq!(EventSeq::get(receipt.seq), 1, "first admitted identity");
+/// }
+/// ```
 pub struct EventSeq(
     /// Issued sequence number; zero is used only before private insertion assigns identity.
     u64,
 );
 impl EventSeq {
     /// Returns the store-local numeric sequence; values never wrap or restart on clear.
-    pub fn get(self) -> u64 { self.0 }
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::events::{
+    ///     Category,
+    ///     EventInput,
+    ///     EventSeq,
+    ///     EventSink,
+    ///     EventStore,
+    ///     Severity,
+    /// };
+    /// let mut store = EventStore::default();
+    /// let stored_receipt = EventSink::record(
+    ///     &mut store,
+    ///     EventInput {
+    ///         category: Category::Storage,
+    ///         severity: Severity::Warn,
+    ///         code: "storage.failed",
+    ///         subject: Some("Draft"),
+    ///         message: "full",
+    ///         elapsed_ms: 7,
+    ///         wall_clock_ms: None,
+    ///     },
+    /// );
+    /// assert!(stored_receipt.is_ok(), "record admitted");
+    /// if let Ok(receipt) = stored_receipt {
+    ///     assert_eq!(EventSeq::get(receipt.seq), 1, "first admitted identity");
+    /// }
+    /// ```
+    #[must_use = "inspect the recorded identity or value"]
+    #[inline]
+    pub const fn get(self) -> u64 { self.0 }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 /// Saturating diagnostic count with explicit loss-of-exactness evidence.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::events::DiagnosticCount;
+/// let mut count = DiagnosticCount {
+///     value: u64::MAX,
+///     saturated: false,
+/// };
+/// count.increment();
+/// assert!(count.saturated, "overflow is explicit");
+/// assert_eq!(count.value, u64::MAX, "no wrap");
+/// ```
 pub struct DiagnosticCount {
     /// Exact count until overflow, then retained `u64::MAX`.
     pub value: u64,
@@ -112,7 +309,21 @@ pub struct DiagnosticCount {
 }
 impl DiagnosticCount {
     /// Adds one, marking saturation only when an increment exceeds the representable maximum.
-    pub fn increment(&mut self) {
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::events::DiagnosticCount;
+    /// let mut count = DiagnosticCount {
+    ///     value: u64::MAX,
+    ///     saturated: false,
+    /// };
+    /// count.increment();
+    /// assert!(count.saturated, "overflow is explicit");
+    /// assert_eq!(count.value, u64::MAX, "no wrap");
+    /// ```
+    #[inline]
+    pub const fn increment(&mut self) {
         if let Some(value) = self.value.checked_add(1) {
             self.value = value;
         } else {
@@ -123,6 +334,36 @@ impl DiagnosticCount {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 /// Lifetime accounting retained when visible records are cleared.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::events::{
+///     Category,
+///     EventCounters,
+///     EventInput,
+///     EventSink,
+///     EventStore,
+///     Severity,
+/// };
+/// let mut store = EventStore::default();
+/// let stored_receipt = EventSink::record(
+///     &mut store,
+///     EventInput {
+///         category: Category::Storage,
+///         severity: Severity::Warn,
+///         code: "storage.failed",
+///         subject: Some("Draft"),
+///         message: "full",
+///         elapsed_ms: 7,
+///         wall_clock_ms: None,
+///     },
+/// );
+/// assert!(stored_receipt.is_ok(), "record admitted");
+/// if let Ok(receipt) = stored_receipt {
+///     assert!(matches!(store.counters(), EventCounters{inserted,dropped:_,repeated:_,console_suppressed:_} if inserted.value==receipt.seq.get()),"first insertion");
+/// }
+/// ```
 pub struct EventCounters {
     /// Records allocated, including internal suppression summaries.
     pub inserted: DiagnosticCount,
@@ -136,6 +377,18 @@ pub struct EventCounters {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 /// Whether another event identity can be allocated.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::events::{EventStatus, EventStore};
+/// let store = EventStore::default();
+/// assert_eq!(
+///     store.status(),
+///     EventStatus::Accepting,
+///     "fresh identity space"
+/// );
+/// ```
 pub enum EventStatus {
     /// At least one remaining sequence value is available.
     Accepting,
@@ -145,6 +398,18 @@ pub enum EventStatus {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Recording admission failure; rejected input changes no clocks, counters or console slots.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::events::{EventCode, EventError};
+/// assert_eq!(
+///     EventCode::new("Bad tag"),
+///     Err(EventError::InvalidCode),
+///     "reject spaces and capitals"
+/// );
+/// assert!(EventCode::new("editor.saved").is_ok(), "canonical tag");
+/// ```
 pub enum EventError {
     /// Static code violates its bounded ASCII syntax.
     InvalidCode,
@@ -153,7 +418,30 @@ pub enum EventError {
 }
 
 /// Borrowed local diagnostic input; caller excludes credentials/private payloads before recording.
-pub struct EventInput<'a> {
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::events::{Category, EventInput, EventSink, EventStore, Severity};
+/// let mut store = EventStore::default();
+/// let stored_receipt = EventSink::record(
+///     &mut store,
+///     EventInput {
+///         category: Category::Storage,
+///         severity: Severity::Warn,
+///         code: "storage.failed",
+///         subject: Some("Draft"),
+///         message: "full",
+///         elapsed_ms: 7,
+///         wall_clock_ms: None,
+///     },
+/// );
+/// assert!(stored_receipt.is_ok(), "record admitted");
+/// if let Ok(receipt) = stored_receipt {
+///     assert_eq!(receipt.seq.get(), 1, "first record");
+/// }
+/// ```
+pub struct EventInput<'input> {
     /// Subsystem responsible for the event.
     pub category: Category,
     /// Retention/coalescing/console severity.
@@ -161,28 +449,27 @@ pub struct EventInput<'a> {
     /// Static application tag validated by [`EventCode::new`].
     pub code: &'static str,
     /// Optional local correlation text, retained up to 128 UTF-8 bytes.
-    pub subject: Option<&'a str>,
+    pub subject: Option<&'input str>,
     /// Local diagnostic text, retained up to 512 UTF-8 bytes.
-    pub message: &'a str,
+    pub message: &'input str,
     /// Monotonic elapsed milliseconds; backwards input is clamped to the store high-water mark.
     pub elapsed_ms: u64,
     /// Unix milliseconds, serialized by Rust; never used for admission/order.
     pub wall_clock_ms: Option<i64>,
 }
 
-impl std::fmt::Debug for EventInput<'_> {
-    /// Write event classification and time without message or subject to `formatter`.
+impl fmt::Debug for EventInput<'_> {
+    /// Write event classification and time without message or subject to `f`.
     ///
     /// # Errors
     ///
-    /// Return the first formatting error from `formatter`.
+    /// Return the first formatting error from `f`.
     #[inline]
     fn fmt(
         &self,
-        formatter: &mut std::fmt::Formatter<'_>,
-    ) -> std::fmt::Result {
-        formatter
-            .debug_struct("EventInput")
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        f.debug_struct("EventInput")
             .field("category", &self.category)
             .field("severity", &self.severity)
             .field("elapsed_ms", &self.elapsed_ms)
@@ -192,6 +479,41 @@ impl std::fmt::Debug for EventInput<'_> {
 
 #[derive(Clone, Debug, Serialize)]
 /// Owned bounded event record, possibly representing repeated exact Warn/Error inputs.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::events::{
+///     Category,
+///     Event,
+///     EventInput,
+///     EventSink,
+///     EventStore,
+///     Severity,
+/// };
+/// let mut store = EventStore::default();
+/// let stored_receipt = EventSink::record(
+///     &mut store,
+///     EventInput {
+///         category: Category::Storage,
+///         severity: Severity::Warn,
+///         code: "storage.failed",
+///         subject: Some("Draft"),
+///         message: "full",
+///         elapsed_ms: 7,
+///         wall_clock_ms: None,
+///     },
+/// );
+/// assert!(stored_receipt.is_ok(), "record admitted");
+/// if let Ok(receipt) = stored_receipt {
+///     assert!(
+///         store
+///             .get(receipt.seq)
+///             .is_some_and(|event: &Event| event.message == "full"),
+///         "message retained"
+///     );
+/// }
+/// ```
 pub struct Event {
     /// First-insertion identity, unchanged by repetition.
     pub seq: EventSeq,
@@ -223,6 +545,36 @@ pub struct Event {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Whether recording allocated a new event identity or merged an exact repeat.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::events::{
+///     Category,
+///     EventInput,
+///     EventSink,
+///     EventStore,
+///     RecordKind,
+///     Severity,
+/// };
+/// let mut store = EventStore::default();
+/// let stored_receipt = EventSink::record(
+///     &mut store,
+///     EventInput {
+///         category: Category::Storage,
+///         severity: Severity::Warn,
+///         code: "storage.failed",
+///         subject: Some("Draft"),
+///         message: "full",
+///         elapsed_ms: 7,
+///         wall_clock_ms: None,
+///     },
+/// );
+/// assert!(stored_receipt.is_ok(), "record admitted");
+/// if let Ok(receipt) = stored_receipt {
+///     assert_eq!(receipt.kind, RecordKind::Inserted, "first occurrence");
+/// }
+/// ```
 pub enum RecordKind {
     /// A new record was retained, possibly evicting the oldest.
     Inserted,
@@ -231,6 +583,36 @@ pub enum RecordKind {
 }
 
 /// The sole console policy decision. Adapters emit only Emit outcomes.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::events::{
+///     Category,
+///     ConsoleDisposition,
+///     EventInput,
+///     EventSink,
+///     EventStore,
+///     Severity,
+/// };
+/// let mut store = EventStore::default();
+/// let stored_receipt = EventSink::record(
+///     &mut store,
+///     EventInput {
+///         category: Category::Storage,
+///         severity: Severity::Warn,
+///         code: "storage.failed",
+///         subject: Some("Draft"),
+///         message: "full",
+///         elapsed_ms: 7,
+///         wall_clock_ms: None,
+///     },
+/// );
+/// assert!(stored_receipt.is_ok(), "record admitted");
+/// if let Ok(receipt) = stored_receipt {
+///     assert_eq!(receipt.console, ConsoleDisposition::Emit, "warn once");
+/// }
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConsoleDisposition {
     /// Adapter should emit this event to the browser console.
@@ -245,6 +627,34 @@ pub enum ConsoleDisposition {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Recording result separating retained identity from the sole console-emission decision.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::events::{
+///     Category,
+///     EventInput,
+///     EventSink,
+///     EventStore,
+///     RecordOutcome,
+///     Severity,
+/// };
+/// let mut store = EventStore::default();
+/// let stored_receipt = EventSink::record(
+///     &mut store,
+///     EventInput {
+///         category: Category::Storage,
+///         severity: Severity::Warn,
+///         code: "storage.failed",
+///         subject: Some("Draft"),
+///         message: "full",
+///         elapsed_ms: 7,
+///         wall_clock_ms: None,
+///     },
+/// );
+/// assert!(stored_receipt.is_ok(), "record admitted");
+/// assert!(matches!(stored_receipt,Ok(RecordOutcome{seq,kind:_,console:_}) if seq.get()==1),"first receipt");
+/// ```
 pub struct RecordOutcome {
     /// Inserted or repeated event identity.
     pub seq: EventSeq,
@@ -255,8 +665,95 @@ pub struct RecordOutcome {
 }
 
 /// Boundary accepting local diagnostics without requiring a browser console.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::events::{
+///     Category,
+///     EventError,
+///     EventInput,
+///     EventSink,
+///     EventStore,
+///     Severity,
+/// };
+/// let mut store = EventStore::default();
+/// let stored_receipt = EventSink::record(
+///     &mut store,
+///     EventInput {
+///         category: Category::Storage,
+///         severity: Severity::Warn,
+///         code: "storage.failed",
+///         subject: Some("Draft"),
+///         message: "full",
+///         elapsed_ms: 7,
+///         wall_clock_ms: None,
+///     },
+/// );
+/// assert!(stored_receipt.is_ok(), "record admitted");
+/// if let Ok(receipt) = stored_receipt {
+///     let rejected = EventSink::record(
+///         &mut store,
+///         EventInput {
+///             category: Category::Storage,
+///             severity: Severity::Warn,
+///             code: "",
+///             subject: Some("Draft"),
+///             message: "full",
+///             elapsed_ms: 7,
+///             wall_clock_ms: None,
+///         },
+///     );
+///     assert_eq!(receipt.seq.get(), 1, "accepted warning");
+///     assert_eq!(rejected, Err(EventError::InvalidCode), "empty code");
+/// }
+/// ```
 pub trait EventSink {
     /// Records borrowed `input`; returns retained identity/kind/console decision or admission failure.
+    ///
+    /// # Errors
+    ///
+    /// An invalid code or exhausted sequence prevents admission.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::events::{
+    ///     Category,
+    ///     EventError,
+    ///     EventInput,
+    ///     EventSink,
+    ///     EventStore,
+    ///     Severity,
+    /// };
+    /// let mut store = EventStore::default();
+    /// let stored_receipt = EventSink::record(
+    ///     &mut store,
+    ///     EventInput {
+    ///         category: Category::Storage,
+    ///         severity: Severity::Warn,
+    ///         code: "storage.failed",
+    ///         subject: Some("Draft"),
+    ///         message: "full",
+    ///         elapsed_ms: 7,
+    ///         wall_clock_ms: None,
+    ///     },
+    /// );
+    /// assert!(stored_receipt.is_ok(), "record admitted");
+    /// let rejected = EventSink::record(
+    ///     &mut store,
+    ///     EventInput {
+    ///         category: Category::Storage,
+    ///         severity: Severity::Warn,
+    ///         code: "",
+    ///         subject: Some("Draft"),
+    ///         message: "full",
+    ///         elapsed_ms: 7,
+    ///         wall_clock_ms: None,
+    ///     },
+    /// );
+    /// assert_eq!(rejected, Err(EventError::InvalidCode), "empty code");
+    /// ```
     fn record(
         &mut self,
         input: EventInput<'_>,
@@ -264,18 +761,51 @@ pub trait EventSink {
 }
 
 /// Returns the longest valid UTF-8 prefix of `text` within `capacity` bytes and whether any suffix was omitted.
-fn bounded(
+///
+/// A short Debug message fits intact during a burst, so the rate summary can still be found by code.
+/// See [`rate_window_keeps_suppressed_records`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/events.rs).
+const fn bounded(
     text: &str,
     capacity: usize,
 ) -> (&str, bool) {
-    let mut end = text.len().min(capacity);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    (&text[..end], end < text.len())
+    let end = text.floor_char_boundary(capacity);
+    (text.split_at(end).0, end < text.len())
 }
 
 /// Bounded case-insensitive text/category/severity query over an immutable snapshot.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::events::{
+///     Category,
+///     EventFilter,
+///     EventInput,
+///     EventSink,
+///     EventStore,
+///     Severity,
+/// };
+/// let mut store = EventStore::default();
+/// let stored_receipt = EventSink::record(
+///     &mut store,
+///     EventInput {
+///         category: Category::Storage,
+///         severity: Severity::Warn,
+///         code: "storage.failed",
+///         subject: Some("Draft"),
+///         message: "full",
+///         elapsed_ms: 7,
+///         wall_clock_ms: None,
+///     },
+/// );
+/// assert!(stored_receipt.is_ok(), "record admitted");
+/// if let Ok(receipt) = stored_receipt {
+///     let filter = EventFilter::new("draft");
+///     let snapshot = store.snapshot(&filter);
+///     assert_eq!(snapshot.newest, Some(receipt.seq), "retained globally");
+///     assert_eq!(snapshot.records().len(), 1, "visible records");
+/// }
+/// ```
 pub struct EventFilter {
     /// Exact subsystem restriction; `None` permits every category.
     category: Option<Category>,
@@ -289,19 +819,18 @@ pub struct EventFilter {
     limit: usize,
 }
 
-impl std::fmt::Debug for EventFilter {
-    /// Write filter limits without the query text to `formatter`.
+impl fmt::Debug for EventFilter {
+    /// Write filter limits without the query text to `f`.
     ///
     /// # Errors
     ///
-    /// Return the first formatting error from `formatter`.
+    /// Return the first formatting error from `f`.
     #[inline]
     fn fmt(
         &self,
-        formatter: &mut std::fmt::Formatter<'_>,
-    ) -> std::fmt::Result {
-        formatter
-            .debug_struct("EventFilter")
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        f.debug_struct("EventFilter")
             .field("category", &self.category)
             .field("minimum", &self.minimum)
             .field("query_bytes", &self.query.len())
@@ -312,23 +841,94 @@ impl std::fmt::Debug for EventFilter {
 
 impl Default for EventFilter {
     /// Returns an unrestricted filter over all retained records.
+    #[inline]
     fn default() -> Self { Self::new("") }
 }
 impl EventFilter {
     /// Returns a filter searching `query` in message/code/subject, truncating to 128 UTF-8 bytes before lowercasing.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::events::{
+    ///     Category,
+    ///     EventFilter,
+    ///     EventInput,
+    ///     EventSink,
+    ///     EventStore,
+    ///     Severity,
+    /// };
+    /// let mut store = EventStore::default();
+    /// let stored_receipt = EventSink::record(
+    ///     &mut store,
+    ///     EventInput {
+    ///         category: Category::Storage,
+    ///         severity: Severity::Warn,
+    ///         code: "storage.failed",
+    ///         subject: Some("Draft"),
+    ///         message: "full",
+    ///         elapsed_ms: 7,
+    ///         wall_clock_ms: None,
+    ///     },
+    /// );
+    /// assert!(stored_receipt.is_ok(), "record admitted");
+    /// if let Ok(receipt) = stored_receipt {
+    ///     let filter = EventFilter::new("FULL");
+    ///     let snapshot = store.snapshot(&filter);
+    ///     assert_eq!(snapshot.newest, Some(receipt.seq), "retained globally");
+    ///     assert_eq!(snapshot.records().len(), 1, "visible records");
+    /// }
+    /// ```
+    #[must_use = "apply the resulting filter"]
+    #[inline]
     pub fn new(query: &str) -> Self {
-        let (query, query_truncated) = bounded(query, 128);
+        let (retained, query_truncated) = bounded(query, 128);
         Self {
             category: None,
             minimum: Severity::Trace,
-            query: query.to_lowercase(),
+            query: retained.to_lowercase(),
             query_truncated,
             limit: EVENT_CAPACITY,
         }
     }
 
     /// Returns this filter with inclusive severity floor `minimum`.
-    pub fn minimum(
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::events::{
+    ///     Category,
+    ///     EventFilter,
+    ///     EventInput,
+    ///     EventSink,
+    ///     EventStore,
+    ///     Severity,
+    /// };
+    /// let mut store = EventStore::default();
+    /// let stored_receipt = EventSink::record(
+    ///     &mut store,
+    ///     EventInput {
+    ///         category: Category::Storage,
+    ///         severity: Severity::Warn,
+    ///         code: "storage.failed",
+    ///         subject: Some("Draft"),
+    ///         message: "full",
+    ///         elapsed_ms: 7,
+    ///         wall_clock_ms: None,
+    ///     },
+    /// );
+    /// assert!(stored_receipt.is_ok(), "record admitted");
+    /// if let Ok(receipt) = stored_receipt {
+    ///     let filter = EventFilter::default().minimum(Severity::Error);
+    ///     let snapshot = store.snapshot(&filter);
+    ///     assert_eq!(snapshot.newest, Some(receipt.seq), "retained globally");
+    ///     assert_eq!(snapshot.records().len(), 0, "visible records");
+    /// }
+    /// ```
+    #[must_use = "use the filtered severity range"]
+    #[inline]
+    pub const fn minimum(
         mut self,
         minimum: Severity,
     ) -> Self {
@@ -337,7 +937,42 @@ impl EventFilter {
     }
 
     /// Returns this filter restricted to `category`.
-    pub fn category(
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::events::{
+    ///     Category,
+    ///     EventFilter,
+    ///     EventInput,
+    ///     EventSink,
+    ///     EventStore,
+    ///     Severity,
+    /// };
+    /// let mut store = EventStore::default();
+    /// let stored_receipt = EventSink::record(
+    ///     &mut store,
+    ///     EventInput {
+    ///         category: Category::Storage,
+    ///         severity: Severity::Warn,
+    ///         code: "storage.failed",
+    ///         subject: Some("Draft"),
+    ///         message: "full",
+    ///         elapsed_ms: 7,
+    ///         wall_clock_ms: None,
+    ///     },
+    /// );
+    /// assert!(stored_receipt.is_ok(), "record admitted");
+    /// if let Ok(receipt) = stored_receipt {
+    ///     let filter = EventFilter::default().category(Category::Device);
+    ///     let snapshot = store.snapshot(&filter);
+    ///     assert_eq!(snapshot.newest, Some(receipt.seq), "retained globally");
+    ///     assert_eq!(snapshot.records().len(), 0, "visible records");
+    /// }
+    /// ```
+    #[must_use = "use the selected category"]
+    #[inline]
+    pub const fn category(
         mut self,
         category: Category,
     ) -> Self {
@@ -346,6 +981,41 @@ impl EventFilter {
     }
 
     /// Returns this filter with oldest-first record `limit`, clamped to 512; zero returns no records.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::events::{
+    ///     Category,
+    ///     EventFilter,
+    ///     EventInput,
+    ///     EventSink,
+    ///     EventStore,
+    ///     Severity,
+    /// };
+    /// let mut store = EventStore::default();
+    /// let stored_receipt = EventSink::record(
+    ///     &mut store,
+    ///     EventInput {
+    ///         category: Category::Storage,
+    ///         severity: Severity::Warn,
+    ///         code: "storage.failed",
+    ///         subject: Some("Draft"),
+    ///         message: "full",
+    ///         elapsed_ms: 7,
+    ///         wall_clock_ms: None,
+    ///     },
+    /// );
+    /// assert!(stored_receipt.is_ok(), "record admitted");
+    /// if let Ok(receipt) = stored_receipt {
+    ///     let filter = EventFilter::default().limit(0);
+    ///     let snapshot = store.snapshot(&filter);
+    ///     assert_eq!(snapshot.newest, Some(receipt.seq), "retained globally");
+    ///     assert_eq!(snapshot.records().len(), 0, "visible records");
+    /// }
+    /// ```
+    #[must_use = "use the bounded result count"]
+    #[inline]
     pub fn limit(
         mut self,
         limit: usize,
@@ -355,26 +1025,77 @@ impl EventFilter {
     }
 
     /// Returns whether the original query exceeded its UTF-8 input byte cap.
-    pub fn query_truncated(&self) -> bool { self.query_truncated }
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::events::EventFilter;
+    /// let filter = EventFilter::new(&"a".repeat(129));
+    /// assert!(filter.query_truncated(), "only 128 query bytes");
+    /// ```
+    #[must_use = "report shortened search text"]
+    #[inline]
+    pub const fn query_truncated(&self) -> bool { self.query_truncated }
 
     /// Returns whether `event` satisfies severity, category and case-insensitive text predicates.
+    ///
+    /// An uppercase query selects only the rate summary during a debug burst.
+    /// See [`rate_window_keeps_suppressed_records`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/events.rs).
     fn matches(
         &self,
         event: &Event,
     ) -> bool {
         event.severity >= self.minimum
-            && self.category.is_none_or(|c| c == event.category)
+            && self.category.is_none_or(|category| category == event.category)
             && (self.query.is_empty()
                 || event.message.to_lowercase().contains(&self.query)
                 || event.code.get().contains(&self.query)
                 || event
                     .subject
                     .as_ref()
-                    .is_some_and(|s| s.to_lowercase().contains(&self.query)))
+                    .is_some_and(|subject| subject.to_lowercase().contains(&self.query)))
     }
 }
 
 /// Immutable data for filtering/export. It carries no recording authority.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::events::{
+///     Category,
+///     EventFilter,
+///     EventInput,
+///     EventSink,
+///     EventSnapshot,
+///     EventStore,
+///     Severity,
+/// };
+/// let mut store = EventStore::default();
+/// let stored_receipt = EventSink::record(
+///     &mut store,
+///     EventInput {
+///         category: Category::Storage,
+///         severity: Severity::Warn,
+///         code: "storage.failed",
+///         subject: Some("Draft"),
+///         message: "full",
+///         elapsed_ms: 7,
+///         wall_clock_ms: None,
+///     },
+/// );
+/// assert!(stored_receipt.is_ok(), "record admitted");
+/// if let Ok(receipt) = stored_receipt {
+///     let snapshot = store.snapshot(&EventFilter::default());
+///     assert_eq!(
+///         EventSnapshot::records(&snapshot)
+///             .first()
+///             .map(|event| event.seq),
+///         Some(receipt.seq),
+///         "snapshot order"
+///     );
+/// }
+/// ```
 pub struct EventSnapshot {
     /// Cloned matching records in insertion order, limited by the filter.
     records: Vec<Event>,
@@ -394,19 +1115,18 @@ pub struct EventSnapshot {
     pub omitted: usize,
 }
 
-impl std::fmt::Debug for EventSnapshot {
-    /// Write bounded state metadata for `EventSnapshot` to `formatter`.
+impl fmt::Debug for EventSnapshot {
+    /// Write bounded state metadata for `EventSnapshot` to `f`.
     ///
     /// # Errors
     ///
-    /// Return the first formatting error from `formatter`.
+    /// Return the first formatting error from `f`.
     #[inline]
     fn fmt(
         &self,
-        formatter: &mut std::fmt::Formatter<'_>,
-    ) -> std::fmt::Result {
-        formatter
-            .debug_struct("EventSnapshot")
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        f.debug_struct("EventSnapshot")
             .field("records_count", &self.records.len())
             .field("omitted", &self.omitted)
             .finish_non_exhaustive()
@@ -415,10 +1135,102 @@ impl std::fmt::Debug for EventSnapshot {
 
 impl EventSnapshot {
     /// Returns the snapshot's oldest-first matching retained records.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::events::{
+    ///     Category,
+    ///     EventFilter,
+    ///     EventInput,
+    ///     EventSink,
+    ///     EventSnapshot,
+    ///     EventStore,
+    ///     Severity,
+    /// };
+    /// let mut store = EventStore::default();
+    /// let stored_receipt = EventSink::record(
+    ///     &mut store,
+    ///     EventInput {
+    ///         category: Category::Storage,
+    ///         severity: Severity::Warn,
+    ///         code: "storage.failed",
+    ///         subject: Some("Draft"),
+    ///         message: "full",
+    ///         elapsed_ms: 7,
+    ///         wall_clock_ms: None,
+    ///     },
+    /// );
+    /// assert!(stored_receipt.is_ok(), "record admitted");
+    /// if let Ok(receipt) = stored_receipt {
+    ///     let snapshot = store.snapshot(&EventFilter::default());
+    ///     assert_eq!(
+    ///         EventSnapshot::records(&snapshot)
+    ///             .first()
+    ///             .map(|event| event.seq),
+    ///         Some(receipt.seq),
+    ///         "snapshot order"
+    ///     );
+    /// }
+    /// ```
+    #[must_use = "inspect the retained events"]
+    #[inline]
     pub fn records(&self) -> &[Event] { &self.records }
 
     /// Returns newline-terminated JSON for snapshot records, bounded to 2 MiB; empty snapshots return empty bytes.
     /// Size/serialization failure returns no partial export, leaving the snapshot unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Excess data or serialization failure returns an error without a partial file.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::events::{
+    ///     Category,
+    ///     EventFilter,
+    ///     EventInput,
+    ///     EventSink,
+    ///     EventSnapshot,
+    ///     EventStore,
+    ///     JsonlError,
+    ///     Severity,
+    /// };
+    /// let mut store = EventStore::default();
+    /// let filter = EventFilter::default();
+    /// assert_eq!(
+    ///     store.snapshot(&filter).jsonl(),
+    ///     Ok(Vec::new()),
+    ///     "no records, no newline"
+    /// );
+    /// let message = "\0".repeat(512);
+    /// let subject = "\0".repeat(128);
+    /// for sequence in 1..=512 {
+    ///     let stored_receipt = EventSink::record(
+    ///         &mut store,
+    ///         EventInput {
+    ///             category: Category::ImportExport,
+    ///             severity: Severity::Info,
+    ///             code: "export.import_export.diagnostics",
+    ///             subject: Some(&subject),
+    ///             message: &message,
+    ///             elapsed_ms: u64::MAX,
+    ///             wall_clock_ms: Some(i64::MAX),
+    ///         },
+    ///     );
+    ///     assert!(stored_receipt.is_ok(), "record admitted");
+    ///     if let Ok(receipt) = stored_receipt {
+    ///         assert_eq!(receipt.seq.get(), sequence, "each record retained");
+    ///     }
+    /// }
+    /// let snapshot = store.snapshot(&filter);
+    /// assert!(
+    ///     matches!(EventSnapshot::jsonl(&snapshot), Err(JsonlError::TooLarge)),
+    ///     "escaped controls exceed 2 MiB"
+    /// );
+    /// ```
+    #[inline]
     pub fn jsonl(&self) -> Result<Vec<u8>, JsonlError> {
         let mut writer = JsonlWriter::new();
         for event in &self.records {
@@ -436,6 +1248,53 @@ impl EventSnapshot {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Bounded local event export failure.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::events::{
+///     Category,
+///     EventFilter,
+///     EventInput,
+///     EventSink,
+///     EventSnapshot,
+///     EventStore,
+///     JsonlError,
+///     Severity,
+/// };
+/// let mut store = EventStore::default();
+/// let filter = EventFilter::default();
+/// assert_eq!(
+///     store.snapshot(&filter).jsonl(),
+///     Ok(Vec::new()),
+///     "no records, no newline"
+/// );
+/// let message = "\0".repeat(512);
+/// let subject = "\0".repeat(128);
+/// for sequence in 1..=512 {
+///     let stored_receipt = EventSink::record(
+///         &mut store,
+///         EventInput {
+///             category: Category::ImportExport,
+///             severity: Severity::Info,
+///             code: "export.import_export.diagnostics",
+///             subject: Some(&subject),
+///             message: &message,
+///             elapsed_ms: u64::MAX,
+///             wall_clock_ms: Some(i64::MAX),
+///         },
+///     );
+///     assert!(stored_receipt.is_ok(), "record admitted");
+///     if let Ok(receipt) = stored_receipt {
+///         assert_eq!(receipt.seq.get(), sequence, "each record retained");
+///     }
+/// }
+/// let snapshot = store.snapshot(&filter);
+/// assert!(
+///     matches!(EventSnapshot::jsonl(&snapshot), Err(JsonlError::TooLarge)),
+///     "escaped controls exceed 2 MiB"
+/// );
+/// ```
 pub enum JsonlError {
     /// Encoded records and newlines exceed 2 MiB.
     TooLarge,
@@ -452,6 +1311,9 @@ struct JsonlWriter {
 }
 impl JsonlWriter {
     /// Returns an empty writer with capacity reserved for the entire bounded export.
+    ///
+    /// A fresh writer accepts exactly two MiB before rejecting a newline.
+    /// See [`jsonl_writer_checks_exact_two_mib_boundary_before_appending`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/events.rs).
     fn new() -> Self {
         Self {
             bytes: Vec::with_capacity(JSONL_CAPACITY),
@@ -460,17 +1322,18 @@ impl JsonlWriter {
     }
 }
 impl Write for JsonlWriter {
-    /// Appends all `bytes` and returns their count, or marks overflow and errors without appending any of this chunk.
+    /// Appends all `buf` bytes and returns their count, or marks overflow and errors without appending any of this
+    /// chunk.
     fn write(
         &mut self,
-        bytes: &[u8],
+        buf: &[u8],
     ) -> io::Result<usize> {
-        if bytes.len() > JSONL_CAPACITY - self.bytes.len() {
+        if buf.len() > JSONL_CAPACITY.saturating_sub(self.bytes.len()) {
             self.too_large = true;
             return Err(io::Error::other("event JSONL limit exceeded"));
         }
-        self.bytes.extend_from_slice(bytes);
-        Ok(bytes.len())
+        self.bytes.extend_from_slice(buf);
+        Ok(buf.len())
     }
 
     /// Returns success; all writes already reside in memory and require no flush operation.
@@ -478,6 +1341,29 @@ impl Write for JsonlWriter {
 }
 
 /// One store also owns the coalescing and rolling console policy.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::events::{Category, EventInput, EventSink, EventStore, Severity};
+/// let mut store = EventStore::default();
+/// let stored_receipt = EventSink::record(
+///     &mut store,
+///     EventInput {
+///         category: Category::Storage,
+///         severity: Severity::Warn,
+///         code: "storage.failed",
+///         subject: Some("Draft"),
+///         message: "full",
+///         elapsed_ms: 7,
+///         wall_clock_ms: None,
+///     },
+/// );
+/// assert!(stored_receipt.is_ok(), "record admitted");
+/// if let Ok(receipt) = stored_receipt {
+///     assert!(store.contains(receipt.seq), "record retained");
+/// }
+/// ```
 pub struct EventStore {
     /// At most 512 owned records in insertion order.
     records: VecDeque<Event>,
@@ -497,19 +1383,18 @@ pub struct EventStore {
     rate_summary: Option<EventSeq>,
 }
 
-impl std::fmt::Debug for EventStore {
-    /// Write bounded state metadata for `EventStore` to `formatter`.
+impl fmt::Debug for EventStore {
+    /// Write bounded state metadata for `EventStore` to `f`.
     ///
     /// # Errors
     ///
-    /// Return the first formatting error from `formatter`.
+    /// Return the first formatting error from `f`.
     #[inline]
     fn fmt(
         &self,
-        formatter: &mut std::fmt::Formatter<'_>,
-    ) -> std::fmt::Result {
-        formatter
-            .debug_struct("EventStore")
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        f.debug_struct("EventStore")
             .field("records_count", &self.records.len())
             .field("next_seq", &self.next_seq)
             .field("counters", &self.counters)
@@ -519,6 +1404,7 @@ impl std::fmt::Debug for EventStore {
 
 impl Default for EventStore {
     /// Returns an empty store issuing from sequence one, with debug console opt-in disabled.
+    #[inline]
     fn default() -> Self {
         Self {
             records: VecDeque::with_capacity(EVENT_CAPACITY),
@@ -535,7 +1421,21 @@ impl Default for EventStore {
 
 impl EventStore {
     /// Returns whether sequence issuance remains available; exhaustion also blocks coalescing.
-    pub fn status(&self) -> EventStatus {
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::events::{EventStatus, EventStore};
+    /// let store = EventStore::default();
+    /// assert_eq!(
+    ///     store.status(),
+    ///     EventStatus::Accepting,
+    ///     "fresh identity space"
+    /// );
+    /// ```
+    #[must_use = "check whether new events can be admitted"]
+    #[inline]
+    pub const fn status(&self) -> EventStatus {
         if self.next_seq.is_some() {
             EventStatus::Accepting
         } else {
@@ -544,10 +1444,71 @@ impl EventStore {
     }
 
     /// Returns lifetime insertion/eviction/repeat/console-suppression accounting.
-    pub fn counters(&self) -> EventCounters { self.counters }
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::events::{Category, EventInput, EventSink, EventStore, Severity};
+    /// let mut store = EventStore::default();
+    /// let stored_receipt = EventSink::record(
+    ///     &mut store,
+    ///     EventInput {
+    ///         category: Category::Storage,
+    ///         severity: Severity::Warn,
+    ///         code: "storage.failed",
+    ///         subject: Some("Draft"),
+    ///         message: "full",
+    ///         elapsed_ms: 7,
+    ///         wall_clock_ms: None,
+    ///     },
+    /// );
+    /// assert!(stored_receipt.is_ok(), "record admitted");
+    /// if let Ok(receipt) = stored_receipt {
+    ///     assert_eq!(
+    ///         store.counters().inserted.value,
+    ///         receipt.seq.get(),
+    ///         "one insertion"
+    ///     );
+    /// }
+    /// ```
+    #[must_use = "report lifetime event accounting"]
+    #[inline]
+    pub const fn counters(&self) -> EventCounters { self.counters }
 
     /// Sets Debug/Trace console opt-in to `enabled`; retained records and rolling admission history remain unchanged.
-    pub fn set_debug_console(
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::events::{
+    ///     Category,
+    ///     ConsoleDisposition,
+    ///     EventInput,
+    ///     EventSink,
+    ///     EventStore,
+    ///     Severity,
+    /// };
+    /// let mut store = EventStore::default();
+    /// store.set_debug_console(true);
+    /// let stored_receipt = EventSink::record(
+    ///     &mut store,
+    ///     EventInput {
+    ///         category: Category::Storage,
+    ///         severity: Severity::Debug,
+    ///         code: "storage.failed",
+    ///         subject: Some("Draft"),
+    ///         message: "full",
+    ///         elapsed_ms: 7,
+    ///         wall_clock_ms: None,
+    ///     },
+    /// );
+    /// assert!(stored_receipt.is_ok(), "record admitted");
+    /// if let Ok(receipt) = stored_receipt {
+    ///     assert_eq!(receipt.console, ConsoleDisposition::Emit, "debug opted in");
+    /// }
+    /// ```
+    #[inline]
+    pub const fn set_debug_console(
         &mut self,
         enabled: bool,
     ) {
@@ -555,14 +1516,68 @@ impl EventStore {
     }
 
     /// Returns retained event `seq`, or `None` after eviction/clear or for an unknown identity.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::events::{Category, EventInput, EventSink, EventStore, Severity};
+    /// let mut store = EventStore::default();
+    /// let stored_receipt = EventSink::record(
+    ///     &mut store,
+    ///     EventInput {
+    ///         category: Category::Storage,
+    ///         severity: Severity::Warn,
+    ///         code: "storage.failed",
+    ///         subject: Some("Draft"),
+    ///         message: "full",
+    ///         elapsed_ms: 7,
+    ///         wall_clock_ms: None,
+    ///     },
+    /// );
+    /// assert!(stored_receipt.is_ok(), "record admitted");
+    /// if let Ok(receipt) = stored_receipt {
+    ///     assert!(store.get(receipt.seq).is_some(), "current");
+    ///     store.clear();
+    ///     assert!(store.get(receipt.seq).is_none(), "expired");
+    /// }
+    /// ```
+    #[must_use = "inspect the recorded identity or value"]
+    #[inline]
     pub fn get(
         &self,
         seq: EventSeq,
     ) -> Option<&Event> {
-        self.records.iter().find(|e| e.seq == seq)
+        self.records.iter().find(|entry| entry.seq == seq)
     }
 
     /// Returns whether event `seq` remains retained.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::events::{Category, EventInput, EventSink, EventStore, Severity};
+    /// let mut store = EventStore::default();
+    /// let stored_receipt = EventSink::record(
+    ///     &mut store,
+    ///     EventInput {
+    ///         category: Category::Storage,
+    ///         severity: Severity::Warn,
+    ///         code: "storage.failed",
+    ///         subject: Some("Draft"),
+    ///         message: "full",
+    ///         elapsed_ms: 7,
+    ///         wall_clock_ms: None,
+    ///     },
+    /// );
+    /// assert!(stored_receipt.is_ok(), "record admitted");
+    /// if let Ok(receipt) = stored_receipt {
+    ///     assert!(store.contains(receipt.seq), "current");
+    ///     store.clear();
+    ///     assert!(!store.contains(receipt.seq), "expired");
+    /// }
+    /// ```
+    #[must_use = "check whether the identity is retained"]
+    #[inline]
     pub fn contains(
         &self,
         seq: EventSeq,
@@ -572,6 +1587,32 @@ impl EventStore {
 
     /// Clears records/coalescing keys/summary; preserves identity exhaustion, lifetime counters, clocks and rate
     /// history.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::events::{Category, EventInput, EventSink, EventStore, Severity};
+    /// let mut store = EventStore::default();
+    /// let stored_receipt = EventSink::record(
+    ///     &mut store,
+    ///     EventInput {
+    ///         category: Category::Storage,
+    ///         severity: Severity::Warn,
+    ///         code: "storage.failed",
+    ///         subject: Some("Draft"),
+    ///         message: "full",
+    ///         elapsed_ms: 7,
+    ///         wall_clock_ms: None,
+    ///     },
+    /// );
+    /// assert!(stored_receipt.is_ok(), "record admitted");
+    /// if let Ok(receipt) = stored_receipt {
+    ///     assert!(store.contains(receipt.seq), "current");
+    ///     store.clear();
+    ///     assert!(!store.contains(receipt.seq), "expired");
+    /// }
+    /// ```
+    #[inline]
     pub fn clear(&mut self) {
         self.records.clear();
         self.keys.clear();
@@ -580,15 +1621,50 @@ impl EventStore {
 
     /// Returns cloned oldest-first records admitted by `filter`, with whole-store and prelimit matching counts.
     /// Snapshot construction does not alter recording, coalescing or console policy.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::events::{
+    ///     Category,
+    ///     EventFilter,
+    ///     EventInput,
+    ///     EventSink,
+    ///     EventStore,
+    ///     Severity,
+    /// };
+    /// let mut store = EventStore::default();
+    /// let stored_receipt = EventSink::record(
+    ///     &mut store,
+    ///     EventInput {
+    ///         category: Category::Storage,
+    ///         severity: Severity::Warn,
+    ///         code: "storage.failed",
+    ///         subject: Some("Draft"),
+    ///         message: "full",
+    ///         elapsed_ms: 7,
+    ///         wall_clock_ms: None,
+    ///     },
+    /// );
+    /// assert!(stored_receipt.is_ok(), "record admitted");
+    /// if let Ok(receipt) = stored_receipt {
+    ///     let filter = EventFilter::default();
+    ///     let snapshot = store.snapshot(&filter);
+    ///     assert_eq!(snapshot.newest, Some(receipt.seq), "retained globally");
+    ///     assert_eq!(snapshot.records().len(), 1, "visible records");
+    /// }
+    /// ```
+    #[must_use = "consume the filtered snapshot"]
+    #[inline]
     pub fn snapshot(
         &self,
         filter: &EventFilter,
     ) -> EventSnapshot {
-        let matching = self.records.iter().filter(|e| filter.matches(e)).count();
+        let matching = self.records.iter().filter(|entry| filter.matches(entry)).count();
         let records = self
             .records
             .iter()
-            .filter(|e| filter.matches(e))
+            .filter(|entry| filter.matches(entry))
             .take(filter.limit)
             .cloned()
             .collect();
@@ -596,8 +1672,8 @@ impl EventStore {
             records,
             status: self.status(),
             counters: self.counters,
-            oldest: self.records.front().map(|e| e.seq),
-            newest: self.records.back().map(|e| e.seq),
+            oldest: self.records.front().map(|entry| entry.seq),
+            newest: self.records.back().map(|entry| entry.seq),
             retained: self.records.len(),
             matching,
             omitted: matching.saturating_sub(filter.limit),
@@ -606,6 +1682,13 @@ impl EventStore {
 
     /// Allocates identity for `event`, ignoring its placeholder sequence, and returns the issued sequence.
     /// Evicts oldest record/key/summary at capacity; exhaustion returns an error before mutation.
+    ///
+    /// # Errors
+    ///
+    /// An exhausted sequence cannot accept a new record.
+    ///
+    /// The final sequence is admitted exactly once, including across clear.
+    /// See [`event_final_sequence_stops_all_admission_and_survives_clear`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/events.rs).
     fn insert(
         &mut self,
         mut event: Event,
@@ -629,12 +1712,15 @@ impl EventStore {
 
     /// Increments retained `seq` and updates its last monotonic time plus optional Unix `wall_clock_ms`.
     /// Missing identities do nothing; exactness flags propagate independently for event and lifetime counts.
+    ///
+    /// An exact duplicate saturates a full count and retains its sequence.
+    /// See [`event_counts_flag_actual_overflow_instead_of_claiming_exactness`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/events.rs).
     fn repeat(
         &mut self,
         seq: EventSeq,
         wall_clock_ms: Option<i64>,
     ) {
-        if let Some(event) = self.records.iter_mut().find(|e| e.seq == seq) {
+        if let Some(event) = self.records.iter_mut().find(|entry| entry.seq == seq) {
             event.count.increment();
             event.last_elapsed_ms = self.high_water_ms;
             event.last_wall_clock_ms = wall_clock_ms;
@@ -644,6 +1730,9 @@ impl EventStore {
 
     /// Inserts/repeats the local console-suppression summary using optional Unix `wall_clock_ms`.
     /// Allocation failure at sequence exhaustion is ignored; summary never re-enters console policy.
+    ///
+    /// Two blocked emissions update a single retained summary.
+    /// See [`rate_window_keeps_suppressed_records`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/events.rs).
     fn suppression_summary(
         &mut self,
         wall_clock_ms: Option<i64>,
@@ -680,6 +1769,7 @@ impl EventSink for EventStore {
     /// Exact untruncated Warn/Error repeats among the last 64 keys coalesce; other records allocate identity.
     /// Debug/Trace console output requires opt-in and at most ten emissions per rolling 1000 ms.
     /// Invalid codes/exhausted identity return errors before mutation; no browser I/O occurs here.
+    #[inline]
     fn record(
         &mut self,
         input: EventInput<'_>,
@@ -691,26 +1781,23 @@ impl EventSink for EventStore {
         }
         self.high_water_ms = self.high_water_ms.max(input.elapsed_ms);
         let (message, message_truncated) = bounded(input.message, 512);
-        let (subject, subject_truncated) = match input.subject {
-            Some(s) => {
-                let (s, truncated) = bounded(s, 128);
-                (Some(s), truncated)
-            }
-            None => (None, false),
-        };
+        let (subject, subject_truncated) = input.subject.map_or((None, false), |original| {
+            let (value, truncated) = bounded(original, 128);
+            (Some(value), truncated)
+        });
         let coalescible =
             matches!(input.severity, Severity::Warn | Severity::Error) && !message_truncated && !subject_truncated;
         if coalescible
             && let Some(seq) = self.keys.iter().find_map(|seq| {
                 self.get(*seq)
-                    .filter(|e| {
-                        e.category == input.category
-                            && e.severity == input.severity
-                            && e.code == code
-                            && e.subject.as_deref() == subject
-                            && e.message == message
+                    .filter(|entry| {
+                        entry.category == input.category
+                            && entry.severity == input.severity
+                            && entry.code == code
+                            && entry.subject.as_deref() == subject
+                            && entry.message == message
                     })
-                    .map(|e| e.seq)
+                    .map(|entry| entry.seq)
             })
         {
             self.repeat(seq, input.wall_clock_ms);
@@ -748,10 +1835,11 @@ impl EventSink for EventStore {
         let console = match input.severity {
             Severity::Warn | Severity::Error => ConsoleDisposition::Emit,
             Severity::Debug | Severity::Trace if self.debug_console => {
+                // The high-water mark never precedes an emission, even after clock reversal.
                 while self
                     .emitted
                     .front()
-                    .is_some_and(|time| self.high_water_ms - *time >= 1000)
+                    .is_some_and(|time| self.high_water_ms.strict_sub(*time) >= 1000)
                 {
                     drop(self.emitted.drain(..1));
                 }
@@ -764,7 +1852,7 @@ impl EventSink for EventStore {
                     ConsoleDisposition::RateLimited
                 }
             }
-            _ => ConsoleDisposition::RetainedOnly,
+            Severity::Trace | Severity::Debug | Severity::Info => ConsoleDisposition::RetainedOnly,
         };
         Ok(RecordOutcome {
             seq,
@@ -779,8 +1867,12 @@ mod tests {
     //! Exhaustion, saturated count evidence and exact JSONL byte boundary regressions.
 
     use super::*;
+    use crate::fixture_checks::{Checked as _, check, check_eq};
 
     /// Returns one stable coalescible editor error at monotonic millisecond one.
+    ///
+    /// The editor failure receives the last sequence and no subsequent admission.
+    /// See [`event_final_sequence_stops_all_admission_and_survives_clear`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/events.rs).
     fn error() -> EventInput<'static> {
         EventInput {
             category: Category::Editor,
@@ -795,50 +1887,98 @@ mod tests {
 
     #[test]
     /// Issuing the final sequence disables even repeats and clearing cannot restore issuance authority.
-    fn event_final_sequence_stops_all_admission_and_survives_clear() {
+    /// Returns unit after checking all cases.
+    ///
+    /// # Errors
+    /// Returns the failed fixture operation or comparison.
+    fn event_final_sequence_stops_all_admission_and_survives_clear() -> Result<(), String> {
         let mut store = EventStore {
             next_seq: Some(u64::MAX),
             ..EventStore::default()
         };
-        let last = store.record(error()).unwrap().seq;
-        assert_eq!(last.get(), u64::MAX);
-        assert_eq!(store.status(), EventStatus::Exhausted);
-        assert_eq!(store.record(error()), Err(EventError::SequenceExhausted));
-        assert_eq!(store.counters().repeated.value, 0);
+        let last = store.record(error()).checked()?.seq;
+        check_eq!(last.get(), u64::MAX);
+        check_eq!(store.status(), EventStatus::Exhausted);
+        check_eq!(store.record(error()), Err(EventError::SequenceExhausted));
+        check_eq!(store.counters().repeated.value, 0);
         store.clear();
-        assert_eq!(store.record(error()), Err(EventError::SequenceExhausted));
+        check_eq!(store.record(error()), Err(EventError::SequenceExhausted));
+        Ok(())
     }
 
     #[test]
     /// Reaching the maximum remains exact; only a subsequent increment marks count saturation.
-    fn event_counts_flag_actual_overflow_instead_of_claiming_exactness() {
+    /// Returns unit after checking all cases.
+    ///
+    /// # Errors
+    /// Returns the failed fixture operation or comparison.
+    fn event_counts_flag_actual_overflow_instead_of_claiming_exactness() -> Result<(), String> {
         let mut count = DiagnosticCount {
-            value: u64::MAX - 1,
+            value: u64::MAX.strict_sub(1),
             saturated: false,
         };
         count.increment();
-        assert_eq!(count.value, u64::MAX);
-        assert!(!count.saturated);
+        check_eq!(count.value, u64::MAX);
+        check!(!count.saturated);
         count.increment();
-        assert_eq!(count.value, u64::MAX);
-        assert!(count.saturated);
+        check_eq!(count.value, u64::MAX);
+        check!(count.saturated);
         let mut store = EventStore::default();
-        let seq = store.record(error()).unwrap().seq;
-        store.records.front_mut().unwrap().count = count;
+        let seq = store.record(error()).checked()?.seq;
+        store.records.front_mut().checked()?.count = count;
         store.counters.repeated = count;
-        assert_eq!(store.record(error()).unwrap().seq, seq);
-        assert!(store.get(seq).unwrap().count.saturated);
-        assert!(store.counters().repeated.saturated);
+        check_eq!(store.record(error()).checked()?.seq, seq);
+        check!(store.get(seq).checked()?.count.saturated);
+        check!(store.counters().repeated.saturated);
+        Ok(())
     }
 
     #[test]
     /// An exact 2 MiB write succeeds and a subsequent newline fails without extending the retained prefix.
-    fn jsonl_writer_checks_exact_two_mib_boundary_before_appending() {
+    /// Returns unit after checking all cases.
+    ///
+    /// # Errors
+    /// Returns the failed fixture operation or comparison.
+    fn jsonl_writer_checks_exact_two_mib_boundary_before_appending() -> Result<(), String> {
         let mut writer = JsonlWriter::new();
-        writer.write_all(&vec![b'x'; 2 * 1024 * 1024]).unwrap();
-        assert_eq!(writer.bytes.len(), 2 * 1024 * 1024);
-        assert!(writer.write_all(b"\n").is_err());
-        assert_eq!(writer.bytes.len(), 2 * 1024 * 1024);
-        assert!(writer.too_large);
+        writer.write_all(&vec![b'x'; 2 * 1024 * 1024]).checked()?;
+        check_eq!(writer.bytes.len(), 2 * 1024 * 1024);
+        check!(writer.write_all(b"\n").is_err());
+        check_eq!(writer.bytes.len(), 2 * 1024 * 1024);
+        check!(writer.too_large);
+        Ok(())
+    }
+
+    /// Returns unit when the 11th and 12th messages are suppressed until the full second elapses.
+    ///
+    /// # Errors
+    /// Returns the failed fixture operation or comparison.
+    #[test]
+    fn rate_window_keeps_suppressed_records() -> Result<(), String> {
+        let mut store = EventStore::default();
+        store.set_debug_console(true);
+        for elapsed_ms in [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1000, 1001] {
+            let receipt = store
+                .record(EventInput {
+                    severity: Severity::Debug,
+                    elapsed_ms,
+                    ..error()
+                })
+                .checked()?;
+            let expected = if elapsed_ms == 0 || elapsed_ms == 1000 {
+                ConsoleDisposition::RateLimited
+            } else {
+                ConsoleDisposition::Emit
+            };
+            check_eq!(receipt.console, expected);
+        }
+        let filter = EventFilter::new("CONSOLE.RATE_LIMIT");
+        let summary = store.snapshot(&filter);
+        check_eq!(summary.records().len(), 1);
+        check_eq!(summary.records().first().checked()?.count.value, 2);
+        check_eq!(store.counters().console_suppressed.value, 2);
+        check_eq!(summary.retained, 14);
+
+        Ok(())
     }
 }

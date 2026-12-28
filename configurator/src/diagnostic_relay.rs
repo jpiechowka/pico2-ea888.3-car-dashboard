@@ -1,5 +1,44 @@
 //! Pure bounded optional relay owner. Never retries an uncertain dispatched batch.
-use std::collections::VecDeque;
+//!
+//! # Examples
+//!
+//! ```rust
+//! use dashboard_configurator::diagnostic_relay::Queue;
+//! use dashboard_configurator::events::{Category, EventInput, EventSink, EventStore, Severity};
+//! use dashboard_configurator::workspace::Workspace;
+//! let mut queue = Queue::default();
+//! let mut store = EventStore::default();
+//! let stored_receipt = EventSink::record(
+//!     &mut store,
+//!     EventInput {
+//!         category: Category::Storage,
+//!         severity: Severity::Warn,
+//!         code: "storage.failed",
+//!         subject: None,
+//!         message: "private",
+//!         elapsed_ms: 7,
+//!         wall_clock_ms: None,
+//!     },
+//! );
+//! assert!(stored_receipt.is_ok(), "record admitted");
+//! if let Ok(receipt) = stored_receipt {
+//!     let stored_event = store.get(receipt.seq);
+//!     assert!(stored_event.is_some(), "warning available");
+//!     if let Some(event) = stored_event {
+//!         assert!(queue.synchronize(Some(1), true), "connected");
+//!         queue.offer(event, 9, Workspace::Views, 0);
+//!         let batch = queue.begin();
+//!         assert!(batch.is_some(), "warning available");
+//!         if let Some((_, body)) = batch {
+//!             let json = String::from_utf8_lossy(&body);
+//!             assert!(json.contains("storage.failed"), "tag sent");
+//!             assert!(!json.contains("private"), "message stays local");
+//!         }
+//!     }
+//! }
+//! ```
+use alloc::collections::VecDeque;
+use core::fmt;
 
 use dashboard_helper_protocol::{BoundedVec, Text, diagnostics as wire, encode};
 
@@ -8,6 +47,46 @@ use crate::{events, workspace};
 pub const QUEUE_EVENTS: usize = 16;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Sole outstanding relay batch identity; retained until its dispatched future settles.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::diagnostic_relay::{Lease, Queue};
+/// use dashboard_configurator::events::{Category, EventInput, EventSink, EventStore, Severity};
+/// use dashboard_configurator::workspace::Workspace;
+/// let mut queue = Queue::default();
+/// let mut store = EventStore::default();
+/// let stored_receipt = EventSink::record(
+///     &mut store,
+///     EventInput {
+///         category: Category::Storage,
+///         severity: Severity::Warn,
+///         code: "storage.failed",
+///         subject: None,
+///         message: "private",
+///         elapsed_ms: 7,
+///         wall_clock_ms: None,
+///     },
+/// );
+/// assert!(stored_receipt.is_ok(), "record admitted");
+/// if let Ok(receipt) = stored_receipt {
+///     let stored_event = store.get(receipt.seq);
+///     assert!(stored_event.is_some(), "warning available");
+///     if let Some(event) = stored_event {
+///         assert!(queue.synchronize(Some(1), true), "connected");
+///         queue.offer(event, 9, Workspace::Views, 0);
+///         let transfer: Option<(Lease, Vec<u8>)> = queue.begin();
+///         assert!(transfer.is_some(), "warning available");
+///         if let Some((lease, _)) = transfer {
+///             assert_eq!(lease.count, 1, "single event");
+///             assert!(queue.busy(), "outstanding transfer");
+///             assert!(queue.begin().is_none(), "no concurrent lease");
+///             assert!(queue.settle(lease, None), "uncertain delivery accounted");
+///             assert_eq!(queue.dropped, 1, "never replayed");
+///         }
+///     }
+/// }
+/// ```
 pub struct Lease {
     /// Checked, nonwrapping dispatch issuance number.
     pub id: u64,
@@ -20,6 +99,40 @@ pub struct Lease {
 }
 #[derive(Default)]
 /// Bounded optional relay with one outstanding dispatch and no uncertain-delivery retries.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_configurator::diagnostic_relay::Queue;
+/// use dashboard_configurator::events::{Category, EventInput, EventSink, EventStore, Severity};
+/// use dashboard_configurator::workspace::Workspace;
+/// let mut queue = Queue::default();
+/// let mut store = EventStore::default();
+/// let stored_receipt = EventSink::record(
+///     &mut store,
+///     EventInput {
+///         category: Category::Storage,
+///         severity: Severity::Warn,
+///         code: "storage.failed",
+///         subject: None,
+///         message: "private",
+///         elapsed_ms: 7,
+///         wall_clock_ms: None,
+///     },
+/// );
+/// assert!(stored_receipt.is_ok(), "record admitted");
+/// if let Ok(receipt) = stored_receipt {
+///     let stored_event = store.get(receipt.seq);
+///     assert!(stored_event.is_some(), "warning available");
+///     if let Some(event) = stored_event {
+///         assert!(queue.synchronize(Some(1), true), "connected");
+///         queue.offer(event, 9, Workspace::Views, 0);
+///         assert_eq!(queue.queued(), 1, "warning queued");
+///         assert!(queue.synchronize(None, false), "disconnected");
+///         assert_eq!(queue.dropped, 1, "unsent metadata dropped");
+///     }
+/// }
+/// ```
 pub struct Queue {
     /// Current helper connection epoch, or `None` while disconnected.
     epoch: Option<u64>,
@@ -41,19 +154,18 @@ pub struct Queue {
     pub admitted: u64,
 }
 
-impl std::fmt::Debug for Queue {
-    /// Write bounded state metadata for `Queue` to `formatter`.
+impl fmt::Debug for Queue {
+    /// Write bounded state metadata for `Queue` to `f`.
     ///
     /// # Errors
     ///
-    /// Return the first formatting error from `formatter`.
+    /// Return the first formatting error from `f`.
     #[inline]
     fn fmt(
         &self,
-        formatter: &mut std::fmt::Formatter<'_>,
-    ) -> std::fmt::Result {
-        formatter
-            .debug_struct("Queue")
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        f.debug_struct("Queue")
             .field("enabled", &self.enabled)
             .field("events_count", &self.events.len())
             .field("has_inflight", &self.inflight.is_some())
@@ -64,6 +176,16 @@ impl Queue {
     /// Synchronizes helper `epoch` and requested `enabled` opt-in; returns whether either requested state changed.
     /// Changes discard queued events and advance generation, retaining any outstanding lease until settlement.
     /// Generation exhaustion disables admission even when enable was requested.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::diagnostic_relay::Queue;
+    /// let mut queue = Queue::default();
+    /// assert!(queue.synchronize(Some(2), true), "opt in");
+    /// assert!(!queue.synchronize(Some(2), true), "unchanged connection");
+    /// ```
+    #[inline]
     pub fn synchronize(
         &mut self,
         epoch: Option<u64>,
@@ -72,7 +194,9 @@ impl Queue {
         let changed = self.epoch != epoch || self.enabled != enabled;
         if changed {
             self.generation = self.generation.saturating_add(1);
-            self.dropped = self.dropped.saturating_add(self.events.len() as u64);
+            self.dropped = self
+                .dropped
+                .saturating_add(u64::try_from(self.events.len()).unwrap_or(u64::MAX));
             self.events.clear();
         }
         self.epoch = epoch;
@@ -82,14 +206,127 @@ impl Queue {
     }
 
     /// Returns unsent event count, excluding any dispatched batch.
-    pub fn queued(&self) -> usize { self.events.len() }
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::diagnostic_relay::Queue;
+    /// use dashboard_configurator::events::{Category, EventInput, EventSink, EventStore, Severity};
+    /// use dashboard_configurator::workspace::Workspace;
+    /// let mut queue = Queue::default();
+    /// let mut store = EventStore::default();
+    /// let stored_receipt = EventSink::record(
+    ///     &mut store,
+    ///     EventInput {
+    ///         category: Category::Storage,
+    ///         severity: Severity::Warn,
+    ///         code: "storage.failed",
+    ///         subject: None,
+    ///         message: "private",
+    ///         elapsed_ms: 7,
+    ///         wall_clock_ms: None,
+    ///     },
+    /// );
+    /// assert!(stored_receipt.is_ok(), "record admitted");
+    /// if let Ok(receipt) = stored_receipt {
+    ///     let stored_event = store.get(receipt.seq);
+    ///     assert!(stored_event.is_some(), "warning available");
+    ///     if let Some(event) = stored_event {
+    ///         assert!(queue.synchronize(Some(1), true), "connected");
+    ///         queue.offer(event, 9, Workspace::Views, 0);
+    ///         assert_eq!(queue.queued(), 1, "warning queued");
+    ///         assert!(queue.synchronize(None, false), "disconnected");
+    ///         assert_eq!(queue.dropped, 1, "unsent metadata dropped");
+    ///     }
+    /// }
+    /// ```
+    #[must_use = "inspect the outbound backlog"]
+    #[inline]
+    pub const fn queued(&self) -> usize { self.events.len() }
 
     /// Returns whether a dispatched batch still owns settlement, including across disconnects.
-    pub fn busy(&self) -> bool { self.inflight.is_some() }
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::diagnostic_relay::{Lease, Queue};
+    /// use dashboard_configurator::events::{Category, EventInput, EventSink, EventStore, Severity};
+    /// use dashboard_configurator::workspace::Workspace;
+    /// let mut queue = Queue::default();
+    /// let mut store = EventStore::default();
+    /// let stored_receipt = EventSink::record(
+    ///     &mut store,
+    ///     EventInput {
+    ///         category: Category::Storage,
+    ///         severity: Severity::Warn,
+    ///         code: "storage.failed",
+    ///         subject: None,
+    ///         message: "private",
+    ///         elapsed_ms: 7,
+    ///         wall_clock_ms: None,
+    ///     },
+    /// );
+    /// assert!(stored_receipt.is_ok(), "record admitted");
+    /// if let Ok(receipt) = stored_receipt {
+    ///     let stored_event = store.get(receipt.seq);
+    ///     assert!(stored_event.is_some(), "warning available");
+    ///     if let Some(event) = stored_event {
+    ///         assert!(queue.synchronize(Some(1), true), "connected");
+    ///         queue.offer(event, 9, Workspace::Views, 0);
+    ///         let transfer: Option<(Lease, Vec<u8>)> = queue.begin();
+    ///         assert!(transfer.is_some(), "warning available");
+    ///         if let Some((lease, _)) = transfer {
+    ///             assert_eq!(lease.count, 1, "single event");
+    ///             assert!(queue.busy(), "outstanding transfer");
+    ///             assert!(queue.begin().is_none(), "no concurrent lease");
+    ///             assert!(queue.settle(lease, None), "uncertain delivery accounted");
+    ///             assert_eq!(queue.dropped, 1, "never replayed");
+    ///         }
+    ///     }
+    /// }
+    /// ```
+    #[must_use = "avoid overlapping sends"]
+    #[inline]
+    pub const fn busy(&self) -> bool { self.inflight.is_some() }
 
     /// Offers local `event` with accepted `revision`, active `workspace` and monotonic `now` milliseconds.
     /// Only enabled/connected Warn/Error allowlisted codes are queued; size/rate/code failures count as drops.
     /// Other severities and disabled/disconnected offers are ignored. Message and subject are never transmitted.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::diagnostic_relay::Queue;
+    /// use dashboard_configurator::events::{Category, EventInput, EventSink, EventStore, Severity};
+    /// use dashboard_configurator::workspace::Workspace;
+    /// let mut queue = Queue::default();
+    /// let mut store = EventStore::default();
+    /// let stored_receipt = EventSink::record(
+    ///     &mut store,
+    ///     EventInput {
+    ///         category: Category::Storage,
+    ///         severity: Severity::Warn,
+    ///         code: "storage.failed",
+    ///         subject: None,
+    ///         message: "private",
+    ///         elapsed_ms: 7,
+    ///         wall_clock_ms: None,
+    ///     },
+    /// );
+    /// assert!(stored_receipt.is_ok(), "record admitted");
+    /// if let Ok(receipt) = stored_receipt {
+    ///     let stored_event = store.get(receipt.seq);
+    ///     assert!(stored_event.is_some(), "warning available");
+    ///     if let Some(event) = stored_event {
+    ///         assert!(queue.synchronize(Some(1), true), "connected");
+    ///         queue.offer(event, 9, Workspace::Views, 0);
+    ///         assert_eq!(queue.queued(), 1, "warning queued");
+    ///         assert!(queue.synchronize(None, false), "disconnected");
+    ///         assert_eq!(queue.dropped, 1, "unsent metadata dropped");
+    ///     }
+    /// }
+    /// ```
+    #[inline]
     pub fn offer(
         &mut self,
         event: &events::Event,
@@ -103,7 +340,7 @@ impl Queue {
         let severity = match event.severity {
             events::Severity::Warn => wire::Severity::Warn,
             events::Severity::Error => wire::Severity::Error,
-            _ => return,
+            events::Severity::Trace | events::Severity::Debug | events::Severity::Info => return,
         };
         let Some(code) = wire::Code::parse(event.code.get()) else {
             self.dropped = self.dropped.saturating_add(1);
@@ -123,7 +360,7 @@ impl Queue {
             events::Category::HostTools => wire::Category::HostTools,
             events::Category::Device => wire::Category::Device,
         };
-        let workspace = match workspace {
+        let wire_workspace = match workspace {
             workspace::Workspace::Views => wire::Workspace::Views,
             workspace::Workspace::Device => wire::Workspace::Device,
             workspace::Workspace::DataWarnings => wire::Workspace::DataWarnings,
@@ -131,20 +368,69 @@ impl Queue {
             workspace::Workspace::BuildFlash => wire::Workspace::BuildFlash,
             workspace::Workspace::EcuReference => wire::Workspace::EcuReference,
         };
+        let (Ok(sequence), Ok(client_elapsed_ms), Ok(accepted_revision)) = (
+            Text::new(event.seq.get().to_string()),
+            Text::new(event.elapsed_ms.to_string()),
+            Text::new(revision.to_string()),
+        ) else {
+            self.dropped = self.dropped.saturating_add(1);
+            return;
+        };
         self.events.push_back(wire::Event {
             severity,
             category,
             code,
-            workspace,
-            sequence: Text::new(event.seq.get().to_string()).expect("u64 fits"),
-            client_elapsed_ms: Text::new(event.elapsed_ms.to_string()).expect("u64 fits"),
-            accepted_revision: Text::new(revision.to_string()).expect("u64 fits"),
+            workspace: wire_workspace,
+            sequence,
+            client_elapsed_ms,
+            accepted_revision,
         });
     }
 
     /// Returns a new lease and encoded bounded batch, removing its events from the queue exactly once.
     /// Returns `None` while disabled/disconnected/busy/empty or if issuance/encoding fails; no automatic retry occurs
     /// after dispatch. Caller must eventually settle every returned lease, including cancellation/failure.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::diagnostic_relay::{Lease, Queue};
+    /// use dashboard_configurator::events::{Category, EventInput, EventSink, EventStore, Severity};
+    /// use dashboard_configurator::workspace::Workspace;
+    /// let mut queue = Queue::default();
+    /// let mut store = EventStore::default();
+    /// let stored_receipt = EventSink::record(
+    ///     &mut store,
+    ///     EventInput {
+    ///         category: Category::Storage,
+    ///         severity: Severity::Warn,
+    ///         code: "storage.failed",
+    ///         subject: None,
+    ///         message: "private",
+    ///         elapsed_ms: 7,
+    ///         wall_clock_ms: None,
+    ///     },
+    /// );
+    /// assert!(stored_receipt.is_ok(), "record admitted");
+    /// if let Ok(receipt) = stored_receipt {
+    ///     let stored_event = store.get(receipt.seq);
+    ///     assert!(stored_event.is_some(), "warning available");
+    ///     if let Some(event) = stored_event {
+    ///         assert!(queue.synchronize(Some(1), true), "connected");
+    ///         queue.offer(event, 9, Workspace::Views, 0);
+    ///         let transfer: Option<(Lease, Vec<u8>)> = queue.begin();
+    ///         assert!(transfer.is_some(), "warning available");
+    ///         if let Some((lease, _)) = transfer {
+    ///             assert_eq!(lease.count, 1, "single event");
+    ///             assert!(queue.busy(), "outstanding transfer");
+    ///             assert!(queue.begin().is_none(), "no concurrent lease");
+    ///             assert!(queue.settle(lease, None), "uncertain delivery accounted");
+    ///             assert_eq!(queue.dropped, 1, "never replayed");
+    ///         }
+    ///     }
+    /// }
+    /// ```
+    #[inline]
     pub fn begin(&mut self) -> Option<(Lease, Vec<u8>)> {
         if !self.enabled || self.inflight.is_some() || self.events.is_empty() {
             return None;
@@ -152,6 +438,7 @@ impl Queue {
         let epoch = self.epoch?;
         let next = self.next.checked_add(1)?;
         let count = self.events.len().min(wire::BATCH_EVENTS);
+        let batch_count = u8::try_from(count).ok()?;
         let request = wire::Request {
             version: 1,
             events: BoundedVec::new(self.events.iter().take(count).cloned().collect()).ok()?,
@@ -162,7 +449,7 @@ impl Queue {
         let lease = Lease {
             id: next,
             epoch,
-            count: count as u8,
+            count: batch_count,
             generation: self.generation,
         };
         self.inflight = Some(lease);
@@ -172,6 +459,47 @@ impl Queue {
     /// Accounts for current `lease` using optional helper `result`; absent/malformed totals count the entire batch
     /// dropped. Returns true only if the settled lease still belongs to the enabled current connection/generation.
     /// Stale leases return false without touching another dispatch; current old-generation leases still update totals.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::diagnostic_relay::{Lease, Queue};
+    /// use dashboard_configurator::events::{Category, EventInput, EventSink, EventStore, Severity};
+    /// use dashboard_configurator::workspace::Workspace;
+    /// let mut queue = Queue::default();
+    /// let mut store = EventStore::default();
+    /// let stored_receipt = EventSink::record(
+    ///     &mut store,
+    ///     EventInput {
+    ///         category: Category::Storage,
+    ///         severity: Severity::Warn,
+    ///         code: "storage.failed",
+    ///         subject: None,
+    ///         message: "private",
+    ///         elapsed_ms: 7,
+    ///         wall_clock_ms: None,
+    ///     },
+    /// );
+    /// assert!(stored_receipt.is_ok(), "record admitted");
+    /// if let Ok(receipt) = stored_receipt {
+    ///     let stored_event = store.get(receipt.seq);
+    ///     assert!(stored_event.is_some(), "warning available");
+    ///     if let Some(event) = stored_event {
+    ///         assert!(queue.synchronize(Some(1), true), "connected");
+    ///         queue.offer(event, 9, Workspace::Views, 0);
+    ///         let transfer: Option<(Lease, Vec<u8>)> = queue.begin();
+    ///         assert!(transfer.is_some(), "warning available");
+    ///         if let Some((lease, _)) = transfer {
+    ///             assert_eq!(lease.count, 1, "single event");
+    ///             assert!(queue.busy(), "outstanding transfer");
+    ///             assert!(queue.begin().is_none(), "no concurrent lease");
+    ///             assert!(queue.settle(lease, None), "uncertain delivery accounted");
+    ///             assert_eq!(queue.dropped, 1, "never replayed");
+    ///         }
+    ///     }
+    /// }
+    /// ```
+    #[inline]
     pub fn settle(
         &mut self,
         lease: Lease,
@@ -181,12 +509,13 @@ impl Queue {
             return false;
         }
         self.inflight = None;
-        match result
-            .filter(|r| r.version == 1 && u16::from(r.admitted) + u16::from(r.dropped) == u16::from(lease.count))
-        {
-            Some(r) => {
-                self.admitted = self.admitted.saturating_add(u64::from(r.admitted));
-                self.dropped = self.dropped.saturating_add(u64::from(r.dropped));
+        match result.filter(|reply| {
+            reply.version == 1
+                && u16::from(reply.admitted).strict_add(u16::from(reply.dropped)) == u16::from(lease.count)
+        }) {
+            Some(reply) => {
+                self.admitted = self.admitted.saturating_add(u64::from(reply.admitted));
+                self.dropped = self.dropped.saturating_add(u64::from(reply.dropped));
             }
             None => self.dropped = self.dropped.saturating_add(u64::from(lease.count)),
         }
