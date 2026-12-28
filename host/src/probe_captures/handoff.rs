@@ -102,7 +102,7 @@ pub(super) fn connection(view: &DecodedCapture<'_>) -> Result<Value, String> {
         match record {
             Record::Service(service) => services.push((index, service.start, canonical(service.uuid)?)),
             Record::Characteristic(characteristic) => {
-                characteristics.push((index, characteristic, canonical(characteristic.uuid)?))
+                characteristics.push((index, characteristic, canonical(characteristic.uuid)?));
             }
             Record::Value(read) => {
                 if read.uuid == 0x2B2A && read.result == ReadResult::Ok && read.length_valid() && !read.truncated {

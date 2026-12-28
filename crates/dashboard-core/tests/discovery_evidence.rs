@@ -231,3 +231,91 @@ fn standard_reads_are_service_scoped_and_binary_lengths_are_validated() {
         assert!(!info_length_valid(id, length + 1));
     }
 }
+
+/// Every byte of the Bluetooth base and both high assigned-number bytes
+/// matter. Return success only when the two assigned-number positions may vary.
+///
+/// # Errors
+/// Returns the first invalid accepted width or incorrect alias conversion.
+#[test]
+fn short_uuid_requires_the_complete_wire_alias() -> Result<(), &'static str> {
+    let wire = [
+        0xFB, 0x34, 0x9B, 0x5F, 0x80, 0, 0, 0x80, 0, 0x10, 0, 0, 0x29, 0x2A, 0, 0,
+    ];
+    for width in 0_usize..=17 {
+        let data = [0_u8; 17];
+        let input = data.get(..width).ok_or("test width out of bounds")?;
+        if Uuid::from_wire(input).is_some() != matches!(width, 2 | 4 | 16) {
+            return Err("unsupported UUID width accepted or supported width lost");
+        }
+    }
+    for (index, _) in wire.iter().enumerate() {
+        let mut candidate = wire;
+        *candidate.get_mut(index).ok_or("missing byte")? ^= 1;
+        let short = Uuid::from_wire(&candidate).ok_or("valid alias size rejected")?.short();
+        let expected = match index {
+            12 => Some(0x2A28),
+            13 => Some(0x2B29),
+            _ => None,
+        };
+        if short != expected {
+            return Err("non-base alias or wrong assigned number");
+        }
+    }
+    if Uuid::from_wire(&[0xAA, 0xBB, 1, 0]).and_then(Uuid::short).is_some() {
+        return Err("32-bit vendor UUID misclassified");
+    }
+    Ok(())
+}
+
+/// Returns success when evidence starts reject early or repeated timestamps
+/// without resetting active rows or advancing inventory on malformed updates.
+///
+/// # Errors
+/// Returns a description of a changed start time, wrong counter or cleanup leak.
+#[test]
+fn evidence_starts_are_ordered_and_bound_to_one_inspection() -> Result<(), &'static str> {
+    let mut inspection = Inspection::new();
+    let collect = |at_ms| InspectionItem::Collection(collection::Update::Start { at_ms });
+    let identify = |at_ms| InspectionItem::Identity(identity::Update::Start { at_ms });
+    for start in [collect(10), identify(10)] {
+        inspection.accept_ref(&start);
+    }
+    inspection.started_at_ms = Some(10);
+    for start in [
+        collect(9),
+        identify(9),
+        collect(10),
+        identify(11),
+        collect(12),
+        identify(12),
+    ] {
+        inspection.accept(start);
+    }
+    if inspection.malformed != 6
+        || inspection.omitted != 0
+        || inspection
+            .collection
+            .as_ref()
+            .map(|record| record.summary.started_at_ms)
+            != Some(10)
+        || inspection.identity.as_ref().map(|record| record.started_at_ms) != Some(11)
+    {
+        return Err("accepted invalid starts or replaced initial time");
+    }
+    inspection.malformed = u32::MAX;
+    inspection.accept(identify(11));
+    if inspection.malformed != u32::MAX || inspection.complete {
+        return Err("invalid transition wrapped a counter or completed the inventory");
+    }
+    inspection.clear();
+    if inspection.collection.is_some()
+        || inspection.identity.is_some()
+        || inspection.started_at_ms.is_some()
+        || inspection.malformed != 0
+        || inspection.cleanup_complete
+    {
+        return Err("clear left an active attempt or invented cleanup");
+    }
+    Ok(())
+}

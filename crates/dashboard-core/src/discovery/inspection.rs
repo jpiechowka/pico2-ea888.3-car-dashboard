@@ -1,11 +1,27 @@
 //! Bounded GATT inventory, declaration relationships and standard-read allowlist.
 //!
 //! Declaration layout follows [Bluetooth GATT, section 3.3](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-61/out/en/host/generic-attribute-profile--gatt-.html).
+use core::fmt;
+
 use heapless::Vec;
 
-use super::{FailureReason, Payload};
+use super::{FailureReason, Payload, collection, identity};
 
 /// UUID bytes use Bluetooth wire order (least significant byte first).
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::Uuid;
+///
+/// let assignment = Uuid::from_wire(&[0x0A, 0x18]);
+/// assert_eq!(
+///     assignment.map(|uuid| uuid.len),
+///     Some(2),
+///     "preserve the encoded width"
+/// );
+/// assert_eq!(Uuid::from_wire(&[0x18]), None, "one byte is not a UUID");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Uuid {
     /// Little-endian UUID prefix, zero-padded by `from_wire`; not display-string order.
@@ -16,39 +32,94 @@ pub struct Uuid {
 impl Uuid {
     /// Returns an owned UUID copied from little-endian `bytes`, accepting exactly
     /// 2, 4 or 16 bytes; returns `None` for every other encoded width.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::Uuid;
+    ///
+    /// let parsed = Uuid::from_wire(&[0x29, 0x2A]);
+    /// assert_eq!(
+    ///     parsed.and_then(Uuid::short),
+    ///     Some(0x2A29),
+    ///     "little-endian manufacturer name"
+    /// );
+    /// assert!(
+    ///     Uuid::from_wire(&[1, 2, 3]).is_none(),
+    ///     "reject a partial 32-bit value"
+    /// );
+    /// ```
+    #[must_use = "invalid wire widths must be rejected"]
+    #[inline]
     pub fn from_wire(bytes: &[u8]) -> Option<Self> {
         if !matches!(bytes.len(), 2 | 4 | 16) {
             return None;
         }
         let mut uuid = Self {
             bytes: [0; 16],
-            len: bytes.len() as u8,
+            len: u8::try_from(bytes.len()).ok()?,
         };
-        uuid.bytes[..bytes.len()].copy_from_slice(bytes);
+        uuid.bytes.get_mut(..bytes.len())?.copy_from_slice(bytes);
         Some(uuid)
     }
 
     /// Returns `self` as a 16-bit assigned UUID when encoded directly, zero-extended
     /// to 32 bits, or embedded in the exact Bluetooth base UUID; otherwise returns `None`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::Uuid;
+    ///
+    /// let assigned = Uuid::from_wire(&[0x29, 0x2A, 0, 0]).ok_or("short packet")?;
+    /// let vendor = Uuid::from_wire(&[0x29, 0x2A, 1, 0]).ok_or("short packet")?;
+    /// assert_eq!(assigned.short(), Some(0x2A29), "zero extension");
+    /// assert_eq!(vendor.short(), None, "upper bits are significant");
+    /// # Ok::<(), &'static str>(())
+    /// ```
+    #[must_use = "vendor UUIDs can lack a short alias"]
+    #[inline]
     pub const fn short(self) -> Option<u16> {
-        if self.len == 2 || (self.len == 4 && self.bytes[2] == 0 && self.bytes[3] == 0) {
-            Some(u16::from_le_bytes([self.bytes[0], self.bytes[1]]))
-        } else if self.len == 16 && self.bytes[14] == 0 && self.bytes[15] == 0 {
-            let base = [0xFB, 0x34, 0x9B, 0x5F, 0x80, 0, 0, 0x80, 0, 0x10, 0, 0];
-            let mut i = 0;
-            while i < base.len() {
-                if self.bytes[i] != base[i] {
-                    return None;
-                }
-                i += 1;
+        let [low, high, upper_low, upper_high, ..] = self.bytes;
+        match (self.len, self.bytes) {
+            (2, _) => Some(u16::from_le_bytes([low, high])),
+            (4, _) if upper_low == 0 && upper_high == 0 => Some(u16::from_le_bytes([low, high])),
+            // Wire order reverses the canonical 0000xxxx-0000-1000-8000-00805f9b34fb.
+            (16, [0xFB, 0x34, 0x9B, 0x5F, 0x80, 0, 0, 0x80, 0, 0x10, 0, 0, lsb, msb, 0, 0]) => {
+                Some(u16::from_le_bytes([lsb, msb]))
             }
-            Some(u16::from_le_bytes([self.bytes[12], self.bytes[13]]))
-        } else {
-            None
+            _ => None,
         }
     }
 }
 /// Primary-service declaration and inclusive attribute range.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::{Inspection, InspectionItem, Service, Uuid};
+///
+/// let uuid = Uuid::from_wire(&[0, 0x18]).ok_or("service UUID")?;
+/// let mut inventory = Inspection::new();
+/// let service = Service {
+///     start: 1,
+///     end: 5,
+///     uuid,
+/// };
+/// inventory.accept(InspectionItem::Service(service));
+/// inventory.accept(InspectionItem::Service(Service {
+///     start: 5,
+///     end: 6,
+///     uuid,
+/// }));
+/// assert_eq!(
+///     inventory.services.as_slice(),
+///     &[service],
+///     "overlap at the inclusive end"
+/// );
+/// assert_eq!(inventory.malformed, 1, "reject the second range");
+/// # Ok::<(), &'static str>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Service {
     /// Nonzero service declaration handle after admission.
@@ -59,6 +130,27 @@ pub struct Service {
     pub uuid: Uuid,
 }
 /// Characteristic declaration associated with an admitted primary service.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::{Characteristic, Uuid, may_read};
+///
+/// let service = Uuid::from_wire(&[0x0A, 0x18]).ok_or("service UUID")?;
+/// let name = Characteristic {
+///     service_start: 1,
+///     declaration: 2,
+///     handle: 3,
+///     properties: 2,
+///     uuid: Uuid::from_wire(&[0x29, 0x2A]).ok_or("characteristic UUID")?,
+/// };
+/// assert!(
+///     may_read(service, name.uuid, name.properties),
+///     "readable manufacturer name"
+/// );
+/// assert!(!may_read(service, name.uuid, 0), "property is mandatory");
+/// # Ok::<(), &'static str>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Characteristic {
     /// Owning service's declaration handle, used as its inventory identity.
@@ -73,6 +165,32 @@ pub struct Characteristic {
     pub uuid: Uuid,
 }
 /// Outcome of one standard-information read, independently of retained payload length.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::{FailureReason, InfoValue, Payload, ReadResult};
+///
+/// let denied = InfoValue {
+///     service_start: 1,
+///     handle: 3,
+///     uuid: 0x2A29,
+///     value: Payload::empty(),
+///     result: ReadResult::Protected,
+///     failure: Some(FailureReason::Att(5)),
+///     elapsed_ms: 37,
+/// };
+/// assert_eq!(
+///     denied.result,
+///     ReadResult::Protected,
+///     "preserve the access decision"
+/// );
+/// assert_eq!(
+///     denied.failure,
+///     Some(FailureReason::Att(5)),
+///     "retain the precise ATT failure"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadResult {
     /// Read succeeded; `InfoValue::failure` must be absent.
@@ -86,6 +204,26 @@ pub enum ReadResult {
 }
 /// Information-read observation; standard inventory and explicit identity trials
 /// separately admit only their matching allowlisted declarations.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::{InfoValue, Payload, ReadResult, info_length_valid};
+///
+/// let read = InfoValue {
+///     service_start: 1,
+///     handle: 3,
+///     uuid: 0x2A01,
+///     value: Payload::new(&[1]),
+///     result: ReadResult::Ok,
+///     failure: None,
+///     elapsed_ms: 12,
+/// };
+/// assert!(
+///     !info_length_valid(read.uuid, usize::from(read.value.len)),
+///     "a successful read can be too short"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug)]
 pub struct InfoValue {
     /// Owning primary-service declaration handle.
@@ -104,6 +242,37 @@ pub struct InfoValue {
     pub elapsed_ms: u32,
 }
 /// Descriptor declaration bounded by its owning characteristic and service.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::{Characteristic, Descriptor, Service, Uuid, descriptor_range};
+///
+/// let service = Service {
+///     start: 1,
+///     end: 4,
+///     uuid: Uuid::from_wire(&[1, 0x18]).ok_or("service")?,
+/// };
+/// let owner = Characteristic {
+///     service_start: 1,
+///     declaration: 2,
+///     handle: 3,
+///     properties: 0x20,
+///     uuid: Uuid::from_wire(&[5, 0x2A]).ok_or("owner")?,
+/// };
+/// let cccd = Descriptor {
+///     service_start: 1,
+///     characteristic_handle: 3,
+///     handle: 4,
+///     uuid: Uuid::from_wire(&[2, 0x29]).ok_or("descriptor")?,
+/// };
+/// assert_eq!(
+///     descriptor_range(service, &[owner], 0, true),
+///     Some((cccd.handle, cccd.handle)),
+///     "last attribute only"
+/// );
+/// # Ok::<(), &'static str>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Descriptor {
     /// Owning primary-service declaration handle.
@@ -115,7 +284,29 @@ pub struct Descriptor {
     /// Descriptor UUID in Bluetooth wire order; descriptor values are not read here.
     pub uuid: Uuid,
 }
-/// Observed HCI connection parameters. These are not requested limits or CoC MTU.
+/// Observed HCI link parameters, distinct from requested limits and `CoC` MTU.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::{Inspection, InspectionItem, LinkInfo};
+///
+/// let mut inventory = Inspection::new();
+/// let link = LinkInfo {
+///     connected_at_ms: 120,
+///     connect_elapsed_ms: 20,
+///     interval_us: 15_000,
+///     latency: 0,
+///     supervision_timeout_us: 2_000_000,
+///     att_mtu: None,
+/// };
+/// inventory.accept(InspectionItem::Link(link));
+/// assert_eq!(inventory.link, Some(link), "MTU exchange still pending");
+/// assert!(
+///     !inventory.complete,
+///     "connection alone never completes inventory"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LinkInfo {
     /// Boot-relative milliseconds when connection completion was observed.
@@ -132,6 +323,20 @@ pub struct LinkInfo {
     pub att_mtu: Option<u16>,
 }
 /// Independent enumeration acknowledgments indexed into `Inspection::stages`.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::{Inspection, InspectionItem, InventoryStage};
+///
+/// let mut inventory = Inspection::new();
+/// inventory.accept(InspectionItem::StageComplete(InventoryStage::Descriptors));
+/// assert_eq!(
+///     inventory.stages,
+///     [false, false, true, false],
+///     "only descriptor enumeration was acknowledged"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InventoryStage {
     /// All primary services have been enumerated.
@@ -144,17 +349,33 @@ pub enum InventoryStage {
     Reads,
 }
 /// Owned event payload admitted to the current inspection by its outer request generation.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::{Inspection, InspectionItem, InventoryStage};
+///
+/// let stage = InspectionItem::StageComplete(InventoryStage::Reads);
+/// let mut inventory = Inspection::new();
+/// inventory.accept_ref(&stage);
+/// inventory.accept_ref(&stage);
+/// assert_eq!(
+///     inventory.stages,
+///     [false, false, false, true],
+///     "duplicate acknowledgments are idempotent"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug)]
 pub enum InspectionItem {
     /// Small update to separately confirmed raw engine collection; never a standard GATT read.
     Collection(
         /// Outer model fences generation; collection admission checks ordering and raw bounds.
-        super::collection::Update,
+        collection::Update,
     ),
     /// Small update to a separately requested identity trial, never a standard read.
     Identity(
         /// Revision fencing occurs in the outer model; relationships are checked here.
-        super::identity::Update,
+        identity::Update,
     ),
     /// Primary-service declaration candidate.
     Service(
@@ -190,6 +411,24 @@ pub enum InspectionItem {
 
 /// Returns the display label for allowlisted standard characteristic `uuid`, or
 /// `None` for other UUIDs. A label alone does not authorize a read; use [`may_read`].
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::info_label;
+///
+/// assert_eq!(
+///     info_label(0x2B2A),
+///     Some("Database Hash"),
+///     "GATT database fingerprint"
+/// );
+/// assert!(
+///     info_label(0xFFF2).is_none(),
+///     "no standard label for vendor data"
+/// );
+/// ```
+#[must_use = "unknown characteristics have no display label"]
+#[inline]
 pub const fn info_label(uuid: u16) -> Option<&'static str> {
     match uuid {
         0x2A29 => Some("Manufacturer"),
@@ -208,8 +447,26 @@ pub const fn info_label(uuid: u16) -> Option<&'static str> {
     }
 }
 /// Returns whether `service`/`characteristic` form an allowlisted DIS, GAP or GATT
-/// pair and raw `properties` includes the Read bit (0x02). Bluetooth-base aliases
-/// are accepted; arbitrary vendor UUIDs are rejected. This grants no write/pairing access.
+/// pair and raw `properties` includes the Read bit (0x02).
+///
+/// Bluetooth-base aliases are accepted. Vendor UUIDs grant no read, write or pairing access here.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::{Uuid, may_read};
+///
+/// let gap = Uuid::from_wire(&[0, 0x18]).ok_or("service UUID")?;
+/// let name = Uuid::from_wire(&[0, 0x2A]).ok_or("name UUID")?;
+/// assert!(may_read(gap, name, 2), "GAP device name");
+/// assert!(
+///     !may_read(gap, name, 8),
+///     "a write property never authorizes a read"
+/// );
+/// # Ok::<(), &'static str>(())
+/// ```
+#[must_use = "the allowlist must be checked before submitting the read"]
+#[inline]
 pub const fn may_read(
     service: Uuid,
     characteristic: Uuid,
@@ -227,8 +484,23 @@ pub const fn may_read(
 }
 
 /// Returns whether byte `length` matches fixed-width standard characteristic `uuid`:
-/// Appearance 2, Preferred Parameters/System ID 8, PnP ID 7, Database Hash 16.
+///
+/// Appearance 2, Preferred Parameters/System ID 8, `PnP` ID 7, Database Hash 16.
 /// Other UUIDs return true; this helper does not establish allowlist membership.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::info_length_valid;
+///
+/// assert!(info_length_valid(0x2B2A, 16), "complete database hash");
+/// assert!(
+///     !info_length_valid(0x2B2A, 15),
+///     "a short prefix is not a hash"
+/// );
+/// ```
+#[must_use = "malformed values must remain unqualified"]
+#[inline]
 pub const fn info_length_valid(
     uuid: u16,
     length: usize,
@@ -285,6 +557,7 @@ impl Descriptor {
 }
 
 /// A partial characteristic list cannot define its final characteristic's end.
+///
 /// Returns the inclusive descriptor range after `rows[index]` within `service`.
 /// `index` selects the owning characteristic in `rows`.
 /// `rows` must preserve declaration order; `complete` permits using the service end
@@ -323,6 +596,8 @@ impl Descriptor {
 ///     "unknown final boundary"
 /// );
 /// ```
+#[must_use = "an absent range must not trigger discovery"]
+#[inline]
 pub fn descriptor_range(
     service: Service,
     rows: &[Characteristic],
@@ -337,20 +612,36 @@ pub fn descriptor_range(
         Some(next) if next.service_start == service.start && next.fits_service(service.end) => {
             next.declaration.checked_sub(1)?
         }
-        Some(_) => return None,
         None if complete => service.end,
-        None => return None,
+        Some(_) | None => return None,
     };
     let start = row.handle.checked_add(1)?;
     (start <= end && end <= service.end).then_some((start, end))
 }
 
 /// Bounded, partial inventory retained even when enumeration fails or is cancelled.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::discovery::{Inspection, InspectionItem, Service, Uuid};
+///
+/// let mut inventory = Inspection::new();
+/// let uuid = Uuid::from_wire(&[0x0A, 0x18]).ok_or("service")?;
+/// inventory.accept(InspectionItem::Service(Service {
+///     start: 0,
+///     end: 3,
+///     uuid,
+/// }));
+/// assert_eq!(inventory.malformed, 1, "handle zero is invalid");
+/// assert!(inventory.services.is_empty(), "no partial insertion");
+/// # Ok::<(), &'static str>(())
+/// ```
 pub struct Inspection {
     /// Explicit raw engine collection, absent for standard and identity-only inspections.
-    pub collection: super::collection::Storage,
+    pub collection: collection::Storage,
     /// Explicit identity-trial evidence, absent for ordinary standard-only inspections.
-    pub identity: Option<super::identity::Evidence>,
+    pub identity: Option<identity::Evidence>,
     /// Admitted, nonoverlapping primary services; at most 24.
     pub services: Vec<Service, 24>,
     /// Admitted nonoverlapping declaration/value pairs; at most 64.
@@ -380,13 +671,29 @@ pub struct Inspection {
 }
 impl Default for Inspection {
     /// Returns empty incomplete inventory with no timing or link evidence.
+    #[inline]
     fn default() -> Self { Self::new() }
 }
 impl Inspection {
     /// Returns empty incomplete inventory; all stage/cleanup flags and counters start clear.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::Inspection;
+    ///
+    /// let pending = Inspection::new();
+    /// assert!(pending.services.is_empty(), "no remote evidence yet");
+    /// assert!(
+    ///     pending.started_at_ms.is_none(),
+    ///     "zero is a valid timestamp, not the initial state"
+    /// );
+    /// ```
+    #[must_use = "the returned inventory owns the retained evidence"]
+    #[inline]
     pub const fn new() -> Self {
         Self {
-            collection: super::collection::Storage::new(),
+            collection: collection::Storage::new(),
             identity: None,
             services: Vec::new(),
             characteristics: Vec::new(),
@@ -407,6 +714,21 @@ impl Inspection {
     /// Clears inventory, optional evidence, timing, counters and completion flags in place.
     /// Runtime navigation uses this instead of constructing a whole replacement inspection;
     /// it performs no I/O and does not acknowledge cleanup of an active connection.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::{Inspection, InspectionItem, InventoryStage};
+    ///
+    /// let mut inventory = Inspection::new();
+    /// inventory.accept(InspectionItem::StageComplete(InventoryStage::Reads));
+    /// inventory.clear();
+    /// assert_eq!(inventory.stages, [false; 4], "no stale completion on reuse");
+    /// assert!(
+    ///     !inventory.cleanup_complete,
+    ///     "clearing local evidence does not disconnect a link"
+    /// );
+    /// ```
     #[inline(never)]
     pub fn clear(&mut self) {
         self.collection.clear();
@@ -433,6 +755,22 @@ impl Inspection {
     /// events update metadata directly; this method never declares the whole inspection complete.
     /// Fixed-width standard values with unexpected lengths remain evidence; consumers can
     /// mark them using [`info_length_valid`]. The outer model checks request generation.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::{Inspection, InspectionItem, InventoryStage};
+    ///
+    /// let mut inventory = Inspection::new();
+    /// inventory.accept(InspectionItem::StageComplete(InventoryStage::Services));
+    /// assert_eq!(
+    ///     inventory.stages,
+    ///     [true, false, false, false],
+    ///     "one acknowledged stage"
+    /// );
+    /// assert!(!inventory.complete, "the outer owner must finish the probe");
+    /// ```
+    #[inline]
     pub fn accept(
         &mut self,
         item: InspectionItem,
@@ -443,42 +781,43 @@ impl Inspection {
     /// Admits borrowed `item` under [`Self::accept`]'s unchanged validation and counters.
     /// Copies accepted evidence into resident storage; no reference survives this call.
     /// The outer model still owns generation admission and completion publication.
-    #[inline(always)]
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::{Inspection, InspectionItem, Service, Uuid};
+    ///
+    /// let mut inventory = Inspection::new();
+    /// let uuid = Uuid::from_wire(&[0, 0x18]).ok_or("service")?;
+    /// let row = InspectionItem::Service(Service {
+    ///     start: 1,
+    ///     end: 3,
+    ///     uuid,
+    /// });
+    /// inventory.accept_ref(&row);
+    /// inventory.accept_ref(&row);
+    /// assert_eq!(
+    ///     inventory.services.len(),
+    ///     1,
+    ///     "duplicate range retained only once"
+    /// );
+    /// assert_eq!(inventory.malformed, 1, "duplicate service rejected");
+    /// # Ok::<(), &'static str>(())
+    /// ```
+    #[inline]
     pub fn accept_ref(
         &mut self,
         item: &InspectionItem,
     ) {
-        let accepted = match item {
+        let accepted = match *item {
             InspectionItem::Collection(update) => {
-                if let super::collection::Update::Start { at_ms } = update {
-                    if self.collection.is_some() || self.started_at_ms.is_none_or(|start| *at_ms < start) {
-                        self.malformed = self.malformed.saturating_add(1);
-                    } else {
-                        let _ = self.collection.start(*at_ms);
-                    }
-                } else if self.collection.as_mut().is_none_or(|e| !e.apply(*update)) {
+                if !self.accept_collection(&update) {
                     self.malformed = self.malformed.saturating_add(1);
                 }
                 return;
             }
             InspectionItem::Identity(update) => {
-                if let super::identity::Update::Start { at_ms } = update {
-                    if self.identity.is_some() || self.started_at_ms.is_none_or(|start| *at_ms < start) {
-                        self.malformed = self.malformed.saturating_add(1);
-                    } else {
-                        // Initialize the final optional evidence slot.
-                        let _ = self.identity.insert(super::identity::Evidence::new(*at_ms));
-                    }
-                    return;
-                }
-                let relationship = match update {
-                    super::identity::Update::Vendor(value) => {
-                        self.stages.iter().all(|&done| done)
-                            && super::identity::vendor_relationship(value, &self.services, &self.characteristics)
-                    }
-                    _ => true,
-                };
-                if !relationship || self.identity.as_mut().is_none_or(|e| !e.apply_ref(update)) {
+                if !self.accept_identity(&update) {
                     self.malformed = self.malformed.saturating_add(1);
                 }
                 return;
@@ -490,12 +829,12 @@ impl Inspection {
                     || self
                         .services
                         .iter()
-                        .any(|s| service.start <= s.end && service.end >= s.start)
+                        .any(|prior| service.start <= prior.end && service.end >= prior.start)
                 {
                     self.malformed = self.malformed.saturating_add(1);
                     return;
                 }
-                self.services.push(*service).is_ok()
+                self.services.push(service).is_ok()
             }
             InspectionItem::Characteristic(characteristic) => {
                 let valid = self.services.iter().any(|service| {
@@ -511,63 +850,42 @@ impl Inspection {
                     self.malformed = self.malformed.saturating_add(1);
                     return;
                 }
-                self.characteristics.push(*characteristic).is_ok()
+                self.characteristics.push(characteristic).is_ok()
             }
             InspectionItem::Value(value) => {
-                let valid = self.characteristics.iter().any(|c| {
-                    c.handle == value.handle
-                        && c.service_start == value.service_start
-                        && c.uuid.short() == Some(value.uuid)
-                        && self
-                            .services
-                            .iter()
-                            .any(|s| s.start == c.service_start && may_read(s.uuid, c.uuid, c.properties))
-                });
-                if !valid
-                    || usize::from(value.value.len) > 64
-                    || (value.result == ReadResult::Ok) != value.failure.is_none()
-                {
+                if !self.admits_value(&value) {
                     self.malformed = self.malformed.saturating_add(1);
                     return;
                 }
                 if let Some(previous) = self
                     .values
                     .iter_mut()
-                    .find(|v| v.handle == value.handle && v.service_start == value.service_start)
+                    .find(|saved| saved.handle == value.handle && saved.service_start == value.service_start)
                 {
-                    *previous = *value;
+                    *previous = value;
                     true
                 } else {
-                    self.values.push(*value).is_ok()
+                    self.values.push(value).is_ok()
                 }
             }
             InspectionItem::Descriptor(descriptor) => {
-                let valid = matches!(descriptor.uuid.len, 2 | 4 | 16)
-                    && self.characteristics.iter().any(|c| {
-                        c.handle == descriptor.characteristic_handle
-                            && c.service_start == descriptor.service_start
-                            && descriptor.handle > descriptor.characteristic_handle
-                            && self
-                                .services
-                                .iter()
-                                .any(|s| s.start == c.service_start && descriptor.handle <= s.end)
-                            && !self
-                                .characteristics
-                                .iter()
-                                .any(|next| descriptor.separated_by(next.service_start, next.declaration))
-                    });
-                if !valid || self.descriptors.iter().any(|d| d.handle == descriptor.handle) {
+                if !self.admits_descriptor(&descriptor) {
                     self.malformed = self.malformed.saturating_add(1);
                     return;
                 }
-                self.descriptors.push(*descriptor).is_ok()
+                self.descriptors.push(descriptor).is_ok()
             }
             InspectionItem::Link(link) => {
-                self.link = Some(*link);
+                self.link = Some(link);
                 true
             }
             InspectionItem::StageComplete(stage) => {
-                self.stages[*stage as usize] = true;
+                match stage {
+                    InventoryStage::Services => self.stages[0] = true,
+                    InventoryStage::Characteristics => self.stages[1] = true,
+                    InventoryStage::Descriptors => self.stages[2] = true,
+                    InventoryStage::Reads => self.stages[3] = true,
+                }
                 true
             }
         };
@@ -575,21 +893,110 @@ impl Inspection {
             self.omitted = self.omitted.saturating_add(1);
         }
     }
+
+    /// Return whether `update` started or advanced the existing collection.
+    /// A duplicate start must leave the saved authorization time unchanged in
+    /// [`evidence_starts_are_ordered_and_bound_to_one_inspection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/tests/discovery_evidence.rs).
+    #[inline]
+    fn accept_collection(
+        &mut self,
+        update: &collection::Update,
+    ) -> bool {
+        if let collection::Update::Start { at_ms } = *update {
+            return self.started_at_ms.is_some_and(|start| at_ms >= start) && self.collection.start(at_ms);
+        }
+        self.collection.as_mut().is_some_and(|evidence| evidence.apply(*update))
+    }
+
+    /// Return whether `update` has a current attempt and, for vendor reads,
+    /// a complete inventory and a unique readable characteristic.
+    /// Early and repeated starts are rejected in
+    /// [`evidence_starts_are_ordered_and_bound_to_one_inspection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/tests/discovery_evidence.rs).
+    #[inline]
+    fn accept_identity(
+        &mut self,
+        update: &identity::Update,
+    ) -> bool {
+        if let identity::Update::Start { at_ms } = *update {
+            if self.identity.is_some() || self.started_at_ms.is_none_or(|start| at_ms < start) {
+                return false;
+            }
+            self.identity = Some(identity::Evidence::new(at_ms));
+            return true;
+        }
+        if let identity::Update::Vendor(value) = *update
+            && (!self.stages.iter().all(|&done| done)
+                || !identity::vendor_relationship(&value, &self.services, &self.characteristics))
+        {
+            return false;
+        }
+        self.identity
+            .as_mut()
+            .is_some_and(|evidence| evidence.apply_ref(update))
+    }
+
+    /// Return whether `value` has a coherent result and an allowlisted owner.
+    /// Two DIS services retain separate protected reads in
+    /// [`repeated_dis_instances_retain_separate_handle_values_and_exact_errors`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/tests/discovery_evidence.rs).
+    #[inline]
+    fn admits_value(
+        &self,
+        value: &InfoValue,
+    ) -> bool {
+        usize::from(value.value.len) <= value.value.bytes.len()
+            && (value.result == ReadResult::Ok) == value.failure.is_none()
+            && self.characteristics.iter().any(|owner| {
+                owner.handle == value.handle
+                    && owner.service_start == value.service_start
+                    && owner.uuid.short() == Some(value.uuid)
+                    && self.services.iter().any(|service| {
+                        service.start == owner.service_start && may_read(service.uuid, owner.uuid, owner.properties)
+                    })
+            })
+    }
+
+    /// Return whether `descriptor` follows its value inside one service without
+    /// crossing another declaration or reusing a handle. Both event orders in
+    /// [`descriptor_ownership_is_stable_across_out_of_order_characteristics`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/tests/discovery_evidence.rs)
+    /// retain the first valid claim.
+    #[inline]
+    fn admits_descriptor(
+        &self,
+        descriptor: &Descriptor,
+    ) -> bool {
+        if !matches!(descriptor.uuid.len, 2 | 4 | 16) || descriptor.handle <= descriptor.characteristic_handle {
+            return false;
+        }
+        let owner_key = (descriptor.service_start, descriptor.characteristic_handle);
+        let owner_exists = self
+            .characteristics
+            .iter()
+            .any(|owner| (owner.service_start, owner.handle) == owner_key);
+        owner_exists
+            && self
+                .services
+                .iter()
+                .any(|service| service.start == descriptor.service_start && descriptor.handle <= service.end)
+            && !self
+                .characteristics
+                .iter()
+                .any(|next| descriptor.separated_by(next.service_start, next.declaration))
+            && !self.descriptors.iter().any(|saved| saved.handle == descriptor.handle)
+    }
 }
 
-impl core::fmt::Debug for Inspection {
+impl fmt::Debug for Inspection {
     /// Report GATT counts and cleanup without exposing UUIDs or device data.
     ///
     /// # Errors
     ///
-    /// Returns any error writing this summary to `formatter`.
+    /// Returns any error writing this summary to `f`.
     #[inline]
     fn fmt(
         &self,
-        formatter: &mut core::fmt::Formatter<'_>,
-    ) -> core::fmt::Result {
-        formatter
-            .debug_struct("Inspection")
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        f.debug_struct("Inspection")
             .field("services_len", &self.services.len())
             .field("characteristics_len", &self.characteristics.len())
             .field("descriptors_len", &self.descriptors.len())
