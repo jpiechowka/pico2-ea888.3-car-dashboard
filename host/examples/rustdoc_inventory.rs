@@ -18,12 +18,18 @@
 //! supported-target rustdoc builds and semantic review remain separate gates.
 
 #[path = "rustdoc_inventory/mod.rs"]
-mod rustdoc_inventory;
+pub mod rustdoc_inventory;
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::io::{Read, Write};
+extern crate alloc;
+#[cfg(test)]
+#[path = "../../crates/dashboard-config/tests/support/checks.rs"]
+pub mod fixture_checks;
+use alloc::collections::{BTreeMap, BTreeSet};
+use std::fs::File;
+use std::io::{Read as _, Write as _};
 use std::path::{Component, Path};
 use std::process::{Command, ExitCode, Stdio};
+use std::{env, io};
 
 /// Maximum Git path-list bytes admitted before terminating the listing process.
 const MAX_LIST_BYTES: u64 = 2 * 1024 * 1024;
@@ -47,17 +53,23 @@ fn main() -> ExitCode {
 
 /// Consume CLI arguments and emit JSON; returns true when the requested gate passes.
 ///
+/// # Errors
 /// Errors retain path context. No source files, devices or Git objects are changed.
 fn run() -> Result<bool, String> {
-    let mut args = std::env::args().skip(1);
+    let mut args = env::args().skip(1);
     let root = args.next().ok_or("usage: rustdoc_inventory ROOT [--check]")?;
     let remaining: Vec<_> = args.collect();
     if remaining.iter().any(|arg| arg != "--check") || remaining.len() > 1 {
         return Err("usage: rustdoc_inventory ROOT [--check]".into());
     }
     let report = inventory(Path::new(&root))?;
-    let passes = remaining.is_empty() || report["uncovered_items"] == 0;
-    let stdout = std::io::stdout();
+    let passes = remaining.is_empty()
+        || report
+            .get("uncovered_items")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or("missing uncovered count")?
+            == 0;
+    let stdout = io::stdout();
     let mut output = stdout.lock();
     serde_json::to_writer_pretty(&mut output, &report).map_err(|error| error.to_string())?;
     output.write_all(b"\n").map_err(|error| error.to_string())?;
@@ -66,6 +78,7 @@ fn run() -> Result<bool, String> {
 
 /// List tracked and new unignored Rust paths beneath `root`; returns unique paths.
 ///
+/// # Errors
 /// Errors reject non-UTF-8 output, oversized listings and failed Git commands.
 /// Git stderr is inherited; overflow kills and joins only the owned child.
 fn rust_paths(root: &Path) -> Result<BTreeSet<String>, String> {
@@ -131,23 +144,24 @@ fn safe_relative(path: &str) -> bool {
 
 /// Parse every listed Rust file under `root`; returns complete source-order JSON.
 ///
+/// # Errors
 /// Errors reject escaping/symlinked paths, missing or oversized files and syntax
 /// the pinned parser cannot understand. Cfg branches are retained, macros unexpanded.
 fn inventory(root: &Path) -> Result<serde_json::Value, String> {
-    let root = root.canonicalize().map_err(|error| format!("root: {error}"))?;
-    let paths = rust_paths(&root)?;
+    let canonical = root.canonicalize().map_err(|error| format!("root: {error}"))?;
+    let paths = rust_paths(&canonical)?;
     let mut files = Vec::new();
-    let mut total = 0usize;
-    let mut uncovered = 0usize;
+    let mut total = 0_usize;
+    let mut uncovered = 0_usize;
     let mut sources = BTreeMap::new();
     let mut parsed = Vec::new();
     for relative in paths {
         if !safe_relative(&relative) {
             return Err(format!("unsafe source path: {relative}"));
         }
-        let path = root.join(&relative);
+        let path = canonical.join(&relative);
         let resolved = path.canonicalize().map_err(|error| format!("{relative}: {error}"))?;
-        if !resolved.starts_with(&root)
+        if !resolved.starts_with(&canonical)
             || path
                 .symlink_metadata()
                 .map_err(|error| error.to_string())?
@@ -157,7 +171,7 @@ fn inventory(root: &Path) -> Result<serde_json::Value, String> {
             return Err(format!("source path escapes or is a symlink: {relative}"));
         }
         let mut bytes = Vec::new();
-        let count = std::fs::File::open(&resolved)
+        let count = File::open(&resolved)
             .map_err(|error| format!("{relative}: {error}"))?
             .take(MAX_SOURCE_BYTES + 1)
             .read_to_end(&mut bytes)
@@ -174,18 +188,21 @@ fn inventory(root: &Path) -> Result<serde_json::Value, String> {
     }
     let inherited = rustdoc_inventory::includes::resolve(&sources)?;
     for (relative, mut entries) in parsed {
-        let owners = inherited.get(&relative).filter(|_| entries[0].docs.trim().is_empty());
-        if let Some(owners) = owners {
-            entries[0].docs = owners
+        let file = entries
+            .first_mut()
+            .ok_or_else(|| format!("{relative}: missing file entry"))?;
+        let incoming = inherited.get(&relative).filter(|_| file.docs.trim().is_empty());
+        if let Some(owners) = incoming {
+            file.docs = owners
                 .iter()
                 .map(|owner| format!("Inherited from {}:{}\n{}", owner.path, owner.line, owner.docs))
                 .collect::<Vec<_>>()
                 .join("\n\n");
-            entries[0].missing.retain(|gap| gap != "docs");
+            file.missing.retain(|gap| gap != "docs");
         }
-        total += entries.len();
+        total = total.checked_add(entries.len()).ok_or("source item count overflow")?;
         let missing = entries.iter().filter(|entry| !entry.missing.is_empty()).count();
-        uncovered += missing;
+        uncovered = uncovered.checked_add(missing).ok_or("uncovered count overflow")?;
         let items: Vec<_> = entries
             .into_iter()
             .map(|entry| {
@@ -195,7 +212,7 @@ fn inventory(root: &Path) -> Result<serde_json::Value, String> {
                 })
             })
             .collect();
-        let owners: Vec<_> = owners
+        let owners: Vec<_> = incoming
             .into_iter()
             .flatten()
             .map(|owner| serde_json::json!({"path":owner.path,"line":owner.line}))
@@ -214,10 +231,14 @@ mod tests {
     //! Path-boundary tests prevent a source inventory from reading outside its root.
 
     use super::safe_relative;
+    use crate::fixture_checks::check;
 
     /// Reject cross-platform absolute/traversal spellings while allowing Rust paths.
+    ///
+    /// # Errors
+    /// Returns the first fixture error or mismatch with its source location.
     #[test]
-    fn rejects_escaping_inventory_paths() {
+    fn rejects_escaping_inventory_paths() -> Result<(), String> {
         for path in [
             "",
             "../outside.rs",
@@ -226,9 +247,10 @@ mod tests {
             "a/../b.rs",
             "a\\b.rs",
         ] {
-            assert!(!safe_relative(path), "accepted {path}");
+            check!(!safe_relative(path), "accepted {path}");
         }
-        assert!(safe_relative("crates/core/src/lib.rs"));
-        assert!(safe_relative("name with spaces.rs"));
+        check!(safe_relative("crates/core/src/lib.rs"));
+        check!(safe_relative("name with spaces.rs"));
+        Ok(())
     }
 }

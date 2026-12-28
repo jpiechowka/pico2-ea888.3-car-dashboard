@@ -1,5 +1,6 @@
 //! Fixed worst-change fixture shared with pixel/metadata acceptance tests.
-use std::hint::black_box;
+use core::array::from_fn;
+use core::hint::black_box;
 
 use dashboard_host_validation::acquisition::{AcquisitionModel, DashboardSnapshot};
 use dashboard_host_validation::backlight::Brightness;
@@ -9,6 +10,7 @@ use dashboard_host_validation::display::{FrameBuffer, St7789Renderer};
 use dashboard_host_validation::render::FpsMode;
 use dashboard_host_validation::samples::{Quality, SensorId};
 use dashboard_host_validation::vehicle_status::VehicleStatus;
+use dashboard_host_validation::view_config::ValidatedConfig;
 
 /// Number of measured scene transitions in one fixed replay iteration.
 pub(super) const STEPS: usize = 8;
@@ -19,43 +21,56 @@ const PERIOD_MS: u64 = 5000;
 
 /// Returns eight canonical channel values from periodic sample `index`, changing all channels together.
 fn values(index: u64) -> [f32; 8] {
-    let wave = (index % 13) as f32;
+    let wave = f32::from(index.rem_euclid(13).to_le_bytes()[0]);
     [
         0.8 + wave / 10.0,
         85.0 + wave,
         80.0 + wave,
         70.0 + wave,
         20.0 + wave,
-        700.0 + wave * 10.0,
+        wave.mul_add(10.0, 700.0),
         12.0 + wave / 10.0,
         0.8 + wave / 50.0,
     ]
 }
 
 /// Returns a demo model prefilled with sixty five-second samples; fixture admission failure panics.
-pub(super) fn model() -> AcquisitionModel<&'static dashboard_host_validation::view_config::ValidatedConfig> {
+///
+/// # Panics
+/// Every seeded sample must be accepted in timestamp order.
+pub(super) fn model() -> AcquisitionModel<&'static ValidatedConfig> {
     let mut model = AcquisitionModel::demo();
     for index in 0..SEED {
-        assert!(model.ingest_batch(values(index), index * PERIOD_MS));
+        assert!(
+            model.ingest_batch(values(index), index.strict_mul(PERIOD_MS)),
+            "history seed accepted"
+        );
     }
     model
 }
 
 /// Advances seeded `model` with zero-based replay `step` and returns its coherent snapshot.
 /// Panics on rejected/repeated ordering; callers replay steps 0..STEPS once from the seeded model.
+///
+/// # Panics
+/// An out-of-range or repeated replay step violates the fixed trace.
 fn update(
-    model: &mut AcquisitionModel<&dashboard_host_validation::view_config::ValidatedConfig>,
+    model: &mut AcquisitionModel<&ValidatedConfig>,
     step: usize,
 ) -> DashboardSnapshot {
-    let index = SEED + step as u64;
-    assert!(model.ingest_batch(black_box(values(index)), black_box(index * PERIOD_MS)));
+    assert!(step < STEPS, "replay step in trace");
+    let index = SEED.strict_add(u64::from(step.to_le_bytes()[0]));
+    assert!(
+        model.ingest_batch(black_box(values(index)), black_box(index.strict_mul(PERIOD_MS))),
+        "replay input accepted"
+    );
     model.snapshot()
 }
 
 /// Returns all eight snapshots from the fixed seeded acquisition trace.
 pub(super) fn snapshots() -> [DashboardSnapshot; STEPS] {
     let mut model = model();
-    core::array::from_fn(|step| update(&mut model, step))
+    from_fn(|step| update(&mut model, step))
 }
 
 /// Two prewarmed framebuffers with retained identities for timed alternating presentation.
@@ -67,6 +82,9 @@ pub(super) struct Raster {
 }
 impl Raster {
     /// Returns both buffers prewarmed from `initial` before measurement; missing boost sample time panics.
+    ///
+    /// # Panics
+    /// Both initially cold buffers must receive complete repaints.
     pub(super) fn new(initial: &DashboardSnapshot) -> Self {
         let mut raster = Self {
             frames: [Box::new(FrameBuffer::new()), Box::new(FrameBuffer::new())],
@@ -81,22 +99,27 @@ impl Raster {
 
     /// Draws `snapshot` with fixed visual changes selected by `step`; `retained` chooses cached versus full rendering.
     /// Returns the parity-selected framebuffer and repaint mask. Panics if the boost sample has no timestamp.
+    ///
+    /// # Panics
+    /// A replay snapshot must contain a qualified boost timestamp.
     fn draw(
         &mut self,
         snapshot: &DashboardSnapshot,
         step: usize,
         retained: bool,
     ) -> (&FrameBuffer, u8) {
+        let sampled = snapshot.sensors()[0].sampled_at_ms();
+        assert!(sampled.is_some(), "prepared replay requires a boost timestamp");
         let scene = DashboardScene {
             readings: None,
             layout: None,
             measurements: black_box(snapshot),
-            now_ms: snapshot.sensors()[0].sampled_at_ms().unwrap(),
+            now_ms: sampled.unwrap_or_default(),
             status: VehicleStatus::Demo,
             blink_on: step.is_multiple_of(2),
             boost_psi: step.is_multiple_of(2),
             fps_mode: FpsMode::Combined,
-            fps_instant: 40.0 + step as f32,
+            fps_instant: 40.0 + f32::from(step.to_le_bytes()[0]),
             fps_average: 39.0,
             backgrounds: if step.is_multiple_of(2) {
                 [colors::ORANGE; 8]
@@ -112,15 +135,20 @@ impl Raster {
                 _ => None,
             },
         };
-        let buffer = step % 2;
-        let mut display = St7789Renderer::new(&mut self.frames[buffer]);
+        let buffer = step & 1;
+        let frame = if buffer == 0 {
+            &mut self.frames[0]
+        } else {
+            &mut self.frames[1]
+        };
+        let mut display = St7789Renderer::new(frame);
         let cells = if retained {
             self.cache.draw(&mut display, buffer, black_box(&scene)).cells
         } else {
             black_box(&scene).draw_full(&mut display);
             u8::MAX
         };
-        (black_box(&self.frames[buffer]), cells)
+        (black_box(&*frame), cells)
     }
 
     /// Replays prepared `snapshots` through both buffers; `retained` selects cache or full paint at every step.
@@ -139,10 +167,11 @@ impl Raster {
 }
 
 /// Advances seeded `model` and paints all eight steps into `raster`, with `retained` selecting the draw path.
+///
 /// Returns the union of repainted cell masks. Mutates both owners; repeated use without resetting the model rejects
 /// timestamps and panics.
 pub(super) fn run_model(
-    model: &mut AcquisitionModel<&dashboard_host_validation::view_config::ValidatedConfig>,
+    model: &mut AcquisitionModel<&ValidatedConfig>,
     raster: &mut Raster,
     retained: bool,
 ) -> u8 {
@@ -156,6 +185,9 @@ pub(super) fn run_model(
 
 /// Asserts all channels change with exact sample time, quality and sparse history, and both draw paths match every
 /// pixel.
+///
+/// # Panics
+/// Snapshot, history and pixel comparisons must agree for all eight steps.
 pub(super) fn verify() {
     let prepared = snapshots();
     let mut model = model();
@@ -164,16 +196,19 @@ pub(super) fn verify() {
     let mut reference = Raster::new(&previous);
     for (step, expected) in prepared.iter().enumerate() {
         let current = update(&mut model, step);
-        assert_eq!(current, *expected);
+        assert_eq!(current, *expected, "prepared and live snapshots agree");
         for id in SensorId::ALL {
             let sensor = current.sensor(id);
-            let at = (SEED + step as u64) * PERIOD_MS;
-            assert_eq!(sensor.sampled_at_ms(), Some(at));
-            assert_eq!(current.quality(id, at), Quality::Valid);
-            assert_ne!(sensor.value(), previous.sensor(id).value());
+            let at = (SEED.strict_add(u64::from(step.to_le_bytes()[0]))).strict_mul(PERIOD_MS);
+            assert_eq!(sensor.sampled_at_ms(), Some(at), "sensor sample timestamp");
+            assert_eq!(current.quality(id, at), Quality::Valid, "sample remains valid");
+            assert_ne!(sensor.value(), previous.sensor(id).value(), "each input changes");
             let history = sensor.history();
-            assert_eq!(history.count(), 24); // Qualified points remain separated by timed gaps.
-            assert!(history.newest_ordinal() > previous.sensor(id).history().newest_ordinal());
+            assert_eq!(history.count(), 24, "qualified entries separated by gaps"); // Qualified points remain separated by timed gaps.
+            assert!(
+                history.newest_ordinal() > previous.sensor(id).history().newest_ordinal(),
+                "history advances"
+            );
         }
         assert!(
             retained.draw(&current, step, true).0 == reference.draw(expected, step, false).0,
@@ -188,5 +223,5 @@ pub(super) fn verify() {
     let mut frozen = Raster::new(&initial);
     assert_eq!(run_model(&mut owner, &mut live, true), u8::MAX, "every channel changes");
     assert_eq!(frozen.run(&prepared, false), u8::MAX, "all cells redrawn");
-    assert!(live.frames == frozen.frames);
+    assert_eq!(live.frames, frozen.frames, "replay pixels agree");
 }

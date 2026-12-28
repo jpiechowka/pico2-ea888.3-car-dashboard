@@ -15,23 +15,29 @@
 //! Run with an output directory; convert PPM files losslessly to PNG.
 //! Optional `--animation` adds forty 50ms samples per two-second cycle beneath
 //! `animation/`, named theme-Geometry-0000.ppm through theme-Geometry-1950.ppm.
-//! Example: cargo run --release --example startup_gallery -- output --animation
-use std::fs;
-use std::hint::black_box;
+//! Run `cargo run --release --example startup_gallery -- output --animation`.
+use core::error::Error;
+use core::fmt::Write as _;
+use core::hint::black_box;
 use std::path::PathBuf;
 use std::time::Instant;
+use std::{env, fs, io};
 
 use dashboard_config::Geometry;
 use dashboard_core::display::St7789Renderer;
-use dashboard_core::startup::*;
+use dashboard_core::startup::{Phase, StartupFacts, StartupProfile, StartupTheme, draw};
 use dashboard_core::vehicle_status::VehicleStatus;
 use dashboard_host_validation::AlignedFrame;
 
 /// Writes procedural-theme/geometry PPM samples and 30 host timing samples per case to the CLI directory.
-/// Optional --animation adds 40 frames per cycle. Returns argument/I/O errors; existing files are replaced and errors
-/// may leave partial output. Timing includes only shared host rendering, not target cycles, transfer or scanout.
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut args = std::env::args_os().skip(1);
+///
+/// Optional `--animation` adds 40 frames per cycle. Timings cover host rendering only.
+///
+/// # Errors
+/// Returns argument, unexpected theme, timing or I/O errors. Existing files are replaced
+/// and errors may leave partial output.
+fn main() -> Result<(), Box<dyn Error>> {
+    let mut args = env::args_os().skip(1);
     let directory = PathBuf::from(args.next().ok_or("expected output directory")?);
     let animation = match args.next() {
         None => false,
@@ -53,20 +59,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut samples = String::from("theme,geometry,sample,ns_per_frame\n");
     for geometry in [Geometry::Landscape, Geometry::Portrait] {
+        let shape = match geometry {
+            Geometry::Portrait => "Portrait",
+            Geometry::Landscape => "Landscape",
+        };
         for theme in StartupTheme::ALL {
-            let name = match theme {
-                StartupTheme::Aezakmi => "aezakmi",
-                StartupTheme::Turbo => "turbo",
-                StartupTheme::Sanic => "sanic",
-                StartupTheme::BoostBro => "boost-bro",
-                StartupTheme::WhereLambo => "where-lambo",
-                StartupTheme::MachineSpirit => "machine-spirit",
-                StartupTheme::RitualDiagnostics => "ritual-diagnostics",
-                StartupTheme::RedGoesFasta => "red-goes-fasta",
-                StartupTheme::BoostPadawan => "boost-padawan",
-                StartupTheme::TurboBrainlet => "turbo-brainlet",
-                StartupTheme::Custom => unreachable!("procedural list excludes artwork"),
-            };
+            let name = theme_name(theme)?;
             let profile = StartupProfile {
                 theme,
                 ..StartupProfile::DEFAULT
@@ -81,11 +79,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     false,
                     facts,
                 );
-                write_frame(
-                    directory.join(format!("{name}-{geometry:?}-{time}.ppm")),
-                    geometry,
-                    &frame,
-                )?;
+                write_frame(directory.join(format!("{name}-{shape}-{time}.ppm")), geometry, &frame)?;
             }
             if animation {
                 for time in (0..2000).step_by(50) {
@@ -100,30 +94,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     write_frame(
                         directory
                             .join("animation")
-                            .join(format!("{name}-{geometry:?}-{time:04}.ppm")),
+                            .join(format!("{name}-{shape}-{time:04}.ppm")),
                         geometry,
                         &frame,
                     )?;
                 }
             }
             let mut framebuffer = &mut frame.0;
-            for sample in 0..30 {
+            for sample in 0_u8..30 {
                 let start = Instant::now();
-                for time in 0..100 {
+                for time in (0..2000).step_by(20) {
                     draw(
                         &mut St7789Renderer::with_geometry(black_box(&mut *framebuffer), geometry),
                         Phase::Splash,
                         profile,
-                        time * 20,
+                        time,
                         false,
                         facts,
                     );
                     framebuffer = black_box(framebuffer);
                 }
-                samples.push_str(&format!(
-                    "{name},{geometry:?},{sample},{}\n",
-                    start.elapsed().as_nanos() / 100
-                ));
+                writeln!(
+                    samples,
+                    "{name},{shape},{sample},{}",
+                    start
+                        .elapsed()
+                        .as_nanos()
+                        .checked_div(100)
+                        .ok_or("invalid timing batch size")?
+                )?;
             }
         }
     }
@@ -132,15 +131,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Writes RGB888 P6 pixels from big-endian RGB565 `frame` to `path`, declaring caller-matched `geometry` dimensions.
+///
+/// # Errors
 /// Returns filesystem errors; replaces an existing file and may leave partial bytes on failure.
 fn write_frame(
     path: PathBuf,
     geometry: Geometry,
     frame: &AlignedFrame,
-) -> std::io::Result<()> {
+) -> io::Result<()> {
     let mut ppm = format!("P6\n{} {}\n255\n", geometry.width(), geometry.height()).into_bytes();
     for pixel in frame.0.as_chunks::<2>().0 {
         ppm.extend_from_slice(&dashboard_config::Color(u16::from_be_bytes(*pixel)).rgb888());
     }
     fs::write(path, ppm)
+}
+
+/// Return the file and CSV identifier for procedural `theme`.
+///
+/// # Errors
+/// Returns an error for custom artwork, which has no procedural renderer.
+fn theme_name(theme: StartupTheme) -> Result<&'static str, Box<dyn Error>> {
+    Ok(match theme {
+        StartupTheme::Aezakmi => "aezakmi",
+        StartupTheme::Turbo => "turbo",
+        StartupTheme::Sanic => "sanic",
+        StartupTheme::BoostBro => "boost-bro",
+        StartupTheme::WhereLambo => "where-lambo",
+        StartupTheme::MachineSpirit => "machine-spirit",
+        StartupTheme::RitualDiagnostics => "ritual-diagnostics",
+        StartupTheme::RedGoesFasta => "red-goes-fasta",
+        StartupTheme::BoostPadawan => "boost-padawan",
+        StartupTheme::TurboBrainlet => "turbo-brainlet",
+        StartupTheme::Custom => return Err("unexpected artwork in procedural list".into()),
+    })
 }

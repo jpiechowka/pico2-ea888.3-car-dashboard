@@ -23,7 +23,9 @@ impl<'storage> Fixture<'storage> {
         let ring = RingBuffer::new();
         // SAFETY: this new ring is unpublished. The exclusive 'storage borrow
         // covers the full slice through deinitialization in Drop.
-        unsafe { ring.init(bytes.as_mut_ptr(), bytes.len()) };
+        unsafe {
+            ring.init(bytes.as_mut_ptr(), bytes.len());
+        }
         Self {
             ring,
             storage: PhantomData,
@@ -35,7 +37,10 @@ impl<'storage> Fixture<'storage> {
     pub(super) fn split(&mut self) -> (&RingBuffer, Reader<'_>, Writer<'_>) {
         // SAFETY: only new creates this initialized fixture. The exclusive
         // borrow prevents competing endpoints until these are released.
-        unsafe { (&self.ring, self.ring.reader(), self.ring.writer()) }
+        let reader = unsafe { self.ring.reader() };
+        // SAFETY: the same exclusive borrow reserves the only writer independently of the reader.
+        let writer = unsafe { self.ring.writer() };
+        (&self.ring, reader, writer)
     }
 }
 
@@ -43,6 +48,8 @@ impl Drop for Fixture<'_> {
     /// Release the erased pointer before the caller can reuse the original bytes.
     fn drop(&mut self) {
         // SAFETY: the unique drop borrow excludes every split endpoint.
-        unsafe { self.ring.deinit() };
+        unsafe {
+            self.ring.deinit();
+        }
     }
 }

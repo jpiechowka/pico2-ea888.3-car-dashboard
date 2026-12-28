@@ -25,6 +25,28 @@ impl Case {
         Self { name, seed, index }
     }
 
+    /// Execute one generated operation with its family, deterministic seed and input index.
+    ///
+    /// The guard survives until the operation returns. Panics keep their original unwind report.
+    ///
+    /// # Errors
+    /// Prefix the original error with the case identity. Nested cases keep both scopes.
+    #[inline]
+    pub(super) fn run(
+        name: &'static str,
+        seed: u64,
+        index: usize,
+        operation: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let case = Self::new(name, seed, index);
+        operation().map_err(|detail| {
+            format!(
+                "generated case: {} seed={:#x} index={}: {detail}",
+                case.name, case.seed, case.index
+            )
+        })
+    }
+
     /// Return success without writing to `output` unless `unwinding` is true.
     ///
     /// A failing case prints its seed in hexadecimal and index in decimal in
@@ -87,6 +109,26 @@ mod tests {
         }
         if case.report(&mut [0_u8; 3][..], true).is_ok() {
             return Err("accepted an incomplete diagnostic".into());
+        }
+        Ok(())
+    }
+
+    /// A rejected frame must identify its stream and exact failing operation.
+    ///
+    /// # Errors
+    /// The success path failed or a nested failure lost context or changed its original detail.
+    #[test]
+    fn returned_failures_retain_each_case_identity() -> Result<(), String> {
+        Case::run("stream", 0xFE, 1, || Ok(()))?;
+        let failure = Case::run("stream", 0xFE, 2, || {
+            Case::run("frame", 0xFE, 7, || Err("wrong generation".to_owned()))
+        });
+        if failure.as_ref().err().map(String::as_str)
+            != Some(
+                "generated case: stream seed=0xfe index=2: generated case: frame seed=0xfe index=7: wrong generation",
+            )
+        {
+            return Err(format!("lost case details: {failure:?}"));
         }
         Ok(())
     }

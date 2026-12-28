@@ -9,7 +9,7 @@ const MAX_PRESSES: u32 = 8;
 const DEBOUNCE_MS: u64 = 50;
 
 /// Returns whether `hw_id` is SAMD09 0x55 and big-endian `version` embeds product 4991 in its upper half.
-pub(super) fn valid_encoder_identity(
+pub(super) const fn valid_encoder_identity(
     hw_id: u8,
     version: [u8; 4],
 ) -> bool {
@@ -21,7 +21,7 @@ pub(super) fn valid_encoder_identity(
 pub(super) fn decode_encoder_delta(bytes: [u8; 4]) -> Option<i32> {
     let raw = i32::from_be_bytes(bytes);
     // PID5880's supplied encoder has the opposite sign to the loose encoder.
-    (-MAX_DELTA..=MAX_DELTA).contains(&raw).then(|| -raw)
+    (-MAX_DELTA..=MAX_DELTA).contains(&raw).then(|| raw.strict_neg())
 }
 
 /// Legacy independent atomic motion/press accumulators with saturating loss accounting.
@@ -56,13 +56,10 @@ impl EncoderEvents {
             self.drop_event();
             return;
         }
-        let old = self
-            .delta
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
-                Some((v + delta).clamp(-MAX_DELTA, MAX_DELTA))
-            })
-            .unwrap();
-        if !(-MAX_DELTA..=MAX_DELTA).contains(&(old + delta)) {
+        let old = self.delta.update(Ordering::Relaxed, Ordering::Relaxed, |previous| {
+            previous.strict_add(delta).clamp(-MAX_DELTA, MAX_DELTA)
+        });
+        if !(-MAX_DELTA..=MAX_DELTA).contains(&old.strict_add(delta)) {
             self.drop_event();
         }
     }
@@ -71,8 +68,8 @@ impl EncoderEvents {
     pub(super) fn publish_press(&self) {
         if self
             .presses
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
-                (v < MAX_PRESSES).then_some(v + 1)
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |previous| {
+                (previous < MAX_PRESSES).then_some(previous.strict_add(1))
             })
             .is_err()
         {
@@ -82,9 +79,9 @@ impl EncoderEvents {
 
     /// Saturating-increments the dropped-event counter without altering queued motion or presses.
     pub(super) fn drop_event(&self) {
-        let _ = self
-            .dropped
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| Some(v.saturating_add(1)));
+        let _previous = self.dropped.update(Ordering::Relaxed, Ordering::Relaxed, |previous| {
+            previous.saturating_add(1)
+        });
     }
 
     /// Returns the current saturating count of invalid/overflow events.
@@ -95,7 +92,7 @@ impl EncoderEvents {
     pub(super) fn take(&self) -> (i32, u8) {
         (
             self.delta.swap(0, Ordering::Relaxed),
-            self.presses.swap(0, Ordering::Relaxed) as u8,
+            self.presses.swap(0, Ordering::Relaxed).to_le_bytes()[0],
         )
     }
 
@@ -109,17 +106,22 @@ pub(super) fn brightness_after(
     current: u32,
     delta: i32,
 ) -> u32 {
-    (i64::from(current.min(100)) + i64::from(delta) * 5).clamp(0, 100) as u32
+    u32::from(
+        i64::from(current.min(100))
+            .strict_add(i64::from(delta).strict_mul(5))
+            .clamp(0, 100)
+            .to_le_bytes()[0],
+    )
 }
 /// Returns scroll offset after subtracting `delta` from bounded `current`, clamped to 0..=`maximum`.
-/// The effective maximum also clamps to i32::MAX; wide arithmetic prevents signed overflow.
+/// The effective maximum also clamps to `i32::MAX`. Saturation preserves the final clamped offset.
 pub(super) fn scroll_after(
     current: i32,
     delta: i32,
     maximum: usize,
 ) -> i32 {
-    let max = maximum.min(i32::MAX as usize) as i64;
-    (i64::from(current).clamp(0, max) - i64::from(delta)).clamp(0, max) as i32
+    let max = i32::try_from(maximum).unwrap_or(i32::MAX);
+    current.clamp(0, max).saturating_sub(delta).clamp(0, max)
 }
 
 /// Legacy edge detector qualifying stable transitions without boot-held synthetic presses.
@@ -170,7 +172,7 @@ impl DebouncedButton {
             self.since_ms = now_ms;
             return false;
         }
-        if self.stable != Some(pressed) && now_ms - self.since_ms >= DEBOUNCE_MS {
+        if self.stable != Some(pressed) && now_ms.strict_sub(self.since_ms) >= DEBOUNCE_MS {
             self.stable = Some(pressed);
             return pressed;
         }
@@ -186,9 +188,9 @@ impl DebouncedButton {
 /// Any drift from the legacy ID, sign, range or stable-edge contract invalidates the fixture.
 pub(super) fn verify() {
     assert!(valid_encoder_identity(0x55, [0x13, 0x7F, 0, 0]), "SAMD09 encoder ID");
-    assert_eq!(decode_encoder_delta(5_i32.to_be_bytes()), Some(-5), "legacy sign");
+    assert_eq!(decode_encoder_delta(5_i32.to_be_bytes()), Some(-5_i32), "legacy sign");
     assert_eq!(brightness_after(95, 2), 100, "upper clamp");
-    assert_eq!(scroll_after(3, -5, 6), 6, "scroll clamp");
+    assert_eq!(scroll_after(3, -5, 6), 6_i32, "scroll clamp");
     let mut button = DebouncedButton::new();
     assert!(!button.update(false, 0), "idle baseline");
     assert!(!button.update(true, 1), "new edge");
@@ -198,7 +200,7 @@ pub(super) fn verify() {
     queued.publish_delta(5);
     queued.publish_press();
     queued.drop_event();
-    assert_eq!(queued.clear(), (5, 1), "both queues consumed");
-    assert_eq!(queued.take(), (0, 0), "queues empty after clear");
+    assert_eq!(queued.clear(), (5_i32, 1), "both queues consumed");
+    assert_eq!(queued.take(), (0_i32, 0), "queues empty after clear");
     assert_eq!(queued.dropped(), 1, "loss survives clear");
 }

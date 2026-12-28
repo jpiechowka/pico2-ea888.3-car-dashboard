@@ -1,5 +1,5 @@
 //! CPU fixture: immediate synthetic adapter replies, with no wire wait time.
-use std::task::{Context, Poll};
+use core::task::{Context, Poll};
 
 use dashboard_host_validation::diagnostics::service::{IoError, Port};
 use heapless::Deque;
@@ -12,15 +12,18 @@ pub(super) struct ScriptedPort(
 );
 impl ScriptedPort {
     /// Returns a port with no pending response bytes.
-    pub(super) fn new() -> Self { Self(Deque::new()) }
+    pub(super) const fn new() -> Self { Self(Deque::new()) }
 
     /// Appends `bytes` to the RX fixture queue; capacity exhaustion panics after any accepted prefix.
+    ///
+    /// # Panics
+    /// The complete response must fit the remaining queue capacity. A prefix can already be queued.
     fn reply(
         &mut self,
         bytes: &[u8],
     ) {
         for &byte in bytes {
-            self.0.push_back(byte).unwrap();
+            assert_eq!(self.0.push_back(byte), Ok(()), "scripted RX capacity");
         }
     }
 }
@@ -36,8 +39,12 @@ impl Port for ScriptedPort {
             return Poll::Pending;
         }
         let n = bytes.len().min(self.0.len());
-        for byte in &mut bytes[..n] {
-            *byte = self.0.pop_front().unwrap();
+        for byte in bytes.iter_mut().take(n) {
+            let front = self.0.pop_front();
+            assert!(front.is_some(), "scripted RX queue shortened during exclusive read");
+            if let Some(value) = front {
+                *byte = value;
+            }
         }
         Poll::Ready(Ok(n))
     }
@@ -49,14 +56,16 @@ impl Port for ScriptedPort {
         _: &mut Context<'_>,
         bytes: &[u8],
     ) -> Poll<Result<usize, IoError>> {
-        match bytes {
-            b"+++" => self.reply(b"ENTER INTO SETTING MODE\r\n"),
-            b"AT\r\n" => self.reply(b"OK\r\n"),
-            b"AT+Q\r\n" => self.reply(b"OK\r\nENTER DATA MODE\r\n"),
-            [0, 0, 7, 0xE0, 0, 0, 2, 1, 0, 0, 0, 0, 0, 0] => self.reply(&[0, 0, 7, 0xE8, 6, 0x41, 0, 8, 0, 0, 0, 0]),
-            [0, 0, 7, 0xE0, 0, 0, 2, 1, 5, 0, 0, 0, 0, 0] => self.reply(&[0, 0, 7, 0xE8, 3, 0x41, 5, 135, 0, 0, 0, 0]),
-            _ => panic!("unexpected scripted write"),
-        }
+        let reply: &[u8] = match bytes {
+            b"+++" => b"ENTER INTO SETTING MODE\r\n",
+            b"AT\r\n" => b"OK\r\n",
+            b"AT+Q\r\n" => b"OK\r\nENTER DATA MODE\r\n",
+            &[0, 0, 7, 0xE0, 0, 0, 2, 1, 0, 0, 0, 0, 0, 0] => &[0, 0, 7, 0xE8, 6, 0x41, 0, 8, 0, 0, 0, 0],
+            &[0, 0, 7, 0xE0, 0, 0, 2, 1, 5, 0, 0, 0, 0, 0] => &[0, 0, 7, 0xE8, 3, 0x41, 5, 135, 0, 0, 0, 0],
+            _ => &[],
+        };
+        assert!(!reply.is_empty(), "unexpected scripted write: {bytes:?}");
+        self.reply(reply);
         Poll::Ready(Ok(bytes.len()))
     }
 

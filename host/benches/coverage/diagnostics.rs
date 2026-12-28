@@ -1,6 +1,6 @@
 //! Synthetic diagnostic terminal/replay workloads with exact quality, extrema and raster acceptance checks.
-use std::hint::black_box;
-use std::ops::ControlFlow::{self, Continue};
+use core::hint::black_box;
+use core::ops::ControlFlow::{self, Continue};
 
 use criterion::{BatchSize, Criterion};
 use dashboard_host_validation::acquisition::DashboardSnapshot;
@@ -16,14 +16,24 @@ use dashboard_host_validation::render::FpsMode;
 use dashboard_host_validation::samples::{Quality, SensorId};
 use dashboard_host_validation::vehicle_status::VehicleStatus;
 use embedded_graphics::pixelcolor::Rgb565;
-use embedded_graphics::prelude::RgbColor;
+use embedded_graphics::prelude::RgbColor as _;
 
-/// Returns an epoch-one PID05 client whose request completed transmission at 1 ms; invariant failures panic.
-fn started() -> Client {
-    let mut client = Client::new(0x7E0, 0x7E8, 1).unwrap();
-    let tx = client.start(Request::Obd(5), 0).unwrap();
-    assert_eq!(client.tx_completed(tx.token, 1).unwrap(), Event::Ignored);
-    client
+use crate::batch::batched;
+use crate::registration::{Fixture as _, Series, compare, measured};
+
+/// Returns an epoch-one PID05 client whose request completed transmission at 1 ms; reports failures at setup.
+///
+/// # Errors
+/// Reports failure to construct the client or transmit its first request.
+fn started() -> Result<Client, String> {
+    let mut client = Client::new(0x7E0, 0x7E8, 1).checked()?;
+    let tx = client.start(Request::Obd(5), 0).checked()?;
+    compare(
+        &(client.tx_completed(tx.token, 1).checked()?),
+        &(Event::Ignored),
+        "request transmitted",
+    )?;
+    Ok(client)
 }
 
 /// Terminal diagnostic scenario applied after the fixed request transmission.
@@ -45,70 +55,92 @@ const TERMINALS: [Terminal; 4] = [
     Terminal::Timeout,
     Terminal::PendingThenNegative,
 ];
+/// Initial pending-phase event followed by the terminal transport result.
+struct TerminalPair(
+    /// Event before a possible pending-response extension.
+    ControlFlow<Response, Event>,
+    /// Final event observed after the selected deadline or response.
+    ControlFlow<Response, Event>,
+);
+
 /// Applies `case` to started `client` and returns optional pending-phase event plus terminal event.
-/// Fixed fixture times are milliseconds; malformed fixture construction or client state rejection panics.
+/// Fixed fixture times are milliseconds; invalid frames or client state are reported.
+///
+/// # Errors
+/// Reports a malformed frame or rejected protocol transition.
 fn terminal(
     client: &mut Client,
     case: Terminal,
-) -> (ControlFlow<Response, Event>, ControlFlow<Response, Event>) {
-    let frame = |bytes: &[u8]| CanFrame::new(0x7E8, bytes).unwrap();
+) -> Result<TerminalPair, String> {
+    let frame = |bytes: &[u8]| CanFrame::new(0x7E8, bytes).checked();
     let initial = if matches!(case, Terminal::PendingThenNegative) {
-        client.receive(&black_box(frame(&[3, 0x7F, 1, 0x78])), 1, 400).unwrap()
+        client
+            .receive(&black_box(frame(&[3, 0x7F, 1, 0x78])?), 1, 400)
+            .checked()?
     } else {
         Continue(Event::Ignored)
     };
     let result = match case {
-        Terminal::Negative => client.receive(&black_box(frame(&[3, 0x7F, 1, 0x12])), 1, 100),
-        Terminal::Malformed => client.receive(&black_box(frame(&[7, 0x41, 5])), 1, 100),
+        Terminal::Negative => client.receive(&black_box(frame(&[3, 0x7F, 1, 0x12])?), 1, 100),
+        Terminal::Malformed => client.receive(&black_box(frame(&[7, 0x41, 5])?), 1, 100),
         Terminal::Timeout => client.tick(black_box(502)).map(Continue),
-        Terminal::PendingThenNegative => client.receive(&black_box(frame(&[3, 0x7F, 1, 0x12])), 1, 800),
+        Terminal::PendingThenNegative => client.receive(&black_box(frame(&[3, 0x7F, 1, 0x12])?), 1, 800),
     }
-    .unwrap();
-    (initial, result)
+    .checked()?;
+    Ok(TerminalPair(initial, result))
 }
 
 /// Asserts exact terminal categories, inactive final clients and ignored late responses for all four cases.
+///
+/// # Panics
+/// An incorrect response category, pending state or late reply invalidates the case.
 pub(crate) fn verify_terminals() {
-    for case in TERMINALS {
-        let mut client = started();
-        let (initial, event) = terminal(&mut client, case);
-        assert_eq!(
-            initial,
-            if matches!(case, Terminal::PendingThenNegative) {
-                Continue(Event::Pending)
-            } else {
-                Continue(Event::Ignored)
-            }
-        );
-        let expected = match case {
-            Terminal::Negative | Terminal::PendingThenNegative => {
-                Event::Negative {
-                    request: Request::Obd(5),
-                    nrc: 0x12,
+    let run = || -> Result<(), String> {
+        for case in TERMINALS {
+            let mut client = started()?;
+            let TerminalPair(initial, event) = terminal(&mut client, case)?;
+            assert_eq!(
+                initial,
+                if matches!(case, Terminal::PendingThenNegative) {
+                    Continue(Event::Pending)
+                } else {
+                    Continue(Event::Ignored)
+                },
+                "pending phase"
+            );
+            let expected = match case {
+                Terminal::Negative | Terminal::PendingThenNegative => {
+                    Event::Negative {
+                        request: Request::Obd(5),
+                        nrc: 0x12,
+                    }
                 }
-            }
-            Terminal::Malformed => {
-                Event::Failed {
-                    request: Request::Obd(5),
-                    reason: Failure::Transport(IsoError::Length),
+                Terminal::Malformed => {
+                    Event::Failed {
+                        request: Request::Obd(5),
+                        reason: Failure::Transport(IsoError::Length),
+                    }
                 }
-            }
-            Terminal::Timeout => {
-                Event::Failed {
-                    request: Request::Obd(5),
-                    reason: Failure::ResponseTimeout,
+                Terminal::Timeout => {
+                    Event::Failed {
+                        request: Request::Obd(5),
+                        reason: Failure::ResponseTimeout,
+                    }
                 }
-            }
-        };
-        assert_eq!(event, Continue(expected), "{case:?}");
-        assert!(!client.active());
-        assert_eq!(
-            client
-                .receive(&CanFrame::new(0x7E8, &[3, 0x41, 5, 135]).unwrap(), 1, 900)
-                .unwrap(),
-            Continue(Event::Ignored)
-        );
-    }
+            };
+            assert_eq!(event, Continue(expected), "{case:?}");
+            assert!(!client.active(), "terminal request inactive");
+            assert_eq!(
+                client
+                    .receive(&CanFrame::new(0x7E8, &[3, 0x41, 5, 135]).checked()?, 1, 900)
+                    .checked()?,
+                Continue(Event::Ignored),
+                "late reply ignored"
+            );
+        }
+        Ok(())
+    };
+    assert_eq!(run(), Ok(()), "verify_terminals fixture");
 }
 
 // Synthetic qualified RX12 records. Qualification is a fixture assumption;
@@ -155,8 +187,8 @@ struct Step {
 }
 /// Returns seventeen fixed steps covering split frames, timeout, malformed payload, burst filtering and staleness.
 fn steps() -> [Step; 17] {
-    use Action::*;
-    use Quality::*;
+    use Action::{Bytes, Observe, Poll};
+    use Quality::{InvalidPayload, Stale, TransportError, Unknown, Valid};
     let step = |at, action, request, quality, value, sample_at| {
         Step {
             at,
@@ -200,50 +232,60 @@ struct Replay {
     cache: DashboardCache,
 }
 impl Replay {
-    /// Returns a fresh parser/session sharing the confirmed initial epoch and two black buffers; invalid setup panics.
-    fn new() -> Self {
+    /// Returns a fresh parser/session sharing the confirmed initial epoch and two black buffers; reports invalid setup.
+    ///
+    /// # Errors
+    /// The parser rejected its initial boundary or the session rejected the epoch.
+    fn new() -> Result<Self, String> {
         let mut parser = Rx12::new();
-        let epoch = parser.confirm_boundary().unwrap();
-        Self {
-            session: Session::new(0x7E8, epoch).unwrap(),
+        let epoch = parser.confirm_boundary().checked()?;
+        Ok(Self {
+            session: Session::new(0x7E8, epoch).checked()?,
             parser,
             frames: [Box::new(FrameBuffer::new()), Box::new(FrameBuffer::new())],
             cache: DashboardCache::new(),
-        }
+        })
     }
 
     /// Applies `step` and returns its emitted PID if polling starts a request; byte/observe steps return None.
-    /// Mutates parser/session and acknowledges TX immediately at step time; invalid fixture/state transitions panic.
+    /// Mutates parser/session and acknowledges TX immediately at step time; invalid transitions return errors.
+    ///
+    /// # Errors
+    /// Reports failure to poll or decode a frame before the requested replay observation.
     fn advance(
         &mut self,
         step: &Step,
-    ) -> Option<u8> {
-        match step.action {
+    ) -> Result<Option<u8>, String> {
+        Ok(match step.action {
             Action::Poll => {
-                self.session.poll(black_box(step.at - 1)).unwrap().map(|tx| {
-                    assert_eq!(
-                        self.session.tx_completed(tx.token, black_box(step.at)),
-                        Ok(None),
-                        "immediate request TX"
-                    );
-                    tx.frame.data()[2]
-                })
+                self.session
+                    .poll(black_box(step.at.strict_sub(1)))
+                    .checked()?
+                    .map(|tx| {
+                        compare(
+                            &(self.session.tx_completed(tx.token, black_box(step.at))),
+                            &(Ok(None)),
+                            "immediate request TX",
+                        )?;
+                        tx.frame.data().get(2).copied().checked()
+                    })
+                    .transpose()?
             }
             Action::Bytes(bytes) => {
                 for &byte in black_box(bytes) {
-                    if let Some(record) = self.parser.push(byte).unwrap() {
-                        let frame = CanFrame::new(record.id(), record.data()).unwrap();
-                        assert_eq!(
-                            black_box(self.session.receive(&frame, record.epoch(), black_box(step.at))),
-                            Ok(None),
-                            "single frame exchange"
-                        );
+                    if let Some(record) = self.parser.push(byte).checked()? {
+                        let frame = CanFrame::new(record.id(), record.data()).checked()?;
+                        compare(
+                            &(black_box(self.session.receive(&frame, record.epoch(), black_box(step.at)))),
+                            &(Ok(None)),
+                            "single frame exchange",
+                        )?;
                     }
                 }
                 None
             }
             Action::Observe => None,
-        }
+        })
     }
 
     /// Draws `snapshot` at `now` ms into buffer `index` modulo two; `retained` chooses cache versus complete paint.
@@ -270,105 +312,152 @@ impl Replay {
             backgrounds: [Rgb565::BLACK; 8],
             overlay: None,
         };
-        let mut display = St7789Renderer::new(&mut self.frames[index % 2]);
+        let frame = if index & 1 == 0 {
+            &mut self.frames[0]
+        } else {
+            &mut self.frames[1]
+        };
+        let mut display = St7789Renderer::new(frame);
         let cells = if retained {
-            black_box(self.cache.draw(&mut display, index % 2, black_box(&scene))).cells
+            black_box(self.cache.draw(&mut display, index & 1, black_box(&scene))).cells
         } else {
             black_box(&scene).draw_full(&mut display);
             u8::MAX
         };
-        black_box((&self.frames[index % 2], cells)).1
+        black_box((&*frame, cells)).1
     }
 
     /// Applies ordered `steps` and renders each resulting snapshot, using `retained` for all draw operations.
+    ///
+    /// # Errors
+    /// An invalid step interrupts the replay before the final framebuffer assertion.
     fn run(
         &mut self,
         steps: &[Step],
         retained: bool,
-    ) {
+    ) -> Result<(), String> {
         let mut touched = 0;
         for (i, step) in steps.iter().enumerate() {
-            assert_eq!(black_box(self.advance(black_box(step))), step.request, "scheduled PID");
+            compare(
+                &(black_box(self.advance(black_box(step))?)),
+                &(step.request),
+                "scheduled PID",
+            )?;
             touched |= self.draw(&self.session.snapshot(), i, step.at, retained);
         }
-        assert_eq!(touched, u8::MAX, "initial frames cover every cell");
+        compare(&(touched), &(u8::MAX), "initial frames cover every cell")?;
+        Ok(())
     }
 }
 
 /// Asserts every replay PID, quality/value/age, both framebuffer contents, extrema and terminal counters.
+///
+/// # Panics
+/// Any mismatch in timestamps, quality, terminal counts, or replayed pixels fails the fixture.
 pub(crate) fn verify_replay() {
-    let steps = steps();
-    let mut retained = Replay::new();
-    let mut full = Replay::new();
-    for (i, step) in steps.iter().enumerate() {
-        assert_eq!(retained.advance(step), step.request, "request at {}", step.at);
-        assert_eq!(full.advance(step), step.request);
-        let snapshot = retained.session.snapshot();
-        assert_eq!(snapshot, full.session.snapshot());
-        assert_eq!(
-            snapshot.quality(SensorId::Water, step.at),
-            step.quality,
-            "quality at {}",
-            step.at
-        );
-        assert_eq!(snapshot.value_at(SensorId::Water, step.at), step.value);
-        assert_eq!(snapshot.sensor(SensorId::Water).sampled_at_ms(), step.sample_at);
-        assert_eq!(
-            snapshot.metadata()[SensorId::Water as usize]
-                .received_at_ms
-                .map(|t| step.at - t),
-            step.sample_at.map(|t| step.at - t)
-        );
-        let repainted = retained.draw(&snapshot, i, step.at, true);
-        if i < 2 {
-            assert_eq!(repainted, u8::MAX, "cold buffer");
+    let run = || -> Result<(), String> {
+        let steps = steps();
+        let mut retained = Replay::new()?;
+        let mut full = Replay::new()?;
+        for (i, step) in steps.iter().enumerate() {
+            assert_eq!(retained.advance(step)?, step.request, "request at {}", step.at);
+            assert_eq!(full.advance(step)?, step.request, "expected request sequence");
+            let snapshot = retained.session.snapshot();
+            assert_eq!(snapshot, full.session.snapshot(), "full and retained sessions agree");
+            assert_eq!(
+                snapshot.quality(SensorId::Water, step.at),
+                step.quality,
+                "quality at {}",
+                step.at
+            );
+            assert_eq!(
+                snapshot.value_at(SensorId::Water, step.at),
+                step.value,
+                "coolant reading"
+            );
+            assert_eq!(
+                snapshot.sensor(SensorId::Water).sampled_at_ms(),
+                step.sample_at,
+                "last sample time"
+            );
+            assert_eq!(
+                snapshot.metadata()[2]
+                    .received_at_ms
+                    .map(|sample_time| step.at.strict_sub(sample_time)),
+                step.sample_at.map(|sample_time| step.at.strict_sub(sample_time)),
+                "coolant age"
+            );
+            let repainted = retained.draw(&snapshot, i, step.at, true);
+            if i < 2 {
+                assert_eq!(repainted, u8::MAX, "cold buffer");
+            }
+            assert_eq!(full.draw(&snapshot, i, step.at, false), u8::MAX, "complete reference");
+            assert!(retained.frames == full.frames, "image at {}", step.at);
         }
-        assert_eq!(full.draw(&snapshot, i, step.at, false), u8::MAX, "complete reference");
-        assert!(retained.frames == full.frames, "image at {}", step.at);
-    }
-    let snapshot = retained.session.snapshot();
-    assert_eq!(snapshot.sensor(SensorId::Water).minimum(), Some(90.0));
-    assert_eq!(
-        snapshot.sensor(SensorId::Water).maximum(),
-        Some(105.0),
-        "unsolicited burst replies cannot alter peaks"
-    );
-    let counters = retained.session.counters();
-    assert_eq!(counters.completed, 4);
-    assert_eq!(counters.timeouts, 1);
-    assert_eq!(counters.malformed, 1);
-    assert!(retained.parser.at_boundary());
-    for mode in [false, true] {
-        let mut actual = Replay::new();
-        actual.run(&steps, mode);
-        assert!(actual.frames == full.frames);
-        assert_eq!(actual.session.snapshot(), snapshot);
-    }
+        let snapshot = retained.session.snapshot();
+        assert_eq!(
+            snapshot.sensor(SensorId::Water).minimum(),
+            Some(90.0),
+            "lowest qualified coolant"
+        );
+        assert_eq!(
+            snapshot.sensor(SensorId::Water).maximum(),
+            Some(105.0),
+            "unsolicited burst replies cannot alter peaks"
+        );
+        let counters = retained.session.counters();
+        assert_eq!(counters.completed, 4, "completed requests");
+        assert_eq!(counters.timeouts, 1, "timeout count");
+        assert_eq!(counters.malformed, 1, "malformed frame count");
+        assert!(retained.parser.at_boundary(), "record boundary");
+        for mode in [false, true] {
+            let mut actual = Replay::new()?;
+            actual.run(&steps, mode)?;
+            assert_eq!(actual.frames, full.frames, "full and retained pixels agree");
+            assert_eq!(
+                actual.session.snapshot(),
+                snapshot,
+                "measured session matches verified replay"
+            );
+        }
+        Ok(())
+    };
+    assert_eq!(run(), Ok(()), "verify_replay fixture");
 }
 
-/// Registers verified terminal and seventeen-frame replay workloads with Criterion `c`, excluding fresh setup from
+/// Registers verified terminal and seventeen-frame replay workloads with Criterion `suite`, excluding fresh setup from
 /// timing.
-pub(crate) fn benchmarks(c: &mut crate::registration::Series<'_, Criterion>) {
+pub(super) fn benchmarks(suite: &mut Series<'_, Criterion>) {
     verify_terminals();
     verify_replay();
     for case in TERMINALS {
-        c.bench_function(&format!("client_terminal/{case:?}"), |b| {
-            b.iter_batched_ref(
-                started,
-                |client| black_box(terminal(black_box(client), black_box(case))),
+        suite.bench_function(format!("client_terminal/{case:?}"), |bencher| {
+            bencher.iter_batched_ref(
+                || batched(started),
+                |client| {
+                    batched(|| {
+                        Ok(black_box(terminal(
+                            black_box(client.as_mut().checked()?),
+                            black_box(case),
+                        )?))
+                    })
+                },
                 BatchSize::PerIteration,
-            )
+            );
         });
     }
     let steps = steps();
     for retained in [false, true] {
         let mode = if retained { "retained" } else { "full" };
-        c.bench_function(&format!("replay/slow_bursty_session_to_{mode}_seventeen_frames"), |b| {
-            b.iter_batched_ref(
-                Replay::new,
-                |replay| replay.run(black_box(&steps), black_box(retained)),
-                BatchSize::PerIteration,
-            )
-        });
+        suite.bench_function(
+            format!("replay/slow_bursty_session_to_{mode}_seventeen_frames"),
+            |bencher| {
+                bencher.iter_batched_ref(
+                    || batched(Replay::new),
+                    |replay| measured(|| replay.as_mut().checked()?.run(black_box(&steps), black_box(retained))),
+                    BatchSize::PerIteration,
+                );
+            },
+        );
     }
 }

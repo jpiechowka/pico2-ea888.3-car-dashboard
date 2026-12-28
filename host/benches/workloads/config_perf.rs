@@ -1,31 +1,69 @@
 //! Default/maximal bounded configuration admission and codec workloads, including late semantic fallback.
-use std::hint::black_box;
+use core::hint::black_box;
+use std::env::var_os;
+use std::fs::write;
 
 use criterion::{BatchSize, Criterion};
-use dashboard_config::*;
+use dashboard_config::{
+    Applicability,
+    Band,
+    Blend,
+    Channel,
+    Color,
+    Config,
+    ConfigError,
+    ConfigSlot,
+    ControlAction,
+    Fuel,
+    GaugeKind,
+    GraphRange,
+    HEADER_BYTES,
+    LedPatternKind,
+    LimitMode,
+    MAX_FILE_BYTES,
+    PeakSelection,
+    Poll,
+    Priority,
+    ReferenceMode,
+    Route,
+    View,
+    decode,
+    default_config,
+    encode,
+    validate,
+};
 
-use crate::registration::Series;
+use crate::batch::batched;
+use crate::registration::{Fixture as _, Series, compare, measured};
 
 /// Returns an unvalidated 64-widget/eight-view fixture with maximum-length text and varied advanced settings.
-/// Uses explicit illustrative E5 fuel and fixed physical routes; bounded fixture construction failures panic.
-fn maximum() -> Config {
+///
+/// Uses explicit illustrative E5 fuel and fixed physical routes; bounded fixture failures return diagnostics.
+///
+/// # Errors
+/// Reports a rejected widget, label, band, identifier or warning limit.
+fn maximum() -> Result<Config, String> {
     let mut config = default_config();
     let widgets = config.widgets.clone();
-    config.views[0].name = "12345678901234".try_into().unwrap();
+    config.views.first_mut().checked()?.name = "12345678901234".try_into().checked()?;
     for view in 2..=8 {
         config
             .views
             .push(View {
                 id: view,
-                name: "12345678901234".try_into().unwrap(),
+                name: "12345678901234".try_into().checked()?,
                 orientation: None,
             })
-            .unwrap();
+            .checked()?;
         for (slot, template) in widgets.iter().enumerate() {
             let mut widget = template.clone();
             widget.view = view;
-            widget.id = u16::from(view - 1) * 8 + slot as u16 + 1;
-            config.widgets.push(widget).unwrap();
+            widget.id = u16::from(view)
+                .strict_sub(1)
+                .strict_mul(8)
+                .strict_add(u16::try_from(slot).checked()?)
+                .strict_add(1);
+            config.widgets.push(widget).checked()?;
         }
     }
     config.history_seconds = [900, 840, 780, 720, 660, 600, 540, 480];
@@ -41,63 +79,7 @@ fn maximum() -> Config {
     config.led.on_debug = true.into();
     config.led.on_logs = true.into();
     config.led.backlight_off = true;
-    for (index, widget) in config.widgets.iter_mut().enumerate() {
-        widget.id += 60000;
-        widget.label = "123456789012".try_into().unwrap();
-        widget.warning.message = "12345678901234567890".try_into().unwrap();
-        widget.warning.on_ms = 30_000;
-        widget.warning.off_ms = 30_000;
-        let (min, max) = widget.channel.domain();
-        widget.display.graph_range = GraphRange::Fixed { min, max };
-        widget.gauge.kind = GaugeKind::ALL[index % GaugeKind::ALL.len()];
-        widget.gauge.expand = true;
-        let step = (max - min) / 8.;
-        let offset = step * index as f32 / 128.;
-        widget.advanced.reference_mode = ReferenceMode::Manual;
-        widget.advanced.reference = min + step + offset;
-        widget.advanced.smoothing_ms = 5000 - index as u16;
-        widget.advanced.peak_hold_ms = 60000 - index as u16;
-        widget.advanced.peak_mode = if index % 2 == 0 {
-            PeakSelection::Maximum
-        } else {
-            PeakSelection::Minimum
-        };
-        widget
-            .advanced
-            .set_bands(&[
-                Band::new(min, min + step + offset, Color(0x07E0), "LOW").unwrap(),
-                Band::new(min + step + offset, max - step - offset, Color(0x07FF), "MID").unwrap(),
-                Band::new(max - step - offset, max, Color(0xF81F), "HIGH").unwrap(),
-            ])
-            .unwrap();
-        widget.warning.enabled = true;
-        widget.warning.applicability = Applicability::VehicleAndDemo;
-        widget.warning.on_ms -= index as u16;
-        widget.warning.off_ms -= index as u16;
-        widget.warning.advanced.priority =
-            [Priority::Low, Priority::Normal, Priority::High, Priority::Critical][index % 4];
-        widget.warning.advanced.latch = index % 2 == 0;
-        widget.warning.advanced.snooze_s = 900 - index as u16;
-        if widget.channel != Channel::Lambda.into() {
-            let a = min + step;
-            let b = min + 2. * step;
-            let c = max - 2. * step;
-            let d = max - step;
-            if index % 2 == 0 {
-                widget.warning.mode = LimitMode::OutsideWindow;
-                widget.warning.trigger = a;
-                widget.warning.clear = b;
-                widget.warning.advanced.clear_high = c;
-                widget.warning.advanced.trigger_high = d;
-            } else {
-                widget.warning.mode = LimitMode::InsideWindow;
-                widget.warning.clear = a;
-                widget.warning.trigger = b;
-                widget.warning.advanced.trigger_high = c;
-                widget.warning.advanced.clear_high = d;
-            }
-        }
-    }
+    configure_widgets(&mut config)?;
     for source in &mut config.sources {
         source.route = Route::Physical11 {
             request: 0x7E0,
@@ -109,77 +91,187 @@ fn maximum() -> Config {
         percent: 5.0,
         ..Blend::illustrative()
     });
-    config
+    Ok(config)
 }
 
-/// Registers default/maximal validation, encode/decode, boot-slot fallback and rejection workloads with `c`.
-/// Verifies roundtrip/error classes first; optional TASK11_MAX_EAV writes the maximal fixture and panics on I/O
-/// failure.
-pub(crate) fn benchmarks(c: &mut Series<'_, Criterion>) {
-    for (name, config) in [("default", default_config()), ("maximum", maximum())] {
-        let valid = validate(config.clone()).unwrap();
+/// Registers default/maximal validation, encode/decode, boot-slot fallback and rejection workloads with `suite`.
+///
+/// Verifies roundtrip/error classes first; optional `TASK11_MAX_EAV` writes the maximal fixture and reports I/O
+/// failures.
+///
+/// # Errors
+/// Reports a failed configuration, input conversion or bounded fixture setup before registration can finish.
+pub(super) fn benchmarks(suite: &mut Series<'_, Criterion>) -> Result<(), String> {
+    for (name, boxed) in [
+        ("default", Box::new(default_config())),
+        ("maximum", Box::new(maximum()?)),
+    ] {
+        let config = *boxed;
+        let valid = validate(config.clone()).checked()?;
         let mut scratch = [0; MAX_FILE_BYTES];
-        let bytes = encode(&valid, &mut scratch).unwrap().to_vec();
-        assert_eq!(decode(&bytes).unwrap(), valid);
-        assert!(bytes.len() < MAX_FILE_BYTES);
+        let bytes = encode(&valid, &mut scratch).checked()?.to_vec();
+        compare(&(decode(&bytes).checked()?), &(valid), "configuration round trip")?;
+        if bytes.len() >= MAX_FILE_BYTES {
+            return Err("encoded fixture exceeds its slot budget".to_owned());
+        }
         let mut slot = Box::new(ConfigSlot::new());
-        assert_eq!(slot.load_at_boot(&bytes).config, valid);
-        c.bench_function(&format!("config/{name}_slot_decode"), |b| {
-            b.iter(|| black_box(slot.load_at_boot(black_box(&bytes))).fault);
+        compare(
+            &(slot.load_at_boot(&bytes).config),
+            &(valid),
+            "boot reads canonical configuration",
+        )?;
+        suite.bench_function(format!("config/{name}_slot_decode"), |bencher| {
+            bencher.iter(|| black_box(slot.load_at_boot(black_box(&bytes))).fault);
         });
         // Reseal an unterminated final varint so fallback follows a late
         // bounded decode failure rather than CRC rejection.
         let mut late = bytes.clone();
-        *late.last_mut().unwrap() = 0xFF;
-        let crc = crc32(late[..8].iter().chain(late[HEADER_BYTES..].iter()).copied());
-        late[8..12].copy_from_slice(&crc.to_le_bytes());
-        assert_eq!(slot.load_at_boot(&late).config, validate(default_config()).unwrap());
-        assert_eq!(slot.load_at_boot(&late).fault, Some(ConfigError::Payload));
-        c.bench_function(&format!("config/{name}_slot_late_fallback"), |b| {
-            b.iter(|| black_box(slot.load_at_boot(black_box(&late))).fault);
+        *late.last_mut().checked()? = 0xFF;
+        let crc = crc32(
+            late.get(..8)
+                .checked()?
+                .iter()
+                .chain(late.get(HEADER_BYTES..).checked()?.iter())
+                .copied(),
+        );
+        late.get_mut(8..12).checked()?.copy_from_slice(&crc.to_le_bytes());
+        compare(
+            &(slot.load_at_boot(&late).config),
+            &(validate(default_config()).checked()?),
+            "late error restores defaults",
+        )?;
+        compare(
+            &(slot.load_at_boot(&late).fault),
+            &(Some(ConfigError::Payload)),
+            "late malformed payload classified",
+        )?;
+        suite.bench_function(format!("config/{name}_slot_late_fallback"), |bencher| {
+            bencher.iter(|| black_box(slot.load_at_boot(black_box(&late))).fault);
         });
         if name == "maximum"
-            && c.parts().0.is_some()
-            && let Some(path) = std::env::var_os("TASK11_MAX_EAV")
+            && suite.parts().0.is_some()
+            && let Some(path) = var_os("TASK11_MAX_EAV")
         {
-            std::fs::write(path, &bytes).unwrap();
+            write(path, &bytes).checked()?;
         }
-        c.bench_function(&format!("config/{name}_validate"), |b| {
-            b.iter_batched(
+        suite.bench_function(format!("config/{name}_validate"), |bencher| {
+            bencher.iter_batched(
                 || config.clone(),
-                |input| black_box(validate(black_box(input)).unwrap()),
+                |input| batched(|| Ok(black_box(validate(black_box(input)).checked()?))),
                 BatchSize::SmallInput,
-            )
+            );
         });
-        c.bench_function(&format!("config/{name}_decode"), |b| {
-            b.iter(|| black_box(decode(black_box(&bytes)).unwrap()));
+        suite.bench_function(format!("config/{name}_decode"), |bencher| {
+            bencher.iter(|| measured(|| Ok(black_box(decode(black_box(&bytes)).checked()?))));
         });
-        c.bench_function(&format!("config/{name}_encode"), |b| {
-            b.iter(|| black_box(encode(black_box(&valid), &mut scratch).unwrap()).len());
+        suite.bench_function(format!("config/{name}_encode"), |bencher| {
+            bencher.iter(|| measured(|| Ok(black_box(encode(black_box(&valid), &mut scratch).checked()?).len())));
         });
         let mut corrupt = bytes;
-        *corrupt.last_mut().unwrap() ^= 1;
-        assert_eq!(decode(&corrupt), Err(ConfigError::Checksum));
-        c.bench_function(&format!("config/{name}_bad_crc"), |b| {
-            b.iter(|| black_box(decode(black_box(&corrupt))));
+        *corrupt.last_mut().checked()? ^= 1;
+        compare(
+            &(decode(&corrupt)),
+            &(Err(ConfigError::Checksum)),
+            "CRC failure classified",
+        )?;
+        suite.bench_function(format!("config/{name}_bad_crc"), |bencher| {
+            bencher.iter(|| black_box(decode(black_box(&corrupt))));
         });
     }
-    c.bench_function("config/oversize_reject", |b| {
-        let bytes = vec![0; MAX_FILE_BYTES + 1];
-        assert_eq!(decode(&bytes), Err(ConfigError::Length));
-        b.iter(|| black_box(decode(black_box(&bytes))));
-    });
+    oversize(suite);
+    Ok(())
 }
 
 /// Consumes `bytes` and returns reflected CRC32 with polynomial 0xEDB88320 and initial/final complements.
 /// Used to reseal malformed payload fixtures so decoding reaches the intended semantic boundary.
 fn crc32(bytes: impl Iterator<Item = u8>) -> u32 {
-    let mut crc = !0u32;
+    let mut crc = !0_u32;
     for byte in bytes {
         crc ^= u32::from(byte);
-        for _ in 0..8 {
-            crc = (crc >> 1) ^ (0xEDB8_8320 & 0u32.wrapping_sub(crc & 1));
+        for _ in 0_i32..8_i32 {
+            crc = (crc >> 1_i32) ^ (0xEDB8_8320 & 0_u32.wrapping_sub(crc & 1));
         }
     }
     !crc
+}
+
+/// Fill the 64 default widget copies in order with long text, warning windows and manual gauge bands.
+///
+/// # Errors
+/// Invalid text lengths, rule priorities, gauge selections or bands interrupt setup.
+fn configure_widgets(config: &mut Config) -> Result<(), String> {
+    for (index, widget) in config.widgets.iter_mut().enumerate() {
+        let ordinal = u16::try_from(index).checked()?;
+        widget.id = widget.id.strict_add(60_000);
+        widget.label = "123456789012".try_into().checked()?;
+        widget.warning.message = "12345678901234567890".try_into().checked()?;
+        widget.warning.on_ms = 30_000;
+        widget.warning.off_ms = 30_000;
+        let (min, max) = widget.channel.domain();
+        widget.display.graph_range = GraphRange::Fixed { min, max };
+        widget.gauge.kind = *GaugeKind::ALL.get(index.rem_euclid(GaugeKind::ALL.len())).checked()?;
+        widget.gauge.expand = true;
+        let step = (max - min) / 8.;
+        let offset = step * f32::from(ordinal) / 128.;
+        widget.advanced.reference_mode = ReferenceMode::Manual;
+        widget.advanced.reference = min + step + offset;
+        widget.advanced.smoothing_ms = 5000_u16.strict_sub(ordinal);
+        widget.advanced.peak_hold_ms = 60_000_u16.strict_sub(ordinal);
+        widget.advanced.peak_mode = if index.is_multiple_of(2) {
+            PeakSelection::Maximum
+        } else {
+            PeakSelection::Minimum
+        };
+        widget
+            .advanced
+            .set_bands(&[
+                Band::new(min, min + step + offset, Color(0x07E0), "LOW").checked()?,
+                Band::new(min + step + offset, max - step - offset, Color(0x07FF), "MID").checked()?,
+                Band::new(max - step - offset, max, Color(0xF81F), "HIGH").checked()?,
+            ])
+            .checked()?;
+        widget.warning.enabled = true;
+        widget.warning.applicability = Applicability::VehicleAndDemo;
+        widget.warning.on_ms = widget.warning.on_ms.strict_sub(ordinal);
+        widget.warning.off_ms = widget.warning.off_ms.strict_sub(ordinal);
+        widget.warning.advanced.priority = [Priority::Low, Priority::Normal, Priority::High, Priority::Critical]
+            .get(index & 3)
+            .copied()
+            .checked()?;
+        widget.warning.advanced.latch = index.is_multiple_of(2);
+        widget.warning.advanced.snooze_s = 900_u16.strict_sub(ordinal);
+        if widget.channel != Channel::Lambda.into() {
+            let double_step = 2. * step;
+            let outer_low = min + step;
+            let inner_low = min + double_step;
+            let inner_high = max - double_step;
+            let outer_high = max - step;
+            if index.is_multiple_of(2) {
+                widget.warning.mode = LimitMode::OutsideWindow;
+                widget.warning.trigger = outer_low;
+                widget.warning.clear = inner_low;
+                widget.warning.advanced.clear_high = inner_high;
+                widget.warning.advanced.trigger_high = outer_high;
+            } else {
+                widget.warning.mode = LimitMode::InsideWindow;
+                widget.warning.clear = outer_low;
+                widget.warning.trigger = inner_low;
+                widget.warning.advanced.trigger_high = inner_high;
+                widget.warning.advanced.clear_high = outer_high;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Register the oversized input workload and check the exact length error.
+///
+/// # Panics
+/// The decoder must reject an over-limit file before parsing its bytes.
+fn oversize(suite: &mut Series<'_, Criterion>) {
+    suite.bench_function("config/oversize_reject", |bencher| {
+        let bytes = vec![0; MAX_FILE_BYTES + 1];
+        assert_eq!(decode(&bytes), Err(ConfigError::Length), "oversize classified");
+        bencher.iter(|| black_box(decode(black_box(&bytes))));
+    });
 }

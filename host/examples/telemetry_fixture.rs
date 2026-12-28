@@ -12,14 +12,27 @@
 #![doc(test(attr(deny(warnings))))]
 #![deny(unsafe_code)]
 //! Actual production aggregation and encoding, decoded by the Python contract.
+#[path = "../../crates/dashboard-config/tests/support/checks.rs"]
+pub mod fixture_checks;
+use dashboard_host_validation::diagnostics::CanFrame;
+use dashboard_host_validation::diagnostics::session::Session;
 use dashboard_host_validation::display::pipeline::{BufferId, FrameToken};
 use dashboard_host_validation::display::telemetry::{FrameTrace, RenderTrace};
 use dashboard_host_validation::display::window::{FrameWindow, WINDOW_US};
 use dashboard_host_validation::input_trace::InputCounters;
 use dashboard_host_validation::telemetry_protocol;
+
+use self::fixture_checks::{Checked as _, check, check_eq};
 /// Emits two production frame-window reports and one synthetic OBD capability telemetry report to stdout.
-/// Uses fixed microsecond/millisecond fixtures without device I/O; invariant/encoding/output failures panic.
-fn main() {
+///
+/// Uses fixed microsecond/millisecond fixtures without device I/O; the observation windows use microseconds.
+///
+/// # Errors
+/// Returns frame sequencing, diagnostic session and encoding failures.
+///
+/// # Panics
+/// Panics if standard output becomes unavailable.
+fn main() -> Result<(), String> {
     let mut window = FrameWindow::new(0);
     let frame = FrameTrace::finish(
         FrameToken {
@@ -29,21 +42,20 @@ fn main() {
         RenderTrace::instant(10),
         20,
         30,
-        153600,
+        153_600,
     )
-    .unwrap();
-    window.record(frame).unwrap();
+    .checked()?;
+    window.record(frame).checked()?;
     for at in [WINDOW_US, 2 * WINDOW_US] {
-        telemetry_protocol::frames(window.report(at, InputCounters::ZERO).unwrap().unwrap(), |line| {
-            println!("{line}")
+        telemetry_protocol::frames(window.report(at, InputCounters::ZERO).checked()?.checked()?, |line| {
+            println!("{line}");
         })
-        .unwrap();
+        .checked()?;
     }
-    let mut session = dashboard_host_validation::diagnostics::session::Session::new(0x7E8, 1).unwrap();
-    let tx = session.poll(0).unwrap().unwrap();
-    assert!(session.tx_completed(tx.token, 1).unwrap().is_none());
-    let response =
-        dashboard_host_validation::diagnostics::CanFrame::new(0x7E8, &[6, 0x41, 0, 0x08, 0x02, 0, 1, 0]).unwrap();
-    assert!(session.receive(&response, 1, 3).unwrap().is_none());
-    telemetry_protocol::diagnostics(1, 4, session.telemetry(), |line| println!("{line}")).unwrap();
+    let mut session = Session::new(0x7E8, 1).checked()?;
+    let tx = session.poll(0).checked()?.checked()?;
+    check!(session.tx_completed(tx.token, 1).checked()?.is_none());
+    let response = CanFrame::new(0x7E8, &[6, 0x41, 0, 0x08, 0x02, 0, 1, 0]).checked()?;
+    check_eq!(session.receive(&response, 1, 3).checked()?, None);
+    telemetry_protocol::diagnostics(1, 4, session.telemetry(), |line| println!("{line}")).checked()
 }

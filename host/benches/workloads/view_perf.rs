@@ -1,208 +1,169 @@
 //! Configured full/retained renderer workloads with geometry, smoothing and graph-history variants.
-use std::hint::black_box;
+use core::hint::black_box;
+use core::mem::take;
+use core::time::Duration;
 
 use criterion::{BatchSize, Criterion};
-use dashboard_host_validation::acquisition::AcquisitionModel;
+use dashboard_host_validation::acquisition::{AcquisitionModel, DashboardSnapshot};
 use dashboard_host_validation::configured_scene::Layout;
 use dashboard_host_validation::dashboard::{DashboardCache, DashboardScene};
 use dashboard_host_validation::display::St7789Renderer;
 use dashboard_host_validation::presentation::PresentationState;
 use dashboard_host_validation::render::FpsMode;
-use dashboard_host_validation::view_config::*;
+use dashboard_host_validation::vehicle_status::VehicleStatus;
+use dashboard_host_validation::view_config::{
+    Band,
+    Channel,
+    Color,
+    GaugeKind,
+    Geometry,
+    Orientation,
+    PeakSelection,
+    Placement,
+    Span,
+    ValidatedConfig,
+    default_config,
+    default_widget,
+    validate,
+};
 use dashboard_host_validation::{AlignedFrame, colors};
 
-use crate::registration::Series;
+use crate::registration::{Fixture as _, Series, compare};
 
-/// Registers all gauge styles and default/wide layouts with Criterion `c`, plus advanced/geometry workloads.
-/// Validates fixture configs and both retained buffers before measuring; invalid fixtures or pixel mismatch panic.
-pub(crate) fn benchmarks(c: &mut Series<'_, Criterion>) {
-    orientation(c);
-    advanced(c);
-    graph_retention(c);
+/// Registers all gauge styles and default/wide layouts with Criterion `suite`, plus advanced/geometry workloads.
+///
+/// Validates fixture configs and both retained buffers before measuring; reports invalid fixtures or pixel mismatches.
+///
+/// # Errors
+/// Reports a failed configuration, input conversion or bounded fixture setup before registration can finish.
+pub(super) fn benchmarks(suite: &mut Series<'_, Criterion>) -> Result<(), String> {
+    orientation(suite)?;
+    advanced(suite)?;
+    graph_retention(suite)?;
     for kind in GaugeKind::ALL {
         for wide in [false, true] {
-            let mut config = default_config();
-            if wide {
-                config.widgets.clear();
-                for (slot, channel) in [Channel::Lambda, Channel::Egt].into_iter().enumerate() {
-                    let mut widget = default_widget(
-                        channel,
-                        slot as u16 + 1,
-                        1,
-                        Placement {
-                            column: slot as u8 * 2,
-                            row: 0,
-                            span: Span::TwoByTwo,
-                        },
-                    );
-                    widget.display.average = true;
-                    widget.display.extrema = true;
-                    config.widgets.push(widget).unwrap();
-                }
-            }
-            for widget in &mut config.widgets {
-                widget.gauge.kind = kind;
-                widget.gauge.expand = !kind.is_numeric();
-            }
-            let config = validate(config).unwrap();
-            let mut model = AcquisitionModel::demo_configured(&config);
-            for n in 0..60 {
-                let wave = (n % 8) as f32;
-                assert!(
-                    model.ingest_batch(
-                        [
-                            1.0 + wave / 10.0,
-                            80.0 + wave,
-                            90.0,
-                            75.0,
-                            30.0,
-                            700.0 + wave * 10.0,
-                            13.8,
-                            0.8,
-                        ],
-                        n * 2000,
-                    ),
-                    "fresh scene input"
-                );
-            }
+            let config = gauge_config(kind, wide)?;
+            let mut model = gauge_history(&config)?;
             let snapshot = model.snapshot();
-            let scene = DashboardScene {
-                readings: None,
-                layout: Layout::new(&config, 1, false),
-                measurements: &snapshot,
-                now_ms: 118000,
-                status: dashboard_host_validation::vehicle_status::VehicleStatus::Demo,
-                blink_on: false,
-                boost_psi: false,
-                fps_mode: FpsMode::Off,
-                fps_instant: 0.0,
-                fps_average: 0.0,
-                backgrounds: [colors::BLACK; 8],
-                overlay: None,
-            };
-            let mut reference = AlignedFrame::boxed();
-            let mut frames = [AlignedFrame::boxed(), AlignedFrame::boxed()];
-            let mut cache = DashboardCache::new();
-            scene.draw_full(&mut St7789Renderer::new(&mut reference.0));
-            for (slot, frame) in frames.iter_mut().enumerate() {
-                assert!(
-                    cache.draw(&mut St7789Renderer::new(&mut frame.0), slot, &scene).clear,
-                    "first render initializes the frame"
-                );
-                assert!(frame.0 == reference.0);
-            }
+            let scene = gauge_scene(&config, &snapshot);
+            let (mut frames, mut cache) = gauge_frames(&scene)?;
             let base = if wide { "wide" } else { "default" };
             let name = if kind.is_numeric() {
-                base.to_string()
+                base.to_owned()
             } else {
                 format!("{kind:?}_{base}")
             };
             let mut presentation = PresentationState::new();
-            c.bench_function(&format!("views/{name}_full"), |b| {
-                b.iter(|| {
-                    let readings = presentation.prepare(&config, black_box(&snapshot), 1, 118000, false);
-                    let scene = DashboardScene {
+            suite.bench_function(format!("views/{name}_full"), |bencher| {
+                bencher.iter(|| {
+                    let readings = presentation.prepare(&config, black_box(&snapshot), 1, 118_000, false);
+                    let prepared_scene = DashboardScene {
                         readings: Some(&readings),
                         ..scene
                     };
-                    black_box(&scene).draw_full(&mut St7789Renderer::new(&mut frames[0].0));
+                    black_box(&prepared_scene).draw_full(&mut St7789Renderer::new(&mut frames[0].0));
                     black_box(&frames[0].0).as_ptr()
-                })
+                });
             });
-            let mut slot = 0;
-            c.bench_function(&format!("views/{name}_retained_stationary"), |b| {
-                b.iter(|| {
-                    slot ^= 1;
-                    let readings = presentation.prepare(&config, black_box(&snapshot), 1, 118000, false);
-                    let scene = DashboardScene {
+            let mut stationary_slot = 0;
+            suite.bench_function(format!("views/{name}_retained_stationary"), |bencher| {
+                bencher.iter(|| {
+                    stationary_slot ^= 1;
+                    let readings = presentation.prepare(&config, black_box(&snapshot), 1, 118_000, false);
+                    let prepared_scene = DashboardScene {
                         readings: Some(&readings),
                         ..scene
                     };
-                    let redraw =
-                        black_box(cache.draw(&mut St7789Renderer::new(&mut frames[slot].0), slot, black_box(&scene)));
-                    (redraw, black_box(&frames[slot].0).as_ptr())
-                })
+                    let redraw = black_box(cache.draw(
+                        &mut St7789Renderer::new(if stationary_slot == 0 {
+                            &mut frames[0].0
+                        } else {
+                            &mut frames[1].0
+                        }),
+                        stationary_slot,
+                        black_box(&prepared_scene),
+                    ));
+                    (
+                        redraw,
+                        black_box(if stationary_slot == 0 {
+                            &frames[0].0
+                        } else {
+                            &frames[1].0
+                        })
+                        .as_ptr(),
+                    )
+                });
             });
 
             if !kind.is_numeric() {
-                assert!(
-                    model.ingest_batch([1.81, 88., 96., 83., 39., 801., 13.7, 0.91], 118001),
-                    "fresh scene input"
-                );
+                if !(model.ingest_batch([1.81, 88., 96., 83., 39., 801., 13.7, 0.91], 118_001)) {
+                    return Err("scene sample rejected".to_owned());
+                }
                 let changed_snapshot = model.snapshot();
                 let changed = DashboardScene {
                     readings: None,
                     measurements: &changed_snapshot,
-                    now_ms: 118001,
+                    now_ms: 118_001,
                     ..scene
                 };
                 // Steady changed input alternates on every use of each physical buffer.
-                let mut iteration = 0usize;
-                c.bench_function(&format!("views/{name}_retained_moving"), |b| {
-                    b.iter(|| {
+                let mut iteration = 0_usize;
+                suite.bench_function(format!("views/{name}_retained_moving"), |bencher| {
+                    bencher.iter(|| {
                         let slot = iteration & 1;
                         let next = if iteration & 2 == 0 { &scene } else { &changed };
                         iteration = iteration.wrapping_add(1);
                         let readings =
                             presentation.prepare(&config, black_box(next.measurements), 1, next.now_ms, false);
-                        let next = DashboardScene {
+                        let prepared_next = DashboardScene {
                             readings: Some(&readings),
                             ..*next
                         };
                         let redraw = black_box(cache.draw(
-                            &mut St7789Renderer::new(&mut frames[slot].0),
+                            &mut St7789Renderer::new(if slot == 0 { &mut frames[0].0 } else { &mut frames[1].0 }),
                             slot,
-                            black_box(&next),
+                            black_box(&prepared_next),
                         ));
-                        (redraw, black_box(&frames[slot].0).as_ptr())
-                    })
+                        (
+                            redraw,
+                            black_box(if slot == 0 { &frames[0].0 } else { &frames[1].0 }).as_ptr(),
+                        )
+                    });
                 });
             }
         }
     }
+    Ok(())
 }
 
 // The complete timed path prepares eight filters once, uses the same readings
 // for keys and drawing, then computes physical-buffer damage. Setup is excluded.
-/// Registers eight-gauge smoothed/banded updates with `c`, including prepared readings, both draws and damage planning.
+/// Registers eight-gauge smoothed/banded updates with `suite`, including prepared readings, both draws and damage
+/// planning.
+///
 /// Moving/subpixel prechecks require all gauges to change or no visible change respectively; setup is untimed.
-fn advanced(c: &mut Series<'_, Criterion>) {
+///
+/// # Errors
+/// An invalid configuration or out-of-range widget placement prevents registration.
+fn advanced(suite: &mut Series<'_, Criterion>) -> Result<(), String> {
     use dashboard_host_validation::display::damage::DamagePlan;
     for (kind, moving) in [GaugeKind::Circular, GaugeKind::Horizontal]
         .into_iter()
         .flat_map(|kind| [false, true].map(|moving| (kind, moving)))
     {
-        let mut raw = default_config();
-        for w in &mut raw.widgets {
-            w.gauge.kind = kind;
-            w.gauge.expand = false;
-            w.display.decimals = 0;
-            w.display.extrema = false;
-            w.display.average = false;
-            w.display.graph = false;
-            w.display.trend = false.into();
-            w.advanced.smoothing_ms = 5000;
-            w.advanced.peak_mode = PeakSelection::Off;
-            let (lo, hi) = (w.gauge.min, w.gauge.max);
-            let one = lo + (hi - lo) / 3.;
-            let two = lo + (hi - lo) * 2. / 3.;
-            w.advanced
-                .set_bands(&[
-                    Band::new(lo, one, Color(0x07E0), "LOW").unwrap(),
-                    Band::new(one, two, Color(0x07FF), "MID").unwrap(),
-                    Band::new(two, hi, Color(0xF81F), "HIGH").unwrap(),
-                ])
-                .unwrap();
-        }
-        let config = validate(raw).unwrap();
+        let config = advanced_config(kind)?;
         let initial = [1., 80., 90., 75., 30., 700., 13.8, 0.9];
         let mut model = AcquisitionModel::demo_configured(&config);
-        assert!(model.ingest_batch(initial, 0), "fresh scene input");
+        if !(model.ingest_batch(initial, 0)) {
+            return Err("scene sample rejected".to_owned());
+        }
         let before = model.snapshot();
-        assert!(
-            model.ingest_batch(initial.map(|v| if moving { v * 1.5 } else { v + 0.001 }), 100),
-            "fresh scene input"
-        );
+        if !(model.ingest_batch(
+            initial.map(|value| if moving { value * 1.5 } else { value + 0.001 }),
+            100,
+        )) {
+            return Err("scene sample rejected".to_owned());
+        }
         let after = model.snapshot();
         let make_scene = |snapshot, now_ms| {
             DashboardScene {
@@ -210,7 +171,7 @@ fn advanced(c: &mut Series<'_, Criterion>) {
                 layout: Layout::new(&config, 1, false),
                 measurements: snapshot,
                 now_ms,
-                status: dashboard_host_validation::vehicle_status::VehicleStatus::Demo,
+                status: VehicleStatus::Demo,
                 blink_on: false,
                 boost_psi: false,
                 fps_mode: FpsMode::Off,
@@ -220,111 +181,101 @@ fn advanced(c: &mut Series<'_, Criterion>) {
                 overlay: None,
             }
         };
-        let ready = || {
-            let mut state = PresentationState::new();
-            let readings = state.prepare(&config, &before, 1, 0, false);
-            let scene = DashboardScene {
-                readings: Some(&readings),
-                ..make_scene(&before, 0)
-            };
-            let mut frames = [AlignedFrame::boxed(), AlignedFrame::boxed()];
-            let mut cache = DashboardCache::new();
-            for (slot, frame) in frames.iter_mut().enumerate() {
-                assert!(
-                    cache.draw(&mut St7789Renderer::new(&mut frame.0), slot, &scene).clear,
-                    "first render initializes the frame"
-                );
-            }
-            (state, cache, frames)
-        };
+        let ready = || warm_filters(&config, &before, &make_scene(&before, 0));
         let mut checked = ready();
-        let readings = checked.0.prepare(&config, &after, 1, 100, false);
-        let scene = DashboardScene {
-            readings: Some(&readings),
+        let verified_readings = checked.0.prepare(&config, &after, 1, 100, false);
+        let verified_scene = DashboardScene {
+            readings: Some(&verified_readings),
             ..make_scene(&after, 100)
         };
         let mut full = AlignedFrame::boxed();
-        scene.draw_full(&mut St7789Renderer::new(&mut full.0));
-        assert_eq!(
-            full.0 == checked.2[0].0,
-            !moving,
-            "fixture must distinguish visible motion"
-        );
+        verified_scene.draw_full(&mut St7789Renderer::new(&mut full.0));
+        compare(
+            &(full.0 == checked.2[0].0),
+            &(!moving),
+            "fixture must distinguish visible motion",
+        )?;
         for (slot, frame) in checked.2.iter_mut().enumerate() {
-            let redraw = checked.1.draw(&mut St7789Renderer::new(&mut frame.0), slot, &scene);
+            let redraw = checked
+                .1
+                .draw(&mut St7789Renderer::new(&mut frame.0), slot, &verified_scene);
             if moving {
-                assert_eq!(redraw.cells, 255, "all eight gauges must move");
+                compare(&(redraw.cells), &(255), "all eight gauges must move")?;
             }
-            assert!(frame.0 == full.0);
+            compare(&(frame.0), &(full.0), "retained orientation matches full pixels")?;
         }
         let [baseline, _] = ready().2;
         let suffix = if moving { "moving" } else { "subpixel" };
-        c.bench_function(&format!("advanced/{kind:?}_eight_smoothed_three_bands_{suffix}"), |b| {
-            b.iter_batched_ref(
-                ready,
-                |(state, cache, frames)| {
-                    let readings = state.prepare(&config, black_box(&after), 1, 100, false);
-                    let scene = DashboardScene {
-                        readings: Some(&readings),
-                        ..make_scene(&after, 100)
-                    };
-                    let mut touched = 0;
-                    for (slot, frame) in frames.iter_mut().enumerate() {
-                        touched |= black_box(cache.draw(&mut St7789Renderer::new(&mut frame.0), slot, &scene)).cells;
-                    }
-                    (
-                        touched,
-                        black_box(DamagePlan::between(
-                            if moving { &baseline.0 } else { &frames[0].0 },
-                            &frames[1].0,
-                        )),
-                    )
-                },
-                BatchSize::PerIteration,
-            )
-        });
+        suite.bench_function(
+            format!("advanced/{kind:?}_eight_smoothed_three_bands_{suffix}"),
+            |bencher| {
+                bencher.iter_batched_ref(
+                    ready,
+                    |prepared| {
+                        let (state, cache, frames) = (&mut prepared.0, &mut prepared.1, &mut prepared.2);
+                        let readings = state.prepare(&config, black_box(&after), 1, 100, false);
+                        let scene = DashboardScene {
+                            readings: Some(&readings),
+                            ..make_scene(&after, 100)
+                        };
+                        let mut touched = 0;
+                        for (slot, frame) in frames.iter_mut().enumerate() {
+                            touched |=
+                                black_box(cache.draw(&mut St7789Renderer::new(&mut frame.0), slot, &scene)).cells;
+                        }
+                        (
+                            touched,
+                            black_box(DamagePlan::between(
+                                if moving { &baseline.0 } else { &frames[0].0 },
+                                &frames[1].0,
+                            )),
+                        )
+                    },
+                    BatchSize::PerIteration,
+                );
+            },
+        );
     }
+    Ok(())
 }
 
-/// Registers retained versus rebuilt-history preview paths with `c`; only the rebuilt variant includes acquisition
-/// replay. Both paths prepare appearance and alternate physical buffers using the same 118-second fixture time.
-fn graph_retention(c: &mut Series<'_, Criterion>) {
-    let config = validate(default_config()).unwrap();
-    let reconstruct = || {
-        let mut model = AcquisitionModel::demo_configured(&config);
-        for n in 0..60 {
-            assert!(model.ingest_batch([1., 80., 90., 75., 30., 700., 13.8, 0.9], n * 2000));
-        }
-        model.snapshot()
-    };
+/// Registers retained versus rebuilt-history preview paths with `suite`; only the rebuilt variant replays input.
+///
+/// Both paths prepare appearance and alternate physical buffers using the same 118-second fixture time.
+///
+/// # Errors
+/// An invalid configuration or out-of-range widget placement prevents registration.
+fn graph_retention(suite: &mut Series<'_, Criterion>) -> Result<(), String> {
+    let config = validate(default_config()).checked()?;
+    let reconstruct = || graph_snapshot(&config);
     let snapshot = reconstruct();
     let mut frames = [AlignedFrame::boxed(), AlignedFrame::boxed()];
     let mut cache = DashboardCache::new();
     let mut state = PresentationState::new();
     let mut slot = 0;
     for rebuilt in [false, true] {
-        c.bench_function(
+        suite.bench_function(
             if rebuilt {
                 "advanced/graph_reconstructed_preview"
             } else {
                 "advanced/graph_retained_static"
             },
-            |b| {
-                b.iter(|| {
+            |bencher| {
+                bencher.iter(|| {
                     let rebuilt_snapshot;
-                    let snapshot = if rebuilt {
+                    let chosen_snapshot = if rebuilt {
                         rebuilt_snapshot = reconstruct();
                         &rebuilt_snapshot
                     } else {
                         &snapshot
                     };
-                    let readings = state.prepare_appearance(&config, black_box(snapshot), 1, 118000, false);
+                    let readings = state.prepare_appearance(&config, black_box(chosen_snapshot), 1, 118_000, false);
                     let scene = DashboardScene {
                         readings: Some(&readings),
                         layout: Layout::new(&config, 1, false),
-                        measurements: snapshot,
-                        now_ms: 118000,
-                        status: dashboard_host_validation::vehicle_status::VehicleStatus::Demo,
+                        measurements: chosen_snapshot,
+                        now_ms: 118_000,
+                        status: VehicleStatus::Demo,
                         blink_on: false,
                         boost_psi: false,
                         fps_mode: FpsMode::Off,
@@ -334,23 +285,35 @@ fn graph_retention(c: &mut Series<'_, Criterion>) {
                         overlay: None,
                     };
                     slot ^= 1;
-                    let redraw = black_box(cache.draw(&mut St7789Renderer::new(&mut frames[slot].0), slot, &scene));
-                    (redraw, black_box(&frames[slot].0).as_ptr())
-                })
+                    let redraw = black_box(cache.draw(
+                        &mut St7789Renderer::new(if slot == 0 { &mut frames[0].0 } else { &mut frames[1].0 }),
+                        slot,
+                        &scene,
+                    ));
+                    (
+                        redraw,
+                        black_box(if slot == 0 { &frames[0].0 } else { &frames[1].0 }).as_ptr(),
+                    )
+                });
             },
         );
     }
+    Ok(())
 }
 
-/// Registers full/idle-retained/one-cell work for both geometries with `c` using a 30-sample Criterion group.
+/// Registers full/idle-retained/one-cell work for both geometries with `suite` using a 30-sample Criterion group.
+///
 /// Uses one-second warmup and two-second measurement periods; displayed FPS is a fixed synthetic scene input.
-fn orientation(c: &mut Series<'_, Criterion>) {
-    let (runner, names) = c.parts();
+///
+/// # Errors
+/// An invalid configuration or out-of-range widget placement prevents registration.
+fn orientation(suite: &mut Series<'_, Criterion>) -> Result<(), String> {
+    let (runner, names) = suite.parts();
     let mut live = runner.map(|criterion| criterion.benchmark_group("orientation"));
     let mut group = Series::new(live.as_mut());
     group.configure(|settings| settings.sample_size(30));
-    group.configure(|settings| settings.warm_up_time(std::time::Duration::from_secs(1)));
-    group.configure(|settings| settings.measurement_time(std::time::Duration::from_secs(2)));
+    group.configure(|settings| settings.warm_up_time(Duration::from_secs(1)));
+    group.configure(|settings| settings.measurement_time(Duration::from_secs(2)));
     for geometry in Geometry::ALL {
         let mut raw = default_config();
         raw.orientation = if geometry == Geometry::Portrait {
@@ -359,31 +322,40 @@ fn orientation(c: &mut Series<'_, Criterion>) {
             Orientation::Landscape
         };
         for (index, widget) in raw.widgets.iter_mut().enumerate() {
-            widget.placement.column = index as u8 % geometry.columns();
-            widget.placement.row = index as u8 / geometry.columns();
+            let ordinal = u8::try_from(index).checked()?;
+            widget.placement.column = ordinal.checked_rem(geometry.columns()).checked()?;
+            widget.placement.row = ordinal.checked_div(geometry.columns()).checked()?;
             widget.display.graph = true;
             widget.display.average = true;
             widget.display.extrema = true;
             widget.display.trend = true.into();
         }
-        let config = validate(raw).unwrap();
+        let config = validate(raw).checked()?;
         let mut model = AcquisitionModel::demo_configured(&config);
-        for n in 0..60 {
-            assert!(
-                model.ingest_batch(
-                    [1. + (n % 8) as f32 / 10., 90., 95., 80., 30., 700., 13.8, 1.],
-                    n * 2000,
-                ),
-                "fresh scene input"
-            );
+        for n in 0_u64..60 {
+            if !(model.ingest_batch(
+                [
+                    1. + f32::from(n.to_le_bytes()[0] & 7) / 10.,
+                    90.,
+                    95.,
+                    80.,
+                    30.,
+                    700.,
+                    13.8,
+                    1.,
+                ],
+                n.strict_mul(2000),
+            )) {
+                return Err("scene sample rejected".to_owned());
+            }
         }
         let snapshot = model.snapshot();
         let scene = DashboardScene {
             readings: None,
             layout: Layout::new(&config, 1, false),
             measurements: &snapshot,
-            now_ms: 118000,
-            status: dashboard_host_validation::vehicle_status::VehicleStatus::Demo,
+            now_ms: 118_000,
+            status: VehicleStatus::Demo,
             blink_on: false,
             boost_psi: false,
             fps_mode: FpsMode::Combined,
@@ -394,31 +366,206 @@ fn orientation(c: &mut Series<'_, Criterion>) {
         };
         let mut frame = AlignedFrame::boxed();
         let mut cache = DashboardCache::new();
-        group.bench_function(format!("{geometry:?}/full"), |b| {
-            b.iter(|| {
+        group.bench_function(format!("{geometry:?}/full"), |bencher| {
+            bencher.iter(|| {
                 scene.draw_full(&mut St7789Renderer::with_geometry(&mut frame.0, geometry));
                 black_box(&frame.0).as_ptr()
-            })
+            });
         });
-        assert!(
-            cache
-                .draw(&mut St7789Renderer::with_geometry(&mut frame.0, geometry), 0, &scene)
-                .clear,
-            "first render initializes the frame"
-        );
-        group.bench_function(format!("{geometry:?}/retained_idle"), |b| {
-            b.iter(|| black_box(cache.draw(&mut St7789Renderer::with_geometry(&mut frame.0, geometry), 0, &scene)))
+        if !(cache
+            .draw(&mut St7789Renderer::with_geometry(&mut frame.0, geometry), 0, &scene)
+            .clear)
+        {
+            return Err("initial render did not initialize the frame".to_owned());
+        }
+        group.bench_function(format!("{geometry:?}/retained_idle"), |bencher| {
+            bencher
+                .iter(|| black_box(cache.draw(&mut St7789Renderer::with_geometry(&mut frame.0, geometry), 0, &scene)));
         });
-        group.bench_function(format!("{geometry:?}/one_cell"), |b| {
-            b.iter(|| {
+        group.bench_function(format!("{geometry:?}/one_cell"), |bencher| {
+            bencher.iter(|| {
                 scene.draw_cell(&mut St7789Renderer::with_geometry(&mut frame.0, geometry), 7);
                 black_box(&frame.0).as_ptr()
-            })
+            });
         });
     }
-    let (_, entries) = group.parts();
-    names.extend(entries.drain(..).map(|name| format!("orientation/{name}")));
-    if let Some(owner) = live {
+    let entries = take(group.parts().1);
+    drop(group);
+    names.extend(entries.into_iter().map(|name| format!("orientation/{name}")));
+    if let Some(owner) = live.take() {
         owner.finish();
+    }
+    drop(live);
+    Ok(())
+}
+
+/// Set gauge kind and choose the two wide widgets or all eight default widgets.
+///
+/// # Errors
+/// Invalid widget placement, bands or failed validation prevent the workload.
+fn gauge_config(
+    kind: GaugeKind,
+    wide: bool,
+) -> Result<ValidatedConfig, String> {
+    let mut draft = default_config();
+    if wide {
+        draft.widgets.clear();
+        for (slot, channel) in [Channel::Lambda, Channel::Egt].into_iter().enumerate() {
+            let mut widget = default_widget(
+                channel,
+                u16::try_from(slot).checked()?.strict_add(1),
+                1,
+                Placement {
+                    column: u8::try_from(slot).checked()?.strict_mul(2),
+                    row: 0,
+                    span: Span::TwoByTwo,
+                },
+            );
+            widget.display.average = true;
+            widget.display.extrema = true;
+            draft.widgets.push(widget).checked()?;
+        }
+    }
+    for widget in &mut draft.widgets {
+        widget.gauge.kind = kind;
+        widget.gauge.expand = !kind.is_numeric();
+    }
+    validate(draft).checked()
+}
+
+/// Configure eight fixed-range smoothed gauges with three adjacent colored bands.
+///
+/// # Errors
+/// Invalid widget placement, bands or failed validation prevent the workload.
+fn advanced_config(kind: GaugeKind) -> Result<ValidatedConfig, String> {
+    let mut raw = default_config();
+    for w in &mut raw.widgets {
+        w.gauge.kind = kind;
+        w.gauge.expand = false;
+        w.display.decimals = 0;
+        w.display.extrema = false;
+        w.display.average = false;
+        w.display.graph = false;
+        w.display.trend = false.into();
+        w.advanced.smoothing_ms = 5000;
+        w.advanced.peak_mode = PeakSelection::Off;
+        let (lo, hi) = (w.gauge.min, w.gauge.max);
+        let one = lo + (hi - lo) / 3.;
+        let two = lo + (hi - lo) * 2. / 3.;
+        w.advanced
+            .set_bands(&[
+                Band::new(lo, one, Color(0x07E0), "LOW").checked()?,
+                Band::new(one, two, Color(0x07FF), "MID").checked()?,
+                Band::new(two, hi, Color(0xF81F), "HIGH").checked()?,
+            ])
+            .checked()?;
+    }
+    validate(raw).checked()
+}
+
+/// Seed all gauge variants with sixty two-second samples.
+///
+/// # Errors
+/// Reports a rejected sample before a scene is built.
+fn gauge_history(config: &ValidatedConfig) -> Result<AcquisitionModel<&ValidatedConfig>, String> {
+    let mut model = AcquisitionModel::demo_configured(config);
+    for n in 0_u64..60 {
+        let wave = f32::from(n.to_le_bytes()[0] & 7);
+        if !(model.ingest_batch(
+            [
+                1.0 + wave / 10.0,
+                80.0 + wave,
+                90.0,
+                75.0,
+                30.0,
+                wave.mul_add(10.0, 700.0),
+                13.8,
+                0.8,
+            ],
+            n.strict_mul(2000),
+        )) {
+            return Err("scene sample rejected".to_owned());
+        }
+    }
+    Ok(model)
+}
+
+/// Warm both buffers and compare each initial repaint with the full reference.
+///
+/// # Errors
+/// A missing clear or any pixel mismatch prevents registration.
+fn gauge_frames(scene: &DashboardScene<'_>) -> Result<([Box<AlignedFrame>; 2], DashboardCache), String> {
+    let mut reference = AlignedFrame::boxed();
+    let mut frames = [AlignedFrame::boxed(), AlignedFrame::boxed()];
+    let mut cache = DashboardCache::new();
+    scene.draw_full(&mut St7789Renderer::new(&mut reference.0));
+    for (slot, frame) in frames.iter_mut().enumerate() {
+        if !(cache.draw(&mut St7789Renderer::new(&mut frame.0), slot, scene).clear) {
+            return Err("initial render did not initialize the frame".to_owned());
+        }
+        compare(&(frame.0), &(reference.0), "full and retained pixels agree")?;
+    }
+    Ok((frames, cache))
+}
+
+/// Replay sixty two-second samples for the static or reconstructed graph.
+///
+/// # Panics
+/// The demo model must accept every graph sample.
+fn graph_snapshot(config: &ValidatedConfig) -> DashboardSnapshot {
+    let mut model = AcquisitionModel::demo_configured(config);
+    for n in 0_u64..60 {
+        assert!(
+            model.ingest_batch([1., 80., 90., 75., 30., 700., 13.8, 0.9], n.strict_mul(2000)),
+            "graph sample accepted"
+        );
+    }
+    model.snapshot()
+}
+
+/// Prepare smoothing state, both independent buffers and the initial retained cache.
+///
+/// # Panics
+/// The first update must clear both physical buffers.
+fn warm_filters(
+    config: &ValidatedConfig,
+    before: &DashboardSnapshot,
+    initial: &DashboardScene<'_>,
+) -> (PresentationState, DashboardCache, [Box<AlignedFrame>; 2]) {
+    let mut state = PresentationState::new();
+    let readings = state.prepare(config, before, 1, 0, false);
+    let scene = DashboardScene {
+        readings: Some(&readings),
+        ..*initial
+    };
+    let mut frames = [AlignedFrame::boxed(), AlignedFrame::boxed()];
+    let mut cache = DashboardCache::new();
+    for (slot, frame) in frames.iter_mut().enumerate() {
+        assert!(
+            cache.draw(&mut St7789Renderer::new(&mut frame.0), slot, &scene).clear,
+            "first render initializes the frame"
+        );
+    }
+    (state, cache, frames)
+}
+
+/// Bind view one to the final two-second sample, with FPS hidden and all backgrounds black.
+fn gauge_scene<'source>(
+    config: &'source ValidatedConfig,
+    snapshot: &'source DashboardSnapshot,
+) -> DashboardScene<'source> {
+    DashboardScene {
+        readings: None,
+        layout: Layout::new(config, 1, false),
+        measurements: snapshot,
+        now_ms: 118_000,
+        status: VehicleStatus::Demo,
+        blink_on: false,
+        boost_psi: false,
+        fps_mode: FpsMode::Off,
+        fps_instant: 0.0,
+        fps_average: 0.0,
+        backgrounds: [colors::BLACK; 8],
+        overlay: None,
     }
 }
