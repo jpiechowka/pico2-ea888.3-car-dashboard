@@ -54,7 +54,10 @@ establish the build mode.
 The December checker verifies that configuration helpers, shared formatters
 and transport/benchmark markers have disjoint Thumb bodies in file-backed,
 executable flash. Missing sizes, conflicting aliases and unreviewed shapes
-fail admission. See the [cross-platform replay](../validation/strict-nightly-2026-12-27.md#cross-platform-image-admission).
+fail admission. The acquisition snapshot wrapper must emit once. Its two
+reviewed placements require the same 10-byte load and tail branch to the
+matching shared state implementation. The program-owned placement must
+match the publishing crate identity. See the [cross-platform replay](../validation/strict-nightly-2026-12-27.md#cross-platform-image-admission).
 
 For the earlier schema 7 family the gate counts the popup selector decoder under AdvancedDisplay and
 its serializer under Widget and canonical comparison. `Readout::compatible_widget`

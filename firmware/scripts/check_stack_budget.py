@@ -175,6 +175,52 @@ def startup_frames(functions: FunctionTable, sizes: FrameSizes) -> tuple[set[str
 _ELEMENT = "_RINvYINtNtNtCs_8postcard2de12deserializer9SeqAccessNtNtB8_7flavors5SliceENtNtCs_10serde_core2de9SeqAccess12next_element"
 _FIELD = "_RINvXs5_NtNtCs_8postcard3ser10serializerQINtB6_10SerializerNtNtCs_16dashboard_config5codec7CompareENtNtCs_10serde_core3ser15SerializeStruct15serialize_field"
 _NEXT = "_RINvNtNtCs_16dashboard_config5codec15decode_in_place4next"
+# Rust v0 places the same borrowed snapshot specialization in either the
+# defining crate (back-reference B7_) or the pico2 codegen unit. Require
+# one identity after normalization and inspect its actual tail at admission.
+_SNAPSHOT_BASE = "_RNvMs8_NtCs_14dashboard_core11acquisitionINtB5_16AcquisitionOwnerRNtNtCs_16dashboard_config8validate15ValidatedConfigE8snapshot"
+_SNAPSHOT_OWNER = re.compile(
+    r"_RNvMs8_NtCs([A-Za-z0-9]+)_14dashboard_core11acquisitionINtB5_16AcquisitionOwner"
+    r"RNtNtCs[A-Za-z0-9]+_16dashboard_config8validate15ValidatedConfigE8snapshot"
+    r"(?:B7_|Cs([A-Za-z0-9]+)_5pico2)"
+)
+_STATE_SNAPSHOT = "16AcquisitionState8snapshot"
+
+
+def _check_snapshot_tail(elf: InspectableImage, sizes: FrameSizes) -> None:
+    """Check the exact Thumb load and direct tail to the same core crate's state snapshot."""
+    owners = [name for name in elf.functions if "AcquisitionOwner" in name and "8snapshot" in name]
+    require(len(owners) == 1, "missing or ambiguous owner snapshot")
+    owner = owners[0]
+    match = _SNAPSHOT_OWNER.fullmatch(owner)
+    if match is None:
+        raise AssertionError("unreviewed snapshot owner")
+    if match[2] is not None:
+        publisher = f"_RNvNtNtCs{match[2]}_5pico25tasks11acquisition16publish_snapshot"
+        require(publisher in elf.functions, "snapshot emitter differs from its publisher")
+    target = f"_RNvMs4_NtCs{match[1]}_14dashboard_core11acquisitionNtB5_{_STATE_SNAPSHOT}"
+    require(target in elf.functions, "missing matching state snapshot")
+    source, length, _ = elf.functions[owner]
+    destination, body, _ = elf.functions[target]
+    require(
+        source & 1
+        and destination & 1
+        and (length, sizes.get(source & ~1)) == (10, 0)
+        and (body, sizes.get(destination & ~1)) == (2174, 4208),
+        "snapshot body or stack metadata changed",
+    )
+    # B.W T4 at offset 6 uses PC = source + 10. Thumb bits cancel.
+    # Within this 2 MiB flash layout the signed displacement fits 22 bits,
+    # so both encoded J bits must be one, for either sign of S:I1:I2.
+    delta = destination - source - 10
+    require(-(1 << 21) <= delta < (1 << 21), "snapshot branch leaves the flash window")
+    branch = struct.pack("<HH", 0xF000 | ((delta >> 12) & 0x7FF), 0xB800 | ((delta >> 1) & 0x7FF))
+    require(
+        elf.function_bytes(owner) == bytes.fromhex("43f638728a58") + branch,
+        "changed snapshot load or branch target",
+    )
+
+
 _DECEMBER_CONFIG = frozenset(
     {
         "_RINvNtCs_4core9panicking13assert_failedINtNtB4_6result6ResultuNtNtCs_16dashboard_config8validate15ValidationErrorEBM_EB1d_",
@@ -182,7 +228,7 @@ _DECEMBER_CONFIG = frozenset(
         "_RINvNtCs_8postcard3ser21serialize_with_flavorNtNtCs_16dashboard_config5model6ConfigNtNtBW_5codec7CompareuEBW_",
         "_RINvXs_NtNtCs_8postcard3ser10serializerQINtB5_10SerializerNtNtCs_16dashboard_config5codec7CompareENtNtCs_10serde_core3ser10Serializer25serialize_newtype_variantNtNtB19_5model5BlendEB19_",
         "_RNvMs2_NtCs_16dashboard_config8validateNtB5_15ValidatedConfig12validate_ref",
-        "_RNvMs8_NtCs_14dashboard_core11acquisitionINtB5_16AcquisitionOwnerRNtNtCs_16dashboard_config8validate15ValidatedConfigE8snapshotB7_",
+        _SNAPSHOT_BASE + "B7_",
         "_RNvMs_NtNtCs_16dashboard_config8validate4slotNtB4_10ConfigSlot12load_at_boot",
         "_RNvNtCs_16dashboard_config13startup_asset10crc_update",
         "_RNvNtCs_16dashboard_config13startup_asset6u16_at",
@@ -309,7 +355,7 @@ _REVIEWED_OWNERS = {
     # The benchmark also links the fixture and batch functions. The u8
     # formatter can be emitted in trouble-host, but its body/frame are fixed.
     "ble-bench": {"pcpp", "pppp", "prpp"},
-    "longan-rx12": {"dcdc", "dddd", "pppc", "pcpc"},
+    "longan-rx12": {"dcdc", "dddd", "pppc", "pcpc", "pppd"},
     "local": {"pppd", "pcpd", "dcdd", "dddd"},
 }
 
@@ -357,6 +403,8 @@ def _check_configuration_text(elf: InspectableImage) -> None:
             _BATCH in name
             or _BLE_TASK in name
             or _LONGAN_PORT in name
+            or _STATE_SNAPSHOT in name
+            or "5pico25tasks11acquisition16publish_snapshot" in name
             or _PRIMITIVE_TAG.search(name)
             or "dashboard_config" in name
             or "9from_utf8" in name
@@ -423,6 +471,8 @@ def _december_configuration_frames(
     for name, (entry, length, _) in functions.items():
         primitive = _PRIMITIVE_TAG.search(name)
         identity = re.sub(r"Cs[A-Za-z0-9]+_", "Cs_", name)
+        if identity == _SNAPSHOT_BASE + "Cs_5pico2":
+            identity = _SNAPSHOT_BASE + "B7_"
         shared_name = identity.split(".", 1)[0]
         if (
             not primitive
@@ -1055,6 +1105,8 @@ def check(elf: InspectableImage, headroom: int, source_context: object = None) -
                 "stack metadata overlaps a LOAD segment",
             )
     sizes = frames(elf.section_bytes(".stack_sizes"))
+    if _current_validator(elf.functions):
+        _check_snapshot_tail(elf, sizes)
 
     def selected(predicate: Callable[[str], bool], required: bool = False) -> int:
         matches = {elf.functions[name][0] & ~1 for name in elf.functions if predicate(name)}

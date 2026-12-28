@@ -176,6 +176,7 @@ class StackBudget(unittest.TestCase):
             (radio, "pcpp"),
             (radio, "dddd"),
             (radio, "dcdd"),
+            (longan, "pppd"),
             (longan, "pppc"),
             (longan, "pcpc"),
             (longan, "dcdc"),
@@ -301,6 +302,78 @@ class StackBudget(unittest.TestCase):
             self.add_primitive_formatters(other, sizes, owners)
             with self.assertRaisesRegex(AssertionError, "unreviewed or missing ble-obd"):
                 configuration_frames(other, sizes, context=ordinary)
+
+    def test_december_owner_snapshot_is_unique_in_either_emitting_crate(self) -> None:
+        """A linker may move the wrapper into pico2, but never drop or duplicate it."""
+        functions, sizes = self.december_fixture()
+        original = next(name for name in functions if "AcquisitionOwner" in name)
+        record = functions.pop(original)
+        alternate = original.removesuffix("B7_") + "CsExample_5pico2"
+        moved = functions | {alternate: record}
+        self.assertEqual(configuration_frames(moved, sizes), 5048)
+        for suffix in ("CsExample_5pico2.1", "CsExample_5other", "B8_"):
+            with self.assertRaises(AssertionError):
+                configuration_frames(
+                    functions | {original.removesuffix("B7_") + suffix: record}, sizes
+                )
+        with self.assertRaises(AssertionError):
+            configuration_frames(moved | {original: (0x31000001, 10, 1)}, sizes | {0x31000000: 0})
+
+    def test_december_snapshot_tail_uses_exact_state_and_not_a_linking_call(self) -> None:
+        """Preserve the 10-byte load and B.W, including its resolved target after relocation."""
+        from image_test_support import ImageFixture
+        from check_stack_budget import _check_snapshot_tail
+
+        functions, _ = self.december_fixture()
+        original = next(name for name in functions if "AcquisitionOwner" in name)
+        core = original.split("_14dashboard_core", 1)[0].split("_NtCs", 1)[1]
+        state = f"_RNvMs4_NtCs{core}_14dashboard_core11acquisitionNtB5_16AcquisitionState8snapshot"
+        base = 0x10000000
+        for suffix, displacement, branch in (
+            ("B7_", 2, "00f001b8"),
+            ("CsExample_5pico2", 0x29196, "29f0cbb8"),
+        ):
+            name = original.removesuffix("B7_") + suffix
+            destination = base + 10 + displacement
+            size = destination - base + 2174
+            text = (1, 1, 6, base, 0, size, 0, 0, 8, 0)
+            code = bytes.fromhex("43f638728a58" + branch)
+            image = ImageFixture(
+                data=code + bytes(size - 10),
+                sections=[text],
+                functions={name: (base | 1, 10, 0), state: (destination | 1, 2174, 0)},
+            )
+            publish = "_RNvNtNtCsExample_5pico25tasks11acquisition16publish_snapshot"
+            image.functions[publish] = (base + size + 1, 4, 0)
+            sizes = {base: 0, destination: 4208}
+            _check_snapshot_tail(image, sizes)
+            if suffix.startswith("Cs"):
+                impostor = name.replace("CsExample_", "CsWrong_")
+                image.functions[impostor] = image.functions.pop(name)
+                with self.assertRaisesRegex(AssertionError, "publisher"):
+                    _check_snapshot_tail(image, sizes)
+                image.functions[name] = image.functions.pop(impostor)
+            for offset in range(10):
+                for bit in range(8):
+                    changed = bytearray(code)
+                    changed[offset] ^= 1 << bit
+                    image.data = bytes(changed) + bytes(size - 10)
+                    with self.subTest(offset=offset, bit=bit), self.assertRaises(AssertionError):
+                        _check_snapshot_tail(image, sizes)
+            image.data = code + bytes(size - 10)
+            for invalid in ({base: 4}, {destination: 4204}):
+                with self.assertRaises(AssertionError):
+                    _check_snapshot_tail(image, sizes | invalid)
+            for label in (name, state):
+                entry, length, section = image.functions[label]
+                for bad in ((entry + 2, length, section), (entry, length - 2, section)):
+                    image.functions[label] = bad
+                    with self.assertRaises(AssertionError):
+                        _check_snapshot_tail(image, sizes)
+                image.functions[label] = (entry, length, section)
+            image.functions[state.replace(core, "Wrong")] = image.functions.pop(state)
+            with self.assertRaises(AssertionError):
+                _check_snapshot_tail(image, sizes)
 
     def test_stack_evidence_must_name_distinct_mapped_thumb_code(self) -> None:
         """A valid name and frame size cannot relocate code to metadata, data or another body."""
