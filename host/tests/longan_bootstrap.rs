@@ -12,205 +12,266 @@
 #![doc(test(attr(deny(warnings))))]
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Exact Longan mode-handshake boundary, UART completion fencing and bounded restart behavior.
-use dashboard_host_validation::diagnostics::bootstrap::{Bootstrap, Command, Error, Event, Status};
+#[cfg(test)]
+#[path = "../../crates/dashboard-config/tests/support/checks.rs"]
+pub mod checks;
+#[cfg(test)]
+mod tests {
+    //! Drive the production state transitions with synthetic input and compare each observation.
+    use dashboard_host_validation::diagnostics::bootstrap::{Bootstrap, Command, Error, Event, Status};
 
-/// Exact expected setting-mode banner, including CRLF terminator.
-const SETTING: &[u8] = b"ENTER INTO SETTING MODE\r\n";
-/// Exact AT acknowledgment, with no optional whitespace or echo.
-const OK: &[u8] = b"OK\r\n";
-/// Exact quit acknowledgment plus data-mode banner that establishes the RX12 boundary.
-const DATA: &[u8] = b"OK\r\nENTER DATA MODE\r\n";
+    use super::checks::{Checked as _, check, check_eq};
 
-/// Polls `boot` at milliseconds `now`, checks exact `expected` command bytes
-/// and one-shot issuance, then returns the command/token. Panics on fixture mismatch.
-fn command(
-    boot: &mut Bootstrap,
-    now: u64,
-    expected: &[u8],
-) -> Command {
-    let command = boot.poll(now).unwrap().unwrap();
-    assert_eq!(command.bytes, expected);
-    assert!(boot.poll(now).unwrap().is_none());
-    command
-}
-/// Feeds `bytes` into `boot` at milliseconds `now` and returns the final event.
-/// Panics on parser error or a nonfinal event before the final supplied byte.
-fn reply(
-    boot: &mut Bootstrap,
-    bytes: &[u8],
-    now: u64,
-) -> Event {
-    let mut last = Event::None;
-    for &byte in bytes {
-        assert_eq!(last, Event::None);
-        last = boot.receive(byte, now).unwrap();
+    /// Exact expected setting-mode banner, including CRLF terminator.
+    const SETTING: &[u8] = b"ENTER INTO SETTING MODE\r\n";
+    /// Exact AT acknowledgment, with no optional whitespace or echo.
+    const OK: &[u8] = b"OK\r\n";
+    /// Exact quit acknowledgment plus data-mode banner that establishes the RX12 boundary.
+    const DATA: &[u8] = b"OK\r\nENTER DATA MODE\r\n";
+
+    /// Polls `boot` at milliseconds `now`, checks exact `expected` command bytes
+    /// and one-shot issuance, then returns the command/token.
+    ///
+    /// # Errors
+    /// Reports a missing, repeated or unexpected command.
+    fn command(
+        boot: &mut Bootstrap,
+        now: u64,
+        expected: &[u8],
+    ) -> Result<Command, String> {
+        let command = boot.poll(now).checked()?.checked()?;
+        check_eq!(command.bytes, expected);
+        check!(boot.poll(now).checked()?.is_none());
+        Ok(command)
     }
-    last
-}
-/// Advances fresh `boot` through quiet escape and AT check using fixed 50..54ms
-/// timestamps; panics if command, UART acknowledgment or exact replies diverge.
-fn enter(boot: &mut Bootstrap) {
-    let tx = command(boot, 50, b"+++");
-    assert_eq!(boot.tx_completed(tx.token, 51), Ok(Event::None));
-    assert_eq!(reply(boot, SETTING, 52), Event::None);
-    let tx = command(boot, 52, b"AT\r\n");
-    assert_eq!(boot.tx_completed(tx.token, 53), Ok(Event::None));
-    assert_eq!(reply(boot, OK, 54), Event::None);
-}
+    /// Feeds `bytes` into `boot` at milliseconds `now` and returns the final event.
+    /// Reports a parser error or a nonfinal event before the final supplied byte.
+    ///
+    /// # Errors
+    /// Reports a parser error or premature event.
+    fn reply(
+        boot: &mut Bootstrap,
+        bytes: &[u8],
+        now: u64,
+    ) -> Result<Event, String> {
+        let mut last = Event::None;
+        for &byte in bytes {
+            check_eq!(last, Event::None);
+            last = boot.receive(byte, now).checked()?;
+        }
+        Ok(last)
+    }
+    /// Advances fresh `boot` through quiet escape and AT check using fixed 50..54ms
+    /// timestamps; reports an error if command, UART acknowledgment or exact replies diverge.
+    ///
+    /// # Errors
+    /// Reports the first failed escape or attention exchange.
+    fn enter(boot: &mut Bootstrap) -> Result<(), String> {
+        let tx = command(boot, 50, b"+++")?;
+        check_eq!(boot.tx_completed(tx.token, 51), Ok(Event::None));
+        check_eq!(reply(boot, SETTING, 52)?, Event::None);
+        let attention = command(boot, 52, b"AT\r\n")?;
+        check_eq!(boot.tx_completed(attention.token, 53), Ok(Event::None));
+        check_eq!(reply(boot, OK, 54)?, Event::None);
+        Ok(())
+    }
 
-/// Every banner split produces one boundary and leaves the following binary record byte-for-byte untouched.
-#[test]
-fn every_banner_split_and_binary_tail_preserves_the_exact_boundary() {
-    for split in 0..=DATA.len() {
-        let mut boot = Bootstrap::new(0);
-        enter(&mut boot);
-        let tx = command(&mut boot, 54, b"AT+Q\r\n");
-        assert_eq!(boot.tx_completed(tx.token, 55).unwrap(), Event::None);
-        let binary = [0, 0, 7, 0xE8, 3, 0x41, 5, 135, 0, 0, 0, 0];
-        let mut got = Vec::new();
-        let mut boundaries = 0;
-        for chunk in [&DATA[..split], &DATA[split..], &binary] {
-            for &byte in chunk {
-                if boot.status() == Status::Online {
-                    got.push(byte);
-                } else if boot.receive(byte, 56).unwrap() == Event::Boundary {
-                    boundaries += 1;
+    /// Every banner split produces one boundary and leaves the following binary record byte-for-byte untouched.
+    ///
+    /// # Errors
+    /// A split banner lost bytes or established the binary boundary more than once.
+    #[test]
+    fn every_banner_split_and_binary_tail_preserves_the_exact_boundary() -> Result<(), String> {
+        for split in 0..=DATA.len() {
+            let mut boot = Bootstrap::new(0);
+            enter(&mut boot)?;
+            let tx = command(&mut boot, 54, b"AT+Q\r\n")?;
+            check_eq!(boot.tx_completed(tx.token, 55).checked()?, Event::None);
+            let binary = [0, 0, 7, 0xE8, 3, 0x41, 5, 135, 0, 0, 0, 0];
+            let mut got = Vec::new();
+            let mut boundaries = 0_i32;
+            for chunk in [DATA.get(..split).checked()?, DATA.get(split..).checked()?, &binary] {
+                for &byte in chunk {
+                    if boot.status() == Status::Online {
+                        got.push(byte);
+                    } else {
+                        boundaries =
+                            boundaries.strict_add(i32::from(boot.receive(byte, 56).checked()? == Event::Boundary));
+                    }
                 }
             }
+            check_eq!(boundaries, 1_i32);
+            check_eq!(got, binary);
+            check!(boot.poll(10_000).checked()?.is_none());
         }
-        assert_eq!(boundaries, 1);
-        assert_eq!(got, binary);
-        assert!(boot.poll(10_000).unwrap().is_none());
+        Ok(())
     }
-}
 
-/// Traffic extends the quiet guard only within its total limit; quiet time alone never establishes record alignment.
-#[test]
-fn quiet_input_guard_is_bounded_and_never_establishes_a_record_boundary() {
-    let mut boot = Bootstrap::new(0);
-    for now in 0..50 {
-        assert!(boot.poll(now).unwrap().is_none());
-    }
-    assert_eq!(boot.receive(b'x', 49), Ok(Event::None));
-    assert!(boot.poll(98).unwrap().is_none());
-    let first = command(&mut boot, 99, b"+++");
-    assert_eq!(boot.tx_completed(first.token, 100), Ok(Event::None));
-    assert_ne!(boot.status(), Status::Online);
-
-    let mut busy = Bootstrap::new(0);
-    for now in 0..=1000 {
-        assert_eq!(busy.receive(b'x', now).unwrap(), Event::None);
-        assert!(busy.poll(now).unwrap().is_none());
-    }
-    assert_eq!(busy.poll(1001), Err(Error::QuietTimeout));
-    assert_eq!(busy.status(), Status::Fault(Error::QuietTimeout));
-}
-
-/// UART completion and reply deadlines are inclusive and cannot be extended by slowly arriving response bytes.
-#[test]
-fn transmit_and_reply_timeouts_have_fixed_inclusive_deadlines() {
-    let mut boot = Bootstrap::new(0);
-    let tx = command(&mut boot, 50, b"+++");
-    assert_eq!(boot.tx_completed(tx.token, 150), Ok(Event::None));
-    assert!(boot.poll(550).unwrap().is_none());
-    assert_eq!(boot.receive(b'E', 551), Err(Error::ReplyTimeout));
-
-    let mut boot = Bootstrap::new(0);
-    let tx = command(&mut boot, 50, b"+++");
-    assert_eq!(boot.tx_completed(tx.token, 151), Err(Error::TxTimeout));
-
-    let mut boot = Bootstrap::new(0);
-    let tx = command(&mut boot, 50, b"+++");
-    assert_eq!(boot.tx_completed(tx.token, 51).unwrap(), Event::None);
-    for (i, &byte) in SETTING.iter().enumerate() {
-        if i + 1 == SETTING.len() {
-            assert_eq!(boot.receive(byte, 551), Err(Error::ReplyTimeout));
-        } else {
-            assert_eq!(boot.receive(byte, 60 + i as u64 * 20).unwrap(), Event::None);
+    /// Traffic extends the quiet guard only within its total limit; quiet time alone never establishes record
+    /// alignment.
+    ///
+    /// # Errors
+    /// The quiet guard started early, ran indefinitely or accepted a false boundary.
+    #[test]
+    fn quiet_input_guard_is_bounded_and_never_establishes_a_record_boundary() -> Result<(), String> {
+        let mut boot = Bootstrap::new(0);
+        for now in 0..50 {
+            check!(boot.poll(now).checked()?.is_none());
         }
+        check_eq!(boot.receive(b'x', 49), Ok(Event::None));
+        check!(boot.poll(98).checked()?.is_none());
+        let first = command(&mut boot, 99, b"+++")?;
+        check_eq!(boot.tx_completed(first.token, 100), Ok(Event::None));
+        check!(boot.status() != Status::Online);
+
+        let mut busy = Bootstrap::new(0);
+        for now in 0..=1000 {
+            check_eq!(busy.receive(b'x', now).checked()?, Event::None);
+            check!(busy.poll(now).checked()?.is_none());
+        }
+        check_eq!(busy.poll(1001), Err(Error::QuietTimeout));
+        check_eq!(busy.status(), Status::Fault(Error::QuietTimeout));
+        Ok(())
     }
-}
 
-/// Every corrupted banner byte and unsolicited extra response fails closed with a latched bootstrap fault.
-#[test]
-fn every_changed_reply_byte_and_extra_response_fail_closed() {
-    for position in 0..SETTING.len() {
+    /// UART completion and reply deadlines are inclusive and cannot be extended by slowly arriving response bytes.
+    ///
+    /// # Errors
+    /// A command or response completed outside its fixed inclusive deadline.
+    #[test]
+    fn transmit_and_reply_timeouts_have_fixed_inclusive_deadlines() -> Result<(), String> {
         let mut boot = Bootstrap::new(0);
-        let tx = command(&mut boot, 50, b"+++");
-        assert_eq!(boot.tx_completed(tx.token, 51).unwrap(), Event::None);
-        assert_eq!(reply(&mut boot, &SETTING[..position], 52), Event::None);
-        assert_eq!(boot.receive(SETTING[position] ^ 1, 52), Err(Error::UnexpectedReply));
-        assert!(boot.poll(1000).is_err());
-    }
-    let mut boot = Bootstrap::new(0);
-    enter(&mut boot);
-    assert_eq!(boot.receive(b'O', 54), Err(Error::UnexpectedReply));
-}
+        let tx = command(&mut boot, 50, b"+++")?;
+        check_eq!(boot.tx_completed(tx.token, 150), Ok(Event::None));
+        check!(boot.poll(550).checked()?.is_none());
+        check_eq!(boot.receive(b'E', 551), Err(Error::ReplyTimeout));
 
-/// A complete response cannot replace its UART completion fence; an old command acknowledgment remains stale.
-#[test]
-fn delayed_uart_ack_cannot_be_replaced_by_a_complete_response() {
-    let mut boot = Bootstrap::new(0);
-    let tx = command(&mut boot, 50, b"+++");
-    assert_eq!(reply(&mut boot, SETTING, 51), Event::None);
-    assert!(boot.poll(51).unwrap().is_none());
-    assert_eq!(boot.tx_completed(tx.token, 52), Ok(Event::None));
-    let second = command(&mut boot, 52, b"AT\r\n");
-    assert_ne!(second.token, tx.token);
-    assert_eq!(boot.tx_completed(tx.token, 10_000), Err(Error::StaleTx));
-    assert!(boot.poll(52).unwrap().is_none());
-}
+        let mut expired = Bootstrap::new(0);
+        let expired_tx = command(&mut expired, 50, b"+++")?;
+        check_eq!(expired.tx_completed(expired_tx.token, 151), Err(Error::TxTimeout));
 
-/// Restart after discarded RX advances command identity, while clock reversal is terminal and cannot restart.
-#[test]
-fn discarded_restart_keeps_tokens_unique_and_clock_failure_is_terminal() {
-    let mut boot = Bootstrap::new(0);
-    let old = command(&mut boot, 50, b"+++");
-    boot.fault(Error::ReceiveLoss);
-    boot.restart_after_discard(100).unwrap();
-    let current = command(&mut boot, 150, b"+++");
-    assert_ne!(old.token, current.token);
-    assert_eq!(boot.tx_completed(old.token, 10_000), Err(Error::StaleTx));
-    assert_eq!(boot.tx_completed(current.token, 151), Ok(Event::None));
-    assert_eq!(boot.poll(150), Err(Error::Clock));
-    assert_eq!(boot.restart_after_discard(152), Err(Error::Clock));
-}
-
-/// Early final banner waits for matching UART completion and publishes the binary boundary exactly once.
-#[test]
-fn final_banner_before_uart_ack_cannot_publish_a_boundary_early_or_twice() {
-    let mut boot = Bootstrap::new(0);
-    enter(&mut boot);
-    let tx = command(&mut boot, 54, b"AT+Q\r\n");
-    assert_eq!(reply(&mut boot, DATA, 55), Event::None);
-    assert_ne!(boot.status(), Status::Online);
-    assert_eq!(boot.tx_completed(tx.token, 56), Ok(Event::Boundary));
-    assert_eq!(boot.tx_completed(tx.token, u64::MAX), Err(Error::StaleTx));
-    assert_eq!(boot.status(), Status::Online);
-    assert!(boot.poll(56).unwrap().is_none());
-}
-
-/// Every interrupted banner prefix is discarded on recovery; supplying only its old suffix cannot complete the new
-/// handshake.
-#[test]
-fn old_partial_banner_is_not_reused_after_loss() {
-    for at in 1..SETTING.len() {
-        let mut boot = Bootstrap::new(0);
-        let tx = command(&mut boot, 50, b"+++");
-        assert_eq!(boot.tx_completed(tx.token, 51).unwrap(), Event::None);
-        assert_eq!(reply(&mut boot, &SETTING[..at], 52), Event::None);
-        boot.fault(Error::ReceiveLoss);
-        boot.restart_after_discard(100).unwrap();
-        let tx = command(&mut boot, 150, b"+++");
-        assert_eq!(boot.tx_completed(tx.token, 151).unwrap(), Event::None);
-        // Even a suffix starting in 'E' eventually disagrees with the full banner.
-        let mut result = Ok(Event::None);
-        for &byte in SETTING[at..].iter().chain(b"\0") {
-            result = boot.receive(byte, 152);
-            if result.is_err() {
-                break;
+        let mut fragmented = Bootstrap::new(0);
+        let escape = command(&mut fragmented, 50, b"+++")?;
+        check_eq!(fragmented.tx_completed(escape.token, 51).checked()?, Event::None);
+        for (i, &byte) in SETTING.iter().enumerate() {
+            if i + 1 == SETTING.len() {
+                check_eq!(fragmented.receive(byte, 551), Err(Error::ReplyTimeout));
+            } else {
+                check_eq!(
+                    fragmented
+                        .receive(byte, 60_u64.strict_add(u64::try_from(i).checked()?.strict_mul(20)))
+                        .checked()?,
+                    Event::None
+                );
             }
         }
-        assert_eq!(result, Err(Error::UnexpectedReply));
+        Ok(())
+    }
+
+    /// Every corrupted banner byte and unsolicited extra response fails closed with a latched bootstrap fault.
+    ///
+    /// # Errors
+    /// A changed banner or unexpected response did not latch the expected failure.
+    #[test]
+    fn every_changed_reply_byte_and_extra_response_fail_closed() -> Result<(), String> {
+        for position in 0..SETTING.len() {
+            let mut boot = Bootstrap::new(0);
+            let tx = command(&mut boot, 50, b"+++")?;
+            check_eq!(boot.tx_completed(tx.token, 51).checked()?, Event::None);
+            check_eq!(reply(&mut boot, SETTING.get(..position).checked()?, 52)?, Event::None);
+            check_eq!(
+                boot.receive(*SETTING.get(position).checked()? ^ 1, 52),
+                Err(Error::UnexpectedReply)
+            );
+            check!(boot.poll(1000).is_err());
+        }
+        let mut boot = Bootstrap::new(0);
+        enter(&mut boot)?;
+        check_eq!(boot.receive(b'O', 54), Err(Error::UnexpectedReply));
+        Ok(())
+    }
+
+    /// A complete response cannot replace its UART completion fence; an old command acknowledgment remains stale.
+    ///
+    /// # Errors
+    /// A complete response bypassed the matching transmission acknowledgment.
+    #[test]
+    fn delayed_uart_ack_cannot_be_replaced_by_a_complete_response() -> Result<(), String> {
+        let mut boot = Bootstrap::new(0);
+        let tx = command(&mut boot, 50, b"+++")?;
+        check_eq!(reply(&mut boot, SETTING, 51)?, Event::None);
+        check!(boot.poll(51).checked()?.is_none());
+        check_eq!(boot.tx_completed(tx.token, 52), Ok(Event::None));
+        let second = command(&mut boot, 52, b"AT\r\n")?;
+        check!(second.token != tx.token);
+        check_eq!(boot.tx_completed(tx.token, 10_000), Err(Error::StaleTx));
+        check!(boot.poll(52).checked()?.is_none());
+        Ok(())
+    }
+
+    /// Restart after discarded RX advances command identity, while clock reversal is terminal and cannot restart.
+    ///
+    /// # Errors
+    /// A discarded generation remained usable or backward time permitted restart.
+    #[test]
+    fn discarded_restart_keeps_tokens_unique_and_clock_failure_is_terminal() -> Result<(), String> {
+        let mut boot = Bootstrap::new(0);
+        let old = command(&mut boot, 50, b"+++")?;
+        boot.fault(Error::ReceiveLoss);
+        boot.restart_after_discard(100).checked()?;
+        let current = command(&mut boot, 150, b"+++")?;
+        check!(old.token != current.token);
+        check_eq!(boot.tx_completed(old.token, 10_000), Err(Error::StaleTx));
+        check_eq!(boot.tx_completed(current.token, 151), Ok(Event::None));
+        check_eq!(boot.poll(150), Err(Error::Clock));
+        check_eq!(boot.restart_after_discard(152), Err(Error::Clock));
+        Ok(())
+    }
+
+    /// Early final banner waits for matching UART completion and publishes the binary boundary exactly once.
+    ///
+    /// # Errors
+    /// The final reply established a boundary before acknowledgment or published it twice.
+    #[test]
+    fn final_banner_before_uart_ack_cannot_publish_a_boundary_early_or_twice() -> Result<(), String> {
+        let mut boot = Bootstrap::new(0);
+        enter(&mut boot)?;
+        let tx = command(&mut boot, 54, b"AT+Q\r\n")?;
+        check_eq!(reply(&mut boot, DATA, 55)?, Event::None);
+        check!(boot.status() != Status::Online);
+        check_eq!(boot.tx_completed(tx.token, 56), Ok(Event::Boundary));
+        check_eq!(boot.tx_completed(tx.token, u64::MAX), Err(Error::StaleTx));
+        check_eq!(boot.status(), Status::Online);
+        check!(boot.poll(56).checked()?.is_none());
+        Ok(())
+    }
+
+    /// Every interrupted banner prefix is discarded on recovery; supplying only its old suffix cannot complete the new
+    /// handshake.
+    ///
+    /// # Errors
+    /// A partial reply from an old epoch completed the restarted handshake.
+    #[test]
+    fn old_partial_banner_is_not_reused_after_loss() -> Result<(), String> {
+        for at in 1..SETTING.len() {
+            let mut boot = Bootstrap::new(0);
+            let tx = command(&mut boot, 50, b"+++")?;
+            check_eq!(boot.tx_completed(tx.token, 51).checked()?, Event::None);
+            check_eq!(reply(&mut boot, SETTING.get(..at).checked()?, 52)?, Event::None);
+            boot.fault(Error::ReceiveLoss);
+            boot.restart_after_discard(100).checked()?;
+            let restarted = command(&mut boot, 150, b"+++")?;
+            check_eq!(boot.tx_completed(restarted.token, 151).checked()?, Event::None);
+            // Even a suffix starting in 'E' eventually disagrees with the full banner.
+            let mut result = Ok(Event::None);
+            for &byte in SETTING.get(at..).checked()?.iter().chain(b"\0") {
+                result = boot.receive(byte, 152);
+                if result.is_err() {
+                    break;
+                }
+            }
+            check_eq!(result, Err(Error::UnexpectedReply));
+        }
+        Ok(())
     }
 }

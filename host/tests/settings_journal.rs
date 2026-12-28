@@ -12,331 +12,428 @@
 #![doc(test(attr(deny(warnings))))]
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Two-sector settings journal fault injection, commit integrity and unknown-format preservation.
-use dashboard_host_validation::render::FpsMode;
-use dashboard_host_validation::settings::{self, Error, PAGE_SIZE, SECTOR_SIZE, STORAGE_SIZE, Settings, Storage};
 
-/// Byte-addressable NOR model; partial-prefix/bit tests are software fault models, not electrical guarantees.
-#[derive(Clone)]
-struct Flash {
-    /// Reserved journal bytes, initially erased to 0xFF.
-    bytes: [u8; STORAGE_SIZE],
-    /// Zero-based next program/erase operation number; reads are counted separately.
-    operations: usize,
-    /// Optional failing operation and number of leading bytes changed before error.
-    cut: Option<(usize, usize)>,
-    /// Fail every read before modifying its destination.
-    read_error: bool,
-    /// Report program success without changing storage, exercising readback verification.
-    silent_write: bool,
-    /// Report erase success without changing storage, exercising erase verification.
-    silent_erase: bool,
-    /// Zero-based next read attempt number, including failed reads.
-    reads: usize,
-    /// Fail exactly this numbered read in addition to the global read-error flag.
-    fail_read: Option<usize>,
-}
-impl Flash {
-    /// Returns an erased journal with empty counters and all fault injection disabled.
-    fn blank() -> Self {
-        Self {
-            bytes: [255; STORAGE_SIZE],
-            operations: 0,
-            cut: None,
-            read_error: false,
-            silent_write: false,
-            silent_erase: false,
-            reads: 0,
-            fail_read: None,
+/// Shared assertions and checked extraction retain the caller and observed error.
+#[cfg(test)]
+#[path = "../../crates/dashboard-config/tests/support/checks.rs"]
+pub mod checks;
+
+#[cfg(test)]
+mod tests {
+    //! Check journal contents, generation or failure disposition against the recorded scenarios.
+    use dashboard_host_validation::render::FpsMode;
+    use dashboard_host_validation::settings::{self, Error, PAGE_SIZE, SECTOR_SIZE, STORAGE_SIZE, Settings, Storage};
+
+    use super::checks::{Checked as _, check, check_eq};
+
+    /// Byte-addressable NOR model; partial-prefix/bit tests are software fault models, not electrical guarantees.
+    #[derive(Clone)]
+    struct Flash {
+        /// Reserved journal bytes, initially erased to 0xFF.
+        bytes: [u8; STORAGE_SIZE],
+        /// Zero-based next program/erase operation number; reads are counted separately.
+        operations: usize,
+        /// Optional failing operation and number of leading bytes changed before error.
+        cut: Option<(usize, usize)>,
+        /// Fail every read before modifying its destination.
+        read_error: bool,
+        /// Report program success without changing storage, exercising readback verification.
+        silent_write: bool,
+        /// Report erase success without changing storage, exercising erase verification.
+        silent_erase: bool,
+        /// Zero-based next read attempt number, including failed reads.
+        reads: usize,
+        /// Fail exactly this numbered read in addition to the global read-error flag.
+        fail_read: Option<usize>,
+    }
+    impl Flash {
+        /// Returns an erased journal with empty counters and all fault injection disabled.
+        fn blank() -> Self {
+            Self {
+                bytes: [255; STORAGE_SIZE],
+                operations: 0,
+                cut: None,
+                read_error: false,
+                silent_write: false,
+                silent_erase: false,
+                reads: 0,
+                fail_read: None,
+            }
+        }
+
+        /// Borrow exactly the journal bytes at relative byte offset with the required alignment.
+        ///
+        /// # Panics
+        /// Invalid caller geometry is a fixture violation, separate from injected storage failure.
+        fn window(
+            bytes: &mut [u8],
+            offset: u32,
+            length: usize,
+            alignment: usize,
+        ) -> &mut [u8] {
+            let at = usize::try_from(offset).unwrap_or(usize::MAX);
+            assert!(at <= bytes.len(), "offset outside journal");
+            assert!(at.is_multiple_of(alignment), "unaligned journal offset {at}");
+            let tail = bytes.split_at_mut(at).1;
+            assert!(length <= tail.len(), "journal operation exceeds storage");
+            tail.split_at_mut(length).0
+        }
+
+        /// Reserve an erased full page even for an injected partial or silent write.
+        ///
+        /// # Panics
+        /// Rejects unaligned, escaping or previously programmed pages before NOR programming.
+        fn blank_page(
+            bytes: &mut [u8],
+            offset: u32,
+        ) -> &mut [u8] {
+            let page = Self::window(bytes, offset, PAGE_SIZE, PAGE_SIZE);
+            assert!(page.iter().all(|byte| *byte == 255), "page reprogrammed");
+            page
         }
     }
-}
-impl Storage for Flash {
-    /// Injected storage failure; the selected operation identifies its cause.
-    type Error = ();
+    impl Storage for Flash {
+        /// Injected storage failure; the selected operation identifies its cause.
+        type Error = ();
 
-    /// Copies bytes at journal-relative `offset` into `out`, counting the attempt.
-    /// Returns `Err(())` before copying on injected failure, otherwise `Ok(())`;
-    /// panics if the production caller supplies an escaping range.
-    fn read(
-        &mut self,
-        offset: u32,
-        out: &mut [u8],
-    ) -> Result<(), ()> {
-        let fail = self.read_error || self.fail_read == Some(self.reads);
-        self.reads += 1;
-        if fail {
-            return Err(());
+        /// Copies bytes at journal-relative `offset` into `out`, counting the attempt.
+        /// Returns `Err(())` before copying on injected failure, otherwise `Ok(())`;
+        /// panics if the production caller supplies an escaping range.
+        fn read(
+            &mut self,
+            offset: u32,
+            out: &mut [u8],
+        ) -> Result<(), ()> {
+            let fail = self.read_error || self.fail_read == Some(self.reads);
+            self.reads = self.reads.strict_add(1);
+            if fail {
+                return Err(());
+            }
+            out.copy_from_slice(Self::window(&mut self.bytes, offset, out.len(), 1));
+            Ok(())
         }
-        out.copy_from_slice(&self.bytes[offset as usize..offset as usize + out.len()]);
+
+        /// Programs `page` at journal-relative `offset` using NOR bitwise AND.
+        /// Returns an injected error after the configured prefix, or `Ok(())`, which
+        /// may deliberately hide a silent write. Counts every attempt; panics for
+        /// unaligned/out-of-range or previously programmed pages.
+        fn program(
+            &mut self,
+            offset: u32,
+            page: &[u8; PAGE_SIZE],
+        ) -> Result<(), ()> {
+            let destination = Self::blank_page(&mut self.bytes, offset);
+            let cut = self.cut.filter(|entry| entry.0 == self.operations).map(|entry| entry.1);
+            self.operations = self.operations.strict_add(1);
+            if !self.silent_write {
+                for (stored, byte) in destination.iter_mut().take(cut.unwrap_or(PAGE_SIZE)).zip(page) {
+                    *stored &= *byte;
+                }
+            }
+            if cut.is_some() { Err(()) } else { Ok(()) }
+        }
+
+        /// Erases one sector at journal-relative `offset`; counts the attempt.
+        /// Returns an injected error after its prefix, otherwise `Ok(())` even when
+        /// silent erase is enabled. Panics for unaligned or escaping ranges.
+        fn erase(
+            &mut self,
+            offset: u32,
+        ) -> Result<(), ()> {
+            let sector = Self::window(&mut self.bytes, offset, SECTOR_SIZE, SECTOR_SIZE);
+            let cut = self.cut.filter(|entry| entry.0 == self.operations).map(|entry| entry.1);
+            self.operations = self.operations.strict_add(1);
+            if !self.silent_erase {
+                sector
+                    .split_at_mut(cut.unwrap_or(SECTOR_SIZE).min(SECTOR_SIZE))
+                    .0
+                    .fill(255);
+            }
+            if cut.is_some() { Err(()) } else { Ok(()) }
+        }
+    }
+    /// Returns deterministic valid settings from `n`: brightness modulo 101, restore 75%,
+    /// odd values select PSI and FPS is Combined; every u8 input is admitted.
+    ///
+    /// # Errors
+    /// Reports a rejected synthetic brightness or restore setting.
+    fn choice(n: u8) -> Result<Settings, String> {
+        Settings::new(n.rem_euclid(101), 75, !n.is_multiple_of(2), FpsMode::Combined).checked()
+    }
+
+    /// Checks standard CRC vectors, every byte-valued brightness boundary and durable default preferences.
+    ///
+    /// # Panics
+    /// A CRC vector, brightness boundary or default preference differs from its expected value.
+    #[test]
+    fn settings_ranges_default_and_crc_check_vector() {
+        assert_eq!(settings::crc32(b"123456789"), 0xCBF4_3926);
+        assert_eq!(settings::crc32(b""), 0);
+        for byte in 0..=255 {
+            assert_eq!(Settings::new(byte, 100, false, FpsMode::Off).is_some(), byte <= 100);
+            assert_eq!(
+                Settings::new(0, byte, false, FpsMode::Off).is_some(),
+                (1..=100).contains(&byte)
+            );
+        }
+        assert_eq!(Settings::default().brightness(), 100);
+        assert_eq!(Settings::default().restore_brightness(), 100);
+        assert!(!Settings::default().boost_psi());
+        assert_eq!(Settings::default().fps(), FpsMode::Off);
+    }
+
+    /// Blank load, repeated unchanged saves and multiple sector rollovers preserve monotonic committed generation.
+    ///
+    /// # Errors
+    /// The newest generation differs after rollover or a redundant save modifies storage.
+    #[test]
+    fn blank_roundtrip_unchanged_and_multi_sector_rollovers() -> Result<(), String> {
+        let mut flash = Flash::blank();
+        check_eq!(settings::load(&mut flash).checked()?.latest(), None);
+        for n in 1..=45 {
+            let record = settings::save(&mut flash, choice(n)?).checked()?;
+            check_eq!(record.generation, u64::from(n));
+            check_eq!(settings::load(&mut flash).checked()?.latest(), Some(record));
+            let operations = flash.operations;
+            check_eq!(settings::save(&mut flash, choice(n)?).checked()?, record);
+            check_eq!(flash.operations, operations, "unchanged settings wrote flash");
+        }
         Ok(())
     }
 
-    /// Programs page `data` at journal-relative `offset` using NOR bitwise AND.
-    /// Returns an injected error after the configured prefix, or `Ok(())`, which
-    /// may deliberately hide a silent write. Counts every attempt; panics for
-    /// unaligned/out-of-range or previously programmed pages.
-    fn program(
-        &mut self,
-        offset: u32,
-        data: &[u8; PAGE_SIZE],
-    ) -> Result<(), ()> {
-        assert!((offset as usize).is_multiple_of(PAGE_SIZE));
-        let at = offset as usize;
-        assert!(
-            self.bytes[at..at + PAGE_SIZE].iter().all(|b| *b == 255),
-            "page reprogrammed"
-        );
-        let cut = self.cut.filter(|(op, _)| *op == self.operations).map(|(_, n)| n);
-        self.operations += 1;
-        if !self.silent_write {
-            for (a, b) in self.bytes[at..at + cut.unwrap_or(PAGE_SIZE).min(PAGE_SIZE)]
-                .iter_mut()
-                .zip(data)
-            {
-                *a &= *b;
+    /// Every data/commit-page cut leaves either the prior record or a fully committed successor and allows later
+    /// recovery.
+    ///
+    /// # Errors
+    /// A torn page produced a partial record or blocked the next complete save.
+    #[test]
+    fn every_page_cut_preserves_previous_or_fully_committed_new_record() -> Result<(), String> {
+        let mut base = Flash::blank();
+        let previous = settings::save(&mut base, choice(1)?).checked()?;
+        for operation in 0..2 {
+            for byte in 0..=PAGE_SIZE {
+                let mut flash = base.clone();
+                flash.operations = 0;
+                flash.cut = Some((operation, byte));
+                check_eq!(
+                    settings::save(&mut flash, choice(2)?),
+                    Err(Error::Storage(())),
+                    "operation={operation} byte={byte}"
+                );
+                let latest = settings::load(&mut flash).checked()?.latest().checked()?;
+                check!(latest == previous || (latest.generation == 2 && latest.settings == choice(2)?));
+                flash.cut = None;
+                let recovered = settings::save(&mut flash, choice(3)?).checked()?;
+                check_eq!(recovered.settings, choice(3)?);
+                check_eq!(recovered.generation, latest.generation + 1);
             }
         }
-        if cut.is_some() { Err(()) } else { Ok(()) }
+        Ok(())
     }
 
-    /// Erases one sector at journal-relative `offset`; counts the attempt.
-    /// Returns an injected error after its prefix, otherwise `Ok(())` even when
-    /// silent erase is enabled. Panics for unaligned or escaping ranges.
-    fn erase(
-        &mut self,
-        offset: u32,
-    ) -> Result<(), ()> {
-        assert!((offset as usize).is_multiple_of(SECTOR_SIZE));
-        let cut = self.cut.filter(|(op, _)| *op == self.operations).map(|(_, n)| n);
-        self.operations += 1;
-        if !self.silent_erase {
-            self.bytes[offset as usize..offset as usize + cut.unwrap_or(SECTOR_SIZE).min(SECTOR_SIZE)].fill(255);
+    /// Every erase-prefix failure during rollover preserves the newest record in the other sector.
+    ///
+    /// # Errors
+    /// The erase failed to surface an error or damaged the latest committed record.
+    #[test]
+    fn every_rollover_erase_cut_preserves_the_latest_other_sector() -> Result<(), String> {
+        let mut base = Flash::blank();
+        let mut previous = None;
+        for n in 1..=16 {
+            previous = Some(settings::save(&mut base, choice(n)?).checked()?);
         }
-        if cut.is_some() { Err(()) } else { Ok(()) }
-    }
-}
-/// Returns deterministic valid settings from `n`: brightness modulo 101, restore 75%,
-/// odd values select PSI and FPS is Combined; every u8 input is admitted.
-fn choice(n: u8) -> Settings { Settings::new(n % 101, 75, !n.is_multiple_of(2), FpsMode::Combined).unwrap() }
-
-/// Checks standard CRC vectors, every byte-valued brightness boundary and durable default preferences.
-#[test]
-fn settings_ranges_default_and_crc_check_vector() {
-    assert_eq!(settings::crc32(b"123456789"), 0xCBF43926);
-    assert_eq!(settings::crc32(b""), 0);
-    for b in 0..=255 {
-        assert_eq!(Settings::new(b, 100, false, FpsMode::Off).is_some(), b <= 100);
-        assert_eq!(
-            Settings::new(0, b, false, FpsMode::Off).is_some(),
-            (1..=100).contains(&b)
-        );
-    }
-    assert_eq!(Settings::default().brightness(), 100);
-    assert_eq!(Settings::default().restore_brightness(), 100);
-    assert!(!Settings::default().boost_psi());
-    assert_eq!(Settings::default().fps(), FpsMode::Off);
-}
-
-/// Blank load, repeated unchanged saves and multiple sector rollovers preserve monotonic committed generation.
-#[test]
-fn blank_roundtrip_unchanged_and_multi_sector_rollovers() {
-    let mut flash = Flash::blank();
-    assert_eq!(settings::load(&mut flash).unwrap().latest(), None);
-    for n in 1..=45 {
-        let record = settings::save(&mut flash, choice(n)).unwrap();
-        assert_eq!(record.generation, u64::from(n));
-        assert_eq!(settings::load(&mut flash).unwrap().latest(), Some(record));
-        let operations = flash.operations;
-        assert_eq!(settings::save(&mut flash, choice(n)).unwrap(), record);
-        assert_eq!(flash.operations, operations, "unchanged settings wrote flash");
-    }
-}
-
-/// Every data/commit-page cut leaves either the prior record or a fully committed successor and allows later recovery.
-#[test]
-fn every_page_cut_preserves_previous_or_fully_committed_new_record() {
-    let mut base = Flash::blank();
-    let previous = settings::save(&mut base, choice(1)).unwrap();
-    for operation in 0..2 {
-        for byte in 0..=PAGE_SIZE {
+        // Both banks have data. The seventeenth value must erase only the older one.
+        for byte in 0..=SECTOR_SIZE {
             let mut flash = base.clone();
             flash.operations = 0;
-            flash.cut = Some((operation, byte));
-            assert!(settings::save(&mut flash, choice(2)).is_err());
-            let latest = settings::load(&mut flash).unwrap().latest().unwrap();
-            assert!(latest == previous || (latest.generation == 2 && latest.settings == choice(2)));
-            flash.cut = None;
-            let recovered = settings::save(&mut flash, choice(3)).unwrap();
-            assert_eq!(recovered.settings, choice(3));
-            assert_eq!(recovered.generation, latest.generation + 1);
+            flash.cut = Some((0, byte));
+            check_eq!(
+                settings::save(&mut flash, choice(17)?),
+                Err(Error::Storage(())),
+                "erase prefix {byte}"
+            );
+            check_eq!(settings::load(&mut flash).checked()?.latest(), previous);
         }
+        Ok(())
     }
-}
 
-/// Every erase-prefix failure during rollover preserves the newest record in the other sector.
-#[test]
-fn every_rollover_erase_cut_preserves_the_latest_other_sector() {
-    let mut base = Flash::blank();
-    let mut previous = None;
-    for n in 1..=16 {
-        previous = Some(settings::save(&mut base, choice(n)).unwrap());
-    }
-    // Both banks have data. The seventeenth value must erase only the older one.
-    for byte in 0..=SECTOR_SIZE {
-        let mut flash = base.clone();
-        flash.operations = 0;
-        flash.cut = Some((0, byte));
-        assert!(settings::save(&mut flash, choice(17)).is_err());
-        assert_eq!(settings::load(&mut flash).unwrap().latest(), previous);
-    }
-}
-
-/// Flipping any bit of a newer data/commit pair rejects it and falls back to the prior valid record.
-#[test]
-fn every_single_corrupt_bit_in_a_record_pair_is_rejected() {
-    let mut base = Flash::blank();
-    assert_eq!(settings::save(&mut base, choice(1)).unwrap().settings, choice(1));
-    let previous = settings::load(&mut base).unwrap().latest();
-    assert_eq!(settings::save(&mut base, choice(2)).unwrap().settings, choice(2));
-    for byte in 512..1024 {
-        for bit in 0..8 {
-            let mut flash = base.clone();
-            flash.bytes[byte] ^= 1 << bit;
-            let scan = settings::load(&mut flash).unwrap();
-            assert_eq!(scan.latest(), previous, "byte {byte}, bit {bit}");
-            assert_eq!(scan.invalid_records(), 1);
+    /// Flipping any bit of a newer data/commit pair rejects it and falls back to the prior valid record.
+    ///
+    /// # Errors
+    /// A flipped bit escaped rejection or affected the older record.
+    #[test]
+    fn every_single_corrupt_bit_in_a_record_pair_is_rejected() -> Result<(), String> {
+        let mut base = Flash::blank();
+        check_eq!(settings::save(&mut base, choice(1)?).checked()?.settings, choice(1)?);
+        let previous = settings::load(&mut base).checked()?.latest();
+        check_eq!(settings::save(&mut base, choice(2)?).checked()?.settings, choice(2)?);
+        for byte in 512..1024 {
+            for bit in 0_i32..8_i32 {
+                let mut flash = base.clone();
+                *flash.bytes.get_mut(byte).checked()? ^= 1 << bit;
+                let scan = settings::load(&mut flash).checked()?;
+                check_eq!(scan.latest(), previous, "byte {byte}, bit {bit}");
+                check_eq!(scan.invalid_records(), 1);
+            }
         }
+        Ok(())
     }
-}
 
-/// Read failure prevents mutation; silent program/erase must fail verification instead of reporting successful
-/// persistence.
-#[test]
-fn read_errors_and_silent_program_or_erase_failures_never_report_saved() {
-    let mut flash = Flash::blank();
-    flash.read_error = true;
-    assert_eq!(settings::load(&mut flash), Err(Error::Storage(())));
-    assert_eq!(settings::save(&mut flash, choice(1)), Err(Error::Storage(())));
-    assert_eq!(flash.operations, 0);
-    flash.read_error = false;
-    flash.silent_write = true;
-    assert_eq!(settings::save(&mut flash, choice(1)), Err(Error::Readback));
-    flash.silent_write = false;
-    for n in 1..=16 {
-        assert_eq!(settings::save(&mut flash, choice(n)).unwrap().settings, choice(n));
+    /// Read failure prevents mutation; silent program/erase must fail verification instead of reporting successful
+    /// persistence.
+    ///
+    /// # Errors
+    /// A read error reached mutation or a silent storage failure was accepted.
+    #[test]
+    fn read_errors_and_silent_program_or_erase_failures_never_report_saved() -> Result<(), String> {
+        let mut flash = Flash::blank();
+        flash.read_error = true;
+        check_eq!(settings::load(&mut flash), Err(Error::Storage(())));
+        check_eq!(settings::save(&mut flash, choice(1)?), Err(Error::Storage(())));
+        check_eq!(flash.operations, 0);
+        flash.read_error = false;
+        flash.silent_write = true;
+        check_eq!(settings::save(&mut flash, choice(1)?), Err(Error::Readback));
+        flash.silent_write = false;
+        for n in 1..=16 {
+            check_eq!(settings::save(&mut flash, choice(n)?).checked()?.settings, choice(n)?);
+        }
+        let previous = settings::load(&mut flash).checked()?.latest();
+        flash.silent_erase = true;
+        check_eq!(settings::save(&mut flash, choice(17)?), Err(Error::Readback));
+        check_eq!(settings::load(&mut flash).checked()?.latest(), previous);
+        Ok(())
     }
-    let previous = settings::load(&mut flash).unwrap().latest();
-    flash.silent_erase = true;
-    assert_eq!(settings::save(&mut flash, choice(17)), Err(Error::Readback));
-    assert_eq!(settings::load(&mut flash).unwrap().latest(), previous);
-}
 
-/// Duplicate committed generations block writes as ambiguous; a wholly corrupt journal can start a new generation 1.
-#[test]
-fn duplicated_generation_blocks_mutation_and_all_corrupt_records_fall_back() {
-    let mut flash = Flash::blank();
-    assert_eq!(settings::save(&mut flash, choice(1)).unwrap().settings, choice(1));
-    flash.bytes.copy_within(0..512, 512);
-    assert_eq!(settings::load(&mut flash), Err(Error::Ambiguous));
-    let operations = flash.operations;
-    assert_eq!(settings::save(&mut flash, choice(2)), Err(Error::Ambiguous));
-    assert_eq!(flash.operations, operations);
-    flash.bytes.fill(0);
-    let scan = settings::load(&mut flash).unwrap();
-    assert_eq!(scan.latest(), None);
-    assert_eq!(scan.invalid_records(), 16);
-    assert_eq!(settings::save(&mut flash, choice(3)).unwrap().generation, 1);
-}
-
-/// Repairs the first data/commit envelope in `flash` after deliberate mutation,
-/// recomputing CRCs and copying generation/digest bindings so semantic guards
-/// are tested independently of accidental CRC failure.
-fn repair_envelope(flash: &mut Flash) {
-    let crc = settings::crc32(&flash.bytes[..252]);
-    flash.bytes[252..256].copy_from_slice(&crc.to_le_bytes());
-    flash.bytes.copy_within(8..16, 260);
-    flash.bytes[268..272].copy_from_slice(&crc.to_le_bytes());
-    let crc = settings::crc32(&flash.bytes[256..272]);
-    flash.bytes[272..276].copy_from_slice(&crc.to_le_bytes());
-}
-
-/// Structurally intact future schema/length records block writes; maximum generation cannot wrap and zero is invalid.
-#[test]
-fn unsupported_schema_and_length_block_saves_and_generation_never_wraps() {
-    let mut base = Flash::blank();
-    assert_eq!(settings::save(&mut base, choice(1)).unwrap().settings, choice(1));
-    let mut future = base.clone();
-    future.bytes[4..8].copy_from_slice(&[2, 0, 20, 0]);
-    future.bytes[24..36].fill(0xA5);
-    repair_envelope(&mut future);
-    assert_eq!(settings::load(&mut future), Err(Error::Unsupported));
-    assert_eq!(settings::save(&mut future, choice(2)), Err(Error::Unsupported));
-    assert_eq!(future.operations, base.operations);
-    for byte in [4, 5, 6, 7] {
-        let mut flash = base.clone();
-        flash.bytes[byte] ^= 1;
-        repair_envelope(&mut flash);
-        assert_eq!(settings::load(&mut flash), Err(Error::Unsupported));
-        assert_eq!(settings::save(&mut flash, choice(2)), Err(Error::Unsupported));
-        assert_eq!(flash.operations, base.operations);
+    /// Duplicate committed generations block writes as ambiguous; a wholly corrupt journal can start a new generation
+    /// 1.
+    ///
+    /// # Errors
+    /// An ambiguous generation admitted a save or a corrupt journal could not restart.
+    #[test]
+    fn duplicated_generation_blocks_mutation_and_all_corrupt_records_fall_back() -> Result<(), String> {
+        let mut flash = Flash::blank();
+        check_eq!(settings::save(&mut flash, choice(1)?).checked()?.settings, choice(1)?);
+        flash.bytes.copy_within(0..512, 512);
+        check_eq!(settings::load(&mut flash), Err(Error::Ambiguous));
+        let operations = flash.operations;
+        check_eq!(settings::save(&mut flash, choice(2)?), Err(Error::Ambiguous));
+        check_eq!(flash.operations, operations);
+        flash.bytes.fill(0);
+        let scan = settings::load(&mut flash).checked()?;
+        check_eq!(scan.latest(), None);
+        check_eq!(scan.invalid_records(), 16);
+        check_eq!(settings::save(&mut flash, choice(3)?).checked()?.generation, 1);
+        Ok(())
     }
-    let mut flash = base.clone();
-    flash.bytes[8..16].copy_from_slice(&u64::MAX.to_le_bytes());
-    repair_envelope(&mut flash);
-    assert_eq!(settings::save(&mut flash, choice(2)), Err(Error::Exhausted));
-    assert_eq!(flash.operations, base.operations);
-    flash.bytes[8..16].fill(0);
-    repair_envelope(&mut flash);
-    assert_eq!(settings::load(&mut flash).unwrap().latest(), None);
-}
 
-/// Repaired CRCs do not admit invalid setting bytes or a commit page copied from another record.
-#[test]
-fn intact_crc_cannot_authorize_invalid_values_or_a_foreign_commit() {
-    let mut base = Flash::blank();
-    assert_eq!(settings::save(&mut base, choice(1)).unwrap().settings, choice(1));
-    for (offset, limit) in [(16, 100), (17, 100), (18, 1), (19, 3)] {
-        for value in 0..=255 {
+    /// Repairs the first data/commit envelope in `flash` after deliberate mutation.
+    ///
+    /// Recompute CRCs and copy generation/digest bindings so semantic guards
+    /// are tested independently of accidental CRC failure.
+    fn repair_envelope(flash: &mut Flash) {
+        let crc = settings::crc32(&flash.bytes[..252]);
+        flash.bytes[252..256].copy_from_slice(&crc.to_le_bytes());
+        flash.bytes.copy_within(8..16, 260);
+        flash.bytes[268..272].copy_from_slice(&crc.to_le_bytes());
+        let commit_crc = settings::crc32(&flash.bytes[256..272]);
+        flash.bytes[272..276].copy_from_slice(&commit_crc.to_le_bytes());
+    }
+
+    /// Structurally intact future schema/length records block writes; maximum generation cannot wrap and zero is
+    /// invalid.
+    ///
+    /// # Errors
+    /// A future schema permitted mutation or generation handling wrapped through zero.
+    #[test]
+    fn unsupported_schema_and_length_block_saves_and_generation_never_wraps() -> Result<(), String> {
+        let mut base = Flash::blank();
+        check_eq!(settings::save(&mut base, choice(1)?).checked()?.settings, choice(1)?);
+        let mut future = base.clone();
+        future.bytes[4..8].copy_from_slice(&[2, 0, 20, 0]);
+        future.bytes[24..36].fill(0xA5);
+        repair_envelope(&mut future);
+        check_eq!(settings::load(&mut future), Err(Error::Unsupported));
+        check_eq!(settings::save(&mut future, choice(2)?), Err(Error::Unsupported));
+        check_eq!(future.operations, base.operations);
+        for byte in [4, 5, 6, 7] {
             let mut flash = base.clone();
-            flash.bytes[offset] = value;
+            *flash.bytes.get_mut(byte).checked()? ^= 1;
             repair_envelope(&mut flash);
-            assert_eq!(
-                settings::load(&mut flash).unwrap().latest().is_some(),
-                value <= limit && !(offset == 17 && value == 0)
+            check_eq!(settings::load(&mut flash), Err(Error::Unsupported));
+            check_eq!(settings::save(&mut flash, choice(2)?), Err(Error::Unsupported));
+            check_eq!(flash.operations, base.operations);
+        }
+        let mut flash = base.clone();
+        flash.bytes[8..16].copy_from_slice(&u64::MAX.to_le_bytes());
+        repair_envelope(&mut flash);
+        check_eq!(settings::save(&mut flash, choice(2)?), Err(Error::Exhausted));
+        check_eq!(flash.operations, base.operations);
+        flash.bytes[8..16].fill(0);
+        repair_envelope(&mut flash);
+        check_eq!(settings::load(&mut flash).checked()?.latest(), None);
+        Ok(())
+    }
+
+    /// Repaired CRCs do not admit invalid setting bytes or a commit page copied from another record.
+    ///
+    /// # Errors
+    /// Valid CRCs concealed an invalid setting or mismatched commit record.
+    #[test]
+    fn intact_crc_cannot_authorize_invalid_values_or_a_foreign_commit() -> Result<(), String> {
+        let mut base = Flash::blank();
+        check_eq!(settings::save(&mut base, choice(1)?).checked()?.settings, choice(1)?);
+        for (offset, limit) in [(16, 100), (17, 100), (18, 1), (19, 3)] {
+            for value in 0..=255 {
+                let mut flash = base.clone();
+                *flash.bytes.get_mut(offset).checked()? = value;
+                repair_envelope(&mut flash);
+                check_eq!(
+                    settings::load(&mut flash).checked()?.latest().is_some(),
+                    value <= limit && !(offset == 17 && value == 0)
+                );
+            }
+        }
+        check_eq!(settings::save(&mut base, choice(2)?).checked()?.settings, choice(2)?);
+        base.bytes.copy_within(256..512, 768);
+        check_eq!(settings::load(&mut base).checked()?.latest().checked()?.generation, 1);
+        Ok(())
+    }
+
+    /// Every save-path read failure and deterministic torn NOR bit pattern yields only the old or fully committed new
+    /// record.
+    ///
+    /// # Errors
+    /// A read failure or torn write exposed an intermediate journal state.
+    #[test]
+    fn arbitrary_torn_bit_patterns_and_every_read_failure_remain_recoverable() -> Result<(), String> {
+        let mut base = Flash::blank();
+        let old = settings::save(&mut base, choice(1)?).checked()?;
+        let mut complete = base.clone();
+        complete.reads = 0;
+        let new = settings::save(&mut complete, choice(2)?).checked()?;
+        for read in 0..complete.reads {
+            let mut flash = base.clone();
+            flash.reads = 0;
+            flash.fail_read = Some(read);
+            check_eq!(settings::save(&mut flash, choice(2)?), Err(Error::Storage(())));
+            flash.fail_read = None;
+            let latest = settings::load(&mut flash).checked()?.latest().checked()?;
+            check!(latest == old || latest == new);
+        }
+        let mut random = 0x1A38_D27B_u32;
+        for case in 0_i32..1_024_i32 {
+            let mut flash = base.clone();
+            for byte in 512..1024 {
+                random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                *flash.bytes.get_mut(byte).checked()? = *complete.bytes.get(byte).checked()? | random.to_be_bytes()[0];
+            }
+            let latest = settings::load(&mut flash).checked()?.latest().checked()?;
+            check!(
+                latest == old || latest == new,
+                "torn write seed=0x1A38D27B index={case}"
             );
         }
-    }
-    assert_eq!(settings::save(&mut base, choice(2)).unwrap().settings, choice(2));
-    base.bytes.copy_within(256..512, 768);
-    assert_eq!(settings::load(&mut base).unwrap().latest().unwrap().generation, 1);
-}
-
-/// Every save-path read failure and deterministic torn NOR bit pattern yields only the old or fully committed new
-/// record.
-#[test]
-fn arbitrary_torn_bit_patterns_and_every_read_failure_remain_recoverable() {
-    let mut base = Flash::blank();
-    let old = settings::save(&mut base, choice(1)).unwrap();
-    let mut complete = base.clone();
-    complete.reads = 0;
-    let new = settings::save(&mut complete, choice(2)).unwrap();
-    for read in 0..complete.reads {
-        let mut flash = base.clone();
-        flash.reads = 0;
-        flash.fail_read = Some(read);
-        assert_eq!(settings::save(&mut flash, choice(2)), Err(Error::Storage(())));
-        flash.fail_read = None;
-        let latest = settings::load(&mut flash).unwrap().latest().unwrap();
-        assert!(latest == old || latest == new);
-    }
-    let mut random = 0x1A38_D27Bu32;
-    for _ in 0..1024 {
-        let mut flash = base.clone();
-        for byte in 512..1024 {
-            random = random.wrapping_mul(1664525).wrapping_add(1013904223);
-            flash.bytes[byte] = complete.bytes[byte] | (random >> 24) as u8;
-        }
-        let latest = settings::load(&mut flash).unwrap().latest().unwrap();
-        assert!(latest == old || latest == new);
+        Ok(())
     }
 }

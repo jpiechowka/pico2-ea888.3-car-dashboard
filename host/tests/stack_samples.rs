@@ -12,21 +12,34 @@
 #![doc(test(attr(deny(warnings))))]
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Descending-stack samples validate bounds and retain the largest observed usage only.
-use dashboard_host_validation::stack_samples::StackSamples;
+#[cfg(test)]
+#[path = "../../crates/dashboard-config/tests/support/checks.rs"]
+pub mod checks;
+#[cfg(test)]
+mod tests {
+    //! Descending-stack samples validate bounds and retain the largest observed usage only.
+    use dashboard_host_validation::stack_samples::StackSamples;
 
-/// Empty/reversed ranges and out-of-range SPs fail; valid boundary samples update a monotonic observed maximum.
-#[test]
-fn stack_samples_are_checked_and_only_an_observed_lower_bound() {
-    assert!(StackSamples::new(100, 99).is_none());
-    assert!(StackSamples::new(100, 100).is_none());
-    let mut stack = StackSamples::new(100, 200).unwrap();
-    assert_eq!(stack.observe(200), Some(0));
-    assert_eq!(stack.observe(150), Some(50));
-    assert_eq!(stack.observe(190), Some(50));
-    assert_eq!(stack.observe(99), None);
-    assert_eq!(stack.observe(201), None);
-    assert_eq!(stack.observe(120), Some(80));
-    assert_eq!(stack.observe(100), Some(100));
-    let mut huge = StackSamples::new(0, u32::MAX).unwrap();
-    assert_eq!(huge.observe(0), Some(u32::MAX));
+    use super::checks::{Checked as _, check, check_eq};
+
+    /// Empty/reversed ranges and out-of-range SPs fail; valid boundary samples update a monotonic observed maximum.
+    ///
+    /// # Errors
+    /// Reports invalid bounds, unexpected sample acceptance or an incorrect maximum depth.
+    #[test]
+    fn stack_samples_are_checked_and_only_an_observed_lower_bound() -> Result<(), String> {
+        check!(StackSamples::new(100, 99).is_none());
+        check!(StackSamples::new(100, 100).is_none());
+        let mut stack = StackSamples::new(100, 200).checked()?;
+        check_eq!(stack.observe(200), Some(0));
+        check_eq!(stack.observe(150), Some(50));
+        check_eq!(stack.observe(190), Some(50));
+        check_eq!(stack.observe(99), None);
+        check_eq!(stack.observe(201), None);
+        check_eq!(stack.observe(120), Some(80));
+        check_eq!(stack.observe(100), Some(100));
+        let mut huge = StackSamples::new(0, u32::MAX).checked()?;
+        check_eq!(huge.observe(0), Some(u32::MAX));
+        Ok(())
+    }
 }
