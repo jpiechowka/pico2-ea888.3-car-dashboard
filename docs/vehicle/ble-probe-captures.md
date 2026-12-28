@@ -102,6 +102,13 @@ Once a matching late completion releases ownership, timeout feedback directs you
 back to review the slots instead of claiming the owner is still running. This
 does not imply that the operation succeeded, and does not clear its red latch.
 
+A broken internal maintenance grant, release, finish or reply stops the
+storage owner, retains its outstanding lease and requests watchdog recovery.
+A failed resume leaves the ticket outstanding so the watchdog cannot be fed.
+The red indication alone cannot establish whether a page reached flash.
+After recovery, reopen the directory and verify the saved generation and
+export before deciding on a new save. Recovery never repeats a write.
+
 The [confirmation-expiry follow-up](../validation/probe-confirmation-expiry-2026-10-22.md)
 records the reproduced UI fault, read-only generation-2 export and verification limits.
 

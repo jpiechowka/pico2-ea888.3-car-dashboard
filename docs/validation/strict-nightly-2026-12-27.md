@@ -859,10 +859,11 @@ destination paths and accepts native OS strings.
 | Python | All 188 files passed Ruff lint, format and strict Mypy. Per interpreter mode, 132 focused tests passed and one distinct short-path case skipped. |
 | Formatting | Pinned rustfmt passed all five workspaces. |
 
-Strict checks still fail outside the root workspace. The host graph contains
+At this checkpoint, strict checks still failed outside the root workspace. The host graph contained
 two `bitflags` versions. Studio reports `convert_case`, `syn`, `thiserror`
-and `thiserror-impl` duplicates on native and Wasm. The seven Pico library
-duplicates and the generated indexing diagnostic described above remain.
+and `thiserror-impl` duplicates on native and Wasm. At this point the seven Pico library
+duplicates and the generated indexing diagnostic described above remained.
+See the [later Windows recheck](#windows-dependency-and-firmware-recheck).
 [Cargo resolution](https://doc.rust-lang.org/cargo/reference/resolver.html#semver-incompatibility)
 can retain incompatible versions. Do not force them to share a major version.
 Earlier failures can prevent diagnostics in downstream targets.
@@ -965,3 +966,129 @@ eight-job downstream run passed the core tests and helper Clippy. It failed
 on hidden projection documentation, host Clippy, both Studio targets and
 both ARM graphs. The two ARM runs stop at the same library. Successful
 source inventory and rustdoc rendering do not clear those failures.
+
+## Windows dependency and firmware recheck
+
+The 28 December follow-up used Windows MSVC and the repository's
+`nightly-2026-12-27` pin. The target checks cross-compiled on Windows.
+No hosted CI, Linux execution, USB access, vehicle traffic or flashing
+was part of this pass. Earlier measurements above refer to their own revisions.
+
+### Changes and regression evidence
+
+- The [reviewed dependency pins](../dependencies/probe-captures-2026-10-19.md#december-windows-dependency-review)
+  collapse the host bitflags graph and the duplicate firmware internal HAL.
+  Both pins require GitHub on a cold build. The host serialport revision
+  is a development version. A locked build still needs the pinned sources.
+- [Buffered UART](../../firmware/vendor/embassy-rp/src/uart/buffered_io.rs)
+  used to offer the same byte again in one drain after the FIFO refused it
+  following a successful prefix. The regression consumed three bytes instead
+  of one. The drain now commits the prefix, stops on refusal and leaves the
+  queued suffix for a subsequent IRQ. Ring wrap, the 32-byte budget, sticky
+  faults, re-pend and wakeup rules are retained. The archive and patched
+  source inventory were checked separately.
+- [Flash rejection logging](../../firmware/pico2/src/flash_guard.rs)
+  uses the [defmt writer](https://defmt.ferrous-systems.com/format) for all
+  eleven cases. The decoded names, JEDEC bytes and nested hardware error
+  survive. Internal tags can change. Decode logs with the matching ELF.
+  The old generated module-path indexing was length guarded.
+- [Identity flow](../../firmware/ble-probe/src/identity_flow.rs) now
+  shares failure handling for open, send and receive. The session checks
+  epoch and time before recording transport failures. Tests cover a stale
+  owner, reversed time, exact expiry and partial sends. The SDU drops before
+  queue waits. Publication resumes at the acknowledged offset. The standard
+  probe remains read-only. INFO and the separately confirmed collection
+  retain their previous permissions. No new request or retry was added.
+- [Capture CLI](../../host/src/bin/ble_probe_captures.rs) tests selection
+  before open, failed enumeration, failed open, the exact LIST command, four
+  entries, End, error labels and offline decode. [Helper enumeration](../../studio-helper/src/native/devices.rs)
+  now exercises the production iterator and descriptor encoder with synthetic
+  fields. The seventeenth candidate rejects the list before field extraction.
+  Independent encoding matched 689,148 bytes in 1,944 cases. Two USB examples
+  remain compile-only. Neither these checks nor a digest establishes device
+  identity or flash capacity.
+
+### Linked image checks
+
+All four dashboard archives matched 676 live inputs and five generated records
+each. Each practical check rejected 98 altered artifacts. The two BLE builds
+kept all 140 debug radio reports and the same telemetry slots. The locked
+[macro source](https://docs.rs/crate/defmt-macros/1.2.0/source/src/construct.rs)
+uses the call-site span for disambiguation. The reviewed ID pairs move together.
+The ordinary and benchmark IDs may never be interchanged. The filtered
+70-report layouts were compiled and checked separately.
+
+The [frame checker](../../firmware/scripts/check_stack_budget.py) now checks
+the radio bodies even when all four primitive formatters reside in the Pico
+binary for the `measurements` snapshot owner. The old branch admitted shortened
+Join and RX symbols with regenerated test digests. Tests reproduced 30 incorrect
+layout decisions before the fix. On four old/new ELFs the fixed checker rejected
+132 mixed or wrong-mode ID combinations, 84 changes to function entries and
+frame metadata, and 12 shortened ELF symbols with newly bound fixture digests.
+Thirty historical Windows BLE captures retained 27 passes and three existing
+rejections. Older `acquisition` snapshots include a different Join body and
+retain their original checks.
+
+| Dashboard configuration | Static / headroom B | Constructor / runtime B | Dashboard / radio B |
+| --- | ---: | ---: | ---: |
+| Stock | 401,656 / 122,632 | 19,072 / 11,304 | 26,200 / absent |
+| Traced Longan | 451,792 / 72,496 | 28,256 / 12,920 | 28,880 / absent |
+| Traced BLE 280/70 | 457,624 / 66,664 | 19,072 / 11,304 | 27,856 / 21,008 |
+| Traced BLE stock target benchmark | 457,624 / 66,664 | 19,072 / 11,304 | 27,928 / 21,008 |
+
+Boot bound was 6,104 bytes for each dashboard. Both 153,600-byte framebuffers
+and the 32,768-byte core 1 allocation are retained. Every stock and 280/70
+utility passed separate source, ELF, UF2, lockout, discriminator and 98,304-byte
+capture reservation checks. The table shows the same results at both clocks.
+
+| Utility | Static / headroom B | Non-radio / total emitted frames B | Largest frame B |
+| --- | ---: | ---: | ---: |
+| BLE probe | 411,208 / 113,080 | 12,244 / 17,812 | 1,064 |
+| NGM identity | 412,040 / 112,248 | 11,444 / 18,844 | 1,056 |
+| NGM collector | 412,928 / 111,360 | 11,876 / 19,564 | 1,056 |
+
+Intermediate builds exceeded the limits. Returning the existing Embassy send
+future, sharing the archive record decoder and keeping short rendering paths
+inline brought the final sums within the unchanged 12,288 and 20,480 byte
+limits. The tightest non-radio margin is **44 bytes**. These sums count
+emitted frames, including mutually exclusive paths. They cannot establish
+physical stack high-water, power or timing. Recheck every new image.
+
+### Windows verification and open gates
+
+- In `host/`, locked all-target Clippy passed for both outlines in dev and
+  test profiles, and in release with default features. All 947 tests passed
+  per default, default-off and release run, including 14 executable and two
+  negative doctests. Both outlines retained all 152 Criterion smoke workloads.
+  All 229 BLE gallery images matched byte-for-byte in debug and release.
+  No matched throughput or hardware timing claim follows from smoke runs.
+- The strict host library and capture binary example checks passed. The
+  Windows helper passed 154 tests per profile and all-target Clippy. Its six
+  remaining example diagnostics concern `FrozenInput`, privately issued
+  through a storage reservation. The tested internal mutation scenario
+  cannot supply an external constructor.
+- Studio passed 475 native and 767 doctest harness results. Native and Wasm
+  Clippy still reject the four duplicate families `convert_case`, `syn`,
+  `thiserror` and `thiserror-impl`. The current Leptos configuration, networking
+  and proc-macro dependencies require disjoint ranges. Cargo's same-name
+  lib/bin rustdoc collision and hidden generated components also remain.
+- The Pico library still has six duplicate families, `embedded-hal`,
+  `embedded-io`, `embedded-io-async`, `nb`, `rand_core` and `syn`. These
+  include simultaneous requirements from the HAL, USB driver and macros.
+  Both default ARM jobs stop at the library. A separate binary lint pass
+  also found generated defmt indexing and genuinely thread-local radio,
+  executor and USB futures. [Embassy's local spawner](https://docs.rs/embassy-executor/0.10.0/embassy_executor/struct.Spawner.html)
+  supports such futures. The selected lint remains enforced. Changing thread
+  safety declarations without a sound ownership protocol is unacceptable.
+- Core documentation still fails on hidden methods generated by
+  `pin-project-lite`. The larger, earlier-dropping alternatives described above
+  remain unsuitable. The [documentation inventory](rust-documentation.md)
+  covered 26,060 items in 787 files with zero missing structural fields.
+  Execution and expansion are separate checks. Ruff, formatting and strict
+  Mypy passed on 188 Python files. The focused firmware script suites passed
+  138 cases in each interpreter mode with one skip because the Windows volume
+  lacked a distinct short alias.
+
+Run `python host/scripts/verify_rust.py` from the repository root for full
+verification. Release acceptance remains blocked. No exemption, resource
+ceiling change or workflow change was introduced in this pass.

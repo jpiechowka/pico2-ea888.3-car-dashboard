@@ -487,11 +487,11 @@ attempts remain for diagnosis; use a new name after repairing the cause.
 The current utility manifest is **schema 2**. Its `tool: "ble-probe"` must match
 the one-byte `BLE_PROBE_TOOL_KIND` symbol in `.probe_tool` (0 for standard probe,
 1 for the separate identity tool, 2 for the confirmed ECU collector). Filenames
-alone do not select policy. The
-32-byte source marker remains separately checked. Older schema-1 receipts require
+alone do not select policy. The 32-byte source marker remains separately checked. Older schema-1 receipts require
 their historical checker and do not establish admission of newly built images.
-Current v5 identity and v6 collection captures and shared binary changes require fresh linked receipts.
-historical memory figures below are not current-image admission.
+Current v5 identity and v6 collection captures and shared binary changes
+require fresh linked receipts. See the [December linked images](../validation/strict-nightly-2026-12-27.md#linked-image-checks)
+for the current checks. The historical figures below apply to earlier binaries.
 
 For a developer compile only, from `firmware/`:
 

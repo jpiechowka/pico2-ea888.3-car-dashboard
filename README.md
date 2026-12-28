@@ -618,10 +618,13 @@ remaining hardware checks from software results.
 
 ## Firmware build and validation
 
-**Release verification is still blocked.** Root Clippy passes on Windows, including
-tests and examples. Separate host, Studio and Pico graphs still have errors.
-See the [Windows results and Rust API migration](docs/validation/strict-nightly-2026-12-27.md#windows-root-and-image-recheck)
-before updating external callers. Keep flashing on hold.
+**Release verification is still blocked.** Root and host all-target Clippy
+pass on Windows. Studio and Pico dependency conflicts, thread-local futures
+and generated documentation and logging checks remain open. The
+[latest Windows image and test results](docs/validation/strict-nightly-2026-12-27.md#windows-dependency-and-firmware-recheck)
+cover all ten checked images. The standard probe has 44 bytes of margin
+under the non-radio frame sum limit. Review the [Rust API migration](docs/validation/strict-nightly-2026-12-27.md#windows-root-and-image-recheck)
+before changing external callers. Keep flashing on hold.
 
 Studio reports a startup error if it cannot create an editor safely. Saved drafts
 remain available. Building the updated PNG converter with an empty Cargo cache

@@ -5,7 +5,9 @@ records measurement semantics and the images checked on that date. Dated tables 
 remain evidence for their exact earlier artifacts. See the [December migration
 measurements](../validation/strict-nightly-2026-12-27.md#sample-and-probe-compatibility)
 for the current diagnostic changes and the difference between linked bounds
-and stack-pointer observations.
+and stack-pointer observations. The [latest Windows source-bound checks](../validation/strict-nightly-2026-12-27.md#linked-image-checks)
+include the four dashboard configurations and the six stock and 280/70
+utility images. All figures below remain specific to the indicated images.
 
 ## Current linker conventions
 
