@@ -6,9 +6,47 @@
 //! boundaries. One envelope per receive call is supported, including fragmented
 //! envelopes across calls; coalesced envelopes deliberately fail closed.
 //! Framing follows the pinned [CANyonero constructors](https://github.com/Automotive-Swift/Swift-CANyonero/blob/78091bb5599c4f5e3002fbd5700b826a625e8b04/Sources/libCANyonero/Protocol.cpp#L295-L339).
+//!
+//! # Examples
+//!
+//! Replay a completed local voltage query and a synthetic 13,800 mV reply.
+//!
+//! ```rust
+//! use dashboard_core::ble::canyonero::Epoch;
+//! use dashboard_core::ble::canyonero::collection::{Error, Event, Session};
+//! let epoch = Epoch {
+//!     connection: 1,
+//!     operation: 2,
+//!     maintenance: 0,
+//! };
+//! let mut session = Session::new();
+//! assert_eq!(session.start(epoch, 0, true), Ok(()), "space reserved");
+//! let request = session
+//!     .next_request(epoch, 1, true)
+//!     .and_then(|permit| permit.ok_or(Error::State));
+//! let token = request.map(|permit| permit.token());
+//! assert_eq!(
+//!     token.and_then(|key| session.mark_attempt(key, 2)),
+//!     Ok(()),
+//!     "record submission attempt"
+//! );
+//! assert_eq!(
+//!     token.and_then(|key| session.sent(key, 3)),
+//!     Ok(()),
+//!     "local completion"
+//! );
+//! assert_eq!(
+//!     session.receive(epoch, 4, &[0x1F, 0x92, 0, 2, 0x35, 0xE8]),
+//!     Ok(Event::Voltage(13_800)),
+//!     "big-endian millivolts"
+//! );
+//! assert!(session.ready_for_request(), "permit available");
+//! ```
 
-use super::Epoch;
+use core::fmt;
+
 use super::reads::{ReadId, Reply};
+use super::{Epoch, append_prefix};
 use crate::diagnostics::CanFrame;
 use crate::diagnostics::isotp::{IsoTpRx, RxEventRef};
 
@@ -20,6 +58,33 @@ const STEP_MS: u64 = 2_000;
 const WIRE_MAX: usize = 245;
 
 /// One statically selected command; remote values cannot create a new variant.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_core::ble::canyonero::Epoch;
+/// use dashboard_core::ble::canyonero::collection::{Command, Error, Session};
+/// let epoch = Epoch {
+///     connection: 1,
+///     operation: 2,
+///     maintenance: 0,
+/// };
+/// let mut session = Session::new();
+/// assert_eq!(session.start(epoch, 0, true), Ok(()), "space reserved");
+/// let request = session
+///     .next_request(epoch, 1, true)
+///     .and_then(|permit| permit.ok_or(Error::State));
+/// assert_eq!(
+///     request.map(|permit| permit.bytes().len()),
+///     Ok(4),
+///     "one header without body"
+/// );
+/// assert_eq!(
+///     session.submission().map(|item| item.command),
+///     Some(Command::Voltage),
+///     "voltage query first"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     /// Adapter-reported supply query, not ECU voltage.
@@ -43,6 +108,25 @@ pub enum Command {
 }
 
 /// First terminal failure. None of these grants cleanup-command or retry authority.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_core::ble::canyonero::Epoch;
+/// use dashboard_core::ble::canyonero::collection::{Error, Session};
+/// let epoch = Epoch {
+///     connection: 1,
+///     operation: 2,
+///     maintenance: 0,
+/// };
+/// let mut session = Session::new();
+/// assert_eq!(
+///     session.start(epoch, 0, false),
+///     Err(Error::Capacity),
+///     "missing reservation"
+/// );
+/// assert!(session.finished(), "no further commands");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     /// Wrong operation identity; rejected without mutating the live owner.
@@ -71,6 +155,34 @@ pub enum Error {
 }
 
 /// Local submission evidence; no variant proves adapter processing or CAN acceptance.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_core::ble::canyonero::Epoch;
+/// use dashboard_core::ble::canyonero::collection::{Error, SendState, Session};
+/// let epoch = Epoch {
+///     connection: 1,
+///     operation: 2,
+///     maintenance: 0,
+/// };
+/// let mut session = Session::new();
+/// assert_eq!(session.start(epoch, 0, true), Ok(()), "space reserved");
+/// let request = session
+///     .next_request(epoch, 1, true)
+///     .and_then(|permit| permit.ok_or(Error::State));
+/// let token = request.map(|permit| permit.token());
+/// assert_eq!(
+///     token.and_then(|key| session.mark_attempt(key, 2)),
+///     Ok(()),
+///     "record submission attempt"
+/// );
+/// assert_eq!(
+///     session.submission().map(|item| item.state),
+///     Some(SendState::InFlightUnknown),
+///     "delivery unknown until completion"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SendState {
     /// Permit exists but its writer has not started submission.
@@ -82,6 +194,50 @@ pub enum SendState {
 }
 
 /// Small retained evidence for the latest issued command, independent of later faults.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_core::ble::canyonero::Epoch;
+/// use dashboard_core::ble::canyonero::collection::{
+///     Command,
+///     Error,
+///     SendState,
+///     Session,
+///     Submission,
+/// };
+/// let epoch = Epoch {
+///     connection: 1,
+///     operation: 2,
+///     maintenance: 0,
+/// };
+/// let mut session = Session::new();
+/// assert_eq!(session.start(epoch, 0, true), Ok(()), "space reserved");
+/// let request = session
+///     .next_request(epoch, 1, true)
+///     .and_then(|permit| permit.ok_or(Error::State));
+/// let token = request.map(|permit| permit.token());
+/// assert_eq!(
+///     token.and_then(|key| session.mark_attempt(key, 2)),
+///     Ok(()),
+///     "record submission attempt"
+/// );
+/// assert_eq!(
+///     token.and_then(|key| session.sent(key, 3)),
+///     Ok(()),
+///     "local completion"
+/// );
+/// assert_eq!(
+///     session.submission(),
+///     Some(Submission {
+///         command: Command::Voltage,
+///         state: SendState::LocallyComplete,
+///         attempted_at_ms: Some(2),
+///         completed_at_ms: Some(3)
+///     }),
+///     "both local times retained"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Submission {
     /// Exact compiled command for this attempt.
@@ -95,6 +251,29 @@ pub struct Submission {
 }
 
 /// Nonforgeable local completion identity; copying it does not duplicate a permit.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_core::ble::canyonero::Epoch;
+/// use dashboard_core::ble::canyonero::collection::{Error, Session, Token};
+/// let epoch = Epoch {
+///     connection: 1,
+///     operation: 2,
+///     maintenance: 0,
+/// };
+/// let mut session = Session::new();
+/// assert_eq!(session.start(epoch, 0, true), Ok(()), "space reserved");
+/// let request = session
+///     .next_request(epoch, 1, true)
+///     .and_then(|permit| permit.ok_or(Error::State));
+/// let token: Result<Token, Error> = request.map(|permit| permit.token());
+/// assert_eq!(
+///     token.and_then(|key| session.validate(key, 1)),
+///     Ok(()),
+///     "current send permit"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Token {
     /// Explicit connection/operation identity.
@@ -107,6 +286,28 @@ pub struct Token {
 impl !Copy for Request {}
 
 /// Affine exact request; no public constructor or arbitrary payload input exists.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_core::ble::canyonero::Epoch;
+/// use dashboard_core::ble::canyonero::collection::{Error, Request, Session};
+/// let epoch = Epoch {
+///     connection: 1,
+///     operation: 2,
+///     maintenance: 0,
+/// };
+/// let mut session = Session::new();
+/// assert_eq!(session.start(epoch, 0, true), Ok(()), "space reserved");
+/// let request = session
+///     .next_request(epoch, 1, true)
+///     .and_then(|permit| permit.ok_or(Error::State));
+/// assert!(matches!(request.as_ref(),Ok(permit) if Request::bytes(permit)==[0x1f,0x12,0,0]),"fixed voltage query");
+/// assert!(
+///     matches!(session.next_request(epoch, 1, true), Ok(None)),
+///     "no second permit"
+/// );
+/// ```
 #[derive(Debug)]
 pub struct Request {
     /// Completion identity retained by the caller before moving this owner into I/O.
@@ -118,16 +319,130 @@ pub struct Request {
 }
 impl Request {
     /// Returns the exact immutable application frame; extracting it performs no I/O.
-    pub fn bytes(&self) -> &[u8] { &self.bytes[..usize::from(self.len)] }
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::ble::canyonero::Epoch;
+    /// use dashboard_core::ble::canyonero::collection::{Error, Request, Session};
+    /// let epoch = Epoch {
+    ///     connection: 1,
+    ///     operation: 2,
+    ///     maintenance: 0,
+    /// };
+    /// let mut session = Session::new();
+    /// assert_eq!(session.start(epoch, 0, true), Ok(()), "space reserved");
+    /// let request = session
+    ///     .next_request(epoch, 1, true)
+    ///     .and_then(|permit| permit.ok_or(Error::State));
+    /// assert!(matches!(request.as_ref(),Ok(permit) if Request::bytes(permit)==[0x1f,0x12,0,0]),"fixed voltage query");
+    /// ```
+    #[must_use = "submit only the exact authorized bytes"]
+    #[inline]
+    pub fn bytes(&self) -> &[u8] { self.bytes.get(..usize::from(self.len)).unwrap_or_default() }
 
     /// Returns the identity checked immediately before writing and on local completion.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::ble::canyonero::Epoch;
+    /// use dashboard_core::ble::canyonero::collection::{Error, Request, Session};
+    /// let epoch = Epoch {
+    ///     connection: 1,
+    ///     operation: 2,
+    ///     maintenance: 0,
+    /// };
+    /// let mut session = Session::new();
+    /// assert_eq!(session.start(epoch, 0, true), Ok(()), "space reserved");
+    /// let request = session
+    ///     .next_request(epoch, 1, true)
+    ///     .and_then(|permit| permit.ok_or(Error::State));
+    /// let token = request.map(|permit| Request::token(&permit));
+    /// assert_eq!(
+    ///     token.and_then(|key| session.validate(key, 1)),
+    ///     Ok(()),
+    ///     "current send permit"
+    /// );
+    /// ```
+    #[must_use = "bind completion to this permit"]
+    #[inline]
     pub const fn token(&self) -> Token { self.token }
 }
 
 /// Raw read result; positive data remain unqualified even when widths match.
+///
+/// # Examples
+///
+/// Replay setup and a nondefault diagnostic session entirely in memory.
+///
+/// ```rust
+/// use dashboard_core::ble::canyonero::Epoch;
+/// use dashboard_core::ble::canyonero::collection::{Command, Error, Event, ReadStatus, Session};
+/// use dashboard_core::ble::canyonero::reads::ReadId;
+/// let mut session = Session::new();
+/// let epoch = Epoch {
+///     connection: 1,
+///     operation: 1,
+///     maintenance: 0,
+/// };
+/// assert_eq!(session.start(epoch, 0, true), Ok(()), "capacity reserved");
+/// let send = |owner: &mut Session| {
+///     let token = owner
+///         .next_request(epoch, 1, true)
+///         .and_then(|permit| permit.ok_or(Error::State))
+///         .map(|request| request.token());
+///     assert_eq!(
+///         token.and_then(|key| owner.mark_attempt(key, 1)),
+///         Ok(()),
+///         "attempt"
+///     );
+///     assert_eq!(
+///         token.and_then(|key| owner.sent(key, 1)),
+///         Ok(()),
+///         "local completion"
+///     );
+/// };
+/// send(&mut session);
+/// assert_eq!(
+///     session.receive(epoch, 1, &[0x1F, 0x92, 0, 2, 0x35, 0xE8]),
+///     Ok(Event::Voltage(13_800)),
+///     "voltage"
+/// );
+/// send(&mut session);
+/// assert_eq!(
+///     session.receive(epoch, 1, &[0x1F, 0xB0, 0, 1, 7]),
+///     Ok(Event::Opened(7)),
+///     "fresh handle"
+/// );
+/// send(&mut session);
+/// assert_eq!(
+///     session.receive(epoch, 1, &[0x1F, 0x80, 0, 0]),
+///     Ok(Event::Configured),
+///     "arbitration"
+/// );
+/// send(&mut session);
+/// let response = [
+///     0x1F, 0xB2, 0, 11, 7, 0, 0, 7, 0xE8, 0, 4, 0x62, 0xF1, 0x86, 2,
+/// ];
+/// assert_eq!(
+///     session.receive(epoch, 1, &response),
+///     Ok(Event::ReadComplete {
+///         id: ReadId::ActiveSession,
+///         status: ReadStatus::SessionNotDefault
+///     }),
+///     "nondefault session"
+/// );
+/// send(&mut session);
+/// assert_eq!(
+///     session.submission().map(|record| record.command),
+///     Some(Command::Close),
+///     "only close may follow"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadStatus {
-    /// Complete correlated positive payload, available through read_data().
+    /// Complete correlated positive payload, available through [`Session::read_data`].
     Positive,
     /// Complete exact negative reply with original NRC.
     Negative(
@@ -139,6 +454,44 @@ pub enum ReadStatus {
 }
 
 /// Small synchronous observation; the caller copies evidence before requesting more work.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_core::ble::canyonero::Epoch;
+/// use dashboard_core::ble::canyonero::collection::{Error, Event, Session};
+/// let epoch = Epoch {
+///     connection: 1,
+///     operation: 2,
+///     maintenance: 0,
+/// };
+/// let mut session = Session::new();
+/// assert_eq!(session.start(epoch, 0, true), Ok(()), "space reserved");
+/// let request = session
+///     .next_request(epoch, 1, true)
+///     .and_then(|permit| permit.ok_or(Error::State));
+/// let token = request.map(|permit| permit.token());
+/// assert_eq!(
+///     token.and_then(|key| session.mark_attempt(key, 2)),
+///     Ok(()),
+///     "record submission attempt"
+/// );
+/// assert_eq!(
+///     token.and_then(|key| session.sent(key, 3)),
+///     Ok(()),
+///     "local completion"
+/// );
+/// assert_eq!(
+///     session.receive(epoch, 4, &[0x1F, 0x92]),
+///     Ok(Event::Pending),
+///     "incomplete voltage response"
+/// );
+/// assert_eq!(
+///     session.receive(epoch, 5, &[0, 2, 0x35, 0xE8]),
+///     Ok(Event::Voltage(13_800)),
+///     "assembled millivolts"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
     /// More envelope/ISO-TP bytes are required; no new request is authorized.
@@ -169,9 +522,33 @@ pub enum Event {
 }
 
 /// What the borrowed evidence prefix represents; no transport traffic is replayable from it.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_core::ble::canyonero::Epoch;
+/// use dashboard_core::ble::canyonero::collection::{Error, EvidenceKind, Session};
+/// let epoch = Epoch {
+///     connection: 1,
+///     operation: 2,
+///     maintenance: 0,
+/// };
+/// let mut session = Session::new();
+/// assert_eq!(session.start(epoch, 0, true), Ok(()), "space reserved");
+/// assert_eq!(
+///     session.reject_queued(epoch, 1, b"early"),
+///     Err(Error::Frame),
+///     "reject queued input"
+/// );
+/// assert_eq!(
+///     session.evidence(),
+///     (EvidenceKind::Envelope, b"early".as_slice()),
+///     "retain the rejected bytes"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EvidenceKind {
-    /// Last complete or current partial CANyonero envelope, including its header.
+    /// Last complete or current partial `CANyonero` envelope, including its header.
     Envelope,
     /// Complete reassembled UDS service/identifier/data bytes.
     DiagnosticPayload,
@@ -204,8 +581,29 @@ enum Phase {
 }
 
 /// Pure bounded collection owner. Construct once per explicit confirmed operation.
+///
 /// The owner preserves unique epochs even across new instances. Requires a fresh channel
 /// and external link cleanup; cannot prove adapter semantics or authenticate a peer.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_core::ble::canyonero::Epoch;
+/// use dashboard_core::ble::canyonero::collection::{Error, Session};
+/// let epoch = Epoch {
+///     connection: 1,
+///     operation: 2,
+///     maintenance: 0,
+/// };
+/// let mut session = Session::new();
+/// assert_eq!(session.start(epoch, 0, true), Ok(()), "space reserved");
+/// assert_eq!(
+///     session.cancel(epoch, 1),
+///     Err(Error::Cancelled),
+///     "operator stopped collection"
+/// );
+/// assert!(!session.ready_for_request(), "no permit available");
+/// ```
 pub struct Session {
     /// Current explicit generation, absent before start.
     epoch: Option<Epoch>,
@@ -246,10 +644,25 @@ pub struct Session {
 }
 impl Default for Session {
     /// Returns an idle owner with no admitted request or hardware resource.
+    ///
+    /// After a fresh start the default owner rejects an early envelope.
+    /// See [`queued_data_omitted_from_debug`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/canyonero/collection.rs).
+    #[inline]
     fn default() -> Self { Self::new() }
 }
 impl Session {
     /// Returns an idle owner without performing I/O or allocating a hardware resource.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::ble::canyonero::collection::Session;
+    /// let session = Session::new();
+    /// assert!(!session.ready_for_request(), "no permit available");
+    /// assert_eq!(session.deadline_ms(), None, "no deadline while idle");
+    /// ```
+    #[must_use = "keep one state machine per confirmed operation"]
+    #[inline]
     pub const fn new() -> Self {
         Self {
             epoch: None,
@@ -275,6 +688,30 @@ impl Session {
 
     /// Admits explicit nonzero `epoch` at monotonic `now_ms` with `can_store` reservation.
     /// One instance starts once. Failure is terminal; no request is returned or transmitted.
+    ///
+    /// # Errors
+    ///
+    /// Invalid state, zero connection or operation, missing reservation or clock overflow blocks all sends.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::ble::canyonero::Epoch;
+    /// use dashboard_core::ble::canyonero::collection::{Error, Session};
+    /// let epoch = Epoch {
+    ///     connection: 1,
+    ///     operation: 2,
+    ///     maintenance: 0,
+    /// };
+    /// let mut session = Session::new();
+    /// assert_eq!(
+    ///     session.start(epoch, 0, false),
+    ///     Err(Error::Capacity),
+    ///     "missing reservation"
+    /// );
+    /// assert!(!session.ready_for_request(), "no permit available");
+    /// ```
+    #[inline]
     pub fn start(
         &mut self,
         epoch: Epoch,
@@ -300,14 +737,57 @@ impl Session {
 
     /// Returns whether a next-command permit is pending. The owner must reject any already
     /// queued SDU before issuing it; this observation does not validate clock or generation.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::ble::canyonero::Epoch;
+    /// use dashboard_core::ble::canyonero::collection::Session;
+    /// let epoch = Epoch {
+    ///     connection: 1,
+    ///     operation: 2,
+    ///     maintenance: 0,
+    /// };
+    /// let mut session = Session::new();
+    /// assert!(!session.ready_for_request(), "no permit available");
+    /// assert_eq!(session.start(epoch, 0, true), Ok(()), "space reserved");
+    /// assert!(session.ready_for_request(), "permit available");
+    /// ```
+    #[must_use = "check queued input before issuing a permit"]
+    #[inline]
     pub const fn ready_for_request(&self) -> bool { matches!(self.phase, Phase::Ready(_)) }
 
     /// Rejects already queued `bytes` observed while Ready for current `epoch` at `now_ms`.
-    /// Retains at most245 incoming bytes as an envelope prefix, then faults without issuing
+    /// Retains at most 245 incoming bytes as an envelope prefix, then faults without issuing
     /// any permit, including CLOSE. Wrong epochs preserve state; clock/fault checks precede
     /// copying. Calling outside Ready faults State. Empty or oversized SDUs also fault Frame.
     /// Returns Frame after retaining the prefix, or the earlier epoch/time/state rejection;
     /// this rejection path never returns success.
+    ///
+    /// # Errors
+    ///
+    /// Always fails. Stale epochs leave evidence intact. Current unexpected traffic revokes all permits.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::ble::canyonero::Epoch;
+    /// use dashboard_core::ble::canyonero::collection::{Error, Session};
+    /// let epoch = Epoch {
+    ///     connection: 1,
+    ///     operation: 2,
+    ///     maintenance: 0,
+    /// };
+    /// let mut session = Session::new();
+    /// assert_eq!(session.start(epoch, 0, true), Ok(()), "space reserved");
+    /// assert_eq!(
+    ///     session.reject_queued(epoch, 1, b"early"),
+    ///     Err(Error::Frame),
+    ///     "reject queued input"
+    /// );
+    /// assert!(session.finished(), "no further commands");
+    /// ```
+    #[inline]
     pub fn reject_queued(
         &mut self,
         epoch: Epoch,
@@ -318,8 +798,9 @@ impl Session {
         if !self.ready_for_request() {
             return self.fail(Error::State);
         }
-        let count = bytes.len().min(WIRE_MAX);
-        self.wire[..count].copy_from_slice(&bytes[..count]);
+        let Some(count) = append_prefix(&mut self.wire, 0, bytes) else {
+            return self.fail(Error::Frame);
+        };
         self.frame_len = 0;
         self.evidence_len = count;
         self.evidence_kind = EvidenceKind::Envelope;
@@ -333,6 +814,30 @@ impl Session {
     /// latest received envelope for interrupted-reassembly evidence, not a full transcript. Failure stops all
     /// subsequent commands, including CLOSE; the owner must disconnect the transport.
     /// Returns Some owned permit when ready, None while awaiting or finished, or an admission error.
+    ///
+    /// # Errors
+    ///
+    /// Stale epochs, a prior fault, exhausted capacity, invalid timing or an exhausted serial prevent issuance.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::ble::canyonero::Epoch;
+    /// use dashboard_core::ble::canyonero::collection::{Error, Session};
+    /// let epoch = Epoch {
+    ///     connection: 1,
+    ///     operation: 2,
+    ///     maintenance: 0,
+    /// };
+    /// let mut session = Session::new();
+    /// assert_eq!(session.start(epoch, 0, true), Ok(()), "space reserved");
+    /// assert!(
+    ///     matches!(session.next_request(epoch, 1, false), Err(Error::Capacity)),
+    ///     "reservation lost"
+    /// );
+    /// assert!(session.finished(), "no further commands");
+    /// ```
+    #[inline]
     pub fn next_request(
         &mut self,
         epoch: Epoch,
@@ -375,6 +880,39 @@ impl Session {
     /// Validates `token` against this live sending phase and `now_ms` immediately before I/O.
     /// Stale tokens leave live state unchanged; faults/deadlines revoke even previously issued permits.
     /// Returns unit only for a current sending permit, otherwise the stale, state or timing error.
+    ///
+    /// # Errors
+    ///
+    /// Rejects stale tokens without mutation. A wrong phase, prior fault or expired budget blocks sending.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::ble::canyonero::Epoch;
+    /// use dashboard_core::ble::canyonero::collection::{Error, Session};
+    /// let epoch = Epoch {
+    ///     connection: 1,
+    ///     operation: 2,
+    ///     maintenance: 0,
+    /// };
+    /// let mut session = Session::new();
+    /// assert_eq!(session.start(epoch, 0, true), Ok(()), "space reserved");
+    /// let request = session
+    ///     .next_request(epoch, 1, true)
+    ///     .and_then(|permit| permit.ok_or(Error::State));
+    /// let token = request.map(|permit| permit.token());
+    /// assert_eq!(
+    ///     token.and_then(|key| session.validate(key, 1)),
+    ///     Ok(()),
+    ///     "current send permit"
+    /// );
+    /// assert_eq!(
+    ///     token.and_then(|key| session.validate(key, 2001)),
+    ///     Err(Error::Timeout),
+    ///     "permit expired"
+    /// );
+    /// ```
+    #[inline]
     pub fn validate(
         &mut self,
         token: Token,
@@ -391,8 +929,41 @@ impl Session {
     }
 
     /// Records submission start for validated `token` at `now_ms`, before polling the writer.
-    /// A second start is terminal. Timeout/cancellation retains InFlightUnknown, never unsent.
+    /// A second start is terminal. Timeout/cancellation retains `InFlightUnknown`, never unsent.
     /// Returns unit after recording the attempt, or a validation/state error without starting I/O.
+    ///
+    /// # Errors
+    ///
+    /// Rejects stale or expired authority, a missing submission and a second attempt.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::ble::canyonero::Epoch;
+    /// use dashboard_core::ble::canyonero::collection::{Error, Session};
+    /// let epoch = Epoch {
+    ///     connection: 1,
+    ///     operation: 2,
+    ///     maintenance: 0,
+    /// };
+    /// let mut session = Session::new();
+    /// assert_eq!(session.start(epoch, 0, true), Ok(()), "space reserved");
+    /// let request = session
+    ///     .next_request(epoch, 1, true)
+    ///     .and_then(|permit| permit.ok_or(Error::State));
+    /// let token = request.map(|permit| permit.token());
+    /// assert_eq!(
+    ///     token.and_then(|key| session.mark_attempt(key, 2)),
+    ///     Ok(()),
+    ///     "record submission attempt"
+    /// );
+    /// assert_eq!(
+    ///     token.and_then(|key| session.mark_attempt(key, 3)),
+    ///     Err(Error::State),
+    ///     "no duplicate send attempt"
+    /// );
+    /// ```
+    #[inline]
     pub fn mark_attempt(
         &mut self,
         token: Token,
@@ -416,6 +987,45 @@ impl Session {
     /// another command. The caller never retries a partial/unknown submission.
     /// Returns unit after entering the reply phase, or a token/state/timing/ISO-TP error;
     /// an admitted completion timestamp remains recorded even when the timing check fails.
+    ///
+    /// # Errors
+    ///
+    /// Rejects stale tokens, incorrect phase, timing faults and invalid ISO-TP state. Recorded local completion is
+    /// retained.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::ble::canyonero::Epoch;
+    /// use dashboard_core::ble::canyonero::collection::{Error, Session};
+    /// let epoch = Epoch {
+    ///     connection: 1,
+    ///     operation: 2,
+    ///     maintenance: 0,
+    /// };
+    /// let mut session = Session::new();
+    /// assert_eq!(session.start(epoch, 0, true), Ok(()), "space reserved");
+    /// let request = session
+    ///     .next_request(epoch, 1, true)
+    ///     .and_then(|permit| permit.ok_or(Error::State));
+    /// let token = request.map(|permit| permit.token());
+    /// assert_eq!(
+    ///     token.and_then(|key| session.mark_attempt(key, 2)),
+    ///     Ok(()),
+    ///     "record submission attempt"
+    /// );
+    /// assert_eq!(
+    ///     token.and_then(|key| session.sent(key, 3)),
+    ///     Ok(()),
+    ///     "local completion"
+    /// );
+    /// assert_eq!(
+    ///     token.and_then(|key| session.sent(key, 4)),
+    ///     Err(Error::State),
+    ///     "no duplicate completion"
+    /// );
+    /// ```
+    #[inline]
     pub fn sent(
         &mut self,
         token: Token,
@@ -458,7 +1068,9 @@ impl Session {
                 }
                 self.phase = Phase::Awaiting(Command::Read(id));
             }
-            _ => self.phase = Phase::Awaiting(command),
+            Command::Voltage | Command::Open | Command::Arbitration | Command::Close => {
+                self.phase = Phase::Awaiting(command);
+            }
         }
         Ok(())
     }
@@ -466,8 +1078,52 @@ impl Session {
     /// Feeds one nonempty receive fragment `bytes` for `epoch` at `now_ms`. One envelope may span
     /// calls; any suffix/coalesced envelope fails before further authority is exposed.
     /// Exact type/handle/address/length/echo checks precede ISO-TP FC. Raw evidence remains
-    /// borrowed until the next receive or permit. Errors are terminal and never grant CLOSE.
+    /// borrowed until the next receive or permit. Current-operation errors are terminal and never grant CLOSE.
     /// Returns a pending, correlated reply or completion event, or an admission/protocol error.
+    ///
+    /// # Errors
+    ///
+    /// Rejects stale epochs, expired budgets, unexpected traffic, remote errors and uncorrelated or excessive
+    /// diagnostics.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::ble::canyonero::Epoch;
+    /// use dashboard_core::ble::canyonero::collection::{Error, Event, Session};
+    /// let epoch = Epoch {
+    ///     connection: 1,
+    ///     operation: 2,
+    ///     maintenance: 0,
+    /// };
+    /// let mut session = Session::new();
+    /// assert_eq!(session.start(epoch, 0, true), Ok(()), "space reserved");
+    /// let request = session
+    ///     .next_request(epoch, 1, true)
+    ///     .and_then(|permit| permit.ok_or(Error::State));
+    /// let token = request.map(|permit| permit.token());
+    /// assert_eq!(
+    ///     token.and_then(|key| session.mark_attempt(key, 2)),
+    ///     Ok(()),
+    ///     "record submission attempt"
+    /// );
+    /// assert_eq!(
+    ///     token.and_then(|key| session.sent(key, 3)),
+    ///     Ok(()),
+    ///     "local completion"
+    /// );
+    /// assert_eq!(
+    ///     session.receive(epoch, 4, &[0x1F]),
+    ///     Ok(Event::Pending),
+    ///     "incomplete header"
+    /// );
+    /// assert_eq!(
+    ///     session.receive(epoch, 5, &[]),
+    ///     Err(Error::Frame),
+    ///     "empty input"
+    /// );
+    /// ```
+    #[inline]
     pub fn receive(
         &mut self,
         epoch: Epoch,
@@ -485,18 +1141,19 @@ impl Session {
             self.evidence_len = 0;
             self.evidence_kind = EvidenceKind::Envelope;
         }
-        let room = WIRE_MAX - self.frame_len;
-        let count = bytes.len().min(room);
-        self.wire[self.frame_len..self.frame_len + count].copy_from_slice(&bytes[..count]);
-        self.frame_len += count;
-        self.evidence_len = self.frame_len;
-        if count != bytes.len() || self.wire[0] != 0x1F {
+        let start = self.frame_len;
+        let Some(end) = append_prefix(&mut self.wire, start, bytes) else {
+            return self.fail(Error::Frame);
+        };
+        self.frame_len = end;
+        self.evidence_len = end;
+        if end.strict_sub(start) != bytes.len() || self.wire[0] != 0x1F {
             return self.fail(Error::Frame);
         }
         if self.frame_len < 4 {
             return Ok(Event::Pending);
         }
-        let total = 4 + usize::from(u16::from_be_bytes([self.wire[2], self.wire[3]]));
+        let total = 4_usize.strict_add(usize::from(u16::from_be_bytes([self.wire[2], self.wire[3]])));
         if total > WIRE_MAX || self.frame_len > total {
             return self.fail(Error::Frame);
         }
@@ -529,13 +1186,43 @@ impl Session {
                 self.phase = Phase::Finished;
                 Ok(Event::Finished)
             }
-            _ => self.fail(Error::Frame),
+            Command::Voltage
+            | Command::Open
+            | Command::Arbitration
+            | Command::Read(_)
+            | Command::FlowControl(_)
+            | Command::Close => self.fail(Error::Frame),
         }
     }
 
     /// Checks `epoch` and immutable deadlines at `now_ms` without issuing any command.
     /// Returns unit if current and within its active budgets, or the first timing/fault rejection;
     /// a clean finished session remains accepted without refreshing deadlines.
+    ///
+    /// # Errors
+    ///
+    /// Rejects stale epochs and active clock or transport deadline violations, preserving the first fault.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::ble::canyonero::Epoch;
+    /// use dashboard_core::ble::canyonero::collection::{Error, Session};
+    /// let epoch = Epoch {
+    ///     connection: 1,
+    ///     operation: 2,
+    ///     maintenance: 0,
+    /// };
+    /// let mut session = Session::new();
+    /// assert_eq!(session.start(epoch, 0, true), Ok(()), "space reserved");
+    /// assert_eq!(session.tick(epoch, 79_999), Ok(()), "before run limit");
+    /// assert_eq!(
+    ///     session.tick(epoch, 80_000),
+    ///     Err(Error::Timeout),
+    ///     "inclusive run deadline"
+    /// );
+    /// ```
+    #[inline]
     pub fn tick(
         &mut self,
         epoch: Epoch,
@@ -547,6 +1234,31 @@ impl Session {
     /// Stops this `epoch` at `now_ms`; retained first fault/submission/raw bytes survive.
     /// No automotive CLOSE is authorized; caller disconnects CoC/link and confirms cleanup.
     /// Returns Cancelled after stopping, or an earlier epoch/timing/fault error; never returns success.
+    ///
+    /// # Errors
+    ///
+    /// Always rejects further work. An earlier fault takes precedence and a stale epoch changes nothing.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::ble::canyonero::Epoch;
+    /// use dashboard_core::ble::canyonero::collection::{Error, Session};
+    /// let epoch = Epoch {
+    ///     connection: 1,
+    ///     operation: 2,
+    ///     maintenance: 0,
+    /// };
+    /// let mut session = Session::new();
+    /// assert_eq!(session.start(epoch, 0, true), Ok(()), "space reserved");
+    /// assert_eq!(
+    ///     session.cancel(epoch, 1),
+    ///     Err(Error::Cancelled),
+    ///     "operator stopped collection"
+    /// );
+    /// assert!(session.finished(), "no further commands");
+    /// ```
+    #[inline]
     pub fn cancel(
         &mut self,
         epoch: Epoch,
@@ -557,19 +1269,175 @@ impl Session {
     }
 
     /// Returns the first terminal failure, if any; not a vehicle diagnosis.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::ble::canyonero::Epoch;
+    /// use dashboard_core::ble::canyonero::collection::{Error, Session};
+    /// let epoch = Epoch {
+    ///     connection: 1,
+    ///     operation: 2,
+    ///     maintenance: 0,
+    /// };
+    /// let mut session = Session::new();
+    /// assert_eq!(session.start(epoch, 0, true), Ok(()), "space reserved");
+    /// assert_eq!(session.fault(), None, "no failure yet");
+    /// assert_eq!(
+    ///     session.reject_queued(epoch, 1, b"early"),
+    ///     Err(Error::Frame),
+    ///     "reject queued input"
+    /// );
+    /// assert_eq!(
+    ///     session.fault(),
+    ///     Some(Error::Frame),
+    ///     "framing failure latched"
+    /// );
+    /// ```
+    #[must_use = "report the first terminal failure"]
+    #[inline]
     pub const fn fault(&self) -> Option<Error> { self.fault }
 
     /// Returns true after a matching CLOSE or a terminal fault; physical cleanup is separate.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::ble::canyonero::Epoch;
+    /// use dashboard_core::ble::canyonero::collection::{Error, Session};
+    /// let epoch = Epoch {
+    ///     connection: 1,
+    ///     operation: 2,
+    ///     maintenance: 0,
+    /// };
+    /// let mut session = Session::new();
+    /// assert_eq!(session.start(epoch, 0, true), Ok(()), "space reserved");
+    /// assert!(!session.finished(), "active run");
+    /// assert_eq!(
+    ///     session.reject_queued(epoch, 1, b"early"),
+    ///     Err(Error::Frame),
+    ///     "reject queued input"
+    /// );
+    /// assert!(session.finished(), "no further commands");
+    /// ```
+    #[must_use = "stop requesting work at termination"]
+    #[inline]
     pub const fn finished(&self) -> bool { matches!(self.phase, Phase::Finished | Phase::Failed) }
 
     /// Returns latest issued-command submission evidence, including uncertain partial effects.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::ble::canyonero::Epoch;
+    /// use dashboard_core::ble::canyonero::collection::{Command, Error, Session};
+    /// let epoch = Epoch {
+    ///     connection: 1,
+    ///     operation: 2,
+    ///     maintenance: 0,
+    /// };
+    /// let mut session = Session::new();
+    /// assert_eq!(session.start(epoch, 0, true), Ok(()), "space reserved");
+    /// assert_eq!(session.submission(), None, "no permit issued");
+    /// let request = session
+    ///     .next_request(epoch, 1, true)
+    ///     .and_then(|permit| permit.ok_or(Error::State));
+    /// assert_eq!(
+    ///     request.map(|permit| permit.bytes().len()),
+    ///     Ok(4),
+    ///     "one header without body"
+    /// );
+    /// assert_eq!(
+    ///     session.submission().map(|item| item.command),
+    ///     Some(Command::Voltage),
+    ///     "voltage query first"
+    /// );
+    /// ```
+    #[must_use = "retain any uncertain partial send"]
+    #[inline]
     pub const fn submission(&self) -> Option<Submission> { self.submission }
 
-    /// Returns accepted NRC78 count for this read, at most four after PendingLimit failure.
+    /// Returns accepted NRC78 count for this read, at most four after `PendingLimit` failure.
+    ///
+    /// # Examples
+    ///
+    /// An incomplete envelope is distinct from a diagnostic response-pending code.
+    ///
+    /// ```rust
+    /// use dashboard_core::ble::canyonero::Epoch;
+    /// use dashboard_core::ble::canyonero::collection::{Error, Event, Session};
+    /// let epoch = Epoch {
+    ///     connection: 1,
+    ///     operation: 2,
+    ///     maintenance: 0,
+    /// };
+    /// let mut session = Session::new();
+    /// assert_eq!(session.start(epoch, 0, true), Ok(()), "space reserved");
+    /// let request = session
+    ///     .next_request(epoch, 1, true)
+    ///     .and_then(|permit| permit.ok_or(Error::State));
+    /// let token = request.map(|permit| permit.token());
+    /// assert_eq!(
+    ///     token.and_then(|key| session.mark_attempt(key, 2)),
+    ///     Ok(()),
+    ///     "record submission attempt"
+    /// );
+    /// assert_eq!(
+    ///     token.and_then(|key| session.sent(key, 3)),
+    ///     Ok(()),
+    ///     "local completion"
+    /// );
+    /// assert_eq!(
+    ///     session.receive(epoch, 4, &[0x1F]),
+    ///     Ok(Event::Pending),
+    ///     "incomplete header"
+    /// );
+    /// assert_eq!(session.pending_count(), 0, "no diagnostic pending code");
+    /// ```
+    #[must_use = "record bounded pending replies"]
+    #[inline]
     pub const fn pending_count(&self) -> u8 { self.pending }
 
-    /// Returns the admitted SF/FF UDS length including service/echo, at most67 bytes.
+    /// Returns the admitted SF/FF UDS length including service/echo, at most 67 bytes.
     /// None means no correlated first frame was admitted for the current read.
+    ///
+    /// # Examples
+    ///
+    /// A voltage envelope has no diagnostic response length.
+    ///
+    /// ```rust
+    /// use dashboard_core::ble::canyonero::Epoch;
+    /// use dashboard_core::ble::canyonero::collection::{Error, Event, Session};
+    /// let epoch = Epoch {
+    ///     connection: 1,
+    ///     operation: 2,
+    ///     maintenance: 0,
+    /// };
+    /// let mut session = Session::new();
+    /// assert_eq!(session.start(epoch, 0, true), Ok(()), "space reserved");
+    /// let request = session
+    ///     .next_request(epoch, 1, true)
+    ///     .and_then(|permit| permit.ok_or(Error::State));
+    /// let token = request.map(|permit| permit.token());
+    /// assert_eq!(
+    ///     token.and_then(|key| session.mark_attempt(key, 2)),
+    ///     Ok(()),
+    ///     "record submission attempt"
+    /// );
+    /// assert_eq!(
+    ///     token.and_then(|key| session.sent(key, 3)),
+    ///     Ok(()),
+    ///     "local completion"
+    /// );
+    /// assert_eq!(
+    ///     session.receive(epoch, 4, &[0x1F, 0x92, 0, 2, 0x35, 0xE8]),
+    ///     Ok(Event::Voltage(13_800)),
+    ///     "big-endian millivolts"
+    /// );
+    /// assert_eq!(session.response_bytes(), None, "no diagnostic payload");
+    /// ```
+    #[must_use = "retain the declared diagnostic length"]
+    #[inline]
     pub const fn response_bytes(&self) -> Option<u8> {
         if self.response_bytes == 0 {
             None
@@ -579,20 +1447,104 @@ impl Session {
     }
 
     /// Returns retained raw bytes and their representation, without copying or replay authority.
-    pub fn evidence(&self) -> (EvidenceKind, &[u8]) { (self.evidence_kind, &self.wire[..self.evidence_len]) }
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::ble::canyonero::Epoch;
+    /// use dashboard_core::ble::canyonero::collection::{Error, EvidenceKind, Session};
+    /// let epoch = Epoch {
+    ///     connection: 1,
+    ///     operation: 2,
+    ///     maintenance: 0,
+    /// };
+    /// let mut session = Session::new();
+    /// assert_eq!(session.start(epoch, 0, true), Ok(()), "space reserved");
+    /// assert_eq!(
+    ///     session.reject_queued(epoch, 1, b"early"),
+    ///     Err(Error::Frame),
+    ///     "reject queued input"
+    /// );
+    /// assert_eq!(
+    ///     session.evidence(),
+    ///     (EvidenceKind::Envelope, b"early".as_slice()),
+    ///     "retain the rejected bytes"
+    /// );
+    /// ```
+    #[must_use = "preserve the latest raw bytes and their provenance"]
+    #[inline]
+    pub fn evidence(&self) -> (EvidenceKind, &[u8]) {
+        (
+            self.evidence_kind,
+            self.wire.get(..self.evidence_len).unwrap_or_default(),
+        )
+    }
 
     /// Returns the last positive data bytes after service/DID echo, or an empty slice for
-    /// negatives/no result. SessionNotDefault retains its received positive bytes as evidence.
+    /// negatives/no result. `SessionNotDefault` retains its received positive bytes as evidence.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::ble::canyonero::Epoch;
+    /// use dashboard_core::ble::canyonero::collection::{Error, Session};
+    /// let epoch = Epoch {
+    ///     connection: 1,
+    ///     operation: 2,
+    ///     maintenance: 0,
+    /// };
+    /// let mut session = Session::new();
+    /// assert_eq!(session.start(epoch, 0, true), Ok(()), "space reserved");
+    /// assert_eq!(
+    ///     session.reject_queued(epoch, 1, b"early"),
+    ///     Err(Error::Frame),
+    ///     "reject queued input"
+    /// );
+    /// assert!(
+    ///     session.read_data().is_empty(),
+    ///     "failed frames are not read data"
+    /// );
+    /// assert_eq!(session.evidence().1, b"early", "retain failed evidence");
+    /// ```
+    #[must_use = "inspect returned data before the next request"]
+    #[inline]
     pub fn read_data(&self) -> &[u8] {
         match self.result {
             Some((_, ReadStatus::Positive | ReadStatus::SessionNotDefault)) if self.evidence_len >= 3 => {
-                &self.wire[3..self.evidence_len]
+                self.wire.get(3..self.evidence_len).unwrap_or_default()
             }
             _ => &[],
         }
     }
 
     /// Returns current absolute stage/total deadline milliseconds while active, otherwise None.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::ble::canyonero::Epoch;
+    /// use dashboard_core::ble::canyonero::collection::{Error, Session};
+    /// let epoch = Epoch {
+    ///     connection: 1,
+    ///     operation: 2,
+    ///     maintenance: 0,
+    /// };
+    /// let mut session = Session::new();
+    /// assert_eq!(session.deadline_ms(), None, "no deadline while idle");
+    /// assert_eq!(session.start(epoch, 0, true), Ok(()), "space reserved");
+    /// assert_eq!(session.deadline_ms(), Some(80_000), "whole run deadline");
+    /// let request = session
+    ///     .next_request(epoch, 1, true)
+    ///     .and_then(|permit| permit.ok_or(Error::State));
+    /// assert_eq!(
+    ///     request.map(|permit| permit.bytes().len()),
+    ///     Ok(4),
+    ///     "one header without body"
+    /// );
+    /// assert_eq!(session.deadline_ms(), Some(2001), "two seconds from issue");
+    /// ```
+    #[must_use = "apply the active deadline without extending it"]
+    #[inline]
     pub const fn deadline_ms(&self) -> Option<u64> {
         if matches!(self.phase, Phase::Idle | Phase::Finished | Phase::Failed) {
             None
@@ -603,6 +1555,13 @@ impl Session {
 
     /// Constructs only literal setup/cleanup or the compiled read/CTS frame for private `command`.
     /// `token` binds completion. Missing fresh handle faults before returning a permit.
+    ///
+    /// # Errors
+    ///
+    /// Fails without a permit when the command requires a fresh adapter handle that is absent.
+    ///
+    /// The first permit is exactly 1F 12 00 00 and cannot be taken twice.
+    /// See [`explicit_start_only_grants_fixed_voltage_query`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/canyonero/collection.rs).
     fn encode(
         &mut self,
         token: Token,
@@ -619,7 +1578,7 @@ impl Session {
                 bytes[..10].copy_from_slice(&[0x1F, 0x30, 0, 6, 0, 0, 7, 0xA1, 0x20, 0]);
                 10
             }
-            _ => {
+            Command::Arbitration | Command::Read(_) | Command::FlowControl(_) | Command::Close => {
                 let Some(handle) = self.handle else {
                     return self.fail(Error::State);
                 };
@@ -649,7 +1608,7 @@ impl Session {
                         bytes[3] = 1;
                         5
                     }
-                    _ => return self.fail(Error::State),
+                    Command::Open | Command::Voltage => return self.fail(Error::State),
                 }
             }
         };
@@ -661,6 +1620,13 @@ impl Session {
     /// `total` is a completely admitted envelope length; never indexes outside its prefix.
     /// Returns receive progress, correlated FC authority or the completed read, otherwise an error.
     /// Completed replies replace envelope evidence with the full bounded diagnostic payload.
+    ///
+    /// # Errors
+    ///
+    /// Rejects foreign traffic, bad segmentation, a fourth pending response and malformed or uncorrelated payloads.
+    ///
+    /// Only the exact default-session echo 62 F1 86 01 grants the F19E follow-up.
+    /// See [`default_session_reply_gates_next_literal_read`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/canyonero/collection.rs).
     fn receive_can(
         &mut self,
         id: ReadId,
@@ -674,42 +1640,50 @@ impl Session {
         {
             return self.fail(Error::Diagnostic);
         }
-        let data = &self.wire[10..total];
+        let Some(data) = self.wire.get(10..total) else {
+            return self.fail(Error::Diagnostic);
+        };
         if !self.segmented {
-            let request = id.request();
-            match data[0] >> 4 {
+            // Validate the response echo before ISO-TP can authorize a CTS.
+            let Some((&pci, rest)) = data.split_first() else {
+                return self.fail(Error::Diagnostic);
+            };
+            let size = pci & 15;
+            match pci >> 4_u32 {
                 0 => {
-                    let len = usize::from(data[0] & 15);
-                    if !(3..=7).contains(&len) || data.len() < len + 1 {
+                    let Some(payload) = rest.get(..usize::from(size)) else {
+                        return self.fail(Error::Diagnostic);
+                    };
+                    if !(3..=7).contains(&size) || id.classify(payload).is_err() {
                         return self.fail(Error::Diagnostic);
                     }
-                    let payload = &data[1..=len];
-                    if id.classify(payload).is_err() {
-                        return self.fail(Error::Diagnostic);
-                    }
-                    self.response_bytes = len as u8;
+                    self.response_bytes = size;
                 }
                 1 => {
-                    if data.len() != 8 {
+                    let &[low, 0x62, hi, lo, _, _, _] = rest else {
                         return self.fail(Error::Diagnostic);
-                    }
-                    let len = (usize::from(data[0] & 15) << 8) | usize::from(data[1]);
-                    if !(8..=67).contains(&len)
-                        || data[2..5] != [0x62, request[1], request[2]]
+                    };
+                    // The entire admitted length range fits in the low byte.
+                    if size != 0
+                        || !(8..=67).contains(&low)
+                        || u16::from_be_bytes([hi, lo]) != id.did()
                         || id == ReadId::ActiveSession
                     {
                         return self.fail(Error::Diagnostic);
                     }
                     self.segmented = true;
-                    self.response_bytes = len as u8;
+                    self.response_bytes = low;
                 }
                 _ => return self.fail(Error::Diagnostic),
             }
         }
-        let frame = CanFrame::new(0x7E8, data).map_err(|_| Error::Diagnostic)?;
-        // ISO-TP epoch is stable across CTS permits, which have distinct writer serials.
-        let rx_epoch = self.epoch.map(|e| e.operation).ok_or(Error::State)?;
-        // Borrow the shared parser's completed bytes; no256-byte owned event crosses this frame.
+        let Ok(frame) = CanFrame::new(0x7E8, data) else {
+            return self.fail(Error::Diagnostic);
+        };
+        let Some(epoch) = self.epoch else {
+            return self.fail(Error::State);
+        };
+        let rx_epoch = epoch.operation;
         let event = self.rx.on_frame_ref(&frame, rx_epoch, now_ms);
         match event {
             Ok(RxEventRef::Pending) => Ok(Event::Pending),
@@ -721,7 +1695,7 @@ impl Session {
                 self.segmented = false;
                 let status = match id.classify(payload) {
                     Ok(Reply::Pending) => {
-                        self.pending += 1;
+                        self.pending = self.pending.strict_add(1);
                         if self.pending > 3 {
                             return self.fail(Error::PendingLimit);
                         }
@@ -731,28 +1705,35 @@ impl Session {
                         return Ok(Event::Pending);
                     }
                     Ok(Reply::Negative(&code)) => ReadStatus::Negative(code),
-                    Ok(Reply::Positive { .. }) if id == ReadId::ActiveSession && payload != [0x62, 0xF1, 0x86, 1] => {
+                    Ok(Reply::Positive { data: _, schema: _ })
+                        if id == ReadId::ActiveSession && payload != [0x62, 0xF1, 0x86, 1] =>
+                    {
                         ReadStatus::SessionNotDefault
                     }
-                    Ok(Reply::Positive { .. }) => ReadStatus::Positive,
+                    Ok(Reply::Positive { data: _, schema: _ }) => ReadStatus::Positive,
                     Err(_) => return self.fail(Error::Diagnostic),
                 };
-                self.wire[..payload.len()].copy_from_slice(payload);
+                let Some(target) = self.wire.get_mut(..payload.len()) else {
+                    return self.fail(Error::Diagnostic);
+                };
+                target.copy_from_slice(payload);
                 self.evidence_len = payload.len();
                 self.evidence_kind = EvidenceKind::DiagnosticPayload;
                 self.result = Some((id, status));
-                self.phase = Phase::Ready(
-                    if (id == ReadId::ActiveSession && status != ReadStatus::Positive)
-                        || id.index() + 1 == ReadId::ALL.len()
-                    {
-                        Command::Close
-                    } else {
-                        Command::Read(ReadId::ALL[id.index() + 1])
-                    },
-                );
+                let next = if id == ReadId::ActiveSession && status != ReadStatus::Positive {
+                    Command::Close
+                } else {
+                    ReadId::ALL
+                        .get(id.index().strict_add(1))
+                        .copied()
+                        .map_or(Command::Close, Command::Read)
+                };
+                self.phase = Phase::Ready(next);
                 Ok(Event::ReadComplete { id, status })
             }
-            _ => self.fail(Error::Diagnostic),
+            Ok(RxEventRef::Ignored | RxEventRef::Overflow(_) | RxEventRef::FlowControl(_)) | Err(_) => {
+                self.fail(Error::Diagnostic)
+            }
         }
     }
 
@@ -760,7 +1741,13 @@ impl Session {
     /// Stale identities never alter clock/fault state. Finished calls emit no new authority.
     /// Returns unit for a healthy active or clean finished session; otherwise returns the
     /// stale identity or retained first fault, latching newly observed clock/deadline failures.
-    // All permit/receive transitions share the same small timing/identity guard.
+    ///
+    /// # Errors
+    ///
+    /// Reports a stale epoch or first fault. Clock reversal and deadline expiry terminate active work.
+    ///
+    /// An expired send cannot grant receive authority.
+    /// See [`writer_completion_cannot_restore_expired_or_consumed_authority`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/canyonero/collection.rs).
     #[inline(never)]
     fn check(
         &mut self,
@@ -792,6 +1779,13 @@ impl Session {
     /// Latches `error`, aborts receive authority and rejects every future command.
     /// Retains submission and bounded raw evidence; no adapter cleanup bytes are generated.
     /// Returns Err with the first latched failure and never constructs a successful T value.
+    ///
+    /// # Errors
+    ///
+    /// Always returns the first failure, including when a later error is supplied.
+    ///
+    /// Queued input before the permit permanently latches a frame error.
+    /// See [`queued_receive_before_a_ready_permit_is_terminal_and_retained`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/canyonero/collection.rs).
     fn fail<T>(
         &mut self,
         error: Error,
@@ -803,10 +1797,56 @@ impl Session {
     }
 }
 
+impl fmt::Debug for Session {
+    /// Report session progress without exposing transport data or device identities.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `f`.
+    ///
+    /// A framing fault sets the summary flag without printing the retained bytes.
+    /// See [`queued_data_omitted_from_debug`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/canyonero/collection.rs).
+    #[inline]
+    fn fmt(
+        &self,
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        f.debug_struct("Session")
+            .field("last_ms", &self.last_ms)
+            .field("serial", &self.serial)
+            .field("fault_is_some", &self.fault.is_some())
+            .field("response_bytes", &self.response_bytes)
+            .finish_non_exhaustive()
+    }
+}
+
 #[cfg(test)]
 /// Production-sequencing regressions with literal synthetic wire traces and no device I/O.
 mod tests {
+    extern crate alloc;
+    use self::alloc::format;
+    use self::alloc::string::String;
     use super::*;
+    use crate::ble::session::fixture_checks::{Checked as _, check, check_eq};
+
+    /// Returns unit after verifying that stale input is retained but excluded from diagnostics.
+    ///
+    /// # Errors
+    ///
+    /// Reports an incorrect terminal fault, missing evidence or exposed bytes.
+    #[test]
+    fn queued_data_omitted_from_debug() -> Result<(), String> {
+        let mut session = Session::default();
+        session.start(EPOCH, 10, true).checked()?;
+        check_eq!(session.reject_queued(EPOCH, 11, b"private"), Err(Error::Frame));
+        check_eq!(session.evidence(), (EvidenceKind::Envelope, b"private".as_slice()));
+        let summary = format!("{session:?}");
+        check!(summary.contains("fault_is_some: true"));
+        check!(!summary.contains("private"));
+        check!(!summary.contains("112, 114, 105"));
+        Ok(())
+    }
+
     /// Fixed synthetic operation identity, never a real peer.
     const EPOCH: Epoch = Epoch {
         connection: 1,
@@ -818,64 +1858,73 @@ mod tests {
         id: ReadId::ActiveSession,
         status: ReadStatus::Positive,
     };
-    /// Detects queued pre-CTS/pre-next-read traffic advancing authority or losing its raw prefix.
+    /// Returns unit if queued pre-CTS or pre-read traffic ends collection with its raw prefix intact.
+    ///
+    /// # Errors
+    ///
+    /// Fails if queued data grants another command or the retained prefix changes.
     #[test]
-    fn queued_receive_before_a_ready_permit_is_terminal_and_retained() {
+    fn queued_receive_before_a_ready_permit_is_terminal_and_retained() -> Result<(), String> {
         for flow_control in [false, true] {
-            let mut session = if flow_control { identity_read() } else { configured() };
-            assert!(!session.ready_for_request());
+            let mut session = if flow_control { identity_read()? } else { configured()? };
+            check!(!session.ready_for_request());
             if flow_control {
-                assert_eq!(
+                check_eq!(
                     receive_can(&mut session, &[0x10, 10, 0x62, 0xF1, 0x9E, 1, 2, 3]),
                     Ok(Event::FlowControlNeeded),
                     "a matching first frame must request CTS"
                 );
             } else {
-                assert_eq!(
+                check_eq!(
                     receive_can(&mut session, &[4, 0x62, 0xF1, 0x86, 1]),
                     Ok(DEFAULT_SESSION),
                     "confirm the default session before issuing the next read"
                 );
             }
-            assert!(session.ready_for_request());
+            check!(session.ready_for_request());
             let bytes = [0x1F, 0xB2, 0, 11, 0x2A, 0, 0, 7, 0xE8, 0, 0x21, 4, 5, 6, 7];
             let wrong = Epoch { operation: 2, ..EPOCH };
-            assert_eq!(session.reject_queued(wrong, u64::MAX, &bytes), Err(Error::Stale));
-            assert!(session.ready_for_request());
-            assert_eq!(session.reject_queued(EPOCH, 10, &bytes), Err(Error::Frame));
-            assert!(!session.ready_for_request());
-            assert_eq!(session.evidence(), (EvidenceKind::Envelope, &bytes[..]));
-            assert!(session.next_request(EPOCH, 10, true).is_err());
-            assert_eq!(session.reject_queued(EPOCH, 10, &[0]), Err(Error::Frame));
-            assert_eq!(session.evidence().1, bytes);
+            check_eq!(session.reject_queued(wrong, u64::MAX, &bytes), Err(Error::Stale));
+            check!(session.ready_for_request());
+            check_eq!(session.reject_queued(EPOCH, 10, &bytes), Err(Error::Frame));
+            check!(!session.ready_for_request());
+            check_eq!(session.evidence(), (EvidenceKind::Envelope, &bytes[..]));
+            check_eq!(session.next_request(EPOCH, 10, true).err(), Some(Error::Frame));
+            check_eq!(session.reject_queued(EPOCH, 10, &[0]), Err(Error::Frame));
+            check_eq!(session.evidence().1, bytes);
         }
         let mut session = Session::new();
-        session.start(EPOCH, 10, true).unwrap();
+        session.start(EPOCH, 10, true).checked()?;
         let bytes = [0xA5; 246];
-        assert_eq!(session.reject_queued(EPOCH, 10, &bytes), Err(Error::Frame));
-        assert_eq!(session.evidence().1, &bytes[..245]);
-        assert!(session.next_request(EPOCH, 10, true).is_err());
+        check_eq!(session.reject_queued(EPOCH, 10, &bytes), Err(Error::Frame));
+        check_eq!(session.evidence().1, &bytes[..245]);
+        check_eq!(session.next_request(EPOCH, 10, true).err(), Some(Error::Frame));
+        Ok(())
     }
 
-    /// Detects erasing the last received FF/CF merely because a CTS permit was issued or completed.
+    /// Returns unit if a CTS permit preserves the final received envelope through timeout.
+    ///
+    /// # Errors
+    ///
+    /// Reports a CTS timing, block boundary or retained evidence mismatch.
     #[test]
-    fn cts_timeout_preserves_last_received_envelope_and_declared_length() {
+    fn cts_timeout_preserves_last_received_envelope_and_declared_length() -> Result<(), String> {
         for after_block in [false, true] {
-            let mut session = identity_read();
-            assert_eq!(
+            let mut session = identity_read()?;
+            check_eq!(
                 receive_can(&mut session, &[0x10, 67, 0x62, 0xF1, 0x9E, 1, 2, 3]),
                 Ok(Event::FlowControlNeeded),
                 "a matching first frame must request CTS"
             );
             if after_block {
-                send(&mut session, &[0x1F, 0x33, 0, 9, 0x2A, 0x30, 4, 5, 0, 0, 0, 0, 0]);
+                send(&mut session, &[0x1F, 0x33, 0, 9, 0x2A, 0x30, 4, 5, 0, 0, 0, 0, 0])?;
                 for sequence in 1..=4 {
                     let expected_event = if sequence == 4 {
                         Event::FlowControlNeeded
                     } else {
                         Event::Pending
                     };
-                    assert_eq!(
+                    check_eq!(
                         receive_can(&mut session, &[0x20 | sequence, 4, 5, 6, 7, 8, 9, 10]),
                         Ok(expected_event),
                         "CTS follows the fourth consecutive frame, received {sequence}"
@@ -889,54 +1938,69 @@ mod tests {
                     0x1F, 0xB2, 0, 14, 0x2A, 0, 0, 7, 0xE8, 0, 0x10, 67, 0x62, 0xF1, 0x9E, 1, 2, 3,
                 ]
             };
-            assert_eq!(session.evidence().1, expected);
-            send(&mut session, &[0x1F, 0x33, 0, 9, 0x2A, 0x30, 4, 5, 0, 0, 0, 0, 0]);
-            assert_eq!(session.evidence(), (EvidenceKind::Envelope, &expected[..]));
-            assert_eq!(session.response_bytes(), Some(67));
-            assert_eq!(session.tick(EPOCH, 2010), Err(Error::Timeout));
-            assert_eq!(session.evidence().1, expected);
-            assert_eq!(session.response_bytes(), Some(67));
-            assert!(session.next_request(EPOCH, 2010, true).is_err());
+            check_eq!(session.evidence().1, expected);
+            send(&mut session, &[0x1F, 0x33, 0, 9, 0x2A, 0x30, 4, 5, 0, 0, 0, 0, 0])?;
+            check_eq!(session.evidence(), (EvidenceKind::Envelope, &expected[..]));
+            check_eq!(session.response_bytes(), Some(67));
+            check_eq!(session.tick(EPOCH, 2010), Err(Error::Timeout));
+            check_eq!(session.evidence().1, expected);
+            check_eq!(session.response_bytes(), Some(67));
+            check_eq!(session.next_request(EPOCH, 2010, true).err(), Some(Error::Timeout));
         }
+        Ok(())
     }
 
-    /// Detects missing admission or widening the first operation beyond the fixed voltage query.
+    /// Returns unit if the sole initial permit is the fixed voltage query.
+    ///
+    /// # Errors
+    ///
+    /// Reports a missing, duplicated or altered voltage query.
     #[test]
-    fn explicit_start_only_grants_fixed_voltage_query() {
+    fn explicit_start_only_grants_fixed_voltage_query() -> Result<(), String> {
         let mut session = Session::new();
-        session.start(EPOCH, 10, true).unwrap();
-        let request = session.next_request(EPOCH, 10, true).unwrap().unwrap();
-        assert_eq!(request.bytes(), &[0x1F, 0x12, 0, 0]);
-        assert!(session.next_request(EPOCH, 10, true).unwrap().is_none());
+        session.start(EPOCH, 10, true).checked()?;
+        let request = session.next_request(EPOCH, 10, true).checked()?.checked()?;
+        check_eq!(request.bytes(), &[0x1F, 0x12, 0, 0]);
+        check!(session.next_request(EPOCH, 10, true).checked()?.is_none());
+        Ok(())
     }
 
     /// Runs the real permit and completion boundary, asserting an independently specified wire frame.
-    /// Advances `session` at synthetic10ms; `expected` contains the exact complete command bytes.
-    /// Panics if admission, byte equality or local completion differs from the fixture.
+    ///
+    /// Advances `session` at 10 ms and returns unit after comparing all `expected` bytes.
+    ///
+    /// # Errors
+    ///
+    /// Reports a missing permit, different request bytes or a refused submission.
     fn send(
         session: &mut Session,
         expected: &[u8],
-    ) {
-        let request = session.next_request(EPOCH, 10, true).unwrap().unwrap();
-        assert_eq!(request.bytes(), expected);
+    ) -> Result<(), String> {
+        let request = session.next_request(EPOCH, 10, true).checked()?.checked()?;
+        check_eq!(request.bytes(), expected);
         let token = request.token();
-        session.mark_attempt(token, 10).unwrap();
-        session.validate(token, 10).unwrap();
-        session.sent(token, 10).unwrap();
+        session.mark_attempt(token, 10).checked()?;
+        session.validate(token, 10).checked()?;
+        session.sent(token, 10).checked()?;
+        Ok(())
     }
 
     /// Admits the real setup sequence, detecting protocol05, broad arbitration or handle substitution.
-    /// Returns a session awaiting the first F186 reply; panics on any unexpected setup result.
-    fn configured() -> Session {
+    /// Returns a session awaiting the first F186 reply.
+    ///
+    /// # Errors
+    ///
+    /// Reports an unexpected voltage, handle, arbitration or first read.
+    fn configured() -> Result<Session, String> {
         let mut session = Session::new();
-        session.start(EPOCH, 10, true).unwrap();
-        send(&mut session, &[0x1F, 0x12, 0, 0]);
-        assert_eq!(
+        session.start(EPOCH, 10, true).checked()?;
+        send(&mut session, &[0x1F, 0x12, 0, 0])?;
+        check_eq!(
             session.receive(EPOCH, 10, &[0x1F, 0x92, 0, 2, 0x35, 0xE8]),
             Ok(Event::Voltage(13800))
         );
-        send(&mut session, &[0x1F, 0x30, 0, 6, 0, 0, 7, 0xA1, 0x20, 0]);
-        assert_eq!(
+        send(&mut session, &[0x1F, 0x30, 0, 6, 0, 0, 7, 0xA1, 0x20, 0])?;
+        check_eq!(
             session.receive(EPOCH, 10, &[0x1F, 0xB0, 0, 1, 0x2A]),
             Ok(Event::Opened(0x2A))
         );
@@ -945,16 +2009,20 @@ mod tests {
             &[
                 0x1F, 0x34, 0, 15, 0x2A, 0, 0, 7, 0xE0, 0, 0, 0, 7, 0xE8, 0, 0, 7, 0xFF, 0,
             ],
-        );
-        assert_eq!(session.receive(EPOCH, 10, &[0x1F, 0x80, 0, 0]), Ok(Event::Configured));
-        send(&mut session, &[0x1F, 0x33, 0, 9, 0x2A, 3, 0x22, 0xF1, 0x86, 0, 0, 0, 0]);
-        session
+        )?;
+        check_eq!(session.receive(EPOCH, 10, &[0x1F, 0x80, 0, 0]), Ok(Event::Configured));
+        send(&mut session, &[0x1F, 0x33, 0, 9, 0x2A, 3, 0x22, 0xF1, 0x86, 0, 0, 0, 0])?;
+        Ok(session)
     }
 
-    /// Detects uncorrelated completion, default-session bypass and accidentally changing the first follow-up DID.
+    /// Returns unit if the exact F186 response grants only the first follow-up DID.
+    ///
+    /// # Errors
+    ///
+    /// Reports a rejected session reply or incorrect next request.
     #[test]
-    fn default_session_reply_gates_next_literal_read() {
-        let mut session = configured();
+    fn default_session_reply_gates_next_literal_read() -> Result<(), String> {
+        let mut session = configured()?;
         let event = session.receive(
             EPOCH,
             10,
@@ -962,21 +2030,26 @@ mod tests {
                 0x1F, 0xB2, 0, 14, 0x2A, 0, 0, 7, 0xE8, 0, 4, 0x62, 0xF1, 0x86, 1, 0, 0, 0,
             ],
         );
-        assert_eq!(
+        check_eq!(
             event,
             Ok(Event::ReadComplete {
                 id: ReadId::ActiveSession,
                 status: ReadStatus::Positive
             })
         );
-        assert_eq!(session.read_data(), &[1]);
-        send(&mut session, &[0x1F, 0x33, 0, 9, 0x2A, 3, 0x22, 0xF1, 0x9E, 0, 0, 0, 0]);
+        check_eq!(session.read_data(), &[1]);
+        send(&mut session, &[0x1F, 0x33, 0, 9, 0x2A, 3, 0x22, 0xF1, 0x9E, 0, 0, 0, 0])?;
+        Ok(())
     }
 
     /// Returns a real session awaiting the first identity read after exact default-session admission.
-    fn identity_read() -> Session {
-        let mut session = configured();
-        assert_eq!(
+    ///
+    /// # Errors
+    ///
+    /// Reports a failed F186 gate or a different identity request.
+    fn identity_read() -> Result<Session, String> {
+        let mut session = configured()?;
+        check_eq!(
             session.receive(
                 EPOCH,
                 10,
@@ -987,60 +2060,80 @@ mod tests {
             Ok(DEFAULT_SESSION),
             "padded F186 reply must confirm the default session"
         );
-        send(&mut session, &[0x1F, 0x33, 0, 9, 0x2A, 3, 0x22, 0xF1, 0x9E, 0, 0, 0, 0]);
-        session
+        send(&mut session, &[0x1F, 0x33, 0, 9, 0x2A, 3, 0x22, 0xF1, 0x9E, 0, 0, 0, 0])?;
+        Ok(session)
     }
 
     /// Wraps synthetic DLC1..8 `data` in the fixed matching response envelope for `session`.
-    /// Returns its receive event/error at10ms; oversized fixture data panics while copying.
+    /// Returns its receive event at 10 ms.
+    ///
+    /// # Errors
+    ///
+    /// Rejects excess data or propagates the actual protocol error.
     fn receive_can(
         session: &mut Session,
         data: &[u8],
     ) -> Result<Event, Error> {
-        let mut bytes = [0u8; 18];
-        bytes[..10].copy_from_slice(&[0x1F, 0xB2, 0, (6 + data.len()) as u8, 0x2A, 0, 0, 7, 0xE8, 0]);
-        bytes[10..10 + data.len()].copy_from_slice(data);
-        session.receive(EPOCH, 10, &bytes[..10 + data.len()])
+        let mut bytes = [0_u8; 18];
+        let (header, body) = bytes.split_at_mut(10);
+        let count = u8::try_from(data.len()).map_err(|_size| Error::Capacity)?;
+        let target = body.get_mut(..data.len()).ok_or(Error::Capacity)?;
+        header.copy_from_slice(&[0x1F, 0xB2, 0, 6_u8.strict_add(count), 0x2A, 0, 0, 7, 0xE8, 0]);
+        target.copy_from_slice(data);
+        session.receive(
+            EPOCH,
+            10,
+            bytes.get(..10_usize.strict_add(data.len())).ok_or(Error::Capacity)?,
+        )
     }
 
-    /// Detects any later ECU read when active session was negative/nondefault, including zero.
+    /// Returns unit if a refusal or nondefault session admits only matching CLOSE.
+    ///
+    /// # Errors
+    ///
+    /// Reports any command except matching CLOSE after a refusal or a different session.
     #[test]
-    fn session_denial_only_allows_matching_fresh_handle_close() {
+    fn session_denial_only_allows_matching_fresh_handle_close() -> Result<(), String> {
         for state in [0, 2, 3, 0xFF] {
-            let mut session = configured();
-            assert_eq!(
+            let mut session = configured()?;
+            check_eq!(
                 receive_can(&mut session, &[4, 0x62, 0xF1, 0x86, state]),
                 Ok(Event::ReadComplete {
                     id: ReadId::ActiveSession,
                     status: ReadStatus::SessionNotDefault
                 })
             );
-            send(&mut session, &[0x1F, 0x31, 0, 1, 0x2A]);
-            assert_eq!(
+            send(&mut session, &[0x1F, 0x31, 0, 1, 0x2A])?;
+            check_eq!(
                 session.receive(EPOCH, 10, &[0x1F, 0xB1, 0, 1, 0x2A]),
                 Ok(Event::Finished)
             );
-            assert!(session.next_request(EPOCH, 10, true).unwrap().is_none());
+            check!(session.next_request(EPOCH, 10, true).checked()?.is_none());
         }
-        let mut session = configured();
-        assert_eq!(
+        let mut session = configured()?;
+        check_eq!(
             receive_can(&mut session, &[3, 0x7F, 0x22, 0x31]),
             Ok(Event::ReadComplete {
                 id: ReadId::ActiveSession,
                 status: ReadStatus::Negative(0x31)
             })
         );
-        assert!(session.read_data().is_empty());
-        send(&mut session, &[0x1F, 0x31, 0, 1, 0x2A]);
-        assert_eq!(session.receive(EPOCH, 10, &[0x1F, 0xB1, 0, 1, 0x2B]), Err(Error::Frame));
-        assert!(session.next_request(EPOCH, 10, true).is_err());
+        check!(session.read_data().is_empty());
+        send(&mut session, &[0x1F, 0x31, 0, 1, 0x2A])?;
+        check_eq!(session.receive(EPOCH, 10, &[0x1F, 0xB1, 0, 1, 0x2B]), Err(Error::Frame));
+        check_eq!(session.next_request(EPOCH, 10, true).err(), Some(Error::Frame));
+        Ok(())
     }
 
-    /// Detects arbitrary-DID/service/header/padding drift, skipped/duplicate entries and cleanup retries.
+    /// Returns unit if all 28 requests, padding and final close match the fixed transcript.
+    ///
+    /// # Errors
+    ///
+    /// Compares every emitted frame and DID against the independent literal sequence.
     #[test]
-    fn entire_negative_collection_has_exact_closed_outbound_trace() {
-        let mut session = configured();
-        assert_eq!(
+    fn entire_negative_collection_has_exact_closed_outbound_trace() -> Result<(), String> {
+        let mut session = configured()?;
+        check_eq!(
             receive_can(&mut session, &[4, 0x62, 0xF1, 0x86, 1]),
             Ok(DEFAULT_SESSION),
             "confirm the default session before issuing the next read"
@@ -1052,27 +2145,32 @@ mod tests {
         ];
         for (index, did) in dids.into_iter().enumerate() {
             let [hi, lo] = did.to_be_bytes();
-            send(&mut session, &[0x1F, 0x33, 0, 9, 0x2A, 3, 0x22, hi, lo, 0, 0, 0, 0]);
-            assert_eq!(
+            send(&mut session, &[0x1F, 0x33, 0, 9, 0x2A, 3, 0x22, hi, lo, 0, 0, 0, 0])?;
+            check_eq!(
                 receive_can(&mut session, &[3, 0x7F, 0x22, 0x31]),
                 Ok(Event::ReadComplete {
-                    id: ReadId::ALL[index + 1],
+                    id: *ReadId::ALL.get(index.strict_add(1)).checked()?,
                     status: ReadStatus::Negative(0x31)
                 })
             );
         }
-        send(&mut session, &[0x1F, 0x31, 0, 1, 0x2A]);
-        assert_eq!(
+        send(&mut session, &[0x1F, 0x31, 0, 1, 0x2A])?;
+        check_eq!(
             session.receive(EPOCH, 10, &[0x1F, 0xB1, 0, 1, 0x2A]),
             Ok(Event::Finished)
         );
-        assert!(session.finished());
-        assert!(session.next_request(EPOCH, 10, true).unwrap().is_none());
+        check!(session.finished());
+        check!(session.next_request(EPOCH, 10, true).checked()?.is_none());
+        Ok(())
     }
 
-    /// Detects FC generated by a foreign/oversized/uncorrelated FF, unsupported flag or generic ACK.
+    /// Returns unit if no foreign frame, unsupported flag or generic ACK can authorize CTS.
+    ///
+    /// # Errors
+    ///
+    /// Fails if corrupted evidence issues a permit or loses the first fault.
     #[test]
-    fn hostile_receive_bytes_cannot_authorize_flow_control_or_cleanup() {
+    fn hostile_receive_bytes_cannot_authorize_flow_control_or_cleanup() -> Result<(), String> {
         let valid = [
             0x1F, 0xB2, 0, 14, 0x2A, 0, 0, 7, 0xE8, 0, 0x10, 10, 0x62, 0xF1, 0x9E, 1, 2, 3,
         ];
@@ -1092,99 +2190,113 @@ mod tests {
             (13, 0xF2),
             (14, 0x9F),
         ] {
-            let mut session = identity_read();
+            let mut session = identity_read()?;
             let mut bytes = valid;
-            bytes[offset] = value;
+            *bytes.get_mut(offset).checked()? = value;
             // Declared-long envelopes may wait for more bytes, but cannot issue a permit.
             let result = session.receive(EPOCH, 10, &bytes);
             if result == Ok(Event::Pending) {
-                assert_eq!(
+                check_eq!(
                     session.tick(EPOCH, 2010),
                     Err(Error::Timeout),
                     "incomplete envelope at offset {offset}"
                 );
             } else {
-                assert!(result.is_err(), "offset {offset}");
+                check!(result.is_err(), "offset {offset}");
             }
-            assert!(session.next_request(EPOCH, 10, true).is_err(), "offset {offset}");
-            assert!(session.fault().is_some());
+            check_eq!(
+                session.next_request(EPOCH, 10, true).err(),
+                session.fault(),
+                "offset {offset}"
+            );
+            check!(session.fault().is_some());
         }
-        let mut session = identity_read();
-        assert_eq!(session.receive(EPOCH, 10, &[0x1F, 0x80, 0, 0]), Err(Error::Frame));
-        assert!(session.next_request(EPOCH, 10, true).is_err());
+        let mut session = identity_read()?;
+        check_eq!(session.receive(EPOCH, 10, &[0x1F, 0x80, 0, 0]), Err(Error::Frame));
+        check_eq!(session.next_request(EPOCH, 10, true).err(), Some(Error::Frame));
+        Ok(())
     }
 
-    /// Detects early CF admission, incorrect fixed CTS bytes and failure to retain a complete short final CF.
+    /// Returns unit if continuations require local CTS completion and preserve a short final frame.
+    ///
+    /// # Errors
+    ///
+    /// Reports early acceptance or a mismatch in the reassembled identity bytes.
     #[test]
-    fn bounded_correlated_multiframe_requires_local_cts_completion() {
-        let mut early = identity_read();
-        assert_eq!(
+    fn bounded_correlated_multiframe_requires_local_cts_completion() -> Result<(), String> {
+        let mut early = identity_read()?;
+        check_eq!(
             receive_can(&mut early, &[0x10, 10, 0x62, 0xF1, 0x9E, 1, 2, 3]),
             Ok(Event::FlowControlNeeded)
         );
-        assert!(receive_can(&mut early, &[0x21, 4, 5, 6, 7]).is_err());
-        assert!(early.next_request(EPOCH, 10, true).is_err());
+        check_eq!(receive_can(&mut early, &[0x21, 4, 5, 6, 7]), Err(Error::State));
+        check_eq!(early.next_request(EPOCH, 10, true).err(), Some(Error::State));
 
-        let mut session = identity_read();
-        assert_eq!(
+        let mut session = identity_read()?;
+        check_eq!(
             receive_can(&mut session, &[0x10, 10, 0x62, 0xF1, 0x9E, 1, 2, 3]),
             Ok(Event::FlowControlNeeded)
         );
-        send(&mut session, &[0x1F, 0x33, 0, 9, 0x2A, 0x30, 4, 5, 0, 0, 0, 0, 0]);
-        assert_eq!(
+        send(&mut session, &[0x1F, 0x33, 0, 9, 0x2A, 0x30, 4, 5, 0, 0, 0, 0, 0])?;
+        check_eq!(
             receive_can(&mut session, &[0x21, 4, 5, 6, 7]),
             Ok(Event::ReadComplete {
                 id: ReadId::OdxIdentifier,
                 status: ReadStatus::Positive
             })
         );
-        assert_eq!(session.read_data(), &[1, 2, 3, 4, 5, 6, 7]);
-        assert_eq!(
+        check_eq!(session.read_data(), &[1, 2, 3, 4, 5, 6, 7]);
+        check_eq!(
             session.evidence(),
             (
                 EvidenceKind::DiagnosticPayload,
                 &[0x62, 0xF1, 0x9E, 1, 2, 3, 4, 5, 6, 7][..]
             )
         );
+        Ok(())
     }
 
-    /// Detects unbounded FC blocks, oversize buffers and lost identity across multiple CTS permits.
+    /// Returns unit if three bounded CTS permits suffice for a full 64-byte identity.
+    ///
+    /// # Errors
+    ///
+    /// Reports missing CTS boundaries or an incorrect response length or payload.
     #[test]
-    fn maximum_response_has_three_fixed_cts_and_sixty_four_data_bytes() {
-        let mut session = identity_read();
-        assert_eq!(
+    fn maximum_response_has_three_fixed_cts_and_sixty_four_data_bytes() -> Result<(), String> {
+        let mut session = identity_read()?;
+        check_eq!(
             receive_can(&mut session, &[0x10, 67, 0x62, 0xF1, 0x9E, 0xA5, 0xA5, 0xA5]),
             Ok(Event::FlowControlNeeded)
         );
-        assert_eq!(session.response_bytes(), Some(67));
-        let mut remaining = 61;
-        let mut sequence = 1;
-        let mut controls = 0;
+        check_eq!(session.response_bytes(), Some(67));
+        let mut remaining = 61_usize;
+        let mut sequence = 1_u8;
+        let mut controls = 0_u8;
         loop {
-            send(&mut session, &[0x1F, 0x33, 0, 9, 0x2A, 0x30, 4, 5, 0, 0, 0, 0, 0]);
-            controls += 1;
-            for _ in 0..4 {
+            send(&mut session, &[0x1F, 0x33, 0, 9, 0x2A, 0x30, 4, 5, 0, 0, 0, 0, 0])?;
+            controls = controls.strict_add(1);
+            for _ in 0..4_u8 {
                 let count = remaining.min(7);
                 let mut cf = [0xA5; 8];
                 cf[0] = 0x20 | sequence;
-                sequence += 1;
-                remaining -= count;
-                let event = receive_can(&mut session, &cf[..count + 1]).unwrap();
+                sequence = sequence.strict_add(1);
+                remaining = remaining.strict_sub(count);
+                let event = receive_can(&mut session, cf.get(..=count).checked()?).checked()?;
                 if remaining == 0 {
-                    assert_eq!(
+                    check_eq!(
                         event,
                         Event::ReadComplete {
                             id: ReadId::OdxIdentifier,
                             status: ReadStatus::Positive
                         }
                     );
-                    assert_eq!(controls, 3);
-                    assert_eq!(session.read_data(), &[0xA5; 64]);
-                    return;
+                    check_eq!(controls, 3_u8);
+                    check_eq!(session.read_data(), &[0xA5; 64]);
+                    return Ok(());
                 }
-                assert_eq!(
+                check_eq!(
                     event,
-                    if sequence % 4 == 1 {
+                    if sequence & 3 == 1 {
                         Event::FlowControlNeeded
                     } else {
                         Event::Pending
@@ -1194,85 +2306,100 @@ mod tests {
         }
     }
 
-    /// Detects automatic retransmission, timeout extension and treating NRC78 as success.
+    /// Returns unit if NRC78 cannot renew the deadline, authorize retransmission or imply success.
+    ///
+    /// # Errors
+    ///
+    /// Reports deadline extension, a new permit or an incorrect pending count.
     #[test]
-    fn pending_is_bounded_waiting_without_new_permits() {
-        let mut session = configured();
-        for _ in 0..3 {
-            assert_eq!(receive_can(&mut session, &[3, 0x7F, 0x22, 0x78]), Ok(Event::Pending));
-            assert!(session.next_request(EPOCH, 10, true).unwrap().is_none());
-            assert_eq!(session.deadline_ms(), Some(2010));
+    fn pending_is_bounded_waiting_without_new_permits() -> Result<(), String> {
+        let mut session = configured()?;
+        for _ in 0..3_u8 {
+            check_eq!(receive_can(&mut session, &[3, 0x7F, 0x22, 0x78]), Ok(Event::Pending));
+            check!(session.next_request(EPOCH, 10, true).checked()?.is_none());
+            check_eq!(session.deadline_ms(), Some(2010));
         }
-        assert_eq!(
+        check_eq!(
             receive_can(&mut session, &[3, 0x7F, 0x22, 0x78]),
             Err(Error::PendingLimit)
         );
-        assert_eq!(session.pending_count(), 4);
-        assert!(session.next_request(EPOCH, 10, true).is_err());
+        check_eq!(session.pending_count(), 4);
+        check_eq!(session.next_request(EPOCH, 10, true).err(), Some(Error::PendingLimit));
+        Ok(())
     }
 
-    /// Detects lost unknown-send evidence and stale completion/permit reuse after cancellation.
+    /// Returns unit if cancellation preserves unknown-send evidence and revokes the permit.
+    ///
+    /// # Errors
+    ///
+    /// Reports lost submission state or reused authority after cancellation or refusal.
     #[test]
-    fn cancellation_capacity_and_token_errors_never_retry() {
+    fn cancellation_capacity_and_token_errors_never_retry() -> Result<(), String> {
         for attempted in [false, true] {
             let mut session = Session::new();
-            session.start(EPOCH, 10, true).unwrap();
-            let request = session.next_request(EPOCH, 10, true).unwrap().unwrap();
+            session.start(EPOCH, 10, true).checked()?;
+            let request = session.next_request(EPOCH, 10, true).checked()?.checked()?;
             let token = request.token();
             if attempted {
-                session.mark_attempt(token, 10).unwrap();
+                session.mark_attempt(token, 10).checked()?;
             }
-            assert_eq!(session.cancel(EPOCH, 11), Err(Error::Cancelled));
-            assert_eq!(
-                session.submission().unwrap().state,
+            check_eq!(session.cancel(EPOCH, 11), Err(Error::Cancelled));
+            check_eq!(
+                session.submission().checked()?.state,
                 if attempted {
                     SendState::InFlightUnknown
                 } else {
                     SendState::NotAttempted
                 }
             );
-            assert!(session.validate(token, 12).is_err());
-            assert!(session.sent(token, 12).is_err());
-            assert!(session.next_request(EPOCH, 12, true).is_err());
+            check_eq!(session.validate(token, 12), Err(Error::Cancelled));
+            check_eq!(session.sent(token, 12), Err(Error::Cancelled));
+            check_eq!(session.next_request(EPOCH, 12, true).err(), Some(Error::Cancelled));
         }
         let mut session = Session::new();
-        assert_eq!(session.start(EPOCH, 10, false), Err(Error::Capacity));
-        assert!(session.start(EPOCH, 10, true).is_err());
-        let mut session = Session::new();
-        session.start(EPOCH, 10, true).unwrap();
-        assert_eq!(session.next_request(EPOCH, 10, false).unwrap_err(), Error::Capacity);
-        assert!(session.next_request(EPOCH, 10, true).is_err());
-        let mut session = configured();
+        check_eq!(session.start(EPOCH, 10, false), Err(Error::Capacity));
+        check_eq!(session.start(EPOCH, 10, true), Err(Error::Capacity));
+        let mut revoked = Session::new();
+        revoked.start(EPOCH, 10, true).checked()?;
+        check_eq!(revoked.next_request(EPOCH, 10, false).err(), Some(Error::Capacity));
+        check_eq!(revoked.next_request(EPOCH, 10, true).err(), Some(Error::Capacity));
+        let mut current = configured()?;
         let wrong = Epoch { operation: 2, ..EPOCH };
-        assert_eq!(session.receive(wrong, u64::MAX, &[0]), Err(Error::Stale));
-        assert_eq!(session.fault(), None);
-        assert_eq!(
-            receive_can(&mut session, &[4, 0x62, 0xF1, 0x86, 1]),
+        check_eq!(current.receive(wrong, u64::MAX, &[0]), Err(Error::Stale));
+        check_eq!(current.fault(), None);
+        check_eq!(
+            receive_can(&mut current, &[4, 0x62, 0xF1, 0x86, 1]),
             Ok(DEFAULT_SESSION),
-            "confirm the default session before issuing the next read"
+            "confirm the default current before issuing the next read"
         );
+        Ok(())
     }
 
-    /// Detects suffix acceptance, loss of fragmented raw evidence, deadline equality or clock wrap.
+    /// Returns unit if fragment, suffix, clock reversal and timeout cases preserve the first evidence.
+    ///
+    /// # Errors
+    ///
+    /// Fails on changed fragment, timeout or retained evidence behavior.
     #[test]
-    fn framing_and_time_fail_closed_with_original_evidence() {
+    fn framing_and_time_fail_closed_with_original_evidence() -> Result<(), String> {
         for split in 1..6 {
             let mut session = Session::new();
-            session.start(EPOCH, 10, true).unwrap();
-            send(&mut session, &[0x1F, 0x12, 0, 0]);
+            session.start(EPOCH, 10, true).checked()?;
+            send(&mut session, &[0x1F, 0x12, 0, 0])?;
             let bytes = [0x1F, 0x92, 0, 2, 0, 0];
-            assert_eq!(session.receive(EPOCH, 10, &bytes[..split]), Ok(Event::Pending));
-            assert_eq!(session.receive(EPOCH, 10, &bytes[split..]), Ok(Event::Voltage(0)));
+            let (prefix, suffix) = bytes.split_at_checked(split).checked()?;
+            check_eq!(session.receive(EPOCH, 10, prefix), Ok(Event::Pending));
+            check_eq!(session.receive(EPOCH, 10, suffix), Ok(Event::Voltage(0)));
         }
-        let mut session = configured();
+        let mut session = configured()?;
         let raw = [0x1F, 0xB2, 0, 14, 0x2A, 0, 0];
-        assert_eq!(session.receive(EPOCH, 10, &raw), Ok(Event::Pending));
-        assert_eq!(session.tick(EPOCH, 2010), Err(Error::Timeout));
-        assert_eq!(session.evidence(), (EvidenceKind::Envelope, &raw[..]));
-        assert_eq!(session.cancel(EPOCH, 2011), Err(Error::Timeout));
-        let mut session = configured();
-        assert_eq!(
-            session.receive(
+        check_eq!(session.receive(EPOCH, 10, &raw), Ok(Event::Pending));
+        check_eq!(session.tick(EPOCH, 2010), Err(Error::Timeout));
+        check_eq!(session.evidence(), (EvidenceKind::Envelope, &raw[..]));
+        check_eq!(session.cancel(EPOCH, 2011), Err(Error::Timeout));
+        let mut extra = configured()?;
+        check_eq!(
+            extra.receive(
                 EPOCH,
                 10,
                 &[
@@ -1281,92 +2408,107 @@ mod tests {
             ),
             Err(Error::Frame)
         );
-        assert!(session.next_request(EPOCH, 10, true).is_err());
-        let mut session = configured();
-        assert_eq!(session.tick(EPOCH, 9), Err(Error::Clock));
-        let mut session = Session::new();
-        assert_eq!(session.start(EPOCH, u64::MAX, true), Err(Error::Clock));
+        check_eq!(extra.next_request(EPOCH, 10, true).err(), Some(Error::Frame));
+        let mut reversed_clock = configured()?;
+        check_eq!(reversed_clock.tick(EPOCH, 9), Err(Error::Clock));
+        let mut overflowing = Session::new();
+        check_eq!(overflowing.start(EPOCH, u64::MAX, true), Err(Error::Clock));
+        Ok(())
     }
 
-    /// Detects a same-token second completion, stale-token mutation and lost late local completion evidence.
+    /// Returns unit if a stale, repeated or late completion cannot renew authority.
+    ///
+    /// # Errors
+    ///
+    /// Reports a permit restored by stale or late completion.
     #[test]
-    fn writer_completion_cannot_restore_expired_or_consumed_authority() {
+    fn writer_completion_cannot_restore_expired_or_consumed_authority() -> Result<(), String> {
         let mut session = Session::new();
-        session.start(EPOCH, 10, true).unwrap();
-        let request = session.next_request(EPOCH, 10, true).unwrap().unwrap();
+        session.start(EPOCH, 10, true).checked()?;
+        let request = session.next_request(EPOCH, 10, true).checked()?.checked()?;
         let token = request.token();
-        session.mark_attempt(token, 10).unwrap();
-        assert_eq!(session.sent(token, 2010), Err(Error::Timeout));
-        assert_eq!(session.submission().unwrap().state, SendState::LocallyComplete);
-        assert_eq!(session.submission().unwrap().completed_at_ms, Some(2010));
-        assert!(session.next_request(EPOCH, 2011, true).is_err());
+        session.mark_attempt(token, 10).checked()?;
+        check_eq!(session.sent(token, 2010), Err(Error::Timeout));
+        check_eq!(session.submission().checked()?.state, SendState::LocallyComplete);
+        check_eq!(session.submission().checked()?.completed_at_ms, Some(2010));
+        check_eq!(session.next_request(EPOCH, 2011, true).err(), Some(Error::Timeout));
 
-        let mut session = Session::new();
-        session.start(EPOCH, 10, true).unwrap();
-        let request = session.next_request(EPOCH, 10, true).unwrap().unwrap();
-        let token = request.token();
-        session.mark_attempt(token, 10).unwrap();
-        session.sent(token, 10).unwrap();
-        assert_eq!(
-            session.receive(EPOCH, 10, &[0x1F, 0x92, 0, 2, 0, 0]),
+        let mut duplicate = Session::new();
+        duplicate.start(EPOCH, 10, true).checked()?;
+        let prior_request = duplicate.next_request(EPOCH, 10, true).checked()?.checked()?;
+        let prior_token = prior_request.token();
+        duplicate.mark_attempt(prior_token, 10).checked()?;
+        duplicate.sent(prior_token, 10).checked()?;
+        check_eq!(
+            duplicate.receive(EPOCH, 10, &[0x1F, 0x92, 0, 2, 0, 0]),
             Ok(Event::Voltage(0)),
             "zero millivolts must remain an explicit reading"
         );
-        let second = session.next_request(EPOCH, 10, true).unwrap().unwrap();
-        assert_eq!(session.sent(token, u64::MAX), Err(Error::Stale));
-        assert_eq!(session.fault(), None);
-        assert_eq!(session.submission().unwrap().state, SendState::NotAttempted);
-        session.mark_attempt(second.token(), 10).unwrap();
-        session.sent(second.token(), 10).unwrap();
-        assert_eq!(session.sent(second.token(), 10), Err(Error::State));
-        assert!(session.next_request(EPOCH, 10, true).is_err());
+        let second = duplicate.next_request(EPOCH, 10, true).checked()?.checked()?;
+        check_eq!(duplicate.sent(prior_token, u64::MAX), Err(Error::Stale));
+        check_eq!(duplicate.fault(), None);
+        check_eq!(duplicate.submission().checked()?.state, SendState::NotAttempted);
+        duplicate.mark_attempt(second.token(), 10).checked()?;
+        duplicate.sent(second.token(), 10).checked()?;
+        check_eq!(duplicate.sent(second.token(), 10), Err(Error::State));
+        check_eq!(duplicate.next_request(EPOCH, 10, true).err(), Some(Error::State));
+        Ok(())
     }
 
-    /// Detects permitting a second CTS after cancellation, accepting duplicate FF/SF, or bad CF sequence.
+    /// Returns unit if cancellation, duplicates and incorrect sequences revoke further CTS.
+    ///
+    /// # Errors
+    ///
+    /// Reports unexpected continuation or retry after malformed frames or cancellation.
     #[test]
-    fn segmented_errors_revoke_all_followup_bytes() {
+    fn segmented_errors_revoke_all_followup_bytes() -> Result<(), String> {
         for invalid in [
             [0x22, 4, 5, 6, 7, 0, 0, 0],
             [0x10, 10, 0x62, 0xF1, 0x9E, 1, 2, 3],
             [4, 0x62, 0xF1, 0x9E, 1, 0, 0, 0],
         ] {
-            let mut session = identity_read();
-            assert_eq!(
+            let mut session = identity_read()?;
+            check_eq!(
                 receive_can(&mut session, &[0x10, 10, 0x62, 0xF1, 0x9E, 1, 2, 3]),
                 Ok(Event::FlowControlNeeded),
                 "a matching first frame must request CTS"
             );
-            send(&mut session, &[0x1F, 0x33, 0, 9, 0x2A, 0x30, 4, 5, 0, 0, 0, 0, 0]);
-            assert_eq!(receive_can(&mut session, &invalid), Err(Error::Diagnostic));
-            assert!(session.next_request(EPOCH, 10, true).is_err());
+            send(&mut session, &[0x1F, 0x33, 0, 9, 0x2A, 0x30, 4, 5, 0, 0, 0, 0, 0])?;
+            check_eq!(receive_can(&mut session, &invalid), Err(Error::Diagnostic));
+            check_eq!(session.next_request(EPOCH, 10, true).err(), Some(Error::Diagnostic));
         }
-        let mut session = identity_read();
-        assert_eq!(
+        let mut session = identity_read()?;
+        check_eq!(
             receive_can(&mut session, &[0x10, 10, 0x62, 0xF1, 0x9E, 1, 2, 3]),
             Ok(Event::FlowControlNeeded),
             "a matching first frame must request CTS"
         );
-        let request = session.next_request(EPOCH, 10, true).unwrap().unwrap();
-        session.mark_attempt(request.token(), 10).unwrap();
-        assert_eq!(session.cancel(EPOCH, 10), Err(Error::Cancelled));
-        assert_eq!(session.submission().unwrap().state, SendState::InFlightUnknown);
-        assert!(session.sent(request.token(), 10).is_err());
-        assert!(session.next_request(EPOCH, 10, true).is_err());
+        let request = session.next_request(EPOCH, 10, true).checked()?.checked()?;
+        session.mark_attempt(request.token(), 10).checked()?;
+        check_eq!(session.cancel(EPOCH, 10), Err(Error::Cancelled));
+        check_eq!(session.submission().checked()?.state, SendState::InFlightUnknown);
+        check_eq!(session.sent(request.token(), 10), Err(Error::Cancelled));
+        check_eq!(session.next_request(EPOCH, 10, true).err(), Some(Error::Cancelled));
+        Ok(())
     }
 
-    /// Detects treating handle zero as unavailable or substituting a fixed handle after fresh OPEN.
+    /// Returns unit if a fresh zero handle survives OPEN through CLOSE without substitution.
+    ///
+    /// # Errors
+    ///
+    /// Reports any substituted handle during setup, read or close.
     #[test]
-    fn fresh_zero_handle_is_scoped_like_every_other_handle() {
+    fn fresh_zero_handle_is_scoped_like_every_other_handle() -> Result<(), String> {
         let mut session = Session::new();
-        session.start(EPOCH, 10, true).unwrap();
-        send(&mut session, &[0x1F, 0x12, 0, 0]);
-        assert_eq!(
+        session.start(EPOCH, 10, true).checked()?;
+        send(&mut session, &[0x1F, 0x12, 0, 0])?;
+        check_eq!(
             session.receive(EPOCH, 10, &[0x1F, 0x92, 0, 2, 0, 0]),
             Ok(Event::Voltage(0)),
             "zero millivolts must remain an explicit reading"
         );
-        send(&mut session, &[0x1F, 0x30, 0, 6, 0, 0, 7, 0xA1, 0x20, 0]);
-        assert_eq!(
+        send(&mut session, &[0x1F, 0x30, 0, 6, 0, 0, 7, 0xA1, 0x20, 0])?;
+        check_eq!(
             session.receive(EPOCH, 10, &[0x1F, 0xB0, 0, 1, 0]),
             Ok(Event::Opened(0)),
             "a fresh zero handle is valid"
@@ -1374,14 +2516,14 @@ mod tests {
         send(
             &mut session,
             &[0x1F, 0x34, 0, 15, 0, 0, 0, 7, 0xE0, 0, 0, 0, 7, 0xE8, 0, 0, 7, 0xFF, 0],
-        );
-        assert_eq!(
+        )?;
+        check_eq!(
             session.receive(EPOCH, 10, &[0x1F, 0x80, 0, 0]),
             Ok(Event::Configured),
             "configuration must finish before the first read"
         );
-        send(&mut session, &[0x1F, 0x33, 0, 9, 0, 3, 0x22, 0xF1, 0x86, 0, 0, 0, 0]);
-        assert_eq!(
+        send(&mut session, &[0x1F, 0x33, 0, 9, 0, 3, 0x22, 0xF1, 0x86, 0, 0, 0, 0])?;
+        check_eq!(
             session.receive(
                 EPOCH,
                 10,
@@ -1392,52 +2534,37 @@ mod tests {
                 status: ReadStatus::Negative(0x31)
             })
         );
-        send(&mut session, &[0x1F, 0x31, 0, 1, 0]);
-        assert_eq!(session.receive(EPOCH, 10, &[0x1F, 0xB1, 0, 1, 0]), Ok(Event::Finished));
+        send(&mut session, &[0x1F, 0x31, 0, 1, 0])?;
+        check_eq!(session.receive(EPOCH, 10, &[0x1F, 0xB1, 0, 1, 0]), Ok(Event::Finished));
+        Ok(())
     }
 
-    /// Detects overflowing a receive buffer, retrying remote errors or generating overflow FC.
-    #[test]
-    fn bounded_raw_faults_preserve_prefix_and_never_send_overflow() {
-        let mut session = identity_read();
-        let mut bytes = [0x55; 246];
-        bytes[..4].copy_from_slice(&[0x1F, 0xB2, 0, 242]);
-        assert_eq!(session.receive(EPOCH, 10, &bytes), Err(Error::Frame));
-        assert_eq!(session.evidence().1, &bytes[..245]);
-        assert!(session.next_request(EPOCH, 10, true).is_err());
-        for kind in [0xE0, 0xE1, 0xE2, 0xE3, 0xE4, 0xE5, 0xEF] {
-            let mut session = configured();
-            let bytes = [0x1F, kind, 0, 2, 0xAA, 0xBB];
-            assert_eq!(session.receive(EPOCH, 10, &bytes), Err(Error::Remote(kind)));
-            assert_eq!(session.evidence().1, bytes);
-            assert!(session.next_request(EPOCH, 10, true).is_err());
-        }
-        let mut session = identity_read();
-        assert_eq!(
-            receive_can(&mut session, &[0x11, 0, 0x62, 0xF1, 0x9E, 1, 2, 3]),
-            Err(Error::Diagnostic)
-        );
-        assert!(session.next_request(EPOCH, 10, true).is_err());
-    }
-}
-
-impl core::fmt::Debug for Session {
-    /// Report session progress without exposing transport data or device identities.
+    /// Returns unit if remote failures retain the bounded prefix without retries or overflow CTS.
     ///
     /// # Errors
     ///
-    /// Returns any error writing this summary to `formatter`.
-    #[inline]
-    fn fmt(
-        &self,
-        formatter: &mut core::fmt::Formatter<'_>,
-    ) -> core::fmt::Result {
-        formatter
-            .debug_struct("Session")
-            .field("last_ms", &self.last_ms)
-            .field("serial", &self.serial)
-            .field("fault_is_some", &self.fault.is_some())
-            .field("response_bytes", &self.response_bytes)
-            .finish_non_exhaustive()
+    /// Reports changed prefix, negative response or overflow behavior.
+    #[test]
+    fn bounded_raw_faults_preserve_prefix_and_never_send_overflow() -> Result<(), String> {
+        let mut session = identity_read()?;
+        let mut bytes = [0x55; 246];
+        bytes[..4].copy_from_slice(&[0x1F, 0xB2, 0, 242]);
+        check_eq!(session.receive(EPOCH, 10, &bytes), Err(Error::Frame));
+        check_eq!(session.evidence().1, &bytes[..245]);
+        check_eq!(session.next_request(EPOCH, 10, true).err(), Some(Error::Frame));
+        for kind in [0xE0, 0xE1, 0xE2, 0xE3, 0xE4, 0xE5, 0xEF] {
+            let mut remote = configured()?;
+            let response = [0x1F, kind, 0, 2, 0xAA, 0xBB];
+            check_eq!(remote.receive(EPOCH, 10, &response), Err(Error::Remote(kind)));
+            check_eq!(remote.evidence().1, response);
+            check_eq!(remote.next_request(EPOCH, 10, true).err(), Some(Error::Remote(kind)));
+        }
+        let mut excess = identity_read()?;
+        check_eq!(
+            receive_can(&mut excess, &[0x11, 0, 0x62, 0xF1, 0x9E, 1, 2, 3]),
+            Err(Error::Diagnostic)
+        );
+        check_eq!(excess.next_request(EPOCH, 10, true).err(), Some(Error::Diagnostic));
+        Ok(())
     }
 }
