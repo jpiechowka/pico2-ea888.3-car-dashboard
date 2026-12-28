@@ -2,7 +2,9 @@
 use crate::simulator::CallbackGate;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-/// Nonwrapping appearance-queue identity; only its originating queue can finish it.
+/// Nonwrapping appearance identity local to one queue. Always return it to the issuing queue.
+/// Independent queues can issue the same number.
+#[cfg_attr(doc, doc = include_str!("frame_callbacks/examples/queue.md"))]
 pub struct DrawRequest(
     /// Checked monotonically issued identifier; zero is never issued.
     u64,
@@ -10,6 +12,7 @@ pub struct DrawRequest(
 
 /// The gate and both RAF slots share one lifetime. Retirement invalidates
 /// callbacks and releases queue ownership even before a handle is installed.
+#[cfg_attr(doc, doc = include_str!("frame_callbacks/examples/queue.md"))]
 #[derive(Debug)]
 pub struct FrameCallbacks<H> {
     /// Generation gate shared with simulation frame completions.
@@ -24,11 +27,15 @@ pub struct FrameCallbacks<H> {
 
 impl<H> Default for FrameCallbacks<H> {
     /// Return an empty callback owner with a fresh completion gate.
+    #[inline]
     fn default() -> Self { Self::new() }
 }
 
 impl<H> FrameCallbacks<H> {
     /// Return empty scheduler slots and an unretired completion gate.
+    #[cfg_attr(doc, doc = include_str!("frame_callbacks/examples/queue.md"))]
+    #[must_use = "Keep the slots for the lifetime of the browser frame queue."]
+    #[inline]
     pub const fn new() -> Self {
         Self {
             gate: CallbackGate::new(),
@@ -40,6 +47,8 @@ impl<H> FrameCallbacks<H> {
 
     /// Reserve the appearance slot and return its identity before scheduling.
     /// Return `None` without changing state if occupied or the counter is exhausted.
+    #[cfg_attr(doc, doc = include_str!("frame_callbacks/examples/queue.md"))]
+    #[inline]
     pub fn queue_appearance(&mut self) -> Option<DrawRequest> {
         if self.appearance.is_some() {
             return None;
@@ -53,16 +62,21 @@ impl<H> FrameCallbacks<H> {
     /// Install `handle` only for the current unfilled `request` reservation.
     /// Return `Err(handle)` unchanged on stale/duplicate installation so the caller
     /// can cancel the rejected callback; `Ok(())` transfers queue ownership.
+    ///
+    /// # Errors
+    /// Return the uninstalled handle if the slot is absent, belongs to another request or is filled.
+    #[cfg_attr(doc, doc = include_str!("frame_callbacks/examples/queue.md"))]
+    #[inline]
     pub fn set_appearance_handle(
         &mut self,
         request: DrawRequest,
         handle: H,
     ) -> Result<(), H> {
-        if let Some((current, slot)) = &mut self.appearance
-            && *current == request
-            && slot.is_none()
+        if let Some(reservation) = self.appearance.as_mut()
+            && reservation.0 == request
+            && reservation.1.is_none()
         {
-            *slot = Some(handle);
+            reservation.1 = Some(handle);
             Ok(())
         } else {
             Err(handle)
@@ -71,11 +85,17 @@ impl<H> FrameCallbacks<H> {
 
     /// Release the slot matching delivered `request`, returning whether it matched.
     /// A stale callback cannot clear a newer reservation. This does not cancel its handle.
+    #[cfg_attr(doc, doc = include_str!("frame_callbacks/examples/queue.md"))]
+    #[inline]
     pub fn finish_appearance(
         &mut self,
         request: DrawRequest,
     ) -> bool {
-        if self.appearance.as_ref().is_some_and(|(current, _)| *current == request) {
+        if self
+            .appearance
+            .as_ref()
+            .is_some_and(|reservation| reservation.0 == request)
+        {
             self.appearance = None;
             true
         } else {
@@ -85,11 +105,17 @@ impl<H> FrameCallbacks<H> {
 
     /// Retire the completion generation and remove both reservations, passing each
     /// installed handle to `cancel`. No handle exists for an unscheduled reservation.
-    /// `cancel` must not panic: a panic can leave the later appearance slot uncleared.
-    pub fn retire(
+    ///
+    /// # Panics
+    /// If `cancel` panics on the completion handle, the appearance slot may remain installed.
+    #[cfg_attr(doc, doc = include_str!("frame_callbacks/examples/queue.md"))]
+    #[inline]
+    pub fn retire<Cancel>(
         &mut self,
-        mut cancel: impl FnMut(H),
-    ) {
+        mut cancel: Cancel,
+    ) where
+        Cancel: FnMut(H),
+    {
         self.gate.retire();
         if let Some(handle) = self.completion.take() {
             cancel(handle);

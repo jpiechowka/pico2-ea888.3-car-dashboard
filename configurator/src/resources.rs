@@ -1,12 +1,37 @@
 //! Accepted Studio serialization and borrowed build evidence. Target resource
 //! measurements come only from an admitted helper artifact, never host layout.
-use dashboard_config::*;
+use core::fmt;
 
-use crate::editor::{ActionBlock, Editor, EditorError, EditorStamp};
+use dashboard_config::{
+    Channel,
+    ChannelSource,
+    ConfigError,
+    DefinitionId,
+    Fuel,
+    Geometry,
+    MAX_FILE_BYTES,
+    MAX_JSON_BYTES,
+    MAX_VIEW_NAME_BYTES,
+    MAX_VIEWS,
+    MAX_WARNING_MESSAGE_BYTES,
+    MAX_WIDGET_LABEL_BYTES,
+    MAX_WIDGETS,
+    Poll,
+    Readout,
+    Route,
+    Secondary,
+    UnavailableReason,
+    WidgetCapabilities,
+    WidgetChannel,
+    definition,
+};
+
+use crate::editor::{ActionBlock, Editor, EditorError, EditorStamp, MAX_SAVED_BYTES};
 use crate::events::{Category, EventError, EventInput, EventSink, RecordOutcome, Severity};
 
 /// Only transition summaries cross into the 512-record common event sink.
 /// Helper job stdout/stderr and its 1,024-record per-job log stay separate.
+#[cfg_attr(doc, doc = include_str!("resources/examples/host.md"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HostSummary {
     /// Helper connection was established.
@@ -25,15 +50,24 @@ pub enum HostSummary {
 
 /// `redacted_subject` comes from the helper's redaction boundary and is plain
 /// text (for example a job reference or artifact link), never raw tool output.
+///
 /// Records typed `summary` in `sink` at monotonic `elapsed_ms` and optional Unix `wall_clock_ms`.
 /// Returns the sink's retention/console decision or admission failure; this performs no console/helper I/O itself.
-pub fn record_host_summary(
-    sink: &mut impl EventSink,
+///
+/// # Errors
+/// Return the sink rejection if the event code or store cannot be admitted.
+#[cfg_attr(doc, doc = include_str!("resources/examples/host.md"))]
+#[inline]
+pub fn record_host_summary<Sink>(
+    sink: &mut Sink,
     summary: HostSummary,
     redacted_subject: Option<&str>,
     elapsed_ms: u64,
     wall_clock_ms: Option<i64>,
-) -> Result<RecordOutcome, EventError> {
+) -> Result<RecordOutcome, EventError>
+where
+    Sink: EventSink,
+{
     let (severity, code, message) = match summary {
         HostSummary::Connected => (Severity::Info, "helper.connected", "Build helper connected"),
         HostSummary::Disconnected => (Severity::Warn, "helper.disconnected", "Build helper disconnected"),
@@ -61,6 +95,7 @@ pub fn record_host_summary(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Current shared schema/storage capacities presented beside accepted serialization measurements.
+#[cfg_attr(doc, doc = include_str!("resources/examples/measure.md"))]
 pub struct ResourceLimits {
     /// Maximum encoded dashboard binary bytes.
     pub eav_bytes: usize,
@@ -86,10 +121,10 @@ impl ResourceLimits {
     pub const CURRENT: Self = Self {
         eav_bytes: MAX_FILE_BYTES,
         json_bytes: MAX_JSON_BYTES,
-        saved_bytes: crate::editor::MAX_SAVED_BYTES,
+        saved_bytes: MAX_SAVED_BYTES,
         views: MAX_VIEWS,
         widgets: MAX_WIDGETS,
-        cells_per_view: 8,
+        cells_per_view: Geometry::Landscape.columns().strict_mul(Geometry::Landscape.rows()),
         view_name_bytes: MAX_VIEW_NAME_BYTES,
         widget_label_bytes: MAX_WIDGET_LABEL_BYTES,
         warning_message_bytes: MAX_WARNING_MESSAGE_BYTES,
@@ -98,6 +133,7 @@ impl ResourceLimits {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 /// Accepted view geometry and grid occupancy, independent of host memory layout.
+#[cfg_attr(doc, doc = include_str!("resources/examples/measure.md"))]
 pub struct ViewUsage {
     /// Unique accepted view ID.
     pub id: u8,
@@ -109,12 +145,13 @@ pub struct ViewUsage {
     pub widget_count: usize,
     /// Row-major occupied cells as an eight-bit mask in this view's geometry.
     pub occupied_mask: u8,
-    /// Population count of occupied_mask, at most eight.
+    /// Population count of `occupied_mask`, at most eight.
     pub occupied_cells: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Configuration-only source readiness; never proof of live ECU/adapter support or qualified data.
+#[cfg_attr(doc, doc = include_str!("resources/examples/sources.md"))]
 pub enum SourceSelectionStatus {
     /// Explicit Disabled catalogue entry.
     Disabled,
@@ -134,6 +171,7 @@ pub enum SourceSelectionStatus {
 
 #[derive(Clone, Copy, Debug)]
 /// Accepted source settings and catalogue evidence for one canonical channel.
+#[cfg_attr(doc, doc = include_str!("resources/examples/sources.md"))]
 pub struct SourceUsage {
     /// Dashboard canonical channel.
     pub channel: Channel,
@@ -153,6 +191,7 @@ pub struct SourceUsage {
 
 #[derive(Clone, Debug)]
 /// Accepted widget readout/capability summary for Resources display.
+#[cfg_attr(doc, doc = include_str!("resources/examples/measure.md"))]
 pub struct WidgetUsage {
     /// Unique accepted widget ID.
     pub id: u16,
@@ -172,6 +211,7 @@ pub struct WidgetUsage {
 
 #[derive(Clone, Debug)]
 /// Exact accepted serialization sizes and bounded configuration usage at one editor action stamp.
+#[cfg_attr(doc, doc = include_str!("resources/examples/measure.md"))]
 pub struct ConfigResources {
     /// Editor owner/action identity at measurement.
     pub stamp: EditorStamp,
@@ -206,6 +246,9 @@ impl ConfigResources {
     /// Presentation relation only. A configured stoichiometric ratio is not
     /// evidence of the fuel actually in a vehicle.
     /// Returns equivalent AFR for dimensionless `lambda` by direct multiplication; nonfinite/overflow inputs propagate.
+    #[cfg_attr(doc, doc = include_str!("resources/examples/measure.md"))]
+    #[must_use = "The result is a display conversion, not a sensor sample."]
+    #[inline]
     pub fn afr_for_lambda(
         &self,
         lambda: f32,
@@ -216,6 +259,7 @@ impl ConfigResources {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Whether displayed resource measurements belong to currently admissible editor state.
+#[cfg_attr(doc, doc = include_str!("resources/examples/cache.md"))]
 pub enum ResourceAvailability {
     /// Measurements correspond to the current clean action stamp.
     Current,
@@ -232,41 +276,46 @@ pub enum ResourceAvailability {
 }
 #[derive(Clone, Debug)]
 /// Labeled accepted-resource display result; blocked snapshots never become current by cache reuse.
+#[cfg_attr(doc, doc = include_str!("resources/examples/cache.md"))]
 pub struct ResourceReport {
     /// Current versus historical/unavailable admission status.
     pub availability: ResourceAvailability,
-    /// Present with LastAccepted only as a labelled former accepted snapshot.
+    /// Current measurements or the labeled historical snapshot. Absent when nothing has been measured.
     pub accepted: Option<ConfigResources>,
 }
 
 #[derive(Default)]
 /// One accepted-resource snapshot, reused only after live action readiness and stamp checks.
+#[cfg_attr(doc, doc = include_str!("resources/examples/cache.md"))]
 pub struct ResourceCache {
     /// Last successfully measured accepted state, retained during invalid/unapplied/busy state.
     accepted: Option<ConfigResources>,
 }
 
-impl std::fmt::Debug for ResourceCache {
-    /// Write bounded state metadata for `ResourceCache` to `formatter`.
+impl fmt::Debug for ResourceCache {
+    /// Write bounded state metadata for `ResourceCache` to `f`.
     ///
     /// # Errors
     ///
-    /// Return the first formatting error from `formatter`.
+    /// Return the first formatting error from `f`.
     #[inline]
     fn fmt(
         &self,
-        formatter: &mut std::fmt::Formatter<'_>,
-    ) -> std::fmt::Result {
-        formatter
-            .debug_struct("ResourceCache")
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        f.debug_struct("ResourceCache")
             .field("has_accepted", &self.accepted.is_some())
             .finish_non_exhaustive()
     }
 }
 impl ResourceCache {
     /// Returns current or explicitly historical measurements for `editor`, rechecking live readiness even at equal
-    /// stamps. Serialization/admission measurement errors return `Err` and retain the preceding successful cache
-    /// entry.
+    /// stamps.
+    ///
+    /// # Errors
+    /// Retain the prior cache if serialization fails or the accepted layout cannot be measured.
+    #[cfg_attr(doc, doc = include_str!("resources/examples/cache.md"))]
+    #[inline]
     pub fn inspect(
         &mut self,
         editor: &Editor,
@@ -295,8 +344,14 @@ impl ResourceCache {
 }
 
 /// Returns actual serialized sizes and accepted configuration usage for currently admissible `editor`.
-/// Admission/codec or envelope-size subtraction errors return no measurement. A panic would indicate a violated
-/// ValidatedConfig view invariant; no target RAM/flash/stack measurements are inferred from host structures.
+///
+/// No target RAM, flash or stack measurements are inferred from host structures.
+///
+/// # Errors
+/// Reject admission, serialization, envelope-size and inconsistent layout failures without publishing a partial report.
+///
+/// The accepted saved envelope and the measured byte count must agree. See
+/// [`actual_serializations_and_read_only_saved_envelope_share_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/resources.rs).
 fn measure_ready(editor: &Editor) -> Result<ConfigResources, EditorError> {
     let readiness = editor.action_readiness();
     // Recheck even if the caller inspected before this function. Export methods
@@ -316,23 +371,30 @@ fn measure_ready(editor: &Editor) -> Result<ConfigResources, EditorError> {
         .views
         .iter()
         .map(|view| {
-            let geometry = config.view_orientation(view.id).expect("validated view").geometry();
+            let geometry = config
+                .view_orientation(view.id)
+                .ok_or(EditorError::MissingView(view.id))?
+                .geometry();
             let mut occupied_mask = 0_u8;
-            let mut widget_count = 0;
+            let mut widget_count = 0_usize;
             for widget in config.widgets.iter().filter(|widget| widget.view == view.id) {
-                widget_count += 1;
-                occupied_mask |= widget.placement.occupied_in(geometry).unwrap_or(0);
+                widget_count = widget_count.strict_add(1);
+                occupied_mask |= widget
+                    .placement
+                    .occupied_in(geometry)
+                    .ok_or(EditorError::LayoutCannotFit(view.id))?;
             }
-            ViewUsage {
+            Ok(ViewUsage {
                 id: view.id,
                 geometry,
                 name: view.name.to_string(),
                 widget_count,
                 occupied_mask,
-                occupied_cells: occupied_mask.count_ones() as u8,
-            }
+                occupied_cells: u8::try_from(occupied_mask.count_ones())
+                    .map_err(|_overflow| EditorError::LayoutCannotFit(view.id))?,
+            })
         })
-        .collect();
+        .collect::<Result<Vec<_>, EditorError>>()?;
     let widgets = config
         .widgets
         .iter()
@@ -350,8 +412,8 @@ fn measure_ready(editor: &Editor) -> Result<ConfigResources, EditorError> {
         .collect();
     let sources = Channel::ALL
         .into_iter()
-        .map(|channel| {
-            let configured = config.sources[channel.index()];
+        .zip(config.sources.iter().copied())
+        .map(|(channel, configured)| {
             let catalogue = definition(configured.definition);
             let status = if configured.definition == DefinitionId::Disabled {
                 SourceSelectionStatus::Disabled
@@ -394,41 +456,52 @@ fn measure_ready(editor: &Editor) -> Result<ConfigResources, EditorError> {
 }
 
 /// Returns canonical internal unit text for `channel`, independent of display conversion choices.
+#[cfg_attr(doc, doc = include_str!("resources/examples/sources.md"))]
+#[must_use = "Use the canonical unit when labeling unconverted values."]
+#[inline]
 pub const fn canonical_unit(channel: Channel) -> &'static str {
     match channel {
         Channel::Boost => "bar",
-        Channel::Oil | Channel::Water | Channel::Dsg | Channel::Iat | Channel::Egt => "°C",
+        Channel::Oil | Channel::Water | Channel::Dsg | Channel::Iat | Channel::Egt => "\u{b0}C",
         Channel::Battery => "V",
-        Channel::Lambda => "λ",
+        Channel::Lambda => "\u{3bb}",
     }
 }
 /// Returns physical-toggle unit text: `psi` true selects PSI, false selects bar.
+#[cfg_attr(doc, doc = include_str!("resources/examples/sources.md"))]
+#[must_use = "Use the unit that matches the displayed boost value."]
+#[inline]
 pub const fn boost_display_unit(psi: bool) -> &'static str { if psi { "PSI" } else { "bar" } }
 
 /// Pure borrowed projection over helper-owned identities; never a protocol
 /// DTO. None or empty is missing authority, not a wildcard.
+#[cfg_attr(doc, doc = include_str!("resources/examples/artifact.md"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct IdentityView<'a> {
+pub struct IdentityView<'evidence> {
     /// Source-inventory identity, or `None` if unavailable.
-    pub source_inventory: Option<&'a str>,
+    pub source_inventory: Option<&'evidence str>,
     /// Compiler identity, or `None` if unavailable.
-    pub compiler: Option<&'a str>,
+    pub compiler: Option<&'evidence str>,
     /// Toolchain identity, or `None` if unavailable.
-    pub toolchain: Option<&'a str>,
+    pub toolchain: Option<&'evidence str>,
     /// Relevant build/validation tool identity, or `None` if unavailable.
-    pub tools: Option<&'a str>,
+    pub tools: Option<&'evidence str>,
 }
 impl IdentityView<'_> {
     /// Returns true only when every identity is present and nonempty; does not independently verify hashes.
+    ///
+    /// Missing provenance makes an otherwise matching artifact stale. See
+    /// [`every_option_family_and_required_provenance_mismatch_is_stale`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/resources.rs).
     fn complete(self) -> bool {
         [self.source_inventory, self.compiler, self.toolchain, self.tools]
             .into_iter()
-            .all(|value| value.is_some_and(|value| !value.is_empty()))
+            .all(|field| field.is_some_and(|text| !text.is_empty()))
     }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 /// Optional artifact-derived linked-image resource measurements; unavailable never means zero.
+#[cfg_attr(doc, doc = include_str!("resources/examples/artifact.md"))]
 pub struct TargetMeasurements {
     /// Linked static RAM bytes, if admitted evidence supplies them.
     pub static_ram_bytes: Option<u64>,
@@ -440,9 +513,11 @@ pub struct TargetMeasurements {
     pub core1_stack_bytes: Option<u64>,
 }
 
-/// Presence and outcome of each required artifact admission family. The
-/// helper adapter must set other_required only after checking every further
+/// Presence and outcome of each required artifact admission family.
+///
+/// The helper adapter must set `other_required` only after checking every further
 /// gate that applies to the selected build, never as a default success.
+#[cfg_attr(doc, doc = include_str!("resources/examples/artifact.md"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct GateEvidence {
     /// ELF structure/content gate outcome, or `None` without evidence.
@@ -458,6 +533,9 @@ pub struct GateEvidence {
 }
 impl GateEvidence {
     /// Returns true only when every required gate explicitly passed.
+    ///
+    /// An unknown gate cannot qualify the artifact. See
+    /// [`every_option_family_and_required_provenance_mismatch_is_stale`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/resources.rs).
     fn all_passed(self) -> bool {
         [
             self.elf,
@@ -472,7 +550,10 @@ impl GateEvidence {
 }
 impl TargetMeasurements {
     /// Returns whether every resource measurement is present; zero remains a supplied value, not absence.
-    fn complete(self) -> bool {
+    ///
+    /// Absent target measurements must remain stale. See
+    /// [`one_matcher_requires_complete_current_local_and_manifest_identity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/resources.rs).
+    const fn complete(self) -> bool {
         self.static_ram_bytes.is_some()
             && self.flash_bytes.is_some()
             && self.core0_stack_bytes.is_some()
@@ -482,6 +563,7 @@ impl TargetMeasurements {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Display relation between borrowed artifact evidence and the current accepted build selection.
+#[cfg_attr(doc, doc = include_str!("resources/examples/artifact.md"))]
 pub enum ArtifactEvidenceState {
     /// No artifact evidence was supplied.
     NotMeasured,
@@ -493,43 +575,46 @@ pub enum ArtifactEvidenceState {
 
 #[derive(Clone, Copy, Debug)]
 /// Live selected build identity; missing fields fail matching rather than acting as wildcards.
-pub struct CurrentEvidence<'a, K, O> {
+#[cfg_attr(doc, doc = include_str!("resources/examples/artifact.md"))]
+pub struct CurrentEvidence<'evidence, K, O> {
     /// Current selected recipe/build key, or `None`.
-    pub selection: Option<&'a K>,
+    pub selection: Option<&'evidence K>,
     /// Current accepted content digest, or `None`.
-    pub digest: Option<&'a str>,
+    pub digest: Option<&'evidence str>,
     /// Current source/compiler/toolchain/tool identities.
-    pub identities: IdentityView<'a>,
+    pub identities: IdentityView<'evidence>,
     /// Current normalized build options, or `None`.
-    pub options: Option<&'a O>,
+    pub options: Option<&'evidence O>,
 }
 #[derive(Clone, Copy, Debug)]
 /// Immutable build-attempt context captured before asynchronous helper work.
-pub struct CapturedAttempt<'a, K, O> {
+#[cfg_attr(doc, doc = include_str!("resources/examples/artifact.md"))]
+pub struct CapturedAttempt<'evidence, K, O> {
     /// Editor owner/action identity captured at dispatch.
     pub stamp: EditorStamp,
     /// Selected recipe/build key captured at dispatch.
-    pub selection: &'a K,
+    pub selection: &'evidence K,
     /// Accepted content digest captured at dispatch.
-    pub digest: &'a str,
+    pub digest: &'evidence str,
     /// Accepted publication revision captured at dispatch.
     pub revision: u64,
     /// Frozen source/compiler/toolchain/tool identities.
-    pub identities: IdentityView<'a>,
+    pub identities: IdentityView<'evidence>,
     /// Normalized options captured at dispatch.
-    pub options: &'a O,
+    pub options: &'evidence O,
 }
 #[derive(Clone, Copy, Debug)]
 /// Borrowed artifact report; authority depends on complete matching and explicit gate evidence.
-pub struct ArtifactEvidence<'a, O> {
+#[cfg_attr(doc, doc = include_str!("resources/examples/artifact.md"))]
+pub struct ArtifactEvidence<'evidence, O> {
     /// Reported content digest, or `None` when absent.
-    pub digest: Option<&'a str>,
+    pub digest: Option<&'evidence str>,
     /// Reported accepted publication revision, or `None`.
     pub revision: Option<u64>,
     /// Reported source/compiler/toolchain/tool identities.
-    pub identities: IdentityView<'a>,
+    pub identities: IdentityView<'evidence>,
     /// Reported normalized build options, or `None`.
-    pub options: Option<&'a O>,
+    pub options: Option<&'evidence O>,
     /// Linked target resource evidence with unavailable values preserved.
     pub measurements: TargetMeasurements,
     /// Explicit admission outcomes for every required gate family.
@@ -537,33 +622,42 @@ pub struct ArtifactEvidence<'a, O> {
 }
 
 /// One currentness decision for Resources and future Build & Flash readiness.
-/// Device/connection/operation gates remain separate and cannot turn Stale
-/// into Matching. Historical artifacts and jobs are never changed here.
-/// Returns NotMeasured for absent `artifact`, otherwise Matching only when `editor` readiness and `current`
+///
+/// Device, connection and operation gates remain separate and cannot turn `Stale`
+/// into `Matching`. Historical artifacts and jobs are never changed here.
+/// Returns `NotMeasured` for absent `artifact`, otherwise `Matching` only when `editor` readiness and `current`
 /// selection agree exactly with `captured` and complete artifact identities/options/revision/gates/measurements.
-/// Any missing/empty or differing authority returns Stale; no device, electrical or physical performance claim follows.
-pub fn match_artifact<K: PartialEq, O: PartialEq>(
+/// Any missing/empty or differing authority returns `Stale`; no device, electrical or physical performance claim
+/// follows.
+#[cfg_attr(doc, doc = include_str!("resources/examples/artifact.md"))]
+#[must_use = "Do not use missing or stale evidence for readiness."]
+#[inline]
+pub fn match_artifact<K, O>(
     editor: &Editor,
     current: &CurrentEvidence<'_, K, O>,
     captured: &CapturedAttempt<'_, K, O>,
     artifact: Option<&ArtifactEvidence<'_, O>>,
-) -> ArtifactEvidenceState {
-    let Some(artifact) = artifact else {
+) -> ArtifactEvidenceState
+where
+    K: PartialEq,
+    O: PartialEq,
+{
+    let Some(report) = artifact else {
         return ArtifactEvidenceState::NotMeasured;
     };
     let readiness = editor.action_readiness();
     let identities_match = current.identities.complete()
         && captured.identities.complete()
-        && artifact.identities.complete()
+        && report.identities.complete()
         && current.identities == captured.identities
-        && current.identities == artifact.identities;
+        && current.identities == report.identities;
     let digest_match = current
         .digest
-        .is_some_and(|digest| !digest.is_empty() && digest == captured.digest && artifact.digest == Some(digest));
+        .is_some_and(|digest| !digest.is_empty() && digest == captured.digest && report.digest == Some(digest));
     let selection_match = current.selection.is_some_and(|key| key == captured.selection);
     let options_match = current
         .options
-        .is_some_and(|options| options == captured.options && artifact.options == Some(options));
+        .is_some_and(|options| options == captured.options && report.options == Some(options));
     if readiness.block.is_some()
         || readiness.stamp != captured.stamp
         || !selection_match
@@ -571,9 +665,9 @@ pub fn match_artifact<K: PartialEq, O: PartialEq>(
         || !identities_match
         || !options_match
         || editor.accepted_revision().get() != captured.revision
-        || artifact.revision != Some(captured.revision)
-        || !artifact.measurements.complete()
-        || !artifact.gates.all_passed()
+        || report.revision != Some(captured.revision)
+        || !report.measurements.complete()
+        || !report.gates.all_passed()
     {
         ArtifactEvidenceState::Stale
     } else {

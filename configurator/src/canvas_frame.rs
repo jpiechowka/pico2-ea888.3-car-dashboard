@@ -2,10 +2,11 @@
 use dashboard_config::Geometry;
 
 use crate::editor::{AcceptedConfigKey, Editor, EditorStamp};
-use crate::json_draft::JsonProjection;
+use crate::json_draft::{JsonDraft, JsonProjection};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Rendering lane whose pixels currently occupy the shared canvas.
+#[cfg_attr(doc, doc = include_str!("canvas_frame/examples/publication.md"))]
 pub enum PreviewMode {
     /// Startup scene; dashboard pointer interactions are disabled.
     Startup,
@@ -17,6 +18,7 @@ pub enum PreviewMode {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Immutable rendering identity checked before accepting canvas interactions.
+#[cfg_attr(doc, doc = include_str!("canvas_frame/examples/publication.md"))]
 pub struct CanvasFrame {
     /// Owner/revision/selection stamp used to retire old callbacks.
     stamp: EditorStamp,
@@ -34,6 +36,9 @@ pub struct CanvasFrame {
 impl CanvasFrame {
     /// Returns captured `editor` identity for the supplied rendered `mode` and `geometry`.
     /// This records metadata only; it does not prove that pixels were written.
+    #[cfg_attr(doc, doc = include_str!("canvas_frame/examples/publication.md"))]
+    #[must_use = "Retain the identity to publish or check these exact pixels."]
+    #[inline]
     pub fn capture(
         editor: &Editor,
         mode: PreviewMode,
@@ -48,13 +53,14 @@ impl CanvasFrame {
             json: editor
                 .json_draft()
                 .filter(|_| editor.has_pending_json())
-                .map(|d| d.projection()),
+                .map(JsonDraft::projection),
         }
     }
 }
 
 #[derive(Clone, Copy, Default, Debug)]
 /// Last successful pixel publication plus a sticky failure gate for interactions.
+#[cfg_attr(doc, doc = include_str!("canvas_frame/examples/publication.md"))]
 pub struct PublishedCanvas {
     /// Last successfully written frame; absent before the first success.
     frame: Option<CanvasFrame>,
@@ -65,6 +71,11 @@ impl PublishedCanvas {
     /// Commit `frame` only when the actual writer's `result` is `Ok(())`.
     /// Return the original result; an error retains old metadata but disables
     /// interactions until a successful publication clears the failure.
+    ///
+    /// # Errors
+    /// Forward the writer's error unchanged and block interactions even with the previous frame.
+    #[cfg_attr(doc, doc = include_str!("canvas_frame/examples/publication.md"))]
+    #[inline]
     pub fn publish<E>(
         &mut self,
         frame: CanvasFrame,
@@ -87,6 +98,8 @@ impl PublishedCanvas {
     /// selecting a widget in the same view does not repaint its pixels.
     /// Replace `before` with `after` only when `before` is eligible and all fields
     /// except its stamp match. Otherwise leave publication unchanged.
+    #[cfg_attr(doc, doc = include_str!("canvas_frame/examples/selection.md"))]
+    #[inline]
     pub fn selected(
         &mut self,
         before: CanvasFrame,
@@ -103,10 +116,15 @@ impl PublishedCanvas {
     }
 
     /// Disable interactions after an allocation/context/draw failure, retaining metadata.
-    pub fn fail(&mut self) { self.failed = true; }
+    #[cfg_attr(doc, doc = include_str!("canvas_frame/examples/publication.md"))]
+    #[inline]
+    pub const fn fail(&mut self) { self.failed = true; }
 
     /// Return whether `requested` exactly identifies published, successful appearance
     /// pixels with no pending JSON projection. Does not change publication state.
+    #[cfg_attr(doc, doc = include_str!("canvas_frame/examples/publication.md"))]
+    #[must_use = "Reject interactions when publication does not match."]
+    #[inline]
     pub fn permits(
         &self,
         requested: CanvasFrame,
