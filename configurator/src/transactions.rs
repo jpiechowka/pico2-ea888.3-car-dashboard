@@ -6269,11 +6269,11 @@ mod transaction_tests {
     use super::*;
     use crate::fixture_checks::{Checked as _, check, check_eq};
 
-    /// Verify validation precedes nonwrapping owner issuance at the last available ID.
+    /// Returns success when validation preserves the last available owner ID and exhaustion never reuses it.
     ///
     /// # Errors
     ///
-    /// Reports an incorrectly consumed identity, a lost final owner or a reused counter.
+    /// Reports validation or issuance errors, counter reuse or loss of export access for the last owner.
     #[test]
     fn owner_issuance_exhausts_without_reuse() -> Result<(), String> {
         let issuer = AtomicUsize::new(usize::MAX.strict_sub(1));

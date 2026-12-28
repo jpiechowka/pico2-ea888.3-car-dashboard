@@ -147,7 +147,7 @@ mod tests {
     }
     /// Returns a structurally valid synthetic INFO with five one-byte fields.
     const fn info() -> &'static [u8] { b"\x1f\x91\x00\x09v\nm\nh\ns\nf" }
-    /// Adds owner-ordered request, SDU, split raw chunks and cleanup updates to synthetic `scanner`.
+    /// Returns success after replaying synthetic vendor reads, INFO fragments and cleanup through `scanner`.
     ///
     /// # Errors
     /// Reports missing identity storage, vendor index errors or an invalid INFO split or length.
@@ -208,7 +208,7 @@ mod tests {
         Ok(())
     }
 
-    /// Exact raw INFO/vendor observations roundtrip; standard values remain separately empty.
+    /// Returns success if raw INFO and vendor data survive capture while standard reads remain empty.
     ///
     /// # Errors
     /// The v5 round trip loses raw INFO or vendor evidence, or accepts a truncated capture.
@@ -244,7 +244,7 @@ mod tests {
         Ok(())
     }
 
-    /// Connect-stage failure persists before any GATT/CoC result and cannot turn into success.
+    /// Returns success if clean teardown preserves the initial connection timeout and absent reply evidence.
     ///
     /// # Errors
     /// Cleanup replaces the initial timeout or introduces channel or reply evidence.
@@ -296,7 +296,7 @@ mod tests {
         Ok(())
     }
 
-    /// Cancellation during publication retains known observed length and contiguous prefix.
+    /// Returns success if gaps, duplicates and stale revisions leave only the contiguous prefix and observed length.
     ///
     /// # Errors
     /// Discontinuous, duplicate or stale chunks change the prefix, count or decoded incomplete status.
@@ -354,7 +354,7 @@ mod tests {
         Ok(())
     }
 
-    /// Vendor evidence needs fresh unique FFF1 declarations; it never enters standard values.
+    /// Returns success if unrequested or ambiguous vendor reads stay out of both vendor and standard evidence.
     ///
     /// # Errors
     /// A vendor value with invalid provenance is accepted or contaminates standard reads.
@@ -409,7 +409,7 @@ mod tests {
         Ok(())
     }
 
-    /// Complete but abnormal cleanup and extra observed bytes independently prevent success.
+    /// Returns success if failed cleanup and an omitted byte each revoke an otherwise successful trial.
     ///
     /// # Errors
     /// Failed cleanup, a missing byte or a late chunk incorrectly preserves success.
@@ -431,7 +431,7 @@ mod tests {
         Ok(())
     }
 
-    /// Successful submission/cleanup cannot promote malformed, partial or suffixed raw bytes.
+    /// Returns success if only a complete valid INFO frame qualifies and all raw input bytes remain intact.
     ///
     /// # Errors
     /// An invalid frame passes, valid INFO fails or the stored bytes differ from the input.
@@ -470,7 +470,7 @@ mod tests {
         Ok(())
     }
 
-    /// Offered parameters, missing/protected/truncated vendor values and reversed stages cannot claim success.
+    /// Returns success if missing channel limits, invalid vendor reads and reversed stages cannot qualify a trial.
     ///
     /// # Errors
     /// Missing channel limits, invalid vendor evidence or reversed stage timing is mishandled.
@@ -564,7 +564,7 @@ mod tests {
             })
             .collect()
     }
-    /// Reusing a current decoder on each frozen legacy format clears identity rather than inventing it.
+    /// Returns success if legacy decoding clears prior identity data and unknown versions remain protected.
     ///
     /// # Errors
     /// A frozen fixture fails, leaks identity from v5 or an unknown version loses protection.
@@ -609,7 +609,7 @@ mod tests {
         Ok(())
     }
 
-    /// Learn a 64-byte GAP name on `scanner`, then clear the inventory before filling it to capacity.
+    /// Returns success after `scanner` caches a 64-byte GAP name and clears its inventory for the capacity test.
     ///
     /// # Errors
     /// Reports rejected UUIDs or a missing or shortened cached name.
@@ -652,7 +652,7 @@ mod tests {
         Ok(())
     }
 
-    /// Fill `scanner` with 24 services, 64 characteristics, 128 descriptors and the read evidence.
+    /// Returns success after filling `scanner` with 24 services, 64 characteristics, 128 descriptors and read evidence.
     ///
     /// # Errors
     /// Reports invalid handles or UUIDs, missing vendor endpoints or insufficient inventory capacity.
@@ -749,7 +749,7 @@ mod tests {
         Ok(())
     }
 
-    /// Publish the 245-byte receive prefix and failed cleanup to `scanner` in owner order.
+    /// Returns success after publishing 245 bytes and failed cleanup to `scanner` in owner order.
     ///
     /// # Errors
     /// Reports a chunk offset outside the 16-bit protocol field.
@@ -788,7 +788,7 @@ mod tests {
         Ok(())
     }
 
-    /// Attach maximum-width packet, reset, scan and transport evidence to `scanner`.
+    /// Returns success after attaching maximum-width packet, reset, scan and transport evidence to `scanner`.
     ///
     /// # Errors
     /// Reports a missing peer, identity trial or prepared channel.
@@ -855,7 +855,7 @@ mod tests {
         Ok(())
     }
 
-    /// Identity maximum prefix and vendor reads coexist with all inventory capacities inside 8192 bytes.
+    /// Returns success if full inventory and identity evidence fit 8192 bytes and event sizes stay within budget.
     ///
     /// # Errors
     /// Full inventory or identity bytes are lost, encoding exceeds 8192 bytes or event size limits fail.

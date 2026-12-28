@@ -389,7 +389,7 @@ mod tests {
     use super::{Duration, ProcessContext, SessionId, same_descriptor, with_probe_deadline};
     use super::{lines, parse};
     use crate::fixture_checks::{Checked as _, check, check_eq};
-    /// An expired budget rejects the descriptor check before any child or USB operation.
+    /// Return success if the deadline stops the descriptor check before any child or USB operation.
     ///
     /// # Errors
     /// Report invalid synthetic identity, incorrect failure or missing deadline evidence.

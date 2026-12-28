@@ -799,7 +799,7 @@ impl fmt::Debug for JobFeed {
     }
 }
 impl JobFeed {
-    /// Borrows the latest validated summary, or None before selection.
+    /// Returns a reference to the latest validated job summary, or `None` before selection.
     ///
     /// # Examples
     ///
@@ -812,7 +812,7 @@ impl JobFeed {
     #[inline]
     pub const fn summary(&self) -> Option<&JobSummary> { self.summary.as_ref() }
 
-    /// Borrows up to 512 retained events in ascending sequence order.
+    /// Returns a reference to the queue of up to 512 retained events in ascending sequence order.
     ///
     /// # Examples
     ///

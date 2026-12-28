@@ -212,7 +212,7 @@ impl Catalog {
     #[inline]
     pub const fn overflow_reports(&self) -> u32 { self.overflow_reports }
 
-    /// Borrows the overflow count for synthetic diagnostics without exposing catalogue storage.
+    /// Return mutable access to the synthetic overflow count without exposing catalogue storage.
     ///
     /// # Examples
     ///

@@ -432,7 +432,7 @@ impl<const ROWS: usize> WarningPage<ROWS> {
     #[inline]
     pub const fn rules(&self) -> u64 { self.rules }
 
-    /// Borrows the palette for editing this page only. The blink phase, rules and source configuration remain intact.
+    /// Return this page's mutable palette. The blink phase, rules and source configuration remain intact.
     ///
     /// # Examples
     ///

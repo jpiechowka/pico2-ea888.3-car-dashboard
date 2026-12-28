@@ -371,7 +371,7 @@ mod tests {
     }
 
     #[test]
-    /// Compares status images to ensure each changed fact affects only its advertised row and detail level.
+    /// Return success if each changed status fact affects only its advertised row and detail level.
     ///
     /// # Errors
     /// Reports a row outside the framebuffer or a change outside the expected status band.

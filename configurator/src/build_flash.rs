@@ -680,7 +680,7 @@ pub struct BuildRecipe {
     toolchain: &'static str,
 }
 impl BuildRecipe {
-    /// Borrows the requested and resolved build options frozen with these accepted bytes.
+    /// Returns a reference to the requested and resolved build options frozen with these accepted bytes.
     ///
     /// # Examples
     ///

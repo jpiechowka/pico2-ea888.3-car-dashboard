@@ -70,7 +70,7 @@ mod tests {
         validate(config).checked()
     }
 
-    /// Catches zero activating the strict negative threshold and ticks advancing dwell.
+    /// Returns success when zero stays normal and only fresh negative captures advance shared dwell.
     ///
     /// # Errors
     ///
@@ -98,7 +98,7 @@ mod tests {
         Ok(())
     }
 
-    /// Catches shared-value aggregation losing cylinder hysteresis or clearing with missing data.
+    /// Returns success when cylinders retain independent hysteresis and clearing requires four fresh readings.
     ///
     /// # Errors
     ///
@@ -134,7 +134,7 @@ mod tests {
         Ok(())
     }
 
-    /// Catches one stale member suppressing another fresh warning or an old ACK covering a new member.
+    /// Returns success when a joining cylinder renews the episode and a stale sibling cannot hide it.
     ///
     /// # Errors
     ///
@@ -183,7 +183,7 @@ mod tests {
         Ok(())
     }
 
-    /// Catches synthetic rules leaking into a replacement Vehicle owner.
+    /// Returns success when vehicle mode rejects synthetic ignition data and disables the group rule.
     ///
     /// # Errors
     ///
@@ -201,7 +201,7 @@ mod tests {
         Ok(())
     }
 
-    /// Catches old raw Active state reviving when clear data returns after a silent gap.
+    /// Returns success when fresh clear data after a silent gap cannot revive an old warning.
     ///
     /// # Errors
     ///
@@ -230,7 +230,7 @@ mod tests {
         Ok(())
     }
 
-    /// Catches newer clear siblings filling a gap in the negative evidence supporting dwell.
+    /// Returns success when clear siblings cannot bridge an interruption in negative evidence.
     ///
     /// # Errors
     ///
@@ -251,7 +251,7 @@ mod tests {
         Ok(())
     }
 
-    /// Catches a recovered band value inheriting a stale cylinder's old hysteresis bit.
+    /// Returns success when a recovered cylinder must cross its trigger again regardless of sibling activity.
     ///
     /// # Errors
     ///
@@ -281,7 +281,7 @@ mod tests {
         Ok(())
     }
 
-    /// Catches a stale clear member completing a latch clear dwell after recovery.
+    /// Returns success when a gap restarts the full clear dwell for both batch and typed recovery.
     ///
     /// # Errors
     ///
@@ -328,7 +328,7 @@ mod tests {
         Ok(())
     }
 
-    /// Catches processing latency breaking capture continuity or reviving untouched stale members.
+    /// Returns success when delayed captures preserve continuous support without reviving stale siblings.
     ///
     /// # Errors
     ///
@@ -379,7 +379,7 @@ mod tests {
         Ok(())
     }
 
-    /// Catches line storage multiplication and truncation of the configured maximum message.
+    /// Returns success when all four members share one intact maximum-length message within storage limits.
     ///
     /// # Errors
     ///
@@ -407,7 +407,7 @@ mod tests {
         Ok(())
     }
 
-    /// Catches mixed `ListThree` pages swallowing a group or reducing ordinary capacity.
+    /// Returns success when the cylinder group occupies its own page between two three-row warning pages.
     ///
     /// # Errors
     ///
@@ -480,7 +480,7 @@ mod tests {
         Ok(())
     }
 
-    /// Catches four longest cylinder lines escaping the popup in either native geometry.
+    /// Returns success when both native layouts paint exactly the centered 216 by 136 popup and nothing outside.
     ///
     /// # Errors
     ///

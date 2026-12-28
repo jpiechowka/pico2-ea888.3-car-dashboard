@@ -101,7 +101,7 @@ impl Failure {
     }
 }
 impl fmt::Display for Failure {
-    /// Write the message and nonempty sanitized tails to `f`.
+    /// Write the message and nonempty sanitized tails to `f`. Return the formatter result.
     ///
     /// # Errors
     /// Propagate the first formatter error.
@@ -514,7 +514,7 @@ mod flash_tests {
         with_probe_deadline,
     };
     use crate::fixture_checks::{Checked as _, check, check_eq};
-    /// An absent attempt is rejected on the next accounting tick. Dropping the
+    /// Return success if the next tick rejects an absent attempt and dropping the
     /// scope stops polling without trying to remove anything.
     ///
     /// # Errors

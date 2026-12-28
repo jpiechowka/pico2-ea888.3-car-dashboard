@@ -67,7 +67,7 @@ mod tests {
     use super::host;
     use crate::fixture_checks::check;
 
-    /// A supported report must identify both native AMD64 and an x86-64 helper.
+    /// Return success if a supported report identifies both native AMD64 and an x86-64 helper.
     ///
     /// # Errors
     /// Report a missing architecture, unsupported admission or inconsistent OS prefix.

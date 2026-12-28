@@ -36,7 +36,7 @@ impl<H> Default for FrameCallbacks<H> {
 }
 
 impl<H> FrameCallbacks<H> {
-    /// Borrows the current generation gate for capturing or checking callbacks.
+    /// Returns a shared reference to the current generation gate for capturing or checking callbacks.
     #[cfg_attr(doc, doc = include_str!("frame_callbacks/examples/queue.md"))]
     #[must_use = "Check source and generation before delivery."]
     #[inline]
@@ -48,7 +48,8 @@ impl<H> FrameCallbacks<H> {
     #[inline]
     pub const fn has_completion(&self) -> bool { self.completion.is_some() }
 
-    /// Borrows the scheduler slot to install a pending handle or clear a delivered one.
+    /// Returns a mutable reference to the completion slot, empty when no handle is installed.
+    /// Install a pending handle here or clear a delivered one.
     /// Retirement takes and cancels any handle still present.
     #[cfg_attr(doc, doc = include_str!("frame_callbacks/examples/queue.md"))]
     #[must_use = "Update only the slot owned by the active scheduler."]

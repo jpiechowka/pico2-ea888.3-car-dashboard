@@ -906,7 +906,7 @@ mod tests {
         Ok(())
     }
 
-    /// Require complete RGB triples even if the only pixel uses the first, intact palette entry.
+    /// Return success if an incomplete RGB triple is rejected even when the only pixel uses an intact entry.
     ///
     /// # Errors
     ///

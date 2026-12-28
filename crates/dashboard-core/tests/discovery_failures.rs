@@ -50,7 +50,7 @@ mod tests {
     }
 
     #[test]
-    /// Ensures late completion cannot convert any terminal inspection failure into success.
+    /// Returns success if late completion cannot override any tested terminal inspection error.
     ///
     /// # Errors
     /// An inspection cannot start or a completion clears a terminal discovery error.
@@ -80,7 +80,7 @@ mod tests {
     }
 
     #[test]
-    /// Preserves first failure and reader page while enriching terminal context, then fences a new generation.
+    /// Returns success if terminal evidence preserves the first cause and reader page until a new inspection.
     ///
     /// # Errors
     /// Late context replaces the first cause, moves the reader or survives a new request.
@@ -147,7 +147,7 @@ mod tests {
     }
 
     #[test]
-    /// Confirms late local ingress failure invalidates completed inventory and cannot be erased by another Complete.
+    /// Returns success if a late receive fault revokes completed inventory despite another completion event.
     ///
     /// # Errors
     /// Normal disconnect revokes a clean inventory or a late receive fault fails to revoke it permanently.
@@ -208,8 +208,7 @@ mod tests {
     }
 
     #[test]
-    /// Merges local/disconnect evidence independently and rejects both old/current inspection context after
-    /// cancel/recovery.
+    /// Returns success if local and disconnect evidence merge without leaking across cancellation or recovery.
     ///
     /// # Errors
     /// Separate context fields fail to merge or a scan inherits evidence after Back or Recover.
@@ -256,7 +255,7 @@ mod tests {
     }
 
     #[test]
-    /// Keeps the first inspection cause through cleanup/late events until an explicit newer Inspect request.
+    /// Returns success if the first failure survives cleanup and only a fresh Inspect request clears it.
     ///
     /// # Errors
     /// Cleanup loses the first failure or a new request retains an older cause.
@@ -299,7 +298,7 @@ mod tests {
     }
 
     #[test]
-    /// Verifies Back/Recover exclude old inspection failure and completion evidence from scanning state.
+    /// Returns success if neither Back nor Recover lets stale failures or completions affect scanning.
     ///
     /// # Errors
     /// Back or Recover fails to resume scanning or a delayed inspection event changes the scan.
@@ -326,7 +325,7 @@ mod tests {
     }
 
     #[test]
-    /// Treats protected reads as retained evidence, while explicit failures preserve partial rows without completion.
+    /// Returns success if protected values remain visible and explicit timeouts leave inventory incomplete.
     ///
     /// # Errors
     /// A protected read is lost, inventory rows disappear or a failed inspection appears complete.
@@ -393,7 +392,7 @@ mod tests {
     }
 
     #[test]
-    /// Exhausts declaration lengths and invalid order/handle boundaries, retaining only valid 16/128-bit UUID layouts.
+    /// Returns success if only valid declaration lengths, handle order and UUID widths pass through the parser.
     ///
     /// # Errors
     /// Declaration length, handle order, UUID width or the last valid handle is misclassified.
@@ -429,7 +428,7 @@ mod tests {
     }
 
     #[test]
-    /// Checks all raw error-code bytes retain their value and missing timing/ranges stay absent.
+    /// Returns success if every ATT, HCI and disconnect code survives and missing timing and ranges stay absent.
     ///
     /// # Errors
     /// Any raw error byte changes, missing measurements become present or the coarse error differs.
@@ -459,7 +458,7 @@ mod tests {
     }
 
     #[test]
-    /// Confirms global scan faults survive peer clearing/recovery without being relabeled to a newer request.
+    /// Returns success if Back and Recover clear peers while retaining the original scan fault and revision.
     ///
     /// # Errors
     /// Clearing peers or pausing changes the retained scan failure or its revision.
@@ -491,7 +490,7 @@ mod tests {
     }
 
     #[test]
-    /// Opens non-radio fault details with no peer and proves details navigation cannot issue a connection.
+    /// Returns success if encoder fault details remain accessible without a peer or a connection request.
     ///
     /// # Errors
     /// The encoder fault cannot be viewed without a peer or navigation requests a connection.
@@ -521,7 +520,7 @@ mod tests {
     }
 
     #[test]
-    /// Keeps parser failure evidence accessible without peers and ignores old reports while global details are paused.
+    /// Returns success if scan errors stay inspectable without peers and paused details reject old reports.
     ///
     /// # Errors
     /// Parser failure details disappear, stale advertisements enter the list or navigation opens a connection.

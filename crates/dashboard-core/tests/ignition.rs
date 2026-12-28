@@ -49,7 +49,7 @@ mod tests {
         }
     }
 
-    /// Catches accidental Vehicle enablement and missing-to-zero substitution.
+    /// Returns success when vehicle ignition stays unsupported and new demo cylinders have no readings.
     ///
     /// # Errors
     ///
@@ -76,7 +76,7 @@ mod tests {
         Ok(())
     }
 
-    /// Catches shared timestamps, exclusive expiry and retained numbers after expiry.
+    /// Returns success when each cylinder expires after 500 ms and statistics reset preserves sample age.
     ///
     /// # Errors
     ///
@@ -139,7 +139,7 @@ mod tests {
         Ok(())
     }
 
-    /// Catches invalid typed values remaining visible and bad batch entries faulting siblings.
+    /// Returns success when typed invalid values fault one cylinder while batches skip only invalid members.
     ///
     /// # Errors
     ///
@@ -184,7 +184,7 @@ mod tests {
         Ok(())
     }
 
-    /// Catches rejected source/time/order inputs mutating publication or last-good data.
+    /// Returns success when rejected samples leave state unchanged and recovery respects the fault timestamp.
     ///
     /// # Errors
     ///
@@ -254,7 +254,7 @@ mod tests {
         Ok(())
     }
 
-    /// Catches clock catch-up reviving a sample invalidated by owner clock reversal.
+    /// Returns success when clock catch-up leaves invalidated cylinders unavailable until fresh samples arrive.
     ///
     /// # Errors
     ///
@@ -288,7 +288,7 @@ mod tests {
         Ok(())
     }
 
-    /// Catches timestamp sentinels truncating the supported u64 range and budget growth.
+    /// Returns success when the maximum timestamp remains usable within all three native memory limits.
     ///
     /// # Errors
     ///
@@ -327,7 +327,7 @@ mod tests {
         Ok(())
     }
 
-    /// Catches a late-cylinder sequence overflow partially applying earlier entries.
+    /// Returns success when a late sequence overflow aborts the entire batch before any earlier update.
     ///
     /// # Errors
     ///
@@ -353,7 +353,7 @@ mod tests {
         Ok(())
     }
 
-    /// Catches a new source session inheriting Demo values or accepting old publications.
+    /// Returns success when a replacement vehicle owner clears demo data and rejects old publications.
     ///
     /// # Errors
     ///
@@ -376,7 +376,7 @@ mod tests {
         Ok(())
     }
 
-    /// Catches group insertion shifting scalar rules or aliasing a grouped slot to Boost.
+    /// Returns success when disabled group slots preserve the neighboring scalar rules and peaks.
     ///
     /// # Errors
     ///
@@ -449,7 +449,7 @@ mod tests {
         Ok(())
     }
 
-    /// Catches a publication combining different cylinders or generations under Watch coalescing.
+    /// Returns success when coalesced snapshots stay coherent through the thousandth publication.
     ///
     /// # Errors
     ///
@@ -506,7 +506,7 @@ mod tests {
         })
     }
 
-    /// Catches shared phases, frame-dependent steps and integer overflow at long uptimes.
+    /// Returns success when each cylinder follows its bounded eight-second phase even at maximum uptime.
     ///
     /// # Errors
     ///

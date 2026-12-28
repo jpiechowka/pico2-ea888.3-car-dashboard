@@ -1333,7 +1333,7 @@ mod exhaustion_tests {
             .map(AppearanceSnapshot::from_widget)
             .checked()
     }
-    /// Check that the v1 preset keeps a strict Boolean trend flag in both directions.
+    /// Returns success when v1 presets preserve Boolean trend flags and reject string values.
     ///
     /// # Errors
     /// Reports missing defaults, rejected valid data or a changed JSON representation.

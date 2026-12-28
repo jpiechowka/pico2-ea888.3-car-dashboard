@@ -48,7 +48,8 @@ mod tests {
         /// The drawing target records violations independently of the renderer.
         type Error = Infallible;
 
-        /// Retains the latest color at each coordinate in `pixels`.
+        /// Returns `Ok(())` after recording the last color per point in `pixels` and the first out-of-bounds write, if
+        /// any.
         ///
         /// # Errors
         /// This target cannot reject writes. The enclosing image check reports out-of-panel coordinates.
@@ -68,7 +69,7 @@ mod tests {
             Ok(())
         }
     }
-    /// Checks the panel extent shared by both targets, excluding column 320 and row 240.
+    /// Returns true if `point` lies within the panel, excluding column 320 and row 240.
     fn inside_panel(point: Point) -> bool { (0_i32..320_i32).contains(&point.x) && (0_i32..240_i32).contains(&point.y) }
 
     /// Runs one screen `draw` on a fresh target and returns the final color at every written point.
@@ -103,7 +104,7 @@ mod tests {
         probe
     }
     #[test]
-    /// Exercises every radio phase with first/last/invalid selection and maximum clock, rejecting stray pixels.
+    /// Returns success if every radio phase draws within the panel for extreme selections at maximum clock time.
     ///
     /// # Errors
     /// Any phase or extreme selection causes an out-of-panel write.
@@ -131,7 +132,7 @@ mod tests {
         Ok(())
     }
     #[test]
-    /// Renders a maximum characteristic/value inventory across all pages and proves oversized page indices clamp.
+    /// Returns success if all detail pages fit and an oversized index renders the final page exactly.
     ///
     /// # Errors
     /// Inventory setup fails, a detail page escapes the panel or clamping changes the final image.
@@ -192,7 +193,7 @@ mod tests {
         Ok(())
     }
     #[test]
-    /// Verifies the startup spinner changes pixels after 200 ms without a rendered-frame counter.
+    /// Returns success if the spinner changes pixels after 200 ms without counting rendered frames.
     ///
     /// # Errors
     /// Rendering fails or the spinner pixels remain unchanged after 200 ms.
@@ -207,8 +208,7 @@ mod tests {
     }
 
     #[test]
-    /// Changes diagnostics on both screens and multiple radio phases, asserting only the reserved telemetry rows
-    /// change.
+    /// Returns success if both telemetry rows update without changing other pixels on either screen.
     ///
     /// # Errors
     /// Telemetry is missing, either row is unchanged or changes cross the diagnostic band.
@@ -266,8 +266,7 @@ mod tests {
     }
 
     #[test]
-    /// Exercises maximum-width failure/scan evidence while preserving header diagnostics and footer pixels on every
-    /// page.
+    /// Returns success if maximum failure and scan evidence leave telemetry and footer pixels intact on every page.
     ///
     /// # Errors
     /// Failure or scan evidence changes pixels outside the status and detail regions.
@@ -335,7 +334,7 @@ mod tests {
     }
 
     #[test]
-    /// Confirms fault-latch hints affect only the status band even when malformed-report counts are saturated.
+    /// Returns success if latched hints change only the status band despite saturated report counts.
     ///
     /// # Errors
     /// A latched hint is invisible or alters pixels outside the status band.
@@ -434,8 +433,7 @@ mod tests {
         Ok(probe)
     }
 
-    /// Draws the current slot prompt from `ui` with live `diagnostic` values.
-    /// The saved-page test exercises an empty slot and three distinct protected or invalid states.
+    /// Returns success if the current `ui` slot prompt draws within the panel using the supplied `diagnostic` values.
     ///
     /// # Errors
     /// Reports an escaped pixel or a prompt that wrote nothing.
@@ -449,8 +447,7 @@ mod tests {
     }
 
     #[test]
-    /// Checks saved-page clamping, stable live diagnostics/footer and slot prompts for blocked/empty/unknown/corrupt
-    /// states.
+    /// Returns success if saved pages clamp, preserve diagnostics and footer, and prompt correctly for all four slots.
     ///
     /// # Errors
     /// Capture admission, page clamping, protected screen regions or slot prompts differ.
@@ -565,7 +562,7 @@ mod tests {
         Ok(changed)
     }
 
-    /// Timeout guidance changes only when the exact owner completes; a failure is not rendered as successful storage.
+    /// Returns success if only the matching completion changes timeout guidance and restores directory controls.
     ///
     /// # Errors
     /// Stale completion alters the pending status or final status and controls fail to reflect the outcome.
@@ -634,7 +631,7 @@ mod tests {
         /// Distinguishes the injected stop from bounds or ownership violations.
         type Error = String;
 
-        /// Counts writes in `pixels` up to the injected failure, retaining the accepted count.
+        /// Returns `Ok(())` if all `pixels` fit before the injected failure, retaining the count of accepted writes.
         ///
         /// # Errors
         /// Fails on an out-of-panel coordinate, a call after failure or the selected stop index.
@@ -660,7 +657,7 @@ mod tests {
         }
     }
 
-    /// The test targets must report escaped coordinates and attempts to draw after an injected failure.
+    /// Returns success if both targets detect escaped pixels and the failure target flags drawing after an error.
     ///
     /// # Errors
     /// A valid corner is rejected, an escaped write goes unnoticed or a second call hides the initial error.
@@ -707,7 +704,7 @@ mod tests {
         Ok(())
     }
 
-    /// Live/saved/slot rendering retains panel clipping on a larger target and stops on draw failure.
+    /// Returns success if every screen clips the larger target and stops at the exact injected write failure.
     ///
     /// # Errors
     /// Any screen escapes the panel, draws after failure or reports the wrong write boundary.

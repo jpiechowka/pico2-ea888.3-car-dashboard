@@ -488,7 +488,7 @@ pub struct Evidence {
     terminal_len: u16,
 }
 impl Evidence {
-    /// Borrows lifecycle and adapter observations without copying raw evidence.
+    /// Return lifecycle and adapter observations by reference without copying raw evidence.
     ///
     /// # Examples
     ///
@@ -504,7 +504,7 @@ impl Evidence {
     #[inline]
     pub const fn summary(&self) -> &Summary { &self.summary }
 
-    /// Borrows summary fields without exposing row storage or the initialized terminal length.
+    /// Return mutable summary fields without exposing row storage or the initialized terminal length.
     ///
     /// # Examples
     ///

@@ -54,7 +54,7 @@ mod tests {
         maintenance: 0,
     };
 
-    /// Starting an admitted identity attempt must enter bounded connection work.
+    /// Returns success when an admitted identity attempt enters the connecting stage.
     ///
     /// # Errors
     ///
@@ -66,7 +66,7 @@ mod tests {
         Ok(())
     }
 
-    /// Removing frame completion must fail this synthetic identity admission test.
+    /// Returns success when a complete nine-byte INFO body finishes decoding in one push.
     ///
     /// # Errors
     ///
@@ -82,7 +82,7 @@ mod tests {
         Ok(())
     }
 
-    /// Complete parsing borrows original field bytes and never accepts a complete-looking prefix with suffixes.
+    /// Returns success when exact frames borrow the original field bytes and every prefix or suffix fails.
     ///
     /// # Errors
     ///
@@ -113,7 +113,7 @@ mod tests {
         Ok(())
     }
 
-    /// Validation-only checks require EOF-complete framing and preserve suffix and explicit remote failures.
+    /// Returns success when validation rejects all incomplete frames, suffixes and explicit remote errors.
     ///
     /// # Errors
     ///
@@ -137,7 +137,7 @@ mod tests {
         Ok(())
     }
 
-    /// Header failures keep their original precedence, even when several malformed conditions coexist.
+    /// Returns success when both parsers preserve the expected error precedence for malformed frames.
     ///
     /// # Errors
     ///
@@ -165,7 +165,7 @@ mod tests {
         Ok(())
     }
 
-    /// Complete parsing matches original push-plus-EOF admission across mutations and all valid split points.
+    /// Returns success when all splits and single-byte mutations agree with incremental decoding at EOF.
     ///
     /// # Errors
     ///
@@ -217,7 +217,7 @@ mod tests {
         Ok(())
     }
 
-    /// Checks borrowed parsing/validation against owned one-shot decoding and EOF for supplied `bytes`.
+    /// Returns success when both borrowed parsers agree with one-shot decoding of `bytes` followed by EOF.
     ///
     /// # Errors
     /// Reports disagreement on status, identity, terminal failure or end of input.
@@ -247,7 +247,7 @@ mod tests {
         Ok(bytes)
     }
 
-    /// Header and UTF-8 boundaries must neither lose bytes nor alter field order.
+    /// Returns success when every split and byte-at-a-time feed preserves all five UTF-8 fields.
     ///
     /// # Errors
     ///
@@ -305,7 +305,7 @@ mod tests {
         Ok(())
     }
 
-    /// Empty firmware must not be confused with the optional sixth empty segment.
+    /// Returns success when empty firmware remains distinct from an optional terminal newline.
     ///
     /// # Errors
     ///
@@ -332,7 +332,7 @@ mod tests {
         Ok(())
     }
 
-    /// Strict text policy must reject malformed bytes without marker resynchronization.
+    /// Returns success when malformed text stays rejected even after additional bytes arrive.
     ///
     /// # Errors
     ///
@@ -362,7 +362,7 @@ mod tests {
         Ok(())
     }
 
-    /// Field and overall caps are independent, with no silent truncation for oversized input.
+    /// Returns success when the 64-byte field and 245-byte frame limits hold independently.
     ///
     /// # Errors
     ///
@@ -405,7 +405,7 @@ mod tests {
         Ok(())
     }
 
-    /// Explicit negative and unrelated messages must fail before waiting for their bodies.
+    /// Returns success when remote errors and unrelated reply types fail on the header alone.
     ///
     /// # Errors
     ///
@@ -432,7 +432,7 @@ mod tests {
         Ok(())
     }
 
-    /// A duplicate or malformed suffix cannot leave a previously decoded success available.
+    /// Returns success when every split of a suffixed reply leaves no usable identity.
     ///
     /// # Errors
     ///
@@ -467,7 +467,7 @@ mod tests {
         Ok(())
     }
 
-    /// EOF at every incomplete position retains exactly the bytes that reached the decoder.
+    /// Returns success when every truncated frame retains exactly the prefix received.
     ///
     /// # Errors
     ///
@@ -485,7 +485,7 @@ mod tests {
         Ok(())
     }
 
-    /// Requires the unique INFO permit for `session` at monotonic `now_ms` milliseconds.
+    /// Returns success when `session` issues the expected four-byte INFO permit at monotonic `now_ms` milliseconds.
     ///
     /// # Errors
     ///
@@ -540,7 +540,7 @@ mod tests {
         Ok(session)
     }
 
-    /// A valid reply is only pending evidence until normal cleanup, and cannot be resent.
+    /// Returns success when only a complete send and clean teardown authorize the single accepted reply.
     ///
     /// # Errors
     ///
@@ -573,7 +573,7 @@ mod tests {
         Ok(())
     }
 
-    /// Fast reply may race send completion, but cannot conceal a failed or unfinished send.
+    /// Returns success when an early reply waits for send completion and cannot mask a failed send.
     ///
     /// # Errors
     ///
@@ -620,8 +620,7 @@ mod tests {
         Ok(())
     }
 
-    /// Cached admission preserves early/late reply, EOF and cleanup decisions for valid,
-    /// partial, suffix-corrupted, invalid-text and every explicit remote-error frame.
+    /// Returns success when early and late cached replies preserve EOF, protocol faults and cleanup outcomes.
     ///
     /// # Errors
     ///
@@ -703,7 +702,7 @@ mod tests {
         Ok(())
     }
 
-    /// A second frame during teardown must revoke success and preserve its raw evidence.
+    /// Returns success when a duplicate during teardown revokes success and retains both frames.
     ///
     /// # Errors
     ///
@@ -734,7 +733,7 @@ mod tests {
         Ok(())
     }
 
-    /// Each stage has a fixed deadline; ticks and reply bytes cannot refresh its budget.
+    /// Returns success when ticks and partial replies leave each stage's exact timeout boundary unchanged.
     ///
     /// # Errors
     ///
@@ -845,7 +844,7 @@ mod tests {
         Ok(())
     }
 
-    /// Cancellation and parking invalidate every await, including pending success cleanup.
+    /// Returns success when cancellation and parking prevent success at every stage, including cleanup.
     ///
     /// # Errors
     ///
@@ -920,7 +919,7 @@ mod tests {
         Ok(())
     }
 
-    /// Transport failure preserves its original domain/code and does not become a zero value.
+    /// Returns success when the original transport fault survives cleanup failure and later confirmation.
     ///
     /// # Errors
     ///
@@ -972,7 +971,7 @@ mod tests {
         Ok(())
     }
 
-    /// A missed cleanup deadline cannot be erased by a late clean observation or repeated fault.
+    /// Returns success when late cleanup records its outcome without undoing a timeout or replacing cancellation.
     ///
     /// # Errors
     ///
@@ -1020,7 +1019,7 @@ mod tests {
         Ok(())
     }
 
-    /// Backward time and arithmetic overflow fault rather than extending or wrapping deadlines.
+    /// Returns success when reversed time and overflowing deadlines both prevent success.
     ///
     /// # Errors
     ///
@@ -1046,7 +1045,7 @@ mod tests {
         Ok(())
     }
 
-    /// Stale generation callbacks cannot change time, decoder bytes, cleanup or the selected epoch.
+    /// Returns success when stale callbacks and reused epochs leave the active session unchanged.
     ///
     /// # Errors
     ///
@@ -1097,7 +1096,7 @@ mod tests {
         Ok(())
     }
 
-    /// Missing send permits, wrong-order completions, empty SDUs and EOF cannot satisfy identity.
+    /// Returns success when invalid send order, empty packets and premature EOF retain distinct failures.
     ///
     /// # Errors
     ///
@@ -1129,7 +1128,7 @@ mod tests {
         Ok(())
     }
 
-    /// Retain the native ceilings measured with the pinned compiler on x86-64 Windows.
+    /// Returns success when all six layouts fit the pinned x86-64 Windows storage ceilings.
     /// Smaller pointer widths may use less storage. These are not ARM image budgets.
     ///
     /// # Errors
@@ -1155,7 +1154,7 @@ mod tests {
         Ok(())
     }
 
-    /// Entering cleanup near the clock maximum must not retain the reply deadline.
+    /// Returns success when cleanup deadline overflow ends the session without a deadline or confirmed cleanup.
     ///
     /// # Errors
     ///

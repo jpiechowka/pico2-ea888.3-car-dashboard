@@ -431,7 +431,7 @@ mod tests {
         })
     }
 
-    /// Confirm two independent refusal paths for an otherwise valid synthetic request.
+    /// Return success if both refusal paths stop an otherwise valid synthetic request.
     ///
     /// The unleased `artifact` belongs to `session` and `request`. The separate fresh check
     /// marks `device` ambiguous despite its earlier complete `inspection`. Neither can dispatch.

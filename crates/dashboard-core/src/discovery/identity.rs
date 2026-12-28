@@ -294,7 +294,7 @@ impl Evidence {
         }
     }
 
-    /// Borrows the current identity observations without copying the vendor values.
+    /// Return a shared view of identity observations without copying the vendor values.
     ///
     /// # Examples
     ///
@@ -306,7 +306,7 @@ impl Evidence {
     #[inline]
     pub const fn metadata(&self) -> &Metadata { &self.metadata }
 
-    /// Borrows observations for reconstruction. Updates preserve the raw prefix and require validation.
+    /// Return mutable observations for reconstruction. Updates preserve the raw prefix and require validation.
     ///
     /// # Examples
     ///

@@ -279,7 +279,8 @@ pub(crate) struct ParsedCandidate {
 }
 
 impl ParsedCandidate {
-    /// Keep a parsed `config` with its exact `report` for diagnostic or read-only inspection.
+    /// Returns a candidate owning the parsed `config` and its matching `report` for inspection.
+    /// Construction does not validate the configuration or admit it for export.
     ///
     /// The current text retains its own issues in
     /// [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_input.rs).

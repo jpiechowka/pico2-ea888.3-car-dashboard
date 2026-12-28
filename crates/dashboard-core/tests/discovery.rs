@@ -46,7 +46,7 @@ mod tests {
     }
 
     #[test]
-    /// Rejects orphan scan responses and preserves distinct accepted advertisement/response payloads.
+    /// Returns success if orphan responses are ignored and the peer keeps both accepted packet payloads.
     ///
     /// # Errors
     /// An orphan response creates a device or packet bytes, name, timestamps or counts diverge.
@@ -69,7 +69,7 @@ mod tests {
     }
 
     #[test]
-    /// Confirms a shortened response name cannot replace a retained complete advertisement name.
+    /// Returns success if the complete advertisement name survives a shortened scan response.
     ///
     /// # Errors
     /// The shortened scan-response name displaces the complete advertisement name.
@@ -82,7 +82,7 @@ mod tests {
     }
 
     #[test]
-    /// Treats public/random address kind as identity and preserves discovery order despite stronger RSSI.
+    /// Returns success if address types stay distinct and stronger RSSI leaves discovery order intact.
     ///
     /// # Errors
     /// Public and random addresses merge or signal strength changes peer order.
@@ -101,7 +101,7 @@ mod tests {
     }
 
     #[test]
-    /// Checks 48-peer capacity preserves existing records, counts new-peer loss and still updates known peers.
+    /// Returns success if 48 peers remain, 12 new reports are rejected and a known peer still updates.
     ///
     /// # Errors
     /// Capacity, rejected-report count, first peer or known-peer refresh differs.
@@ -119,7 +119,7 @@ mod tests {
     }
 
     #[test]
-    /// Checks malformed AD length termination, zero padding and exact valid field slicing.
+    /// Returns success if malformed lengths stop parsing, zero ends padding and valid AD fields stay exact.
     ///
     /// # Errors
     /// Malformed fields continue parsing, zero padding is consumed or a valid field changes.
@@ -137,7 +137,7 @@ mod tests {
     }
 
     #[test]
-    /// Rejects nonconnectable reports while permitting directed connectable evidence.
+    /// Returns success if only the directed report adds a peer to the empty catalogue.
     ///
     /// # Errors
     /// An unrelated packet creates a peer or a directed advertisement fails to do so.
@@ -151,7 +151,7 @@ mod tests {
     }
 
     #[test]
-    /// Retains payload truncation and unavailable RSSI while refusing a regressed report timestamp.
+    /// Returns success if truncation and unknown RSSI remain visible and an older report cannot rewind time.
     ///
     /// # Errors
     /// Unknown RSSI, truncation or clock reversal is misreported.
@@ -170,7 +170,7 @@ mod tests {
     }
 
     #[test]
-    /// Sanitizes control/non-ASCII name bytes and verifies displayed address order.
+    /// Returns success if unsafe name bytes become question marks and the address prints in display order.
     ///
     /// # Errors
     /// A name contains unsanitized bytes or the peer address order changes.
@@ -186,7 +186,7 @@ mod tests {
     }
 
     #[test]
-    /// Freezes the selected peer on Inspect and proves Back invalidates late radio results.
+    /// Returns success if Inspect freezes the selected peer and Back invalidates the late fault.
     ///
     /// # Errors
     /// Inspect targets another peer, Back fails to resume or an old fault changes the list.
@@ -223,7 +223,7 @@ mod tests {
     }
 
     #[test]
-    /// Ensures empty/stale selections cannot initiate inspection and expose `InvalidPeer` for stale data.
+    /// Returns success if empty and stale selections cannot connect and the stale peer yields `InvalidPeer`.
     ///
     /// # Errors
     /// An empty or expired peer initiates a connection or stale selection lacks its error.
@@ -240,8 +240,7 @@ mod tests {
     }
 
     #[test]
-    /// Requires a pause acknowledgment before Details can inspect, requires all inventory stages for completion,
-    /// and clears prior GATT evidence when opening a fresh advertisement view.
+    /// Returns success if Inspect waits for pause, completion needs every stage and reopening clears old GATT data.
     ///
     /// # Errors
     /// Pause, inventory completion or reopening admits stale evidence or an unexpected connection.
@@ -319,7 +318,7 @@ mod tests {
     }
 
     #[test]
-    /// Saturates extreme encoder movement to valid selection while pause retains evidence and recovery clears peers.
+    /// Returns success if extreme rotations clamp, pause retains all five peers and recovery clears them.
     ///
     /// # Errors
     /// Rotation escapes the catalogue, pause loses peers or recovery retains them.
@@ -343,7 +342,7 @@ mod tests {
     }
 
     #[test]
-    /// Rejects vendor/wrong-service/unreadable values from the standard device-information read allowlist.
+    /// Returns success if only a readable firmware revision on the Device Information service is admitted.
     ///
     /// # Errors
     /// The standard read policy admits the wrong service, UUID or properties.
@@ -358,7 +357,7 @@ mod tests {
     }
 
     #[test]
-    /// Recognizes exact Bluetooth base UUID aliases without accepting near-match vendor UUIDs or nonzero upper 32 bits.
+    /// Returns success if exact Bluetooth aliases work and altered bases or nonzero upper bits are rejected.
     ///
     /// # Errors
     /// A Bluetooth alias is lost or a modified base or wider number is accepted.
@@ -377,7 +376,7 @@ mod tests {
     }
 
     #[test]
-    /// Records invalid handle ordering and omitted services explicitly rather than implying complete inventory.
+    /// Returns success if invalid handles increment the malformed count and six excess services are omitted.
     ///
     /// # Errors
     /// Malformed handles or six excess services are missing from the inventory counters.
@@ -411,8 +410,7 @@ mod tests {
     }
 
     #[test]
-    /// Runs deterministic malformed advertisement streams through field parsing/name selection with bounded
-    /// work/output.
+    /// Returns success if parsing stays within every generated input length and names contain printable ASCII.
     ///
     /// # Errors
     /// An input prefix is unavailable, parsing exceeds its length or a device name is not printable.
@@ -445,7 +443,7 @@ mod tests {
     }
 
     #[test]
-    /// Proves cancelled inspection values, completions and reports cannot reappear after recovery advances generation.
+    /// Returns success if recovery fences late values, completion and reports from the cancelled revision.
     ///
     /// # Errors
     /// Recovery fails to resume scanning or a cancelled value, completion or peer is published.
@@ -491,8 +489,7 @@ mod tests {
     }
 
     #[test]
-    /// Preserves partial inventory after timeout and records a later capacity-limited completion without claiming
-    /// success.
+    /// Returns success if timeout retains the service and a limited completion records loss without success.
     ///
     /// # Errors
     /// Timeout or capacity loss erases retained rows or permits a complete inventory.
@@ -528,7 +525,7 @@ mod tests {
     }
 
     #[test]
-    /// Rejects queued advertisements across photo pause and repeated scan-generation toggles.
+    /// Returns success if photo pause and repeated scan toggles keep queued reports out of the catalogue.
     ///
     /// # Errors
     /// A paused or superseded scan accepts a queued advertisement.
@@ -557,7 +554,7 @@ mod tests {
     }
 
     #[test]
-    /// Confirms exhausted request generation becomes a terminal fault instead of wrapping into an old identity.
+    /// Returns success if the last possible request revision faults without wrapping or issuing more work.
     ///
     /// # Errors
     /// An exhausted request revision wraps, issues work or omits the terminal fault.
@@ -571,8 +568,7 @@ mod tests {
     }
 
     #[test]
-    /// Exercises 20,000 deterministic input/event interleavings, asserting bounded selection/page/capacity and frozen
-    /// peer identity.
+    /// Returns success if 20,000 input and report steps respect peer identity, page limits and catalogue bounds.
     ///
     /// # Errors
     /// An input issues the wrong request, changes the selected peer or exceeds catalogue or page bounds.
@@ -642,8 +638,7 @@ mod tests {
     }
 
     #[test]
-    /// Models absent-encoder retry progress and idle display separately from radio stalls, including sticky liveness
-    /// failure.
+    /// Returns success if encoder retries and idle display remain healthy while a radio stall triggers sticky failure.
     ///
     /// # Errors
     /// Useful progress is rejected, a stall is missed or a late radio update clears the reset decision.

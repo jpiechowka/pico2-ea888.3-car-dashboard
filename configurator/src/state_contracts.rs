@@ -69,7 +69,7 @@ fn build_diagnostics_track_cached_content() -> Result<(), String> {
     Ok(())
 }
 
-/// Verify a warning is recorded, filtered and dispatched without exposing private text in Debug.
+/// Returns success when warning storage, filtering and relay accounting keep private text out of Debug output.
 ///
 /// # Errors
 /// Reports failed admission, unexpected counters, a stale lease or disclosure of user data.
@@ -115,10 +115,10 @@ fn event_metadata_omits_private_text() -> Result<(), String> {
     Ok(())
 }
 
-/// Verify UTF-8 capture, replacement accounting and actionable canvas diagnostics.
+/// Returns success when capture preserves UTF-8 boundaries, counts replacements and reports canvas failures.
 ///
 /// # Errors
-/// Reports unexpected captured bytes, replacement loss or exposure of console text.
+/// Reports unexpected captured bytes, replacement loss, exposed console text or an incorrect canvas diagnostic.
 #[test]
 fn console_capture_keeps_utf8_boundaries() -> Result<(), String> {
     let mut sink = ConsoleCapture::<7>::default();

@@ -30,7 +30,7 @@ mod tests {
     fn uuid(value: u16) -> Result<Uuid, String> { Uuid::from_wire(&value.to_le_bytes()).checked() }
 
     #[test]
-    /// Verifies advertisement replacement preserves scan-response bytes/time/RSSI independently.
+    /// Returns success if replacing the advertisement leaves response bytes, time and RSSI untouched.
     ///
     /// # Errors
     /// Replacement changes the response bytes or its timestamp and RSSI, or loses directed-report metadata.
@@ -60,7 +60,7 @@ mod tests {
     }
 
     #[test]
-    /// Retains protected-read results separately for repeated DIS instances with exact handles/error/timing.
+    /// Returns success if repeated DIS instances keep separate handles and exact protected-read evidence.
     ///
     /// # Errors
     /// Repeated Device Information services lose distinct handles, ATT protection or elapsed time.
@@ -97,8 +97,7 @@ mod tests {
         Ok(())
     }
 
-    /// A late declaration may follow a descriptor, but must never reassign one.
-    /// Both arrival orders reject the conflicting record and keep the first evidence.
+    /// Returns success if both arrival orders preserve the first accepted owner and reject conflicting declarations.
     ///
     /// # Errors
     /// Either arrival order reassigns descriptor ownership or corrupts the first characteristic.
@@ -166,7 +165,7 @@ mod tests {
     }
 
     #[test]
-    /// Checks descriptor ranges require complete next-declaration knowledge and never wrap a final handle.
+    /// Returns success if descriptor ranges respect service and declaration boundaries without wrapping.
     ///
     /// # Errors
     /// A descriptor crosses a declaration or service boundary, wraps or accepts an invalid owner.
@@ -244,7 +243,7 @@ mod tests {
     }
 
     #[test]
-    /// Checks service/read-property allowlists and exact fixed-width standard characteristic lengths.
+    /// Returns success if standard reads require the correct service, properties and exact binary lengths.
     ///
     /// # Errors
     /// A service or property escapes the read policy, or a fixed-length value accepts adjacent sizes.

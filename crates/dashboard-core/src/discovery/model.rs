@@ -496,7 +496,7 @@ impl Probe {
         }
     }
 
-    /// Borrows the current peer catalogue, inspection and UI state without copying the fixed stores.
+    /// Return the catalogue, inspection and UI state by reference without copying the fixed stores.
     ///
     /// # Examples
     ///
@@ -509,7 +509,7 @@ impl Probe {
     #[inline]
     pub const fn state(&self) -> &ProbeState { &self.state }
 
-    /// Borrows the model for local updates. Consent, its sequence and cancellation remain private.
+    /// Return mutable model state. Consent, its sequence and cancellation remain private.
     ///
     /// # Examples
     ///

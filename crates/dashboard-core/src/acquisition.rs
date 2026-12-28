@@ -291,7 +291,7 @@ impl DashboardSnapshot {
     #[must_use = "An observation is not necessarily fresh."]
     pub const fn ignition(&self) -> IgnitionSnapshot { self.ignition }
 
-    /// Borrow all retained channel statistics in [`SensorId::ALL`] order.
+    /// Return a shared view of all channel statistics in [`SensorId::ALL`] order.
     /// This does not evaluate freshness or source admission.
     ///
     /// # Examples
@@ -310,7 +310,7 @@ impl DashboardSnapshot {
     #[must_use = "Read qualified values through value_at."]
     pub const fn sensors(&self) -> &[SensorSnapshot; SENSOR_COUNT] { &self.sensors }
 
-    /// Borrow the corresponding timestamp, quality and source records in lane order.
+    /// Return the matching timestamps, quality and sources by reference in lane order.
     ///
     /// # Examples
     ///
@@ -398,7 +398,7 @@ impl DashboardSnapshot {
         self.mode = mode;
     }
 
-    /// Borrow the retained statistics for offline reconstruction or appearance preview.
+    /// Return mutable statistics for offline reconstruction or appearance preview.
     /// Retire the copy's transport revision before exposing mutable storage. The
     /// original producer is unaffected. The historical warning run ID is retained.
     ///
@@ -421,7 +421,7 @@ impl DashboardSnapshot {
         &mut self.sensors
     }
 
-    /// Borrow the source records for offline replay. Invalidate this copy's
+    /// Return mutable source records for offline replay. Invalidate this copy's
     /// transport revision even if the caller ultimately leaves all lanes unchanged.
     ///
     /// # Examples
@@ -2517,7 +2517,7 @@ mod cache_tests {
     use crate::redraw::FpsMode;
     use crate::vehicle_status::VehicleStatus;
 
-    /// A replay edit must not compare equal to a live transport proof.
+    /// Return success if replay edits invalidate only the copy's transport proof.
     ///
     /// # Errors
     /// Reports an untracked owner, stale suppression of an edited copy, or

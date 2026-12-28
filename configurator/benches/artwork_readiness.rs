@@ -172,11 +172,14 @@ fn preview(
         println!("preview,{name},{batch},128,{:.3}", elapsed.as_nanos() as f64 / 128.0);
     }
 }
-/// Runs the benchmark on a named thread with a 2 MiB stack; thread creation or
-/// fixture/worker panic propagates. Output is host timing, not RP2350 throughput.
+/// Returns success after the benchmark thread finishes reporting host timings.
+/// Its 2 MiB stack and timings do not establish RP2350 throughput.
 ///
 /// # Errors
 /// Propagates an editor initialization error from the benchmark thread.
+///
+/// # Panics
+/// Panics if the thread cannot start or its fixture setup or measurements panic.
 fn main() -> Result<(), dashboard_configurator::editor::EditorError> {
     std::thread::Builder::new()
         .name("readiness-benchmark".into())
