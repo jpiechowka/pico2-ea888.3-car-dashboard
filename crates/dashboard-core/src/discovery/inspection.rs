@@ -71,11 +71,16 @@ impl Uuid {
     /// ```
     /// use dashboard_core::discovery::Uuid;
     ///
-    /// let assigned = Uuid::from_wire(&[0x29, 0x2A, 0, 0]).ok_or("short packet")?;
-    /// let vendor = Uuid::from_wire(&[0x29, 0x2A, 1, 0]).ok_or("short packet")?;
+    /// let assigned = Uuid {
+    ///     bytes: [0x29, 0x2A, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    ///     len: 4,
+    /// };
+    /// let vendor = Uuid {
+    ///     bytes: [0x29, 0x2A, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    ///     len: 4,
+    /// };
     /// assert_eq!(assigned.short(), Some(0x2A29), "zero extension");
     /// assert_eq!(vendor.short(), None, "upper bits are significant");
-    /// # Ok::<(), &'static str>(())
     /// ```
     #[must_use = "vendor UUIDs can lack a short alias"]
     #[inline]
@@ -99,7 +104,10 @@ impl Uuid {
 /// ```
 /// use dashboard_core::discovery::{Inspection, InspectionItem, Service, Uuid};
 ///
-/// let uuid = Uuid::from_wire(&[0, 0x18]).ok_or("service UUID")?;
+/// let uuid = Uuid {
+///     bytes: [0, 0x18, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+///     len: 2,
+/// };
 /// let mut inventory = Inspection::new();
 /// let service = Service {
 ///     start: 1,
@@ -118,7 +126,6 @@ impl Uuid {
 ///     "overlap at the inclusive end"
 /// );
 /// assert_eq!(inventory.malformed, 1, "reject the second range");
-/// # Ok::<(), &'static str>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Service {
@@ -136,20 +143,25 @@ pub struct Service {
 /// ```
 /// use dashboard_core::discovery::{Characteristic, Uuid, may_read};
 ///
-/// let service = Uuid::from_wire(&[0x0A, 0x18]).ok_or("service UUID")?;
+/// let service = Uuid {
+///     bytes: [0x0A, 0x18, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+///     len: 2,
+/// };
 /// let name = Characteristic {
 ///     service_start: 1,
 ///     declaration: 2,
 ///     handle: 3,
 ///     properties: 2,
-///     uuid: Uuid::from_wire(&[0x29, 0x2A]).ok_or("characteristic UUID")?,
+///     uuid: Uuid {
+///         bytes: [0x29, 0x2A, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+///         len: 2,
+///     },
 /// };
 /// assert!(
 ///     may_read(service, name.uuid, name.properties),
 ///     "readable manufacturer name"
 /// );
 /// assert!(!may_read(service, name.uuid, 0), "property is mandatory");
-/// # Ok::<(), &'static str>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Characteristic {
@@ -251,27 +263,35 @@ pub struct InfoValue {
 /// let service = Service {
 ///     start: 1,
 ///     end: 4,
-///     uuid: Uuid::from_wire(&[1, 0x18]).ok_or("service")?,
+///     uuid: Uuid {
+///         bytes: [1, 0x18, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+///         len: 2,
+///     },
 /// };
 /// let owner = Characteristic {
 ///     service_start: 1,
 ///     declaration: 2,
 ///     handle: 3,
 ///     properties: 0x20,
-///     uuid: Uuid::from_wire(&[5, 0x2A]).ok_or("owner")?,
+///     uuid: Uuid {
+///         bytes: [5, 0x2A, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+///         len: 2,
+///     },
 /// };
 /// let cccd = Descriptor {
 ///     service_start: 1,
 ///     characteristic_handle: 3,
 ///     handle: 4,
-///     uuid: Uuid::from_wire(&[2, 0x29]).ok_or("descriptor")?,
+///     uuid: Uuid {
+///         bytes: [2, 0x29, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+///         len: 2,
+///     },
 /// };
 /// assert_eq!(
 ///     descriptor_range(service, &[owner], 0, true),
 ///     Some((cccd.handle, cccd.handle)),
 ///     "last attribute only"
 /// );
-/// # Ok::<(), &'static str>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Descriptor {
@@ -330,10 +350,11 @@ pub struct LinkInfo {
 /// use dashboard_core::discovery::{Inspection, InspectionItem, InventoryStage};
 ///
 /// let mut inventory = Inspection::new();
-/// inventory.accept(InspectionItem::StageComplete(InventoryStage::Descriptors));
+/// let stage = InventoryStage::Descriptors;
+/// inventory.accept(InspectionItem::StageComplete(stage));
 /// assert_eq!(
-///     inventory.stages,
-///     [false, false, true, false],
+///     (stage, inventory.stages),
+///     (InventoryStage::Descriptors, [false, false, true, false]),
 ///     "only descriptor enumeration was acknowledged"
 /// );
 /// ```
@@ -359,6 +380,10 @@ pub enum InventoryStage {
 /// let mut inventory = Inspection::new();
 /// inventory.accept_ref(&stage);
 /// inventory.accept_ref(&stage);
+/// assert!(
+///     matches!(stage, InspectionItem::StageComplete(InventoryStage::Reads)),
+///     "a borrowed event remains available for replay"
+/// );
 /// assert_eq!(
 ///     inventory.stages,
 ///     [false, false, false, true],
@@ -456,14 +481,19 @@ pub const fn info_label(uuid: u16) -> Option<&'static str> {
 /// ```
 /// use dashboard_core::discovery::{Uuid, may_read};
 ///
-/// let gap = Uuid::from_wire(&[0, 0x18]).ok_or("service UUID")?;
-/// let name = Uuid::from_wire(&[0, 0x2A]).ok_or("name UUID")?;
+/// let gap = Uuid {
+///     bytes: [0, 0x18, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+///     len: 2,
+/// };
+/// let name = Uuid {
+///     bytes: [0, 0x2A, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+///     len: 2,
+/// };
 /// assert!(may_read(gap, name, 2), "GAP device name");
 /// assert!(
 ///     !may_read(gap, name, 8),
 ///     "a write property never authorizes a read"
 /// );
-/// # Ok::<(), &'static str>(())
 /// ```
 #[must_use = "the allowlist must be checked before submitting the read"]
 #[inline]
@@ -627,7 +657,10 @@ pub fn descriptor_range(
 /// use dashboard_core::discovery::{Inspection, InspectionItem, Service, Uuid};
 ///
 /// let mut inventory = Inspection::new();
-/// let uuid = Uuid::from_wire(&[0x0A, 0x18]).ok_or("service")?;
+/// let uuid = Uuid {
+///     bytes: [0x0A, 0x18, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+///     len: 2,
+/// };
 /// inventory.accept(InspectionItem::Service(Service {
 ///     start: 0,
 ///     end: 3,
@@ -635,7 +668,6 @@ pub fn descriptor_range(
 /// }));
 /// assert_eq!(inventory.malformed, 1, "handle zero is invalid");
 /// assert!(inventory.services.is_empty(), "no partial insertion");
-/// # Ok::<(), &'static str>(())
 /// ```
 pub struct Inspection {
     /// Explicit raw engine collection, absent for standard and identity-only inspections.
@@ -788,7 +820,10 @@ impl Inspection {
     /// use dashboard_core::discovery::{Inspection, InspectionItem, Service, Uuid};
     ///
     /// let mut inventory = Inspection::new();
-    /// let uuid = Uuid::from_wire(&[0, 0x18]).ok_or("service")?;
+    /// let uuid = Uuid {
+    ///     bytes: [0, 0x18, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    ///     len: 2,
+    /// };
     /// let row = InspectionItem::Service(Service {
     ///     start: 1,
     ///     end: 3,
@@ -802,7 +837,6 @@ impl Inspection {
     ///     "duplicate range retained only once"
     /// );
     /// assert_eq!(inventory.malformed, 1, "duplicate service rejected");
-    /// # Ok::<(), &'static str>(())
     /// ```
     #[inline]
     pub fn accept_ref(

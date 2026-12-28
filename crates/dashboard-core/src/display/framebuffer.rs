@@ -51,6 +51,7 @@ pub struct FrameBuffer(
 );
 
 /// Black pattern evaluated in the firmware's two static initializers.
+///
 /// A runtime constructor on an unoptimized host may also emit a read-only
 /// copy source. Never construct a full local frame on a device task stack.
 const BLACK: &[u8; FRAME_BYTES] = &[0; FRAME_BYTES];
