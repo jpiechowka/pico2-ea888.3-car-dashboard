@@ -1,7 +1,7 @@
 //! Frozen host-only v3 wire contract, including its action and rule vocabularies.
 use serde::{Deserialize, Serialize};
 
-use crate::legacy::{
+use super::legacy::{
     LegacyView,
     OldDisplayOptions,
     OldGauge,
@@ -9,13 +9,37 @@ use crate::legacy::{
     OldWarningSettings,
     upgrade_views,
 };
-use crate::*;
+use crate::{
+    AdvancedDisplay,
+    BleSettings,
+    ButtonBinding,
+    Channel,
+    ChannelSource,
+    Config,
+    ConfigError,
+    ControlAction,
+    ControlMap,
+    Fuel,
+    LedSettings,
+    MAX_VIEWS,
+    MAX_WIDGETS,
+    Orientation,
+    Placement,
+    RotationAction,
+    ScreenBindings,
+    VERSION,
+    ValidatedConfig,
+    WarningColors,
+    Widget,
+    WidgetColors,
+    validate,
+};
 
 /// Version-three field order, including pre-advanced widgets and pre-acknowledgment controls.
 /// Deserialization alone does not admit the configuration; consume it with `upgrade`.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct LegacyConfigV3 {
+pub(super) struct LegacyConfigV3 {
     /// Historical schema number; upgrade rejects a value different from this frozen container version.
     version: u16,
     /// Documentary catalogue revision, retained for current semantic admission.
@@ -61,29 +85,41 @@ struct LegacyWidgetV3 {
     colors: WidgetColors,
 }
 impl LegacyConfigV3 {
+    /// Return the original widget count before consuming the fixture for migration.
+    #[cfg(test)]
+    pub(super) fn widget_count(&self) -> usize { self.widgets.len() }
+
     /// Consume the historical candidate and return a fully validated current configuration.
-    /// Rejects another version, capacity failure or current validation errors. Adds 120-second
-    /// history, landscape/inherited views, default LED/advanced settings and disabled BLE.
-    pub(crate) fn upgrade(self) -> Result<ValidatedConfig, ConfigError> {
+    /// Add 120-second history, landscape with inherited views, default LED and
+    /// advanced settings, and disabled BLE.
+    ///
+    /// # Errors
+    ///
+    /// Reject a mismatched version, capacity failure or invalid retained settings.
+    ///
+    /// Default and maximum schema-three files keep their widget counts in
+    /// [`frozen_v3_default_and_maximum_are_canonical`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/src/legacy_v3/tests.rs).
+    pub(super) fn upgrade(self) -> Result<ValidatedConfig, ConfigError> {
         if self.version != 3 {
             return Err(ConfigError::Version);
         }
         let mut widgets = heapless::Vec::new();
-        for w in self.widgets {
+        for widget in self.widgets {
+            let display: crate::DisplayOptions = widget.display.into();
             widgets
                 .push(Widget {
-                    id: w.id,
-                    view: w.view,
-                    channel: w.channel.into(),
-                    placement: w.placement,
-                    label: w.label,
-                    advanced: AdvancedDisplay::for_channel(w.channel, w.display.afr),
-                    display: w.display.into(),
-                    warning: w.warning.into(),
-                    gauge: w.gauge.into(),
-                    colors: w.colors,
+                    id: widget.id,
+                    view: widget.view,
+                    channel: widget.channel.into(),
+                    placement: widget.placement,
+                    label: widget.label,
+                    advanced: AdvancedDisplay::for_channel(widget.channel, display.afr.enabled()),
+                    display,
+                    warning: widget.warning.into(),
+                    gauge: widget.gauge.into(),
+                    colors: widget.colors,
                 })
-                .map_err(|_| ConfigError::Payload)?;
+                .map_err(|_widget| ConfigError::Payload)?;
         }
         validate(Config {
             version: VERSION,
@@ -107,7 +143,7 @@ impl LegacyConfigV3 {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 /// Frozen variant indices; acknowledgment actions did not exist in version three.
-pub(super) enum LegacyControlAction {
+enum LegacyControlAction {
     /// No action.
     None,
     /// Advance the screen cycle.
@@ -148,34 +184,38 @@ pub(super) enum LegacyControlAction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 /// Frozen tap/hold pair, converted by variant without substituting default actions.
-pub(super) struct LegacyButtonBinding {
+struct LegacyButtonBinding {
     /// Historical short-press action.
-    pub tap: LegacyControlAction,
+    tap: LegacyControlAction,
     /// Historical hold action; current reserved-Y validation still applies.
-    pub hold: LegacyControlAction,
+    hold: LegacyControlAction,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 /// Frozen bindings for one screen; physical button ordering is unchanged.
-pub(super) struct LegacyScreenBindings {
+struct LegacyScreenBindings {
     /// A/B/X/Y physical button order, preserved during conversion.
-    pub buttons: [LegacyButtonBinding; 4],
+    buttons: [LegacyButtonBinding; 4],
     /// Historical rotation action, retained with later compatibility validation.
-    pub encoder_rotation: RotationAction,
+    encoder_rotation: RotationAction,
     /// Historical encoder click action, converted by exact variant.
-    pub encoder_click: LegacyControlAction,
+    encoder_click: LegacyControlAction,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 /// Frozen control policy; migration preserves timing and delegates reachability admission.
-pub(super) struct LegacyControlMap {
+struct LegacyControlMap {
     /// Historical remappable hold threshold in milliseconds; reserved recovery remains independent.
-    pub hold_ms: u16,
+    hold_ms: u16,
     /// Dashboard/Debug/Logs binding order, preserved during conversion.
-    pub screens: [LegacyScreenBindings; 3],
+    screens: [LegacyScreenBindings; 3],
 }
 impl From<LegacyControlAction> for ControlAction {
     /// Map `value` one-to-one to the current action; returns no newly introduced acknowledgment.
+    ///
+    /// Default and maximum schema-three files keep their widget counts in
+    /// [`frozen_v3_default_and_maximum_are_canonical`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/src/legacy_v3/tests.rs).
+    #[inline]
     fn from(value: LegacyControlAction) -> Self {
         match value {
             LegacyControlAction::None => Self::None,
@@ -201,49 +241,25 @@ impl From<LegacyControlAction> for ControlAction {
 }
 impl From<LegacyControlMap> for ControlMap {
     /// Convert `value` preserving threshold, screen order and every binding; returns an unvalidated map.
+    ///
+    /// Default and maximum schema-three files keep their widget counts in
+    /// [`frozen_v3_default_and_maximum_are_canonical`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/src/legacy_v3/tests.rs).
+    #[inline]
     fn from(value: LegacyControlMap) -> Self {
         Self {
             hold_ms: value.hold_ms,
-            screens: value.screens.map(|s| {
+            screens: value.screens.map(|screen| {
                 ScreenBindings {
-                    buttons: s.buttons.map(|b| {
+                    buttons: screen.buttons.map(|binding| {
                         ButtonBinding {
-                            tap: b.tap.into(),
-                            hold: b.hold.into(),
+                            tap: binding.tap.into(),
+                            hold: binding.hold.into(),
                         }
                     }),
-                    encoder_rotation: s.encoder_rotation,
-                    encoder_click: s.encoder_click.into(),
+                    encoder_rotation: screen.encoder_rotation,
+                    encoder_click: screen.encoder_click.into(),
                 }
             }),
-        }
-    }
-}
-#[cfg(test)]
-/// Frozen binary/JSON fixtures detect accidental historical wire-contract changes.
-mod tests {
-    use super::*;
-    #[test]
-    /// Both default and maximum records remain canonical and migrate without dropping widgets.
-    fn frozen_v3_default_and_maximum_are_canonical() {
-        for (bytes, expected_widgets, json) in [
-            (
-                include_bytes!("../tests/fixtures/v3-default.eav").as_slice(),
-                8,
-                Some(include_str!("../tests/fixtures/v3-default.json")),
-            ),
-            (include_bytes!("../tests/fixtures/v3-maximum.eav").as_slice(), 64, None),
-        ] {
-            let (c, rest) = postcard::take_from_bytes::<LegacyConfigV3>(&bytes[12..]).unwrap();
-            assert!(rest.is_empty());
-            compare_canonical(&c, &bytes[12..]).unwrap();
-            assert_eq!(c.widgets.len(), expected_widgets);
-            if let Some(json) = json {
-                assert_eq!(serde_json::to_string_pretty(&c).unwrap(), json.trim_end());
-            }
-            let upgraded = c.upgrade().unwrap();
-            assert_eq!(upgraded.config().widgets.len(), expected_widgets);
-            assert_eq!(upgraded.config().version, VERSION);
         }
     }
 }

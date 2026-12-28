@@ -3,6 +3,23 @@
 use heapless::{String, Vec};
 use serde::{Deserialize, Serialize};
 
+use crate::{
+    BleSettings,
+    ButtonBinding,
+    Color,
+    ControlAction,
+    ControlMap,
+    GaugeDecoration,
+    LedSettings,
+    Orientation,
+    RotationAction,
+    ScreenBindings,
+    WarningColors,
+    WidgetCapabilities,
+    default_widget,
+    definition,
+};
+
 /// Current dashboard payload schema; older supported versions migrate before admission.
 pub const VERSION: u16 = 7;
 /// Fixed documentary source-catalogue revision expected by validation.
@@ -24,6 +41,18 @@ pub const MAX_JSON_BYTES: usize = 128 * 1024;
 
 /// Editable candidate; fields may be invalid until wrapped by [`crate::ValidatedConfig`].
 /// Collections are bounded; strings hold UTF-8 bytes, with printable-ASCII rules at validation.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{CATALOGUE_VERSION, Config, VERSION, default_config};
+/// let draft: Config = default_config();
+/// assert_eq!(draft.version, VERSION, "current payload version");
+/// assert_eq!(
+///     draft.catalogue_version, CATALOGUE_VERSION,
+///     "matching source catalogue"
+/// );
+/// ```
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -44,22 +73,35 @@ pub struct Config {
     /// Explicit stoichiometric assumption used only for lambda-to-AFR conversion.
     pub fuel: Fuel,
     /// Shared popup foreground/background with validated contrast.
-    pub warning_colors: crate::WarningColors,
+    pub warning_colors: WarningColors,
     /// Screen-specific input routes with a reserved Y recovery hold.
-    pub controls: crate::ControlMap,
+    pub controls: ControlMap,
     /// Per-channel history duration, 10..=900 seconds, indexed by channel.
     pub history_seconds: [u16; 8],
     /// Reduce decorative animation; does not change sensor freshness or warning thresholds.
     pub reduced_motion: bool,
     /// Dashboard RGB policy; independent of standalone BLE-probe status colors.
-    pub led: crate::LedSettings,
+    pub led: LedSettings,
     /// Default mounting inherited by views without an override and by diagnostic screens.
-    pub orientation: crate::Orientation,
+    pub orientation: Orientation,
     /// Optional adapter selection and bounded transport timeouts; contains no bond secrets.
-    pub ble: crate::BleSettings,
+    pub ble: BleSettings,
 }
 
 /// Named view; widgets reference its ID rather than its position in [`Config::views`].
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{View, default_config};
+/// let draft = default_config();
+/// let first: Option<&View> = draft.views.first();
+/// assert_eq!(
+///     first.map(|view| view.name.as_str()),
+///     Some("Overview"),
+///     "initial view"
+/// );
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct View {
@@ -68,17 +110,183 @@ pub struct View {
     /// Nonblank printable ASCII, at most fourteen bytes after admission.
     pub name: String<MAX_VIEW_NAME_BYTES>,
     /// Mounting override; explicit JSON `null` inherits the device default.
-    #[serde(deserialize_with = "crate::orientation::required_override")]
-    pub orientation: Option<crate::Orientation>,
+    #[serde(deserialize_with = "Orientation::required_override")]
+    pub orientation: Option<Orientation>,
 }
 
 impl Config {
+    /// Returns a copy of the reviewed static `text` with byte capacity `N`.
+    ///
+    /// # Panics
+    /// A built-in label that outgrows its field is a source contract violation.
+    ///
+    /// The overview retains eight fixed cells in
+    /// [`reviewed_default_has_one_overview_and_eight_fixed_channel_cells`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/validation.rs).
+    pub(super) fn built_in<const N: usize>(text: &'static str) -> String<N> {
+        let mut value = String::new();
+        let result = value.push_str(text);
+        assert!(result.is_ok(), "built-in {text:?} exceeds {N} bytes: {result:?}");
+        value
+    }
+
+    /// Return legally initialized storage only, not an admitted document or public default.
+    /// Private slots must replace and validate all placeholders before publication.
+    ///
+    /// The overview retains eight fixed cells in
+    /// [`reviewed_default_has_one_overview_and_eight_fixed_channel_cells`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/validation.rs).
+    pub(super) const fn empty_config() -> Self {
+        Self {
+            version: 0,
+            catalogue_version: 0,
+            boot_view: 0,
+            views: Vec::new(),
+            widgets: Vec::new(),
+            sources: [ChannelSource {
+                definition: DefinitionId::Disabled,
+                access: Access::None,
+                decoder: Decoder::None,
+                evidence: Evidence::Disabled,
+                route: Route::Unknown,
+                poll: Poll::Off,
+                freshness_ms: 0,
+            }; 8],
+            warnings: WarningPresentation {
+                scope: WarningScope::AllViews,
+                mode: WarningMode::CycleOne,
+                page_ms: 0,
+            },
+            fuel: Fuel::EquivalentGasoline,
+            warning_colors: WarningColors {
+                foreground: Color(0),
+                background: Color(0),
+            },
+            history_seconds: [120; 8],
+            reduced_motion: false,
+            led: LedSettings::DEFAULT,
+            orientation: Orientation::Landscape,
+            ble: BleSettings::DEFAULT,
+            controls: ControlMap {
+                hold_ms: 0,
+                screens: [ScreenBindings {
+                    buttons: [ButtonBinding {
+                        tap: ControlAction::None,
+                        hold: ControlAction::None,
+                    }; 4],
+                    encoder_rotation: RotationAction::None,
+                    encoder_click: ControlAction::None,
+                }; 3],
+            },
+        }
+    }
+
+    /// Replace every field in `self` in place with complete defaults, clearing old collections.
+    ///
+    /// Avoids a second full-size model temporary. Panics only on impossible reviewed built-in
+    /// string/capacity drift; no previous candidate field survives a successful fill.
+    ///
+    /// # Panics
+    /// Panics only if the reviewed built-in data outgrow their fixed model capacities.
+    ///
+    /// The overview retains eight fixed cells in
+    /// [`reviewed_default_has_one_overview_and_eight_fixed_channel_cells`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/validation.rs).
+    pub(super) fn fill_default_config(&mut self) {
+        self.ble = BleSettings::DEFAULT;
+        self.version = VERSION;
+        self.catalogue_version = CATALOGUE_VERSION;
+        self.boot_view = 1;
+        self.views.clear();
+        assert_eq!(
+            self.views
+                .push(View {
+                    id: 1,
+                    name: Self::built_in("Overview"),
+                    orientation: None,
+                })
+                .map_err(|view| view.id),
+            Ok(()),
+            "the overview must fit in an empty view list"
+        );
+        self.widgets.clear();
+        // The reviewed placement table fixes IDs independently of catalogue order.
+        for (id, channel, column, row) in [
+            (1, Channel::Boost, 0, 0),
+            (2, Channel::Lambda, 1, 0),
+            (3, Channel::Battery, 2, 0),
+            (4, Channel::Water, 3, 0),
+            (5, Channel::Oil, 0, 1),
+            (6, Channel::Dsg, 1, 1),
+            (7, Channel::Iat, 2, 1),
+            (8, Channel::Egt, 3, 1),
+        ] {
+            let widget = default_widget(
+                channel,
+                id,
+                1,
+                Placement {
+                    column,
+                    row,
+                    span: Span::OneByOne,
+                },
+            );
+            assert_eq!(
+                self.widgets.push(widget).map_err(|rejected| rejected.id),
+                Ok(()),
+                "the eight default widgets must fit in an empty widget list"
+            );
+        }
+        let ids = [
+            DefinitionId::ObdMapMinusAmbient,
+            DefinitionId::ObdOil5c,
+            DefinitionId::ObdCoolant05,
+            DefinitionId::DsgOil2104,
+            DefinitionId::ObdIntake0f,
+            DefinitionId::UnresolvedEgt,
+            DefinitionId::ObdVoltage42,
+            DefinitionId::SimosLambda10c0,
+        ];
+        for ((source, channel), id) in self.sources.iter_mut().zip(Channel::ALL).zip(ids) {
+            *source = definition(id).source(channel);
+        }
+        self.warnings = WarningPresentation {
+            scope: WarningScope::AllViews,
+            mode: WarningMode::CycleOne,
+            page_ms: 2000,
+        };
+        self.fuel = Fuel::EquivalentGasoline;
+        self.warning_colors = WarningColors::default();
+        self.controls = ControlMap::default();
+        self.history_seconds = [120; 8];
+        self.reduced_motion = false;
+        self.led = LedSettings::DEFAULT;
+        self.orientation = Orientation::Landscape;
+    }
+
     /// Return effective mounting for the first view matching `id`, or `None` if absent.
     /// No validation occurs here; admission separately rejects duplicate IDs.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{Orientation, default_config};
+    /// let mut draft: dashboard_config::Config = default_config();
+    /// draft.orientation = Orientation::Portrait;
+    /// assert_eq!(
+    ///     dashboard_config::Config::view_orientation(&draft, 1),
+    ///     Some(Orientation::Portrait),
+    ///     "inherited mounting"
+    /// );
+    /// assert_eq!(
+    ///     dashboard_config::Config::view_orientation(&draft, 0),
+    ///     None,
+    ///     "unknown view"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "handle an unknown view before selecting geometry"]
     pub fn view_orientation(
         &self,
         id: u8,
-    ) -> Option<crate::Orientation> {
+    ) -> Option<Orientation> {
         self.views
             .iter()
             .find(|view| view.id == id)
@@ -87,6 +295,19 @@ impl Config {
 }
 
 /// One scalar or four-cylinder presentation and optional shared warning rule, placed within its referenced view.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{Widget, WidgetChannel, default_config};
+/// let draft = default_config();
+/// let first: Option<&Widget> = draft.widgets.first();
+/// assert_eq!(
+///     first.map(|widget| widget.channel),
+///     Some(WidgetChannel::Boost),
+///     "first dashboard tile"
+/// );
+/// ```
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Widget {
@@ -112,7 +333,189 @@ pub struct Widget {
     pub advanced: crate::AdvancedDisplay,
 }
 
+impl Widget {
+    /// Return selector/style/span capabilities; group widgets expose no scalar decorations.
+    /// Does not mutate or discard dormant option values.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{Channel, Placement, Span, default_widget};
+    /// let tile: dashboard_config::Widget = default_widget(
+    ///     Channel::Oil,
+    ///     1,
+    ///     1,
+    ///     Placement {
+    ///         column: 0,
+    ///         row: 0,
+    ///         span: Span::OneByOne,
+    ///     },
+    /// );
+    /// assert!(tile.capabilities().history, "numeric tiles support history");
+    /// ```
+    #[inline]
+    #[must_use = "check layout support before drawing decorations"]
+    pub fn capabilities(&self) -> WidgetCapabilities {
+        if self.channel.scalar().is_none() {
+            return WidgetCapabilities {
+                secondary: false,
+                history: false,
+                gauge: GaugeDecoration::None,
+                statistics: false,
+            };
+        }
+        let numeric = self.gauge.kind.is_numeric();
+        WidgetCapabilities {
+            secondary: numeric || self.placement.span != Span::OneByOne,
+            history: numeric,
+            gauge: if numeric {
+                GaugeDecoration::None
+            } else if self.placement.span == Span::TwoByTwo {
+                GaugeDecoration::Labeled
+            } else {
+                GaugeDecoration::Compact
+            },
+            statistics: numeric || self.placement.span == Span::TwoByTwo,
+        }
+    }
+
+    /// Return whether the style/span has room for statistics, regardless of enabled options.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{Channel, Placement, Span, default_widget};
+    /// let tile: dashboard_config::Widget = default_widget(
+    ///     Channel::Oil,
+    ///     1,
+    ///     1,
+    ///     Placement {
+    ///         column: 0,
+    ///         row: 0,
+    ///         span: Span::OneByOne,
+    ///     },
+    /// );
+    /// assert!(tile.supports_statistics(), "statistics fit a numeric tile");
+    /// ```
+    #[inline]
+    #[must_use = "layout support differs from the stored selection"]
+    pub fn supports_statistics(&self) -> bool { self.capabilities().statistics }
+
+    /// Return whether graph is enabled and the current layout supports history.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{Channel, Placement, Span, default_widget};
+    /// let mut tile: dashboard_config::Widget = default_widget(
+    ///     Channel::Oil,
+    ///     1,
+    ///     1,
+    ///     Placement {
+    ///         column: 0,
+    ///         row: 0,
+    ///         span: Span::OneByOne,
+    ///     },
+    /// );
+    /// tile.display.graph = false;
+    /// assert!(
+    ///     !dashboard_config::Widget::shows_graph(&tile),
+    ///     "disabled history"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "check trace visibility before drawing history"]
+    pub fn shows_graph(&self) -> bool { self.capabilities().history && self.display.graph }
+
+    /// Return whether trend is enabled for a scalar numeric layout.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{Channel, Placement, Span, default_widget};
+    /// let mut tile: dashboard_config::Widget = default_widget(
+    ///     Channel::Oil,
+    ///     1,
+    ///     1,
+    ///     Placement {
+    ///         column: 0,
+    ///         row: 0,
+    ///         span: Span::OneByOne,
+    ///     },
+    /// );
+    /// tile.display.trend = false.into();
+    /// assert!(
+    ///     !dashboard_config::Widget::shows_trend(&tile),
+    ///     "trend hidden by choice"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "check trend visibility before drawing its arrow"]
+    pub fn shows_trend(&self) -> bool { self.capabilities().history && self.display.trend.enabled() }
+
+    /// Return whether average is enabled in a statistics-capable layout.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{Channel, Placement, Span, default_widget};
+    /// let tile: dashboard_config::Widget = default_widget(
+    ///     Channel::Oil,
+    ///     1,
+    ///     1,
+    ///     Placement {
+    ///         column: 0,
+    ///         row: 0,
+    ///         span: Span::OneByOne,
+    ///     },
+    /// );
+    /// assert!(tile.shows_average(), "oil average is available by default");
+    /// ```
+    #[inline]
+    #[must_use = "check average visibility before formatting statistics"]
+    pub fn shows_average(&self) -> bool { self.supports_statistics() && self.display.average }
+
+    /// Return whether extrema are enabled in a statistics-capable layout.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{Channel, Placement, Span, default_widget};
+    /// let mut tile: dashboard_config::Widget = default_widget(
+    ///     Channel::Oil,
+    ///     1,
+    ///     1,
+    ///     Placement {
+    ///         column: 0,
+    ///         row: 0,
+    ///         span: Span::OneByOne,
+    ///     },
+    /// );
+    /// tile.display.extrema = false;
+    /// assert!(
+    ///     !dashboard_config::Widget::shows_extrema(&tile),
+    ///     "hide both limits"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "check extrema visibility before drawing limits"]
+    pub fn shows_extrema(&self) -> bool { self.supports_statistics() && self.display.extrema }
+}
+
 /// Stable eight-channel order shared by arrays, source selection and runtime models.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{Channel, DefinitionId, default_config};
+/// let draft = default_config();
+/// let source = draft.sources.get(Channel::Water.index());
+/// assert_eq!(
+///     source.map(|entry| entry.definition),
+///     Some(DefinitionId::ObdCoolant05),
+///     "coolant metadata"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Channel {
     /// Relative pressure in canonical bar; requires qualified MAP and ambient inputs.
@@ -147,9 +550,45 @@ impl Channel {
     ];
 
     /// Return the zero-based index into eight-element channel arrays.
-    pub const fn index(self) -> usize { self as usize }
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::Channel;
+    /// assert_eq!(Channel::Oil.index(), 1, "oil follows boost");
+    /// for (index, channel) in Channel::ALL.into_iter().enumerate() {
+    ///     assert_eq!(
+    ///         channel.index(),
+    ///         index,
+    ///         "channel arrays follow catalogue order"
+    ///     );
+    /// }
+    /// ```
+    #[inline]
+    #[must_use = "use the position in channel-ordered tables"]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Boost => 0,
+            Self::Oil => 1,
+            Self::Water => 2,
+            Self::Dsg => 3,
+            Self::Iat => 4,
+            Self::Egt => 5,
+            Self::Battery => 6,
+            Self::Lambda => 7,
+        }
+    }
 
     /// Return the default short ASCII label; custom widget labels are independent.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::Channel;
+    /// assert_eq!(Channel::Battery.label(), "ECU V", "module voltage label");
+    /// ```
+    #[inline]
+    #[must_use = "use the default label when constructing the tile"]
     pub const fn label(self) -> &'static str {
         match self {
             Self::Boost => "BOOST REL",
@@ -164,27 +603,74 @@ impl Channel {
     }
 
     /// Return maximum admitted freshness in milliseconds, not a polling guarantee.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::Channel;
+    /// assert_eq!(
+    ///     Channel::Boost.freshness_cap(),
+    ///     500,
+    ///     "boost has a half-second cap"
+    /// );
+    /// assert_eq!(
+    ///     Channel::Battery.freshness_cap(),
+    ///     2_000,
+    ///     "module voltage has a two-second cap"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "apply the sample age limit for this channel"]
     pub const fn freshness_cap(self) -> u16 {
         match self {
             Self::Boost | Self::Lambda => 500,
             Self::Battery => 2_000,
-            _ => 3_000,
+            Self::Oil | Self::Water | Self::Dsg | Self::Iat | Self::Egt => 3_000,
         }
     }
 
     /// Return inclusive editor bounds in canonical bar, volts, lambda or degrees Celsius.
     /// These are admission domains, not recommended engine operating limits.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::Channel;
+    /// let (minimum, maximum) = Channel::Boost.domain();
+    /// assert!(
+    ///     minimum < 0.0 && maximum > 0.0,
+    ///     "relative pressure includes vacuum"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "check values against the canonical channel limits"]
     pub const fn domain(self) -> (f32, f32) {
         match self {
             Self::Boost => (-1.0, 10.0),
             Self::Battery => (0.0, 65.535),
             Self::Lambda => (0.01, 10.0),
-            _ => (-100.0, 2_000.0),
+            Self::Oil | Self::Water | Self::Dsg | Self::Iat | Self::Egt => (-100.0, 2_000.0),
         }
     }
 }
 
 /// Stable flat widget selector; first eight wire variants retain the historical scalar order.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{Channel, WidgetChannel};
+/// assert_eq!(
+///     WidgetChannel::from(Channel::Battery).scalar(),
+///     Some(Channel::Battery),
+///     "scalar round trip"
+/// );
+/// assert_eq!(
+///     WidgetChannel::ALL.last(),
+///     Some(&WidgetChannel::IgnitionRetard),
+///     "group follows scalar channels"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WidgetChannel {
     /// Relative boost in bar.
@@ -221,6 +707,19 @@ impl WidgetChannel {
     ];
 
     /// Return a scalar identity, or `None` for the four-cylinder group.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::WidgetChannel;
+    /// assert_eq!(
+    ///     WidgetChannel::IgnitionRetard.scalar(),
+    ///     None,
+    ///     "a group has no scalar source"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "group widgets have no scalar binding"]
     pub const fn scalar(self) -> Option<Channel> {
         match self {
             Self::Boost => Some(Channel::Boost),
@@ -236,6 +735,19 @@ impl WidgetChannel {
     }
 
     /// Return the default short ASCII widget label, independent of custom text.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::WidgetChannel;
+    /// assert_eq!(
+    ///     WidgetChannel::IgnitionRetard.label(),
+    ///     "IGN RETARD",
+    ///     "all cylinders share one tile"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "use this label when constructing the widget"]
     pub const fn label(self) -> &'static str {
         match self.scalar() {
             Some(channel) => channel.label(),
@@ -244,6 +756,19 @@ impl WidgetChannel {
     }
 
     /// Return canonical representation bounds; signed degrees for the group, never safety limits.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::WidgetChannel;
+    /// let (minimum, maximum) = WidgetChannel::IgnitionRetard.domain();
+    /// assert!(
+    ///     minimum < -327.0 && maximum > 327.0,
+    ///     "signed centidegrees in both directions"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "check values against the canonical widget limits"]
     pub const fn domain(self) -> (f32, f32) {
         match self.scalar() {
             Some(channel) => channel.domain(),
@@ -253,6 +778,10 @@ impl WidgetChannel {
 }
 impl From<Channel> for WidgetChannel {
     /// Return the widget selector preserving the exact scalar identity of `channel`.
+    ///
+    /// The overview retains eight fixed cells in
+    /// [`reviewed_default_has_one_overview_and_eight_fixed_channel_cells`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/validation.rs).
+    #[inline]
     fn from(channel: Channel) -> Self {
         match channel {
             Channel::Boost => Self::Boost,
@@ -268,6 +797,18 @@ impl From<Channel> for WidgetChannel {
 }
 
 /// Supported rectangular cell footprints; orientation never transposes a span.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::Span;
+/// let wide = Span::TwoByOne;
+/// assert_eq!(
+///     (wide.columns(), wide.rows()),
+///     (2, 1),
+///     "wide tiles stay horizontal"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Span {
     /// One column by one row.
@@ -280,13 +821,47 @@ pub enum Span {
 
 impl Span {
     /// Return horizontal cell count, always one or two.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::Span;
+    /// assert_eq!(
+    ///     Span::TwoByTwo.columns(),
+    ///     2,
+    ///     "large tiles occupy two columns"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "include the horizontal span in placement checks"]
     pub const fn columns(self) -> u8 { if matches!(self, Self::OneByOne) { 1 } else { 2 } }
 
     /// Return vertical cell count, always one or two.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::Span;
+    /// assert_eq!(Span::TwoByOne.rows(), 1, "a wide tile occupies one row");
+    /// ```
+    #[inline]
+    #[must_use = "include the vertical span in placement checks"]
     pub const fn rows(self) -> u8 { if matches!(self, Self::TwoByTwo) { 2 } else { 1 } }
 }
 
 /// Candidate logical grid rectangle; checked conversion prevents overflow/out-of-panel access.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{Placement, Span};
+/// let tile = Placement {
+///     column: 0,
+///     row: 0,
+///     span: Span::OneByOne,
+/// };
+/// assert_eq!(tile.occupied(), Some(1), "top-left bit");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Placement {
@@ -299,6 +874,27 @@ pub struct Placement {
 }
 
 /// Logical pixel rectangle with an exclusive right and bottom edge.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{PixelRect, Placement, Span};
+/// let tile = Placement {
+///     column: 0,
+///     row: 0,
+///     span: Span::OneByOne,
+/// };
+/// assert_eq!(
+///     tile.rect(),
+///     Some(PixelRect {
+///         x: 0,
+///         y: 26,
+///         width: 80,
+///         height: 107
+///     }),
+///     "header excluded"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PixelRect {
     /// Left pixel coordinate.
@@ -314,10 +910,56 @@ pub struct PixelRect {
 impl Placement {
     /// Return landscape pixel bounds or `None` for overflow/out-of-grid placement.
     /// Orientation-aware callers must use [`Self::rect_in`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{Placement, Span};
+    /// let tile = Placement {
+    ///     column: 0,
+    ///     row: 0,
+    ///     span: Span::OneByOne,
+    /// };
+    /// assert_eq!(
+    ///     tile.rect().map(|bounds| bounds.width),
+    ///     Some(80),
+    ///     "landscape cell width"
+    /// );
+    /// assert_eq!(
+    ///     Placement { column: 4, ..tile }.rect(),
+    ///     None,
+    ///     "outside the grid"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "invalid landscape placements have no rectangle"]
     pub fn rect(self) -> Option<PixelRect> { self.rect_in(crate::Geometry::Landscape) }
 
     /// Return pixel bounds within `geometry`, or `None` if addition overflows or any edge is outside.
     /// No overlap check occurs here; configuration validation handles inter-widget occupancy.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{Geometry, Placement, Span};
+    /// let tile = Placement {
+    ///     column: 0,
+    ///     row: 0,
+    ///     span: Span::OneByOne,
+    /// };
+    /// assert_eq!(
+    ///     tile.rect_in(Geometry::Portrait).map(|bounds| bounds.width),
+    ///     Some(120),
+    ///     "portrait cell width"
+    /// );
+    /// assert_eq!(
+    ///     Placement { column: 2, ..tile }.rect_in(Geometry::Portrait),
+    ///     None,
+    ///     "no third column"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "check the oriented rectangle before drawing"]
     pub fn rect_in(
         self,
         geometry: crate::Geometry,
@@ -329,16 +971,76 @@ impl Placement {
         Some(PixelRect {
             x,
             y,
-            width: right - x,
-            height: bottom - y,
+            width: right.checked_sub(x)?,
+            height: bottom.checked_sub(y)?,
         })
     }
 
     /// Return a row-major landscape occupancy mask, or `None` for invalid placement.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{Placement, Span};
+    /// let tile = Placement {
+    ///     column: 0,
+    ///     row: 0,
+    ///     span: Span::OneByOne,
+    /// };
+    /// assert_eq!(
+    ///     Placement {
+    ///         span: Span::TwoByTwo,
+    ///         ..tile
+    ///     }
+    ///     .occupied(),
+    ///     Some(0x33),
+    ///     "four row-major cells"
+    /// );
+    /// assert_eq!(
+    ///     Placement::occupied(Placement { row: 2, ..tile }),
+    ///     None,
+    ///     "outside the grid"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "check the landscape occupancy before placing this widget"]
     pub fn occupied(self) -> Option<u8> { self.occupied_in(crate::Geometry::Landscape) }
 
     /// Return row-major eight-cell mask in `geometry`, or `None` for invalid bounds.
     /// Bit zero is the top-left dashboard cell; validation precedes all shifts/additions.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{Geometry, Placement, Span};
+    /// let tile = Placement {
+    ///     column: 0,
+    ///     row: 0,
+    ///     span: Span::OneByOne,
+    /// };
+    /// assert_eq!(
+    ///     Placement {
+    ///         span: Span::TwoByTwo,
+    ///         ..tile
+    ///     }
+    ///     .occupied_in(Geometry::Portrait),
+    ///     Some(0x0F),
+    ///     "first two portrait rows"
+    /// );
+    /// assert_eq!(
+    ///     Placement::occupied_in(
+    ///         Placement {
+    ///             row: u8::MAX,
+    ///             ..tile
+    ///         },
+    ///         Geometry::Portrait
+    ///     ),
+    ///     None,
+    ///     "overflow is rejected"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "check occupancy in the selected orientation"]
     pub fn occupied_in(
         self,
         geometry: crate::Geometry,
@@ -360,6 +1062,21 @@ impl Placement {
 }
 
 /// Graph scale selection in canonical channel units; independent of gauge clipping.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{GraphRange, default_config};
+/// let draft = default_config();
+/// assert_eq!(
+///     draft
+///         .widgets
+///         .first()
+///         .map(|widget| widget.display.graph_range),
+///     Some(GraphRange::Auto),
+///     "default history expands"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum GraphRange {
@@ -374,7 +1091,77 @@ pub enum GraphRange {
     },
 }
 
+/// Whether the widget requests a decoration. Capability checks still govern rendering.
+/// Both binary and JSON configurations use the original Boolean values.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::DisplayToggle;
+/// assert!(
+///     DisplayToggle::from(true).enabled(),
+///     "a selected decoration stays enabled"
+/// );
+/// assert!(
+///     !bool::from(DisplayToggle::Hidden),
+///     "hidden serializes as false"
+/// );
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "bool", into = "bool")]
+pub enum DisplayToggle {
+    /// Do not request this decoration.
+    Hidden,
+    /// Request the decoration where supported.
+    Shown,
+}
+
+impl DisplayToggle {
+    /// Returns whether this decoration was requested, regardless of available space.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::DisplayToggle;
+    /// assert!(!DisplayToggle::Hidden.enabled(), "no decoration requested");
+    /// ```
+    #[inline]
+    #[must_use = "check the requested visibility before drawing the decoration"]
+    pub const fn enabled(self) -> bool { matches!(self, Self::Shown) }
+}
+
+impl From<bool> for DisplayToggle {
+    /// Returns the visibility request corresponding to the stored Boolean `value`.
+    ///
+    /// Trend and AFR choices retain their Boolean wire representation in
+    /// [`visibility_uses_original_boolean_wire_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/src/model.rs).
+    #[inline]
+    fn from(value: bool) -> Self { if value { Self::Shown } else { Self::Hidden } }
+}
+
+impl From<DisplayToggle> for bool {
+    /// Returns the original Boolean wire representation of `value`.
+    ///
+    /// Trend and AFR choices retain their Boolean wire representation in
+    /// [`visibility_uses_original_boolean_wire_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/src/model.rs).
+    #[inline]
+    fn from(value: DisplayToggle) -> Self { value.enabled() }
+}
+
 /// Per-widget numeric/graph/statistic presentation; does not alter raw measurements.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{DisplayOptions, default_config};
+/// let draft = default_config();
+/// let boost: Option<DisplayOptions> = draft.widgets.first().map(|widget| widget.display);
+/// assert_eq!(
+///     boost.map(|display| (display.decimals, display.trend.enabled())),
+///     Some((2, false)),
+///     "boost precision and decorations"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DisplayOptions {
@@ -387,14 +1174,27 @@ pub struct DisplayOptions {
     /// Show accumulated minimum and maximum decoration.
     pub extrema: bool,
     /// Show time-based trend decoration.
-    pub trend: bool,
+    pub trend: DisplayToggle,
     /// Legacy AFR mirror; must equal `advanced.readout.includes_afr()` and be lambda-only.
-    pub afr: bool,
+    pub afr: DisplayToggle,
     /// Canonical historical trace limits; fixed endpoints must be finite and ordered.
     pub graph_range: GraphRange,
 }
 
 /// Data modes where an enabled warning rule may participate.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{Applicability, default_config};
+/// assert!(
+///     default_config()
+///         .widgets
+///         .iter()
+///         .all(|widget| widget.warning.applicability == Applicability::DemoOnly),
+///     "default examples are synthetic"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Applicability {
     /// Synthetic/demo operation only; cannot enable live vehicle warnings.
@@ -404,6 +1204,27 @@ pub enum Applicability {
 }
 
 /// Warning predicate and hysteresis ordering; thresholds use raw canonical samples.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{Channel, LimitMode, Placement, Span, default_widget};
+/// let tile = default_widget(
+///     Channel::Battery,
+///     1,
+///     1,
+///     Placement {
+///         column: 0,
+///         row: 0,
+///         span: Span::OneByOne,
+///     },
+/// );
+/// assert_eq!(
+///     tile.warning.mode,
+///     LimitMode::Low,
+///     "voltage uses a low threshold"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LimitMode {
     /// Trigger at/above the high threshold; clear at/below a strictly smaller threshold.
@@ -422,6 +1243,19 @@ pub enum LimitMode {
 
 /// Raw-sample warning settings; custom wire adapters flatten [`crate::AdvancedWarning`].
 /// Disabled rules still require valid fields, avoiding latent invalid state on re-enabling.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{WarningSettings, default_config};
+/// let draft = default_config();
+/// let first: Option<&WarningSettings> = draft.widgets.first().map(|widget| &widget.warning);
+/// assert_eq!(
+///     first.map(|rule| rule.enabled),
+///     Some(false),
+///     "boost warnings start disabled"
+/// );
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct WarningSettings {
     /// Whether this valid rule participates in warning evaluation.
@@ -449,6 +1283,17 @@ pub struct WarningSettings {
 }
 
 /// View scope considered by the dashboard warning presentation.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{WarningScope, default_config};
+/// assert_eq!(
+///     default_config().warnings.scope,
+///     WarningScope::AllViews,
+///     "warnings include other pages"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WarningScope {
     /// Consider eligible rules from every configured view.
@@ -457,6 +1302,17 @@ pub enum WarningScope {
     CurrentView,
 }
 /// Bounded popup page layout; rule evaluation is independent of presentation.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{WarningMode, default_config};
+/// assert_eq!(
+///     default_config().warnings.mode,
+///     WarningMode::CycleOne,
+///     "one alert per page"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WarningMode {
     /// Present one eligible warning per page.
@@ -465,6 +1321,22 @@ pub enum WarningMode {
     ListThree,
 }
 /// Dashboard popup selection and time-based paging policy.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{Field, WarningPresentation, default_config, validate};
+/// let mut draft: dashboard_config::Config = default_config();
+/// draft.warnings = WarningPresentation {
+///     page_ms: 499,
+///     ..draft.warnings
+/// };
+/// assert_eq!(
+///     validate(draft).err().map(|error| error.field),
+///     Some(Field::WarningPage),
+///     "interval below 500 ms"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WarningPresentation {
@@ -478,6 +1350,17 @@ pub struct WarningPresentation {
 
 /// Closed documentary catalogue key; see [`crate::definition`] for exact byte/formula provenance.
 /// Candidate membership never proves compatibility with the installed ECU or enables traffic.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{Channel, DefinitionId, definition};
+/// assert_eq!(
+///     definition(DefinitionId::ObdOil5c).channel,
+///     Some(Channel::Oil),
+///     "oil metadata belongs to the oil channel"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DefinitionId {
     /// No request and no decoder.
@@ -515,6 +1398,17 @@ pub enum DefinitionId {
 }
 
 /// Declarative request shape, constrained to the selected catalogue definition by validation.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{Access, DefinitionId, definition};
+/// assert_eq!(
+///     definition(DefinitionId::ObdCoolant05).access,
+///     Access::Obd01 { pid: 5 },
+///     "documentary coolant PID"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum Access {
@@ -525,7 +1419,7 @@ pub enum Access {
         /// Parameter identifier following service 01.
         pid: u8,
     },
-    /// UDS ReadDataByIdentifier metadata; candidate routes may remain disabled.
+    /// UDS `ReadDataByIdentifier` metadata; candidate routes may remain disabled.
     ReadDid22 {
         /// Big-endian wire identifier following service 22.
         did: u16,
@@ -550,6 +1444,17 @@ pub enum Access {
 
 /// Fixed documentary decoders, never user-authored expressions. Catalogue
 /// descriptions specify reply shape, byte selection, units and applicability.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{Decoder, DefinitionId, definition};
+/// assert_eq!(
+///     definition(DefinitionId::ObdVoltage42).decoder,
+///     Decoder::Be16Millivolts,
+///     "voltage scaling metadata"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Decoder {
     /// No conversion.
@@ -579,6 +1484,17 @@ pub enum Decoder {
 }
 
 /// Documentary strength of a catalogue entry, separate from live deployment qualification.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{DefinitionId, Evidence, definition};
+/// assert_eq!(
+///     definition(DefinitionId::UnresolvedEgt).evidence,
+///     Evidence::Unresolved,
+///     "no established measured EGT binding"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Evidence {
     /// Selection intentionally supplies no data.
@@ -591,6 +1507,18 @@ pub enum Evidence {
     Unresolved,
 }
 /// Request/response routing selection; validation never establishes actual bus reachability.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{Channel, DefinitionId, Route, definition};
+/// let source = definition(DefinitionId::DsgOil2104).source(Channel::Dsg);
+/// assert_eq!(
+///     source.route,
+///     Route::Unknown,
+///     "documentary gearbox data supplies no route"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum Route {
@@ -607,6 +1535,18 @@ pub enum Route {
     Unknown,
 }
 /// Requested acquisition schedule; disabled or unqualified sources cannot become live by setting a period.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{Channel, DefinitionId, Poll, definition};
+/// let disabled = definition(DefinitionId::Disabled).source(Channel::Oil);
+/// assert_eq!(
+///     disabled.poll,
+///     Poll::Off,
+///     "disabled sources are not scheduled"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Poll {
     /// Do not schedule this source.
@@ -618,6 +1558,17 @@ pub enum Poll {
     ),
 }
 /// Per-channel documentary binding; duplicated metadata must match its closed catalogue entry.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{Channel, ChannelSource, DefinitionId, definition};
+/// let source: ChannelSource = definition(DefinitionId::ObdVoltage42).source(Channel::Battery);
+/// assert_eq!(
+///     source.freshness_ms, 2_000,
+///     "default voltage freshness in milliseconds"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChannelSource {
@@ -638,6 +1589,17 @@ pub struct ChannelSource {
 }
 
 /// Basis of the supplied ethanol percentage; volume input requires density conversion.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{Blend, BlendBasis};
+/// assert_eq!(
+///     Blend::illustrative().basis,
+///     BlendBasis::Volume,
+///     "example composition uses volume"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BlendBasis {
     /// Percentage of total blend mass.
@@ -646,6 +1608,17 @@ pub enum BlendBasis {
     Volume,
 }
 /// Provenance label for the supplied composition, not an automatic sensor observation.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{Blend, CompositionOrigin};
+/// assert_eq!(
+///     Blend::illustrative().composition_origin,
+///     CompositionOrigin::Assumed,
+///     "an illustration is not a measurement"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CompositionOrigin {
     /// Manually assumed composition; a pump E5 label is not a measured percentage.
@@ -654,6 +1627,31 @@ pub enum CompositionOrigin {
     Measured,
 }
 /// Temperature basis for component densities; no temperature compensation is performed.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{
+///     Blend,
+///     CompositionOrigin,
+///     DensityReference,
+///     Field,
+///     Fuel,
+///     default_config,
+///     validate,
+/// };
+/// let mut draft: dashboard_config::Config = default_config();
+/// draft.fuel = Fuel::ethanol_blend(Blend {
+///     composition_origin: CompositionOrigin::Measured,
+///     density_reference: DensityReference::UnknownAssumed,
+///     ..Blend::illustrative()
+/// });
+/// assert_eq!(
+///     validate(draft).err().map(|error| error.field),
+///     Some(Field::FuelReference),
+///     "measured volume requires a shared temperature"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum DensityReference {
     /// Common reference is unknown/assumed; disallowed for declared measured volume composition.
@@ -665,6 +1663,21 @@ pub enum DensityReference {
     ),
 }
 /// Explicit two-component stoichiometric assumption; accepted bounds are modeling limits.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{Blend, Fuel};
+/// let mixture = Blend {
+///     percent: 5.0,
+///     ..Blend::illustrative()
+/// };
+/// assert_eq!(
+///     Fuel::ethanol_blend(mixture).blend(),
+///     Some(mixture),
+///     "the percentage is not rescaled"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Blend {
@@ -689,6 +1702,25 @@ pub struct Blend {
 impl Blend {
     /// Return opt-in example inputs, not measured Shell fuel or a measured density
     /// reference temperature. E5 does not establish this percentage.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{Blend, CompositionOrigin};
+    /// let example = Blend::illustrative();
+    /// assert_eq!(
+    ///     example.composition_origin,
+    ///     CompositionOrigin::Assumed,
+    ///     "illustration only"
+    /// );
+    /// assert_eq!(
+    ///     example.percent.to_bits(),
+    ///     0.0_f32.to_bits(),
+    ///     "no ethanol assumed"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "review fuel assumptions before applying the example"]
     pub const fn illustrative() -> Self {
         Self {
             percent: 0.0,
@@ -751,6 +1783,9 @@ pub struct BlendInputs {
 impl BlendInputs {
     /// Return the fields of `blend` shared by both formulas without validation or unit conversion.
     /// Use [`Fuel::ethanol_blend`] to retain its original basis.
+    ///
+    /// Mass and volume inputs preserve their respective endpoints in
+    /// [`fuel_mass_volume_and_endpoints_match_independent_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/contracts.rs).
     #[inline]
     const fn new(blend: Blend) -> Self {
         Self {
@@ -765,8 +1800,11 @@ impl BlendInputs {
 
     /// Return the original values with `basis` and `origin` without scaling the percentage.
     /// For instance, a mass fraction of 5% stays 5% in an exported mass record.
+    ///
+    /// Mass and volume inputs preserve their respective endpoints in
+    /// [`fuel_mass_volume_and_endpoints_match_independent_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/contracts.rs).
     #[inline]
-    #[must_use]
+    #[must_use = "the reconstructed blend retains the original basis and origin"]
     pub(super) const fn with_basis(
         self,
         basis: BlendBasis,
@@ -792,7 +1830,7 @@ impl BlendInputs {
 /// ```
 /// use dashboard_config::{Blend, BlendBasis, Fuel, default_config, validate};
 ///
-/// let mut draft = default_config();
+/// let mut draft: dashboard_config::Config = default_config();
 /// draft.fuel = Fuel::ethanol_blend(Blend {
 ///     percent: 100.0,
 ///     basis: BlendBasis::Mass,
@@ -847,7 +1885,7 @@ impl Fuel {
     /// assert!(matches!(fuel, Fuel::MassBlend { .. }), "mass is explicit");
     /// ```
     #[inline]
-    #[must_use]
+    #[must_use = "the fuel selection is returned without changing the draft"]
     pub const fn ethanol_blend(blend: Blend) -> Self {
         match blend.basis {
             BlendBasis::Mass => {
@@ -882,10 +1920,10 @@ impl Fuel {
     /// );
     /// ```
     #[inline]
-    #[must_use]
+    #[must_use = "inspect the returned composition before editing blend fields"]
     pub const fn blend(self) -> Option<Blend> {
         match self {
-            Self::EquivalentGasoline | Self::Stoichiometric { .. } => None,
+            Self::EquivalentGasoline | Self::Stoichiometric { ratio: _ } => None,
             Self::MassBlend { origin, inputs } => Some(inputs.with_basis(BlendBasis::Mass, origin)),
             Self::VolumeBlend { origin, inputs } => Some(inputs.with_basis(BlendBasis::Volume, origin)),
         }
@@ -893,14 +1931,84 @@ impl Fuel {
 }
 
 /// Keep both blend modes within the original 32-byte inline boot budget.
-const _: () = assert!(size_of::<Fuel>() <= 32);
+const _: () = assert!(size_of::<Fuel>() <= 32, "fuel exceeds the inline boot budget");
 
 // Host pointer widths are not a substitute for the target's actual layout.
 // v6 adds the 16-byte BLE selection. Whole-image RAM/stack gates remain separate.
 #[cfg(target_pointer_width = "32")]
 /// 32-bit schema storage ceiling; does not establish whole-image RAM or stack headroom.
-const _: () = assert!(size_of::<Config>() <= 14_596);
+const _: () = assert!(size_of::<Config>() <= 14_596, "configuration exceeds target storage");
 
 #[cfg(target_pointer_width = "32")]
 /// Preserve the pre-group widget storage ceiling; sixty-four instances share configuration storage.
-const _: () = assert!(size_of::<Widget>() <= 220);
+const _: () = assert!(size_of::<Widget>() <= 220, "widget exceeds target storage");
+
+#[cfg(test)]
+/// Wire regressions for the two typed decoration requests.
+mod display_tests {
+    use super::{Channel, DisplayToggle, Placement, Span};
+    use crate::default_widget;
+
+    /// Compares the complete flat display record to the historical Boolean layout.
+    ///
+    /// # Panics
+    /// Panics if any visibility combination changes bytes, fails round-trip or admits an invalid Boolean.
+    #[test]
+    fn visibility_uses_original_boolean_wire_values() {
+        let widget = default_widget(
+            Channel::Boost,
+            1,
+            1,
+            Placement {
+                column: 0,
+                row: 0,
+                span: Span::OneByOne,
+            },
+        );
+        for trend in [false, true] {
+            for afr in [false, true] {
+                let mut display = widget.display;
+                display.trend = DisplayToggle::from(trend);
+                display.afr = DisplayToggle::from(afr);
+                let mut bytes = [0; 7];
+                let expected = [2, 0, 0, 1, u8::from(trend), u8::from(afr), 0];
+                assert_eq!(
+                    postcard::to_slice(&display, &mut bytes).as_deref(),
+                    Ok(expected.as_slice())
+                );
+                assert_eq!(postcard::from_bytes(&expected), Ok(display));
+            }
+        }
+        for invalid in [[2, 0, 0, 1, 2, 0, 0], [2, 0, 0, 1, 0, 2, 0]] {
+            assert_eq!(
+                postcard::from_bytes::<super::DisplayOptions>(&invalid),
+                Err(postcard::Error::DeserializeBadBool)
+            );
+        }
+    }
+
+    /// JSON flags remain Booleans even though Rust uses named variants.
+    ///
+    /// # Panics
+    /// Panics if the human-readable wire accepts numbers or enum tags in place of Booleans.
+    #[cfg(feature = "json")]
+    #[test]
+    fn json_visibility_rejects_non_boolean_values() {
+        for (text, expected) in [("false", DisplayToggle::Hidden), ("true", DisplayToggle::Shown)] {
+            assert!(
+                matches!(serde_json::from_str::<DisplayToggle>(text), Ok(value) if value == expected),
+                "read the historical Boolean"
+            );
+            assert!(
+                matches!(serde_json::to_string(&expected), Ok(value) if value == text),
+                "emit a JSON Boolean"
+            );
+        }
+        for invalid in ["0", "1", "null", r#""Shown""#] {
+            assert!(
+                serde_json::from_str::<DisplayToggle>(invalid).is_err(),
+                "unexpected visibility value {invalid}"
+            );
+        }
+    }
+}

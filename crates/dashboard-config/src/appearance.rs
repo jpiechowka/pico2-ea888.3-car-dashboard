@@ -1,67 +1,171 @@
 //! Shared widget capabilities, canonical gauge limits and quantized RGB565 appearance contracts.
 //! Visibility and validation are separate: hidden options/colors remain stored and admissible.
 /// Shared selector/style/span truth. Readout compatibility is independently validated.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{Channel, Placement, Span, WidgetCapabilities, default_widget};
+/// let tile: dashboard_config::Widget = default_widget(
+///     Channel::Oil,
+///     1,
+///     1,
+///     Placement {
+///         column: 0,
+///         row: 0,
+///         span: Span::OneByOne,
+///     },
+/// );
+/// let capabilities: WidgetCapabilities = tile.capabilities();
+/// assert!(capabilities.history, "numeric history");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WidgetCapabilities {
     /// Layout can display secondary units/readout decoration.
     pub secondary: bool,
     /// Layout supports a history trace; currently numeric widgets only.
     pub history: bool,
-    /// Gauge layout supports peak/reference markers.
-    pub markers: bool,
-    /// Gauge layout supports bounded colored bands.
-    pub bands: bool,
-    /// Large gauge layout supports short labels beside bands.
-    pub band_labels: bool,
+    /// Combined marker, band and legend support for this gauge.
+    pub gauge: GaugeDecoration,
     /// Layout supports accumulated average/extrema presentation.
     pub statistics: bool,
 }
+/// Gauge decorations available at the selected size.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{Channel, GaugeDecoration, GaugeKind, Placement, Span, default_widget};
+/// let mut tile: dashboard_config::Widget = default_widget(
+///     Channel::Oil,
+///     1,
+///     1,
+///     Placement {
+///         column: 0,
+///         row: 0,
+///         span: Span::OneByOne,
+///     },
+/// );
+/// tile.gauge.kind = GaugeKind::Dial;
+/// assert_eq!(
+///     tile.capabilities().gauge,
+///     GaugeDecoration::Compact,
+///     "compact gauge"
+/// );
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GaugeDecoration {
+    /// Group and numeric widgets draw no gauge markers or bands.
+    None,
+    /// Gauge supports markers and bands without a legend.
+    Compact,
+    /// A large gauge has room for band labels as well.
+    Labeled,
+}
+
+impl WidgetCapabilities {
+    /// Returns whether peak and reference markers fit this gauge.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{Channel, GaugeKind, Placement, Span, default_widget};
+    /// let mut tile: dashboard_config::Widget = default_widget(
+    ///     Channel::Oil,
+    ///     1,
+    ///     1,
+    ///     Placement {
+    ///         column: 0,
+    ///         row: 0,
+    ///         span: Span::OneByOne,
+    ///     },
+    /// );
+    /// tile.gauge.kind = GaugeKind::Dial;
+    /// assert!(
+    ///     dashboard_config::WidgetCapabilities::markers(tile.capabilities()),
+    ///     "dial accepts a reference marker"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "check marker support before drawing"]
+    pub const fn markers(self) -> bool { !matches!(self.gauge, GaugeDecoration::None) }
+
+    /// Returns whether a colored gauge band can be shown at this size.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{Channel, Placement, Span, default_widget};
+    /// let tile: dashboard_config::Widget = default_widget(
+    ///     Channel::Oil,
+    ///     1,
+    ///     1,
+    ///     Placement {
+    ///         column: 0,
+    ///         row: 0,
+    ///         span: Span::OneByOne,
+    ///     },
+    /// );
+    /// assert!(
+    ///     !dashboard_config::WidgetCapabilities::bands(tile.capabilities()),
+    ///     "numeric tiles do not draw bands"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "check band support before drawing"]
+    pub const fn bands(self) -> bool { !matches!(self.gauge, GaugeDecoration::None) }
+
+    /// Returns whether this gauge supports the band legend.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{Channel, GaugeKind, Placement, Span, default_widget};
+    /// let mut tile: dashboard_config::Widget = default_widget(
+    ///     Channel::Oil,
+    ///     1,
+    ///     1,
+    ///     Placement {
+    ///         column: 0,
+    ///         row: 0,
+    ///         span: Span::OneByOne,
+    ///     },
+    /// );
+    /// tile.gauge.kind = GaugeKind::Circular;
+    /// assert!(
+    ///     !dashboard_config::WidgetCapabilities::band_labels(tile.capabilities()),
+    ///     "compact gauge omits its legend"
+    /// );
+    /// tile.placement.span = Span::TwoByTwo;
+    /// assert!(
+    ///     dashboard_config::WidgetCapabilities::band_labels(tile.capabilities()),
+    ///     "large gauge shows the legend"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "reserve legend rows only when labels fit"]
+    pub const fn band_labels(self) -> bool { matches!(self.gauge, GaugeDecoration::Labeled) }
+}
+use core::iter::once;
+use core::ops::ControlFlow;
+
+use serde::de::Error as _;
 use serde::{Deserialize, Serialize};
 
 use crate::Channel;
 
-impl crate::Widget {
-    /// Return selector/style/span capabilities; group widgets expose no scalar decorations.
-    /// Does not mutate or discard dormant option values.
-    pub fn capabilities(&self) -> WidgetCapabilities {
-        if self.channel.scalar().is_none() {
-            return WidgetCapabilities {
-                secondary: false,
-                history: false,
-                markers: false,
-                bands: false,
-                band_labels: false,
-                statistics: false,
-            };
-        }
-        let numeric = self.gauge.kind.is_numeric();
-        WidgetCapabilities {
-            secondary: numeric || self.placement.span != crate::Span::OneByOne,
-            history: numeric,
-            markers: !numeric,
-            bands: !numeric,
-            band_labels: !numeric && self.placement.span == crate::Span::TwoByTwo,
-            statistics: numeric || self.placement.span == crate::Span::TwoByTwo,
-        }
-    }
-
-    /// Return whether the style/span has room for statistics, regardless of enabled options.
-    pub fn supports_statistics(&self) -> bool { self.capabilities().statistics }
-
-    /// Return whether graph is enabled and the current layout supports history.
-    pub fn shows_graph(&self) -> bool { self.capabilities().history && self.display.graph }
-
-    /// Return whether trend is enabled for a scalar numeric layout.
-    pub fn shows_trend(&self) -> bool { self.capabilities().history && self.display.trend }
-
-    /// Return whether average is enabled in a statistics-capable layout.
-    pub fn shows_average(&self) -> bool { self.supports_statistics() && self.display.average }
-
-    /// Return whether extrema are enabled in a statistics-capable layout.
-    pub fn shows_extrema(&self) -> bool { self.supports_statistics() && self.display.extrema }
-}
-
 /// Renderer presentation family; numerical values and raw warnings keep their original semantics.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::GaugeKind;
+/// assert_eq!(
+///     GaugeKind::default(),
+///     GaugeKind::Numeric,
+///     "numeric display by default"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GaugeKind {
     #[default]
@@ -90,6 +194,15 @@ impl GaugeKind {
     ];
 
     /// Return the fixed human-readable style label.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::GaugeKind;
+    /// assert_eq!(GaugeKind::Dial.label(), "Needle dial", "gauge picker");
+    /// ```
+    #[inline]
+    #[must_use = "use the display label in the style picker"]
     pub const fn label(self) -> &'static str {
         match self {
             Self::Numeric => "Numeric & history",
@@ -102,10 +215,27 @@ impl GaugeKind {
     }
 
     /// Return whether the style is the numeric/history renderer rather than a gauge.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::GaugeKind;
+    /// assert!(!GaugeKind::Segmented.is_numeric(), "segmented is a gauge");
+    /// ```
+    #[inline]
+    #[must_use = "numeric and gauge layouts support different options"]
     pub const fn is_numeric(self) -> bool { matches!(self, Self::Numeric) }
 }
 
 /// Candidate gauge bounds in canonical units; display spans are not operating-limit advice.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{Channel, Gauge};
+/// let gauge = Gauge::for_channel(Channel::Boost);
+/// assert_eq!(gauge.min.to_bits(), (-1.0_f32).to_bits(), "relative bar");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Gauge {
@@ -120,6 +250,20 @@ pub struct Gauge {
 }
 impl Gauge {
     /// Return numeric, nonexpanding display defaults for `channel`; no warning threshold is implied.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{Channel, Gauge};
+    /// let gauge = Gauge::for_channel(Channel::Water);
+    /// assert_eq!(
+    ///     gauge.max.to_bits(),
+    ///     130.0_f32.to_bits(),
+    ///     "coolant range in Celsius"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "apply the channel-specific gauge limits"]
     pub const fn for_channel(channel: Channel) -> Self {
         let (min, max) = match channel {
             Channel::Boost => (-1.0, 3.0),
@@ -141,6 +285,18 @@ impl Gauge {
 
     /// Return whether endpoints are finite, within `channel`'s domain and separated by at least 0.001.
     /// Shape selection and automatic expansion do not weaken initial endpoint admission.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{Channel, Gauge};
+    /// let mut gauge = Gauge::for_channel(Channel::Oil);
+    /// assert!(gauge.valid(Channel::Oil), "initial domain");
+    /// gauge.max = f32::NAN;
+    /// assert!(!gauge.valid(Channel::Oil), "nonfinite endpoint");
+    /// ```
+    #[inline]
+    #[must_use = "reject a range outside the channel domain"]
     pub fn valid(
         self,
         channel: Channel,
@@ -150,6 +306,17 @@ impl Gauge {
 
     /// Return whether endpoints fit the finite inclusive `domain` and are at least 0.001 apart.
     /// Used for dormant group bounds without introducing a scalar identity.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{Channel, Gauge};
+    /// let gauge = Gauge::for_channel(Channel::Battery);
+    /// assert!(gauge.valid_domain((0.0, 20.0)), "encloses both limits");
+    /// assert!(!gauge.valid_domain((9.0, 20.0)), "excludes the lower limit");
+    /// ```
+    #[inline]
+    #[must_use = "check both endpoints and the minimum span"]
     pub fn valid_domain(
         self,
         domain: (f32, f32),
@@ -166,6 +333,23 @@ impl Gauge {
     /// Missing, nonfinite or absolute values above 1,000,000 are ignored. This method
     /// assumes initial bounds were admitted and retains no history; producer statistics
     /// define expansion/reset lifetime. A reversed extrema pair cannot shrink the baseline.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{Channel, Gauge};
+    /// let mut gauge = Gauge::for_channel(Channel::Oil);
+    /// gauge.expand = true;
+    /// let bounds = Gauge::limits(gauge, Some(f32::NAN), Some(160.0));
+    /// assert_eq!(
+    ///     bounds.0.to_bits(),
+    ///     0.0_f32.to_bits(),
+    ///     "nonfinite input ignored"
+    /// );
+    /// assert_eq!(bounds.1.to_bits(), 160.0_f32.to_bits(), "new maximum");
+    /// ```
+    #[inline]
+    #[must_use = "use the resulting limits to position the indicator"]
     pub fn limits(
         self,
         minimum: Option<f32>,
@@ -173,10 +357,10 @@ impl Gauge {
     ) -> (f32, f32) {
         let mut bounds = (self.min, self.max);
         if self.expand {
-            if let Some(min) = minimum.filter(|v| v.is_finite() && v.abs() <= 1_000_000.0) {
+            if let Some(min) = minimum.filter(|value| value.is_finite() && value.abs() <= 1_000_000.0) {
                 bounds.0 = bounds.0.min(min);
             }
-            if let Some(max) = maximum.filter(|v| v.is_finite() && v.abs() <= 1_000_000.0) {
+            if let Some(max) = maximum.filter(|value| value.is_finite() && value.abs() <= 1_000_000.0) {
                 bounds.1 = bounds.1.max(max);
             }
         }
@@ -205,6 +389,52 @@ pub struct Color(
     pub u16,
 );
 impl Color {
+    /// Return whether this color and `other` pass the conservative product contrast floor.
+    /// Product visibility guard, not a WCAG conformance claim. sRGB luminance
+    /// of the actual quantized RGB565 colour, with a conservative 3:1 boundary.
+    /// Q16 tables use the W3C/IEC sRGB transfer function, rounded to nearest.
+    /// No powf, allocation or frame-time conversion is required on the Pico.
+    /// Transfer definition: <https://www.w3.org/TR/css-color-4/#color-conversion-code>.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::Color;
+    /// assert!(Color(0).contrasts(Color(0xFFFF)), "black versus white");
+    /// assert!(!Color(0).contrasts(Color(0)), "identical colors");
+    /// ```
+    #[inline]
+    #[must_use = "check the quantized contrast before accepting this pair"]
+    pub fn contrasts(
+        self,
+        other: Self,
+    ) -> bool {
+        let (Some(left), Some(right)) = (self.luminance(), other.luminance()) else {
+            return false;
+        };
+        // One Q16 unit on each side bounds table and arithmetic rounding.
+        let brighter = left.max(right).checked_add(3276);
+        let threshold = left.min(right).checked_add(3278).and_then(|value| value.checked_mul(3));
+        brighter
+            .zip(threshold)
+            .is_some_and(|(level, required)| level >= required)
+    }
+
+    /// Returns Q16 luminance in 0..=65535. A missing table entry or overflow
+    /// rejects the pair. All weighted sums fit `u32` for every RGB565 color.
+    ///
+    /// The quantized contrast floor is checked against an independent transfer function in
+    /// [`quantized_contrast_matches_independent_srgb_reference_conservatively`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/colours.rs).
+    fn luminance(self) -> Option<u32> {
+        let red = u32::from(*LINEAR_5.get(usize::from(self.0 >> 11_u8))?);
+        let green = u32::from(*LINEAR_6.get(usize::from((self.0 >> 5_u8) & 63))?);
+        let blue = u32::from(*LINEAR_5.get(usize::from(self.0 & 31))?);
+        red.checked_mul(2126)?
+            .checked_add(green.checked_mul(7152)?)?
+            .checked_add(blue.checked_mul(722)?)?
+            .checked_div(10_000)
+    }
+
     /// Return RGB565 by truncating the low bits of eight-bit `red`, `green` and `blue`.
     ///
     /// # Examples
@@ -225,8 +455,8 @@ impl Color {
         green: u8,
         blue: u8,
     ) -> Self {
-        let high = (red & 0xF8) | (green >> 5);
-        let low = ((green & 0x1C) << 3) | (blue >> 3);
+        let high = (red & 0xF8) | (green >> 5_u8);
+        let low = ((green & 0x1C) << 3_u8) | (blue >> 3_u8);
         Self(u16::from_be_bytes([high, low]))
     }
 
@@ -248,12 +478,12 @@ impl Color {
     #[must_use = "Use the expanded channels for display or export."]
     pub const fn rgb888(self) -> [u8; 3] {
         let [high, low] = self.0.to_be_bytes();
-        let green = ((high & 7) << 3) | (low >> 5);
+        let green = ((high & 7) << 3_u8) | (low >> 5_u8);
         let blue = low & 31;
         [
-            (high & 0xF8) | (high >> 5),
-            (green << 2) | (green >> 4),
-            (blue << 3) | (blue >> 2),
+            (high & 0xF8) | (high >> 5_u8),
+            (green << 2_u8) | (green >> 4_u8),
+            (blue << 3_u8) | (blue >> 2_u8),
         ]
     }
 
@@ -272,7 +502,7 @@ impl Color {
     #[must_use = "Check that the colour is a valid six-digit hex value."]
     pub fn parse(text: &str) -> Option<Self> {
         let digits = text.strip_prefix('#')?;
-        if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if digits.len() != 6 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return None;
         }
         let Ok(raw) = u32::from_str_radix(digits, 16) else {
@@ -303,8 +533,8 @@ impl Color {
     #[inline]
     #[must_use = "Use the colour string in human-readable settings."]
     pub fn hex(self) -> heapless::String<7> {
-        let digits = self.rgb888().into_iter().flat_map(|byte| [byte >> 4, byte & 15]);
-        core::iter::once('#')
+        let digits = self.rgb888().into_iter().flat_map(|byte| [byte >> 4_u8, byte & 15]);
+        once('#')
             .chain(digits.map(|nibble| {
                 // Both inputs to this mapping are masked to 0..=15.
                 char::from(if nibble < 10 {
@@ -319,10 +549,17 @@ impl Color {
 impl Serialize for Color {
     /// Write represented hex text or packed binary `u16` to `serializer` according to its mode.
     /// Returns serializer output/error; byte endianness is delegated to the binary format.
-    fn serialize<S: serde::Serializer>(
+    ///
+    /// A changed palette survives binary and optional JSON import in
+    /// [`palette_changes_preserve_binary_and_json_roundtrips`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/colours.rs).
+    #[inline]
+    fn serialize<S>(
         &self,
         serializer: S,
-    ) -> Result<S::Ok, S::Error> {
+    ) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
         if serializer.is_human_readable() {
             serializer.serialize_str(&self.hex())
         } else {
@@ -333,10 +570,17 @@ impl Serialize for Color {
 impl<'de> Deserialize<'de> for Color {
     /// Read color from `deserializer`; returns bounded hex parsing errors in human mode.
     /// Binary mode accepts every `u16` bit pattern as RGB565.
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    ///
+    /// A changed palette survives binary and optional JSON import in
+    /// [`palette_changes_preserve_binary_and_json_roundtrips`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/colours.rs).
+    #[inline]
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
         if deserializer.is_human_readable() {
             let text = heapless::String::<7>::deserialize(deserializer)?;
-            Self::parse(&text).ok_or_else(|| serde::de::Error::custom("expected #RRGGBB"))
+            Self::parse(&text).ok_or_else(|| D::Error::custom("expected #RRGGBB"))
         } else {
             u16::deserialize(deserializer).map(Self)
         }
@@ -344,6 +588,17 @@ impl<'de> Deserialize<'de> for Color {
 }
 
 /// Popup text/fill colors; admission requires foreground contrast against background.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{Color, WarningColors};
+/// assert_eq!(
+///     WarningColors::default().background,
+///     Color(0xF800),
+///     "red warning background"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WarningColors {
@@ -354,6 +609,10 @@ pub struct WarningColors {
 }
 impl Default for WarningColors {
     /// Return white text on RGB565 red.
+    ///
+    /// A changed palette survives binary and optional JSON import in
+    /// [`palette_changes_preserve_binary_and_json_roundtrips`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/colours.rs).
+    #[inline]
     fn default() -> Self {
         Self {
             foreground: Color(0xFFFF),
@@ -363,6 +622,17 @@ impl Default for WarningColors {
 }
 
 /// Complete retained per-widget palette, including currently hidden decorations.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::WidgetColors;
+/// assert_eq!(
+///     WidgetColors::default().invalid_role(),
+///     None,
+///     "default palette is legible"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WidgetColors {
@@ -399,6 +669,10 @@ pub struct WidgetColors {
 }
 impl Default for WidgetColors {
     /// Return the fixed dark palette with white text, red gauge, orange average and yellow peak.
+    ///
+    /// A changed palette survives binary and optional JSON import in
+    /// [`palette_changes_preserve_binary_and_json_roundtrips`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/colours.rs).
+    #[inline]
     fn default() -> Self {
         Self {
             background: Color(0),
@@ -421,6 +695,18 @@ impl Default for WidgetColors {
 }
 
 /// Independent editable colour roles. Stored even when a display option is hidden.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{ColorRole, WidgetColors};
+/// let colors = WidgetColors::default();
+/// assert_eq!(
+///     ColorRole::WarningBackground.get(&colors),
+///     colors.warning.background,
+///     "nested warning role"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ColorRole {
     /// Widget fill.
@@ -478,6 +764,15 @@ impl ColorRole {
     ];
 
     /// Return the fixed human-readable palette field label.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::ColorRole;
+    /// assert_eq!(ColorRole::Peak.label(), "New peak", "palette editor label");
+    /// ```
+    #[inline]
+    #[must_use = "use the role name in the palette editor"]
     pub const fn label(self) -> &'static str {
         match self {
             Self::Background => "Background",
@@ -500,6 +795,19 @@ impl ColorRole {
     }
 
     /// Return this role's retained color from `colors`, independent of current visibility.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{Color, ColorRole, WidgetColors};
+    /// assert_eq!(
+    ///     ColorRole::Value.get(&WidgetColors::default()),
+    ///     Color(0xFFFF),
+    ///     "white value text"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "the role lookup does not mutate the palette"]
     pub const fn get(
         self,
         colors: &WidgetColors,
@@ -525,7 +833,21 @@ impl ColorRole {
     }
 
     /// Set this role in `colors` to `color`; does not validate contrast or alter other roles.
-    pub fn set(
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{Color, ColorRole, WidgetColors};
+    /// let mut colors = WidgetColors::default();
+    /// ColorRole::Peak.set(&mut colors, Color(0xFFFF));
+    /// assert_eq!(
+    ///     ColorRole::Peak.get(&colors),
+    ///     Color(0xFFFF),
+    ///     "edit the peak foreground"
+    /// );
+    /// ```
+    #[inline]
+    pub const fn set(
         self,
         colors: &mut WidgetColors,
         color: Color,
@@ -556,23 +878,51 @@ impl WidgetColors {
     /// All stored foregrounds remain legible so switching styles/options cannot
     /// turn a valid document into an unrepairable typed edit. Decorative border
     /// and track may be subtle; the indicator must contrast with track and fill.
-    pub fn invalid_role(self) -> Option<ColorRole> {
-        let mut first = None;
-        let _ = self.visit_invalid_roles(|role| {
-            first = Some(role);
-            core::ops::ControlFlow::Break(())
-        });
-        first
-    }
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{ColorRole, WidgetColors};
+    /// let mut colors = WidgetColors::default();
+    /// assert_eq!(colors.invalid_role(), None, "default palette");
+    /// colors.label = colors.background;
+    /// assert_eq!(
+    ///     colors.invalid_role(),
+    ///     Some(ColorRole::Label),
+    ///     "hidden label fails contrast"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "repair any reported contrast failure"]
+    pub fn invalid_role(self) -> Option<ColorRole> { self.visit_invalid_roles(ControlFlow::Break).break_value() }
 
     /// Call `emit` for every failing stored foreground pair, stopping on visitor break.
     /// Returns `Continue(())` after traversal. Gauge may be reported twice when it fails
     /// both background and track comparisons; decorative border/track have no own floor.
-    pub(crate) fn visit_invalid_roles(
+    ///
+    /// A hidden low-contrast role is still reported in
+    /// [`invisible_palette_is_rejected_even_when_role_is_currently_hidden`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/colours.rs).
+    pub(crate) fn visit_invalid_roles<Stop, Emit>(
         self,
-        mut emit: impl FnMut(ColorRole) -> core::ops::ControlFlow<()>,
-    ) -> core::ops::ControlFlow<()> {
-        use ColorRole::*;
+        mut emit: Emit,
+    ) -> ControlFlow<Stop>
+    where
+        Emit: FnMut(ColorRole) -> ControlFlow<Stop>,
+    {
+        use ColorRole::{
+            Average,
+            Gauge,
+            Graph,
+            Label,
+            Maximum,
+            Minimum,
+            Peak,
+            Secondary,
+            Ticks,
+            Trend,
+            Value,
+            WarningForeground,
+        };
         for role in [
             Label, Value, Secondary, Graph, Gauge, Ticks, Average, Minimum, Maximum, Trend, Peak,
         ] {
@@ -586,41 +936,14 @@ impl WidgetColors {
         if !self.warning.foreground.contrasts(self.warning.background) {
             emit(WarningForeground)?;
         }
-        core::ops::ControlFlow::Continue(())
-    }
-}
-
-impl Color {
-    /// Return whether this color and `other` pass the conservative product contrast floor.
-    /// Product visibility guard, not a WCAG conformance claim. sRGB luminance
-    /// of the actual quantized RGB565 colour, with a conservative 3:1 boundary.
-    /// Q16 tables use the W3C/IEC sRGB transfer function, rounded to nearest.
-    /// No powf, allocation or frame-time conversion is required on the Pico.
-    /// Transfer definition: <https://www.w3.org/TR/css-color-4/#color-conversion-code>.
-    pub fn contrasts(
-        self,
-        other: Self,
-    ) -> bool {
-        let a = self.luminance();
-        let b = other.luminance();
-        // One Q16 unit on each side bounds table and arithmetic rounding.
-        a.max(b) + 3276 >= 3 * (a.min(b) + 3278)
-    }
-
-    /// Return Q16 relative luminance from represented sRGB channels and fixed integer weights.
-    /// Output lies in 0..=65535; intermediate sums fit `u32` for every RGB565 pattern.
-    fn luminance(self) -> u32 {
-        (2126 * u32::from(LINEAR_5[usize::from(self.0 >> 11)])
-            + 7152 * u32::from(LINEAR_6[usize::from((self.0 >> 5) & 63)])
-            + 722 * u32::from(LINEAR_5[usize::from(self.0 & 31)]))
-            / 10000
+        ControlFlow::Continue(())
     }
 }
 
 /// Rounded Q16 linear-light values for each replicated five-bit sRGB red/blue level.
 const LINEAR_5: [u16; 32] = [
     0, 159, 340, 599, 997, 1453, 2013, 2681, 3570, 4488, 5530, 6700, 8177, 9635, 11235, 12980, 15122, 17187, 19407,
-    21787, 24658, 27386, 30282, 33350, 37008, 40449, 44069, 47871, 52369, 56567, 60955, 65535,
+    21787, 24658, 27386, 30282, 33350, 37008, 40449, 44069, 47871, 52369, 56567, 60955, 0xFFFF,
 ];
 
 /// Rounded Q16 linear-light values for each replicated six-bit sRGB green level.
@@ -628,5 +951,5 @@ const LINEAR_6: [u16; 64] = [
     0, 80, 159, 241, 340, 458, 599, 761, 947, 1156, 1391, 1651, 1937, 2250, 2592, 2961, 3464, 3900, 4366, 4864, 5392,
     5953, 6547, 7174, 7834, 8528, 9258, 10022, 10822, 11658, 12530, 13440, 14629, 15623, 16656, 17727, 18837, 19987,
     21177, 22407, 23678, 24990, 26344, 27739, 29176, 30656, 32179, 33745, 35764, 37429, 39138, 40891, 42690, 44534,
-    46423, 48359, 50341, 52369, 54445, 56567, 58737, 60955, 63221, 65535,
+    46423, 48359, 50341, 52369, 54445, 56567, 58737, 60955, 63221, 0xFFFF,
 ];

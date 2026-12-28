@@ -2,46 +2,71 @@
 use heapless::Vec;
 use serde::{Deserialize, Serialize};
 
-use crate::legacy_widget_v6::{LegacyWidget, upgrade_widgets};
-use crate::*;
+use super::legacy_widget_v6::{LegacyWidget, upgrade_widgets};
+use crate::{
+    BleSettings,
+    ChannelSource,
+    Config,
+    ConfigError,
+    ControlMap,
+    Fuel,
+    LedSettings,
+    MAX_VIEWS,
+    MAX_WIDGETS,
+    Orientation,
+    VERSION,
+    ValidatedConfig,
+    View,
+    WarningColors,
+    WarningPresentation,
+    validate,
+};
 /// Frozen version-five field order; migration adds disabled BLE, Global ignition popup layout and current schema.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct LegacyConfigV5 {
+pub(super) struct LegacyConfigV5 {
     /// Historical schema number; upgrade rejects a value different from this frozen container version.
-    pub version: u16,
+    version: u16,
     /// Documentary catalogue revision, retained for current semantic admission.
-    pub catalogue_version: u16,
+    catalogue_version: u16,
     /// Initial view ID, retained without reindexing.
-    pub boot_view: u8,
+    boot_view: u8,
     /// Bounded historical view list; order and IDs survive migration.
-    pub views: Vec<View, MAX_VIEWS>,
+    views: Vec<View, MAX_VIEWS>,
     /// Bounded historical widget list; migration never drops an instance to gain capacity.
-    pub widgets: Vec<LegacyWidget, MAX_WIDGETS>,
+    widgets: Vec<LegacyWidget, MAX_WIDGETS>,
     /// Eight channel-indexed documentary source selections, retained for current validation.
-    pub sources: [ChannelSource; 8],
+    sources: [ChannelSource; 8],
     /// Historical warning presentation policy, migrated without changing selected scope or timing.
-    pub warnings: WarningPresentation,
+    warnings: WarningPresentation,
     /// Explicit fuel assumption, retained without inventing measured composition.
-    pub fuel: Fuel,
+    fuel: Fuel,
     /// Retained popup foreground/background colors; current contrast rules still apply.
-    pub warning_colors: WarningColors,
+    warning_colors: WarningColors,
     /// Retained control map; current screen/recovery/reachability rules are revalidated.
-    pub controls: ControlMap,
+    controls: ControlMap,
     /// Per-channel history seconds, retained in stable channel order.
-    pub history_seconds: [u16; 8],
+    history_seconds: [u16; 8],
     /// Retained animation-reduction policy.
-    pub reduced_motion: bool,
+    reduced_motion: bool,
     /// Retained dashboard RGB policy; unrelated to standalone probe status.
-    pub led: LedSettings,
+    led: LedSettings,
     /// Retained default panel mounting direction.
-    pub orientation: Orientation,
+    orientation: Orientation,
 }
 
 impl LegacyConfigV5 {
     /// Consume a version-five candidate and return current semantic admission.
-    /// Preserves orientation and all retained settings; rejects other versions or invalid values.
-    pub(crate) fn upgrade(self) -> Result<ValidatedConfig, ConfigError> {
+    /// Preserve orientation and all retained settings.
+    ///
+    /// # Errors
+    ///
+    /// Reject a mismatched version, widget or band capacity failure, or invalid
+    /// retained settings. No partial configuration is published.
+    ///
+    /// The legacy document gains disabled BLE settings in
+    /// [`frozen_v5_migrates_without_enabling_radio`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/ble.rs).
+    pub(super) fn upgrade(self) -> Result<ValidatedConfig, ConfigError> {
         if self.version != 5 {
             return Err(ConfigError::Version);
         }
@@ -50,7 +75,7 @@ impl LegacyConfigV5 {
             catalogue_version: self.catalogue_version,
             boot_view: self.boot_view,
             views: self.views,
-            widgets: upgrade_widgets(self.widgets),
+            widgets: upgrade_widgets(self.widgets)?,
             sources: self.sources,
             warnings: self.warnings,
             fuel: self.fuel,

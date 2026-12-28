@@ -1,8 +1,9 @@
 //! In-place boot admission without a second full-size configuration temporary.
-use super::{ValidatedConfig, validate_ref};
-use crate::BootConfig;
+use core::fmt::{self, Debug, Formatter};
+
+use super::ValidatedConfig;
 use crate::codec::decode_current_into;
-use crate::defaults::{empty_config, fill_default_config};
+use crate::{BootConfig, Config, ConfigError};
 
 /// Initialized, unpublished storage for one bounded configuration.
 ///
@@ -41,33 +42,83 @@ pub struct ConfigSlot {
     storage: BootConfig,
 }
 
-impl core::fmt::Debug for ConfigSlot {
-    /// Report the last boot fault to `formatter`. Keep unpublished settings private
+impl Debug for ConfigSlot {
+    /// Report the last boot fault to `f`. Keep unpublished settings private
     /// even if decoding stopped halfway through a record.
     ///
     /// # Errors
     ///
     /// Return the sink error if either the structure name or fault cannot be written.
+    ///
+    /// The board label, fuel spelling and unpublished progress summaries are checked in
+    /// [`diagnostic_identifiers_and_decoder_progress_remain_visible`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/src/lib.rs).
     #[inline]
     fn fmt(
         &self,
-        formatter: &mut core::fmt::Formatter<'_>,
-    ) -> core::fmt::Result {
-        formatter
-            .debug_struct("ConfigSlot")
+        f: &mut Formatter<'_>,
+    ) -> fmt::Result {
+        f.debug_struct("ConfigSlot")
             .field("fault", &self.storage.fault)
             .finish_non_exhaustive()
     }
 }
 
 impl ConfigSlot {
+    /// Returns an owned admitted fallback carrying `fault` after the host decoder fails.
+    ///
+    /// # Panics
+    /// Panics if built-in settings no longer meet their storage or validation contract.
+    ///
+    /// Truncation preserves the fault alongside the full default in
+    /// [`startup_loads_one_whole_document_or_persists_the_default_fault`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/boot.rs).
+    pub(crate) fn into_default(
+        mut self,
+        fault: ConfigError,
+    ) -> BootConfig {
+        self.restore_default(fault);
+        self.storage.config.publish_identity();
+        self.storage
+    }
+
+    /// Replaces all draft settings and records `fault` without issuing a cache identity.
+    ///
+    /// # Panics
+    /// Panics if the reviewed default exceeds a field capacity or fails admission.
+    ///
+    /// Every field is replaced on failed boot in
+    /// [`failure_replaces_every_field_with_the_reviewed_default`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/slot.rs).
+    fn restore_default(
+        &mut self,
+        fault: ConfigError,
+    ) {
+        self.storage.config.config.fill_default_config();
+        let admission = ValidatedConfig::validate_ref(&self.storage.config.config)
+            .map(|stoich| self.storage.config.stoich = stoich);
+        assert_eq!(admission, Ok(()), "reviewed default configuration must validate");
+        self.storage.fault = Some(fault);
+    }
+
     /// Return initialized unpublished storage suitable for a firmware `static` initializer.
     /// The placeholder is intentionally invalid and has no public accessor until admission.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{ConfigError, ConfigSlot};
+    /// let mut slot = ConfigSlot::new();
+    /// assert_eq!(
+    ///     slot.load_at_boot(&[]).fault,
+    ///     Some(ConfigError::Length),
+    ///     "empty storage selects the default"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "retain the slot to load and borrow admitted settings"]
     pub const fn new() -> Self {
         Self {
             storage: BootConfig {
                 config: ValidatedConfig {
-                    config: empty_config(),
+                    config: Config::empty_config(),
                     stoich: 0.0,
                     cache_identity: None,
                     cache_status: crate::CacheIdentityStatus::Untracked,
@@ -81,7 +132,19 @@ impl ConfigSlot {
     /// Any decode/canonical/validation failure completely restores reviewed defaults and
     /// retains the fault. Reload needs exclusive access; old borrows cannot survive it.
     /// Fresh cache issuance follows success/fallback; exhaustion preserves validity.
+    ///
+    /// # Panics
     /// Panics only if reviewed defaults violate validation; no host legacy migration occurs.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{ConfigError, ConfigSlot, default_config};
+    /// let mut slot = ConfigSlot::new();
+    /// let boot = slot.load_at_boot(&[1, 2]);
+    /// assert_eq!(boot.fault, Some(ConfigError::Length), "truncated header");
+    /// assert_eq!(boot.config.config(), &default_config(), "complete fallback");
+    /// ```
     #[inline(never)]
     pub fn load_at_boot(
         &mut self,
@@ -92,12 +155,7 @@ impl ConfigSlot {
                 self.storage.config.stoich = stoich;
                 self.storage.fault = None;
             }
-            Err(fault) => {
-                fill_default_config(&mut self.storage.config.config);
-                self.storage.config.stoich =
-                    validate_ref(&self.storage.config.config).expect("reviewed default configuration");
-                self.storage.fault = Some(fault);
-            }
+            Err(fault) => self.restore_default(fault),
         }
         self.storage.config.publish_identity();
         &self.storage
@@ -106,10 +164,14 @@ impl ConfigSlot {
 
 impl Default for ConfigSlot {
     /// Return fresh unpublished storage, equivalent to [`Self::new`].
+    ///
+    /// Every field is replaced on failed boot in
+    /// [`failure_replaces_every_field_with_the_reviewed_default`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/slot.rs).
+    #[inline]
     fn default() -> Self { Self::new() }
 }
 
 // Config plus proof/fault metadata; whole-image RAM/stack checks run separately.
 #[cfg(target_pointer_width = "32")]
 /// Target slot storage ceiling; stack placement and whole-image headroom need separate checks.
-const _: () = assert!(size_of::<ConfigSlot>() <= 14_620);
+const _: () = assert!(size_of::<ConfigSlot>() <= 14_620, "slot exceeds the boot budget");

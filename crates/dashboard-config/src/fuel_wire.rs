@@ -39,25 +39,26 @@ impl Debug for Fuel {
     ///
     /// # Errors
     ///
-    /// Return the write error if `formatter` rejects any part of the candidate.
+    /// Return the write error if `f` rejects any part of the candidate.
+    ///
+    /// The board label, fuel spelling and unpublished progress summaries are checked in
+    /// [`diagnostic_identifiers_and_decoder_progress_remain_visible`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/src/lib.rs).
     #[inline]
     fn fmt(
         &self,
-        formatter: &mut Formatter<'_>,
+        f: &mut Formatter<'_>,
     ) -> fmt::Result {
-        match self {
-            Self::EquivalentGasoline => formatter.write_str("EquivalentGasoline"),
-            Self::Stoichiometric { ratio } => formatter.debug_struct("Stoichiometric").field("ratio", ratio).finish(),
+        match *self {
+            Self::EquivalentGasoline => f.write_str("EquivalentGasoline"),
+            Self::Stoichiometric { ratio } => f.debug_struct("Stoichiometric").field("ratio", &ratio).finish(),
             Self::MassBlend { origin, inputs } => {
-                formatter
-                    .debug_tuple("EthanolBlend")
-                    .field(&inputs.with_basis(BlendBasis::Mass, *origin))
+                f.debug_tuple("EthanolBlend")
+                    .field(&inputs.with_basis(BlendBasis::Mass, origin))
                     .finish()
             }
             Self::VolumeBlend { origin, inputs } => {
-                formatter
-                    .debug_tuple("EthanolBlend")
-                    .field(&inputs.with_basis(BlendBasis::Volume, *origin))
+                f.debug_tuple("EthanolBlend")
+                    .field(&inputs.with_basis(BlendBasis::Volume, origin))
                     .finish()
             }
         }
@@ -65,41 +66,44 @@ impl Debug for Fuel {
 }
 
 impl Serialize for Fuel {
-    /// Emit one legacy tag to `encoder` and return its result. Both blend modes
+    /// Emit one legacy tag to `serializer` and return its result. Both blend modes
     /// retain index 2, with their basis in the payload.
     ///
     /// # Errors
     ///
     /// Propagates serialization and capacity failures, possibly after partial output.
+    ///
+    /// The historical blend tag and basis remain distinct in
+    /// [`fuel_wire_contract`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/contracts.rs).
     #[inline]
     fn serialize<Encoder>(
         &self,
-        encoder: Encoder,
+        serializer: Encoder,
     ) -> Result<Encoder::Ok, Encoder::Error>
     where
         Encoder: Serializer,
     {
-        match self {
-            Self::EquivalentGasoline => encoder.serialize_unit_variant("Fuel", 0, "EquivalentGasoline"),
+        match *self {
+            Self::EquivalentGasoline => serializer.serialize_unit_variant("Fuel", 0, "EquivalentGasoline"),
             Self::Stoichiometric { ratio } => {
-                let mut object = encoder.serialize_struct_variant("Fuel", 1, "Stoichiometric", 1)?;
-                object.serialize_field("ratio", ratio)?;
+                let mut object = serializer.serialize_struct_variant("Fuel", 1, "Stoichiometric", 1)?;
+                object.serialize_field("ratio", &ratio)?;
                 object.end()
             }
             Self::MassBlend { origin, inputs } => {
-                encoder.serialize_newtype_variant(
+                serializer.serialize_newtype_variant(
                     "Fuel",
                     2,
                     "EthanolBlend",
-                    &inputs.with_basis(BlendBasis::Mass, *origin),
+                    &inputs.with_basis(BlendBasis::Mass, origin),
                 )
             }
             Self::VolumeBlend { origin, inputs } => {
-                encoder.serialize_newtype_variant(
+                serializer.serialize_newtype_variant(
                     "Fuel",
                     2,
                     "EthanolBlend",
-                    &inputs.with_basis(BlendBasis::Volume, *origin),
+                    &inputs.with_basis(BlendBasis::Volume, origin),
                 )
             }
         }
@@ -118,6 +122,9 @@ impl<'de> Visitor<'de> for FuelVisitor {
     /// # Errors
     ///
     /// Propagates formatter errors.
+    ///
+    /// The historical blend tag and basis remain distinct in
+    /// [`fuel_wire_contract`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/contracts.rs).
     fn expecting(
         &self,
         formatter: &mut Formatter<'_>,
@@ -130,6 +137,9 @@ impl<'de> Visitor<'de> for FuelVisitor {
     /// # Errors
     ///
     /// Unknown tags, absent or duplicate fields, and malformed payloads fail.
+    ///
+    /// The historical blend tag and basis remain distinct in
+    /// [`fuel_wire_contract`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/contracts.rs).
     fn visit_enum<Access>(
         self,
         data: Access,
@@ -153,17 +163,20 @@ impl<'de> Visitor<'de> for FuelVisitor {
 }
 
 impl<'de> Deserialize<'de> for Fuel {
-    /// Read a legacy or current fuel candidate from `decoder`, without admission.
+    /// Read a legacy or current fuel candidate from `deserializer`, without admission.
     ///
     /// # Errors
     ///
     /// Returns malformed tag, field and input errors without inventing a basis.
+    ///
+    /// The historical blend tag and basis remain distinct in
+    /// [`fuel_wire_contract`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/contracts.rs).
     #[inline]
-    fn deserialize<Decoder>(decoder: Decoder) -> Result<Self, Decoder::Error>
+    fn deserialize<Decoder>(deserializer: Decoder) -> Result<Self, Decoder::Error>
     where
         Decoder: Deserializer<'de>,
     {
-        decoder.deserialize_enum(
+        deserializer.deserialize_enum(
             "Fuel",
             &["EquivalentGasoline", "Stoichiometric", "EthanolBlend"],
             FuelVisitor,

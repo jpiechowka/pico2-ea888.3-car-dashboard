@@ -1,7 +1,50 @@
 //! Bounded EAV1 configuration files with canonical Postcard payloads.
 //!
-//! The envelope checksum detects accidental damage. Callers must still validate
-//! every field and establish file provenance separately. See the [Postcard wire format](https://postcard.jamesmunns.com/wire-format).
+//! The envelope checksum detects accidental damage. [`decode`] also checks the
+//! payload against the [Postcard wire format](https://postcard.jamesmunns.com/wire-format)
+//! and validates the migrated settings. Establish file provenance separately.
+//!
+//! # Examples
+//!
+//! ```
+//! use dashboard_config::codec::{ConfigError, decode, encode};
+//! use dashboard_config::{MAX_FILE_BYTES, default_config, validate};
+//!
+//! let model = validate(default_config()).map_err(ConfigError::Validation)?;
+//! let mut storage = [0_u8; MAX_FILE_BYTES];
+//! let file = encode(&model, &mut storage)?;
+//! assert_eq!(
+//!     decode(file)?,
+//!     model,
+//!     "the admitted settings survive a round trip"
+//! );
+//! let (_, prefix) = file.split_last().ok_or(ConfigError::Length)?;
+//! assert_eq!(
+//!     decode(prefix),
+//!     Err(ConfigError::Length),
+//!     "the declared length includes the last byte"
+//! );
+//! # Ok::<(), ConfigError>(())
+//! ```
+
+#[cfg(feature = "json")]
+#[path = "legacy.rs"]
+mod legacy;
+#[cfg(feature = "json")]
+#[path = "legacy_v3.rs"]
+mod legacy_v3;
+#[cfg(feature = "json")]
+#[path = "legacy_v4.rs"]
+mod legacy_v4;
+#[cfg(feature = "json")]
+#[path = "legacy_v5.rs"]
+mod legacy_v5;
+#[cfg(feature = "json")]
+#[path = "legacy_v6.rs"]
+mod legacy_v6;
+#[cfg(feature = "json")]
+#[path = "legacy_widget_v6.rs"]
+mod legacy_widget_v6;
 
 #[cfg(feature = "json")]
 use alloc::string::String;
@@ -12,19 +55,20 @@ use serde::Serialize;
 use serde::de::{DeserializeOwned, DeserializeSeed};
 
 #[cfg(feature = "json")]
+use self::legacy::{LegacyConfig, LegacyConfigV2};
+#[cfg(feature = "json")]
+use self::legacy_v3::LegacyConfigV3;
+#[cfg(feature = "json")]
+use self::legacy_v4::LegacyConfigV4;
+#[cfg(feature = "json")]
+use self::legacy_v5::LegacyConfigV5;
+#[cfg(feature = "json")]
+use self::legacy_v6::LegacyConfigV6;
+#[cfg(feature = "json")]
 use crate::MAX_JSON_BYTES;
-use crate::decode_in_place::ConfigSeed;
-#[cfg(feature = "json")]
-use crate::legacy::{LegacyConfig, LegacyConfigV2};
-#[cfg(feature = "json")]
-use crate::legacy_v3::LegacyConfigV3;
-#[cfg(feature = "json")]
-use crate::legacy_v4::LegacyConfigV4;
-#[cfg(feature = "json")]
-use crate::legacy_v5::LegacyConfigV5;
-#[cfg(feature = "json")]
-use crate::legacy_v6::LegacyConfigV6;
-use crate::validate::validate_ref;
+#[path = "decode_in_place.rs"]
+mod decode_in_place;
+use self::decode_in_place::ConfigSeed;
 use crate::{Config, MAX_FILE_BYTES, VERSION, ValidatedConfig, ValidationError, validate};
 
 /// Header length in bytes, including magic, little-endian schema and length, and CRC-32.
@@ -247,7 +291,7 @@ where
 /// # Errors
 ///
 /// Returns [`ConfigError::Payload`] for any different byte, length or serialization failure.
-pub(super) fn compare_canonical<Model>(
+fn compare_canonical<Model>(
     config: &Model,
     payload: &[u8],
 ) -> Result<(), ConfigError>
@@ -273,13 +317,14 @@ pub(super) fn decode_current_into(
 ) -> Result<f32, ConfigError> {
     let (_, payload) = inspect_envelope(bytes, false)?;
     let mut deserializer = Deserializer::from_bytes(payload);
-    DeserializeSeed::deserialize(ConfigSeed(config), &mut deserializer).map_err(|_invalid| ConfigError::Payload)?;
+    DeserializeSeed::deserialize(ConfigSeed::new(config), &mut deserializer)
+        .map_err(|_invalid| ConfigError::Payload)?;
     let remainder = deserializer.finalize().map_err(|_trailing| ConfigError::Payload)?;
     if !remainder.is_empty() {
         return Err(ConfigError::Payload);
     }
     compare_canonical(config, payload)?;
-    validate_ref(config).map_err(ConfigError::Validation)
+    ValidatedConfig::validate_ref(config).map_err(ConfigError::Validation)
 }
 
 /// Serialization sink comparing one canonical byte stream to a borrowed payload suffix.
@@ -292,7 +337,14 @@ impl Flavor for Compare<'_> {
     /// Successful comparison has no output buffer or allocated value.
     type Output = ();
 
-    /// Compare `data` with the next payload byte, returning an error without advancing on mismatch.
+    /// Consume the next payload byte if it matches `data`.
+    ///
+    /// # Errors
+    ///
+    /// Return `SerializeBufferFull` without advancing for an empty or mismatched suffix.
+    ///
+    /// A noncanonical length must fail before semantic checks in
+    /// [`canonical_bytes_precede_semantic_admission`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/codec_stack.rs).
     fn try_push(
         &mut self,
         data: u8,
@@ -305,6 +357,9 @@ impl Flavor for Compare<'_> {
     /// # Errors
     ///
     /// A short or different prefix returns `SerializeBufferFull` without consuming bytes.
+    ///
+    /// A noncanonical length must fail before semantic checks in
+    /// [`canonical_bytes_precede_semantic_admission`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/codec_stack.rs).
     fn try_extend(
         &mut self,
         data: &[u8],
@@ -316,7 +371,14 @@ impl Flavor for Compare<'_> {
         Ok(())
     }
 
-    /// Return success after exact consumption, otherwise reject remaining payload bytes.
+    /// Return success after exact consumption of the candidate payload.
+    ///
+    /// # Errors
+    ///
+    /// Return `SerializeBufferFull` if any candidate payload bytes remain.
+    ///
+    /// A noncanonical length must fail before semantic checks in
+    /// [`canonical_bytes_precede_semantic_admission`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/codec_stack.rs).
     fn finalize(self) -> postcard::Result<()> {
         if self.remaining.is_empty() {
             Ok(())
@@ -569,4 +631,74 @@ pub fn to_json(config: &ValidatedConfig) -> Result<String, ConfigError> {
         return Err(ConfigError::Length);
     }
     Ok(text)
+}
+
+/// Frozen payload evidence before and after the same candidate is upgraded.
+#[derive(Debug, PartialEq, Eq)]
+#[cfg(all(test, feature = "json"))]
+pub(super) struct Migration {
+    /// Trailing bytes after decoding a complete Postcard model.
+    pub trailing: usize,
+    /// Widget count in the frozen schema.
+    pub before: usize,
+    /// Pretty-printed historical JSON when the corresponding fixture exists.
+    pub json: Option<String>,
+    /// Widget count in the validated current model.
+    pub after: usize,
+    /// Migrated schema version.
+    pub version: u16,
+}
+
+/// Check the canonical payload in `bytes` and return its migration counts and schema.
+/// `with_json` requests a pretty-printed copy before migration.
+///
+/// # Errors
+///
+/// Propagate missing header, malformed or noncanonical payload, serialization
+/// and migration failures from either fixture.
+#[cfg(all(test, feature = "json"))]
+pub(super) fn inspect_v3(
+    bytes: &[u8],
+    with_json: bool,
+) -> Result<Migration, ConfigError> {
+    let payload = bytes.get(HEADER_BYTES..).ok_or(ConfigError::Length)?;
+    let (model, rest) =
+        postcard::take_from_bytes::<LegacyConfigV3>(payload).map_err(|_invalid| ConfigError::Payload)?;
+    compare_canonical(&model, payload)?;
+    let before = model.widget_count();
+    let json = with_json
+        .then(|| serde_json::to_string_pretty(&model))
+        .transpose()
+        .map_err(|_serialization| ConfigError::Output)?;
+    let upgraded = model.upgrade()?;
+    Ok(Migration {
+        trailing: rest.len(),
+        before,
+        json,
+        after: upgraded.config().widgets.len(),
+        version: upgraded.config().version,
+    })
+}
+
+/// Decode `widget` using the historical reader. For the positive scalar
+/// control only, `remove_selector` strips the final schema-seven popup byte.
+///
+/// # Errors
+///
+/// Return the actual Postcard failure on serialization, an absent required
+/// selector, or a rejected legacy discriminant. The inner result retains
+/// any subsequent migration failure separately.
+#[cfg(all(test, feature = "json"))]
+pub(super) fn read_frozen(
+    widget: &crate::Widget,
+    remove_selector: bool,
+) -> postcard::Result<Result<crate::Widget, ConfigError>> {
+    let mut buffer = [0; 1024];
+    let bytes = postcard::to_slice(widget, &mut buffer)?;
+    let payload = if remove_selector {
+        bytes.split_last().ok_or(postcard::Error::DeserializeUnexpectedEnd)?.1
+    } else {
+        bytes
+    };
+    postcard::from_bytes(payload).map(legacy_widget_v6::LegacyWidget::upgrade)
 }

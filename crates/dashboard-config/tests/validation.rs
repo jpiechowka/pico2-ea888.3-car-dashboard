@@ -12,247 +12,476 @@
 #![doc(test(attr(deny(warnings))))]
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Default fixture, exhaustive bounds, catalogue qualification and fuel validation.
-use dashboard_config::*;
+#[cfg(test)]
+#[path = "support/rejected.rs"]
+pub mod rejected;
+#[cfg(test)]
+pub mod support;
 
-#[test]
-/// Default IDs/channel placements match the approved table and the committed EAV fixture byte-for-byte.
-fn reviewed_default_has_one_overview_and_eight_fixed_channel_cells() {
-    let config = default_config();
-    assert_eq!(config.views.len(), 1);
-    assert_eq!((config.views[0].id, config.views[0].name.as_str()), (1, "Overview"));
-    assert_eq!(config.widgets.len(), 8);
-    let expected = [
-        (1, Channel::Boost, 0, 0),
-        (2, Channel::Lambda, 1, 0),
-        (3, Channel::Battery, 2, 0),
-        (4, Channel::Water, 3, 0),
-        (5, Channel::Oil, 0, 1),
-        (6, Channel::Dsg, 1, 1),
-        (7, Channel::Iat, 2, 1),
-        (8, Channel::Egt, 3, 1),
-    ];
-    for (widget, (id, channel, column, row)) in config.widgets.iter().zip(expected) {
-        assert_eq!((widget.id, widget.view, widget.channel), (id, 1, channel.into()));
-        assert_eq!(
-            widget.placement,
-            Placement {
-                column,
-                row,
-                span: Span::OneByOne
-            }
+#[cfg(test)]
+mod tests {
+    //! Default fixture, exhaustive bounds, catalogue qualification and fuel validation.
+    use core::cmp::Ordering;
+
+    use dashboard_config::*;
+
+    use super::rejected::Rejected as _;
+    use super::support::{Checked as _, check, check_eq};
+
+    #[test]
+    /// Default IDs/channel placements match the approved table and the committed EAV fixture byte-for-byte.
+    ///
+    /// # Errors
+    ///
+    /// Report missing cells, incorrect channel placement or drift from the committed binary.
+    fn reviewed_default_has_one_overview_and_eight_fixed_channel_cells() -> Result<(), String> {
+        let config = default_config();
+        check_eq!(config.views.len(), 1);
+        let view = config.views.first().checked()?;
+        check_eq!((view.id, view.name.as_str()), (1, "Overview"));
+        check_eq!(config.widgets.len(), 8);
+        let expected = [
+            (1, Channel::Boost, 0, 0),
+            (2, Channel::Lambda, 1, 0),
+            (3, Channel::Battery, 2, 0),
+            (4, Channel::Water, 3, 0),
+            (5, Channel::Oil, 0, 1),
+            (6, Channel::Dsg, 1, 1),
+            (7, Channel::Iat, 2, 1),
+            (8, Channel::Egt, 3, 1),
+        ];
+        for (widget, (id, channel, column, row)) in config.widgets.iter().zip(expected) {
+            check_eq!((widget.id, widget.view, widget.channel), (id, 1, channel.into()));
+            check_eq!(
+                widget.placement,
+                Placement {
+                    column,
+                    row,
+                    span: Span::OneByOne
+                }
+            );
+        }
+        let mut output = vec![0_u8; MAX_FILE_BYTES];
+        check_eq!(
+            encode(&validate(config).checked()?, &mut output).checked()?,
+            include_bytes!("../../../configs/default.eav")
         );
+        Ok(())
     }
-    let mut output = [0; 16384];
-    assert_eq!(
-        encode(&validate(config).unwrap(), &mut output).unwrap(),
-        include_bytes!("../../../configs/default.eav")
-    );
-}
 
-/// Apply `edit` to candidate `config` and assert rejection identifies `field`; panics on acceptance/mismatch.
-fn check(
-    mut config: Config,
-    field: Field,
-    edit: impl FnOnce(&mut Config),
-) {
-    edit(&mut config);
-    assert_eq!(validate(config).unwrap_err().field, field);
-}
+    /// Apply `edit` to candidate `config` and return success when rejection identifies `field`.
+    ///
+    /// # Errors
+    ///
+    /// Propagate setup failures, an unexpectedly admissible model or a different diagnostic.
+    fn check(
+        mut config: Config,
+        field: Field,
+        edit: impl FnOnce(&mut Config) -> Result<(), String>,
+    ) -> Result<(), String> {
+        edit(&mut config)?;
+        check_eq!(validate(config).rejected()?.field, field);
+        Ok(())
+    }
 
-#[test]
-/// Exhaust landscape byte coordinates/spans and independently verify pixel rectangles and occupancy masks.
-fn exhaustive_geometry_uses_exact_nonoverlapping_pixel_cells() {
-    for span in [Span::OneByOne, Span::TwoByOne, Span::TwoByTwo] {
-        for column in 0..=255_u8 {
-            for row in 0..=255_u8 {
-                let placement = Placement { column, row, span };
-                let inside = usize::from(column) + usize::from(span.columns()) <= 4
-                    && usize::from(row) + usize::from(span.rows()) <= 2;
-                assert_eq!(placement.rect().is_some(), inside);
-                assert_eq!(placement.occupied().is_some(), inside);
-                if let Some(rect) = placement.rect() {
-                    assert_eq!(rect.x + rect.width, u16::from(column + span.columns()) * 80);
-                    assert_eq!(rect.y + rect.height, 26 + u16::from(row + span.rows()) * 107);
-                    assert_eq!(
-                        placement.occupied().unwrap().count_ones(),
-                        u32::from(span.columns() * span.rows())
-                    );
+    #[test]
+    /// Exhaust landscape byte coordinates/spans and independently verify pixel rectangles and occupancy masks.
+    ///
+    /// # Errors
+    ///
+    /// Report incorrect occupancy, pixel extent or overlap for the tested geometry.
+    fn exhaustive_geometry_uses_exact_nonoverlapping_pixel_cells() -> Result<(), String> {
+        for span in [Span::OneByOne, Span::TwoByOne, Span::TwoByTwo] {
+            for column in 0..=255_u8 {
+                for row in 0..=255_u8 {
+                    let placement = Placement { column, row, span };
+                    let inside = usize::from(column) + usize::from(span.columns()) <= 4
+                        && usize::from(row) + usize::from(span.rows()) <= 2;
+                    check_eq!(placement.rect().is_some(), inside);
+                    check_eq!(placement.occupied().is_some(), inside);
+                    if let Some(rect) = placement.rect() {
+                        check_eq!(rect.x + rect.width, u16::from(column + span.columns()) * 80);
+                        check_eq!(rect.y + rect.height, 26 + u16::from(row + span.rows()) * 107);
+                        check_eq!(
+                            placement.occupied().checked()?.count_ones(),
+                            u32::from(span.columns() * span.rows())
+                        );
+                    }
                 }
             }
         }
-    }
-    let default = default_config();
-    for left in 0..8 {
-        for right in 0..8 {
-            let a = default.widgets[left].placement;
-            let b = default.widgets[right].placement;
-            assert_eq!(a.occupied().unwrap() & b.occupied().unwrap() != 0, left == right);
+        let default = default_config();
+        check_eq!(default.widgets.len(), 8);
+        for (left, first) in default.widgets.iter().enumerate() {
+            for (right, second) in default.widgets.iter().enumerate() {
+                check_eq!(
+                    first.placement.occupied().checked()? & second.placement.occupied().checked()? != 0,
+                    left == right
+                );
+            }
         }
+        Ok(())
     }
-}
 
-#[test]
-/// Zero/duplicate IDs and invalid text reject with precise context; maximum admitted IDs/text remain accepted.
-fn ids_labels_messages_and_field_locations_are_explicit() {
-    check(default_config(), Field::ViewId, |c| c.views[0].id = 0);
-    check(default_config(), Field::ViewId, |c| {
-        c.views.push(c.views[0].clone()).unwrap()
-    });
-    check(default_config(), Field::ViewName, |c| {
-        c.views[0].name = "  ".try_into().unwrap()
-    });
-    let mut config = default_config();
-    config.widgets[7].display.decimals = 255;
-    let error = validate(config).unwrap_err();
-    assert_eq!(
-        (error.code, error.field, error.view, error.widget, error.channel),
-        (ErrorCode::Bounds, Field::Decimals, Some(1), Some(8), Some(Channel::Egt))
-    );
-    for label in ["\0", "A\tB", "\r", "\u{7f}", "€", "é", "   "] {
-        check(default_config(), Field::Label, |c| {
-            c.widgets[0].label = label.try_into().unwrap()
-        });
-        check(default_config(), Field::WarningMessage, |c| {
-            c.widgets[0].warning.message = label.try_into().unwrap()
-        });
-    }
-    let mut config = default_config();
-    config.views[0].id = 255;
-    config.boot_view = 255;
-    config.views[0].name = "12345678901234".try_into().unwrap();
-    config.widgets.truncate(1);
-    let widget = &mut config.widgets[0];
-    widget.id = u16::MAX;
-    widget.view = 255;
-    widget.placement.span = Span::TwoByTwo;
-    widget.label = "123456789012345678901234".try_into().unwrap();
-    widget.warning.message = "12345678901234567890".try_into().unwrap();
-    assert!(validate(config.clone()).is_ok(), "admissible config rejected");
-    check(config, Field::Label, |c| c.widgets[0].placement.span = Span::OneByOne);
-}
-
-#[test]
-/// Nonfinite thresholds, bad hysteresis and out-of-range timing reject even when warning rules are disabled.
-fn thresholds_domains_and_timing_bounds_apply_even_to_disabled_rules() {
-    for channel in Channel::ALL {
+    #[test]
+    /// Zero/duplicate IDs and invalid text reject with precise context; maximum admitted IDs/text remain accepted.
+    ///
+    /// # Errors
+    ///
+    /// Report incorrect ID, text limit or error location, including disabled labels.
+    fn ids_labels_messages_and_field_locations_are_explicit() -> Result<(), String> {
+        check(default_config(), Field::ViewId, |candidate| {
+            candidate.views.first_mut().checked()?.id = 0;
+            Ok(())
+        })?;
+        check(default_config(), Field::ViewId, |candidate| {
+            let view = candidate.views.first().checked()?.clone();
+            candidate.views.push(view).checked()?;
+            Ok(())
+        })?;
+        check(default_config(), Field::ViewName, |candidate| {
+            candidate.views.first_mut().checked()?.name = "  ".try_into().checked()?;
+            Ok(())
+        })?;
+        let mut invalid_precision = default_config();
+        invalid_precision.widgets.get_mut(7).checked()?.display.decimals = 255;
+        let error = validate(invalid_precision).rejected()?;
+        check_eq!(
+            (error.code, error.field, error.view, error.widget, error.channel),
+            (ErrorCode::Bounds, Field::Decimals, Some(1), Some(8), Some(Channel::Egt))
+        );
+        for label in ["\0", "A\tB", "\r", "\u{7f}", "\u{20ac}", "\u{e9}", "   "] {
+            check(default_config(), Field::Label, |candidate| {
+                candidate.widgets.first_mut().checked()?.label = label.try_into().checked()?;
+                Ok(())
+            })?;
+            check(default_config(), Field::WarningMessage, |candidate| {
+                candidate.widgets.first_mut().checked()?.warning.message = label.try_into().checked()?;
+                Ok(())
+            })?;
+        }
         let mut config = default_config();
+        config.views.first_mut().checked()?.id = 255;
+        config.boot_view = 255;
+        config.views.first_mut().checked()?.name = "12345678901234".try_into().checked()?;
         config.widgets.truncate(1);
-        config.widgets[0] = default_widget(channel, 1, 1, config.widgets[0].placement);
-        config.widgets[0].warning.enabled = false;
-        for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-            check(config.clone(), Field::WarningTrigger, |c| {
-                c.widgets[0].warning.trigger = value
-            });
-            check(config.clone(), Field::WarningClear, |c| {
-                c.widgets[0].warning.clear = value
-            });
-            check(config.clone(), Field::WarningLoad, |c| {
-                c.widgets[0].warning.min_load_percent = value
-            });
-            check(config.clone(), Field::GraphRange, |c| {
-                c.widgets[0].display.graph_range = GraphRange::Fixed {
-                    min: value,
-                    max: channel.domain().1,
-                }
-            });
-        }
-        check(config.clone(), Field::WarningClear, |c| {
-            c.widgets[0].warning.clear = c.widgets[0].warning.trigger
-        });
-        let mode = if channel == Channel::Lambda {
-            LimitMode::High
-        } else {
-            LimitMode::LambdaDeviation
-        };
-        check(config.clone(), Field::WarningMode, |c| c.widgets[0].warning.mode = mode);
-        for invalid in [0, 30_001, u16::MAX] {
-            check(config.clone(), Field::WarningOn, |c| {
-                c.widgets[0].warning.on_ms = invalid
-            });
-            check(config.clone(), Field::WarningOff, |c| {
-                c.widgets[0].warning.off_ms = invalid
-            });
-        }
-        let (min, max) = channel.domain();
-        check(config.clone(), Field::GraphRange, |c| {
-            c.widgets[0].display.graph_range = GraphRange::Fixed { min: min - 1.0, max }
-        });
-        check(config.clone(), Field::GraphRange, |c| {
-            c.widgets[0].display.graph_range = GraphRange::Fixed { min, max: max + 1.0 }
-        });
-        config.widgets[0].display.graph_range = GraphRange::Fixed { min, max };
-        for value in [1, 30_000] {
-            config.widgets[0].warning.on_ms = value;
-            config.widgets[0].warning.off_ms = value;
-            assert!(validate(config.clone()).is_ok(), "admissible config rejected");
-        }
-        if channel == Channel::Lambda {
-            config.widgets[0].warning.trigger = 2.0;
-            config.widgets[0].warning.clear = 0.0;
-        } else {
-            config.widgets[0].warning.mode = LimitMode::High;
-            config.widgets[0].warning.trigger = max;
-            config.widgets[0].warning.clear = min;
-            assert!(validate(config.clone()).is_ok(), "admissible config rejected");
-            config.widgets[0].warning.mode = LimitMode::Low;
-            config.widgets[0].warning.trigger = min;
-            config.widgets[0].warning.clear = max;
-        }
-        for load in [0.0, 100.0] {
-            config.widgets[0].warning.min_load_percent = load;
-            assert!(validate(config.clone()).is_ok(), "admissible config rejected");
-        }
+        let widget = config.widgets.first_mut().checked()?;
+        widget.id = u16::MAX;
+        widget.view = 255;
+        widget.placement.span = Span::TwoByTwo;
+        widget.label = "123456789012345678901234".try_into().checked()?;
+        widget.warning.message = "12345678901234567890".try_into().checked()?;
+        check!(validate(config.clone()).is_ok(), "admissible config rejected");
+        check(config, Field::Label, |candidate| {
+            candidate.widgets.first_mut().checked()?.placement.span = Span::OneByOne;
+            Ok(())
+        })?;
+        Ok(())
     }
-    for interval in [0, 499, 10_001, u16::MAX] {
-        check(default_config(), Field::WarningPage, |c| c.warnings.page_ms = interval);
-    }
-    for interval in [500, 10_000] {
-        let mut config = default_config();
-        config.warnings.page_ms = interval;
-        assert!(validate(config).is_ok(), "admissible config rejected");
-    }
-}
 
-#[test]
-/// Each catalogue definition binds to its channel and rejects forged evidence/access/decoder metadata.
-fn every_definition_is_channel_bound_and_metadata_cannot_be_forged() {
-    for id in DEFINITIONS {
-        let def = definition(id);
-        assert_eq!(id, def.id);
+    #[test]
+    /// Nonfinite thresholds, bad hysteresis and out-of-range timing reject even when warning rules are disabled.
+    ///
+    /// # Errors
+    ///
+    /// Report an incorrect range or timing decision on any channel, including dormant rules.
+    fn thresholds_domains_and_timing_bounds_apply_even_to_disabled_rules() -> Result<(), String> {
         for channel in Channel::ALL {
             let mut config = default_config();
-            config.sources[channel.index()] = def.source(channel);
-            let result = validate(config.clone());
-            assert_eq!(
-                result.is_ok(),
-                def.channel.is_none_or(|expected| expected == channel),
-                "{id:?}/{channel:?}"
-            );
-            if let Ok(valid) = result {
-                let source = valid.config().sources[channel.index()];
-                check(config.clone(), Field::SourceEvidence, |c| {
-                    c.sources[channel.index()].evidence = if source.evidence == Evidence::Unresolved {
-                        Evidence::GenericObd
-                    } else {
-                        Evidence::Unresolved
-                    }
-                });
-                check(config.clone(), Field::SourceAccess, |c| {
-                    c.sources[channel.index()].access = if source.access == Access::None {
-                        Access::Unresolved
-                    } else {
-                        Access::None
-                    }
-                });
-                check(config, Field::SourceDecoder, |c| {
-                    c.sources[channel.index()].decoder = if source.decoder == Decoder::None {
-                        Decoder::Unresolved
-                    } else {
-                        Decoder::None
-                    }
-                });
+            config.widgets.truncate(1);
+            let widget = config.widgets.first_mut().checked()?;
+            *widget = default_widget(channel, 1, 1, widget.placement);
+            config.widgets.first_mut().checked()?.warning.enabled = false;
+            for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                check(config.clone(), Field::WarningTrigger, |candidate| {
+                    candidate.widgets.first_mut().checked()?.warning.trigger = value;
+                    Ok(())
+                })?;
+                check(config.clone(), Field::WarningClear, |candidate| {
+                    candidate.widgets.first_mut().checked()?.warning.clear = value;
+                    Ok(())
+                })?;
+                check(config.clone(), Field::WarningLoad, |candidate| {
+                    candidate.widgets.first_mut().checked()?.warning.min_load_percent = value;
+                    Ok(())
+                })?;
+                check(config.clone(), Field::GraphRange, |candidate| {
+                    candidate.widgets.first_mut().checked()?.display.graph_range = GraphRange::Fixed {
+                        min: value,
+                        max: channel.domain().1,
+                    };
+                    Ok(())
+                })?;
+            }
+            check(config.clone(), Field::WarningClear, |candidate| {
+                let warning = &mut candidate.widgets.first_mut().checked()?.warning;
+                warning.clear = warning.trigger;
+                Ok(())
+            })?;
+            let mode = if channel == Channel::Lambda {
+                LimitMode::High
+            } else {
+                LimitMode::LambdaDeviation
+            };
+            check(config.clone(), Field::WarningMode, |candidate| {
+                candidate.widgets.first_mut().checked()?.warning.mode = mode;
+                Ok(())
+            })?;
+            for invalid in [0, 30_001, u16::MAX] {
+                check(config.clone(), Field::WarningOn, |candidate| {
+                    candidate.widgets.first_mut().checked()?.warning.on_ms = invalid;
+                    Ok(())
+                })?;
+                check(config.clone(), Field::WarningOff, |candidate| {
+                    candidate.widgets.first_mut().checked()?.warning.off_ms = invalid;
+                    Ok(())
+                })?;
+            }
+            let (min, max) = channel.domain();
+            check(config.clone(), Field::GraphRange, |candidate| {
+                candidate.widgets.first_mut().checked()?.display.graph_range =
+                    GraphRange::Fixed { min: min - 1.0, max };
+                Ok(())
+            })?;
+            check(config.clone(), Field::GraphRange, |candidate| {
+                candidate.widgets.first_mut().checked()?.display.graph_range =
+                    GraphRange::Fixed { min, max: max + 1.0 };
+                Ok(())
+            })?;
+            config.widgets.first_mut().checked()?.display.graph_range = GraphRange::Fixed { min, max };
+            for value in [1, 30_000] {
+                config.widgets.first_mut().checked()?.warning.on_ms = value;
+                config.widgets.first_mut().checked()?.warning.off_ms = value;
+                check!(validate(config.clone()).is_ok(), "admissible config rejected");
+            }
+            if channel == Channel::Lambda {
+                config.widgets.first_mut().checked()?.warning.trigger = 2.0;
+                config.widgets.first_mut().checked()?.warning.clear = 0.0;
+            } else {
+                config.widgets.first_mut().checked()?.warning.mode = LimitMode::High;
+                config.widgets.first_mut().checked()?.warning.trigger = max;
+                config.widgets.first_mut().checked()?.warning.clear = min;
+                check!(validate(config.clone()).is_ok(), "admissible config rejected");
+                config.widgets.first_mut().checked()?.warning.mode = LimitMode::Low;
+                config.widgets.first_mut().checked()?.warning.trigger = min;
+                config.widgets.first_mut().checked()?.warning.clear = max;
+            }
+            for load in [0.0, 100.0] {
+                config.widgets.first_mut().checked()?.warning.min_load_percent = load;
+                check!(validate(config.clone()).is_ok(), "admissible config rejected");
             }
         }
+        for interval in [0, 499, 10_001, u16::MAX] {
+            check(default_config(), Field::WarningPage, |candidate| {
+                candidate.warnings.page_ms = interval;
+                Ok(())
+            })?;
+        }
+        for interval in [500, 10_000] {
+            let mut config = default_config();
+            config.warnings.page_ms = interval;
+            check!(validate(config).is_ok(), "admissible config rejected");
+        }
+        Ok(())
+    }
+
+    #[test]
+    /// Each catalogue definition binds to its channel and rejects forged evidence/access/decoder metadata.
+    ///
+    /// # Errors
+    ///
+    /// Report an invalid channel binding or incorrect rejection field for forged metadata.
+    fn every_definition_is_channel_bound_and_metadata_cannot_be_forged() -> Result<(), String> {
+        for id in DEFINITIONS {
+            let def = definition(id);
+            check_eq!(id, def.id);
+            for channel in Channel::ALL {
+                let mut config = default_config();
+                *config.sources.get_mut(channel.index()).checked()? = def.source(channel);
+                let result = validate(config.clone());
+                check_eq!(
+                    result.is_ok(),
+                    def.channel.is_none_or(|expected| expected == channel),
+                    "{id:?}/{channel:?}"
+                );
+                if let Ok(valid) = result {
+                    let source = *valid.config().sources.get(channel.index()).checked()?;
+                    check(config.clone(), Field::SourceEvidence, |candidate| {
+                        candidate.sources.get_mut(channel.index()).checked()?.evidence =
+                            if source.evidence == Evidence::Unresolved {
+                                Evidence::GenericObd
+                            } else {
+                                Evidence::Unresolved
+                            };
+                        Ok(())
+                    })?;
+                    check(config.clone(), Field::SourceAccess, |candidate| {
+                        candidate.sources.get_mut(channel.index()).checked()?.access = if source.access == Access::None
+                        {
+                            Access::Unresolved
+                        } else {
+                            Access::None
+                        };
+                        Ok(())
+                    })?;
+                    check(config, Field::SourceDecoder, |candidate| {
+                        candidate.sources.get_mut(channel.index()).checked()?.decoder =
+                            if source.decoder == Decoder::None {
+                                Decoder::Unresolved
+                            } else {
+                                Decoder::None
+                            };
+                        Ok(())
+                    })?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    /// Per-channel polling/freshness limits and physical addressing remain enforced, including disabled definitions.
+    ///
+    /// # Errors
+    ///
+    /// Report acceptance of a disallowed period or address, or rejection of an admitted boundary.
+    fn polling_freshness_and_routes_cannot_relax_reviewed_limits() -> Result<(), String> {
+        for channel in Channel::ALL {
+            for period in [0, minimum_period(channel) - 1, 10_001, u16::MAX] {
+                check(default_config(), Field::SourcePoll, |candidate| {
+                    candidate.sources.get_mut(channel.index()).checked()?.poll = Poll::EveryMs(period);
+                    Ok(())
+                })?;
+            }
+            for freshness in [0, channel.freshness_cap() + 1, u16::MAX] {
+                check(default_config(), Field::SourceFreshness, |candidate| {
+                    candidate.sources.get_mut(channel.index()).checked()?.freshness_ms = freshness;
+                    Ok(())
+                })?;
+            }
+            for route in [
+                Route::Physical11 {
+                    request: 0x800,
+                    response: 0x7E8,
+                },
+                Route::Physical11 {
+                    request: 0x7E0,
+                    response: 0x800,
+                },
+                Route::Physical11 {
+                    request: 0x7E8,
+                    response: 0x7E8,
+                },
+                Route::Physical11 {
+                    request: 0x7DF,
+                    response: 0x7E8,
+                },
+            ] {
+                check(default_config(), Field::SourceRoute, |candidate| {
+                    candidate.sources.get_mut(channel.index()).checked()?.route = route;
+                    Ok(())
+                })?;
+            }
+            for period in [minimum_period(channel), 10_000] {
+                let mut config = default_config();
+                config.sources.get_mut(channel.index()).checked()?.poll = Poll::EveryMs(period);
+                config.sources.get_mut(channel.index()).checked()?.freshness_ms = 1;
+                check!(validate(config).is_ok(), "admissible config rejected");
+            }
+            let mut config = default_config();
+            *config.sources.get_mut(channel.index()).checked()? = definition(DefinitionId::Disabled).source(channel);
+            check(config, Field::SourcePoll, |candidate| {
+                candidate.sources.get_mut(channel.index()).checked()?.poll = Poll::EveryMs(10_000);
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Expected failing field and mutation applied to an otherwise valid illustrative blend.
+    struct InvalidBlend(
+        /// Expected field for an otherwise valid composition.
+        Field,
+        /// Mutation to apply before admission.
+        fn(&mut Blend),
+    );
+
+    #[test]
+    /// Invalid blend inputs reject; illustrative mass/volume curves decrease monotonically and reference endpoints
+    /// admit.
+    ///
+    /// # Errors
+    ///
+    /// Report an incorrect rejection field or a nondecreasing or unordered fuel ratio.
+    fn fuel_rejects_invalid_inputs_and_decreases_monotonically_by_either_basis() -> Result<(), String> {
+        for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 4.99, 25.01] {
+            check(default_config(), Field::FuelRatio, |candidate| {
+                candidate.fuel = Fuel::Stoichiometric { ratio: value };
+                Ok(())
+            })?;
+        }
+        for basis in [BlendBasis::Mass, BlendBasis::Volume] {
+            let mut previous = 25.0;
+            for tenths in 0_u16..=1000 {
+                let mut config = default_config();
+                config.fuel = Fuel::ethanol_blend(Blend {
+                    percent: f32::from(tenths) / 10.0,
+                    basis,
+                    ..Blend::illustrative()
+                });
+                let ratio = validate(config).checked()?.stoich();
+                check_eq!(
+                    ratio.partial_cmp(&previous),
+                    Some(Ordering::Less),
+                    "fuel ratio {ratio} must decrease from {previous}"
+                );
+                previous = ratio;
+            }
+        }
+        let invalid: &[InvalidBlend] = &[
+            InvalidBlend(Field::FuelPercent, |blend| blend.percent = -0.001),
+            InvalidBlend(Field::FuelPercent, |blend| blend.percent = 100.001),
+            InvalidBlend(Field::FuelPercent, |blend| blend.percent = f32::NAN),
+            InvalidBlend(Field::FuelGasolineRatio, |blend| blend.gasoline_stoich = 0.0),
+            InvalidBlend(Field::FuelEthanolRatio, |blend| blend.ethanol_stoich = f32::INFINITY),
+            InvalidBlend(Field::FuelGasolineRatio, |blend| {
+                blend.gasoline_stoich = blend.ethanol_stoich;
+            }),
+            InvalidBlend(Field::FuelGasolineDensity, |blend| blend.gasoline_density = 0.0),
+            InvalidBlend(Field::FuelEthanolDensity, |blend| blend.ethanol_density = -1.0),
+            InvalidBlend(Field::FuelGasolineDensity, |blend| blend.gasoline_density = 1.201),
+            InvalidBlend(Field::FuelEthanolDensity, |blend| blend.ethanol_density = f32::NAN),
+            InvalidBlend(Field::FuelReference, |blend| {
+                blend.composition_origin = CompositionOrigin::Measured;
+            }),
+            InvalidBlend(Field::FuelReference, |blend| {
+                blend.density_reference = DensityReference::CommonCelsius(f32::INFINITY);
+            }),
+            InvalidBlend(Field::FuelReference, |blend| {
+                blend.density_reference = DensityReference::CommonCelsius(-30.01);
+            }),
+            InvalidBlend(Field::FuelReference, |blend| {
+                blend.density_reference = DensityReference::CommonCelsius(60.01);
+            }),
+        ];
+        for &InvalidBlend(field, mutate) in invalid {
+            check(default_config(), field, |candidate| {
+                let mut blend = Blend::illustrative();
+                mutate(&mut blend);
+                candidate.fuel = Fuel::ethanol_blend(blend);
+                Ok(())
+            })?;
+        }
+        for value in [-30.0, 60.0] {
+            let mut config = default_config();
+            config.fuel = Fuel::ethanol_blend(Blend {
+                composition_origin: CompositionOrigin::Measured,
+                density_reference: DensityReference::CommonCelsius(value),
+                ..Blend::illustrative()
+            });
+            check!(validate(config).is_ok(), "admissible config rejected");
+        }
+        Ok(())
     }
 }
 
@@ -360,17 +589,18 @@ mod source_resolution {
 
             selected.poll = Poll::EveryMs(10_000);
             let blocked = |reason| SourceResolution::Unavailable { definition: id, reason };
-            let expected = if let Some(value) = pid {
-                assert_eq!(entry.access, Access::Obd01 { pid: value }, "incorrect catalogue PID");
-                assert_eq!(entry.unavailable, None, "approved source has a documentary blocker");
-                Some(SourceResolution::Obd {
-                    pid: value,
-                    period_ms: 10_000,
-                    freshness_ms: channel.freshness_cap(),
-                })
-            } else {
-                entry.unavailable.map(blocked)
-            };
+            let expected = pid.map_or_else(
+                || entry.unavailable.map(blocked),
+                |value| {
+                    assert_eq!(entry.access, Access::Obd01 { pid: value }, "incorrect catalogue PID");
+                    assert_eq!(entry.unavailable, None, "approved source has a documentary blocker");
+                    Some(SourceResolution::Obd {
+                        pid: value,
+                        period_ms: 10_000,
+                        freshness_ms: channel.freshness_cap(),
+                    })
+                },
+            );
             for route in [
                 Route::DeploymentProfile,
                 Route::Physical11 {
@@ -403,126 +633,5 @@ mod source_resolution {
                 );
             }
         }
-    }
-}
-
-#[test]
-/// Per-channel polling/freshness limits and physical addressing remain enforced, including disabled definitions.
-fn polling_freshness_and_routes_cannot_relax_reviewed_limits() {
-    for channel in Channel::ALL {
-        for period in [0, minimum_period(channel) - 1, 10_001, u16::MAX] {
-            check(default_config(), Field::SourcePoll, |c| {
-                c.sources[channel.index()].poll = Poll::EveryMs(period)
-            });
-        }
-        for freshness in [0, channel.freshness_cap() + 1, u16::MAX] {
-            check(default_config(), Field::SourceFreshness, |c| {
-                c.sources[channel.index()].freshness_ms = freshness
-            });
-        }
-        for route in [
-            Route::Physical11 {
-                request: 0x800,
-                response: 0x7E8,
-            },
-            Route::Physical11 {
-                request: 0x7E0,
-                response: 0x800,
-            },
-            Route::Physical11 {
-                request: 0x7E8,
-                response: 0x7E8,
-            },
-            Route::Physical11 {
-                request: 0x7DF,
-                response: 0x7E8,
-            },
-        ] {
-            check(default_config(), Field::SourceRoute, |c| {
-                c.sources[channel.index()].route = route
-            });
-        }
-        for period in [minimum_period(channel), 10_000] {
-            let mut config = default_config();
-            config.sources[channel.index()].poll = Poll::EveryMs(period);
-            config.sources[channel.index()].freshness_ms = 1;
-            assert!(validate(config).is_ok(), "admissible config rejected");
-        }
-        let mut config = default_config();
-        config.sources[channel.index()] = definition(DefinitionId::Disabled).source(channel);
-        check(config, Field::SourcePoll, |c| {
-            c.sources[channel.index()].poll = Poll::EveryMs(10_000)
-        });
-    }
-}
-
-#[test]
-/// Invalid blend inputs reject; illustrative mass/volume curves decrease monotonically and reference endpoints admit.
-fn fuel_rejects_invalid_inputs_and_decreases_monotonically_by_either_basis() {
-    for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 4.99, 25.01] {
-        check(default_config(), Field::FuelRatio, |c| {
-            c.fuel = Fuel::Stoichiometric { ratio: value }
-        });
-    }
-    for basis in [BlendBasis::Mass, BlendBasis::Volume] {
-        let mut previous = 25.0;
-        for tenths in 0..=1000 {
-            let mut config = default_config();
-            config.fuel = Fuel::ethanol_blend(Blend {
-                percent: tenths as f32 / 10.0,
-                basis,
-                ..Blend::illustrative()
-            });
-            let ratio = validate(config).unwrap().stoich();
-            assert!(ratio < previous);
-            previous = ratio;
-        }
-    }
-    /// Expected failing field and mutation applied to an otherwise valid illustrative blend.
-    struct InvalidBlend(
-        /// Expected field for an otherwise valid composition.
-        Field,
-        /// Mutation to apply before admission.
-        fn(&mut Blend),
-    );
-    let invalid: &[InvalidBlend] = &[
-        InvalidBlend(Field::FuelPercent, |b| b.percent = -0.001),
-        InvalidBlend(Field::FuelPercent, |b| b.percent = 100.001),
-        InvalidBlend(Field::FuelPercent, |b| b.percent = f32::NAN),
-        InvalidBlend(Field::FuelGasolineRatio, |b| b.gasoline_stoich = 0.0),
-        InvalidBlend(Field::FuelEthanolRatio, |b| b.ethanol_stoich = f32::INFINITY),
-        InvalidBlend(Field::FuelGasolineRatio, |b| b.gasoline_stoich = b.ethanol_stoich),
-        InvalidBlend(Field::FuelGasolineDensity, |b| b.gasoline_density = 0.0),
-        InvalidBlend(Field::FuelEthanolDensity, |b| b.ethanol_density = -1.0),
-        InvalidBlend(Field::FuelGasolineDensity, |b| b.gasoline_density = 1.201),
-        InvalidBlend(Field::FuelEthanolDensity, |b| b.ethanol_density = f32::NAN),
-        InvalidBlend(Field::FuelReference, |b| {
-            b.composition_origin = CompositionOrigin::Measured
-        }),
-        InvalidBlend(Field::FuelReference, |b| {
-            b.density_reference = DensityReference::CommonCelsius(f32::INFINITY)
-        }),
-        InvalidBlend(Field::FuelReference, |b| {
-            b.density_reference = DensityReference::CommonCelsius(-30.01)
-        }),
-        InvalidBlend(Field::FuelReference, |b| {
-            b.density_reference = DensityReference::CommonCelsius(60.01)
-        }),
-    ];
-    for &InvalidBlend(field, mutate) in invalid {
-        check(default_config(), field, |c| {
-            let mut blend = Blend::illustrative();
-            mutate(&mut blend);
-            c.fuel = Fuel::ethanol_blend(blend);
-        });
-    }
-    for value in [-30.0, 60.0] {
-        let mut config = default_config();
-        config.fuel = Fuel::ethanol_blend(Blend {
-            composition_origin: CompositionOrigin::Measured,
-            density_reference: DensityReference::CommonCelsius(value),
-            ..Blend::illustrative()
-        });
-        assert!(validate(config).is_ok(), "admissible config rejected");
     }
 }

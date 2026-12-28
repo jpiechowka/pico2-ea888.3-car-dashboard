@@ -3,7 +3,7 @@
 use core::fmt;
 
 use heapless::Vec;
-use serde::de::{DeserializeSeed, Error, SeqAccess, Visitor};
+use serde::de::{DeserializeSeed, Error as _, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 
 use crate::Config;
@@ -28,20 +28,34 @@ const FIELDS: &[&str] = &[
 ];
 
 /// In-place sequence seed; errors may leave partial mutation, so storage must remain unpublished.
-pub(crate) struct ConfigSeed<'a>(
+pub(super) struct ConfigSeed<'storage>(
     /// Exclusively borrowed initialized candidate, not necessarily valid.
-    pub(crate) &'a mut Config,
+    &'storage mut Config,
 );
+
+impl<'storage> ConfigSeed<'storage> {
+    /// Returns an exclusive seed for unpublished `config`; failure can leave a partial draft.
+    ///
+    /// Truncated sequences are rejected without publishing partially written fields in
+    /// [`current_corpus_matches_owned_decode_and_every_truncated_prefix`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/slot.rs).
+    pub(super) const fn new(config: &'storage mut Config) -> Self { Self(config) }
+}
 
 impl<'de> DeserializeSeed<'de> for ConfigSeed<'_> {
     /// Decoding mutates borrowed storage rather than returning another full model.
     type Value = ();
 
     /// Decode from sequence-capable `deserializer`; returns its shape/field errors with possible partial writes.
-    fn deserialize<D: Deserializer<'de>>(
+    ///
+    /// Truncated sequences are rejected without publishing partially written fields in
+    /// [`current_corpus_matches_owned_decode_and_every_truncated_prefix`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/slot.rs).
+    fn deserialize<D>(
         self,
         deserializer: D,
-    ) -> Result<(), D::Error> {
+    ) -> Result<(), D::Error>
+    where
+        D: Deserializer<'de>,
+    {
         deserializer.deserialize_struct("Config", FIELDS, self)
     }
 }
@@ -51,6 +65,9 @@ impl<'de> Visitor<'de> for ConfigSeed<'_> {
     type Value = ();
 
     /// Write the required wire-shape description to `formatter`; returns formatting sink errors.
+    ///
+    /// Truncated sequences are rejected without publishing partially written fields in
+    /// [`current_corpus_matches_owned_decode_and_every_truncated_prefix`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/slot.rs).
     fn expecting(
         &self,
         formatter: &mut fmt::Formatter<'_>,
@@ -60,10 +77,16 @@ impl<'de> Visitor<'de> for ConfigSeed<'_> {
 
     /// Fill fields in declaration order from `seq`, returning the first decode/missing-field error.
     /// Prior writes remain on error; envelope consumption/canonicalization and validation occur afterward.
-    fn visit_seq<A: SeqAccess<'de>>(
+    ///
+    /// Truncated sequences are rejected without publishing partially written fields in
+    /// [`current_corpus_matches_owned_decode_and_every_truncated_prefix`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/slot.rs).
+    fn visit_seq<A>(
         self,
         mut seq: A,
-    ) -> Result<(), A::Error> {
+    ) -> Result<(), A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
         self.0.version = next(&mut seq, "version")?;
         self.0.catalogue_version = next(&mut seq, "catalogue_version")?;
         self.0.boot_view = next(&mut seq, "boot_view")?;
@@ -87,17 +110,27 @@ impl<'de> Visitor<'de> for ConfigSeed<'_> {
 
 /// Return the next `T` from `seq`; absence is reported with the exact static `field` name.
 /// Underlying decoding errors propagate unchanged.
-fn next<'de, T: Deserialize<'de>, A: SeqAccess<'de>>(
+///
+/// # Errors
+/// Propagates missing fields and element decoding errors after possible input consumption.
+///
+/// Truncated sequences are rejected without publishing partially written fields in
+/// [`current_corpus_matches_owned_decode_and_every_truncated_prefix`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/slot.rs).
+fn next<'de, T, A>(
     seq: &mut A,
     field: &'static str,
-) -> Result<T, A::Error> {
+) -> Result<T, A::Error>
+where
+    T: Deserialize<'de>,
+    A: SeqAccess<'de>,
+{
     seq.next_element()?.ok_or_else(|| A::Error::missing_field(field))
 }
 
 /// Shared bounded View/Widget seed; serde returns one `T` at a time, never a full vector temporary.
-struct VecSeed<'a, T, const N: usize>(
+struct VecSeed<'storage, T, const N: usize>(
     /// Initialized destination with capacity `N`; decoding may clear/fill it before failure.
-    &'a mut Vec<T, N>,
+    &'storage mut Vec<T, N>,
 );
 
 impl<'de, T: Deserialize<'de>, const N: usize> DeserializeSeed<'de> for VecSeed<'_, T, N> {
@@ -105,10 +138,16 @@ impl<'de, T: Deserialize<'de>, const N: usize> DeserializeSeed<'de> for VecSeed<
     type Value = ();
 
     /// Decode a sequence through `deserializer`, returning its errors with possible destination mutation.
-    fn deserialize<D: Deserializer<'de>>(
+    ///
+    /// Truncated sequences are rejected without publishing partially written fields in
+    /// [`current_corpus_matches_owned_decode_and_every_truncated_prefix`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/slot.rs).
+    fn deserialize<D>(
         self,
         deserializer: D,
-    ) -> Result<(), D::Error> {
+    ) -> Result<(), D::Error>
+    where
+        D: Deserializer<'de>,
+    {
         deserializer.deserialize_seq(self)
     }
 }
@@ -118,6 +157,9 @@ impl<'de, T: Deserialize<'de>, const N: usize> Visitor<'de> for VecSeed<'_, T, N
     type Value = ();
 
     /// Write the bounded-sequence expectation to `formatter`; returns formatting errors.
+    ///
+    /// Truncated sequences are rejected without publishing partially written fields in
+    /// [`current_corpus_matches_owned_decode_and_every_truncated_prefix`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/slot.rs).
     fn expecting(
         &self,
         formatter: &mut fmt::Formatter<'_>,
@@ -128,10 +170,16 @@ impl<'de, T: Deserialize<'de>, const N: usize> Visitor<'de> for VecSeed<'_, T, N
     /// Replace the vector from `seq`, returning decode/capacity errors rather than truncating.
     /// Oversized size hints reject before clearing. Otherwise old contents are cleared and
     /// a valid prefix can remain on failure; a missing/lying hint never bypasses capacity checks.
-    fn visit_seq<A: SeqAccess<'de>>(
+    ///
+    /// Truncated sequences are rejected without publishing partially written fields in
+    /// [`current_corpus_matches_owned_decode_and_every_truncated_prefix`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/slot.rs).
+    fn visit_seq<A>(
         self,
         mut seq: A,
-    ) -> Result<(), A::Error> {
+    ) -> Result<(), A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
         if seq.size_hint().is_some_and(|len| len > N) {
             return Err(A::Error::custom("sequence exceeds capacity"));
         }
@@ -139,7 +187,7 @@ impl<'de, T: Deserialize<'de>, const N: usize> Visitor<'de> for VecSeed<'_, T, N
         while let Some(element) = seq.next_element()? {
             self.0
                 .push(element)
-                .map_err(|_| A::Error::custom("sequence exceeds capacity"))?;
+                .map_err(|_overflow| A::Error::custom("sequence exceeds capacity"))?;
         }
         Ok(())
     }

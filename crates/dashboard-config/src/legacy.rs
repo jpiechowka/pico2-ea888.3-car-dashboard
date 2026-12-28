@@ -1,12 +1,45 @@
 //! Frozen host-only v1/v2 wire schemas. Firmware accepts only the current version.
 use serde::{Deserialize, Serialize};
 
-use crate::*;
+use crate::{
+    AdvancedDisplay,
+    AdvancedWarning,
+    Applicability,
+    BleSettings,
+    Channel,
+    ChannelSource,
+    Config,
+    ConfigError,
+    ControlMap,
+    DisplayOptions,
+    DisplayToggle,
+    Fuel,
+    Gauge,
+    GaugeKind,
+    GraphRange,
+    LedSettings,
+    LimitMode,
+    MAX_VIEWS,
+    MAX_WIDGETS,
+    Orientation,
+    Placement,
+    VERSION,
+    ValidatedConfig,
+    View,
+    WarningColors,
+    WarningMode,
+    WarningPresentation,
+    WarningScope,
+    WarningSettings,
+    Widget,
+    WidgetColors,
+    validate,
+};
 
 /// Frozen pre-orientation view shape; migration adds explicit inheritance only.
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct LegacyView {
+pub(super) struct LegacyView {
     /// Historical nonzero identity candidate; uniqueness is checked after migration.
     id: u8,
     /// Historical view label, at most fourteen bytes before current text validation.
@@ -15,7 +48,10 @@ pub(crate) struct LegacyView {
 
 /// Consume `views` and return the same bounded order/IDs/names with inherited orientation.
 /// One output per input preserves capacity; full semantic admission is still required.
-pub(crate) fn upgrade_views(views: heapless::Vec<LegacyView, MAX_VIEWS>) -> heapless::Vec<View, MAX_VIEWS> {
+///
+/// The original and second schema defaults retain their shared fields in
+/// [`both_historical_versions_upgrade`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/control_config.rs).
+pub(super) fn upgrade_views(views: heapless::Vec<LegacyView, MAX_VIEWS>) -> heapless::Vec<View, MAX_VIEWS> {
     // One output per input into the same bounded capacity.
     views
         .into_iter()
@@ -32,7 +68,7 @@ pub(crate) fn upgrade_views(views: heapless::Vec<LegacyView, MAX_VIEWS>) -> heap
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 /// Frozen v1 declaration order; never add current fields to this historical wire schema.
-pub(crate) struct LegacyConfig {
+pub(super) struct LegacyConfig {
     /// Historical schema number; upgrade rejects a value different from this frozen container version.
     version: u16,
     /// Documentary catalogue revision, retained for current semantic admission.
@@ -71,27 +107,34 @@ struct LegacyWidget {
 }
 impl LegacyConfig {
     /// Return current admitted configuration, preserving every v1 field and adding explicit defaults.
+    ///
+    /// # Errors
+    ///
     /// Requires inner version one; capacity failures report `Payload`, current invalid fields report `Validation`.
-    pub(crate) fn upgrade(self) -> Result<ValidatedConfig, ConfigError> {
+    ///
+    /// The original and second schema defaults retain their shared fields in
+    /// [`both_historical_versions_upgrade`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/control_config.rs).
+    pub(super) fn upgrade(self) -> Result<ValidatedConfig, ConfigError> {
         if self.version != 1 {
             return Err(ConfigError::Version);
         }
         let mut widgets = heapless::Vec::new();
-        for w in self.widgets {
+        for widget in self.widgets {
+            let display: DisplayOptions = widget.display.into();
             widgets
                 .push(Widget {
-                    id: w.id,
-                    view: w.view,
-                    channel: w.channel.into(),
-                    placement: w.placement,
-                    label: w.label,
-                    advanced: AdvancedDisplay::for_channel(w.channel, w.display.afr),
-                    display: w.display.into(),
-                    warning: w.warning.into(),
-                    gauge: Gauge::for_channel(w.channel),
+                    id: widget.id,
+                    view: widget.view,
+                    channel: widget.channel.into(),
+                    placement: widget.placement,
+                    label: widget.label,
+                    advanced: AdvancedDisplay::for_channel(widget.channel, display.afr.enabled()),
+                    display,
+                    warning: widget.warning.into(),
+                    gauge: Gauge::for_channel(widget.channel),
                     colors: WidgetColors::default(),
                 })
-                .map_err(|_| ConfigError::Payload)?;
+                .map_err(|_widget| ConfigError::Payload)?;
         }
         validate(Config {
             version: VERSION,
@@ -117,7 +160,7 @@ impl LegacyConfig {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 /// Frozen v2 container adding popup and widget appearance while retaining the older warning vocabulary.
-pub(crate) struct LegacyConfigV2 {
+pub(super) struct LegacyConfigV2 {
     /// Historical schema number; upgrade rejects a value different from this frozen container version.
     version: u16,
     /// Documentary catalogue revision, retained for current semantic admission.
@@ -162,27 +205,34 @@ struct LegacyWidgetV2 {
 }
 impl LegacyConfigV2 {
     /// Return current admitted configuration with preserved v2 settings and explicit new-field defaults.
+    ///
+    /// # Errors
+    ///
     /// Requires inner version two; capacity/current validation failures reject the whole migration.
-    pub(crate) fn upgrade(self) -> Result<ValidatedConfig, ConfigError> {
+    ///
+    /// The original and second schema defaults retain their shared fields in
+    /// [`both_historical_versions_upgrade`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/control_config.rs).
+    pub(super) fn upgrade(self) -> Result<ValidatedConfig, ConfigError> {
         if self.version != 2 {
             return Err(ConfigError::Version);
         }
         let mut widgets = heapless::Vec::new();
-        for w in self.widgets {
+        for widget in self.widgets {
+            let display: DisplayOptions = widget.display.into();
             widgets
                 .push(Widget {
-                    id: w.id,
-                    view: w.view,
-                    channel: w.channel.into(),
-                    placement: w.placement,
-                    label: w.label,
-                    advanced: AdvancedDisplay::for_channel(w.channel, w.display.afr),
-                    display: w.display.into(),
-                    warning: w.warning.into(),
-                    gauge: w.gauge.into(),
-                    colors: w.colors,
+                    id: widget.id,
+                    view: widget.view,
+                    channel: widget.channel.into(),
+                    placement: widget.placement,
+                    label: widget.label,
+                    advanced: AdvancedDisplay::for_channel(widget.channel, display.afr.enabled()),
+                    display,
+                    warning: widget.warning.into(),
+                    gauge: widget.gauge.into(),
+                    colors: widget.colors,
                 })
-                .map_err(|_| ConfigError::Payload)?;
+                .map_err(|_widget| ConfigError::Payload)?;
         }
         validate(Config {
             version: VERSION,
@@ -208,7 +258,7 @@ impl LegacyConfigV2 {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 /// Frozen historical graph-scale discriminants; mapping is exact and never clamps endpoints.
-pub(super) enum OldGraphRange {
+enum OldGraphRange {
     /// Automatic historical trace range.
     Auto,
     /// Explicit canonical historical range.
@@ -225,24 +275,24 @@ pub(super) enum OldGraphRange {
 /// Frozen numeric/history fields; migration separately derives advanced readout from the AFR flag.
 pub(super) struct OldDisplayOptions {
     /// Requested fractional digits; current admission enforces 0..=3.
-    pub decimals: u8,
+    decimals: u8,
     /// Retained history-trace visibility flag.
-    pub graph: bool,
+    graph: bool,
     /// Retained average-statistic visibility flag.
-    pub average: bool,
+    average: bool,
     /// Retained minimum/maximum visibility flag.
-    pub extrema: bool,
+    extrema: bool,
     /// Retained trend-arrow visibility flag.
-    pub trend: bool,
+    trend: DisplayToggle,
     /// Historical AFR flag; migration derives a matching advanced readout for the channel.
-    pub afr: bool,
+    afr: DisplayToggle,
     /// Historical automatic/fixed graph scale, with canonical endpoints preserved.
-    pub graph_range: OldGraphRange,
+    graph_range: OldGraphRange,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 /// Frozen data-mode eligibility; migration preserves the restriction exactly.
-pub(super) enum OldApplicability {
+enum OldApplicability {
     /// Synthetic operation only.
     DemoOnly,
     /// Both modes, still subject to live qualification.
@@ -251,7 +301,7 @@ pub(super) enum OldApplicability {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 /// Frozen non-window warning predicates.
-pub(super) enum OldLimitMode {
+enum OldLimitMode {
     /// High threshold with lower clearing threshold.
     High,
     /// Low threshold with higher clearing threshold.
@@ -265,28 +315,28 @@ pub(super) enum OldLimitMode {
 /// Frozen rule without window, latch, priority or snooze fields.
 pub(super) struct OldWarningSettings {
     /// Historical warning participation flag; dormant fields still undergo current validation.
-    pub enabled: bool,
+    enabled: bool,
     /// Historical allowed data modes; migration never promotes demo-only warnings to vehicle mode.
-    pub applicability: OldApplicability,
+    applicability: OldApplicability,
     /// Historical warning predicate or presentation layout, mapped by exact enum variant.
-    pub mode: OldLimitMode,
+    mode: OldLimitMode,
     /// Historical canonical trigger threshold, retained without clamping.
-    pub trigger: f32,
+    trigger: f32,
     /// Historical canonical clear threshold, retained without clamping.
-    pub clear: f32,
+    clear: f32,
     /// Historical qualifying load percentage for contextual lambda warnings.
-    pub min_load_percent: f32,
+    min_load_percent: f32,
     /// Historical activation dwell in milliseconds.
-    pub on_ms: u16,
+    on_ms: u16,
     /// Historical clearing dwell in milliseconds.
-    pub off_ms: u16,
+    off_ms: u16,
     /// Historical warning text, at most twenty bytes before current text validation.
-    pub message: heapless::String<20>,
+    message: heapless::String<20>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 /// Frozen warning view scope.
-pub(super) enum OldWarningScope {
+enum OldWarningScope {
     /// Include eligible rules across all views.
     AllViews,
     /// Include selected-view rules only.
@@ -294,7 +344,7 @@ pub(super) enum OldWarningScope {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 /// Frozen popup page layout.
-pub(super) enum OldWarningMode {
+enum OldWarningMode {
     /// One warning per page.
     CycleOne,
     /// Up to three warnings per page.
@@ -305,32 +355,46 @@ pub(super) enum OldWarningMode {
 /// Frozen popup selection/timing fields.
 pub(super) struct OldWarningPresentation {
     /// Historical all-view/current-view warning selection.
-    pub scope: OldWarningScope,
+    scope: OldWarningScope,
     /// Historical warning predicate or presentation layout, mapped by exact enum variant.
-    pub mode: OldWarningMode,
+    mode: OldWarningMode,
     /// Historical popup page interval in milliseconds.
-    pub page_ms: u16,
+    page_ms: u16,
 }
 
 impl From<OldGraphRange> for GraphRange {
     /// Return exact current mapping of `value`, with endpoint admission deferred.
+    ///
+    /// The original and second schema defaults retain their shared fields in
+    /// [`both_historical_versions_upgrade`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/control_config.rs).
+    #[inline]
     fn from(value: OldGraphRange) -> Self { value.convert() }
 }
 impl OldGraphRange {
     /// Return equivalent current scale without normalizing invalid endpoints.
-    fn convert(self) -> GraphRange {
+    ///
+    /// The original and second schema defaults retain their shared fields in
+    /// [`both_historical_versions_upgrade`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/control_config.rs).
+    const fn convert(self) -> GraphRange {
         match self {
-            OldGraphRange::Auto => GraphRange::Auto,
-            OldGraphRange::Fixed { min, max } => GraphRange::Fixed { min, max },
+            Self::Auto => GraphRange::Auto,
+            Self::Fixed { min, max } => GraphRange::Fixed { min, max },
         }
     }
 }
 impl From<OldDisplayOptions> for DisplayOptions {
     /// Return exact current presentation fields from `value`; semantic validation follows migration.
+    ///
+    /// The original and second schema defaults retain their shared fields in
+    /// [`both_historical_versions_upgrade`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/control_config.rs).
+    #[inline]
     fn from(value: OldDisplayOptions) -> Self { value.convert() }
 }
 impl OldDisplayOptions {
     /// Return retained numeric/visibility fields and converted graph-scale shape.
+    ///
+    /// The original and second schema defaults retain their shared fields in
+    /// [`both_historical_versions_upgrade`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/control_config.rs).
     fn convert(self) -> DisplayOptions {
         DisplayOptions {
             decimals: self.decimals,
@@ -345,38 +409,59 @@ impl OldDisplayOptions {
 }
 impl From<OldApplicability> for Applicability {
     /// Return the same data-mode restriction represented by `value`.
+    ///
+    /// The original and second schema defaults retain their shared fields in
+    /// [`both_historical_versions_upgrade`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/control_config.rs).
+    #[inline]
     fn from(value: OldApplicability) -> Self { value.convert() }
 }
 impl OldApplicability {
     /// Return the corresponding current applicability without promoting vehicle eligibility.
-    fn convert(self) -> Applicability {
+    ///
+    /// The original and second schema defaults retain their shared fields in
+    /// [`both_historical_versions_upgrade`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/control_config.rs).
+    const fn convert(self) -> Applicability {
         match self {
-            OldApplicability::DemoOnly => Applicability::DemoOnly,
-            OldApplicability::VehicleAndDemo => Applicability::VehicleAndDemo,
+            Self::DemoOnly => Applicability::DemoOnly,
+            Self::VehicleAndDemo => Applicability::VehicleAndDemo,
         }
     }
 }
 impl From<OldLimitMode> for LimitMode {
     /// Return the exact current predicate corresponding to `value`.
+    ///
+    /// The original and second schema defaults retain their shared fields in
+    /// [`both_historical_versions_upgrade`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/control_config.rs).
+    #[inline]
     fn from(value: OldLimitMode) -> Self { value.convert() }
 }
 impl OldLimitMode {
     /// Return equivalent non-window predicate; window modes cannot appear in this frozen schema.
-    fn convert(self) -> LimitMode {
+    ///
+    /// The original and second schema defaults retain their shared fields in
+    /// [`both_historical_versions_upgrade`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/control_config.rs).
+    const fn convert(self) -> LimitMode {
         match self {
-            OldLimitMode::High => LimitMode::High,
-            OldLimitMode::Low => LimitMode::Low,
-            OldLimitMode::LambdaDeviation => LimitMode::LambdaDeviation,
+            Self::High => LimitMode::High,
+            Self::Low => LimitMode::Low,
+            Self::LambdaDeviation => LimitMode::LambdaDeviation,
         }
     }
 }
 impl From<OldWarningSettings> for WarningSettings {
     /// Return current rule preserving `value` and adding default advanced settings.
+    ///
+    /// The original and second schema defaults retain their shared fields in
+    /// [`both_historical_versions_upgrade`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/control_config.rs).
+    #[inline]
     fn from(value: OldWarningSettings) -> Self { value.convert() }
 }
 impl OldWarningSettings {
     /// Return retained rule fields with normal priority and disabled latch/snooze/window extension.
     /// Invalid legacy values are preserved for rejection by current admission.
+    ///
+    /// The original and second schema defaults retain their shared fields in
+    /// [`both_historical_versions_upgrade`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/control_config.rs).
     fn convert(self) -> WarningSettings {
         WarningSettings {
             enabled: self.enabled,
@@ -394,36 +479,57 @@ impl OldWarningSettings {
 }
 impl From<OldWarningScope> for WarningScope {
     /// Return exact current view scope for `value`.
+    ///
+    /// The original and second schema defaults retain their shared fields in
+    /// [`both_historical_versions_upgrade`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/control_config.rs).
+    #[inline]
     fn from(value: OldWarningScope) -> Self { value.convert() }
 }
 impl OldWarningScope {
     /// Return corresponding current view scope.
-    fn convert(self) -> WarningScope {
+    ///
+    /// The original and second schema defaults retain their shared fields in
+    /// [`both_historical_versions_upgrade`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/control_config.rs).
+    const fn convert(self) -> WarningScope {
         match self {
-            OldWarningScope::AllViews => WarningScope::AllViews,
-            OldWarningScope::CurrentView => WarningScope::CurrentView,
+            Self::AllViews => WarningScope::AllViews,
+            Self::CurrentView => WarningScope::CurrentView,
         }
     }
 }
 impl From<OldWarningMode> for WarningMode {
     /// Return exact current page layout for `value`.
+    ///
+    /// The original and second schema defaults retain their shared fields in
+    /// [`both_historical_versions_upgrade`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/control_config.rs).
+    #[inline]
     fn from(value: OldWarningMode) -> Self { value.convert() }
 }
 impl OldWarningMode {
     /// Return corresponding current popup layout.
-    fn convert(self) -> WarningMode {
+    ///
+    /// The original and second schema defaults retain their shared fields in
+    /// [`both_historical_versions_upgrade`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/control_config.rs).
+    const fn convert(self) -> WarningMode {
         match self {
-            OldWarningMode::CycleOne => WarningMode::CycleOne,
-            OldWarningMode::ListThree => WarningMode::ListThree,
+            Self::CycleOne => WarningMode::CycleOne,
+            Self::ListThree => WarningMode::ListThree,
         }
     }
 }
 impl From<OldWarningPresentation> for WarningPresentation {
     /// Return retained scope/layout/timing from `value`, without timing normalization.
+    ///
+    /// The original and second schema defaults retain their shared fields in
+    /// [`both_historical_versions_upgrade`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/control_config.rs).
+    #[inline]
     fn from(value: OldWarningPresentation) -> Self { value.convert() }
 }
 impl OldWarningPresentation {
     /// Return current popup fields; interval bounds are checked after complete migration.
+    ///
+    /// The original and second schema defaults retain their shared fields in
+    /// [`both_historical_versions_upgrade`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/control_config.rs).
     fn convert(self) -> WarningPresentation {
         WarningPresentation {
             scope: self.scope.into(),
@@ -434,7 +540,7 @@ impl OldWarningPresentation {
 }
 #[derive(Deserialize, Serialize)]
 /// Frozen historical gauge discriminants; order is binary-format compatibility data.
-pub(super) enum OldGaugeKind {
+enum OldGaugeKind {
     /// Numeric/history layout.
     Numeric,
     /// Circular arc.
@@ -453,19 +559,23 @@ pub(super) enum OldGaugeKind {
 /// Frozen gauge shape/range; numeric values are retained verbatim during migration.
 pub(super) struct OldGauge {
     /// Historical gauge presentation family.
-    pub kind: OldGaugeKind,
+    kind: OldGaugeKind,
     /// Historical lower canonical display endpoint; validation remains deferred.
-    pub min: f32,
+    min: f32,
     /// Historical upper canonical display endpoint; validation remains deferred.
-    pub max: f32,
+    max: f32,
     /// Historical automatic range-expansion policy.
-    pub expand: bool,
+    expand: bool,
 }
 impl From<OldGauge> for Gauge {
-    /// Return equivalent current gauge for `v`; no clamping, expansion or semantic validation occurs.
-    fn from(v: OldGauge) -> Self {
+    /// Return equivalent current gauge for `value`; no clamping, expansion or semantic validation occurs.
+    ///
+    /// The original and second schema defaults retain their shared fields in
+    /// [`both_historical_versions_upgrade`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/control_config.rs).
+    #[inline]
+    fn from(value: OldGauge) -> Self {
         Self {
-            kind: match v.kind {
+            kind: match value.kind {
                 OldGaugeKind::Numeric => GaugeKind::Numeric,
                 OldGaugeKind::Circular => GaugeKind::Circular,
                 OldGaugeKind::Dial => GaugeKind::Dial,
@@ -473,9 +583,9 @@ impl From<OldGauge> for Gauge {
                 OldGaugeKind::Vertical => GaugeKind::Vertical,
                 OldGaugeKind::Segmented => GaugeKind::Segmented,
             },
-            min: v.min,
-            max: v.max,
-            expand: v.expand,
+            min: value.min,
+            max: value.max,
+            expand: value.expand,
         }
     }
 }

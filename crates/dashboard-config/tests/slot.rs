@@ -12,332 +12,432 @@
 #![doc(test(attr(deny(warnings))))]
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! In-place boot decoding parity, atomic publication and complete default restoration.
-use dashboard_config::*;
+#[cfg(test)]
+pub mod support;
 
-#[test]
-/// The checked current fixture publishes identical borrowed and owned configuration after complete admission.
-fn current_file_is_published_only_after_validation() {
-    let bytes = include_bytes!("../../../configs/default.eav");
-    let expected = decode(bytes).unwrap();
-    let mut slot = ConfigSlot::new();
-    let loaded = slot.load_at_boot(bytes);
-    assert_eq!(loaded.fault, None);
-    assert_eq!(loaded.config, expected);
-}
+#[cfg(test)]
+mod tests {
+    //! In-place boot decoding parity, atomic publication and complete default restoration.
+    use dashboard_config::*;
 
-#[test]
-/// A malformed file publishes complete defaults and preserves the precise fault.
-fn failure_replaces_every_field_with_the_reviewed_default() {
-    let expected = validate(default_config()).unwrap();
-    let mut slot = ConfigSlot::new();
-    let loaded = slot.load_at_boot(b"not a file");
-    assert_eq!(loaded.fault, Some(ConfigError::Length));
-    assert_eq!(loaded.config, expected);
-}
+    use super::support::{Checked as _, check, check_eq};
 
-// Independent envelope CRC matches the codec contract fixtures.
-/// Return an independently CRC-sealed current envelope for `payload`; panics if its length exceeds u16.
-fn envelope(payload: &[u8]) -> Vec<u8> {
-    let mut bytes = b"EAV1".to_vec();
-    bytes.extend_from_slice(&VERSION.to_le_bytes());
-    bytes.extend_from_slice(&u16::try_from(payload.len()).unwrap().to_le_bytes());
-    let mut crc = u32::MAX;
-    for &byte in bytes.iter().chain(payload) {
-        crc ^= u32::from(byte.reverse_bits()) << 24;
-        for _ in 0..8 {
-            crc = (crc << 1) ^ if crc & 0x80000000 != 0 { 0x04C11DB7 } else { 0 };
-        }
-    }
-    bytes.extend_from_slice(&(crc.reverse_bits() ^ u32::MAX).to_le_bytes());
-    bytes.extend_from_slice(payload);
-    bytes
-}
-
-/// Return independently sealed bytes of unvalidated `config`; panics if the fixed test buffer is too small.
-fn raw(config: &Config) -> Vec<u8> {
-    let mut out = [0; MAX_FILE_BYTES];
-    envelope(postcard::to_slice(config, &mut out).unwrap())
-}
-
-/// Return a valid candidate with nondefault text, controls, colors, fuel and route to detect partial fallback.
-fn customized() -> Config {
-    let mut c = default_config();
-    c.catalogue_version = CATALOGUE_VERSION;
-    c.views[0].name = "Track".try_into().unwrap();
-    c.controls.hold_ms = 1234;
-    c.controls.screens[0].buttons[0].tap = ControlAction::PreviousView;
-    c.widgets[0].label = "REL PRESS".try_into().unwrap();
-    c.widgets[0].colors.label = Color::rgb(128, 255, 255);
-    c.warnings.page_ms = 3210;
-    c.warnings.scope = WarningScope::CurrentView;
-    c.warning_colors.foreground = Color::rgb(255, 255, 128);
-    c.fuel = Fuel::Stoichiometric { ratio: 12.5 };
-    c.sources[0].route = Route::Physical11 {
-        request: 0x700,
-        response: 0x708,
-    };
-    c
-}
-
-/// Return eight fully populated customized views with late advanced/LED fields for partial-publication tests.
-fn maximum() -> Config {
-    let mut c = customized();
-    c.views.clear();
-    c.widgets.clear();
-    for view in 1..=MAX_VIEWS as u8 {
-        c.views
-            .push(View {
-                id: view,
-                name: "Max view".try_into().unwrap(),
-                orientation: None,
-            })
-            .unwrap();
-        for cell in 0..8 {
-            c.widgets
-                .push(default_widget(
-                    Channel::ALL[cell],
-                    u16::from(view) * 8 + cell as u16,
-                    view,
-                    Placement {
-                        column: (cell % 4) as u8,
-                        row: (cell / 4) as u8,
-                        span: Span::OneByOne,
-                    },
-                ))
-                .unwrap();
-        }
-    }
-    c.history_seconds = [900; 8];
-    c.reduced_motion = true;
-    c.led.normal.kind = LedPatternKind::Breathe;
-    c.led.backlight_off = true;
-    c.widgets[0].advanced.smoothing_ms = 5000;
-    c.widgets[0].advanced.peak_hold_ms = 60000;
-    c.widgets[0]
-        .advanced
-        .set_bands(&[Band::new(-1.0, 0.0, Color(65535), "LOW").unwrap()])
-        .unwrap();
-    c.widgets[0].warning.advanced.priority = Priority::Critical;
-    c.boot_view = 8;
-    c
-}
-
-/// Load `bytes` into reused `slot` and assert owned-decoder parity, including derived fuel and full fallback.
-fn assert_same(
-    slot: &mut ConfigSlot,
-    bytes: &[u8],
-) {
-    let expected = decode(bytes);
-    let loaded = slot.load_at_boot(bytes);
-    match expected {
-        Ok(expected) => {
-            assert_eq!(loaded.fault, None);
-            assert_eq!(loaded.config, expected);
-            assert_eq!(loaded.config.stoich(), expected.stoich());
-        }
-        Err(fault) => {
-            assert_eq!(loaded.fault, Some(fault));
-            assert_eq!(loaded.config, validate(default_config()).unwrap());
-        }
-    }
-}
-
-#[test]
-/// Current candidates and every resealed truncated prefix agree between owned and in-place decoders.
-fn current_corpus_matches_owned_decode_and_every_truncated_prefix() {
-    let mut slot = ConfigSlot::new();
-    let mut blend = customized();
-    blend.fuel = Fuel::ethanol_blend(Blend {
-        percent: 35.0,
-        ..Blend::illustrative()
-    });
-    for c in [default_config(), customized(), blend, maximum()] {
-        let bytes = raw(&c);
-        assert!(validate(c).is_ok(), "admissible c rejected");
-        assert_same(&mut slot, &bytes);
-        for cut in 0..bytes.len() {
-            assert_same(&mut slot, &bytes[..cut]);
-            // Resealing reaches each partial Postcard field instead of the
-            // envelope's length/checksum failure.
-            if cut >= HEADER_BYTES {
-                assert_same(&mut slot, &envelope(&bytes[HEADER_BYTES..cut]));
-            }
-        }
-    }
-}
-
-#[test]
-/// Semantic failures after a maximum prior load replace all fields, then allow a later successful reload.
-fn resealed_semantic_failures_reset_all_previously_loaded_fields() {
-    let mut slot = ConfigSlot::new();
-    let success = raw(&maximum());
-    let mutations: &[fn(&mut Config)] = &[
-        |c| c.version = VERSION + 1,
-        |c| c.catalogue_version = CATALOGUE_VERSION + 1,
-        |c| c.views[0].name = "\n".try_into().unwrap(),
-        |c| {
-            c.widgets[0].display.graph_range = GraphRange::Fixed {
-                min: f32::NAN,
-                max: 1.0,
-            }
-        },
-        |c| c.widgets[63].warning.trigger = f32::INFINITY,
-        |c| c.sources[7].freshness_ms = 0,
-        |c| c.fuel = Fuel::Stoichiometric { ratio: f32::NAN },
-        |c| c.fuel = Fuel::Stoichiometric { ratio: f32::INFINITY },
-        |c| c.controls.screens[2].encoder_click = ControlAction::CycleFps,
-    ];
-    for mutate in mutations {
-        assert_same(&mut slot, &success);
-        assert_same(&mut slot, b"bad");
-        let mut invalid = maximum();
-        mutate(&mut invalid);
-        let bytes = raw(&invalid);
-        assert!(matches!(decode(&bytes), Err(ConfigError::Validation(_))));
-        assert_same(&mut slot, &bytes);
-        assert_same(&mut slot, &success);
-    }
-}
-
-#[test]
-/// Bad enums, UTF-8, oversized collections and overlong varints reject identically through both decoders.
-fn resealed_payload_errors_and_noncanonical_encodings_match_owned_decoder() {
-    let mut slot = ConfigSlot::new();
-    let mut c = default_config();
-    c.views[0].name = "A".try_into().unwrap();
-    c.widgets.clear();
-    let bytes = raw(&c);
-    let payload = &bytes[HEADER_BYTES..];
-    let mut failures = vec![vec![], vec![0x80; 10]];
-    let mut trailing = payload.to_vec();
-    trailing.push(0);
-    failures.push(trailing);
-    for (offset, encoding) in [
-        (0, vec![0x83, 0]), // overlong version integer
-        (3, vec![0x81, 0]), // overlong sequence length
-        (3, vec![0x81, 0x80, 0x80, 0x80, 0x80, 0]),
-        (3, vec![0xFF; 10]),      // overflowing sequence length
-        (5, vec![2, 0xC0, 0xAF]), // invalid UTF-8 view name
-    ] {
-        let mut bad = payload[..offset].to_vec();
-        bad.extend_from_slice(&encoding);
-        let skip = if offset == 5 { 2 } else { 1 };
-        bad.extend_from_slice(&payload[offset + skip..]);
-        failures.push(bad);
-    }
-    // First source's definition enum follows the empty widgets sequence.
-    let mut invalid_enum = payload.to_vec();
-    invalid_enum[9] = 127;
-    failures.push(invalid_enum);
-    let mut views = vec![VERSION as u8, 1, 1, 9];
-    for id in 1..=9 {
-        views.extend_from_slice(&[id, 1, b'A', 0]);
-    }
-    views.extend_from_slice(&payload[8..]);
-    failures.push(views);
-    let widget = default_config().widgets[0].clone();
-    let widgets: Vec<Widget> = vec![widget; 65];
-    let mut out = [0; MAX_FILE_BYTES];
-    failures.push(
-        postcard::to_slice(
-            &(
-                c.version,
-                c.catalogue_version,
-                c.boot_view,
-                &c.views,
-                widgets.as_slice(),
-                c.sources,
-                c.warnings,
-                c.fuel,
-                c.warning_colors,
-                c.controls,
-            ),
-            &mut out,
-        )
-        .unwrap()
-        .to_vec(),
-    );
-    for bad in failures {
-        let bytes = envelope(&bad);
-        assert_eq!(decode(&bytes), Err(ConfigError::Payload));
-        assert_same(&mut slot, &bytes);
-    }
-}
-
-#[test]
-/// Envelope corruption and oversized files return the same boot and owned-decode error category.
-fn envelope_failure_classes_remain_identical() {
-    let mut slot = ConfigSlot::new();
-    let bytes = raw(&customized());
-    for offset in [0, 4, 6, 8] {
-        let mut bad = bytes.clone();
-        bad[offset] ^= 0x40;
-        assert_same(&mut slot, &bad);
-    }
-    assert_same(&mut slot, &vec![0; MAX_FILE_BYTES + 1]);
-}
-
-#[test]
-/// Boot slots refuse legacy schema bytes even when wrapped in a current envelope.
-fn slot_always_rejects_legacy_envelopes_and_current_envelope_legacy_payloads() {
-    let mut slot = ConfigSlot::new();
-    for bytes in [
-        include_bytes!("fixtures/v1-default.eav").as_slice(),
-        include_bytes!("fixtures/v2-default.eav").as_slice(),
-        include_bytes!("fixtures/v3-default.eav").as_slice(),
-        include_bytes!("fixtures/v4-default.eav").as_slice(),
-        include_bytes!("fixtures/v5-default.eav").as_slice(),
-        include_bytes!("fixtures/v6-default.eav").as_slice(),
-    ] {
+    #[test]
+    /// The checked current fixture publishes identical borrowed and owned configuration after complete admission.
+    ///
+    /// # Errors
+    ///
+    /// Report a missing or invalid current fixture, a boot fault or a different published configuration.
+    fn current_file_is_published_only_after_validation() -> Result<(), String> {
+        let bytes = include_bytes!("../../../configs/default.eav");
+        let expected = decode(bytes).checked()?;
+        let mut slot = ConfigSlot::new();
         let loaded = slot.load_at_boot(bytes);
-        assert_eq!(loaded.fault, Some(ConfigError::Version));
-        assert_eq!(loaded.config, validate(default_config()).unwrap());
-        let current = envelope(&bytes[HEADER_BYTES..]);
-        assert!(decode(&current).is_err());
-        assert_same(&mut slot, &current);
+        check_eq!(loaded.fault, None);
+        check_eq!(loaded.config, expected);
+        Ok(())
     }
-}
-#[test]
-/// Republication allocates a new cache identity; clones preserve identity and serialized bytes remain equal.
-fn publications_have_distinct_runtime_identity_but_equal_wire_content() {
-    let mut slot = ConfigSlot::new();
-    let first = slot.load_at_boot(b"").config.clone();
-    let second = &slot.load_at_boot(b"").config;
-    assert_eq!(first, *second);
-    assert_eq!(first.cache_identity_status(), CacheIdentityStatus::Tracked);
-    assert_ne!(first.cache_identity(), second.cache_identity());
-    assert_eq!(first.cache_identity(), first.clone().cache_identity());
-    let mut a = [0; 16384];
-    let mut b = [0; 16384];
-    assert_eq!(encode(&first, &mut a).unwrap(), encode(second, &mut b).unwrap());
-}
 
-#[test]
-/// Late advanced/history/LED failures cannot retain earlier custom fields in a fallback publication.
-fn late_advanced_decode_and_validation_failures_replace_all_slot_fields() {
-    let mut slot = ConfigSlot::new();
-    let mut custom = customized();
-    custom.history_seconds = [900; 8];
-    custom.reduced_motion = true;
-    custom.led.normal.period_ms = 9999;
-    custom.led.backlight_off = true;
-    let good = raw(&custom);
-    for mutation in 0..4 {
-        assert_eq!(slot.load_at_boot(&good).fault, None);
-        let mut bad = custom.clone();
-        match mutation {
-            0 => bad.widgets[7].advanced.smoothing_ms = 49,
-            1 => bad.widgets[7].warning.advanced.snooze_s = 4,
-            2 => bad.history_seconds[7] = 901,
-            _ => bad.led.warning.on_percent = 99,
-        }
-        let bytes = raw(&bad);
-        assert!(matches!(decode(&bytes), Err(ConfigError::Validation(_))));
-        assert_same(&mut slot, &bytes);
+    #[test]
+    /// A malformed file publishes complete defaults and preserves the precise fault.
+    ///
+    /// # Errors
+    ///
+    /// Report a lost length fault or an incomplete restoration of the validated defaults.
+    fn failure_replaces_every_field_with_the_reviewed_default() -> Result<(), String> {
+        let expected = validate(default_config()).checked()?;
+        let mut slot = ConfigSlot::new();
+        let loaded = slot.load_at_boot(b"not a file");
+        check_eq!(loaded.fault, Some(ConfigError::Length));
+        check_eq!(loaded.config, expected);
+        Ok(())
     }
-    let mut payload = good[HEADER_BYTES..].to_vec();
-    *payload.last_mut().unwrap() = 255;
-    let malformed = envelope(&payload);
-    assert_eq!(decode(&malformed), Err(ConfigError::Payload));
-    assert_same(&mut slot, &malformed);
+
+    // Independent envelope CRC matches the codec contract fixtures.
+    /// Return an independently CRC-sealed current envelope for `payload`; rejects lengths above `u16::MAX`.
+    ///
+    /// # Errors
+    ///
+    /// Reject a payload whose byte length does not fit the two-byte envelope field.
+    fn envelope(payload: &[u8]) -> Result<Vec<u8>, String> {
+        let mut bytes = b"EAV1".to_vec();
+        bytes.extend_from_slice(&VERSION.to_le_bytes());
+        bytes.extend_from_slice(&u16::try_from(payload.len()).checked()?.to_le_bytes());
+        let mut crc = u32::MAX;
+        for &byte in bytes.iter().chain(payload) {
+            crc ^= u32::from(byte.reverse_bits()) << 24_u32;
+            for _ in 0_u8..8 {
+                crc = (crc << 1_u32) ^ if crc & 0x8000_0000 != 0 { 0x04C1_1DB7 } else { 0 };
+            }
+        }
+        bytes.extend_from_slice(&(crc.reverse_bits() ^ u32::MAX).to_le_bytes());
+        bytes.extend_from_slice(payload);
+        Ok(bytes)
+    }
+
+    /// Return independently sealed bytes of unvalidated `config`; rejects payloads exceeding the test buffer.
+    ///
+    /// # Errors
+    ///
+    /// Propagate Postcard serialization failure or an unrepresentable envelope length.
+    fn raw(config: &Config) -> Result<Vec<u8>, String> {
+        let mut out = vec![0_u8; MAX_FILE_BYTES];
+        envelope(postcard::to_slice(config, &mut out).checked()?)
+    }
+
+    /// Return a valid candidate with nondefault text, controls, colors, fuel and route to detect partial fallback.
+    ///
+    /// # Errors
+    ///
+    /// Reject a missing default view or widget, or text exceeding its destination capacity.
+    fn customized() -> Result<Config, String> {
+        let mut candidate = default_config();
+        candidate.catalogue_version = CATALOGUE_VERSION;
+        candidate.views.first_mut().checked()?.name = "Track".try_into().checked()?;
+        candidate.controls.hold_ms = 1234;
+        candidate.controls.screens[0].buttons[0].tap = ControlAction::PreviousView;
+        candidate.widgets.first_mut().checked()?.label = "REL PRESS".try_into().checked()?;
+        candidate.widgets.first_mut().checked()?.colors.label = Color::rgb(128, 255, 255);
+        candidate.warnings.page_ms = 3210;
+        candidate.warnings.scope = WarningScope::CurrentView;
+        candidate.warning_colors.foreground = Color::rgb(255, 255, 128);
+        candidate.fuel = Fuel::Stoichiometric { ratio: 12.5 };
+        candidate.sources[0].route = Route::Physical11 {
+            request: 0x700,
+            response: 0x708,
+        };
+        Ok(candidate)
+    }
+
+    /// Return eight fully populated customized views with late advanced/LED fields for partial-publication tests.
+    ///
+    /// # Errors
+    ///
+    /// Reject an unavailable view ID, overflowing widget ID, full collection or invalid band.
+    fn maximum() -> Result<Config, String> {
+        let mut candidate = customized()?;
+        candidate.views.clear();
+        candidate.widgets.clear();
+        for view in 1..=u8::try_from(MAX_VIEWS).checked()? {
+            candidate
+                .views
+                .push(View {
+                    id: view,
+                    name: "Max view".try_into().checked()?,
+                    orientation: None,
+                })
+                .checked()?;
+            for (cell, channel) in (0_u8..).zip(Channel::ALL) {
+                candidate
+                    .widgets
+                    .push(default_widget(
+                        channel,
+                        u16::from(view)
+                            .checked_mul(8)
+                            .checked()?
+                            .checked_add(u16::from(cell))
+                            .checked()?,
+                        view,
+                        Placement {
+                            column: cell & 3,
+                            row: cell >> 2,
+                            span: Span::OneByOne,
+                        },
+                    ))
+                    .checked()?;
+            }
+        }
+        candidate.history_seconds = [900; 8];
+        candidate.reduced_motion = true;
+        candidate.led.normal.kind = LedPatternKind::Breathe;
+        candidate.led.backlight_off = true;
+        candidate.widgets.first_mut().checked()?.advanced.smoothing_ms = 5000;
+        candidate.widgets.first_mut().checked()?.advanced.peak_hold_ms = 60_000;
+        candidate
+            .widgets
+            .first_mut()
+            .checked()?
+            .advanced
+            .set_bands(&[Band::new(-1.0, 0.0, Color(u16::MAX), "LOW").checked()?])
+            .checked()?;
+        candidate.widgets.first_mut().checked()?.warning.advanced.priority = Priority::Critical;
+        candidate.boot_view = 8;
+        Ok(candidate)
+    }
+
+    /// Load `bytes` into reused `slot` and assert owned-decoder parity, including derived fuel and full fallback.
+    ///
+    /// # Errors
+    ///
+    /// Report a mismatched fault, published model, fuel ratio or fallback after decoding `bytes`.
+    fn assert_same(
+        slot: &mut ConfigSlot,
+        bytes: &[u8],
+    ) -> Result<(), String> {
+        let decoded = decode(bytes);
+        let loaded = slot.load_at_boot(bytes);
+        match decoded {
+            Ok(expected) => {
+                check_eq!(loaded.fault, None);
+                check_eq!(loaded.config, expected);
+                check!(loaded.config.stoich().is_finite(), "nonfinite stoichiometric ratio");
+                check_eq!(loaded.config.stoich().to_bits(), expected.stoich().to_bits());
+            }
+            Err(fault) => {
+                check_eq!(loaded.fault, Some(fault));
+                check_eq!(loaded.config, validate(default_config()).checked()?);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    /// Current candidates and every resealed truncated prefix agree between owned and in-place decoders.
+    ///
+    /// # Errors
+    ///
+    /// Report invalid fixture input or a mismatch at any original or resealed truncation boundary.
+    fn current_corpus_matches_owned_decode_and_every_truncated_prefix() -> Result<(), String> {
+        let mut slot = ConfigSlot::new();
+        for case in 0_u8..4 {
+            let candidate = match case {
+                0 => default_config(),
+                1 => customized()?,
+                2 => {
+                    let mut blend = customized()?;
+                    blend.fuel = Fuel::ethanol_blend(Blend {
+                        percent: 35.0,
+                        ..Blend::illustrative()
+                    });
+                    blend
+                }
+                _ => maximum()?,
+            };
+            let bytes = raw(&candidate)?;
+            check!(validate(candidate).is_ok(), "admissible c rejected");
+            assert_same(&mut slot, &bytes)?;
+            for cut in 0..bytes.len() {
+                assert_same(&mut slot, bytes.get(..cut).checked()?)?;
+                // Resealing reaches each partial Postcard field instead of the
+                // envelope's length/checksum failure.
+                if cut >= HEADER_BYTES {
+                    assert_same(&mut slot, &envelope(bytes.get(HEADER_BYTES..cut).checked()?)?)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    /// Semantic failures after a maximum prior load replace all fields, then allow a later successful reload.
+    ///
+    /// # Errors
+    ///
+    /// Report an admitted mutation or incorrect fallback before or after a valid maximum load.
+    fn resealed_semantic_failures_reset_all_previously_loaded_fields() -> Result<(), String> {
+        let mut slot = ConfigSlot::new();
+        let success = raw(&maximum()?)?;
+        for case in 0_u8..9 {
+            assert_same(&mut slot, &success)?;
+            assert_same(&mut slot, b"bad")?;
+            let mut invalid = maximum()?;
+            match case {
+                0 => invalid.version = VERSION + 1,
+                1 => invalid.catalogue_version = CATALOGUE_VERSION + 1,
+                2 => invalid.views.first_mut().checked()?.name = "\n".try_into().checked()?,
+                3 => {
+                    invalid.widgets.first_mut().checked()?.display.graph_range = GraphRange::Fixed {
+                        min: f32::NAN,
+                        max: 1.0,
+                    }
+                }
+                4 => invalid.widgets.get_mut(63).checked()?.warning.trigger = f32::INFINITY,
+                5 => invalid.sources[7].freshness_ms = 0,
+                6 => invalid.fuel = Fuel::Stoichiometric { ratio: f32::NAN },
+                7 => invalid.fuel = Fuel::Stoichiometric { ratio: f32::INFINITY },
+                _ => invalid.controls.screens[2].encoder_click = ControlAction::CycleFps,
+            }
+            let bytes = raw(&invalid)?;
+            check!(matches!(decode(&bytes), Err(ConfigError::Validation(_))));
+            assert_same(&mut slot, &bytes)?;
+            assert_same(&mut slot, &success)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    /// Bad enums, UTF-8, oversized collections and overlong varints reject identically through both decoders.
+    ///
+    /// # Errors
+    ///
+    /// Report malformed fixture construction or failure to reject a payload in both decoders.
+    fn resealed_payload_errors_and_noncanonical_encodings_match_owned_decoder() -> Result<(), String> {
+        let mut slot = ConfigSlot::new();
+        let mut candidate = default_config();
+        candidate.views.first_mut().checked()?.name = "A".try_into().checked()?;
+        candidate.widgets.clear();
+        let bytes = raw(&candidate)?;
+        let payload = bytes.get(HEADER_BYTES..).checked()?;
+        let mut failures = vec![vec![], vec![0x80; 10]];
+        let mut trailing = payload.to_vec();
+        trailing.push(0);
+        failures.push(trailing);
+        for (offset, encoding) in [
+            (0_usize, vec![0x83, 0]), // overlong version integer
+            (3, vec![0x81, 0]),       // overlong sequence length
+            (3, vec![0x81, 0x80, 0x80, 0x80, 0x80, 0]),
+            (3, vec![0xFF; 10]),      // overflowing sequence length
+            (5, vec![2, 0xC0, 0xAF]), // invalid UTF-8 view name
+        ] {
+            let mut bad = payload.get(..offset).checked()?.to_vec();
+            bad.extend_from_slice(&encoding);
+            let skip = if offset == 5 { 2_usize } else { 1 };
+            bad.extend_from_slice(payload.get(offset.checked_add(skip).checked()?..).checked()?);
+            failures.push(bad);
+        }
+        // First source's definition enum follows the empty widgets sequence.
+        let mut invalid_enum = payload.to_vec();
+        *invalid_enum.get_mut(9).checked()? = 127;
+        failures.push(invalid_enum);
+        let mut views = vec![u8::try_from(VERSION).checked()?, 1, 1, 9];
+        for id in 1..=9 {
+            views.extend_from_slice(&[id, 1, b'A', 0]);
+        }
+        views.extend_from_slice(payload.get(8..).checked()?);
+        failures.push(views);
+        let widget = default_config().widgets.into_iter().next().checked()?;
+        let widgets: Vec<Widget> = vec![widget; 65];
+        let mut out = vec![0_u8; MAX_FILE_BYTES];
+        failures.push(
+            postcard::to_slice(
+                &(
+                    candidate.version,
+                    candidate.catalogue_version,
+                    candidate.boot_view,
+                    &candidate.views,
+                    widgets.as_slice(),
+                    candidate.sources,
+                    candidate.warnings,
+                    candidate.fuel,
+                    candidate.warning_colors,
+                    candidate.controls,
+                ),
+                &mut out,
+            )
+            .checked()?
+            .to_vec(),
+        );
+        for bad in failures {
+            let malformed = envelope(&bad)?;
+            check_eq!(decode(&malformed), Err(ConfigError::Payload));
+            assert_same(&mut slot, &malformed)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    /// Envelope corruption and oversized files return the same boot and owned-decode error category.
+    ///
+    /// # Errors
+    ///
+    /// Report any change in rejection category for a corrupted envelope or oversized file.
+    fn envelope_failure_classes_remain_identical() -> Result<(), String> {
+        let mut slot = ConfigSlot::new();
+        let bytes = raw(&customized()?)?;
+        for offset in [0, 4, 6, 8] {
+            let mut bad = bytes.clone();
+            *bad.get_mut(offset).checked()? ^= 0x40;
+            assert_same(&mut slot, &bad)?;
+        }
+        assert_same(&mut slot, &vec![0; MAX_FILE_BYTES + 1])?;
+        Ok(())
+    }
+
+    #[test]
+    /// Boot slots refuse legacy schema bytes even when wrapped in a current envelope.
+    ///
+    /// # Errors
+    ///
+    /// Report a legacy publication, incorrect boot fault or default, or an admitted wrapped payload.
+    fn slot_always_rejects_legacy_envelopes_and_current_envelope_legacy_payloads() -> Result<(), String> {
+        let mut slot = ConfigSlot::new();
+        for bytes in [
+            include_bytes!("fixtures/v1-default.eav").as_slice(),
+            include_bytes!("fixtures/v2-default.eav").as_slice(),
+            include_bytes!("fixtures/v3-default.eav").as_slice(),
+            include_bytes!("fixtures/v4-default.eav").as_slice(),
+            include_bytes!("fixtures/v5-default.eav").as_slice(),
+            include_bytes!("fixtures/v6-default.eav").as_slice(),
+        ] {
+            let loaded = slot.load_at_boot(bytes);
+            check_eq!(loaded.fault, Some(ConfigError::Version));
+            check_eq!(loaded.config, validate(default_config()).checked()?);
+            let current = envelope(bytes.get(HEADER_BYTES..).checked()?)?;
+            check!(decode(&current).is_err());
+            assert_same(&mut slot, &current)?;
+        }
+        Ok(())
+    }
+    #[test]
+    /// Republication allocates a new cache identity; clones preserve identity and serialized bytes remain equal.
+    ///
+    /// # Errors
+    ///
+    /// Report reused publication keys, a changed clone identity, or different wire bytes.
+    fn publications_have_distinct_runtime_identity_but_equal_wire_content() -> Result<(), String> {
+        let mut slot = ConfigSlot::new();
+        let first = slot.load_at_boot(b"").config.clone();
+        let second = &slot.load_at_boot(b"").config;
+        check_eq!(first, *second);
+        check_eq!(first.cache_identity_status(), CacheIdentityStatus::Tracked);
+        check!(
+            first.cache_identity() != second.cache_identity(),
+            "republication must issue a distinct cache identity"
+        );
+        let cloned = first.clone();
+        check_eq!(first.cache_identity(), cloned.cache_identity());
+        check_eq!(cloned, first);
+        let mut left = vec![0_u8; MAX_FILE_BYTES];
+        let mut right = vec![0_u8; MAX_FILE_BYTES];
+        check_eq!(
+            encode(&first, &mut left).checked()?,
+            encode(second, &mut right).checked()?
+        );
+        Ok(())
+    }
+
+    #[test]
+    /// Late advanced/history/LED failures cannot retain earlier custom fields in a fallback publication.
+    ///
+    /// # Errors
+    ///
+    /// Report a late-field admission, partial fallback or failure to reject the malformed payload.
+    fn late_advanced_decode_and_validation_failures_replace_all_slot_fields() -> Result<(), String> {
+        let mut slot = ConfigSlot::new();
+        let mut custom = customized()?;
+        custom.history_seconds = [900; 8];
+        custom.reduced_motion = true;
+        custom.led.normal.period_ms = 9999;
+        custom.led.backlight_off = true;
+        let good = raw(&custom)?;
+        for mutation in 0_u8..4 {
+            check_eq!(slot.load_at_boot(&good).fault, None);
+            let mut bad = custom.clone();
+            match mutation {
+                0 => bad.widgets.get_mut(7).checked()?.advanced.smoothing_ms = 49,
+                1 => bad.widgets.get_mut(7).checked()?.warning.advanced.snooze_s = 4,
+                2 => bad.history_seconds[7] = 901,
+                _ => bad.led.warning.on_percent = 99,
+            }
+            let bytes = raw(&bad)?;
+            check!(matches!(decode(&bytes), Err(ConfigError::Validation(_))));
+            assert_same(&mut slot, &bytes)?;
+        }
+        let mut payload = good.get(HEADER_BYTES..).checked()?.to_vec();
+        *payload.last_mut().checked()? = 255;
+        let malformed = envelope(&payload)?;
+        check_eq!(decode(&malformed), Err(ConfigError::Payload));
+        assert_same(&mut slot, &malformed)?;
+        Ok(())
+    }
 }

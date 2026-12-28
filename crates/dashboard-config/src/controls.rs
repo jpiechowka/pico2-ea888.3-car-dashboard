@@ -1,7 +1,27 @@
 //! Compact physical control bindings and their independent validation.
+//!
+//! # Examples
+//!
+//! ```
+//! use dashboard_config::{ControlMap, validate_controls};
+//! assert_eq!(
+//!     validate_controls(&ControlMap::default()),
+//!     Ok(()),
+//!     "all onboard routes"
+//! );
+//! ```
+use core::fmt::{self, Debug, Formatter};
+
 use serde::{Deserialize, Serialize};
 
 /// Stable three-screen control-map order; dashboard view selection is a separate state.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::controls::ControlPage;
+/// assert_eq!(ControlPage::default(), ControlPage::Dashboard, "boot page");
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ControlPage {
     #[default]
@@ -17,6 +37,15 @@ impl ControlPage {
     pub const ALL: [Self; 3] = [Self::Dashboard, Self::Debug, Self::Logs];
 
     /// Return the fixed screen name used by controls/editor diagnostics.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::controls::ControlPage;
+    /// assert_eq!(ControlPage::Debug.label(), "Debug", "diagnostic page");
+    /// ```
+    #[inline]
+    #[must_use = "use the display name for this screen"]
     pub const fn label(self) -> &'static str {
         match self {
             Self::Dashboard => "Dashboard",
@@ -26,9 +55,37 @@ impl ControlPage {
     }
 
     /// Return the index in the three-element screen-binding array.
-    pub const fn index(self) -> usize { self as usize }
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::controls::ControlPage;
+    /// assert_eq!(ControlPage::Logs.index(), 2, "third binding set");
+    /// ```
+    #[inline]
+    #[must_use = "index the screen bindings with this position"]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Dashboard => 0,
+            Self::Debug => 1,
+            Self::Logs => 2,
+        }
+    }
 
     /// Return the next screen, wrapping Logs to Dashboard.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::controls::ControlPage;
+    /// assert_eq!(
+    ///     ControlPage::Logs.next(),
+    ///     ControlPage::Dashboard,
+    ///     "forward wrap"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "apply the returned destination to advance"]
     pub const fn next(self) -> Self {
         match self {
             Self::Dashboard => Self::Debug,
@@ -38,6 +95,19 @@ impl ControlPage {
     }
 
     /// Return the previous screen, wrapping Dashboard to Logs.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::controls::ControlPage;
+    /// assert_eq!(
+    ///     ControlPage::Dashboard.previous(),
+    ///     ControlPage::Logs,
+    ///     "reverse wrap"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "apply the returned destination to go back"]
     pub const fn previous(self) -> Self {
         match self {
             Self::Dashboard => Self::Logs,
@@ -47,40 +117,121 @@ impl ControlPage {
     }
 
     /// Return the next screen; retained compatibility name for the three-screen cycle.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::controls::ControlPage;
+    /// assert_eq!(
+    ///     ControlPage::Dashboard.toggle(),
+    ///     ControlPage::Debug,
+    ///     "first transition"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "the screen cycle returns a destination without switching pages"]
     pub const fn toggle(self) -> Self { self.next() }
 }
 
 /// Physical PIM715 button identity, preserved across screen mounting changes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::controls::ButtonId;
+/// assert_eq!(
+///     ButtonId::ALL.map(ButtonId::label),
+///     ["A", "B", "X", "Y"],
+///     "board order"
+/// );
+/// ```
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ButtonId {
     /// Board A button; index zero.
-    A,
+    #[serde(rename = "A")]
+    AGp12,
     /// Board B button; index one.
-    B,
+    #[serde(rename = "B")]
+    BGp13,
     /// Board X button; index two.
-    X,
+    #[serde(rename = "X")]
+    XGp14,
     /// Board Y button; its two-second recovery hold is not remappable.
-    Y,
+    #[serde(rename = "Y")]
+    YGp15,
 }
 impl ButtonId {
     /// Stable physical-button array order.
-    pub const ALL: [Self; 4] = [Self::A, Self::B, Self::X, Self::Y];
+    pub const ALL: [Self; 4] = [Self::AGp12, Self::BGp13, Self::XGp14, Self::YGp15];
 
     /// Return the printed physical button label.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::controls::ButtonId;
+    /// assert_eq!(ButtonId::YGp15.label(), "Y", "protected button marking");
+    /// ```
+    #[inline]
+    #[must_use = "display the original board marking"]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::A => "A",
-            Self::B => "B",
-            Self::X => "X",
-            Self::Y => "Y",
+            Self::AGp12 => "A",
+            Self::BGp13 => "B",
+            Self::XGp14 => "X",
+            Self::YGp15 => "Y",
         }
     }
 
     /// Return the zero-based index in four-element button-binding arrays.
-    pub const fn index(self) -> usize { self as usize }
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::controls::ButtonId;
+    /// assert_eq!(ButtonId::XGp14.index(), 2, "third onboard button");
+    /// ```
+    #[inline]
+    #[must_use = "index the onboard button bindings with this position"]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::AGp12 => 0,
+            Self::BGp13 => 1,
+            Self::XGp14 => 2,
+            Self::YGp15 => 3,
+        }
+    }
+}
+
+impl Debug for ButtonId {
+    /// Writes the stable board label to `f`, preserving historical diagnostics.
+    ///
+    /// # Errors
+    /// Returns an error when the formatting sink refuses the label.
+    ///
+    /// The board label, fuel spelling and unpublished progress summaries are checked in
+    /// [`diagnostic_identifiers_and_decoder_progress_remain_visible`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/src/lib.rs).
+    #[inline]
+    fn fmt(
+        &self,
+        f: &mut Formatter<'_>,
+    ) -> fmt::Result {
+        f.write_str(self.label())
+    }
 }
 
 /// Closed semantic input actions; screen compatibility is validated independently of gesture timing.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::controls::{ControlAction, ControlPage};
+/// assert_eq!(
+///     ControlAction::Dashboard.destination(ControlPage::Debug),
+///     Some(ControlPage::Dashboard),
+///     "explicit return"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ControlAction {
     /// No remappable action; reserved Y recovery still operates.
@@ -147,6 +298,19 @@ impl ControlAction {
     ];
 
     /// Return the fixed action-picker label.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::controls::ControlAction;
+    /// assert_eq!(
+    ///     ControlAction::NextView.label(),
+    ///     "Next view",
+    ///     "editor wording"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "use the action label in the binding editor"]
     pub const fn label(self) -> &'static str {
         match self {
             Self::None => "No action",
@@ -172,6 +336,22 @@ impl ControlAction {
     }
 
     /// Return whether this action is compatible with `page`; does not check reachability.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::controls::{ControlAction, ControlPage};
+    /// assert!(
+    ///     ControlAction::ScrollOlder.allowed_on(ControlPage::Logs),
+    ///     "history navigation"
+    /// );
+    /// assert!(
+    ///     !ControlAction::ScrollOlder.allowed_on(ControlPage::Dashboard),
+    ///     "not a dashboard command"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "reject actions incompatible with the screen"]
     pub const fn allowed_on(
         self,
         page: ControlPage,
@@ -192,6 +372,24 @@ impl ControlAction {
 
     /// Return the screen reached from `page` by a navigation action, else `None`.
     /// Pure mapping only; execution and recovery brightness policy are separate.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::controls::{ControlAction, ControlPage};
+    /// assert_eq!(
+    ///     ControlAction::NextScreen.destination(ControlPage::Debug),
+    ///     Some(ControlPage::Logs),
+    ///     "screen switch"
+    /// );
+    /// assert_eq!(
+    ///     ControlAction::NextView.destination(ControlPage::Dashboard),
+    ///     None,
+    ///     "view changes stay on screen"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "apply the destination only for a screen transition"]
     pub const fn destination(
         self,
         page: ControlPage,
@@ -202,12 +400,35 @@ impl ControlAction {
             Self::Dashboard => Some(ControlPage::Dashboard),
             Self::Debug => Some(ControlPage::Debug),
             Self::Logs => Some(ControlPage::Logs),
-            _ => None,
+            Self::None
+            | Self::NextView
+            | Self::PreviousView
+            | Self::ToggleBoostUnits
+            | Self::CycleFps
+            | Self::ResetStatistics
+            | Self::CycleBrightness
+            | Self::ToggleBacklight
+            | Self::BrightnessUp
+            | Self::BrightnessDown
+            | Self::ScrollOlder
+            | Self::ScrollNewer
+            | Self::LogsLive
+            | Self::AcknowledgeWarnings => None,
         }
     }
 }
 
 /// Meaning of encoder rotation; direction/detent filtering is handled by runtime input adapters.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::controls::{ControlPage, RotationAction};
+/// assert!(
+///     !RotationAction::Brightness.allowed_on(ControlPage::Logs),
+///     "brightness is a debug control"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RotationAction {
     /// Ignore encoder rotation on this screen.
@@ -224,6 +445,19 @@ impl RotationAction {
     pub const ALL: [Self; 4] = [Self::None, Self::Views, Self::Brightness, Self::Logs];
 
     /// Return the fixed human-readable rotation-action label.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::controls::RotationAction;
+    /// assert_eq!(
+    ///     RotationAction::Views.label(),
+    ///     "Select views",
+    ///     "editor description"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "use this label for the rotation choice"]
     pub const fn label(self) -> &'static str {
         match self {
             Self::None => "No action",
@@ -234,6 +468,22 @@ impl RotationAction {
     }
 
     /// Return whether this rotation action is compatible with `page`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::controls::{ControlPage, RotationAction};
+    /// assert!(
+    ///     RotationAction::Views.allowed_on(ControlPage::Dashboard),
+    ///     "select a view"
+    /// );
+    /// assert!(
+    ///     !RotationAction::Views.allowed_on(ControlPage::Debug),
+    ///     "no views on Debug"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "reject rotation modes incompatible with the screen"]
     pub const fn allowed_on(
         self,
         page: ControlPage,
@@ -248,6 +498,19 @@ impl RotationAction {
 }
 
 /// Tap/hold actions for one physical button; runtime suppresses tap after a fired hold.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::controls::{ButtonBinding, ControlAction, ControlMap};
+/// let [dashboard, _, _] = ControlMap::default().screens;
+/// let [_, _, _, recovery]: [ButtonBinding; 4] = dashboard.buttons;
+/// assert_eq!(
+///     recovery.hold,
+///     ControlAction::None,
+///     "Y hold remains reserved"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ButtonBinding {
@@ -257,6 +520,18 @@ pub struct ButtonBinding {
     pub hold: ControlAction,
 }
 /// Binding set for one screen, independent of panel mounting.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::controls::{ControlMap, RotationAction, ScreenBindings};
+/// let [dashboard, _, _]: [ScreenBindings; 3] = ControlMap::default().screens;
+/// assert_eq!(
+///     dashboard.encoder_rotation,
+///     RotationAction::Views,
+///     "dashboard encoder mapping"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScreenBindings {
@@ -268,6 +543,17 @@ pub struct ScreenBindings {
     pub encoder_click: ControlAction,
 }
 /// Complete input map; admission ensures every screen and view navigation remain reachable onboard.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::controls::ControlMap;
+/// assert_eq!(
+///     ControlMap::default().hold_ms,
+///     800,
+///     "default remappable hold duration"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ControlMap {
@@ -278,8 +564,27 @@ pub struct ControlMap {
 }
 impl Default for ControlMap {
     /// Return 800 ms holds and the complete default onboard/encoder map with reserved Y recovery.
+    ///
+    /// The default 800 ms hold and every gesture are checked in
+    /// [`defaults_match_reviewed_onboard_and_encoder_table`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/controls.rs).
+    #[inline]
     fn default() -> Self {
-        use ControlAction::*;
+        use ControlAction::{
+            BrightnessDown,
+            BrightnessUp,
+            CycleBrightness,
+            CycleFps,
+            LogsLive,
+            NextScreen,
+            NextView,
+            None,
+            PreviousView,
+            ResetStatistics,
+            ScrollNewer,
+            ScrollOlder,
+            ToggleBacklight,
+            ToggleBoostUnits,
+        };
         /// Return a physical binding from `tap` and `hold` without compatibility validation.
         const fn binding(
             tap: ControlAction,
@@ -326,6 +631,21 @@ impl Default for ControlMap {
 }
 
 /// Specific control-map admission failure with enough coordinates for editor repair.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::controls::{ControlError, ControlMap, validate_controls};
+/// let map = ControlMap {
+///     hold_ms: 399,
+///     ..ControlMap::default()
+/// };
+/// assert_eq!(
+///     validate_controls(&map),
+///     Err(ControlError::HoldDuration),
+///     "below 400 milliseconds"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ControlError {
     /// Hold threshold lies outside 400..=1,500 ms.
@@ -363,82 +683,116 @@ pub enum ControlError {
     MissingViewNavigation,
 }
 
-/// Return success for valid `map`, else the first timing/binding/reachability failure.
-/// No state changes or input events occur; ordering matches the internal multi-error visitor.
-pub fn validate_controls(map: &ControlMap) -> Result<(), ControlError> {
-    let mut first = None;
-    let _ = visit_controls(map, |error| {
-        first = Some(error);
-        core::ops::ControlFlow::Break(())
-    });
-    first.map_or(Ok(()), Err)
-}
+pub use self::validation::*;
 
-/// Traverse `map`, reporting independent errors through `emit` until it requests break.
-/// Returns `Continue(())` after all checks. Reachability uses onboard buttons plus
-/// immutable recovery edges, deliberately excluding the optional encoder. Three bounded
-/// graph passes cover all screens; view navigation must be assigned on Dashboard itself.
-pub(crate) fn visit_controls(
-    map: &ControlMap,
-    mut emit: impl FnMut(ControlError) -> core::ops::ControlFlow<()>,
-) -> core::ops::ControlFlow<()> {
-    if !(400..=1500).contains(&map.hold_ms) {
-        emit(ControlError::HoldDuration)?;
-    }
-    for page in ControlPage::ALL {
-        let screen = &map.screens[page.index()];
-        if screen.buttons[ButtonId::Y.index()].hold != ControlAction::None {
-            emit(ControlError::ReservedRecovery { page })?;
+/// Shared controls admission for first-error callers and the full diagnostic visitor.
+mod validation {
+    use core::ops::ControlFlow;
+
+    use super::{ButtonId, ControlAction, ControlError, ControlMap, ControlPage};
+
+    /// Return success for valid `map`, else the first timing/binding/reachability failure.
+    /// No state changes or input events occur; ordering matches the internal multi-error visitor.
+    ///
+    /// # Errors
+    /// Returns the first timing, binding or navigation error in traversal order.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::controls::{ControlError, ControlMap, validate_controls};
+    /// let mut map = ControlMap::default();
+    /// assert_eq!(
+    ///     validate_controls(&map),
+    ///     Ok(()),
+    ///     "all default routes reachable"
+    /// );
+    /// map.hold_ms = 1501;
+    /// assert_eq!(
+    ///     validate_controls(&map),
+    ///     Err(ControlError::HoldDuration),
+    ///     "above 1500 ms"
+    /// );
+    /// ```
+    #[inline]
+    pub fn validate_controls(map: &ControlMap) -> Result<(), ControlError> {
+        match map.visit_controls(ControlFlow::Break) {
+            ControlFlow::Break(error) => Err(error),
+            ControlFlow::Continue(()) => Ok(()),
         }
-        for button in ButtonId::ALL {
-            let binding = screen.buttons[button.index()];
-            for (action, hold) in [(binding.tap, false), (binding.hold, true)] {
-                if !action.allowed_on(page) {
-                    emit(ControlError::IncompatibleButton { page, button, hold })?;
+    }
+
+    impl ControlMap {
+        /// Traverse this map, reporting independent errors through `emit` until it requests break.
+        ///
+        /// Returns `Continue(())` after all checks. Reachability uses onboard buttons plus
+        /// immutable recovery edges, deliberately excluding the optional encoder. Three bounded
+        /// graph passes cover all screens; view navigation must be assigned on Dashboard itself.
+        ///
+        /// A missing onboard view route is rejected in
+        /// [`onboard_routes_and_wrapped_view_fallback_are_required`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/controls.rs).
+        pub(crate) fn visit_controls<Stop, Emit>(
+            &self,
+            mut emit: Emit,
+        ) -> ControlFlow<Stop>
+        where
+            Emit: FnMut(ControlError) -> ControlFlow<Stop>,
+        {
+            if !(400..=1500).contains(&self.hold_ms) {
+                emit(ControlError::HoldDuration)?;
+            }
+            for (page, screen) in ControlPage::ALL.into_iter().zip(&self.screens) {
+                let [_, _, _, recovery] = screen.buttons;
+                if recovery.hold != ControlAction::None {
+                    emit(ControlError::ReservedRecovery { page })?;
+                }
+                for (button, binding) in ButtonId::ALL.into_iter().zip(screen.buttons) {
+                    for (action, hold) in [(binding.tap, false), (binding.hold, true)] {
+                        if !action.allowed_on(page) {
+                            emit(ControlError::IncompatibleButton { page, button, hold })?;
+                        }
+                    }
+                }
+                if !screen.encoder_click.allowed_on(page) {
+                    emit(ControlError::IncompatibleEncoderClick { page })?;
+                }
+                if !screen.encoder_rotation.allowed_on(page) {
+                    emit(ControlError::IncompatibleEncoderRotation { page })?;
                 }
             }
-        }
-        if !screen.encoder_click.allowed_on(page) {
-            emit(ControlError::IncompatibleEncoderClick { page })?;
-        }
-        if !screen.encoder_rotation.allowed_on(page) {
-            emit(ControlError::IncompatibleEncoderRotation { page })?;
-        }
-    }
-    // Every page has an immutable Y recovery edge back to Dashboard.
-    let mut edges = [1u8 << ControlPage::Dashboard.index(); 3];
-    for page in ControlPage::ALL {
-        for binding in map.screens[page.index()].buttons {
-            for action in [binding.tap, binding.hold] {
-                if let Some(destination) = action.destination(page) {
-                    edges[page.index()] |= 1 << destination.index();
+            // Every page has an immutable Y recovery edge back to Dashboard.
+            let mut edges = [1_u8 << ControlPage::Dashboard.index(); 3];
+            for ((page, screen), edge) in ControlPage::ALL.into_iter().zip(&self.screens).zip(&mut edges) {
+                for binding in screen.buttons {
+                    for action in [binding.tap, binding.hold] {
+                        if let Some(destination) = action.destination(page) {
+                            *edge |= 1 << destination.index();
+                        }
+                    }
                 }
             }
-        }
-    }
-    let mut reachable = 1u8 << ControlPage::Dashboard.index();
-    for _ in 0..3 {
-        for page in ControlPage::ALL {
-            if reachable & (1 << page.index()) != 0 {
-                reachable |= edges[page.index()];
+            let mut reachable = 1_u8 << ControlPage::Dashboard.index();
+            for _ in ControlPage::ALL {
+                for (page, edge) in ControlPage::ALL.into_iter().zip(edges) {
+                    if reachable & (1 << page.index()) != 0 {
+                        reachable |= edge;
+                    }
+                }
             }
+            for page in ControlPage::ALL {
+                if reachable & (1 << page.index()) == 0 {
+                    emit(ControlError::UnreachableScreen { page })?;
+                }
+            }
+            let [dashboard, _, _] = self.screens;
+            if !dashboard.buttons.iter().any(|binding| {
+                [binding.tap, binding.hold]
+                    .iter()
+                    .any(|action| matches!(action, ControlAction::NextView | ControlAction::PreviousView))
+            }) {
+                emit(ControlError::MissingViewNavigation)?;
+            }
+            ControlFlow::Continue(())
         }
     }
-    for page in ControlPage::ALL {
-        if reachable & (1 << page.index()) == 0 {
-            emit(ControlError::UnreachableScreen { page })?;
-        }
-    }
-    if !map.screens[ControlPage::Dashboard.index()]
-        .buttons
-        .iter()
-        .any(|binding| {
-            [binding.tap, binding.hold]
-                .iter()
-                .any(|action| matches!(action, ControlAction::NextView | ControlAction::PreviousView))
-        })
-    {
-        emit(ControlError::MissingViewNavigation)?;
-    }
-    core::ops::ControlFlow::Continue(())
 }

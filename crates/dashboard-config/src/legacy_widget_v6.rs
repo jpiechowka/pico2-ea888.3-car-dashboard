@@ -2,38 +2,54 @@
 use heapless::String;
 use serde::{Deserialize, Serialize};
 
-use crate::*;
+use crate::{
+    AdvancedDisplay,
+    Band,
+    Channel,
+    ConfigError,
+    DisplayOptions,
+    Gauge,
+    MAX_WIDGETS,
+    PeakSelection,
+    Placement,
+    Readout,
+    ReferenceMode,
+    Secondary,
+    WarningSettings,
+    Widget,
+    WidgetColors,
+};
 
 /// One channel presentation and warning rule, placed within its referenced view.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct LegacyWidget {
+pub(super) struct LegacyWidget {
     /// Unique nonzero identifier across every view.
-    pub id: u16,
+    id: u16,
     /// Existing view ID; not an array index.
-    pub view: u8,
+    view: u8,
     /// Shared measurement channel; multiple widgets may present the same sample.
-    pub channel: Channel,
+    channel: Channel,
     /// Logical cell position and span; 2×1 remains horizontal in portrait.
-    pub placement: Placement,
+    placement: Placement,
     /// Printable nonblank label; admission allows twelve bytes per spanned column.
-    pub label: String<24>,
+    label: String<24>,
     /// Numeric precision and optional graph/statistic visibility.
-    pub display: DisplayOptions,
+    display: DisplayOptions,
     /// Raw-sample warning rule, independent of presentation smoothing.
-    pub warning: WarningSettings,
+    warning: WarningSettings,
     /// Gauge shape and canonical range; not an engine operating-limit recommendation.
-    pub gauge: Gauge,
+    gauge: Gauge,
     /// Per-role RGB565 colors with required pairwise contrast.
-    pub colors: WidgetColors,
+    colors: WidgetColors,
     /// Readout units, timing, peak/reference and bounded gauge-band presentation.
-    pub advanced: LegacyAdvancedDisplay,
+    advanced: LegacyAdvancedDisplay,
 }
 
 /// Display units only; validation rejects combinations incompatible with the measurement channel.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum LegacyReadout {
+enum LegacyReadout {
     /// Temperature in degrees Celsius.
     Celsius,
     /// Temperature converted to degrees Fahrenheit.
@@ -59,7 +75,7 @@ pub(crate) enum LegacyReadout {
 /// Historical eight-field display wire order, independent of current readout variants.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct LegacyAdvancedDisplay {
+struct LegacyAdvancedDisplay {
     /// At most three retained bands, with finite canonical endpoints validated after migration.
     bands: heapless::Vec<Band, 3>,
     /// Finite canonical reference; manual mode additionally requires its scalar domain.
@@ -81,10 +97,17 @@ pub(crate) struct LegacyAdvancedDisplay {
 impl LegacyWidget {
     /// Return the current widget by consuming the frozen widget, preserving every
     /// scalar field and mapping closed readout variants.
-    /// The band-copy assertion cannot fail while both reviewed capacities remain three.
-    pub(crate) fn upgrade(self) -> Widget {
+    ///
+    /// # Errors
+    ///
+    /// Propagate a band capacity mismatch if the current model ever cannot
+    /// retain all three historical bands.
+    ///
+    /// The last scalar-only schema retains its contents and has canonical output in
+    /// [`frozen_schema_six_preserves_every_field_and_canonical_output`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/legacy_v6.rs).
+    pub(super) fn upgrade(self) -> Result<Widget, ConfigError> {
         let old = self.advanced;
-        let mut advanced = AdvancedDisplay::for_channel(self.channel, self.display.afr);
+        let mut advanced = AdvancedDisplay::for_channel(self.channel, self.display.afr.enabled());
         advanced.reference = old.reference;
         advanced.smoothing_ms = old.smoothing_ms;
         advanced.peak_hold_ms = old.peak_hold_ms;
@@ -103,8 +126,8 @@ impl LegacyWidget {
         advanced.secondary = old.secondary;
         advanced.peak_mode = old.peak_mode;
         advanced.reference_mode = old.reference_mode;
-        advanced.set_bands(&old.bands).expect("frozen three-band capacity");
-        Widget {
+        advanced.set_bands(&old.bands).map_err(ConfigError::Validation)?;
+        Ok(Widget {
             id: self.id,
             view: self.view,
             channel: self.channel.into(),
@@ -115,48 +138,28 @@ impl LegacyWidget {
             gauge: self.gauge,
             colors: self.colors,
             advanced,
-        }
+        })
     }
 }
 
 /// Return upgraded `widgets` without dropping or reordering entries; input and
 /// output capacities are identical.
-pub(crate) fn upgrade_widgets(widgets: heapless::Vec<LegacyWidget, MAX_WIDGETS>) -> heapless::Vec<Widget, MAX_WIDGETS> {
-    widgets.into_iter().map(LegacyWidget::upgrade).collect()
-}
-
-#[cfg(test)]
-mod tests {
-    //! Frozen widget wire boundaries reject schema-seven group tags before migration.
-
-    use super::*;
-
-    #[test]
-    /// Historical advanced widgets reject every group readout/channel binary tag before upgrade.
-    fn new_tags_cannot_enter_the_frozen_wire_boundary() {
-        let placement = Placement {
-            column: 0,
-            row: 0,
-            span: Span::OneByOne,
-        };
-        let mut buffer = [0; 1024];
-        let scalar = default_widget(Channel::Oil, 1, 1, placement);
-        let bytes = postcard::to_slice(&scalar, &mut buffer).unwrap();
-        // The current widget appends the schema-seven popup selector; frozen bytes stop before it.
-        let frozen: LegacyWidget = postcard::from_bytes(&bytes[..bytes.len() - 1]).unwrap();
-        assert_eq!(frozen.upgrade(), scalar);
-        for readout in [
-            Readout::IgnitionNumeric,
-            Readout::IgnitionStatus,
-            Readout::IgnitionStatusAndNumber,
-        ] {
-            let mut candidate = scalar.clone();
-            candidate.advanced.readout = readout;
-            let bytes = postcard::to_slice(&candidate, &mut buffer).unwrap();
-            assert!(postcard::from_bytes::<LegacyWidget>(bytes).is_err());
-        }
-        let group = default_ignition_widget(1, 1, placement);
-        let bytes = postcard::to_slice(&group, &mut buffer).unwrap();
-        assert!(postcard::from_bytes::<LegacyWidget>(bytes).is_err());
+///
+/// # Errors
+///
+/// A failed band conversion or insufficient slot capacity rejects the
+/// complete list. No partial collection escapes.
+///
+/// The last scalar-only schema retains its contents and has canonical output in
+/// [`frozen_schema_six_preserves_every_field_and_canonical_output`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/legacy_v6.rs).
+pub(super) fn upgrade_widgets(
+    widgets: heapless::Vec<LegacyWidget, MAX_WIDGETS>
+) -> Result<heapless::Vec<Widget, MAX_WIDGETS>, ConfigError> {
+    let mut upgraded = heapless::Vec::new();
+    for widget in widgets {
+        upgraded
+            .push(widget.upgrade()?)
+            .map_err(|_widget| ConfigError::Payload)?;
     }
+    Ok(upgraded)
 }
