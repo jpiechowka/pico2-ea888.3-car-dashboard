@@ -7,10 +7,14 @@ leave the accepted document and its history unchanged.
 
 Rust callers use `Editor::try_default()` and propagate initialization errors.
 Each editor needs a unique identity for asynchronous completion checks.
-If the page exhausts the counter, Studio stops before installing callbacks
+Both restore paths validate the saved selection before claiming an identity.
+If initial setup exhausts the counter, Studio stops before installing callbacks
 and asks for a reload. Invalid built-in defaults also stop startup. Neither
 case writes a replacement draft. A malformed stored draft still opens the
 validated default with its recovery notice when initialization is possible.
+If a later IndexedDB restore exhausts the counter, Studio retains current edits
+and saved bytes, blocks queued replacement and recommends exporting edits
+before reloading.
 
 `JsonDraft::state()` borrows the current candidate and validation report.
 Release that borrow before editing. Unparsed text, syntax errors and a parsed
@@ -94,9 +98,10 @@ otherwise-equal imports rather than lost through floating-point equality.
 
 Native contracts cover these transitions, all spans/display/fuel
 options, every catalogue definition and route, strict malformed/oversized
-imports, storage failures and binary equality after round trips. Strict Clippy,
-formatting and the Wasm target also pass. Browser event binding and actual
-storage behavior are verified separately in the browser stage.
+imports, storage failures and binary equality after round trips. The
+[Windows review](../validation/strict-nightly-2026-12-27.md#windows-root-and-image-recheck)
+records native, Wasm and browser checks separately. Studio Clippy still
+reports four duplicate dependencies on both native and Wasm targets.
 
 JSON parsing enables Serde's direct f32 rounding. Raw decimal input, imported
 JSON and restored drafts therefore produce the same device bytes even around

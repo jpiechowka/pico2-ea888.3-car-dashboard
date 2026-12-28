@@ -3984,11 +3984,8 @@ impl Editor {
         {
             return Err(EditorError::Project(ProjectError::Profile));
         }
-        let mut editor = Self::new(restored.config().clone())?;
+        let mut editor = Self::restore_selection(&restored, selection, &NEXT_EDITOR)?;
         editor.accepted.startup = envelope.startup;
-        check_selection(editor.preview().config(), selection)?;
-        editor.accepted.selection = selection;
-        editor.saved_revision = Some(editor.revision);
         Ok(editor)
     }
 
@@ -4067,15 +4064,31 @@ impl Editor {
         {
             return Err(EditorError::Project(ProjectError::Integrity));
         }
-        let mut editor = Self::new(dashboard.config().clone())?;
         let selection = Selection {
             view: saved.selected_view,
             widget: saved.selected_widget,
         };
-        check_selection(editor.preview().config(), selection)?;
-        editor.accepted.selection = selection;
+        let mut editor = Self::restore_selection(&dashboard, selection, &NEXT_EDITOR)?;
         editor.accepted.startup = project.profile();
         editor.accepted.artwork = project.into_artwork();
+        Ok(editor)
+    }
+
+    /// Return a fresh editor with saved `selection` in `dashboard` at revision zero.
+    /// Both restore paths use the process-wide `issuer`. A missing view consumes no identity.
+    /// See [`restore_checks_selection_before_consuming_the_last_owner`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
+    ///
+    /// # Errors
+    ///
+    /// Reject an invalid selection, validation failure or exhausted issuer without replacing the editor.
+    fn restore_selection(
+        dashboard: &ValidatedConfig,
+        selection: Selection,
+        issuer: &AtomicUsize,
+    ) -> Result<Self, EditorError> {
+        check_selection(dashboard.config(), selection)?;
+        let mut editor = Self::with_issuer(dashboard.config().clone(), issuer)?;
+        editor.accepted.selection = selection;
         editor.saved_revision = Some(editor.revision);
         Ok(editor)
     }
@@ -6268,6 +6281,41 @@ mod transaction_tests {
 
     use super::*;
     use crate::fixture_checks::{Checked as _, check, check_eq};
+
+    /// Returns success if an invalid saved view cannot claim the last editor identity.
+    ///
+    /// # Errors
+    ///
+    /// Report a missing validation failure, incorrect owner, or acceptance after exhaustion.
+    #[test]
+    fn restore_checks_selection_before_consuming_the_last_owner() -> Result<(), String> {
+        let issuer = AtomicUsize::new(usize::MAX.strict_sub(1));
+        let config = validate(default_config()).checked()?;
+        let valid = Selection {
+            view: config.config().boot_view,
+            widget: None,
+        };
+        let missing = (0..=u8::MAX)
+            .find(|id| config.config().views.iter().all(|view| view.id != *id))
+            .checked()?;
+        let invalid = Selection {
+            view: missing,
+            widget: None,
+        };
+        check!(
+            matches!(Editor::restore_selection(&config, invalid, &issuer), Err(EditorError::MissingView(id)) if id == missing)
+        );
+        check_eq!(issuer.load(Ordering::Relaxed), usize::MAX.strict_sub(1));
+        let last = Editor::restore_selection(&config, valid, &issuer).checked()?;
+        check_eq!(last.selection(), valid);
+        check_eq!(last.saved_revision, Some(last.revision()));
+        check!(matches!(
+            Editor::restore_selection(&config, valid, &issuer),
+            Err(EditorError::CounterExhausted)
+        ));
+        check!(last.export_binary().is_ok());
+        Ok(())
+    }
 
     /// Returns success when validation preserves the last available owner ID and exhaustion never reuses it.
     ///

@@ -247,7 +247,7 @@ pub struct DashboardSnapshot {
     cache_exhaustion: CacheExhaustionStatus,
     /// Unique run origin, absent after issuer exhaustion or on EMPTY.
     origin: Option<NonZeroU32>,
-    /// Checked publication revision; zero is sticky exhausted/untracked sentinel.
+    /// Transport revision. Zero means untracked here and is sticky only on an exhausted producer.
     publication: u64,
     /// Per-widget held raw extrema; producer ticking owns expiry.
     peaks: PeakSnapshot,
@@ -468,9 +468,11 @@ impl DashboardSnapshot {
         })
     }
 
-    /// Independent of measurement sequence and reset generation. None means
-    /// exhaustion: publish/accept conservatively forever, without ID reuse.
-    /// Returns the nonzero revision when available, including the final `u64::MAX` value.
+    /// Returns the nonzero revision through `u64::MAX`, independent of sample sequence and reset generation.
+    ///
+    /// `None` also covers [`Self::EMPTY`] and offline edits. [`Self::accept`] can restore a
+    /// tracked snapshot. Only an exhausted producer permanently stops issuing revisions.
+    /// Compare [`Self::publication_identity`] for deduplication because the revision alone lacks the origin.
     ///
     /// # Examples
     ///

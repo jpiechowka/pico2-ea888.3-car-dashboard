@@ -55,7 +55,8 @@ fn envelope(record: &JsValue) -> Result<Option<String>, JsValue> {
 }
 /// Starts initial complete-project restore for `ui` under the origin lock and one
 /// materialization lease. Publishes only if the captured editor stamp is unchanged
-/// and ready; corrupt/late records retain current edits and expose a replacement conflict.
+/// and ready. Corrupt or late records and owner exhaustion retain the current editor
+/// and block queued replacement. Exhaustion requests a reload without blaming stored data.
 /// Storage failure reports unavailability, marks initialization ready and may service a
 /// queued save. Disposed UI suppresses completion; persistent bytes are never repaired here.
 pub(super) fn restore(ui: Ui) {
@@ -82,7 +83,7 @@ pub(super) fn restore(ui: Ui) {
                 }
                 let project = dashboard_config_tools::project::Project::decode(&array.to_vec()).ok()?;
                 let project = originals::restore_locked(project, &record).await.ok()?;
-                Editor::from_prepared_project_saved(project, &text).ok()
+                Some(Editor::from_prepared_project_saved(project, &text))
             }
             .await;
             Ok((record, decoded))
@@ -98,7 +99,7 @@ pub(super) fn restore(ui: Ui) {
                     Ok(Some(text)) => {
                         ui.project_store.base.set(Some(text.clone()));
                         match decoded {
-                            Some(editor)
+                            Some(Ok(editor))
                                 if ui
                                     .editor
                                     .with_untracked(|e| e.stamp() == stamp && e.action_readiness().block.is_none()) =>
@@ -108,7 +109,7 @@ pub(super) fn restore(ui: Ui) {
                                 ui.notice
                                     .set("Complete Studio project restored from this browser.".into());
                             }
-                            Some(_) => {
+                            Some(Ok(_)) => {
                                 conflict = true;
                                 ui.notice.set(
                                     "A saved project is available, but you already started editing. Current edits \
@@ -116,7 +117,15 @@ pub(super) fn restore(ui: Ui) {
                                         .into(),
                                 );
                             }
-                            None => {
+                            Some(Err(EditorError::CounterExhausted)) => {
+                                conflict = true;
+                                ui.notice.set(
+                                    "Studio ran out of editor identities. Export current edits and reload to restore \
+                                     the saved project."
+                                        .into(),
+                                );
+                            }
+                            Some(Err(_)) | None => {
                                 conflict = true;
                                 ui.notice.set(
                                     "Saved complete project is invalid. Current document and stored bytes were kept; \
