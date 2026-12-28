@@ -42,8 +42,8 @@ use dashboard_config::{SourceResolution, ValidatedConfig, resolve_source};
 
 use crate::alarms::{Alerts, Context, Inputs, RuleAlerts, RuleEngineState, RuleIndex, Status, demo_contexts_for};
 use crate::cache_diagnostics::{CacheExhaustionCause, CacheExhaustionStatus};
+use crate::cylinders::{Cylinder, IgnitionSample, IgnitionSnapshot, valid_degrees};
 use crate::extrema::valid_sample;
-use crate::ignition::{Cylinder, IgnitionSample, IgnitionSnapshot, valid_degrees};
 use crate::peak_hold::{PeakHolds, PeakSnapshot};
 pub use crate::samples::SensorId;
 use crate::samples::{DataMode, Quality, Sample, SampleError, SampleMeta, Source};
@@ -2344,9 +2344,9 @@ mod cache_tests {
     use crate::ble::session::fixture_rejections::Rejected as _;
     use crate::cache_diagnostics::CacheExhaustionSeen;
     use crate::colors::BLACK;
-    use crate::dashboard::{DashboardCache, DashboardScene};
     use crate::display::{FrameBuffer, St7789Renderer};
-    use crate::render::FpsMode;
+    use crate::instrument_panel::{DashboardCache, DashboardScene};
+    use crate::redraw::FpsMode;
     use crate::vehicle_status::VehicleStatus;
 
     /// Compare the shared bank to the standalone policy through activation,

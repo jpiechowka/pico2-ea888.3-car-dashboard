@@ -35,7 +35,7 @@ use crate::backlight::Brightness;
 use crate::configured_scene::target_geometry;
 use crate::controls::navigation_hint;
 use crate::diagnostic_values::{rate_text, work_text};
-use crate::display::telemetry::FrameTrace;
+use crate::display::timing::FrameTrace;
 use crate::ui::{BLACK, GREEN, LABEL_FONT, WHITE, YELLOW};
 
 /// None is unavailable, not a measured zero. CPU frequencies are exact Hz

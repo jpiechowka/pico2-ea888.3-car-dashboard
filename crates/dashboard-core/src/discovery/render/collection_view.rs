@@ -2,7 +2,7 @@
 use super::{EvidenceLines, hex};
 use crate::ble::canyonero::CleanupOutcome;
 use crate::ble::canyonero::collection::{Command, Error, EvidenceKind, ReadStatus, SendState};
-use crate::discovery::capture::TerminalRef;
+use crate::discovery::archive::TerminalRef;
 use crate::discovery::collection::{RowRef, Summary};
 
 /// Appends collection `metadata` to `emit`. All times are boot-relative milliseconds.

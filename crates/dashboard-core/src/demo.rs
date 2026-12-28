@@ -17,7 +17,7 @@
 //! ```
 use num_traits::ToPrimitive as _;
 
-use crate::ignition::Cylinder;
+use crate::cylinders::Cylinder;
 
 /// Returns synthetic values at `elapsed_ms` milliseconds since the demo origin,
 /// in sensor order: boost bar, oil/coolant/DSG/IAT/EGT degrees Celsius, battery
@@ -119,7 +119,7 @@ pub fn ignition_values(elapsed_ms: u64) -> [f32; 4] {
 /// Check wrap and waveform boundaries without comparing approximate sines for equality.
 mod tests {
     use super::{ignition_values, values};
-    use crate::ignition::Cylinder;
+    use crate::cylinders::Cylinder;
     use crate::samples::SensorId;
     /// Reduction at the longest uptime retains each canonical lane. The
     /// first cylinder starts retard with a negative signed zero.

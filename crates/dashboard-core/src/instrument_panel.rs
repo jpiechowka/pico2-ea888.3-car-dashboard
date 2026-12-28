@@ -49,10 +49,10 @@ use crate::alarms::{Alerts, RuleIndex};
 use crate::backlight::Brightness;
 use crate::config::{COL_WIDTH, HEADER_HEIGHT, ROW_HEIGHT};
 use crate::configured_scene::{self, Layout};
-use crate::ignition::Cylinder;
+use crate::cylinders::Cylinder;
 use crate::pages::Page;
-use crate::presentation::{DisplayReadings, Unit};
-use crate::render::{FpsMode, FpsText, format_fps};
+use crate::readouts::{DisplayReadings, Unit};
+use crate::redraw::{FpsMode, FpsText, format_fps};
 use crate::samples::{DataMode, Quality, SensorId, Source};
 use crate::sensor_state::SensorSnapshot;
 use crate::thresholds::BOOST_EASTER_EGG_BAR;
@@ -175,7 +175,7 @@ impl Overlay {
     /// warnings and user feedback have no configured rule identity.
     ///
     /// A compact warning retains the complete rule mask. See
-    /// [`only_warning_overlays_retain_rules`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/dashboard.rs).
+    /// [`only_warning_overlays_retain_rules`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/instrument_panel.rs).
     pub(crate) const fn warning_rules(self) -> Option<u64> {
         match self {
             Self::SingleWarning(page) => Some(page.rules),
@@ -619,7 +619,7 @@ impl DashboardScene<'_> {
     /// order. Invalid slots and cylinder groups have no scalar identity.
     ///
     /// Slot two selects battery and slot eight has no source. See
-    /// [`legacy_sensor_order_and_invalid_indices`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/dashboard.rs).
+    /// [`legacy_sensor_order_and_invalid_indices`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/instrument_panel.rs).
     fn sensor_id(
         &self,
         cell: usize,

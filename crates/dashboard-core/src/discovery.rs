@@ -2,7 +2,10 @@
 /// Legacy advertising framing and peer identity.
 mod advertisement;
 /// Bounded saved-capture encoding and semantic admission.
-pub mod capture;
+pub mod archive;
+/// Versioned BLE evidence encoding and decoding. Retain the original import and documentation path.
+#[doc(inline)]
+pub use self::archive as capture;
 /// Two-copy persistent capture journal and selection policy.
 pub mod capture_store;
 /// User-confirmed capture operations with nonreused request identities.

@@ -6,8 +6,8 @@ use dashboard_config::{LedPattern, LedPatternKind, LedSettings, ValidatedConfig,
 
 use crate::acquisition::DashboardSnapshot;
 use crate::alarms::RuleIndex;
-use crate::dashboard::Overlay;
 use crate::display::pipeline::FrameToken;
+use crate::instrument_panel::Overlay;
 use crate::pages::Page;
 
 /// Immutable identity of the warning page whose pixels completed transmission.

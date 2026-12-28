@@ -327,7 +327,7 @@ The actual policy resides in the [closed catalogue](../../crates/dashboard-core/
 [portable collector flow](../../firmware/ble-probe/src/collection_flow.rs),
 [radio adapter](../../firmware/ble-probe/src/identity_radio.rs),
 [evidence model](../../crates/dashboard-core/src/discovery/collection.rs) and
-[capture codec](../../crates/dashboard-core/src/discovery/capture/collection_codec.rs).
+[capture codec](../../crates/dashboard-core/src/discovery/archive/collection_codec.rs).
 The [shared ISO-TP receiver](../../crates/dashboard-core/src/diagnostics/isotp.rs)
 and [resident UI owners](../../firmware/ble-probe/src/ui.rs) define the bounded
 buffer lifetimes; these are implementation contracts, not physical observations.

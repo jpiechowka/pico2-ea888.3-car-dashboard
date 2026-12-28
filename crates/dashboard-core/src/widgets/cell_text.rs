@@ -3,7 +3,7 @@ use core::ops::{Deref, DerefMut};
 
 use heapless::String;
 
-use crate::presentation::number;
+use crate::readouts::number;
 use crate::thresholds::BAR_TO_PSI;
 
 /// Six text lanes of up to 16 UTF-8 bytes each.

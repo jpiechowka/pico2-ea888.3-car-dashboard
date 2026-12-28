@@ -7,8 +7,8 @@ use core::pin::pin;
 use dashboard_config::Orientation;
 
 use super::FrameBuffer;
-use super::damage::DamagePlan;
-use super::telemetry::RenderTrace;
+use super::regions::DamagePlan;
+use super::timing::RenderTrace;
 
 /// Stable index of one of the two physical framebuffers; not a generation ID.
 ///

@@ -22,7 +22,10 @@
 //! assert!(!monitor.feeding_allowed(), "fault blocks feeds");
 //! ```
 /// Retained reset-stage encoding and conservative watchdog/ROM reboot evidence.
-pub mod reset;
+pub mod restarts;
+/// Watchdog, ROM reboot and retained-stage evidence. Retain the original import and documentation path.
+#[doc(inline)]
+pub use self::restarts as reset;
 /// Useful owner progress counters sampled coherently by the watchdog supervisor.
 ///
 /// # Examples

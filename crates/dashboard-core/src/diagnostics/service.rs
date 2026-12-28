@@ -11,8 +11,8 @@ use super::CanFrame;
 use super::bootstrap::{self, Bootstrap};
 use super::client::{self, TxAction};
 use super::longan::{BridgeError, RawRecord, Rx12};
+use super::polling::{Counters, PreparedSession, Session, SessionError};
 use super::serial_tx::{self, Completion, Pump, Work};
-use super::session::{Counters, PreparedSession, Session, SessionError};
 use crate::acquisition::DashboardSnapshot;
 use crate::warning_state::{CommandResult, WarningCommand};
 

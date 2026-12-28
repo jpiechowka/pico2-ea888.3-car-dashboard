@@ -1,6 +1,6 @@
 //! Transport progress and sample availability are separate from ECU support.
 use crate::acquisition::DashboardSnapshot;
-use crate::ble::link::LinkState as Ble;
+use crate::ble::transport::LinkState as Ble;
 use crate::diagnostics::service::{LinkSnapshot, LinkState};
 use crate::samples::{DataMode, Quality, SensorId};
 

@@ -30,7 +30,7 @@ use embedded_graphics::text::Text;
 use num_traits::ToPrimitive as _;
 
 use crate::acquisition::DashboardSnapshot;
-use crate::presentation::Unit;
+use crate::readouts::Unit;
 use crate::samples::SensorId;
 use crate::thresholds::BAR_TO_PSI;
 use crate::ui::{LEFT_ALIGNED, RIGHT_ALIGNED};

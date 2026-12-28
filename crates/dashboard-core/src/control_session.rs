@@ -4,13 +4,13 @@ use embassy_sync::blocking_mutex::raw::RawMutex;
 
 use crate::backlight::Backlight;
 use crate::controls::{ControlBatch, bindings};
-use crate::dashboard::Overlay;
 use crate::input_model::{EncoderBatch, MAX_DELTA, MAX_PRESSES};
 use crate::input_trace::Observation;
+use crate::instrument_panel::Overlay;
 use crate::logging::LogStore;
 use crate::pages::Page;
 use crate::popup::Popup;
-use crate::render::FpsMode;
+use crate::redraw::FpsMode;
 use crate::view_state::{PopupText, ViewSelection};
 use crate::warning_state::WarningFeedback;
 

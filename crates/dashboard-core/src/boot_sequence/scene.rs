@@ -65,7 +65,7 @@ pub struct StartupFacts {
 /// height has a one-pixel minimum there. Inputs are bounded scene literals; target clips edges.
 ///
 /// The status divider at (36, 64) spans 248 by 2 landscape pixels.
-/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/startup/scene.rs).
+/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/boot_sequence/scene.rs).
 fn rect(
     target: &mut St7789Renderer<'_>,
     x: i16,
@@ -96,7 +96,7 @@ fn rect(
 /// unscaled target-pixel stroke. Endpoints follow portrait coordinate mapping.
 ///
 /// The turbo support runs from (123, 189) to (193, 189) with a four-pixel stroke.
-/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/startup/scene.rs).
+/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/boot_sequence/scene.rs).
 fn line(
     target: &mut St7789Renderer<'_>,
     first: (i16, i16),
@@ -115,7 +115,7 @@ fn line(
 /// into `target`. Portrait scales its center and diameter together to keep concentric rings aligned.
 ///
 /// The 114-pixel outer turbo ring and 70-pixel inner disk share center (160, 123).
-/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/startup/scene.rs).
+/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/boot_sequence/scene.rs).
 fn disk(
     target: &mut St7789Renderer<'_>,
     x: i16,
@@ -147,7 +147,7 @@ fn disk(
 /// applying the shared portrait coordinate mapping and framebuffer clipping.
 ///
 /// At 0 ms the first turbo blade joins (160, 123), (160, 93) and (174, 118).
-/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/startup/scene.rs).
+/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/boot_sequence/scene.rs).
 fn tri(
     target: &mut St7789Renderer<'_>,
     first: (i16, i16),
@@ -170,7 +170,7 @@ fn tri(
 /// skip/recovery hint onto two fixed rows. Fonts are not geometrically scaled.
 ///
 /// Portrait status places the two halves of the recovery hint at baselines 284 and 298.
-/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/startup/scene.rs).
+/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/boot_sequence/scene.rs).
 fn text(
     target: &mut St7789Renderer<'_>,
     value: &str,
@@ -206,7 +206,7 @@ fn text(
 /// so both halves use the same integer truncation.
 ///
 /// At 0 ms the 2000 ms boost dial starts at an offset of -20.
-/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/startup/scene.rs).
+/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/boot_sequence/scene.rs).
 fn wave(
     time_ms: u16,
     period: u16,
@@ -355,12 +355,12 @@ pub fn draw(
 /// Returns whether `target` uses the 240x320 logical portrait framebuffer geometry.
 ///
 /// The 240 by 320 status view selects a two-line hint, unlike the landscape view.
-/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/startup/scene.rs).
+/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/boot_sequence/scene.rs).
 fn portrait(target: &St7789Renderer<'_>) -> bool { target.geometry() == dashboard_config::Geometry::Portrait }
 /// Returns bounded reference coordinate `x` mapped into `target`: portrait uses integer `3*x/4`.
 ///
 /// The status divider starts at reference x = 36, or column 27 in portrait.
-/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/startup/scene.rs).
+/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/boot_sequence/scene.rs).
 fn px(
     target: &St7789Renderer<'_>,
     x: i16,
@@ -374,7 +374,7 @@ fn px(
 /// Returns bounded reference coordinate `y` mapped into `target`: portrait uses integer `3*y/4 + 60`.
 ///
 /// The status divider starts at reference y = 64, or row 108 in portrait.
-/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/startup/scene.rs).
+/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/boot_sequence/scene.rs).
 fn py(
     target: &St7789Renderer<'_>,
     y: i16,
@@ -404,7 +404,7 @@ const RUST: Rgb565 = Rgb565::new(22, 19, 8);
 /// at most 46 pixels high. Even a full row of ten advances fits the signed coordinate range.
 ///
 /// The turbo scene centers SUTUTU at reference top 27 with height 29.
-/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/startup/scene.rs).
+/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/boot_sequence/scene.rs).
 fn headline(
     target: &mut St7789Renderer<'_>,
     value: &str,
@@ -449,7 +449,7 @@ const LETTER_B: [(i16, i16, i16, i16); 9] = [
 /// Zero and uppercase O share the same outline. Spaces and unknown glyphs draw nothing.
 ///
 /// The ERROR 404 headline uses the O outline for its zero.
-/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/startup/scene.rs).
+/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/boot_sequence/scene.rs).
 const fn strokes(glyph: u8) -> &'static [(i16, i16, i16, i16)] {
     match glyph {
         b'A' => &[(0, 10, 3, 0), (3, 0, 6, 10), (1, 6, 5, 6)],
@@ -555,7 +555,7 @@ const fn strokes(glyph: u8) -> &'static [(i16, i16, i16, i16)] {
 /// Each row uses at most ten crossings, with no intermediate image or heap allocation.
 ///
 /// At 350 ms a gold radius-18 center fills the second dark star at (106, 165).
-/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/startup/scene.rs).
+/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/boot_sequence/scene.rs).
 fn star(
     target: &mut St7789Renderer<'_>,
     x: i16,
@@ -613,7 +613,7 @@ fn star(
 /// at bounded cycle time `time_ms` in `0..2000` milliseconds.
 ///
 /// The second star changes from white at 349 ms to gold at 350 ms.
-/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/startup/scene.rs).
+/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/boot_sequence/scene.rs).
 fn aezakmi(
     target: &mut St7789Renderer<'_>,
     time_ms: u16,
@@ -637,7 +637,7 @@ fn aezakmi(
 /// `rim`. Its inner point is half the signed offset at `lead` steps ahead.
 ///
 /// The seven turbo blades advance one rim position between 54 and 55 ms.
-/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/startup/scene.rs).
+/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/boot_sequence/scene.rs).
 fn blades(
     target: &mut St7789Renderer<'_>,
     hub: (i16, i16),
@@ -662,7 +662,7 @@ fn blades(
 /// at cycle time `time_ms` in `0..2000` milliseconds; no measured turbo state is used.
 ///
 /// The rotor phase changes from zero to one at 55 ms while the hub stays at (160, 123).
-/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/startup/scene.rs).
+/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/boot_sequence/scene.rs).
 fn turbo(
     target: &mut St7789Renderer<'_>,
     time_ms: u16,
@@ -723,7 +723,7 @@ fn turbo(
 /// at cycle time `time_ms` in `0..2000` milliseconds.
 ///
 /// At 0 ms the runner starts with body offset -3 and step offset -10.
-/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/startup/scene.rs).
+/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/boot_sequence/scene.rs).
 fn sanic(
     target: &mut St7789Renderer<'_>,
     time_ms: u16,
@@ -792,7 +792,7 @@ fn sanic(
 /// at cycle time `time_ms` in `0..2000` milliseconds; the needle is not telemetry.
 ///
 /// At 0 ms the dial offset is -20 beneath the BOOST and BRO? headlines.
-/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/startup/scene.rs).
+/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/boot_sequence/scene.rs).
 fn boost(
     target: &mut St7789Renderer<'_>,
     time_ms: u16,
@@ -824,7 +824,7 @@ fn boost(
 /// at cycle time `time_ms` in `0..2000` milliseconds.
 ///
 /// The 0 ms hatchback frame starts with vertical offset -2 and wheel offset -5.
-/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/startup/scene.rs).
+/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/boot_sequence/scene.rs).
 fn lambo(
     target: &mut St7789Renderer<'_>,
     time_ms: u16,
@@ -885,7 +885,7 @@ fn lambo(
 /// Draw three phased wisps at reference (`x`, `y`) on `target` at cycle `time_ms` in milliseconds.
 ///
 /// At 0 ms the burner swing is -12, placing the smoke origin at (139, 136).
-/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/startup/scene.rs).
+/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/boot_sequence/scene.rs).
 fn smoke(
     target: &mut St7789Renderer<'_>,
     x: i16,
@@ -905,7 +905,7 @@ fn smoke(
 /// Draws the fixed decorative skull into `target` with reference top-left (`x`, `y`) pixels.
 ///
 /// The diagnostic scene pins the skull at (104, 161) throughout the lamp cycle.
-/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/startup/scene.rs).
+/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/boot_sequence/scene.rs).
 fn skull(
     target: &mut St7789Renderer<'_>,
     x: i16,
@@ -936,7 +936,7 @@ fn skull(
 /// at cycle time `time_ms` in `0..2000` milliseconds.
 ///
 /// At 0 ms the burner swings 12 reference pixels left of center.
-/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/startup/scene.rs).
+/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/boot_sequence/scene.rs).
 fn machine_spirit(
     target: &mut St7789Renderer<'_>,
     time_ms: u16,
@@ -1000,7 +1000,7 @@ fn machine_spirit(
 /// Draws left-aligned 6x10 `value` text in `color` into `target` at reference baseline (`x`, `y`) pixels.
 ///
 /// The diagnostic terminal draws NO START at (185, 120) in white.
-/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/startup/scene.rs).
+/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/boot_sequence/scene.rs).
 fn label_at(
     target: &mut St7789Renderer<'_>,
     value: &str,
@@ -1019,7 +1019,7 @@ fn label_at(
 /// `target` at cycle time `time_ms` in `0..2000` milliseconds; text is unrelated to runtime diagnostics.
 ///
 /// At 0 ms the ERROR 404 panel places PRAY? Y/N on baseline 140.
-/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/startup/scene.rs).
+/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/boot_sequence/scene.rs).
 fn ritual_diagnostics(
     target: &mut St7789Renderer<'_>,
     time_ms: u16,
@@ -1084,7 +1084,7 @@ fn ritual_diagnostics(
 /// at cycle time `time_ms` in `0..2000` milliseconds.
 ///
 /// At 0 ms the car has body offset -2 and flame offset -6.
-/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/startup/scene.rs).
+/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/boot_sequence/scene.rs).
 fn red_goes_fasta(
     target: &mut St7789Renderer<'_>,
     time_ms: u16,
@@ -1169,7 +1169,7 @@ fn red_goes_fasta(
 /// at cycle time `time_ms` in `0..2000` milliseconds.
 ///
 /// The MORE BOOST headline sits at top 25 while the 0 ms compressor offset is -6.
-/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/startup/scene.rs).
+/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/boot_sequence/scene.rs).
 fn boost_padawan(
     target: &mut St7789Renderer<'_>,
     time_ms: u16,
@@ -1263,7 +1263,7 @@ fn boost_padawan(
 /// Draw the fixed outline and moving droplets on `target` at cycle `time_ms` in milliseconds.
 ///
 /// At 0 ms the droplet offset starts at -2 with the face outline fixed.
-/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/startup/scene.rs).
+/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/boot_sequence/scene.rs).
 fn brainlet_face(
     target: &mut St7789Renderer<'_>,
     time_ms: u16,
@@ -1358,7 +1358,7 @@ fn brainlet_face(
 /// `target` at cycle time `time_ms` in `0..2000` milliseconds.
 ///
 /// The small compressor advances to its second blade position at 85 ms.
-/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/startup/scene.rs).
+/// See [`native_scene_fingerprints`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/boot_sequence/scene.rs).
 fn turbo_brainlet(
     target: &mut St7789Renderer<'_>,
     time_ms: u16,

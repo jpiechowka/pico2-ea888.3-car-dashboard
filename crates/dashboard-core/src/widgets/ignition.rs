@@ -33,7 +33,7 @@ use embedded_graphics::text::Text;
 
 use crate::acquisition::DashboardSnapshot;
 use crate::configured_scene::{WarningMarker, WidgetWarning, panel_color};
-use crate::ignition::{Cylinder, IgnitionSource};
+use crate::cylinders::{Cylinder, IgnitionSource};
 use crate::samples::{DataMode, Quality};
 use crate::widgets::cell_text::CellText;
 use crate::widgets::primitives::translated;

@@ -15,7 +15,7 @@
 //! assert_eq!(name.source, NameSource::ScanResponse, "original packet");
 //! assert!(name.cached, "not a current scan response");
 //! ```
-use super::capture::{CaptureView, Record};
+use super::archive::{CaptureView, Record};
 use super::{AdFields, Device, Payload, Peer, ReadResult};
 
 /// Origin of untrusted name bytes; does not certify the device's identity.

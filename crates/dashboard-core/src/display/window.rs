@@ -26,7 +26,7 @@ mod accumulation {
     use core::fmt::{self, Debug, Formatter};
 
     use super::{METRICS, WINDOW_US};
-    use crate::display::telemetry::{FrameTrace, TelemetryError};
+    use crate::display::timing::{FrameTrace, TelemetryError};
     use crate::input_trace::InputCounters;
     use crate::metrics::{Distribution, Histogram};
 
@@ -455,7 +455,7 @@ mod accumulation {
     mod tests {
         use super::*;
         use crate::display::pipeline::{BufferId, FrameToken};
-        use crate::display::telemetry::RenderTrace;
+        use crate::display::timing::RenderTrace;
         /// Returns unit after checking count/byte overflow leaves bins unchanged,
         /// cycle overflow preserves timing, and report IDs never wrap.
         ///

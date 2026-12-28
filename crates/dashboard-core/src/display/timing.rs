@@ -622,7 +622,7 @@ pub struct TraceRing<const N: usize> {
 
 impl<const N: usize> Default for TraceRing<N> {
     /// Returns an empty ring, as exercised by
-    /// [`one_slot_preserves_newest_and_saturates_losses`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/display/telemetry.rs).
+    /// [`one_slot_preserves_newest_and_saturates_losses`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/display/timing.rs).
     ///
     /// # Panics
     /// Zero capacity has no usable slot.
@@ -1051,7 +1051,7 @@ impl CompletionRate {
 /// Returns the software rate for `frames` in positive `elapsed_us` microseconds, or
 /// `None` for a zero interval or unavailable conversion.
 ///
-/// Two over one second yields 2.0 in [`binary32_rates_preserve_rounding_order`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/display/telemetry.rs).
+/// Two over one second yields 2.0 in [`binary32_rates_preserve_rounding_order`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/display/timing.rs).
 fn per_second(
     frames: u64,
     elapsed_us: u64,
@@ -1070,7 +1070,7 @@ impl<const N: usize> Debug for TraceRing<N> {
     /// Returns any error writing this summary to `f`.
     ///
     /// A one-slot ring reports saturated overwrite counts in
-    /// [`one_slot_preserves_newest_and_saturates_losses`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/display/telemetry.rs).
+    /// [`one_slot_preserves_newest_and_saturates_losses`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/display/timing.rs).
     #[inline]
     fn fmt(
         &self,

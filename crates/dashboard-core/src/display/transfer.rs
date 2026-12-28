@@ -6,7 +6,7 @@ use core::task::Poll;
 use dashboard_config::Orientation;
 
 use super::FrameBuffer;
-use super::damage::DamagePlan;
+use super::regions::DamagePlan;
 
 /// Exclusive ST7789 command/payload owner. Implementations retain byte borrows
 /// until the underlying transfer is finished.

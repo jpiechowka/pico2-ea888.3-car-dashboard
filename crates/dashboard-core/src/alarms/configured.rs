@@ -30,7 +30,7 @@ use super::{
     initial_status,
 };
 use crate::cache_diagnostics::{CacheExhaustionCause, CacheExhaustionStatus};
-use crate::ignition::{Cylinder, FRESHNESS_MS, IgnitionSnapshot};
+use crate::cylinders::{Cylinder, FRESHNESS_MS, IgnitionSnapshot};
 use crate::warning_state::{CommandResult, WarningCommand, WarningEligibility};
 
 /// One-byte status plus group marker and current four-cylinder membership.

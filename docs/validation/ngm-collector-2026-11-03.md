@@ -49,7 +49,7 @@ The principal trace covers [controls/model](../../crates/dashboard-core/src/disc
 [radio integration](../../firmware/ble-probe/src/identity_radio.rs),
 [portable collection flow](../../firmware/ble-probe/src/collection_flow.rs),
 the [closed command owner](../../crates/dashboard-core/src/ble/canyonero/collection.rs),
-the locked transport, and [capture admission](../../crates/dashboard-core/src/discovery/capture.rs).
+the locked transport, and [capture admission](../../crates/dashboard-core/src/discovery/archive.rs).
 
 | Boundary | Authority and outgoing traffic | Failure/evidence contract reviewed |
 | --- | --- | --- |

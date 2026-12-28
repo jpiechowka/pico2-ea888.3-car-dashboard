@@ -1,6 +1,6 @@
 //! Read-only display observations, independent of scan/inspection state.
 use crate::diagnostic_values::valid_memory;
-use crate::display::telemetry::FrameRate;
+use crate::display::timing::FrameRate;
 
 /// Current hardware observations rendered beside frozen capture evidence; defaults are unavailable.
 ///

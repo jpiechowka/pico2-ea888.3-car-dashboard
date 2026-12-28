@@ -22,7 +22,7 @@ const SOURCE: [u8; 20] = [
 /// Returns stable wire stage for `stage`; independent of Rust representation.
 ///
 /// Awaiting INFO encodes as stage 6. See
-/// [`remote_and_local_fault_bytes_remain_distinct`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture/identity_codec.rs).
+/// [`remote_and_local_fault_bytes_remain_distinct`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive/identity_codec.rs).
 const fn stage_code(stage: Stage) -> u8 {
     match stage {
         Stage::Idle => 0,
@@ -39,7 +39,7 @@ const fn stage_code(stage: Stage) -> u8 {
 /// Returns the stage decoded from stable `code`, or `InvalidData` for unknown values.
 ///
 /// Unknown stage 9 is rejected. See
-/// [`remote_and_local_fault_bytes_remain_distinct`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture/identity_codec.rs).
+/// [`remote_and_local_fault_bytes_remain_distinct`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive/identity_codec.rs).
 ///
 /// # Errors
 /// Rejects codes outside 0 through 8.
@@ -88,7 +88,7 @@ fn read_optional(reader: &mut Reader<'_>) -> Result<Option<u16>, CaptureError> {
 /// Returns stable protocol error tag and optional type byte for `error`.
 ///
 /// A remote refusal 0xE0 encodes as tag 3 plus its byte. See
-/// [`remote_and_local_fault_bytes_remain_distinct`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture/identity_codec.rs).
+/// [`remote_and_local_fault_bytes_remain_distinct`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive/identity_codec.rs).
 const fn decode_error_code(error: DecodeError) -> (u8, u8) {
     match error {
         DecodeError::Marker => (0, 0),
@@ -107,7 +107,7 @@ const fn decode_error_code(error: DecodeError) -> (u8, u8) {
 /// unused bytes must be zero.
 ///
 /// Remote code 0xE6 is outside the admitted code set. See
-/// [`remote_and_local_fault_bytes_remain_distinct`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture/identity_codec.rs).
+/// [`remote_and_local_fault_bytes_remain_distinct`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive/identity_codec.rs).
 ///
 /// # Errors
 /// Rejects unknown tags, invalid remote codes, stray payloads or truncation.
@@ -136,7 +136,7 @@ fn read_decode_error(reader: &mut Reader<'_>) -> Result<DecodeError, CaptureErro
 /// Returns unit on success or the writer's capacity error.
 ///
 /// A remote refusal at 1 ms occupies 12 bytes. See
-/// [`remote_and_local_fault_bytes_remain_distinct`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture/identity_codec.rs).
+/// [`remote_and_local_fault_bytes_remain_distinct`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive/identity_codec.rs).
 ///
 /// # Errors
 /// An exhausted writer can leave a partial fault record.
@@ -195,7 +195,7 @@ fn write_fault(
 /// format/truncation error for invalid tags or incomplete bytes.
 ///
 /// Stage, timestamp and remote code survive decoding. See
-/// [`remote_and_local_fault_bytes_remain_distinct`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture/identity_codec.rs).
+/// [`remote_and_local_fault_bytes_remain_distinct`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive/identity_codec.rs).
 ///
 /// # Errors
 /// Rejects truncated faults and unsupported stages, reasons or domains.

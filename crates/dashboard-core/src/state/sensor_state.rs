@@ -26,7 +26,7 @@ use core::ops::Range;
 
 use super::extrema::{Extrema, valid_sample};
 use super::finite_optional::FiniteOptional;
-use super::history::{History, HistoryData, HistoryView};
+use super::series::{History, HistoryData, HistoryView};
 use crate::config::{HISTORY_SIZE, TREND_THRESHOLD};
 
 /// Exact graph proof, issued only by the acquisition owner. Channel participates
@@ -845,7 +845,7 @@ impl SensorState {
         now_ms: u64,
     ) {
         let visited = self.graph.advance(now_ms);
-        debug_assert!(visited <= super::history::BUCKETS, "expired more than one full graph");
+        debug_assert!(visited <= super::series::BUCKETS, "expired more than one full graph");
         if self.last_tick_ms.is_some_and(|last| now_ms < last) {
             return;
         }

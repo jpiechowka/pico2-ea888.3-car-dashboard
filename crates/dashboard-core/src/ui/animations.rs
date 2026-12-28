@@ -12,7 +12,7 @@ use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::RgbColor as _;
 
 use crate::colors::BLACK;
-use crate::render::CELL_COUNT;
+use crate::redraw::CELL_COUNT;
 
 /// Fixed decorative color fade duration in monotonic milliseconds.
 const COLOR_TRANSITION_DURATION_MS: u32 = 300;

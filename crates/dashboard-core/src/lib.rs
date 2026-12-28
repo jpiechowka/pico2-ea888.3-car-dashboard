@@ -31,20 +31,29 @@ pub mod ble;
 pub mod cache_diagnostics;
 pub mod config;
 pub mod peak_hold;
-pub mod presentation;
+pub mod readouts;
+/// Unit conversion, smoothing and display values. Retain the original import and documentation path.
+#[doc(inline)]
+pub use self::readouts as presentation;
 pub mod warning_state;
 pub use self::sensor_state::GraphCacheIdentity;
 pub mod configured_scene;
 pub mod control_session;
 pub mod controls;
-pub mod dashboard;
+pub mod instrument_panel;
+/// Dashboard scenes, overlays and repaint cache. Retain the original import and documentation path.
+#[doc(inline)]
+pub use self::instrument_panel as dashboard;
+pub mod cylinders;
 pub mod debug_view;
 pub mod demo;
 pub mod diagnostics;
 pub mod discovery;
 pub mod display;
 pub mod health;
-pub mod ignition;
+/// Per-cylinder samples, validity and age. Retain the original import and documentation path.
+#[doc(inline)]
+pub use self::cylinders as ignition;
 pub mod input_model;
 pub mod input_trace;
 pub mod logging;
@@ -52,10 +61,16 @@ pub mod logging_view;
 pub mod maintenance;
 pub mod metrics;
 pub mod microbench;
-pub mod render;
+pub mod redraw;
+/// Cell invalidation, labels and frame-rate formatting. Retain the original import and documentation path.
+#[doc(inline)]
+pub use self::redraw as render;
+pub mod boot_sequence;
 pub mod samples;
 pub mod settings;
-pub mod startup;
+/// Boot status, splash timing and startup artwork. Retain the original import and documentation path.
+#[doc(inline)]
+pub use self::boot_sequence as startup;
 pub mod status_led;
 pub mod telemetry_protocol;
 pub mod vehicle_status;
@@ -80,10 +95,10 @@ mod profiling {
 mod state {
     pub mod extrema;
     mod finite_optional;
-    pub mod history;
     pub mod pages;
     pub mod popup;
     pub mod sensor_state;
+    pub mod series;
 }
 
 /// Shared font/color tokens and elapsed-time decorative animation.
@@ -96,5 +111,5 @@ pub mod ui {
 }
 
 pub use profiling::{cpu_math, cycle_segments, diagnostic_values, stack_samples, task_work};
-pub use state::{extrema, history, pages, popup, sensor_state};
+pub use state::{extrema, pages, popup, sensor_state, series as history};
 pub use ui::{animations, colors, styles};

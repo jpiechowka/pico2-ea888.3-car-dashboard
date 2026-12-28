@@ -42,7 +42,7 @@ use super::{
 use crate::ble::canyonero::reads::ReadId;
 use crate::ble::termination;
 use crate::diagnostic_values;
-use crate::health::reset::BootEvidence;
+use crate::health::restarts::BootEvidence;
 /// Shared raw ECU collection rows; rendering never creates command authority.
 mod collection_view;
 /// Shared live/saved adapter identity evidence rows with bounded text and raw bytes.
@@ -3104,7 +3104,7 @@ mod tests {
     /// Return the first mismatch or failed fixture operation with its source location.
     #[test]
     fn name_and_reset_evidence_are_visible_bounded_and_honest() -> Result<(), Message> {
-        use crate::health::reset::{BootEvidence, RecoveryCause, ResetRecord, ResetStage};
+        use crate::health::restarts::{BootEvidence, RecoveryCause, ResetRecord, ResetStage};
         let mut state = probe();
         let peer = state.selected_device().checked()?.peer;
         state

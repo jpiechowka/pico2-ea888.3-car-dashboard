@@ -18,9 +18,12 @@
 use core::fmt;
 
 use self::region::Range;
-use crate::render::FpsMode;
+use crate::redraw::FpsMode;
 
-pub mod policy;
+pub mod save_queue;
+/// Coalesced settings requests and persistence retries. Retain the original import and documentation path.
+#[doc(inline)]
+pub use self::save_queue as policy;
 pub mod region;
 
 /// Byte widths fit in both the slice and physical-offset domains.

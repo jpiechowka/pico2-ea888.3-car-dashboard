@@ -132,7 +132,7 @@ def main() -> None:
         "source_sha256": {
             path: hashlib.sha256((repo / path).read_text(encoding="utf-8").encode()).hexdigest()
             for path in [
-                "crates/dashboard-core/src/startup/scene.rs",
+                "crates/dashboard-core/src/boot_sequence/scene.rs",
                 "crates/dashboard-config/src/startup.rs",
                 "host/examples/startup_gallery.rs",
             ]

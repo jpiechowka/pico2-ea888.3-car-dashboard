@@ -18,7 +18,7 @@ use super::{
     ScanDiagnostics,
 };
 use crate::ble::termination::normal_reason;
-use crate::health::reset::BootEvidence;
+use crate::health::restarts::BootEvidence;
 
 /// Last acknowledged radio-owner phase; UI requests initially enter `Stopping`.
 ///

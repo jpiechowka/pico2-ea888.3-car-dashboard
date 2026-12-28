@@ -444,7 +444,7 @@ impl Client {
     /// Clears active request, UART ticket and reassembly without changing clock, counters or wire fault.
     ///
     /// Missing transmit completion retires the outstanding transaction. See
-    /// [`unconfirmed_request_timeout_has_no_reply_time`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/session.rs).
+    /// [`unconfirmed_request_timeout_has_no_reply_time`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/polling.rs).
     fn clear(&mut self) {
         self.active = None;
         self.pending_tx = None;
@@ -455,7 +455,7 @@ impl Client {
     /// reversal clears the transaction, latches wire fault and returns Clock.
     ///
     /// The original request remains eligible at the 100 ms boundary. See
-    /// [`unconfirmed_request_timeout_has_no_reply_time`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/session.rs).
+    /// [`unconfirmed_request_timeout_has_no_reply_time`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/polling.rs).
     ///
     /// # Errors
     ///
@@ -605,7 +605,7 @@ impl Client {
     /// Returns the failure event for active `request` with `reason`. Outstanding UART work latches a wire fault.
     ///
     /// A timed-out pending transmission latches a wire failure. See
-    /// [`unconfirmed_request_timeout_has_no_reply_time`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/session.rs).
+    /// [`unconfirmed_request_timeout_has_no_reply_time`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/polling.rs).
     fn fail(
         &mut self,
         request: Request,
@@ -744,7 +744,7 @@ impl Client {
     /// the absolute deadline in `active`. Returns transport admission status.
     ///
     /// A pending NRC before a matching reply preserves the original send timestamp. See
-    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/session.rs).
+    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/polling.rs).
     ///
     /// # Errors
     ///

@@ -194,7 +194,7 @@ pub fn format_fps(
 /// prefix. The caller must replace the entire label on failure.
 ///
 /// Two four-digit readings need 13 bytes. A 12-byte writer returns an error. See
-/// [`combined_label_keeps_each_rate_independent`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/render.rs).
+/// [`combined_label_keeps_each_rate_independent`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/redraw.rs).
 fn write_fps(
     output: &mut impl Write,
     mode: FpsMode,
@@ -222,7 +222,7 @@ fn write_fps(
 /// Return writer failure, which may leave a partial number in the output.
 ///
 /// Negative zero produces 0 while a nonfinite neighbor remains unavailable. See
-/// [`combined_label_keeps_each_rate_independent`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/render.rs).
+/// [`combined_label_keeps_each_rate_independent`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/redraw.rs).
 fn write_rate(
     output: &mut impl Write,
     fps: f32,

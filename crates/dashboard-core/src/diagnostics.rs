@@ -17,11 +17,14 @@ pub mod client;
 pub mod isotp;
 pub mod longan;
 pub mod obd;
+pub mod polling;
 /// Read-only request construction and service/identifier response matching.
 pub mod request;
 pub mod serial_tx;
 pub mod service;
-pub mod session;
+/// Diagnostic session admission, polling and counters. Retain the original import and documentation path.
+#[doc(inline)]
+pub use self::polling as session;
 
 /// Standard CAN data frames and the explicit Longan transmit layout.
 mod frame;

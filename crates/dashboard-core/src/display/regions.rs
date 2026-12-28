@@ -162,7 +162,7 @@ impl Region {
     /// Return `None` if the extended height cannot fit the panel.
     ///
     /// Eight adjacent landscape bands merge into one 128-row window.
-    /// See [`narrow_band_transfer_limit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/display/damage.rs).
+    /// See [`narrow_band_transfer_limit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/display/regions.rs).
     fn extended(self) -> Option<Self> {
         Self::new_in(
             self.geometry(),

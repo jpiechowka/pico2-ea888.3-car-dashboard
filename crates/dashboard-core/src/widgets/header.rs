@@ -11,7 +11,7 @@ use embedded_graphics::text::Text;
 
 use crate::config::{COL_WIDTH, HEADER_HEIGHT, ROW_HEIGHT, SCREEN_HEIGHT, SCREEN_WIDTH};
 use crate::configured_scene::target_geometry;
-use crate::render::{FpsMode, format_fps};
+use crate::redraw::{FpsMode, format_fps};
 use crate::samples::DataMode;
 use crate::ui::{CENTERED, GRAY, LABEL_STYLE_WHITE, LEFT_ALIGNED, RED, RIGHT_ALIGNED, TITLE_STYLE_WHITE, WHITE};
 use crate::vehicle_status::VehicleStatus;

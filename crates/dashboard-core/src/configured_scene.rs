@@ -43,9 +43,9 @@ use embedded_graphics::text::Text;
 
 use crate::acquisition::DashboardSnapshot;
 use crate::alarms::RuleIndex;
-use crate::dashboard::DashboardScene;
-use crate::presentation::{Unit, format_value, number};
-use crate::render::format_fps;
+use crate::instrument_panel::DashboardScene;
+use crate::readouts::{Unit, format_value, number};
+use crate::redraw::format_fps;
 use crate::samples::{DataMode, Quality, SensorId};
 use crate::ui::{CENTERED, LABEL_FONT, LEFT_ALIGNED, RED, RIGHT_ALIGNED, TITLE_STYLE_WHITE, WHITE};
 use crate::warning_state::WarningEligibility;
@@ -1721,8 +1721,8 @@ mod tests {
     use super::{DashboardScene, Layout, draw_diagnostic_widget};
     use crate::acquisition::AcquisitionOwner;
     use crate::display::{FrameBuffer, St7789Renderer};
-    use crate::presentation::PresentationState;
-    use crate::render::FpsMode;
+    use crate::readouts::PresentationState;
+    use crate::redraw::FpsMode;
     use crate::vehicle_status::VehicleStatus;
 
     /// A frame prepared for a missing view cannot supply widget zero of the default view.

@@ -1,6 +1,6 @@
 # Settings journal and save policy
 
-Shared code lives in [settings.rs](../../crates/dashboard-core/src/settings.rs) and [settings/policy.rs](../../crates/dashboard-core/src/settings/policy.rs). The host uses
+Shared code lives in [settings.rs](../../crates/dashboard-core/src/settings.rs) and [settings/save_queue.rs](../../crates/dashboard-core/src/settings/save_queue.rs). The host uses
 the production code against a NOR model. For offline replay, `JournalImage`
 borrows exactly 8192 caller-owned bytes. It refuses to program a non-erased
 page and validates a complete sector or page before modifying the image. No

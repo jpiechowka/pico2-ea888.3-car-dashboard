@@ -57,7 +57,7 @@ invalid or partially specified pairs before any output directory is created.
 
 ## Shared formats and journal
 
-The pure `no_std` [capture codec](../../crates/dashboard-core/src/discovery/capture.rs)
+The pure `no_std` [capture codec](../../crates/dashboard-core/src/discovery/archive.rs)
 uses explicit little-endian fields, tags, version, lengths and CRC, never raw Rust
 structure layout. Decode validates capacities, enums, handle ranges and independent
 service/characteristic/descriptor/value relationships. Borrowed views serve both

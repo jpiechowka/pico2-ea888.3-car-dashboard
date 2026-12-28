@@ -375,7 +375,7 @@ impl SmoothState {
     /// value; positive elapsed approaches without overshoot. Caller supplies finite targets.
     ///
     /// A missing sample permits a fresh snap at the same tick. See
-    /// [`same_tick_gap_and_conversion_precision`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/presentation.rs).
+    /// [`same_tick_gap_and_conversion_precision`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/readouts.rs).
     fn update(
         &mut self,
         id: u16,

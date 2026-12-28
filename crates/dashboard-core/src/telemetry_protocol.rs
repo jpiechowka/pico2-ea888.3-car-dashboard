@@ -4,7 +4,7 @@
 //! Callbacks own transport/delimiters; these formatters neither detect drops nor enforce nonblocking I/O.
 use core::fmt::{self, Write as _};
 
-use crate::diagnostics::session::Telemetry;
+use crate::diagnostics::polling::Telemetry;
 use crate::display::window::WindowReport;
 use crate::metrics::{Bounds, Distribution};
 
