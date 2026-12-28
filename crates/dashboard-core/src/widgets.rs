@@ -1,4 +1,18 @@
 //! Shared dashboard drawing helpers; adapters retain framebuffer/transfer ownership.
+//!
+//! # Examples
+//!
+//! ```
+//! use dashboard_core::display::{FrameBuffer, St7789Renderer};
+//! use dashboard_core::widgets::draw_dividers;
+//! let mut frame = FrameBuffer::new();
+//! draw_dividers(&mut St7789Renderer::new(&mut frame));
+//! assert_eq!(
+//!     frame.as_slice().get(16800..16802),
+//!     Some([0x42_u8, 0x08].as_slice()),
+//!     "first divider meets the header edge"
+//! );
+//! ```
 /// Bounded visible strings shared with retained raster equality.
 pub mod cell_text;
 /// Legacy fixed-grid cells and borrowed display statistics.

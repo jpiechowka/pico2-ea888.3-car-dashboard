@@ -1,23 +1,59 @@
 //! Bounded integer gauge geometry. No heap, per-frame trig or FPS-dependent state.
+//!
+//! # Examples
+//!
+//! ```
+//! use dashboard_core::widgets::gauge::Reading;
+//! let reading = Reading {
+//!     min: 0.0,
+//!     max: 100.0,
+//!     value: Some(50.0),
+//!     peak: None,
+//! };
+//! assert_eq!(reading.level(), Some(512), "midpoint level");
+//! assert_eq!(
+//!     reading.marker_level(110.0),
+//!     None,
+//!     "off-scale reference hidden"
+//! );
+//! ```
 use core::convert::Infallible;
 
-use dashboard_config::{AdvancedDisplay, GaugeKind, ReferenceMode, Widget};
+use dashboard_config::{AdvancedDisplay, Band, GaugeKind, ReferenceMode, Widget};
 use embedded_graphics::mono_font::MonoTextStyle;
 use embedded_graphics::mono_font::ascii::FONT_4X6;
 use embedded_graphics::pixelcolor::Rgb565;
+use embedded_graphics::pixelcolor::raw::RawU16;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{Line, PrimitiveStyle, Rectangle};
 use embedded_graphics::text::Text;
+use num_traits::ToPrimitive as _;
 
 use crate::acquisition::DashboardSnapshot;
 use crate::presentation::Unit;
 use crate::samples::SensorId;
 use crate::thresholds::BAR_TO_PSI;
 use crate::ui::{LEFT_ALIGNED, RIGHT_ALIGNED};
-use crate::widgets::value_text::draw_fixed_value;
+use crate::widgets::cell_text;
+use crate::widgets::primitives::translated;
+use crate::widgets::value_text::{draw_fixed_value, fit_value};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 /// Current indicator, scale and optional held peak, all expressed in the same display units.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::widgets::gauge::Reading;
+/// let reading = Reading {
+///     min: 0.0,
+///     max: 100.0,
+///     value: Some(50.0),
+///     peak: None,
+/// };
+/// assert_eq!(reading.level(), Some(512), "half-scale indicator");
+/// assert_eq!(reading.peak, None, "no peak supplied");
+/// ```
 pub struct Reading {
     /// Lower scale bound, including configured or automatically expanded raw extrema.
     pub min: f32,
@@ -31,6 +67,7 @@ pub struct Reading {
 
 /// Exact dynamic raster dependencies. Bounds stay unquantized: they also
 /// determine endpoint text and the immutable configuration's bands/reference.
+///
 /// Current text, quality, palette and warning state belong to the cell key.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RasterKey {
@@ -45,6 +82,9 @@ pub(crate) struct RasterKey {
 }
 impl Reading {
     /// Returns the exact dynamic scale plus quantized indicator/peak dependencies for retained drawing.
+    ///
+    /// Motion inside one indicator bin can leave both retained buffers clean. See
+    /// [`prepared_subpixel_gauge_motion_keeps_both_buffers_clean`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/gauge_rendering.rs).
     pub(crate) fn raster_key(self) -> RasterKey {
         RasterKey {
             min: self.min,
@@ -58,6 +98,34 @@ impl Reading {
     /// freshness clock `now` milliseconds. Scale uses raw extrema and configured
     /// range policy; unavailable current data stays `None`, and no peak is supplied.
     /// A cylinder group has no scalar indicator and returns configured bounds only.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{Channel, Placement, Span, default_widget};
+    /// use dashboard_core::acquisition::AcquisitionOwner;
+    /// use dashboard_core::widgets::gauge::Reading;
+    /// let snapshot = AcquisitionOwner::new().snapshot();
+    ///
+    /// let widget = default_widget(
+    ///     Channel::Oil,
+    ///     1,
+    ///     1,
+    ///     Placement {
+    ///         column: 0,
+    ///         row: 0,
+    ///         span: Span::OneByOne,
+    ///     },
+    /// );
+    /// let reading = Reading::new(&widget, &snapshot, 0);
+    /// assert!(reading.value.is_none(), "unmeasured oil temperature");
+    /// assert!(
+    ///     reading.level().is_none(),
+    ///     "missing reading hides the indicator"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "use the constructed reading"]
     pub fn new(
         widget: &Widget,
         snapshot: &DashboardSnapshot,
@@ -87,6 +155,36 @@ impl Reading {
     /// canonical `value`/`peak`, conversion `unit` and AFR stoichiometric assumption
     /// `stoich`. No freshness check is repeated for supplied values; caller owns qualification.
     /// Group selectors discard supplied scalar values/peaks and return inert configured bounds.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{Channel, Placement, Span, default_widget};
+    /// use dashboard_core::acquisition::AcquisitionOwner;
+    /// use dashboard_core::presentation::Unit;
+    /// use dashboard_core::widgets::gauge::Reading;
+    /// let snapshot = AcquisitionOwner::new().snapshot();
+    ///
+    /// let widget = default_widget(
+    ///     Channel::Oil,
+    ///     1,
+    ///     1,
+    ///     Placement {
+    ///         column: 0,
+    ///         row: 0,
+    ///         span: Span::OneByOne,
+    ///     },
+    /// );
+    /// let reading = Reading::presented(&widget, &snapshot, Some(0.0), None, Unit::Fahrenheit, 14.7);
+    /// assert_eq!(
+    ///     reading.value.map(f32::to_bits),
+    ///     Some(32.0_f32.to_bits()),
+    ///     "freezing point in Fahrenheit"
+    /// );
+    /// assert!(reading.peak.is_none(), "missing peak stays absent");
+    /// ```
+    #[inline]
+    #[must_use = "use the converted reading"]
     pub fn presented(
         widget: &Widget,
         snapshot: &DashboardSnapshot,
@@ -108,14 +206,30 @@ impl Reading {
         Self {
             min: unit.value(min, stoich),
             max: unit.value(max, stoich),
-            value: value.map(|v| unit.value(v, stoich)),
-            peak: peak.map(|v| unit.value(v, stoich)),
+            value: value.map(|sample| unit.value(sample, stoich)),
+            peak: peak.map(|sample| unit.value(sample, stoich)),
         }
     }
 
     /// Markers outside the visible scale are omitted, never saturated.
     /// Returns the `0..=1024` quantized position of `value` in this reading's units,
     /// or `None` for out-of-range/nonfinite values or invalid scale.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::widgets::gauge::Reading;
+    /// let reading = Reading {
+    ///     min: 0.0,
+    ///     max: 100.0,
+    ///     value: Some(50.0),
+    ///     peak: None,
+    /// };
+    /// assert_eq!(reading.marker_level(100.0), Some(1024), "upper endpoint");
+    /// assert_eq!(reading.marker_level(-1.0), None, "negative marker hidden");
+    /// ```
+    #[inline]
+    #[must_use = "use the computed position"]
     pub fn marker_level(
         self,
         value: f32,
@@ -132,19 +246,44 @@ impl Reading {
 
     /// Returns current value quantized/rounded to `0..=1024`, clamping outside
     /// the scale. Missing/nonfinite values or a nonfinite/nonpositive span return `None`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::widgets::gauge::Reading;
+    /// let reading = Reading {
+    ///     min: 0.0,
+    ///     max: 100.0,
+    ///     value: Some(50.0),
+    ///     peak: None,
+    /// };
+    /// assert_eq!(reading.level(), Some(512), "half-scale position");
+    /// assert_eq!(
+    ///     Reading {
+    ///         value: None,
+    ///         ..reading
+    ///     }
+    ///     .level(),
+    ///     None,
+    ///     "missing level"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "use the computed position"]
     pub fn level(self) -> Option<u16> {
-        let value = self.value.filter(|v| v.is_finite())?;
+        let value = self.value.filter(|sample| sample.is_finite())?;
         let span = self.max - self.min;
         if !self.min.is_finite() || !self.max.is_finite() || !span.is_finite() || span <= 0.0 {
             return None;
         }
-        Some(micromath::F32Ext::round(((value - self.min) / span).clamp(0.0, 1.0) * 1024.0) as u16)
+        micromath::F32Ext::round(((value - self.min) / span).clamp(0.0, 1.0) * 1024.0).to_u16()
     }
 }
 
-/// Unit-circle samples scaled by 1024, increasing clockwise in screen coordinates from the right.
-const CIRCLE: [(i32, i32); 64] = [
-    (1024, 0),
+/// Shared endpoint of the first and last angular segment, at zero degrees.
+const EAST: (i32, i32) = (1024, 0);
+/// The 63 interior samples between zero and one turn in clockwise screen order.
+const CIRCLE: [(i32, i32); 63] = [
     (1019, 100),
     (1004, 200),
     (980, 297),
@@ -209,52 +348,110 @@ const CIRCLE: [(i32, i32); 64] = [
     (1004, -200),
     (1019, -100),
 ];
-/// Returns a point about bounded panel `center` at `radius` pixels and angular
-/// `step` in 1/1024 of a 1/64-turn sample. Wraps turns and linearly interpolates
-/// adjacent fixed samples; caller bounds radius/center to avoid integer overflow.
+/// Return a pixel at `radius` from `center` for a clockwise `phase` (65536 units per turn).
+///
+/// Ten low bits interpolate between adjacent 1024-scaled samples. The first
+/// segment starts at east and the last ends there. Signed division truncates
+/// toward zero on both sides of each axis. Gauge radii are at most 120 pixels.
+///
+/// At radius 100 the final phase rounds toward the eastern axis. See
+/// [`clockwise_seam`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/widgets/gauge.rs).
 fn polar(
     center: Point,
     radius: i32,
-    step: u32,
+    phase: u16,
 ) -> Point {
-    let index = (step / 1024) as usize % 64;
-    let fraction = (step % 1024) as i32;
-    let a = CIRCLE[index];
-    let b = CIRCLE[(index + 1) % 64];
-    let x = a.0 + (b.0 - a.0) * fraction / 1024;
-    let y = a.1 + (b.1 - a.1) * fraction / 1024;
-    center + Point::new(x * radius / 1024, y * radius / 1024)
+    let sector = usize::from(phase >> 10_u32);
+    let fraction = i32::from(phase & 1023);
+    let first = sector
+        .checked_sub(1)
+        .and_then(|index| CIRCLE.get(index))
+        .copied()
+        .unwrap_or(EAST);
+    let last = CIRCLE.get(sector).copied().unwrap_or(EAST);
+    let offset = |low: i32, high: i32| {
+        let interpolated = low.strict_add(high.strict_sub(low).strict_mul(fraction).strict_div(1024));
+        interpolated.strict_mul(radius).strict_div(1024)
+    };
+    translated(center, offset(first.0, last.0), offset(first.1, last.1))
 }
-/// Draws from `a` to `b` on `display` in `color` with pixel `width`, using infallible pixel writes.
-fn line<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
+/// Draw the inclusive stroke from `start` to `end` in `color` at `width` pixels on `display`.
+///
+/// A half-bar peak must align with its 50 kPa equivalent. See
+/// [`reference_peak_and_adjacent_bands_share_affine_geometry_and_omit_outside_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/gauge_rendering.rs).
+fn line<D>(
     display: &mut D,
-    a: Point,
-    b: Point,
+    start: Point,
+    end: Point,
     color: Rgb565,
     width: u32,
-) {
-    let Ok(()) = Line::new(a, b)
+) where
+    D: DrawTarget<Color = Rgb565, Error = Infallible>,
+{
+    let Ok(()) = Line::new(start, end)
         .into_styled(PrimitiveStyle::with_stroke(color, width))
         .draw(display);
 }
 /// Fills nonempty `rect` on `display` in `color`; zero dimensions are inert and pixel writes infallible.
-fn fill<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
+///
+/// Adjacent spans keep their positions after conversion to Fahrenheit. See
+/// [`reference_peak_and_adjacent_bands_share_affine_geometry_and_omit_outside_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/gauge_rendering.rs).
+fn fill<D>(
     display: &mut D,
     rect: Rectangle,
     color: Rgb565,
-) {
+) where
+    D: DrawTarget<Color = Rgb565, Error = Infallible>,
+{
     if rect.size.width > 0 && rect.size.height > 0 {
         let Ok(()) = display.fill_solid(&rect, color);
     }
 }
 
 /// Geometry is capped before iterator construction, independently of clipping.
+///
 /// Numeric text has its own reserved lane and never shares pixels with the scale.
+///
 /// Draws `kind` into clipped `bounds` on `display` using `reading`, primary `text`
 /// and `colors` ordered value/accent/track/ticks. `psi` converts endpoint labels
 /// from bar only; it does not convert the reading's indicator scale. No decorations
 /// are supplied. See [`draw_decorated`] for admission and fallback behavior.
-pub fn draw<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::GaugeKind;
+/// use dashboard_core::display::{FrameBuffer, St7789Renderer};
+/// use dashboard_core::widgets::gauge::{Reading, draw};
+/// use embedded_graphics::geometry::{Point, Size};
+/// use embedded_graphics::pixelcolor::Rgb565;
+/// use embedded_graphics::prelude::RgbColor as _;
+/// use embedded_graphics::primitives::Rectangle;
+/// let reading = Reading {
+///     min: 0.0,
+///     max: 100.0,
+///     value: Some(50.0),
+///     peak: None,
+/// };
+/// let colors = (Rgb565::WHITE, Rgb565::RED, Rgb565::BLUE, Rgb565::GREEN);
+/// let panel = Rectangle::new(Point::zero(), Size::new(156, 198));
+/// let mut frame = FrameBuffer::new();
+/// draw(
+///     &mut St7789Renderer::new(&mut frame),
+///     GaugeKind::Horizontal,
+///     panel,
+///     reading,
+///     "50",
+///     false,
+///     colors,
+/// );
+/// assert!(
+///     frame.as_chunks::<2>().0.contains(&[0xF8_u8, 0]),
+///     "red current bar"
+/// );
+/// ```
+#[inline]
+pub fn draw<D>(
     display: &mut D,
     kind: GaugeKind,
     bounds: Rectangle,
@@ -262,7 +459,9 @@ pub fn draw<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
     text: &str,
     psi: bool,
     colors: (Rgb565, Rgb565, Rgb565, Rgb565),
-) {
+) where
+    D: DrawTarget<Color = Rgb565, Error = Infallible>,
+{
     draw_decorated(
         display,
         kind,
@@ -278,10 +477,41 @@ pub fn draw<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
 }
 
 /// Immutable settings are borrowed for this synchronous draw, never retained.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{Channel, Placement, Span, default_widget};
+/// use dashboard_core::presentation::Unit;
+/// use dashboard_core::widgets::gauge::Decorations;
+/// use embedded_graphics::pixelcolor::Rgb565;
+/// use embedded_graphics::prelude::RgbColor as _;
+/// let widget = default_widget(
+///     Channel::Oil,
+///     1,
+///     1,
+///     Placement {
+///         column: 0,
+///         row: 0,
+///         span: Span::OneByOne,
+///     },
+/// );
+/// let decorations = Decorations {
+///     settings: &widget.advanced,
+///     unit: Unit::Fahrenheit,
+///     stoich: 14.7,
+///     peak_color: Rgb565::YELLOW,
+/// };
+/// assert_eq!(
+///     decorations.unit.value(0.0, decorations.stoich).to_bits(),
+///     32.0_f32.to_bits(),
+///     "freezing point marker in Fahrenheit"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug)]
-pub struct Decorations<'a> {
+pub struct Decorations<'settings> {
     /// Immutable canonical bands/reference settings; borrowed only during drawing.
-    pub settings: &'a AdvancedDisplay,
+    pub settings: &'settings AdvancedDisplay,
     /// Conversion from canonical bands/reference to the reading's display units.
     pub unit: Unit,
     /// AFR conversion assumption; not a measured fuel composition or ECU target.
@@ -291,21 +521,98 @@ pub struct Decorations<'a> {
 }
 
 /// Transient palette and borrowed decorations for one synchronous draw.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::widgets::gauge::Paint;
+/// use embedded_graphics::pixelcolor::Rgb565;
+/// use embedded_graphics::prelude::RgbColor as _;
+/// let colors = (Rgb565::WHITE, Rgb565::RED, Rgb565::BLUE, Rgb565::GREEN);
+/// let paint = Paint {
+///     colors,
+///     decorations: None,
+/// };
+/// assert_eq!(paint.colors.1, Rgb565::RED, "accent color");
+/// assert!(paint.decorations.is_none(), "plain palette");
+/// ```
 #[derive(Debug)]
-pub struct Paint<'a> {
+pub struct Paint<'settings> {
     /// Value, current accent, background track and tick/endpoint RGB565 colors.
     pub colors: (Rgb565, Rgb565, Rgb565, Rgb565),
     /// Optional canonical bands/reference and peak palette; numeric gauges ignore this decoration set.
-    pub decorations: Option<Decorations<'a>>,
+    pub decorations: Option<Decorations<'settings>>,
 }
 
 /// Draws `kind` into bounded/clipped `bounds` on `display`, using `reading`,
 /// primary `text`, legacy endpoint-only bar-to-PSI flag `psi` and transient `paint`.
+///
 /// Invalid coordinates/small bounds draw nothing; dimensions cap at 156x198
-/// except exact width236 for portrait-wide cells. Unfittable primary text becomes
+/// except exact width 236 for portrait-wide cells. Unfittable primary text becomes
 /// `FIT!`; unavailable values hide indicators. Out-of-range markers are omitted,
 /// bands intersect the scale, and the pixel target is infallible without propagation.
-pub fn draw_decorated<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::{Channel, GaugeKind, Placement, Span, default_widget};
+/// use dashboard_core::display::{FrameBuffer, St7789Renderer};
+/// use dashboard_core::presentation::Unit;
+/// use dashboard_core::widgets::gauge::{Decorations, Paint, Reading, draw_decorated};
+/// use embedded_graphics::geometry::{Point, Size};
+/// use embedded_graphics::pixelcolor::Rgb565;
+/// use embedded_graphics::prelude::RgbColor as _;
+/// use embedded_graphics::primitives::Rectangle;
+/// let reading = Reading {
+///     min: 0.0,
+///     max: 100.0,
+///     value: Some(50.0),
+///     peak: None,
+/// };
+/// let colors = (Rgb565::WHITE, Rgb565::RED, Rgb565::BLUE, Rgb565::GREEN);
+/// let panel = Rectangle::new(Point::zero(), Size::new(156, 198));
+///
+/// let widget = default_widget(
+///     Channel::Oil,
+///     1,
+///     1,
+///     Placement {
+///         column: 0,
+///         row: 0,
+///         span: Span::OneByOne,
+///     },
+/// );
+/// let decorations = Decorations {
+///     settings: &widget.advanced,
+///     unit: Unit::Fahrenheit,
+///     stoich: 14.7,
+///     peak_color: Rgb565::YELLOW,
+/// };
+///
+/// let paint = Paint {
+///     colors,
+///     decorations: Some(decorations),
+/// };
+/// let mut frame = FrameBuffer::new();
+/// draw_decorated(
+///     &mut St7789Renderer::new(&mut frame),
+///     GaugeKind::Horizontal,
+///     panel,
+///     Reading {
+///         peak: Some(80.0),
+///         ..reading
+///     },
+///     "50",
+///     false,
+///     paint,
+/// );
+/// assert!(
+///     frame.as_chunks::<2>().0.contains(&[0xFF_u8, 0xE0]),
+///     "yellow peak marker"
+/// );
+/// ```
+#[inline]
+pub fn draw_decorated<D>(
     display: &mut D,
     kind: GaugeKind,
     bounds: Rectangle,
@@ -313,23 +620,17 @@ pub fn draw_decorated<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
     text: &str,
     psi: bool,
     paint: Paint<'_>,
-) {
-    let Paint { colors, decorations } = paint;
-    if !(-320..=320).contains(&bounds.top_left.x) || !(-320..=320).contains(&bounds.top_left.y) {
-        return;
-    }
-    let (value_color, accent, track, ticks) = colors;
-    let Some((bounds, graphic, value, scale)) = regions(bounds) else {
+) where
+    D: DrawTarget<Color = Rgb565, Error = Infallible>,
+{
+    let Some((panel, graphic, value, scale)) = regions(bounds) else {
         return;
     };
-    let width = bounds.size.width;
-    let height = bounds.size.height;
-    let graphic_width = graphic.size.width;
-    let graphic_height = graphic.size.height;
-    let mut display = display.clipped(&bounds);
+    let (value_color, _, _, ticks) = paint.colors;
+    let mut clipped = display.clipped(&panel);
     draw_fixed_value(
-        &mut display,
-        if crate::widgets::value_text::fit_value(text, value.size, 2).is_some() {
+        &mut clipped,
+        if fit_value(text, value.size, 2).is_some() {
             text
         } else {
             "FIT!"
@@ -338,312 +639,375 @@ pub fn draw_decorated<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
         scale,
         value_color,
     );
-    let decorations = decorations.filter(|_| !kind.is_numeric());
-    let reference = decorations.and_then(|d| {
-        let value = match d.settings.reference_mode {
-            ReferenceMode::Off => return None,
-            ReferenceMode::Zero => 0.0,
-            ReferenceMode::Manual => d.settings.reference,
-        };
-        reading.marker_level(d.unit.value(value, d.stoich))
-    });
-    let peak = reading.peak.and_then(|v| reading.marker_level(v));
-    let level = reading.level();
-    let center = graphic.center();
+    let face = Face {
+        graphic,
+        reading,
+        paint,
+    };
     match kind {
         GaugeKind::Numeric => {}
-        GaugeKind::Circular | GaugeKind::Dial => {
-            let dial = kind == GaugeKind::Dial;
-            let radius = if dial {
-                (graphic_width as i32 / 2 - 4).min(graphic_height as i32 - 4)
-            } else {
-                (graphic_width.min(graphic_height) as i32 / 2) - 3
-            };
-            if radius >= 4 {
-                let center = if dial {
-                    Point::new(center.x, graphic.top_left.y + graphic_height as i32 - 3)
-                } else {
-                    center
-                };
-                let start = if dial { 32 } else { 24 };
-                let segments = if dial { 32 } else { 48 };
-                let stroke = if radius >= 35 { 3 } else { 2 };
-                // Bands use an inner parallel track, leaving their colour visible
-                // underneath a filled current arc. Draw order is bands, current,
-                // ticks, reference, peak; coincident peak wins.
-                if let Some(d) = decorations {
-                    for band in d.settings.bands() {
-                        if let Some((lo, hi)) = band_levels(reading, d, band) {
-                            let r = radius - 5;
-                            if r >= 2 {
-                                let begin = u32::from(lo) * segments;
-                                let end = u32::from(hi) * segments;
-                                let mut step = begin;
-                                while step < end {
-                                    let next = ((step / 1024 + 1) * 1024).min(end);
-                                    line(
-                                        &mut display,
-                                        polar(center, r, start * 1024 + step),
-                                        polar(center, r, start * 1024 + next),
-                                        band_color(band),
-                                        2,
-                                    );
-                                    step = next;
-                                }
-                            }
-                        }
-                    }
-                }
-                for i in 0..segments {
-                    let a = polar(center, radius, (start + i) * 1024);
-                    let b = polar(center, radius, (start + i + 1) * 1024);
-                    line(&mut display, a, b, track, stroke);
-                    if !dial
-                        && let Some(level) = level
-                        && i * 1024 / segments < u32::from(level)
-                    {
-                        let end = ((u32::from(level) * segments).min((i + 1) * 1024)).max(i * 1024);
-                        line(
-                            &mut display,
-                            a,
-                            polar(center, radius, start * 1024 + end),
-                            accent,
-                            stroke,
-                        );
-                    }
-                }
-                for tick in 0..=4 {
-                    let step = (start + tick * segments / 4) * 1024;
-                    line(
-                        &mut display,
-                        polar(center, radius - 3, step),
-                        polar(center, radius, step),
-                        ticks,
-                        1,
-                    );
-                }
-                if dial && let Some(level) = level {
-                    line(
-                        &mut display,
-                        center,
-                        polar(center, radius - 4, start * 1024 + u32::from(level) * segments),
-                        accent,
-                        2,
-                    );
-                    fill(
-                        &mut display,
-                        Rectangle::new(center - Point::new(1, 1), Size::new(3, 3)),
-                        value_color,
-                    );
-                }
-                for (marker, is_peak) in [(reference, false), (peak, true)] {
-                    if let Some(n) = marker {
-                        let step = start * 1024 + u32::from(n) * segments;
-                        let color = if is_peak {
-                            decorations.map_or(ticks, |d| d.peak_color)
-                        } else {
-                            ticks
-                        };
-                        line(
-                            &mut display,
-                            polar(center, radius - 8, step),
-                            polar(center, radius + 2, step),
-                            color,
-                            if is_peak { 2 } else { 1 },
-                        );
-                        if !is_peak {
-                            let at = polar(center, radius - 8, step);
-                            fill(
-                                &mut display,
-                                Rectangle::new(at - Point::new(1, 1), Size::new(3, 3)),
-                                color,
-                            );
-                        }
-                    }
-                }
-            }
-        }
-        GaugeKind::Horizontal | GaugeKind::Segmented => {
-            let bar = Rectangle::new(
-                Point::new(graphic.top_left.x + 2, center.y - 5),
-                Size::new(graphic_width - 4, 10),
-            );
-            if let Some(d) = decorations {
-                for band in d.settings.bands() {
-                    if let Some((lo, hi)) = band_levels(reading, d, band) {
-                        let left = u32::from(lo) * bar.size.width / 1024;
-                        let right = u32::from(hi) * bar.size.width / 1024;
-                        fill(
-                            &mut display,
-                            Rectangle::new(bar.top_left + Point::new(left as i32, -4), Size::new(right - left, 3)),
-                            band_color(band),
-                        );
-                    }
-                }
-            }
-            if kind == GaugeKind::Segmented {
-                for segment in 0..12 {
-                    let start = segment * bar.size.width / 12;
-                    let end = (segment + 1) * bar.size.width / 12;
-                    let color = if level.is_some_and(|v| u32::from(v) * 12 > segment * 1024) {
-                        accent
-                    } else {
-                        track
-                    };
-                    fill(
-                        &mut display,
-                        Rectangle::new(
-                            bar.top_left + Point::new(start as i32, 0),
-                            Size::new((end - start).saturating_sub(1), 10),
-                        ),
-                        color,
-                    );
-                }
-            } else {
-                fill(&mut display, bar, track);
-                if let Some(level) = level {
-                    fill(
-                        &mut display,
-                        Rectangle::new(bar.top_left, Size::new(bar.size.width * u32::from(level) / 1024, 10)),
-                        accent,
-                    );
-                }
-            }
-            for tick in 0..=4 {
-                let x = bar.top_left.x + (tick * (bar.size.width - 1) / 4) as i32;
-                line(
-                    &mut display,
-                    Point::new(x, bar.top_left.y + 11),
-                    Point::new(x, bar.top_left.y + 13),
-                    ticks,
-                    1,
-                );
-            }
-            for (marker, is_peak) in [(reference, false), (peak, true)] {
-                if let Some(n) = marker {
-                    let x = bar.top_left.x + (u32::from(n) * (bar.size.width - 1) / 1024) as i32;
-                    let color = if is_peak {
-                        decorations.map_or(ticks, |d| d.peak_color)
-                    } else {
-                        ticks
-                    };
-                    line(
-                        &mut display,
-                        Point::new(x, bar.top_left.y - 5),
-                        Point::new(x, bar.top_left.y + 10),
-                        color,
-                        if is_peak { 2 } else { 1 },
-                    );
-                    if !is_peak {
-                        line(
-                            &mut display,
-                            Point::new(x - 2, bar.top_left.y - 5),
-                            Point::new(x + 2, bar.top_left.y - 5),
-                            color,
-                            1,
-                        );
-                    }
-                }
-            }
-        }
-        GaugeKind::Vertical => {
-            let bar = Rectangle::new(
-                Point::new(center.x - 6, graphic.top_left.y + 2),
-                Size::new(12, graphic_height.saturating_sub(4)),
-            );
-            if let Some(d) = decorations {
-                for band in d.settings.bands() {
-                    if let Some((lo, hi)) = band_levels(reading, d, band) {
-                        let top = (1024 - u32::from(hi)) * bar.size.height / 1024;
-                        let bottom = (1024 - u32::from(lo)) * bar.size.height / 1024;
-                        fill(
-                            &mut display,
-                            Rectangle::new(bar.top_left + Point::new(-4, top as i32), Size::new(3, bottom - top)),
-                            band_color(band),
-                        );
-                    }
-                }
-            }
-            fill(&mut display, bar, track);
-            if let Some(level) = level {
-                let h = bar.size.height * u32::from(level) / 1024;
-                fill(
-                    &mut display,
-                    Rectangle::new(
-                        bar.top_left + Point::new(0, (bar.size.height - h) as i32),
-                        Size::new(12, h),
-                    ),
-                    accent,
-                );
-            }
-            for tick in 0..=4 {
-                let y = bar.top_left.y + (tick * bar.size.height.saturating_sub(1) / 4) as i32;
-                line(
-                    &mut display,
-                    Point::new(center.x + 8, y),
-                    Point::new(center.x + 11, y),
-                    ticks,
-                    1,
-                );
-            }
-            for (marker, is_peak) in [(reference, false), (peak, true)] {
-                if let Some(n) = marker {
-                    let y = bar.top_left.y + ((1024 - u32::from(n)) * bar.size.height.saturating_sub(1) / 1024) as i32;
-                    let color = if is_peak {
-                        decorations.map_or(ticks, |d| d.peak_color)
-                    } else {
-                        ticks
-                    };
-                    line(
-                        &mut display,
-                        Point::new(bar.top_left.x - 5, y),
-                        Point::new(bar.top_left.x + 12, y),
-                        color,
-                        if is_peak { 2 } else { 1 },
-                    );
-                    if !is_peak {
-                        line(
-                            &mut display,
-                            Point::new(bar.top_left.x - 5, y - 2),
-                            Point::new(bar.top_left.x - 5, y + 2),
-                            color,
-                            1,
-                        );
-                    }
-                }
-            }
-        }
+        GaugeKind::Circular | GaugeKind::Dial => face.round(&mut clipped, kind == GaugeKind::Dial),
+        GaugeKind::Horizontal | GaugeKind::Segmented => face.horizontal(&mut clipped, kind == GaugeKind::Segmented),
+        GaugeKind::Vertical => face.vertical(&mut clipped),
     }
-    // Half-width endpoint lanes, precision reduced before clipping if needed.
     let factor = if psi { BAR_TO_PSI } else { 1.0 };
-    for (n, position, style) in [
-        (reading.min, bounds.top_left.x, LEFT_ALIGNED),
-        (reading.max, bounds.top_left.x + width as i32 - 1, RIGHT_ALIGNED),
+    let width = panel.size.width;
+    let bottom = panel
+        .top_left
+        .y
+        .strict_add(panel.size.height.cast_signed())
+        .strict_sub(2);
+    let last = panel.top_left.x.strict_add(width.cast_signed()).strict_sub(1);
+    for (number, position, style) in [
+        (reading.min, panel.top_left.x, LEFT_ALIGNED),
+        (reading.max, last, RIGHT_ALIGNED),
     ] {
-        let label = endpoint(n * factor, width / 2 - 2);
+        let label = endpoint(number * factor, width.strict_div(2).strict_sub(2));
         let Ok(_) = Text::with_text_style(
             &label,
-            Point::new(position, bounds.top_left.y + height as i32 - 2),
+            Point::new(position, bottom),
             MonoTextStyle::new(&FONT_4X6, ticks),
             style,
         )
-        .draw(&mut display);
+        .draw(&mut clipped);
     }
 }
-/// Returns the RGB565 color encoded in `band` without altering its bits.
-fn band_color(band: &dashboard_config::Band) -> Rgb565 {
-    embedded_graphics::pixelcolor::raw::RawU16::new(band.color.0).into()
+
+/// One bounded gauge graphic, independent of the reserved number and endpoint lanes.
+struct Face<'settings> {
+    /// Graphic lane in panel coordinates, at most 236 by 198 pixels.
+    graphic: Rectangle,
+    /// Values and scale in the selected display units.
+    reading: Reading,
+    /// The caller's transient palette and optional canonical decorations.
+    paint: Paint<'settings>,
 }
 
-/// Converts canonical `band` using decorations `d`, intersects it with `reading`,
+impl Face<'_> {
+    /// Return the reference followed by the held peak, omitting markers outside the scale.
+    /// Each tuple contains the 0..=1024 position, peak flag and marker color.
+    ///
+    /// A 0.5 bar peak occupies the same pixel as 50 kPa. See
+    /// [`reference_peak_and_adjacent_bands_share_affine_geometry_and_omit_outside_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/gauge_rendering.rs).
+    fn markers(&self) -> impl Iterator<Item = (u16, bool, Rgb565)> {
+        let ticks = self.paint.colors.3;
+        let reference = self.paint.decorations.and_then(|settings| {
+            let canonical = match settings.settings.reference_mode {
+                ReferenceMode::Off => return None,
+                ReferenceMode::Zero => 0.0,
+                ReferenceMode::Manual => settings.settings.reference,
+            };
+            self.reading
+                .marker_level(settings.unit.value(canonical, settings.stoich))
+        });
+        let peak = self.reading.peak.and_then(|sample| self.reading.marker_level(sample));
+        let peak_color = self.paint.decorations.map_or(ticks, |decoration| decoration.peak_color);
+        [(reference, false, ticks), (peak, true, peak_color)]
+            .into_iter()
+            .filter_map(|(position, held, color)| position.map(|level| (level, held, color)))
+    }
+
+    /// Return visible band endpoints on the 0..=1024 scale in configured paint order.
+    ///
+    /// Adjacent canonical ranges retain the shared endpoint after conversion. See
+    /// [`reference_peak_and_adjacent_bands_share_affine_geometry_and_omit_outside_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/gauge_rendering.rs).
+    fn bands(&self) -> impl Iterator<Item = (u16, u16, Rgb565)> {
+        self.paint.decorations.into_iter().flat_map(move |decoration| {
+            decoration.settings.bands().iter().filter_map(move |band| {
+                let (low, high) = band_levels(self.reading, decoration, band)?;
+                Some((low, high, band_color(band)))
+            })
+        })
+    }
+
+    /// Draw an upper semicircle when `dial` is true or a 270-degree arc otherwise on `display`.
+    /// The scale uses 32 or 48 sectors. Only the final angular addition wraps at one turn.
+    ///
+    /// A 0.5 bar peak and a 50 kPa peak share an angle. See
+    /// [`reference_peak_and_adjacent_bands_share_affine_geometry_and_omit_outside_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/gauge_rendering.rs).
+    fn round<D>(
+        &self,
+        display: &mut D,
+        dial: bool,
+    ) where
+        D: DrawTarget<Color = Rgb565, Error = Infallible>,
+    {
+        let width = self.graphic.size.width.cast_signed();
+        let height = self.graphic.size.height.cast_signed();
+        let radius = if dial {
+            width.strict_div(2).strict_sub(4).min(height.strict_sub(4))
+        } else {
+            width.min(height).strict_div(2).strict_sub(3)
+        };
+        if radius < 4_i32 {
+            return;
+        }
+        let midpoint = self.graphic.center();
+        let center = if dial {
+            Point::new(midpoint.x, self.graphic.top_left.y.strict_add(height).strict_sub(3))
+        } else {
+            midpoint
+        };
+        let start = if dial { 0x8000_u16 } else { 24_576_u16 };
+        let segments = if dial { 32_u16 } else { 48_u16 };
+        let stroke = if radius >= 35_i32 { 3 } else { 2 };
+        let point = |distance, offset| polar(center, distance, start.wrapping_add(offset));
+        let (value_color, accent, track, ticks) = self.paint.colors;
+        let level = self.reading.level();
+        let inner = radius.strict_sub(5);
+        if inner >= 2_i32 {
+            for (low, high, color) in self.bands() {
+                let mut step = low.strict_mul(segments);
+                let end = high.strict_mul(segments);
+                while step < end {
+                    let next = step.strict_div(1024).strict_add(1).strict_mul(1024).min(end);
+                    line(display, point(inner, step), point(inner, next), color, 2);
+                    step = next;
+                }
+            }
+        }
+        for index in 0..segments {
+            let offset = index.strict_mul(1024);
+            let next = offset.strict_add(1024);
+            let first = point(radius, offset);
+            line(display, first, point(radius, next), track, stroke);
+            if !dial
+                && let Some(current) = level
+                && offset.strict_div(segments) < current
+            {
+                let end = current.strict_mul(segments).clamp(offset, next);
+                line(display, first, point(radius, end), accent, stroke);
+            }
+        }
+        for tick in 0_u16..=4 {
+            let offset = tick.strict_mul(segments).strict_mul(256);
+            line(
+                display,
+                point(radius.strict_sub(3), offset),
+                point(radius, offset),
+                ticks,
+                1,
+            );
+        }
+        if dial && let Some(current) = level {
+            line(
+                display,
+                center,
+                point(radius.strict_sub(4), current.strict_mul(segments)),
+                accent,
+                2,
+            );
+            fill(
+                display,
+                Rectangle::new(translated(center, -1, -1), Size::new(3, 3)),
+                value_color,
+            );
+        }
+        for (marker, held, color) in self.markers() {
+            let step = marker.strict_mul(segments);
+            let first = point(radius.strict_sub(8), step);
+            line(
+                display,
+                first,
+                point(radius.strict_add(2), step),
+                color,
+                if held { 2 } else { 1 },
+            );
+            if !held {
+                fill(
+                    display,
+                    Rectangle::new(translated(first, -1, -1), Size::new(3, 3)),
+                    color,
+                );
+            }
+        }
+    }
+
+    /// Paint a continuous or `segmented` horizontal bar and markers on `display`.
+    ///
+    /// A 0.5 bar peak and a 50 kPa peak share a column. See
+    /// [`reference_peak_and_adjacent_bands_share_affine_geometry_and_omit_outside_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/gauge_rendering.rs).
+    fn horizontal<D>(
+        &self,
+        display: &mut D,
+        segmented: bool,
+    ) where
+        D: DrawTarget<Color = Rgb565, Error = Infallible>,
+    {
+        let (_, accent, track, ticks) = self.paint.colors;
+        let top = self.graphic.center().y.strict_sub(5);
+        let width = self.graphic.size.width.strict_sub(4);
+        let origin = Point::new(self.graphic.top_left.x.strict_add(2), top);
+        let pixels = |position: u16| u32::from(position).strict_mul(width).strict_div(1024);
+        for (low, high, color) in self.bands() {
+            let left = pixels(low);
+            let right = pixels(high);
+            fill(
+                display,
+                Rectangle::new(
+                    translated(origin, left.cast_signed(), -4),
+                    Size::new(right.strict_sub(left), 3),
+                ),
+                color,
+            );
+        }
+        let level = self.reading.level();
+        if segmented {
+            for segment in 0_u32..12 {
+                let left = segment.strict_mul(width).strict_div(12);
+                let right = segment.strict_add(1).strict_mul(width).strict_div(12);
+                let color = if level.is_some_and(|current| u32::from(current).strict_mul(12) > segment.strict_mul(1024))
+                {
+                    accent
+                } else {
+                    track
+                };
+                fill(
+                    display,
+                    Rectangle::new(
+                        translated(origin, left.cast_signed(), 0),
+                        Size::new(right.strict_sub(left).saturating_sub(1), 10),
+                    ),
+                    color,
+                );
+            }
+        } else {
+            fill(display, Rectangle::new(origin, Size::new(width, 10)), track);
+            if let Some(current) = level {
+                fill(display, Rectangle::new(origin, Size::new(pixels(current), 10)), accent);
+            }
+        }
+        let last = width.strict_sub(1);
+        for tick in 0_u32..=4 {
+            let column = origin.x.strict_add(tick.strict_mul(last).strict_div(4).cast_signed());
+            line(
+                display,
+                Point::new(column, top.strict_add(11)),
+                Point::new(column, top.strict_add(13)),
+                ticks,
+                1,
+            );
+        }
+        for (position, held, color) in self.markers() {
+            let column = origin
+                .x
+                .strict_add(u32::from(position).strict_mul(last).strict_div(1024).cast_signed());
+            let upper = top.strict_sub(5);
+            line(
+                display,
+                Point::new(column, upper),
+                Point::new(column, top.strict_add(10)),
+                color,
+                if held { 2 } else { 1 },
+            );
+            if !held {
+                line(
+                    display,
+                    Point::new(column.strict_sub(2), upper),
+                    Point::new(column.strict_add(2), upper),
+                    color,
+                    1,
+                );
+            }
+        }
+    }
+
+    /// Paint a vertical bar from the lower endpoint up, including visible markers on `display`.
+    ///
+    /// A 0.5 bar peak and a 50 kPa peak share a row. See
+    /// [`reference_peak_and_adjacent_bands_share_affine_geometry_and_omit_outside_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/gauge_rendering.rs).
+    fn vertical<D>(
+        &self,
+        display: &mut D,
+    ) where
+        D: DrawTarget<Color = Rgb565, Error = Infallible>,
+    {
+        let (_, accent, track, ticks) = self.paint.colors;
+        let center = self.graphic.center();
+        let height = self.graphic.size.height.saturating_sub(4);
+        let origin = Point::new(center.x.strict_sub(6), self.graphic.top_left.y.strict_add(2));
+        let offset = |position: u16, extent: u32| {
+            1024_u32
+                .strict_sub(u32::from(position))
+                .strict_mul(extent)
+                .strict_div(1024)
+        };
+        for (low, high, color) in self.bands() {
+            let top = offset(high, height);
+            let bottom = offset(low, height);
+            fill(
+                display,
+                Rectangle::new(
+                    translated(origin, -4, top.cast_signed()),
+                    Size::new(3, bottom.strict_sub(top)),
+                ),
+                color,
+            );
+        }
+        fill(display, Rectangle::new(origin, Size::new(12, height)), track);
+        if let Some(current) = self.reading.level() {
+            let filled = height.strict_mul(u32::from(current)).strict_div(1024);
+            fill(
+                display,
+                Rectangle::new(
+                    translated(origin, 0, height.strict_sub(filled).cast_signed()),
+                    Size::new(12, filled),
+                ),
+                accent,
+            );
+        }
+        let last = height.saturating_sub(1);
+        for tick in 0_u32..=4 {
+            let row = origin.y.strict_add(tick.strict_mul(last).strict_div(4).cast_signed());
+            line(
+                display,
+                Point::new(center.x.strict_add(8), row),
+                Point::new(center.x.strict_add(11), row),
+                ticks,
+                1,
+            );
+        }
+        for (position, held, color) in self.markers() {
+            let row = origin.y.strict_add(offset(position, last).cast_signed());
+            let left = origin.x.strict_sub(5);
+            line(
+                display,
+                Point::new(left, row),
+                Point::new(origin.x.strict_add(12), row),
+                color,
+                if held { 2 } else { 1 },
+            );
+            if !held {
+                line(
+                    display,
+                    Point::new(left, row.strict_sub(2)),
+                    Point::new(left, row.strict_add(2)),
+                    color,
+                    1,
+                );
+            }
+        }
+    }
+}
+
+/// Return the RGB565 color of `band` without channel conversion.
+///
+/// Band colors survive a change from Celsius to Fahrenheit. See
+/// [`reference_peak_and_adjacent_bands_share_affine_geometry_and_omit_outside_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/gauge_rendering.rs).
+fn band_color(band: &Band) -> Rgb565 { Rgb565::from(RawU16::new(band.color.0)) }
+
+/// Converts canonical `band` using decorations `decoration`, intersects it with `reading`,
 /// and returns quantized low/high positions; empty or invalid intersections return `None`.
+///
+/// Zero Celsius and 32 Fahrenheit have the same normalized position. See
+/// [`reference_peak_and_adjacent_bands_share_affine_geometry_and_omit_outside_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/gauge_rendering.rs).
 fn band_levels(
     reading: Reading,
-    d: Decorations<'_>,
-    band: &dashboard_config::Band,
+    decoration: Decorations<'_>,
+    band: &Band,
 ) -> Option<(u16, u16)> {
-    let lo = d.unit.value(band.min, d.stoich).max(reading.min);
-    let hi = d.unit.value(band.max, d.stoich).min(reading.max);
+    let lo = decoration.unit.value(band.min, decoration.stoich).max(reading.min);
+    let hi = decoration.unit.value(band.max, decoration.stoich).min(reading.max);
     if lo >= hi {
         return None;
     }
@@ -651,13 +1015,17 @@ fn band_levels(
 }
 
 /// Returns finite `value` formatted to the greatest precision up to three decimals
-/// fitting `width` pixels in FONT_4X6, removing trailing zeros and normalizing -0.
+/// fitting `width` pixels in `FONT_4X6`, removing trailing zeros and normalizing -0.
+///
 /// Returns `--` when invalid/unfittable; that fallback itself needs eight pixels.
+///
+/// At 36 pixels, 1.234 keeps all three decimal places. See
+/// [`compact_endpoint_labels_distinguish_narrow_scales_and_fit_extremes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/widgets/gauge.rs).
 fn endpoint(
     value: f32,
     width: u32,
 ) -> heapless::String<16> {
-    use core::fmt::Write;
+    use core::fmt::Write as _;
     for decimals in (0..=3).rev() {
         let mut text = heapless::String::new();
         if value.is_finite() && write!(text, "{value:.decimals$}").is_ok() {
@@ -670,26 +1038,50 @@ fn endpoint(
                 }
             }
             if text == "-0" {
-                text = crate::widgets::cell_text::label("0");
+                text = cell_text::label("0");
             }
-            if text.len() as u32 * 4 <= width {
+            if u32::try_from(text.len()).is_ok_and(|bytes| bytes.strict_mul(4) <= width) {
                 return text;
             }
         }
     }
-    crate::widgets::cell_text::label("--")
+    cell_text::label("--")
 }
 
 /// Exact complete-value lane used by gauge rendering and fit diagnostics.
+///
 /// Returns the bounded primary-value rectangle for `bounds`, or `None` when
 /// coordinates/dimensions fail the same admission as gauge drawing.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::widgets::gauge::value_lane;
+/// use embedded_graphics::geometry::{Point, Size};
+/// use embedded_graphics::primitives::Rectangle;
+/// assert!(
+///     value_lane(Rectangle::new(Point::zero(), Size::new(19, 80))).is_none(),
+///     "undersized gauge"
+/// );
+/// assert!(
+///     value_lane(Rectangle::new(Point::zero(), Size::new(76, 103))).is_some(),
+///     "native cell fits"
+/// );
+/// ```
+#[inline]
+#[must_use = "use the admitted value lane"]
 pub fn value_lane(bounds: Rectangle) -> Option<Rectangle> { regions(bounds).map(|(_, _, value, _)| value) }
 
 /// Returns capped bounds, graphic lane, complete-value lane and max integer scale
-/// for `bounds`. Coordinates outside `-320..=320`, width<20 or height<28 return
-/// `None`; ordinary width caps156, exact236 is retained, and height caps198.
+/// for `bounds`.
+///
+/// Coordinates outside `-320..=320`, width<20 or height<28 return
+/// `None`; ordinary width caps at 156, exactly 236 is retained, and height caps at 198.
+///
+/// An undersized region emits no pixels. See
+/// [`public_gauge_draw_caps_geometry_before_iteration_and_handles_tiny_regions`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/gauge_rendering.rs).
 fn regions(bounds: Rectangle) -> Option<(Rectangle, Rectangle, Rectangle, u32)> {
-    if !(-320..=320).contains(&bounds.top_left.x) || !(-320..=320).contains(&bounds.top_left.y) {
+    if !(-320_i32..=320_i32).contains(&bounds.top_left.x) || !(-320_i32..=320_i32).contains(&bounds.top_left.y) {
         return None;
     }
     // The extra wide lane is the native portrait two-column widget. Arbitrary
@@ -703,45 +1095,75 @@ fn regions(bounds: Rectangle) -> Option<(Rectangle, Rectangle, Rectangle, u32)> 
     if width < 20 || height < 28 {
         return None;
     }
-    let bounds = Rectangle::new(bounds.top_left, Size::new(width, height));
+    let panel = Rectangle::new(bounds.top_left, Size::new(width, height));
     // Wide, short cells spend their extra width on the primary reading rather
     // than squeezing a larger font into the compact graphic's vertical lane.
     let wide = (width >= 120 || (width == 116 && height < 60)) && height < 100;
-    let number_height = if height >= 100 || wide { 36.min(height - 10) } else { 22 };
-    let graphic_height = if wide {
-        height - 10
+    let number_height = if height >= 100 || wide {
+        36.min(height.strict_sub(10))
     } else {
-        height.saturating_sub(number_height + 10)
+        22
     };
-    let graphic_width = if wide { width / 2 - 4 } else { width };
+    let graphic_height = if wide {
+        height.strict_sub(10)
+    } else {
+        height.saturating_sub(number_height.strict_add(10))
+    };
+    let graphic_width = if wide { width.strict_div(2).strict_sub(4) } else { width };
     let graphic = Rectangle::new(bounds.top_left, Size::new(graphic_width, graphic_height));
     let value = if wide {
         Rectangle::new(
-            bounds.top_left + Point::new((width / 2) as i32, ((graphic_height - number_height) / 2) as i32),
-            Size::new(width - width / 2, number_height),
+            translated(
+                bounds.top_left,
+                width.strict_div(2).cast_signed(),
+                graphic_height.strict_sub(number_height).strict_div(2).cast_signed(),
+            ),
+            Size::new(width.strict_sub(width.strict_div(2)), number_height),
         )
     } else {
         Rectangle::new(
-            bounds.top_left + Point::new(0, graphic_height as i32),
+            translated(bounds.top_left, 0, graphic_height.cast_signed()),
             Size::new(width, number_height),
         )
     };
-    Some((bounds, graphic, value, if height >= 100 || wide { 2 } else { 1 }))
+    Some((panel, graphic, value, if height >= 100 || wide { 2 } else { 1 }))
 }
 
 #[cfg(test)]
 /// Endpoint precision, sign normalization and bounded-width regressions.
 mod tests {
+    extern crate alloc;
+    use self::alloc::format;
+    use self::alloc::string::String as Message;
+    use super::{Point, endpoint, polar};
+    use crate::ble::session::fixture_checks::{check, check_eq};
+
+    /// # Errors
+    /// Returns an error when interpolation across the east seam misses the last
+    /// pixel in either quadrant or reverses the clockwise direction.
     #[test]
+    fn clockwise_seam() -> Result<(), Message> {
+        let origin = Point::new(0, 0);
+        check_eq!(polar(origin, 100, 0), Point::new(100, 0));
+        check_eq!(polar(origin, 100, 1024), Point::new(99, 9));
+        check_eq!(polar(origin, 100, 64512), Point::new(99, -9));
+        check_eq!(polar(origin, 100, u16::MAX), Point::new(99, 0));
+        Ok(())
+    }
+
+    #[test]
+    /// # Errors
+    /// Returns an error for an incorrect string or width.
     /// Confirms narrow-scale precision is retained while extreme finite labels still fit their lanes.
-    fn compact_endpoint_labels_distinguish_narrow_scales_and_fit_extremes() {
-        assert_eq!(super::endpoint(1.230, 36), "1.23");
-        assert_eq!(super::endpoint(1.234, 36), "1.234");
-        assert_eq!(super::endpoint(1200., 36), "1200");
-        assert_eq!(super::endpoint(-0., 36), "0");
-        assert_eq!(super::endpoint(0.0001, 36), "0");
+    fn compact_endpoint_labels_distinguish_narrow_scales_and_fit_extremes() -> Result<(), Message> {
+        check_eq!(endpoint(1.230, 36), "1.23");
+        check_eq!(endpoint(1.234, 36), "1.234");
+        check_eq!(endpoint(1200., 36), "1200");
+        check_eq!(endpoint(-0., 36), "0");
+        check_eq!(endpoint(0.0001, 36), "0");
         for value in [-1_000_000.0, -2000.0, 0.0, 2000.0, 1_000_000.0] {
-            assert!(super::endpoint(value, 36).len() * 4 <= 36);
+            check!(endpoint(value, 36).len().strict_mul(4) <= 36);
         }
+        Ok(())
     }
 }

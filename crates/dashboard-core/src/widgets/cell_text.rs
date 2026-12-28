@@ -16,12 +16,11 @@ use crate::thresholds::BAR_TO_PSI;
 ///
 /// ```
 /// use dashboard_core::widgets::cell_text::{CellText, temperature};
-///
-/// let lanes: CellText = temperature(90.0, 94.0, None);
+/// let lanes = temperature(90.0, 94.0, None);
 /// let CellText([current, mean, max, ..]) = lanes;
-/// assert_eq!(current.as_str(), "90C");
-/// assert!(mean.is_empty());
-/// assert_eq!(max.as_str(), "MAX 94C");
+/// assert_eq!(current.as_str(), "90C", "current Celsius");
+/// assert!(mean.is_empty(), "absent average");
+/// assert_eq!(max.as_str(), "MAX 94C", "maximum Celsius");
 /// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[repr(transparent)]
@@ -47,6 +46,9 @@ impl DerefMut for CellText {
 
 /// Copy a complete bounded `value` into one text lane. Oversized labels return
 /// `--`, or a blank lane if even that marker exceeds the destination capacity.
+///
+/// A transport fault replaces only the affected cylinder label. See
+/// [`bounded_precision_and_independent_faults`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/ignition_render.rs).
 pub(crate) fn label<const CAPACITY: usize>(value: &str) -> String<CAPACITY> {
     String::try_from(value).unwrap_or_else(|_capacity| String::try_from("--").unwrap_or_default())
 }
@@ -61,13 +63,12 @@ pub(crate) fn label<const CAPACITY: usize>(value: &str) -> String<CAPACITY> {
 ///
 /// ```
 /// use dashboard_core::widgets::cell_text::{CellText, boost};
-///
 /// let CellText([current, alternate, peak, ..]) = boost(1.0, 1.5, false);
-/// assert_eq!(current.as_str(), "1.00");
-/// assert_eq!(alternate.as_str(), "14.5 PSI");
-/// assert_eq!(peak.as_str(), "MAX 1.50");
+/// assert_eq!(current.as_str(), "1.00", "selected bar value");
+/// assert_eq!(alternate.as_str(), "14.5 PSI", "alternate pressure in PSI");
+/// assert_eq!(peak.as_str(), "MAX 1.50", "peak in bar");
 /// let CellText([overflow, ..]) = boost(f32::MAX, 1.5, true);
-/// assert_eq!(overflow.as_str(), "--");
+/// assert_eq!(overflow.as_str(), "--", "oversized pressure");
 /// ```
 #[must_use = "use both pressure units and peak text for the same sample"]
 #[inline]
@@ -98,14 +99,13 @@ pub fn boost(
 ///
 /// ```
 /// use dashboard_core::widgets::cell_text::{CellText, lambda};
-///
 /// let CellText([ratio, afr, reference, ..]) = lambda(1.0);
-/// assert_eq!(ratio.as_str(), "1.000");
-/// assert_eq!(afr.as_str(), "AFR 14.70");
-/// assert_eq!(reference.as_str(), "EQ 14.7");
+/// assert_eq!(ratio.as_str(), "1.000", "unitless lambda");
+/// assert_eq!(afr.as_str(), "AFR 14.70", "gasoline equivalent");
+/// assert_eq!(reference.as_str(), "EQ 14.7", "explicit reference");
 /// let CellText([invalid, unavailable, ..]) = lambda(f32::NAN);
-/// assert_eq!(invalid.as_str(), "--");
-/// assert_eq!(unavailable.as_str(), "AFR --");
+/// assert_eq!(invalid.as_str(), "--", "invalid ratio");
+/// assert_eq!(unavailable.as_str(), "AFR --", "unavailable AFR");
 /// ```
 #[must_use = "retain the equivalent fuel assumption with the ratio"]
 #[inline]
@@ -132,11 +132,10 @@ pub fn lambda(value: f32) -> CellText {
 ///
 /// ```
 /// use dashboard_core::widgets::cell_text::{CellText, battery};
-///
 /// let CellText([now, low, high, ..]) = battery(12.5, f32::MIN, 14.5);
-/// assert_eq!(now.as_str(), "12.5V");
-/// assert_eq!(low.as_str(), "--");
-/// assert_eq!(high.as_str(), "MAX 14.5V");
+/// assert_eq!(now.as_str(), "12.5V", "current voltage");
+/// assert_eq!(low.as_str(), "--", "overflowing minimum");
+/// assert_eq!(high.as_str(), "MAX 14.5V", "maximum stays visible");
 /// ```
 #[must_use = "use the formatted voltage and extrema for display"]
 #[inline]
@@ -161,11 +160,10 @@ pub fn battery(
 ///
 /// ```
 /// use dashboard_core::widgets::cell_text::{CellText, temperature};
-///
 /// let CellText([current, mean, max, ..]) = temperature(-5.0, f32::INFINITY, Some(-2.0));
-/// assert_eq!(current.as_str(), "-5C");
-/// assert_eq!(mean.as_str(), "AVG -2C");
-/// assert_eq!(max.as_str(), "--");
+/// assert_eq!(current.as_str(), "-5C", "subzero temperature");
+/// assert_eq!(mean.as_str(), "AVG -2C", "subzero average");
+/// assert_eq!(max.as_str(), "--", "nonfinite maximum");
 /// ```
 #[must_use = "use the formatted temperatures for display"]
 #[inline]
@@ -189,6 +187,9 @@ mod tests {
     use super::{CellText, battery, boost, lambda, temperature};
 
     /// A failed conversion or oversized suffix must never leave a plausible partial reading.
+    ///
+    /// # Panics
+    /// Panics if a failed lane renders a value or changes a neighboring label.
     #[test]
     fn unavailable_lanes_keep_their_valid_neighbors() {
         let CellText([now, low, high, ..]) = battery(0.0, f32::MIN, 14.5);
