@@ -391,6 +391,7 @@ class StackBudget(unittest.TestCase):
             ("longan-rx12", "dddc"),
             ("ble-obd", "prpp"),
             ("ble-obd", "prpc"),
+            ("ble-obd", "drdc"),
         ):
             with self.subTest(backend=backend, placement=placement):
                 profile = base.copy()
@@ -425,6 +426,33 @@ class StackBudget(unittest.TestCase):
                 self.assertEqual(configuration_frames(profile, sizes, context=paired), 5048)
                 with self.assertRaisesRegex(AssertionError, "primitive formatters"):
                     configuration_frames(profile, sizes)
+                if placement == "drdc":
+                    batch = "_RNvNtNtCsPanel_5pico29profiling12target_bench5batch"
+                    run = "_RNvMs0_NtNtCs3eCHQHIWV2h_14dashboard_core10microbench8workloadNtB5_7Fixture3run"
+                    bench = profile | {batch: (0x10010001, 220, 1), run: (0x10011001, 3736, 1)}
+                    frames = sizes | {0x10010000: 48, 0x10011000: 656}
+                    bench_context = captured(["ble-obd", "target-bench"], True)
+                    self.assertEqual(
+                        configuration_frames(bench, frames, context=bench_context), 5048
+                    )
+                    for evidence in (None, captured(["ble-obd", "target-bench"], None), paired):
+                        with self.assertRaises(AssertionError):
+                            configuration_frames(bench, frames, context=evidence)
+                    for symbol in (batch, run):
+                        lost = {key: value for key, value in bench.items() if key != symbol}
+                        changed = symbol.replace("Cs", "CsOther")
+                        entry, width, section = bench[symbol]
+                        for altered in (
+                            lost,
+                            lost | {changed: bench[symbol]},
+                            bench | {symbol: (entry, width + 2, section)},
+                        ):
+                            with self.assertRaises(AssertionError):
+                                configuration_frames(altered, frames, context=bench_context)
+                        with self.assertRaises(AssertionError):
+                            configuration_frames(
+                                bench, frames | {entry & ~1: 0}, context=bench_context
+                            )
                 for wrong in (
                     captured(features, None),
                     captured(features, True),

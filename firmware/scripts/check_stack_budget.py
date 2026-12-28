@@ -405,6 +405,7 @@ def _check_configuration_text(elf: InspectableImage) -> None:
         require(start >= selected_end, "overlapping configuration body")
         if (
             _BATCH in name
+            or "10microbench8workload" in name
             or _BLE_TASK in name
             or _LONGAN_PORT in name
             or _STATE_SNAPSHOT in name
@@ -458,12 +459,13 @@ def _benchmark_linked(functions: FunctionTable) -> str | None:
     return name
 
 
-# These non-benchmark links share codegen placements with other backends or
-# target-bench. Never qualify one from the formatter owners alone.
+# These links share codegen placements across backends or benchmark modes.
+# Never qualify one from the formatter owners alone.
 _PAIRED_OWNERS = {
     "local": {"pppc", "dddc"},
     "longan-rx12": {"dddc"},
-    "ble-obd": {"prpp", "prpc"},
+    "ble-obd": {"prpp", "prpc", "drdc"},
+    "ble-bench": {"drdc"},
 }
 
 
@@ -489,9 +491,9 @@ _LONGAN_MARKERS = {
 
 
 def _check_paired_emitters(
-    functions: FunctionTable, sizes: FrameSizes, backend: str, owners: str
+    functions: FunctionTable, sizes: FrameSizes, backend: str, owners: str, batch: str | None
 ) -> None:
-    """Bind ordinary b/h/t/u copies to the linked publisher, backend and library crates."""
+    """Bind b/h/t/u copies to the linked publisher, backend and library crates."""
     snapshots = [m for name in functions if (m := _SNAPSHOT_OWNER.fullmatch(name))]
     if len(snapshots) != 1 or snapshots[0]["pico"] is None:
         raise AssertionError(f"unreviewed or missing {backend} formatter snapshot publisher")
@@ -512,6 +514,14 @@ def _check_paired_emitters(
     publisher = f"_RNvNtNt{pico}{_PUBLISH}"
     require([n for n in functions if "5pico2" + _PUBLISH in n] == [publisher], "publisher differs")
     boundary(publisher, (130, 4192))
+    if batch is not None:
+        require(batch == f"_RNvNtNt{pico}9profiling{_BATCH}", "benchmark publisher differs")
+        workload = f"_RNvMs0_NtNt{dashboard}10microbench8workloadNtB5_7Fixture3run"
+        require(
+            [n for n in functions if "10microbench8workload" in n] == [workload],
+            "benchmark workload differs",
+        )
+        boundary(workload, (3736, 656))
     boundary(f"_RNvMs2_Nt{config}8validateNtB5_15ValidatedConfig12validate_ref", (10770, 280))
     core = [
         match[1]
@@ -664,7 +674,9 @@ def _december_configuration_frames(
         "radio code contradicts missing BLE task",
     )
     shared_bench = profile == "ble-bench" and owners == "drdd"
-    paired = batch is None and owners in _PAIRED_OWNERS.get(profile, set())
+    paired = (batch is None or profile == "ble-bench") and owners in _PAIRED_OWNERS.get(
+        profile, set()
+    )
     if context is not None:
         captured_backend, benchmark = context.dashboard_selection(
             require_benchmark_flag=shared_bench or paired
@@ -697,7 +709,7 @@ def _december_configuration_frames(
         )
         captured_bench = True
     if paired and context is not None:
-        _check_paired_emitters(functions, sizes, backend, owners)
+        _check_paired_emitters(functions, sizes, backend, owners, batch)
     require(
         owners in _REVIEWED_OWNERS[profile]
         or captured_ordinary
