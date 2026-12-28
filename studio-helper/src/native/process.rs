@@ -1,5 +1,8 @@
 //! Owned native command supervisor for probes, capture and explicit Flash.
 //! Callers supply fixed executable/argument contracts, never browser command text.
+//!
+//! All targets check cancellation and executable paths. Only Windows binds the
+//! launch arguments, working directory and output sink. Other hosts refuse dispatch.
 use core::cell::{Cell, RefCell};
 use core::fmt;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -314,8 +317,10 @@ const PROBE_LIMIT: usize = 0x0001_0000;
 /// [`large_probe_budget_keeps_nested_deadline`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process.rs).
 pub(super) fn run(
     path: &Path,
-    args: &[&str],
-    cwd: &Path,
+    #[cfg(windows)] args: &[&str],
+    #[cfg(not(windows))] _: &[&str],
+    #[cfg(windows)] cwd: &Path,
+    #[cfg(not(windows))] _: &Path,
 ) -> Result<Output, Failure> {
     if cancelled() {
         return Err(Failure::new(FailureKind::Cancelled, "cancelled: probe check cancelled"));
@@ -351,7 +356,6 @@ pub(super) fn run(
     }
     #[cfg(not(windows))]
     {
-        let _ = (path, args, cwd);
         Err(Failure::new(FailureKind::Io, "native checks require Windows 10/11 x64"))
     }
 }
@@ -370,9 +374,12 @@ pub(super) fn run(
 /// [`missing_executable`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
 pub(super) fn run_capture_stream(
     python: &Path,
-    args: &[&str],
-    cwd: &Path,
-    sink: &mut dyn FnMut(bool, &str),
+    #[cfg(windows)] args: &[&str],
+    #[cfg(not(windows))] _: &[&str],
+    #[cfg(windows)] cwd: &Path,
+    #[cfg(not(windows))] _: &Path,
+    #[cfg(windows)] sink: &mut dyn FnMut(bool, &str),
+    #[cfg(not(windows))] _: &mut dyn FnMut(bool, &str),
 ) -> Result<Output, Failure> {
     if cancelled() || cleanup_failed() {
         return Err(Failure::new(
@@ -400,7 +407,6 @@ pub(super) fn run_capture_stream(
     }
     #[cfg(not(windows))]
     {
-        let _ = (python, args, cwd, sink);
         Err(Failure::new(FailureKind::Io, "Windows native host required"))
     }
 }
@@ -430,11 +436,15 @@ pub(super) fn transfer_active() -> bool { TRANSFER_ACTIVE.get() }
 /// [`transfer_defers_cancel_to_owned_process_boundary`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process.rs).
 pub(super) fn run_flash(
     path: &Path,
-    args: &[&str],
-    cwd: &Path,
+    #[cfg(windows)] args: &[&str],
+    #[cfg(not(windows))] _: &[&str],
+    #[cfg(windows)] cwd: &Path,
+    #[cfg(not(windows))] _: &Path,
     transfer: bool,
-    reboot: bool,
-    sink: &mut dyn FnMut(bool, &str),
+    #[cfg(windows)] reboot: bool,
+    #[cfg(not(windows))] _: bool,
+    #[cfg(windows)] sink: &mut dyn FnMut(bool, &str),
+    #[cfg(not(windows))] _: &mut dyn FnMut(bool, &str),
 ) -> Result<Output, Failure> {
     /// Clears transfer deferral when the owned command scope exits.
     struct Reset;
@@ -474,7 +484,6 @@ pub(super) fn run_flash(
     }
     #[cfg(not(windows))]
     {
-        let _ = (args, cwd, reboot, sink);
         Err(Failure::new(FailureKind::Io, "Windows native host required"))
     }
 }
@@ -608,4 +617,50 @@ pub(super) fn check_scratch() -> Result<(), String> {
         }
         Ok(())
     })
+}
+
+#[cfg(not(windows))]
+#[cfg(test)]
+mod portable_tests {
+    //! Unsupported hosts must never launch tools or claim process output.
+    use super::{FailureKind, Path, ProcessContext, TRANSFER_ACTIVE};
+    use crate::fixture_checks::{check, check_eq};
+
+    /// Returns unit when probes, capture and either flash policy refuse a portable launch.
+    ///
+    /// # Errors
+    /// Return an unexpected launch, sink delivery or lingering transfer state.
+    #[test]
+    fn unsupported_commands_never_emit() -> Result<(), String> {
+        let mut process = ProcessContext::default();
+        let executable = Path::new("/unavailable/studio-tool");
+        let cwd = Path::new("/");
+        let mut delivered = false;
+        let mut sink = |_: bool, _: &str| {
+            delivered = true;
+        };
+        check_eq!(
+            process.run(executable, &[], cwd).err().as_deref(),
+            Some("native checks require Windows 10/11 x64")
+        );
+        check_eq!(process.last_failure(), Some(FailureKind::Io));
+        check_eq!(
+            process.capture(executable, &[], cwd, true, &mut sink).err().as_deref(),
+            Some("Windows native host required")
+        );
+        for (transfer, reboot) in [(true, false), (false, false), (false, true)] {
+            check_eq!(
+                process
+                    .flash(executable, &[], cwd, transfer, reboot, &mut sink)
+                    .err()
+                    .as_deref(),
+                Some("Windows native host required")
+            );
+            check_eq!(process.last_failure(), Some(FailureKind::Io));
+            check!(!TRANSFER_ACTIVE.get());
+        }
+        check!(!delivered);
+        check!(!process.closure(0, 0).output_incomplete);
+        Ok(())
+    }
 }

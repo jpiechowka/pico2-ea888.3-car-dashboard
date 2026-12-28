@@ -154,7 +154,8 @@ impl DeleteFile {
     /// [`preflight_all_refuses_unknown_members_replacements_readers_and_protected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
     fn open_kind(
         path: &Path,
-        directory: bool,
+        #[cfg(windows)] directory: bool,
+        #[cfg(not(windows))] _: bool,
     ) -> Result<Self, String> {
         reject_reparse(path)?;
         #[cfg(windows)]
@@ -176,7 +177,6 @@ impl DeleteFile {
         }
         #[cfg(not(windows))]
         {
-            let _ = directory;
             Err("Native cleanup requires Windows".into())
         }
     }
@@ -269,6 +269,8 @@ impl DeleteFile {
         }
         #[cfg(not(windows))]
         {
+            // Release the owned file without making a pathname-based deletion attempt.
+            drop(self);
             Err("Native cleanup requires Windows".into())
         }
     }
@@ -284,7 +286,10 @@ impl DeleteFile {
 ///
 /// A same-size file replacement invalidates the plan. See
 /// [`preflight_all_refuses_unknown_members_replacements_readers_and_protected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
-pub(super) fn file_identity(file: &File) -> Result<String, String> {
+pub(super) fn file_identity(
+    #[cfg(windows)] file: &File,
+    #[cfg(not(windows))] _: &File,
+) -> Result<String, String> {
     #[cfg(windows)]
     {
         use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
@@ -300,7 +305,6 @@ pub(super) fn file_identity(file: &File) -> Result<String, String> {
     }
     #[cfg(not(windows))]
     {
-        let _ = file;
         Err("Storage ownership requires Windows".into())
     }
 }
@@ -323,7 +327,10 @@ pub(super) fn directory_identity(path: &Path) -> Result<String, String> { file_i
 ///
 /// The temporary parent stays locked during file use. See
 /// [`held_file_and_parent_reject_overwrite_and_relocation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/file_locks.rs).
-pub(super) fn directory_file(path: &Path) -> Result<File, String> {
+pub(super) fn directory_file(
+    #[cfg(windows)] path: &Path,
+    #[cfg(not(windows))] _: &Path,
+) -> Result<File, String> {
     #[cfg(windows)]
     {
         reject_reparse(path)?;
@@ -342,7 +349,6 @@ pub(super) fn directory_file(path: &Path) -> Result<File, String> {
     }
     #[cfg(not(windows))]
     {
-        let _ = path;
         Err("Storage ownership requires Windows".into())
     }
 }
@@ -433,6 +439,42 @@ mod tests {
         check!(root.starts_with(temp_dir()));
         fs::remove_file(file).checked()?;
         fs::remove_dir(root).checked()?;
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+#[cfg(test)]
+mod portable_tests {
+    //! Ordinary portable file reads confer no identity or deletion authority.
+    use std::env::temp_dir;
+    use std::fs;
+    use std::process::id;
+
+    use super::{DeleteFile, create_exclusive, directory_file, file_identity, read_file};
+    use crate::fixture_checks::{Checked as _, check, check_eq};
+
+    /// Return unit when a held regular file cannot supply a Windows identity or be disposed by path.
+    ///
+    /// # Errors
+    /// Return unexpected platform admission, lost bytes or a fixture I/O failure.
+    #[test]
+    fn portable_reader_cannot_delete() -> Result<(), String> {
+        let root = temp_dir().join(format!("studio-readonly-{}", id()));
+        create_exclusive(&root).checked()?;
+        let path = root.join("sample");
+        fs::write(&path, b"kept").checked()?;
+        let reader = read_file(&path)?;
+        let identity = file_identity(&reader);
+        let directory = directory_file(&root);
+        let deletion = DeleteFile::open(&path);
+        let disposal = DeleteFile(reader).remove();
+        let retained = fs::read(&path).checked()?;
+        fs::remove_file(path).checked()?;
+        fs::remove_dir(root).checked()?;
+        check!(identity.is_err() && directory.is_err());
+        check!(deletion.is_err() && disposal.is_err());
+        check_eq!(retained, b"kept");
         Ok(())
     }
 }
