@@ -12197,6 +12197,8 @@ class FirstBootSourceContract(unittest.TestCase):
 
         for old, new in (
             ("static CONFIGURATION:", "pub static CONFIGURATION:"),
+            ("pub(super) const SHA256:", "pub const SHA256:"),
+            ("pub(super) fn initialize()", "pub fn initialize()"),
             ("-> &'static BootConfig", "-> &'static mut BootConfig"),
             (
                 "CONFIGURATION.take().load_at_boot(&DASHBOARD_EMBEDDED_CONFIG)",

@@ -155,6 +155,21 @@ class SourceContext:
             "serialized source context exceeds its separate input cap",
         )
 
+    def dashboard_backend(self) -> str:
+        """Resolve the dashboard backend from the captured build's effective features."""
+        options = object_fields(_json(self.build_options), "expected captured build options")
+        features = array_items(options.get("features"), "expected captured features")
+        names = [string_value(feature, "invalid captured feature") for feature in features]
+        require(
+            len(names) <= 16
+            and all(re.fullmatch("[a-z0-9-]+", name) for name in names)
+            and names == sorted(set(names)),
+            "invalid captured features",
+        )
+        backends = {"ble-obd", "longan-rx12", "demo"}.intersection(names)
+        require(len(backends) <= 1, "conflicting dashboard backend features")
+        return next(iter(backends - {"demo"}), "local")
+
     def to_record(self) -> SourceContextRecord:
         return dict(
             schema=1,

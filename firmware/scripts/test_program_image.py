@@ -159,6 +159,35 @@ class ProgramImage(unittest.TestCase):
             with self.subTest(offset=offset), self.assertRaises(AssertionError):
                 boot_metadata(elf, mapping)
 
+    def test_function_names_must_be_unambiguous_before_dictionary_indexing(self) -> None:
+        """A second raw entry cannot disappear behind a function of the same name."""
+        data = bytearray(elf_fixture())
+        data.extend(bytes(144))
+        struct.pack_into("<H", data, 48, 3)
+        table = b"\0config_fn\0second_fn\0$t\0"
+        data[216 : 216 + len(table)] = table
+        struct.pack_into("<10I", data, 124, 0, 3, 0, 0, 216, len(table), 0, 0, 1, 0)
+        struct.pack_into("<10I", data, 164, 0, 2, 0, 0, 256, 80, 1, 0, 4, 16)
+        struct.pack_into("<IIIBBH", data, 272, 1, B + 1, 4, 2, 0, 1)
+        struct.pack_into("<IIIBBH", data, 288, 11, B + 5, 4, 2, 0, 1)
+        # Repeated ARM mapping symbols are valid local NOTYPE records.
+        for offset in (304, 320):
+            struct.pack_into("<IIIBBH", data, offset, 21, B + offset, 0, 0, 0, 1)
+        image = ElfImage(data)
+        self.assertEqual(len(image.mapping_symbols), 2)
+        self.assertEqual(set(image.functions), {"config_fn", "second_fn"})
+        for info in (0, 1, 2, 18):
+            for size in (0, 4):
+                for offset in (272, 288):
+                    bad = data.copy()
+                    index = 11 if offset == 272 else 1
+                    struct.pack_into("<IIIBBH", bad, offset, index, B + 9, size, info, 0, 1)
+                    with (
+                        self.subTest(info=info, size=size, offset=offset),
+                        self.assertRaisesRegex(AssertionError, "ambiguous ELF function"),
+                    ):
+                        ElfImage(bad)
+
     def test_bounded_elf_control_and_header_mutations(self) -> None:
         good = elf_fixture()
         self.assertEqual(program_map(ElfImage(good))["pages"][B][0], 0x42)

@@ -166,6 +166,188 @@ def startup_frames(functions: FunctionTable, sizes: FrameSizes) -> tuple[set[str
     return names, addresses
 
 
+# December 2026 LLVM 23. The internal validator moved into ValidatedConfig.
+# The compiler inlined the old visitor leaves and compare_canonical. At the
+# boot loader, the surviving caller is postcard's serialize_with_flavor.
+# Require the complete reviewed set. Never infer a missing boundary merely
+# from a small frame or a matching substring in an unrelated callback type.
+_ELEMENT = "_RINvYINtNtNtCs_8postcard2de12deserializer9SeqAccessNtNtB8_7flavors5SliceENtNtCs_10serde_core2de9SeqAccess12next_element"
+_FIELD = "_RINvXs5_NtNtCs_8postcard3ser10serializerQINtB6_10SerializerNtNtCs_16dashboard_config5codec7CompareENtNtCs_10serde_core3ser15SerializeStruct15serialize_field"
+_NEXT = "_RINvNtNtCs_16dashboard_config5codec15decode_in_place4next"
+_DECEMBER_CONFIG = frozenset(
+    {
+        "_RINvNtCs_4core9panicking13assert_failedINtNtB4_6result6ResultuNtNtCs_16dashboard_config8validate15ValidationErrorEBM_EB1d_",
+        "_RINvNtCs_4core9panicking13assert_failedNtNtCs_16dashboard_config11orientation8GeometryBM_ECs_14dashboard_core",
+        "_RINvNtCs_8postcard3ser21serialize_with_flavorNtNtCs_16dashboard_config5model6ConfigNtNtBW_5codec7CompareuEBW_",
+        "_RINvXs_NtNtCs_8postcard3ser10serializerQINtB5_10SerializerNtNtCs_16dashboard_config5codec7CompareENtNtCs_10serde_core3ser10Serializer25serialize_newtype_variantNtNtB19_5model5BlendEB19_",
+        "_RNvMs2_NtCs_16dashboard_config8validateNtB5_15ValidatedConfig12validate_ref",
+        "_RNvMs8_NtCs_14dashboard_core11acquisitionINtB5_16AcquisitionOwnerRNtNtCs_16dashboard_config8validate15ValidatedConfigE8snapshotB7_",
+        "_RNvMs_NtNtCs_16dashboard_config8validate4slotNtB4_10ConfigSlot12load_at_boot",
+        "_RNvNtCs_16dashboard_config13startup_asset10crc_update",
+        "_RNvNtCs_16dashboard_config13startup_asset6u16_at",
+        "_RNvNtCs_16dashboard_config8validate18thresholds_ordered",
+        "_RNvNtNtCs_4core3str8converts9from_utf8",
+        *(
+            _ELEMENT + suffix
+            for suffix in (
+                "INtNtCs_8heapless6string11StringInnerjINtNtNtB2k_3vec7storage15VecStorageInnerAINtNtNtCs_4core3mem12maybe_uninit11MaybeUninithEj14_EEECs_16dashboard_config",
+                "NtNtCs_16dashboard_config10appearance12WidgetColorsEB2j_",
+                "NtNtCs_16dashboard_config10appearance13WarningColorsEB2j_",
+                "NtNtCs_16dashboard_config10appearance5ColorEB2j_",
+                "NtNtCs_16dashboard_config10appearance5GaugeEB2j_",
+                "NtNtCs_16dashboard_config3led10LedPatternEB2j_",
+                "NtNtCs_16dashboard_config5model10GraphRangeEB2j_",
+                "NtNtCs_16dashboard_config5model13ChannelSourceEB2j_",
+                "NtNtCs_16dashboard_config5model15WarningSettingsEB2j_",
+                "NtNtCs_16dashboard_config5model4ViewEB2j_",
+                "NtNtCs_16dashboard_config8advanced13PeakSelectionEB2j_",
+                "NtNtCs_16dashboard_config8advanced15AdvancedDisplayEB2j_",
+                "NtNtCs_16dashboard_config8advanced27IgnitionWarningPresentationEB2j_",
+                "NtNtCs_16dashboard_config8advanced8PriorityEB2j_",
+                "NtNtCs_16dashboard_config8controls13ControlActionEB2j_",
+                "NtNtCs_16dashboard_config8controls14ScreenBindingsEB2j_",
+                "bECs_16dashboard_config",
+            )
+        ),
+        *(
+            _FIELD + suffix
+            for suffix in (
+                "ANtNtB1a_5model13ChannelSourcej8_EB1a_",
+                "Atj8_EB1a_",
+                "INtNtCs_8heapless3vec8VecInnerNtNtB1a_5model6WidgetjINtNtB34_7storage15VecStorageInnerAINtNtNtCs_4core3mem12maybe_uninit11MaybeUninitB3G_Ej40_EEEB1a_",
+                "NtNtB1a_10appearance13WarningColorsEB1a_",
+                "NtNtB1a_10appearance5ColorEB1a_",
+                "NtNtB1a_11orientation11OrientationEB1a_",
+                "NtNtB1a_3ble11BleSettingsEB1a_",
+                "NtNtB1a_3led10LedPatternEB1a_",
+                "NtNtB1a_3led11LedSettingsEB1a_",
+                "NtNtB1a_5model13DisplayToggleEB1a_",
+                "NtNtB1a_5model19WarningPresentationEB1a_",
+                "NtNtB1a_5model4FuelEB1a_",
+                "NtNtB1a_8advanced13PeakSelectionEB1a_",
+                "NtNtB1a_8advanced27IgnitionWarningPresentationEB1a_",
+                "NtNtB1a_8advanced7ReadoutEB1a_",
+                "NtNtB1a_8controls10ControlMapEB1a_",
+                "NtNtB1a_8controls13ControlActionEB1a_",
+                "fEB1a_",
+            )
+        ),
+        *(
+            _NEXT + suffix
+            for suffix in (
+                "ANtNtB6_5model13ChannelSourcej8_INtNtNtCs_8postcard2de12deserializer9SeqAccessNtNtB1F_7flavors5SliceEEB6_",
+                "Atj8_INtNtNtCs_8postcard2de12deserializer9SeqAccessNtNtB1e_7flavors5SliceEEB6_",
+                "NtNtB6_10appearance13WarningColorsINtNtNtCs_8postcard2de12deserializer9SeqAccessNtNtB1H_7flavors5SliceEEB6_",
+                "NtNtB6_11orientation11OrientationINtNtNtCs_8postcard2de12deserializer9SeqAccessNtNtB1G_7flavors5SliceEEB6_",
+                "NtNtB6_3ble11BleSettingsINtNtNtCs_8postcard2de12deserializer9SeqAccessNtNtB1x_7flavors5SliceEEB6_",
+                "NtNtB6_3led11LedSettingsINtNtNtCs_8postcard2de12deserializer9SeqAccessNtNtB1x_7flavors5SliceEEB6_",
+                "NtNtB6_5model19WarningPresentationINtNtNtCs_8postcard2de12deserializer9SeqAccessNtNtB1H_7flavors5SliceEEB6_",
+                "NtNtB6_5model4FuelINtNtNtCs_8postcard2de12deserializer9SeqAccessNtNtB1r_7flavors5SliceEEB6_",
+                "NtNtB6_8controls10ControlMapINtNtNtCs_8postcard2de12deserializer9SeqAccessNtNtB1B_7flavors5SliceEEB6_",
+                "bINtNtNtCs_8postcard2de12deserializer9SeqAccessNtNtB1a_7flavors5SliceEEB6_",
+            )
+        ),
+    }
+)
+# LLVM assigns numeric suffixes only to these three additional formatters.
+# Each copy has its own frame and must remain present. Generic formatter
+# specializations differ between BLE, Longan and ordinary dashboard builds.
+_DECEMBER_DEBUG = frozenset(
+    {
+        "_RNvXs0_NtCs_16dashboard_config8controlsNtB5_8ButtonIdNtNtCs_4core3fmt5Debug3fmt",
+        "_RNvXs0_NtCs_16dashboard_config8controlsNtB5_8ButtonIdNtNtCs_4core3fmt5Debug3fmt.copy",
+        "_RNvXs1g_NtCs_4core3fmtRINtNtB8_6option6OptionNtNtCs_16dashboard_config5model7ChannelENtB6_5Debug3fmtBW_",
+        "_RNvXs1g_NtCs_4core3fmtRINtNtB8_6option6OptionNtNtCs_16dashboard_config5model7ChannelENtB6_5Debug3fmtCs_5pico2",
+        "_RNvXs1g_NtCs_4core3fmtRINtNtB8_6result6ResultuNtNtCs_16dashboard_config8validate15ValidationErrorENtB6_5Debug3fmtBX_",
+        "_RNvXs1g_NtCs_4core3fmtRNtNtCs_16dashboard_config10appearance9ColorRoleNtB6_5Debug3fmtBA_",
+        "_RNvXs1g_NtCs_4core3fmtRNtNtCs_16dashboard_config11orientation8GeometryNtB6_5Debug3fmtCs_14dashboard_core",
+        "_RNvXs1g_NtCs_4core3fmtRNtNtCs_16dashboard_config5model7ChannelNtB6_5Debug3fmtBA_",
+        "_RNvXs1g_NtCs_4core3fmtRNtNtCs_16dashboard_config8controls11ControlPageNtB6_5Debug3fmtBA_",
+        "_RNvXs1g_NtCs_4core3fmtRNtNtCs_16dashboard_config8controls11ControlPageNtB6_5Debug3fmtCs_5pico2",
+        "_RNvXs1g_NtCs_4core3fmtRNtNtCs_16dashboard_config8controls12ControlErrorNtB6_5Debug3fmtBA_",
+        "_RNvXs1g_NtCs_4core3fmtRNtNtCs_16dashboard_config8controls12ControlErrorNtB6_5Debug3fmtCs_5pico2",
+        "_RNvXs1g_NtCs_4core3fmtRNtNtCs_16dashboard_config8validate15ValidationErrorNtB6_5Debug3fmtBA_",
+        "_RNvXs1g_NtCs_4core3fmtRNtNtCs_16dashboard_config8validate15ValidationErrorNtB6_5Debug3fmtCs_5pico2",
+        "_RNvXs2_NtCs_16dashboard_config5codecNtB5_11ConfigErrorNtNtCs_4core3fmt5Debug3fmt",
+        "_RNvXs7_NtCs_16dashboard_config8controlsNtB5_11ControlPageNtNtCs_4core3fmt5Debug3fmt",
+        "_RNvXs7_NtCs_16dashboard_config8controlsNtB5_11ControlPageNtNtCs_4core3fmt5Debug3fmt.copy",
+        "_RNvXs7_NtCs_16dashboard_config8validateNtB5_9ErrorCodeNtNtCs_4core3fmt5Debug3fmt",
+        "_RNvXsR_NtCs_4core6optionINtB5_6OptionhENtNtB7_3fmt5Debug3fmtCs_16dashboard_config",
+        "_RNvXsR_NtCs_4core6optionINtB5_6OptiontENtNtB7_3fmt5Debug3fmtCs_16dashboard_config",
+        "_RNvXse_NtCs_16dashboard_config8validateNtB5_5FieldNtNtCs_4core3fmt5Debug3fmt",
+        "_RNvXse_NtCs_16dashboard_config8validateNtB5_5FieldNtNtCs_4core3fmt5Debug3fmt.copy",
+    }
+)
+_PRIMITIVE_FORMAT = "_RNvXs1g_NtCs_4core3fmtR{}NtB6_5Debug3fmtCs_16dashboard_config"
+
+
+def _configuration_backend(functions: FunctionTable) -> str:
+    """Distinguish linked transports independently of the optional Debug adapters."""
+    ble = any("5pico25tasks3ble17___radio_task_task" in name for name in functions)
+    longan = any("5pico27drivers6longan12HardwarePort" in name for name in functions)
+    require(not (ble and longan), "mixed dashboard transport markers")
+    return "ble-obd" if ble else "longan-rx12" if longan else "local"
+
+
+def _december_configuration_frames(functions: FunctionTable, sizes: FrameSizes) -> int:
+    """Sum every reviewed configuration, formatting and UTF-8 frame, even siblings.
+
+    The caller adds the unchanged executor, memory builtins and panic allowance.
+    Keep the startup helper ceilings and count the generic owner snapshot here
+    as well as on its separate core1 publication path. Any new outlining,
+    missing body, conflicting alias or absent frame requires another review.
+    """
+    identities: set[str] = set()
+    debug: set[str] = set()
+    addresses: set[int] = set()
+    for name, (entry, length, _) in functions.items():
+        if "dashboard_config" not in name and "9from_utf8" not in name:
+            continue
+        identity = re.sub(r"Cs[A-Za-z0-9]+_", "Cs_", name)
+        address = entry & ~1
+        require(address > 0 and length > 0 and entry & 1 == 1, "invalid config function")
+        require(address not in addresses, "aliased config boundaries: " + name)
+        addresses.add(address)
+        frame = sizes.get(address)
+        require(
+            type(frame) is int and 0 <= frame <= 0xFFFFFFFF,
+            "missing or invalid config frame metadata: " + name,
+        )
+        if "5Debug3fmt" in identity:
+            require(not identity.endswith(".copy"), "invalid formatter suffix")
+            identity = re.sub(r"\.[0-9]+$", ".copy", identity)
+            require(sizes[address] <= 112, "config panic formatting frame changed")
+            names = debug
+        else:
+            names = identities
+        require(identity not in names, "ambiguous config helper: " + name)
+        names.add(identity)
+        if "13assert_failed" in identity:
+            require(sizes[address] <= 32, "config assertion adapter growth")
+        if "13startup_asset6u16_at" in identity:
+            require(sizes[address] <= 8, "config startup reader growth")
+    require(
+        identities == _DECEMBER_CONFIG,
+        f"unreviewed or missing config helpers: {sorted(identities ^ _DECEMBER_CONFIG)}",
+    )
+    backend = _configuration_backend(functions)
+    # A Longan build must carry both reference formatters, even though
+    # dropping both would leave the exact set present in the BLE image.
+    primitives = {"ble-obd": "", "longan-rx12": "tb", "local": "u"}[backend]
+    expected = _DECEMBER_DEBUG | {_PRIMITIVE_FORMAT.format(tag) for tag in primitives}
+    require(debug == expected, "unreviewed or missing config formatters for " + backend)
+    startup_frames(functions, sizes)
+    return sum(sizes[address] for address in addresses)
+
+
+def _current_validator(functions: FunctionTable) -> bool:
+    """Identify the December call tree even if a single required boundary was lost."""
+    return any(
+        "15ValidatedConfig12validate_ref" in n or "8validate18thresholds_ordered" in n
+        for n in functions
+    )
+
+
 def configuration_frames(functions: FunctionTable, sizes: FrameSizes) -> int:
     """Reviewed slot call tree, with sibling branches taking their maximum.
 
@@ -175,6 +357,9 @@ def configuration_frames(functions: FunctionTable, sizes: FrameSizes) -> int:
     Unknown config helpers, including validation descendants, require review.
     This is intentionally a named-path gate, not an instruction decoder.
     """
+    if _current_validator(functions):
+        return _december_configuration_frames(functions, sizes)
+
     covered: set[str] = set()
 
     def select(*tokens: str, optional: bool = False) -> set[int]:
@@ -683,9 +868,16 @@ def constructor_frames(functions: FunctionTable, sizes: FrameSizes) -> int:
 
 def check(elf: InspectableImage, headroom: int, source_context: object = None) -> FrameAdmission:
     if source_context is not None:
-        from config_build_source import inspect_source_context
+        from config_build_source import SourceContext, inspect_source_context
 
         inspect_source_context(source_context, elf)
+        if _current_validator(elf.functions):
+            if type(source_context) is not SourceContext:
+                raise AssertionError("missing source context for dashboard backend")
+            require(
+                source_context.dashboard_backend() == _configuration_backend(elf.functions),
+                "captured features disagree with linked dashboard backend",
+            )
     require(".stack_sizes" in elf.named, "build with -Z emit-stack-sizes")
     section = elf.named[".stack_sizes"]
     require(section[1] == 1 and not section[2] & 2, "stack metadata must not be allocated")

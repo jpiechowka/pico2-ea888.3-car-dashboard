@@ -6,6 +6,7 @@ import struct
 import unittest
 from typing import TypeAlias
 from unittest.mock import patch
+from config_build_source import SOURCE_PATHS, make_source_context
 from script_values import array_items, integer_value, object_fields, string_value
 from check_stack_budget import (
     frames,
@@ -78,6 +79,138 @@ SLOT_CAPTURE = """
 
 
 class StackBudget(unittest.TestCase):
+    def december_fixture(self) -> StackFixture:
+        """Read the recorded BLE build independently of the gate's reviewed names."""
+        functions, sizes = load_fixture(
+            Path(__file__).parent / "fixtures/config-stack-december.json"
+        )
+        # Backend marker is independent of the selected config frame evidence.
+        functions["5pico25tasks3ble17___radio_task_task"] = (0x10000003, 2, 1)
+        return functions, sizes
+
+    def test_december_config_all_frames_count_and_reject_missing_evidence(self) -> None:
+        """The inlined validation and encoding paths have no uncounted sibling allowance."""
+        functions, sizes = self.december_fixture()
+        self.assertEqual(len(functions), 79)
+        self.assertEqual(configuration_frames(functions, sizes), 4856)
+        for name, (entry, length, section) in functions.items():
+            if "___radio_task_task" in name:
+                continue
+            address = entry & ~1
+            with self.subTest(name=name):
+                missing = dict(sizes)
+                del missing[address]
+                with self.assertRaises(AssertionError):
+                    configuration_frames(functions, missing)
+                partial = dict(functions)
+                del partial[name]
+                with self.assertRaises(AssertionError):
+                    configuration_frames(partial, sizes)
+                changed = dict(sizes)
+                changed[address] = -1
+                with self.assertRaises(AssertionError):
+                    configuration_frames(functions, changed)
+                changed[address] = sizes[address] + 8
+                if "5Debug3fmt" in name or "13startup_asset" in name or "13assert_failed" in name:
+                    ceiling = 112 if "5Debug3fmt" in name else 8 if "6u16_at" in name else 32
+                    changed[address] = ceiling
+                    self.assertEqual(
+                        configuration_frames(functions, changed), 4856 + ceiling - sizes[address]
+                    )
+                    changed[address] = ceiling + 1
+                    with self.assertRaises(AssertionError):
+                        configuration_frames(functions, changed)
+                else:
+                    self.assertEqual(configuration_frames(functions, changed), 4864)
+                duplicate = dict(functions)
+                duplicate[name + ".42"] = (0x30000001, length, section)
+                with self.assertRaises(AssertionError):
+                    configuration_frames(duplicate, sizes | {0x30000000: 0})
+
+    def test_december_config_requires_exact_linked_backend_formatters(self) -> None:
+        """Losing any Longan/ordinary formatter must never select the smaller BLE set."""
+        functions, sizes = self.december_fixture()
+        radio = "5pico25tasks3ble17___radio_task_task"
+        longan = "5pico27drivers6longan12HardwarePort"
+        del functions[radio]
+        for backend, letters, total in ((radio, "", 4856), (longan, "tb", 4888), ("", "u", 4856)):
+            profile = dict(functions)
+            if backend:
+                profile[backend] = (0x10000003, 2, 1)
+            metadata = dict(sizes)
+            added = []
+            for index, tag in enumerate(letters):
+                key = f"_RNvXs1g_NtCs_4core3fmtR{tag}NtB6_5Debug3fmtCs_16dashboard_config"
+                added.append(key)
+                address = 0x30000000 + 4 * index
+                profile[key] = (address | 1, 4, 1)
+                metadata[address] = 32 if tag == "t" else 0
+            self.assertEqual(configuration_frames(profile, metadata), total)
+            for tag in added:
+                with self.subTest(backend=backend, lost=tag), self.assertRaises(AssertionError):
+                    configuration_frames({k: v for k, v in profile.items() if k != tag}, metadata)
+            if added:
+                with self.assertRaises(AssertionError):
+                    configuration_frames(
+                        {k: v for k, v in profile.items() if k not in added}, metadata
+                    )
+            if backend:
+                profile[longan] = (0x10000005, 2, 1)
+                profile[radio] = (0x10000003, 2, 1)
+                with self.assertRaises(AssertionError):
+                    configuration_frames(profile, metadata)
+
+    def test_captured_backend_selector_rejects_conflicts_and_malformed_features(self) -> None:
+        """Capture the actual build feature selection, including the no-transport profile."""
+
+        def context_backend(features: object) -> str:
+            return make_source_context(
+                b"elf",
+                "feature-test",
+                json.dumps({"features": features}).encode(),
+                dict.fromkeys(SOURCE_PATHS, b"source"),
+            ).dashboard_backend()
+
+        for features, expected in (
+            ([], "local"),
+            (["demo", "frame-trace"], "local"),
+            (["ble-obd", "target-bench"], "ble-obd"),
+            (["longan-rx12"], "longan-rx12"),
+        ):
+            self.assertEqual(context_backend(features), expected)
+        for invalid in (
+            None,
+            1,
+            "demo",
+            ["ble-obd", "demo"],
+            ["demo", "longan-rx12"],
+            ["ble-obd", "longan-rx12"],
+            ["demo", "demo"],
+            ["foo", "bar"],
+            [False],
+            ["ble_obd"],
+            [str(index) for index in range(10, 27)],
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises((ValueError, AssertionError)):
+                context_backend(invalid)
+
+    def test_december_config_mixed_or_aliased_bodies_are_rejected(self) -> None:
+        """Mixing validator generations, forging addresses or adding children needs review."""
+        functions, sizes = self.december_fixture()
+        legacy, _ = self.ignition_fixture()
+        old = next(n for n in legacy if "8validate12validate_ref" in n)
+        new = next(n for n in functions if "15ValidatedConfig12validate_ref" in n)
+        child = next(n for n in functions if "18thresholds_ordered" in n)
+        for extra in (old, child + "_helper", new.replace("Csl80SaAkDhWF_", "CsOther_")):
+            with self.subTest(extra=extra), self.assertRaises(AssertionError):
+                configuration_frames(
+                    functions | {extra: (0x30000001, 4, 0)}, sizes | {0x30000000: 8}
+                )
+        with self.assertRaises(AssertionError):
+            configuration_frames(functions | {new: functions[child]}, sizes)
+        with self.assertRaises(AssertionError):
+            configuration_frames(functions | {child: (1, 0, 0)}, sizes | {0: 0})
+
     def ignition_fixture(self) -> StackFixture:
         """Return literal schema7 configuration symbols and byte-sized frame metadata."""
         return load_fixture(Path(__file__).parent / "fixtures/config-stack-schema7.json")

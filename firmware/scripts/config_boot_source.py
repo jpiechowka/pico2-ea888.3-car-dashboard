@@ -26,9 +26,9 @@ static CONFIGURATION: ConstStaticCell<ConfigSlot> = ConstStaticCell::new(ConfigS
 #[unsafe(link_section = ".dashboard_config")]
 static DASHBOARD_EMBEDDED_CONFIG: [u8; include_bytes!(concat!(env!("OUT_DIR"), "/dashboard.eav")).len()] =
     *include_bytes!(concat!(env!("OUT_DIR"), "/dashboard.eav"));
-pub const SHA256: &str = env!("DASHBOARD_CONFIG_SHA256");
+pub(super) const SHA256: &str = env!("DASHBOARD_CONFIG_SHA256");
 #[inline(never)]
-pub fn initialize() -> &'static BootConfig { CONFIGURATION.take().load_at_boot(&DASHBOARD_EMBEDDED_CONFIG) }
+pub(super) fn initialize() -> &'static BootConfig { CONFIGURATION.take().load_at_boot(&DASHBOARD_EMBEDDED_CONFIG) }
 """
 _BOOT = """
 async fn main(spawner: Spawner) {

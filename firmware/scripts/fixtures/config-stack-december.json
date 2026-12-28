@@ -1,0 +1,405 @@
+{
+  "elf_sha256": "b60afd61735dd37a1e61f7565e64f0c28de18edcd78ede597740255d5c7768d3",
+  "compiler": "nightly-2026-12-27",
+  "features": [
+    "ble-obd",
+    "cpu280-spi70-1v30",
+    "frame-trace",
+    "simple-outline",
+    "te-trace"
+  ],
+  "no_default_features": true,
+  "note": "Pico 2 W BLE dashboard, schema 7. Linked configuration and UTF-8 symbols with LLVM frame sizes in bytes. No device timing or physical stack evidence.",
+  "functions": [
+    {
+      "name": "_RNvXs0_NtCsl80SaAkDhWF_16dashboard_config8controlsNtB5_8ButtonIdNtNtCsaeW3OrKzK5s_4core3fmt5Debug3fmt",
+      "address": 268916900,
+      "frame": 0
+    },
+    {
+      "name": "_RNvXs1g_NtCsaeW3OrKzK5s_4core3fmtRINtNtB8_6option6OptionNtNtCsl80SaAkDhWF_16dashboard_config5model7ChannelENtB6_5Debug3fmtCs7UKQhrkX18f_5pico2",
+      "address": 268917812,
+      "frame": 24
+    },
+    {
+      "name": "_RNvXs1g_NtCsaeW3OrKzK5s_4core3fmtRNtNtCsl80SaAkDhWF_16dashboard_config8controls11ControlPageNtB6_5Debug3fmtCs7UKQhrkX18f_5pico2",
+      "address": 268920608,
+      "frame": 8
+    },
+    {
+      "name": "_RNvXs1g_NtCsaeW3OrKzK5s_4core3fmtRNtNtCsl80SaAkDhWF_16dashboard_config8controls12ControlErrorNtB6_5Debug3fmtCs7UKQhrkX18f_5pico2",
+      "address": 268920652,
+      "frame": 40
+    },
+    {
+      "name": "_RNvXs1g_NtCsaeW3OrKzK5s_4core3fmtRNtNtCsl80SaAkDhWF_16dashboard_config8validate15ValidationErrorNtB6_5Debug3fmtCs7UKQhrkX18f_5pico2",
+      "address": 268921016,
+      "frame": 56
+    },
+    {
+      "name": "_RNvXs2_NtCsl80SaAkDhWF_16dashboard_config5codecNtB5_11ConfigErrorNtNtCsaeW3OrKzK5s_4core3fmt5Debug3fmt",
+      "address": 268924208,
+      "frame": 32
+    },
+    {
+      "name": "_RNvXs7_NtCsl80SaAkDhWF_16dashboard_config8controlsNtB5_11ControlPageNtNtCsaeW3OrKzK5s_4core3fmt5Debug3fmt",
+      "address": 268943164,
+      "frame": 8
+    },
+    {
+      "name": "_RNvXs7_NtCsl80SaAkDhWF_16dashboard_config8validateNtB5_9ErrorCodeNtNtCsaeW3OrKzK5s_4core3fmt5Debug3fmt",
+      "address": 268943204,
+      "frame": 16
+    },
+    {
+      "name": "_RNvXse_NtCsl80SaAkDhWF_16dashboard_config8validateNtB5_5FieldNtNtCsaeW3OrKzK5s_4core3fmt5Debug3fmt",
+      "address": 268947288,
+      "frame": 24
+    },
+    {
+      "name": "_RNvNtNtCsaeW3OrKzK5s_4core3str8converts9from_utf8",
+      "address": 268966510,
+      "frame": 32
+    },
+    {
+      "name": "_RINvNtCsaeW3OrKzK5s_4core9panicking13assert_failedINtNtB4_6result6ResultuNtNtCsl80SaAkDhWF_16dashboard_config8validate15ValidationErrorEBM_EB1d_",
+      "address": 268992496,
+      "frame": 32
+    },
+    {
+      "name": "_RNvXs1g_NtCsaeW3OrKzK5s_4core3fmtRINtNtB8_6result6ResultuNtNtCsl80SaAkDhWF_16dashboard_config8validate15ValidationErrorENtB6_5Debug3fmtBX_",
+      "address": 268992548,
+      "frame": 24
+    },
+    {
+      "name": "_RNvXs1g_NtCsaeW3OrKzK5s_4core3fmtRNtNtCsl80SaAkDhWF_16dashboard_config8validate15ValidationErrorNtB6_5Debug3fmtBA_",
+      "address": 268992652,
+      "frame": 56
+    },
+    {
+      "name": "_RNvXs1g_NtCsaeW3OrKzK5s_4core3fmtRINtNtB8_6option6OptionNtNtCsl80SaAkDhWF_16dashboard_config5model7ChannelENtB6_5Debug3fmtBW_",
+      "address": 268992768,
+      "frame": 24
+    },
+    {
+      "name": "_RNvXs1g_NtCsaeW3OrKzK5s_4core3fmtRNtNtCsl80SaAkDhWF_16dashboard_config5model7ChannelNtB6_5Debug3fmtBA_",
+      "address": 268992852,
+      "frame": 8
+    },
+    {
+      "name": "_RNvXsR_NtCsaeW3OrKzK5s_4core6optionINtB5_6OptiontENtNtB7_3fmt5Debug3fmtCsl80SaAkDhWF_16dashboard_config",
+      "address": 268992996,
+      "frame": 24
+    },
+    {
+      "name": "_RNvXsR_NtCsaeW3OrKzK5s_4core6optionINtB5_6OptionhENtNtB7_3fmt5Debug3fmtCsl80SaAkDhWF_16dashboard_config",
+      "address": 268993080,
+      "frame": 24
+    },
+    {
+      "name": "_RNvXse_NtCsl80SaAkDhWF_16dashboard_config8validateNtB5_5FieldNtNtCsaeW3OrKzK5s_4core3fmt5Debug3fmt.2492",
+      "address": 268993164,
+      "frame": 24
+    },
+    {
+      "name": "_RNvXs1g_NtCsaeW3OrKzK5s_4core3fmtRNtNtCsl80SaAkDhWF_16dashboard_config10appearance9ColorRoleNtB6_5Debug3fmtBA_",
+      "address": 268995284,
+      "frame": 16
+    },
+    {
+      "name": "_RNvXs1g_NtCsaeW3OrKzK5s_4core3fmtRNtNtCsl80SaAkDhWF_16dashboard_config8controls12ControlErrorNtB6_5Debug3fmtBA_",
+      "address": 268995484,
+      "frame": 40
+    },
+    {
+      "name": "_RNvXs0_NtCsl80SaAkDhWF_16dashboard_config8controlsNtB5_8ButtonIdNtNtCsaeW3OrKzK5s_4core3fmt5Debug3fmt.2493",
+      "address": 268995848,
+      "frame": 0
+    },
+    {
+      "name": "_RNvXs7_NtCsl80SaAkDhWF_16dashboard_config8controlsNtB5_11ControlPageNtNtCsaeW3OrKzK5s_4core3fmt5Debug3fmt.2494",
+      "address": 268995872,
+      "frame": 8
+    },
+    {
+      "name": "_RNvXs1g_NtCsaeW3OrKzK5s_4core3fmtRNtNtCsl80SaAkDhWF_16dashboard_config8controls11ControlPageNtB6_5Debug3fmtBA_",
+      "address": 268995912,
+      "frame": 8
+    },
+    {
+      "name": "_RINvYINtNtNtCs4VsGvbKS9Rr_8postcard2de12deserializer9SeqAccessNtNtB8_7flavors5SliceENtNtCsajZ9VQXUS9s_10serde_core2de9SeqAccess12next_elementNtNtCsl80SaAkDhWF_16dashboard_config5model4ViewEB2j_",
+      "address": 268995956,
+      "frame": 64
+    },
+    {
+      "name": "_RINvYINtNtNtCs4VsGvbKS9Rr_8postcard2de12deserializer9SeqAccessNtNtB8_7flavors5SliceENtNtCsajZ9VQXUS9s_10serde_core2de9SeqAccess12next_elementNtNtCsl80SaAkDhWF_16dashboard_config10appearance13WarningColorsEB2j_",
+      "address": 268996432,
+      "frame": 16
+    },
+    {
+      "name": "_RINvYINtNtNtCs4VsGvbKS9Rr_8postcard2de12deserializer9SeqAccessNtNtB8_7flavors5SliceENtNtCsajZ9VQXUS9s_10serde_core2de9SeqAccess12next_elementbECsl80SaAkDhWF_16dashboard_config",
+      "address": 268996636,
+      "frame": 0
+    },
+    {
+      "name": "_RINvNtCs4VsGvbKS9Rr_8postcard3ser21serialize_with_flavorNtNtCsl80SaAkDhWF_16dashboard_config5model6ConfigNtNtBW_5codec7CompareuEBW_",
+      "address": 268996704,
+      "frame": 56
+    },
+    {
+      "name": "_RNvMs2_NtCsl80SaAkDhWF_16dashboard_config8validateNtB5_15ValidatedConfig12validate_ref",
+      "address": 268997704,
+      "frame": 280
+    },
+    {
+      "name": "_RNvNtCsl80SaAkDhWF_16dashboard_config8validate18thresholds_ordered",
+      "address": 269008476,
+      "frame": 0
+    },
+    {
+      "name": "_RINvXs5_NtNtCs4VsGvbKS9Rr_8postcard3ser10serializerQINtB6_10SerializerNtNtCsl80SaAkDhWF_16dashboard_config5codec7CompareENtNtCsajZ9VQXUS9s_10serde_core3ser15SerializeStruct15serialize_fieldINtNtCs7tjVLIk39DU_8heapless3vec8VecInnerNtNtB1a_5model6WidgetjINtNtB34_7storage15VecStorageInnerAINtNtNtCsaeW3OrKzK5s_4core3mem12maybe_uninit11MaybeUninitB3G_Ej40_EEEB1a_",
+      "address": 269008656,
+      "frame": 72
+    },
+    {
+      "name": "_RINvXs5_NtNtCs4VsGvbKS9Rr_8postcard3ser10serializerQINtB6_10SerializerNtNtCsl80SaAkDhWF_16dashboard_config5codec7CompareENtNtCsajZ9VQXUS9s_10serde_core3ser15SerializeStruct15serialize_fieldANtNtB1a_5model13ChannelSourcej8_EB1a_",
+      "address": 269012476,
+      "frame": 48
+    },
+    {
+      "name": "_RINvXs5_NtNtCs4VsGvbKS9Rr_8postcard3ser10serializerQINtB6_10SerializerNtNtCsl80SaAkDhWF_16dashboard_config5codec7CompareENtNtCsajZ9VQXUS9s_10serde_core3ser15SerializeStruct15serialize_fieldNtNtB1a_5model19WarningPresentationEB1a_",
+      "address": 269014296,
+      "frame": 32
+    },
+    {
+      "name": "_RINvXs5_NtNtCs4VsGvbKS9Rr_8postcard3ser10serializerQINtB6_10SerializerNtNtCsl80SaAkDhWF_16dashboard_config5codec7CompareENtNtCsajZ9VQXUS9s_10serde_core3ser15SerializeStruct15serialize_fieldNtNtB1a_5model4FuelEB1a_",
+      "address": 269014512,
+      "frame": 56
+    },
+    {
+      "name": "_RINvXs5_NtNtCs4VsGvbKS9Rr_8postcard3ser10serializerQINtB6_10SerializerNtNtCsl80SaAkDhWF_16dashboard_config5codec7CompareENtNtCsajZ9VQXUS9s_10serde_core3ser15SerializeStruct15serialize_fieldNtNtB1a_10appearance13WarningColorsEB1a_",
+      "address": 269014752,
+      "frame": 40
+    },
+    {
+      "name": "_RINvXs5_NtNtCs4VsGvbKS9Rr_8postcard3ser10serializerQINtB6_10SerializerNtNtCsl80SaAkDhWF_16dashboard_config5codec7CompareENtNtCsajZ9VQXUS9s_10serde_core3ser15SerializeStruct15serialize_fieldNtNtB1a_8controls10ControlMapEB1a_",
+      "address": 269015000,
+      "frame": 40
+    },
+    {
+      "name": "_RINvXs5_NtNtCs4VsGvbKS9Rr_8postcard3ser10serializerQINtB6_10SerializerNtNtCsl80SaAkDhWF_16dashboard_config5codec7CompareENtNtCsajZ9VQXUS9s_10serde_core3ser15SerializeStruct15serialize_fieldAtj8_EB1a_",
+      "address": 269016028,
+      "frame": 40
+    },
+    {
+      "name": "_RINvXs5_NtNtCs4VsGvbKS9Rr_8postcard3ser10serializerQINtB6_10SerializerNtNtCsl80SaAkDhWF_16dashboard_config5codec7CompareENtNtCsajZ9VQXUS9s_10serde_core3ser15SerializeStruct15serialize_fieldNtNtB1a_3led11LedSettingsEB1a_",
+      "address": 269016976,
+      "frame": 16
+    },
+    {
+      "name": "_RINvXs5_NtNtCs4VsGvbKS9Rr_8postcard3ser10serializerQINtB6_10SerializerNtNtCsl80SaAkDhWF_16dashboard_config5codec7CompareENtNtCsajZ9VQXUS9s_10serde_core3ser15SerializeStruct15serialize_fieldNtNtB1a_11orientation11OrientationEB1a_",
+      "address": 269017180,
+      "frame": 0
+    },
+    {
+      "name": "_RINvXs5_NtNtCs4VsGvbKS9Rr_8postcard3ser10serializerQINtB6_10SerializerNtNtCsl80SaAkDhWF_16dashboard_config5codec7CompareENtNtCsajZ9VQXUS9s_10serde_core3ser15SerializeStruct15serialize_fieldNtNtB1a_3ble11BleSettingsEB1a_",
+      "address": 269017280,
+      "frame": 24
+    },
+    {
+      "name": "_RINvXs5_NtNtCs4VsGvbKS9Rr_8postcard3ser10serializerQINtB6_10SerializerNtNtCsl80SaAkDhWF_16dashboard_config5codec7CompareENtNtCsajZ9VQXUS9s_10serde_core3ser15SerializeStruct15serialize_fieldNtNtB1a_3led10LedPatternEB1a_",
+      "address": 269017692,
+      "frame": 40
+    },
+    {
+      "name": "_RINvXs5_NtNtCs4VsGvbKS9Rr_8postcard3ser10serializerQINtB6_10SerializerNtNtCsl80SaAkDhWF_16dashboard_config5codec7CompareENtNtCsajZ9VQXUS9s_10serde_core3ser15SerializeStruct15serialize_fieldNtNtB1a_5model13DisplayToggleEB1a_",
+      "address": 269018056,
+      "frame": 0
+    },
+    {
+      "name": "_RINvXs5_NtNtCs4VsGvbKS9Rr_8postcard3ser10serializerQINtB6_10SerializerNtNtCsl80SaAkDhWF_16dashboard_config5codec7CompareENtNtCsajZ9VQXUS9s_10serde_core3ser15SerializeStruct15serialize_fieldNtNtB1a_8controls13ControlActionEB1a_",
+      "address": 269018108,
+      "frame": 0
+    },
+    {
+      "name": "_RINvXs_NtNtCs4VsGvbKS9Rr_8postcard3ser10serializerQINtB5_10SerializerNtNtCsl80SaAkDhWF_16dashboard_config5codec7CompareENtNtCsajZ9VQXUS9s_10serde_core3ser10Serializer25serialize_newtype_variantNtNtB19_5model5BlendEB19_",
+      "address": 269018552,
+      "frame": 24
+    },
+    {
+      "name": "_RINvXs5_NtNtCs4VsGvbKS9Rr_8postcard3ser10serializerQINtB6_10SerializerNtNtCsl80SaAkDhWF_16dashboard_config5codec7CompareENtNtCsajZ9VQXUS9s_10serde_core3ser15SerializeStruct15serialize_fieldfEB1a_",
+      "address": 269018848,
+      "frame": 4
+    },
+    {
+      "name": "_RINvXs5_NtNtCs4VsGvbKS9Rr_8postcard3ser10serializerQINtB6_10SerializerNtNtCsl80SaAkDhWF_16dashboard_config5codec7CompareENtNtCsajZ9VQXUS9s_10serde_core3ser15SerializeStruct15serialize_fieldNtNtB1a_10appearance5ColorEB1a_",
+      "address": 269018896,
+      "frame": 32
+    },
+    {
+      "name": "_RINvXs5_NtNtCs4VsGvbKS9Rr_8postcard3ser10serializerQINtB6_10SerializerNtNtCsl80SaAkDhWF_16dashboard_config5codec7CompareENtNtCsajZ9VQXUS9s_10serde_core3ser15SerializeStruct15serialize_fieldNtNtB1a_8advanced7ReadoutEB1a_",
+      "address": 269019040,
+      "frame": 0
+    },
+    {
+      "name": "_RINvXs5_NtNtCs4VsGvbKS9Rr_8postcard3ser10serializerQINtB6_10SerializerNtNtCsl80SaAkDhWF_16dashboard_config5codec7CompareENtNtCsajZ9VQXUS9s_10serde_core3ser15SerializeStruct15serialize_fieldNtNtB1a_8advanced13PeakSelectionEB1a_",
+      "address": 269019332,
+      "frame": 0
+    },
+    {
+      "name": "_RINvXs5_NtNtCs4VsGvbKS9Rr_8postcard3ser10serializerQINtB6_10SerializerNtNtCsl80SaAkDhWF_16dashboard_config5codec7CompareENtNtCsajZ9VQXUS9s_10serde_core3ser15SerializeStruct15serialize_fieldNtNtB1a_8advanced27IgnitionWarningPresentationEB1a_",
+      "address": 269019412,
+      "frame": 0
+    },
+    {
+      "name": "_RINvYINtNtNtCs4VsGvbKS9Rr_8postcard2de12deserializer9SeqAccessNtNtB8_7flavors5SliceENtNtCsajZ9VQXUS9s_10serde_core2de9SeqAccess12next_elementNtNtCsl80SaAkDhWF_16dashboard_config3led10LedPatternEB2j_",
+      "address": 269019464,
+      "frame": 24
+    },
+    {
+      "name": "_RINvYINtNtNtCs4VsGvbKS9Rr_8postcard2de12deserializer9SeqAccessNtNtB8_7flavors5SliceENtNtCsajZ9VQXUS9s_10serde_core2de9SeqAccess12next_elementNtNtCsl80SaAkDhWF_16dashboard_config8controls14ScreenBindingsEB2j_",
+      "address": 269019852,
+      "frame": 64
+    },
+    {
+      "name": "_RINvYINtNtNtCs4VsGvbKS9Rr_8postcard2de12deserializer9SeqAccessNtNtB8_7flavors5SliceENtNtCsajZ9VQXUS9s_10serde_core2de9SeqAccess12next_elementNtNtCsl80SaAkDhWF_16dashboard_config8controls13ControlActionEB2j_",
+      "address": 269020336,
+      "frame": 8
+    },
+    {
+      "name": "_RINvYINtNtNtCs4VsGvbKS9Rr_8postcard2de12deserializer9SeqAccessNtNtB8_7flavors5SliceENtNtCsajZ9VQXUS9s_10serde_core2de9SeqAccess12next_elementNtNtCsl80SaAkDhWF_16dashboard_config5model13ChannelSourceEB2j_",
+      "address": 269020524,
+      "frame": 72
+    },
+    {
+      "name": "_RINvYINtNtNtCs4VsGvbKS9Rr_8postcard2de12deserializer9SeqAccessNtNtB8_7flavors5SliceENtNtCsajZ9VQXUS9s_10serde_core2de9SeqAccess12next_elementNtNtCsl80SaAkDhWF_16dashboard_config5model10GraphRangeEB2j_",
+      "address": 269022268,
+      "frame": 16
+    },
+    {
+      "name": "_RINvYINtNtNtCs4VsGvbKS9Rr_8postcard2de12deserializer9SeqAccessNtNtB8_7flavors5SliceENtNtCsajZ9VQXUS9s_10serde_core2de9SeqAccess12next_elementNtNtCsl80SaAkDhWF_16dashboard_config5model15WarningSettingsEB2j_",
+      "address": 269022520,
+      "frame": 176
+    },
+    {
+      "name": "_RINvYINtNtNtCs4VsGvbKS9Rr_8postcard2de12deserializer9SeqAccessNtNtB8_7flavors5SliceENtNtCsajZ9VQXUS9s_10serde_core2de9SeqAccess12next_elementNtNtCsl80SaAkDhWF_16dashboard_config10appearance5GaugeEB2j_",
+      "address": 269023348,
+      "frame": 16
+    },
+    {
+      "name": "_RINvYINtNtNtCs4VsGvbKS9Rr_8postcard2de12deserializer9SeqAccessNtNtB8_7flavors5SliceENtNtCsajZ9VQXUS9s_10serde_core2de9SeqAccess12next_elementNtNtCsl80SaAkDhWF_16dashboard_config10appearance12WidgetColorsEB2j_",
+      "address": 269023616,
+      "frame": 88
+    },
+    {
+      "name": "_RINvYINtNtNtCs4VsGvbKS9Rr_8postcard2de12deserializer9SeqAccessNtNtB8_7flavors5SliceENtNtCsajZ9VQXUS9s_10serde_core2de9SeqAccess12next_elementNtNtCsl80SaAkDhWF_16dashboard_config8advanced15AdvancedDisplayEB2j_",
+      "address": 269024452,
+      "frame": 320
+    },
+    {
+      "name": "_RINvYINtNtNtCs4VsGvbKS9Rr_8postcard2de12deserializer9SeqAccessNtNtB8_7flavors5SliceENtNtCsajZ9VQXUS9s_10serde_core2de9SeqAccess12next_elementNtNtCsl80SaAkDhWF_16dashboard_config8advanced13PeakSelectionEB2j_",
+      "address": 269026196,
+      "frame": 8
+    },
+    {
+      "name": "_RINvYINtNtNtCs4VsGvbKS9Rr_8postcard2de12deserializer9SeqAccessNtNtB8_7flavors5SliceENtNtCsajZ9VQXUS9s_10serde_core2de9SeqAccess12next_elementNtNtCsl80SaAkDhWF_16dashboard_config8advanced27IgnitionWarningPresentationEB2j_",
+      "address": 269026384,
+      "frame": 8
+    },
+    {
+      "name": "_RINvYINtNtNtCs4VsGvbKS9Rr_8postcard2de12deserializer9SeqAccessNtNtB8_7flavors5SliceENtNtCsajZ9VQXUS9s_10serde_core2de9SeqAccess12next_elementNtNtCsl80SaAkDhWF_16dashboard_config10appearance5ColorEB2j_",
+      "address": 269026584,
+      "frame": 16
+    },
+    {
+      "name": "_RINvYINtNtNtCs4VsGvbKS9Rr_8postcard2de12deserializer9SeqAccessNtNtB8_7flavors5SliceENtNtCsajZ9VQXUS9s_10serde_core2de9SeqAccess12next_elementINtNtCs7tjVLIk39DU_8heapless6string11StringInnerjINtNtNtB2k_3vec7storage15VecStorageInnerAINtNtNtCsaeW3OrKzK5s_4core3mem12maybe_uninit11MaybeUninithEj14_EEECsl80SaAkDhWF_16dashboard_config",
+      "address": 269026708,
+      "frame": 48
+    },
+    {
+      "name": "_RINvYINtNtNtCs4VsGvbKS9Rr_8postcard2de12deserializer9SeqAccessNtNtB8_7flavors5SliceENtNtCsajZ9VQXUS9s_10serde_core2de9SeqAccess12next_elementNtNtCsl80SaAkDhWF_16dashboard_config8advanced8PriorityEB2j_",
+      "address": 269026972,
+      "frame": 8
+    },
+    {
+      "name": "_RNvNtCsl80SaAkDhWF_16dashboard_config13startup_asset6u16_at",
+      "address": 269027160,
+      "frame": 8
+    },
+    {
+      "name": "_RNvNtCsl80SaAkDhWF_16dashboard_config13startup_asset10crc_update",
+      "address": 269027224,
+      "frame": 32
+    },
+    {
+      "name": "_RNvMs_NtNtCsl80SaAkDhWF_16dashboard_config8validate4slotNtB4_10ConfigSlot12load_at_boot",
+      "address": 269027536,
+      "frame": 1312
+    },
+    {
+      "name": "_RINvNtNtCsl80SaAkDhWF_16dashboard_config5codec15decode_in_place4nextANtNtB6_5model13ChannelSourcej8_INtNtNtCs4VsGvbKS9Rr_8postcard2de12deserializer9SeqAccessNtNtB1F_7flavors5SliceEEB6_",
+      "address": 269033464,
+      "frame": 760
+    },
+    {
+      "name": "_RINvNtNtCsl80SaAkDhWF_16dashboard_config5codec15decode_in_place4nextNtNtB6_5model19WarningPresentationINtNtNtCs4VsGvbKS9Rr_8postcard2de12deserializer9SeqAccessNtNtB1H_7flavors5SliceEEB6_",
+      "address": 269034328,
+      "frame": 28
+    },
+    {
+      "name": "_RINvNtNtCsl80SaAkDhWF_16dashboard_config5codec15decode_in_place4nextNtNtB6_5model4FuelINtNtNtCs4VsGvbKS9Rr_8postcard2de12deserializer9SeqAccessNtNtB1r_7flavors5SliceEEB6_",
+      "address": 269034860,
+      "frame": 32
+    },
+    {
+      "name": "_RINvNtNtCsl80SaAkDhWF_16dashboard_config5codec15decode_in_place4nextNtNtB6_10appearance13WarningColorsINtNtNtCs4VsGvbKS9Rr_8postcard2de12deserializer9SeqAccessNtNtB1H_7flavors5SliceEEB6_",
+      "address": 269035756,
+      "frame": 24
+    },
+    {
+      "name": "_RINvNtNtCsl80SaAkDhWF_16dashboard_config5codec15decode_in_place4nextNtNtB6_8controls10ControlMapINtNtNtCs4VsGvbKS9Rr_8postcard2de12deserializer9SeqAccessNtNtB1B_7flavors5SliceEEB6_",
+      "address": 269035988,
+      "frame": 120
+    },
+    {
+      "name": "_RINvNtNtCsl80SaAkDhWF_16dashboard_config5codec15decode_in_place4nextAtj8_INtNtNtCs4VsGvbKS9Rr_8postcard2de12deserializer9SeqAccessNtNtB1e_7flavors5SliceEEB6_",
+      "address": 269036360,
+      "frame": 56
+    },
+    {
+      "name": "_RINvNtNtCsl80SaAkDhWF_16dashboard_config5codec15decode_in_place4nextbINtNtNtCs4VsGvbKS9Rr_8postcard2de12deserializer9SeqAccessNtNtB1a_7flavors5SliceEEB6_",
+      "address": 269037008,
+      "frame": 0
+    },
+    {
+      "name": "_RINvNtNtCsl80SaAkDhWF_16dashboard_config5codec15decode_in_place4nextNtNtB6_3led11LedSettingsINtNtNtCs4VsGvbKS9Rr_8postcard2de12deserializer9SeqAccessNtNtB1x_7flavors5SliceEEB6_",
+      "address": 269037076,
+      "frame": 80
+    },
+    {
+      "name": "_RINvNtNtCsl80SaAkDhWF_16dashboard_config5codec15decode_in_place4nextNtNtB6_11orientation11OrientationINtNtNtCs4VsGvbKS9Rr_8postcard2de12deserializer9SeqAccessNtNtB1G_7flavors5SliceEEB6_",
+      "address": 269037460,
+      "frame": 8
+    },
+    {
+      "name": "_RINvNtNtCsl80SaAkDhWF_16dashboard_config5codec15decode_in_place4nextNtNtB6_3ble11BleSettingsINtNtNtCs4VsGvbKS9Rr_8postcard2de12deserializer9SeqAccessNtNtB1x_7flavors5SliceEEB6_",
+      "address": 269037648,
+      "frame": 80
+    },
+    {
+      "name": "_RINvNtCsaeW3OrKzK5s_4core9panicking13assert_failedNtNtCsl80SaAkDhWF_16dashboard_config11orientation8GeometryBM_ECs3eCHQHIWV2h_14dashboard_core",
+      "address": 269038504,
+      "frame": 32
+    },
+    {
+      "name": "_RNvXs1g_NtCsaeW3OrKzK5s_4core3fmtRNtNtCsl80SaAkDhWF_16dashboard_config11orientation8GeometryNtB6_5Debug3fmtCs3eCHQHIWV2h_14dashboard_core",
+      "address": 269038548,
+      "frame": 0
+    },
+    {
+      "name": "_RNvMs8_NtCs3eCHQHIWV2h_14dashboard_core11acquisitionINtB5_16AcquisitionOwnerRNtNtCsl80SaAkDhWF_16dashboard_config8validate15ValidatedConfigE8snapshotB7_",
+      "address": 269074116,
+      "frame": 0
+    }
+  ]
+}

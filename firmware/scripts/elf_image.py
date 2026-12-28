@@ -126,6 +126,10 @@ class ElfImage:
         # Mapping symbols deliberately repeat their short names. A dictionary
         # loses code/data transitions needed by the pinned decoder adapter.
         self.mapping_symbols: list[tuple[str, int, int]] = []
+        # Gate consumers resolve function frames by exact symbol name. An
+        # STT_FUNC collision, including a zero-size declaration or a different
+        # symbol type, must fail before the second row replaces the first.
+        function_names: set[str] = set()
         symbol_count = 0
         name_bytes = 0
         for section in self.sections:
@@ -148,6 +152,13 @@ class ElfImage:
                     index < len(self.sections) or index in (0xFFF1, 0xFFF2),
                     "ELF symbol section index",
                 )
+                is_function = info & 15 == 2
+                require(
+                    name not in function_names and (not is_function or name not in self.symbols),
+                    "ambiguous ELF function: " + name,
+                )
+                if is_function:
+                    function_names.add(name)
                 self.symbol_entries.append((name, value, size, info, index))
                 self.symbols[name] = value
                 if name in ("$t", "$d", "$a") or name.startswith(("$t.", "$d.", "$a.")):
@@ -156,7 +167,7 @@ class ElfImage:
                         "mapping symbol must be local NOTYPE with zero size",
                     )
                     self.mapping_symbols.append((name, value, index))
-                if info & 15 == 2 and size:
+                if is_function and size:
                     self.functions[name] = (value, size, index)
         phoff = struct.unpack_from("<I", data, 28)[0]
         phentsize, phcount = struct.unpack_from("<HH", data, 42)
