@@ -5,6 +5,17 @@ browser interaction. Every structural edit first builds and validates a
 candidate. Failed collision, capacity, text, route, numeric or selection checks
 leave the accepted document and its history unchanged.
 
+Rust callers use `Editor::try_default()` and propagate initialization errors.
+Each editor needs a unique identity for asynchronous completion checks.
+If the page exhausts the counter, Studio stops before installing callbacks
+and asks for a reload. Invalid built-in defaults also stop startup. Neither
+case writes a replacement draft. A malformed stored draft still opens the
+validated default with its recovery notice when initialization is possible.
+
+`JsonDraft::state()` borrows the current candidate and validation report.
+Release that borrow before editing. Unparsed text, syntax errors and a parsed
+but invalid configuration remain distinct for preview and export.
+
 The document, selected view/widget, raw invalid inputs, rejected typed candidate,
 validated rendering state,
 32-entry undo/redo history and saved revision are distinct. Invalid partial

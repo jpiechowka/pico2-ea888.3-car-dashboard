@@ -87,6 +87,11 @@ Compare profiles using the same firmware source, configuration, sample sequence 
 
 ## Job and device boundaries
 
+`UploadedProject::response()` lends the receipt for serialization. The
+helper keeps an independent admission record and checks the session, project
+and four digests before using the bounded bytes. A copied response grants no
+new build or device permission. The HTTP fields are unchanged.
+
 The helper accepts one Host authority, `127.0.0.1:8765`, and the two
 Studio origins `http://127.0.0.1:8080` and `http://localhost:8080`.
 Connect requires its explicit marker. Other actions require the current

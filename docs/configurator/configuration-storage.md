@@ -63,13 +63,25 @@ and absent for an ordinary link. Report slots must be distinct and cannot
 overlap any other data-bearing symbol. A missing batch cannot turn a
 benchmark with retained reports into an ordinary image.
 
+For the December BLE family, the captured `frame-trace` feature must also
+match the linked report pair and exact radio slots. A schema 2 capture repeats
+this choice in the normalized features and requested settings. Both must agree.
+`te-trace` samples the display edge separately. The Windows benchmark can
+share the `prpp` or `prpc` formatter placement with an ordinary image.
+Check the batch, workload, publisher, logging profile and linked radio frames
+together. The [Windows recheck](../validation/strict-nightly-2026-12-27.md#windows-root-and-image-recheck)
+lists the measured layouts.
+
 The December checker verifies that configuration helpers, shared formatters
 and transport/benchmark markers have disjoint Thumb bodies in file-backed,
 executable flash. Missing sizes, conflicting aliases and unreviewed shapes
 fail admission. The acquisition snapshot wrapper must emit once. Its two
 reviewed placements require the same 10-byte load and tail branch to the
 matching shared state implementation. The program-owned placement must
-match the publishing crate identity. See the [cross-platform replay](../validation/strict-nightly-2026-12-27.md#cross-platform-image-admission).
+match the publishing crate identity. The renamed `measurements` owner
+requires that explicit Pico emitter and a single state target in the same
+module. The original `acquisition` spelling retains its reviewed alternatives.
+See the [cross-platform replay](../validation/strict-nightly-2026-12-27.md#cross-platform-image-admission).
 
 For the earlier schema 7 family the gate counts the popup selector decoder under AdvancedDisplay and
 its serializer under Widget and canonical comparison. `Readout::compatible_widget`

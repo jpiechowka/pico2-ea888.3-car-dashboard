@@ -1,9 +1,10 @@
 # Strict Rust migration and verification record
 
-**Acceptance is blocked.** This is an offline development branch based on
+**Acceptance is blocked.** This offline migration started from
 `c1a546d5de90587d35e45785bd261b241568a4eb`. Do not use its build output
 for a flash. No hardware runs, adapter operations, ECU commands or slot writes
-formed part of the migration.
+formed part of the migration. See the [latest Windows results](#windows-root-and-image-recheck)
+for the current scope and remaining failures.
 
 ## Reproduce the checks
 
@@ -21,7 +22,8 @@ formed part of the migration.
    two editions across five host and cross targets. Native Cargo rules are
    bound to the reviewed Cargo commit. The inventory covers 258 rustc,
    842 Clippy, 14 rustdoc and 16 native Cargo entries, including one internal
-   Cargo test rule. No dependency lockfile changed.
+   Cargo test rule. The initial freeze left the lockfiles unchanged. Later
+   sections document the reviewed dependency changes.
 3. `python host/scripts/rust_matrix.py plan` enumerates 49,516 commands
    over 240 Cargo targets. The separate ARMv6-M ABI fixture has its own check.
    Inspect `plan.json` for exact target, feature, profile and working
@@ -800,3 +802,129 @@ binaries. The stock ARM example check compiled all 43 snippets under
 Clippy and still reported 21 private functions without matched test
 receipts. Hardware-only behavior remains unverified. No Linux or hosted
 CI rerun is included in this Windows follow-up.
+
+## Windows root and image recheck
+
+The 28 December follow-up used native Windows MSVC and the pinned cross
+targets. It included no Linux, hosted CI, USB, BLE or vehicle execution.
+The earlier sections record their own revisions. Publication to `master`
+does not establish release acceptance.
+
+### Rust caller changes
+
+- `dashboard_core::measurements` defines the acquisition types.
+  `dashboard_core::acquisition` remains an inline re-export. This adds a
+  public name and changes Rust symbol paths. Prefer explicit imports.
+  [Snapshot edits](../performance/acquisition-handoff.md) retire the copied
+  publication revision before mutable access. Original producer state,
+  reset acknowledgments and alarm identity remain separate.
+- `ButtonEdges::gesture` is `None`, `Short` or `Hold` in the `Gesture` enum.
+  A delayed release can still accompany a hold. `ControlEffects` groups
+  `page` and `view` under `navigation`, and `units` and `fps` under
+  `preferences`. `Attention` distinguishes snoozed from enabled.
+  Use `WarningPage::rules()` and `colors()` for the displayed selection.
+- `BufferId::First` and `Second` replace `A` and `B` at indices 0 and 1.
+  `TimerSource::Tick` and `System` distinguish clock sources without
+  bypassing run-state or frequency checks. Grouped widget inputs and named
+  callback types change some Rust signatures. Callers with explicit generic
+  arguments may need to supply or infer additional types. The widget
+  comparison matched 378 rendered frames.
+- [Probe accessors](../vehicle/ble-probe-captures.md#offline-journal-images)
+  keep the raw buffers and prompt sequencing separate. The [editor](../configurator/editor-state.md)
+  now propagates identity exhaustion. The [helper](../configurator/flashing-design.md#job-and-device-boundaries)
+  exposes upload responses by shared reference. These are source changes for
+  Rust callers. They do not require a project, capture or JSON migration.
+
+### Results and remaining checks
+
+The pinned [PNG change](../configurator/startup.md) removes the redundant
+compression dependency and rejects incomplete RGB palette entries. The old
+decoder panicked on Windows and trapped in Wasm. In a 276-input replay, 264
+successful conversions matched byte for byte, 11 earlier rejections remained
+rejections and the malformed palette returned `Decode`. The two host-facing
+lockfiles now bind the exact Git revision. No firmware dependency change
+was needed. Preview frame export also reports missing, empty and unusable
+destination paths and accepts native OS strings.
+
+| Windows check | Observed result |
+| --- | --- |
+| Root strict Clippy | Cleared 34 original keys and 931 additional all-target locations. Default dev and all-feature dev/release passed. Core also passed without defaults. |
+| Root tests with all features | 2,744 native and rustdoc harness passes, including negative examples. The joined graph exposed an ambiguous empty-slice assertion in the collection example. |
+| Core | 1,905 in all-feature release and 1,900 without defaults. Wasm all-feature check passed. |
+| Host validation | 925 passes per outline and 152 benchmark smoke cases. |
+| Studio | 473 native and 767 doctest results including three compile-fail checks. Wasm normal and browser-test builds passed. All 12 isolated Edge groups passed before the final documentation and descriptor changes. The startup error screen was not forced. |
+| Studio examples | The strict expanded pass checked 766 examples. Their compiled and displayed hashes matched after adding the separately tested descriptor construction rejection. |
+| Windows helper | All-target Clippy and 150 tests passed per profile. All 68 examples passed strict Clippy, with 66 executed and two USB examples compile-only. |
+| Documentation | Source inventory after comment review counted 25,727 items in 780 files, with no missing structural contracts. This does not prove executable coverage. |
+| Python | All 188 files passed Ruff lint, format and strict Mypy. Per interpreter mode, 132 focused tests passed and one distinct short-path case skipped. |
+| Formatting | Pinned rustfmt passed all five workspaces. |
+
+Strict checks still fail outside the root workspace. The host graph contains
+two `bitflags` versions. Studio reports `convert_case`, `syn`, `thiserror`
+and `thiserror-impl` duplicates on native and Wasm. The seven Pico library
+duplicates and the generated indexing diagnostic described above remain.
+[Cargo resolution](https://doc.rust-lang.org/cargo/reference/resolver.html#semver-incompatibility)
+can retain incompatible versions. Do not force them to share a major version.
+Earlier failures can prevent diagnostics in downstream targets.
+
+The expanded checker rejects hidden projection methods from
+`pin-project-lite` 0.2.17. In an additional Windows fixture with a 4,112-byte
+address-sensitive inner task, the current wrapper used 4,128 bytes. Two
+async alternatives used 8,272 and 8,296 bytes and dropped the inner task
+earlier on completion. Neither is an equivalent replacement. The helper
+still has six example gaps for the privately issued `FrozenInput` and two
+private USB scenarios requiring hardware. Its internal mutation test does
+not supply a public constructor. The 21 previous Pico library scenario
+gaps remain unverified. No lint exceptions were added.
+
+### Paired image evidence
+
+The [frame exporter](../../firmware/pico2/src/profiling/telemetry_export.rs)
+adds two symbols when `frame-trace` is enabled. Disabling it moves some
+radio log slots. `te-trace` has an independent purpose. All eight linked
+combinations below were checked with the actual radio record names and
+offsets. The [macro](https://github.com/knurling-rs/defmt/blob/719491ca3529abd07205165b9b10e4d988552bc2/macros/src/construct.rs)
+uses a call-site hash. Only complete reviewed info/error pairs qualify.
+
+| Logging | Mode | Radio records | `.defmt` bytes off / on | Trace info / error slots |
+| --- | --- | ---: | --- | --- |
+| Debug | Ordinary | 140 | 347 / 349 | 72 / 156 |
+| Debug | Benchmark | 140 | 353 / 355 | 78 / 162 |
+| Filtered | Ordinary | 70 | 260 / 262 | 14 / 85 |
+| Filtered | Benchmark | 70 | 267 / 269 | 21 / 92 |
+
+The paired `prpp` benchmark with the new snapshot owner has a 3,776-byte
+workload body and 656-byte frame. Its extra checked-add branch did not
+increase the frame. The older `prpp` and the paired `prpc` and `drdc`
+shapes still require 3,736/656. The batch remains 220/48. Unpaired
+placements also require matching radio and frame reports, while historically
+different function layouts retain their own checks. The eight Windows
+controls rejected 336 mutations and 24 raw changes to frame sizes. Replay
+of 26 archived controls preserved all 23 positives and the same three
+historical rejections. An ELF check cannot resolve every indirect call.
+
+Four new dashboard captures at `a6eea51d` matched all 676 source inputs
+and five generated files per archive and rejected 98 altered artifacts each.
+
+| Build | Static / headroom B | Core 1 constructor / runtime B | Dashboard / radio B |
+| --- | --- | --- | --- |
+| Stock simple outline | 401,656 / 122,632 | 19,072 / 11,304 | 26,200 / absent |
+| Traced BLE 280/70 | 457,624 / 66,664 | 19,072 / 11,304 | 27,856 / 21,008 |
+| Traced Longan stock | 451,792 / 72,496 | 28,256 / 12,920 | 28,880 / absent |
+| Traced BLE benchmark stock | 457,624 / 66,664 | 19,072 / 11,304 | 27,928 / 21,008 |
+
+The boot bound remained 6,104 bytes. The stock and BLE constructor and
+runtime bounds rose 112 bytes. Longan still has 416 bytes above the
+required 4 KiB core 1 reserve. The 8 KiB core 0 reserve is unchanged.
+
+| Utility, stock and 280/70 | Static / headroom B | Nonradio / total frame sums B |
+| --- | --- | --- |
+| BLE probe | 411,360 / 112,928 | 12,260 / 17,828 |
+| NGM identity | 412,120 / 112,168 | 11,460 / 18,516 |
+| NGM collector | 413,008 / 111,280 | 11,972 / 20,164 |
+
+All six utility builds passed source, ELF, UF2, lockout and 98,304-byte
+capture-reservation checks. The standard probe has only 28 bytes under the
+12,288-byte nonradio sum ceiling. The collector has 316 bytes under both
+that ceiling and the 20,480-byte total. These are software checks of
+emitted frames. Physical stack use, timing and flash behavior were not measured.

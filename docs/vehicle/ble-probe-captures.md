@@ -129,6 +129,13 @@ separate busy colour; a current-session protocol/transfer failure latches red.
 
 ## Offline journal images
 
+In Rust, `Probe::state()` borrows the live model. Identity evidence exposes
+`metadata()` and collection evidence exposes `summary()`. Keep the capture
+decoder's bounds and lifecycle checks when reading the associated raw bytes.
+Editing offline observations cannot authorize an inspection, confirm a
+collection or change the journal. The Rust accessor changes leave the v5/v6
+wire formats, legacy decoding and slot layout intact.
+
 Use the [Rust journal reader](../../crates/dashboard-core/src/discovery/capture_store.rs)
 for an existing **98,304-byte backup** covering physical flash offsets
 `0x001E6000..0x001FE000`, end exclusive. `JournalImage::new` checks the length

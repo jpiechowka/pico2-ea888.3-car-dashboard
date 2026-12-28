@@ -126,6 +126,10 @@ root as the compiler working directory, so rustc can read the external
 declaration at its workspace-relative path. Numbered negatives and ordinary
 examples keep the package directory. The package manifest directory and
 lint arguments stay unchanged. A missing declaration line still fails.
+The source file remains `src/acquisition.rs`. Its owner may appear under
+`measurements` or the original `acquisition` module in rustdoc output. The
+negative example must still import `acquisition::ConfigurationHandle`.
+Changing the source, trait, attempted implementation or rejection fails the check.
 A target-only compile does not prove execution on hardware.
 
 From the repository root in PowerShell, with the pinned toolchain:

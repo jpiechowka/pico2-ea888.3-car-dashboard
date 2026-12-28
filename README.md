@@ -618,9 +618,14 @@ remaining hardware checks from software results.
 
 ## Firmware build and validation
 
-**The strict nightly migration is still failing.** Use the [verification report](docs/validation/strict-nightly-2026-12-27.md)
-to distinguish isolated test results from a release build. Do not prepare a flash
-from this branch while the checks are red.
+**Release verification is still blocked.** Root Clippy passes on Windows, including
+tests and examples. Separate host, Studio and Pico graphs still have errors.
+See the [Windows results and Rust API migration](docs/validation/strict-nightly-2026-12-27.md#windows-root-and-image-recheck)
+before updating external callers. Keep flashing on hold.
+
+Studio reports a startup error if it cannot create an editor safely. Saved drafts
+remain available. Building the updated PNG converter with an empty Cargo cache
+requires access to [its pinned Git source](docs/configurator/startup.md).
 
 The Windows configuration crate now passes strict all-target Clippy with and
 without JSON. See [Rust API changes](docs/configurator/configuration-format.md#rust-construction-and-wire-compatibility)

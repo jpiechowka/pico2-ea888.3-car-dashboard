@@ -22,6 +22,14 @@ only. Snapshot publication remains responsible for synchronization. When
 Studio merges older extrema on replay, a tied bound retains the older bit
 pattern, including signed zero. The current sample stays unchanged.
 
+Rust callers can import the same types through `dashboard_core::acquisition`
+or `dashboard_core::measurements`. Use `sensors()` and `metadata()` to borrow
+the lanes. A mode change via `set_mode`, or merely requesting `sensors_mut()`
+or `metadata_mut()`, clears the copy's publication revision before editing.
+The edited snapshot cannot match a live transport receipt even if no lane
+changes. The original owner, sequence, reset generation and warning run remain
+intact. This keeps synthetic edits from suppressing reevaluation.
+
 The same owner carries a separate four-cylinder ignition group in the coherent
 snapshot. These observations have independent source, sequence, capture time and
 quality, with no scalar history/extrema allocation. Demo batches preflight all
