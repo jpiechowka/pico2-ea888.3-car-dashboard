@@ -3,7 +3,9 @@
 This is the original capture checkpoint. Later dependency corrections are in the
 [20 October full audit](full-code-audit-2026-10-20.md), and the
 [diagnostics re-audit](../validation/diagnostics-reaudit-2026-10-20.md)
-records current timing and capture-admission semantics.
+records timing and capture-admission semantics. The table below describes the
+original versions. See the [December pins](#december-windows-dependency-review)
+for the current source changes.
 
 Review date: 2026-10-19. Scope: bounded selected-peer capture, flash journal,
 read-only USB recovery and host decoding. This adds no adapter profile, pairing,
@@ -143,3 +145,32 @@ CI results must be associated with the exact delivered commit; earlier probe
 memory figures are historical. Export saves before arbitrary firmware replacement.
 See [user workflow and format limits](../vehicle/ble-probe-captures.md) and
 [adapter evidence boundaries](../vehicle/adapter-research.md).
+
+## December Windows dependency review
+
+The host CLI pins [serialport 5.0.0-alpha.0 at fea46f36](https://github.com/serialport/serialport-rs/tree/fea46f36d36ec319b0547b244edc44a21c2ca2b9)
+with default features off. This [nix migration](https://github.com/serialport/serialport-rs/pull/355)
+retains the boxed port interface and resolves one bitflags 2.13.2, nix 0.31.4
+and windows-sys 0.61.2. An empty Cargo cache requires GitHub. Recheck a
+registry release against the CLI and OS-specific behavior before switching.
+
+- Windows port selection still uses VID/PID and product or an explicit port.
+  Location and interface fields do not authorize a match. This revision
+  truncates Windows serials at hyphens. The three utility images emit only
+  [sixteen hexadecimal digits or no serial](../../firmware/ble-probe/src/usb.rs).
+  Neither selection nor exported peer identity uses the USB serial.
+- Exclusive COM open, checked DTR, synchronous I/O and the timeout budgets
+  above remain in place. The COM handle is owned before DCB setup. Physical
+  USB enumeration, disconnects and reopening still need hardware checks.
+- Unix uses an owned descriptor and no longer explicitly clears TIOCEXCL
+  before close. Reopening with another descriptor already held is unverified.
+  No Unix qualification follows from the Windows tests.
+
+The [firmware workspace](../../firmware/Cargo.toml) selects
+[embassy-embedded-hal 0.6.0 at the RP 0.10.0 revision](https://github.com/embassy-rs/embassy/tree/84444a19eb57d978e3c09fcdc8e60cdd7278eb03/embassy-embedded-hal).
+All 17 Rust source files match the 0.6.0 archive after line-ending normalization.
+The manifest uses embassy-hal-internal 0.5.0. The only internal import is
+the SPI cancellation guard, whose source matches 0.4.0. The three Git path
+dependencies resolve to the already pinned registry versions to preserve
+type identity. Keep both patches until a compatible published manifest is
+available. This Git pin also requires GitHub on a cold build.

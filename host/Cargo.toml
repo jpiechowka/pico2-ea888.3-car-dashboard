@@ -23,7 +23,8 @@ heapless = "=0.9.3"
 micromath = "=2.1.0"
 profont = "=0.7.0"
 embassy-sync = "=0.8.0"
-serialport = { version = "=4.10.1", default-features = false }
+# Upstream nix 0.31 migration with the existing exclusive-lock lifetime and boxed port API.
+serialport = { git = "https://github.com/serialport/serialport-rs", rev = "fea46f36d36ec319b0547b244edc44a21c2ca2b9", version = "=5.0.0-alpha.0", default-features = false }
 serde_json = "=1.0.154"
 sha2-const-stable = "=0.1.0"
 critical-section = { version = "=1.2.0", features = ["std"] }

@@ -626,6 +626,9 @@ before updating external callers. Keep flashing on hold.
 Studio reports a startup error if it cannot create an editor safely. Saved drafts
 remain available. Building the updated PNG converter with an empty Cargo cache
 requires access to [its pinned Git source](docs/configurator/startup.md).
+Cold firmware and host builds also fetch [pinned Embassy and serialport
+sources](docs/dependencies/probe-captures-2026-10-19.md#december-windows-dependency-review)
+from GitHub. The host serial dependency is a development revision.
 
 The Windows configuration crate now passes strict all-target Clippy with and
 without JSON. See [Rust API changes](docs/configurator/configuration-format.md#rust-construction-and-wire-compatibility)
