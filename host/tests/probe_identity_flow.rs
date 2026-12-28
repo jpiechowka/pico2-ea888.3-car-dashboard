@@ -18,7 +18,7 @@ mod errors;
 #[path = "../../firmware/ble-probe/src/identity_flow.rs"]
 mod identity_flow;
 
-use core::future::{Future, pending, poll_fn};
+use core::future::{pending, poll_fn};
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 use std::cell::{Cell, RefCell};
@@ -40,7 +40,8 @@ use dashboard_core::ble::canyonero::{
 };
 use dashboard_core::discovery::identity::{ChannelParameters, Evidence, Update};
 use dashboard_core::discovery::{Characteristic, FailureReason, InspectionItem, ReadResult, Service, Uuid};
-use identity_flow::{Clock, FreshEndpoints, Publication, Transport, VendorClient};
+
+use self::identity_flow::{Clock, FreshEndpoints, Publication, Transport, VendorClient};
 
 /// Synthetic epoch with no private peer identifier.
 const EPOCH: Epoch = Epoch {
@@ -203,9 +204,12 @@ impl Transport for Link {
 /// Returns a session after a fully completed synthetic standard inventory at0ms.
 fn admitted() -> Session {
     let mut session = Session::new();
-    session.start(EPOCH, 0).unwrap();
-    session.event(EPOCH, 0, SessionEvent::Connected).unwrap();
-    session.event(EPOCH, 0, SessionEvent::Discovered).unwrap();
+    assert_eq!(session.start(EPOCH, 0), Ok(Stage::Connecting));
+    assert_eq!(session.event(EPOCH, 0, SessionEvent::Connected), Ok(Stage::Discovering));
+    assert_eq!(
+        session.event(EPOCH, 0, SessionEvent::Discovered),
+        Ok(Stage::TransportParameters)
+    );
     session
 }
 
@@ -224,7 +228,7 @@ fn initial_publication_obeys_connect_deadline_and_cancellation() {
     for scenario in 0..3 {
         let clock = Time(Cell::new(17));
         let mut session = Session::new();
-        session.start(EPOCH, clock.now_ms()).unwrap();
+        assert_eq!(session.start(EPOCH, clock.now_ms()), Ok(Stage::Connecting));
         let mut publication = Publication::new(clock.now_ms());
         let updates = RefCell::new(Vec::new());
         let connected = Cell::new(false);
@@ -258,7 +262,10 @@ fn initial_publication_obeys_connect_deadline_and_cancellation() {
             identity_flow::fail(&mut session, EPOCH, &clock, FailureReason::Timeout);
         } else {
             clock.0.set(18);
-            session.event(EPOCH, clock.now_ms(), SessionEvent::Cancel).unwrap();
+            assert_eq!(
+                session.event(EPOCH, clock.now_ms(), SessionEvent::Cancel),
+                Ok(Stage::Closing)
+            );
         }
         assert_eq!(session.stage(), Stage::Closing);
         assert_eq!(
@@ -339,9 +346,10 @@ fn real_flow_preserves_raw_identity_and_waits_for_cleanup() {
     }
     assert_eq!(evidence.raw(), info());
     assert!(!evidence.successful());
-    session
-        .event(EPOCH, 1, SessionEvent::CleanupComplete(CleanupResult::Clean))
-        .unwrap();
+    assert_eq!(
+        session.event(EPOCH, 1, SessionEvent::CleanupComplete(CleanupResult::Clean)),
+        Ok(Stage::Finished)
+    );
     assert_eq!(session.outcome(), Some(Outcome::Success));
     assert!(evidence.apply(Update::End {
         at_ms: 1,
@@ -477,9 +485,10 @@ fn database_out_of_sync_stops_identity_before_other_handles_or_info() {
             partial_send: false,
         })
     );
-    session
-        .event(EPOCH, 1, SessionEvent::CleanupComplete(CleanupResult::Clean))
-        .unwrap();
+    assert_eq!(
+        session.event(EPOCH, 1, SessionEvent::CleanupComplete(CleanupResult::Clean)),
+        Ok(Stage::Finished)
+    );
     clock.0.set(1);
     ready(identity_flow::publish_progress(
         &mut publication,
@@ -726,7 +735,7 @@ fn cancelled_chunk_publication_can_flush_exact_evidence_during_cleanup() {
         ));
         assert!(work.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
     }
-    session.event(EPOCH, 1, SessionEvent::Cancel).unwrap();
+    assert_eq!(session.event(EPOCH, 1, SessionEvent::Cancel), Ok(Stage::Closing));
     ready(identity_flow::publish_pending(
         &mut publication,
         &session,
@@ -741,9 +750,10 @@ fn cancelled_chunk_publication_can_flush_exact_evidence_during_cleanup() {
     assert_eq!(evidence.raw(), info());
     assert_eq!(evidence.sdu_count, 1);
     assert!(!evidence.raw_incomplete());
-    session
-        .event(EPOCH, 2, SessionEvent::CleanupComplete(CleanupResult::Clean))
-        .unwrap();
+    assert_eq!(
+        session.event(EPOCH, 2, SessionEvent::CleanupComplete(CleanupResult::Clean)),
+        Ok(Stage::Finished)
+    );
     assert!(matches!(session.outcome(), Some(Outcome::Failed(_))));
 }
 
@@ -756,9 +766,12 @@ fn final_info_publication_cannot_consume_the_collection_window() {
         } else {
             Session::new()
         };
-        session.start(EPOCH, 0).unwrap();
-        session.event(EPOCH, 0, SessionEvent::Connected).unwrap();
-        session.event(EPOCH, 0, SessionEvent::Discovered).unwrap();
+        assert_eq!(session.start(EPOCH, 0), Ok(Stage::Connecting));
+        assert_eq!(session.event(EPOCH, 0, SessionEvent::Connected), Ok(Stage::Discovering));
+        assert_eq!(
+            session.event(EPOCH, 0, SessionEvent::Discovered),
+            Ok(Stage::TransportParameters)
+        );
         let clock = Time::default();
         let vendor = Vendor::default();
         let mut link = Link::default();
@@ -816,9 +829,15 @@ fn final_info_publication_cannot_consume_the_collection_window() {
 fn final_info_publication_rechecks_completion_time_before_returning_success() {
     for completion_ms in [2_099, 2_100, 99] {
         let mut session = Session::new_for_collection();
-        session.start(EPOCH, 100).unwrap();
-        session.event(EPOCH, 100, SessionEvent::Connected).unwrap();
-        session.event(EPOCH, 100, SessionEvent::Discovered).unwrap();
+        assert_eq!(session.start(EPOCH, 100), Ok(Stage::Connecting));
+        assert_eq!(
+            session.event(EPOCH, 100, SessionEvent::Connected),
+            Ok(Stage::Discovering)
+        );
+        assert_eq!(
+            session.event(EPOCH, 100, SessionEvent::Discovered),
+            Ok(Stage::TransportParameters)
+        );
         let clock = Time::default();
         clock.0.set(100);
         let mut link = Link::default();
@@ -938,7 +957,10 @@ fn interrupted_send_exports_unconfirmed_completion_without_retry() {
         assert_eq!(link.sent, [vec![0x1F, 0x11, 0, 0]]);
         if !timeout {
             clock.0.set(1);
-            session.event(EPOCH, clock.now_ms(), SessionEvent::Cancel).unwrap();
+            assert_eq!(
+                session.event(EPOCH, clock.now_ms(), SessionEvent::Cancel),
+                Ok(Stage::Closing)
+            );
         }
         ready(identity_flow::publish_progress(
             &mut publication,
@@ -974,7 +996,10 @@ fn interrupted_send_exports_unconfirmed_completion_without_retry() {
             b"\x06\x09Label",
             0,
         ));
-        probe.input(Input::Click, 0).unwrap();
+        assert!(matches!(
+            probe.input(Input::Click, 0).map(|request| request.action),
+            Some(dashboard_core::discovery::Action::Inspect(_))
+        ));
         probe.phase = RadioPhase::Paused;
         probe
             .inspection
@@ -1056,7 +1081,7 @@ impl Future for BorrowedWork<'_> {
         self: core::pin::Pin<&mut Self>,
         _cx: &mut Context<'_>,
     ) -> Poll<u8> {
-        let address = core::ptr::from_ref(self.as_ref().get_ref()) as usize;
+        let address = core::ptr::from_ref(self.as_ref().get_ref()).addr();
         if self.address.get() == 0 {
             self.address.set(address);
         }
@@ -1197,7 +1222,7 @@ fn cancelled_irreversible_observations_are_flushed_once_during_cleanup() {
             assert!(work.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
         }
         clock.0.set(2);
-        session.event(EPOCH, 2, SessionEvent::Cancel).unwrap();
+        assert_eq!(session.event(EPOCH, 2, SessionEvent::Cancel), Ok(Stage::Closing));
         ready(identity_flow::publish_progress(
             &mut publication,
             &session,

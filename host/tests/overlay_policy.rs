@@ -12,6 +12,8 @@
 #![doc(test(attr(deny(warnings))))]
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Per-page overlay precedence, timed feedback and input attribution through warning transitions.
+mod redraw;
+
 use dashboard_host_validation::acquisition::AcquisitionModel;
 use dashboard_host_validation::backlight::Brightness;
 use dashboard_host_validation::dashboard::{DashboardCache, DashboardScene, Overlay};
@@ -25,10 +27,10 @@ use dashboard_host_validation::vehicle_status::VehicleStatus;
 use dashboard_host_validation::{AlignedFrame, colors};
 
 /// Returns a demo acquisition model with qualified sustained temperature/voltage/lambda alarms at 1000ms.
-fn alarm_model() -> AcquisitionModel<'static> {
+fn alarm_model() -> AcquisitionModel<&'static dashboard_host_validation::view_config::ValidatedConfig> {
     let mut model = AcquisitionModel::demo();
     for at in [0, 500, 1000] {
-        model.ingest_batch([1.0, 140.0, 120.0, 130.0, 70.0, 1100.0, 11.0, 1.3], at);
+        assert!(model.ingest_batch([1.0, 140.0, 120.0, 130.0, 70.0, 1100.0, 11.0, 1.3], at));
     }
     model
 }
@@ -94,8 +96,11 @@ fn feedback_expiration_resumes_warning_at_wall_clock_deadline() {
     ] {
         // Many/few intermediate paints cannot change the exact deadline.
         for now in [1000, 1001, 1000 + duration - 1, 1000 + duration, 1000 + duration + 500] {
-            // Snapshot age must not clear the alarm while testing the overlay.
-            model.ingest_batch([1.0, 140.0, 120.0, 130.0, 70.0, 1100.0, 11.0, 1.3], now);
+            // The fixture already published at 1000 ms. Later samples keep the alarm fresh.
+            assert_eq!(
+                model.ingest_batch([1.0, 140.0, 120.0, 130.0, 70.0, 1100.0, 11.0, 1.3], now),
+                now > 1000
+            );
             let alerts = model.snapshot().alerts_at(now);
             for blink in [false, true] {
                 let feedback = (!popup.is_expired_at(now)).then_some(overlay);
@@ -141,7 +146,8 @@ fn warning_feedback_and_page_round_trip_repair_both_buffers() {
     for page in [Page::Dashboard, Page::Debug, Page::Logs, Page::Dashboard] {
         for (buffer, frame) in frames.iter_mut().enumerate() {
             if page == Page::Dashboard {
-                cache.draw(&mut St7789Renderer::new(&mut frame.0), buffer, &scene);
+                let redraw = cache.draw(&mut St7789Renderer::new(&mut frame.0), buffer, &scene);
+                redraw::check(redraw, &scene);
                 scene.draw_full(&mut St7789Renderer::new(&mut expected.0));
                 assert!(frame.0 == expected.0);
             } else {

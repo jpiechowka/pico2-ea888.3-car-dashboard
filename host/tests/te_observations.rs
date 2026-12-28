@@ -37,7 +37,7 @@ fn startup_and_missing_edges_never_invent_a_period() {
 #[test]
 fn bounded_ring_keeps_order_and_counts_overwritten_observations() {
     let mut edges = TeObservations::new();
-    assert!(core::mem::size_of::<TeObservations>() <= 576);
+    assert!(size_of::<TeObservations>() <= 576);
     for i in 0..1_000 {
         assert!(edges.record(i * 16_667));
         assert_eq!(edges.len(), ((i + 1) as usize).min(TE_CAPACITY));

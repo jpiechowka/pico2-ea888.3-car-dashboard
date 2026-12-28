@@ -25,7 +25,7 @@ fn visible_warning_without_feedback_excludes_unrelated_input_damage() {
     use dashboard_host_validation::display::telemetry::{FrameTrace, RenderTrace};
     let mut model = AcquisitionModel::demo();
     for at in [0, 500, 1000] {
-        model.ingest_batch([1.0, 140.0, 120.0, 130.0, 70.0, 1100.0, 11.0, 1.3], at);
+        assert!(model.ingest_batch([1.0, 140.0, 120.0, 130.0, 70.0, 1100.0, 11.0, 1.3], at));
     }
     let alerts = model.snapshot().alerts_at(1000);
     let mut frames = [AlignedFrame::boxed(), AlignedFrame::boxed()];

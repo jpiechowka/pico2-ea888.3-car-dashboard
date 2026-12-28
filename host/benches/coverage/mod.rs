@@ -1,13 +1,13 @@
 //! Fixed inputs and acceptance checks shared by benchmarks and host tests.
 /// Deterministic terminal and replay workloads for diagnostic acquisition.
-pub mod diagnostics;
+pub(crate) mod diagnostics;
 /// Fill primitives verified against an independent coordinate oracle.
-pub mod fills;
+pub(crate) mod fills;
 /// Retained scenes and panel damage compared to complete pixels.
-pub mod scenes;
+pub(crate) mod scenes;
 
 /// Registers all verified fill/scene/diagnostic/history workloads with Criterion `c`; failed prechecks panic.
-pub fn benchmarks(c: &mut criterion::Criterion) {
+pub(crate) fn benchmarks(c: &mut crate::registration::Series<'_, criterion::Criterion>) {
     fills::benchmarks(c);
     scenes::benchmarks(c);
     diagnostics::benchmarks(c);
@@ -15,7 +15,7 @@ pub fn benchmarks(c: &mut criterion::Criterion) {
 }
 
 /// Registers constant-history rendering and unchanged-tick workloads with `c` after exact-output verification.
-fn history(c: &mut criterion::Criterion) {
+fn history(c: &mut crate::registration::Series<'_, criterion::Criterion>) {
     verify_history();
     use std::hint::black_box;
 
@@ -33,7 +33,7 @@ fn history(c: &mut criterion::Criterion) {
     c.bench_function("sensor_state/no_new_sample_tick_snapshot", |b| {
         b.iter(|| {
             black_box(&mut state).tick(black_box(295001));
-            black_box(state.snapshot());
+            black_box(state.snapshot())
         })
     });
     let mut frame = Box::new(FrameBuffer::new());
@@ -54,13 +54,13 @@ fn history(c: &mut criterion::Criterion) {
                 2.0,
                 |_| Rgb565::WHITE,
             );
-            black_box(&frame);
+            black_box(&frame).as_ptr()
         })
     });
 }
 
 /// Asserts repeated no-sample ticks preserve state and a constant graph draws exactly its expected white row.
-pub fn verify_history() {
+pub(crate) fn verify_history() {
     use dashboard_host_validation::display::{FrameBuffer, St7789Renderer};
     use dashboard_host_validation::sensor_state::SensorState;
     use embedded_graphics::pixelcolor::Rgb565;

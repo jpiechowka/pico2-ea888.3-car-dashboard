@@ -59,7 +59,7 @@ fn maximum() -> ValidatedConfig {
 
 /// Ingests boost `boost` in bar with fixed companion values into `model` at `at` ms; panics on rejection.
 fn sample(
-    model: &mut AcquisitionModel<'_>,
+    model: &mut AcquisitionModel<&ValidatedConfig>,
     boost: f32,
     at: u64,
 ) {
@@ -83,8 +83,8 @@ fn rule63_is_independent_from_channel0_and_disabled_duplicate() {
     assert_eq!(snapshot.rule_status_at(index(63), 499), Status::Unavailable);
     assert!(RuleIndex::new(64).is_none());
     assert!(RuleIndex::new(usize::MAX).is_none());
-    assert!(core::mem::size_of::<RuleEngine<'_>>() <= 4376);
-    assert!(core::mem::size_of::<RuleAlerts>() <= 680);
+    assert!(size_of::<RuleEngine<'_>>() <= 4376);
+    assert!(size_of::<RuleAlerts>() <= 680);
 }
 
 /// Faults and stale gaps restart dwell; statistics reset preserves an already qualified active warning.
@@ -95,7 +95,7 @@ fn faults_gaps_and_statistics_resets_do_not_reuse_dwell() {
     sample(&mut model, 2., 0);
     sample(&mut model, 2., 250);
     assert_eq!(model.snapshot().rule_status_at(index(63), 500), Status::Pending);
-    model.mark_fault(SensorId::Boost, Quality::TransportError, 300);
+    assert!(model.mark_fault(SensorId::Boost, Quality::TransportError, 300));
     assert_eq!(model.snapshot().rule_status_at(index(63), 300), Status::Unavailable);
     for (at, status) in [(500, Status::Pending), (750, Status::Pending), (1000, Status::Active)] {
         sample(&mut model, 2., at);
@@ -168,7 +168,7 @@ fn every_rule_uses_its_channel_for_context_metadata_expiry_and_faults() {
     let cfg = validate(cfg).unwrap();
     let mut model = AcquisitionModel::demo_configured(&cfg);
     for at in [0, 250, 500, 750, 1000] {
-        model.ingest_batch([10., 150., 120., 130., 80., 1100., 10., 0.7], at);
+        assert!(model.ingest_batch([10., 150., 120., 130., 80., 1100., 10., 0.7], at));
     }
     for i in 0..64 {
         assert_eq!(
@@ -177,7 +177,7 @@ fn every_rule_uses_its_channel_for_context_metadata_expiry_and_faults() {
             "rule {i}"
         );
     }
-    model.mark_fault(SensorId::Lambda, Quality::InvalidPayload, 1100);
+    assert!(model.mark_fault(SensorId::Lambda, Quality::InvalidPayload, 1100));
     for (i, widget) in cfg.config().widgets.iter().enumerate() {
         assert_eq!(
             model.snapshot().rule_status_at(index(i), 1100),

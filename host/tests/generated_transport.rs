@@ -15,6 +15,8 @@
 /// Shared panic-only reproducible case context.
 #[path = "../../test-support/generated.rs"]
 mod generated;
+use std::ops::ControlFlow::{Break, Continue};
+
 use dashboard_core::diagnostics::CanFrame;
 use dashboard_core::diagnostics::isotp::{IsoError, IsoTpRx, RxEvent};
 
@@ -57,18 +59,24 @@ fn every_payload_length_survives_foreign_traffic_and_sequence_wrap() {
         for (index, bytes) in frames.iter().enumerate() {
             let now = index as u64 * 10;
             // An invalid frame from elsewhere must not poison the active reply.
-            assert_eq!(receiver.on_frame(&frame(0x7E9, &[0xFF]), 17, now), Ok(RxEvent::Ignored));
-            assert_eq!(receiver.on_frame(&frame(0x7E8, &[0xFF]), 16, now), Ok(RxEvent::Ignored));
+            assert_eq!(
+                receiver.on_frame(&frame(0x7E9, &[0xFF]), 17, now),
+                Ok(Continue(RxEvent::Ignored))
+            );
+            assert_eq!(
+                receiver.on_frame(&frame(0x7E8, &[0xFF]), 16, now),
+                Ok(Continue(RxEvent::Ignored))
+            );
             match receiver.on_frame(&frame(0x7E8, bytes), 17, now).unwrap() {
-                RxEvent::Complete(value) => {
+                Break(value) => {
                     assert_eq!(index + 1, frames.len(), "premature length={length} index={index}");
                     completed = Some(value);
                 }
-                RxEvent::FlowControl(control) => {
+                Continue(RxEvent::FlowControl(control)) => {
                     assert_eq!(control, [0x30, 4, 5, 0, 0, 0, 0, 0]);
                     receiver.flow_control_sent(now + 1).unwrap();
                 }
-                RxEvent::Pending => assert!(index + 1 < frames.len()),
+                Continue(RxEvent::Pending) => assert!(index + 1 < frames.len()),
                 other => panic!("length={length} index={index}: {other:?}"),
             }
         }
@@ -76,7 +84,7 @@ fn every_payload_length_survives_foreign_traffic_and_sequence_wrap() {
         assert!(!receiver.active());
         assert_eq!(
             receiver.on_frame(&frame(0x7E8, &frames[0]), 17, 1000),
-            Ok(RxEvent::Ignored)
+            Ok(Continue(RxEvent::Ignored))
         );
     }
 }
@@ -92,17 +100,17 @@ fn every_segment_failure_discards_partial_data_and_allows_a_fresh_transaction() 
             receiver.begin(0x7E8, 7, 0, 60_000).unwrap();
             assert!(matches!(
                 receiver.on_frame(&frame(0x7E8, &[0x11, 0, 0, 1, 2, 3, 4, 5]), 7, 0),
-                Ok(RxEvent::FlowControl(_))
+                Ok(Continue(RxEvent::FlowControl(_)))
             ));
             receiver.flow_control_sent(0).unwrap();
             for index in 0..cut {
                 let mut data = [0x55; 8];
                 data[0] = 0x20 | ((index + 1) & 15) as u8;
                 let event = receiver.on_frame(&frame(0x7E8, &data), 7, index as u64 + 1).unwrap();
-                if matches!(event, RxEvent::FlowControl(_)) {
+                if matches!(event, Continue(RxEvent::FlowControl(_))) {
                     receiver.flow_control_sent(index as u64 + 1).unwrap();
                 } else {
-                    assert_eq!(event, RxEvent::Pending);
+                    assert_eq!(event, Continue(RxEvent::Pending));
                 }
             }
             let now = cut as u64 + 1;
@@ -129,10 +137,10 @@ fn every_segment_failure_discards_partial_data_and_allows_a_fresh_transaction() 
             assert!(!receiver.active(), "cut={cut} fault={fault}");
             assert_eq!(
                 receiver.on_frame(&frame(0x7E8, &bad), 7, now + 2000),
-                Ok(RxEvent::Ignored)
+                Ok(Continue(RxEvent::Ignored))
             );
             receiver.begin(0x7E8, 8, now + 3000, now + 4000).unwrap();
-            let RxEvent::Complete(value) = receiver
+            let Break(value) = receiver
                 .on_frame(&frame(0x7E8, &[3, 0x41, 5, 70]), 8, now + 3001)
                 .unwrap()
             else {

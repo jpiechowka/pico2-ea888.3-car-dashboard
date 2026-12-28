@@ -13,8 +13,10 @@
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Synthetic OBD scheduler transactions, source-qualified samples and per-PID timing/failure conservation.
 
+use dashboard_config::ValidatedConfig;
+use dashboard_host_validation::acquisition::AcquisitionModel;
 use dashboard_host_validation::diagnostics::CanFrame;
-use dashboard_host_validation::diagnostics::client::{ClientError, TxAction};
+use dashboard_host_validation::diagnostics::client::TransactionError;
 use dashboard_host_validation::diagnostics::session::{Session, SessionError};
 use dashboard_host_validation::samples::{Quality, SensorId};
 
@@ -32,22 +34,25 @@ fn reply(
     CanFrame::new(0x7E8, &data).unwrap()
 }
 /// Polls `session` at `at` milliseconds, requires due OBD `pid`, and completes its TX one millisecond later.
-/// Returns the original TX action; panics on unexpected scheduling/protocol state or fixture clock overflow.
+/// Panics on unexpected scheduling/protocol state or fixture clock overflow.
 fn begin(
-    session: &mut Session,
+    session: &mut Session<'_>,
     at: u64,
     pid: u8,
-) -> TxAction {
+) {
     let tx = session.poll(at).unwrap().expect("request due");
     assert_eq!(&tx.frame.data()[..3], &[2, 1, pid]);
     assert_eq!(tx.frame.id(), 0x7E0);
-    session.tx_completed(tx.token, at + 1).unwrap();
-    tx
+    assert_eq!(
+        session.tx_completed(tx.token, at + 1),
+        Ok(None),
+        "no additional transmission"
+    );
 }
 /// Runs due `pid` request in `session` at `at` milliseconds and injects `bytes` in an epoch 1 reply two milliseconds
 /// later. Panics on scheduling, decoder or protocol mismatch; sends no physical traffic.
 fn exchange(
-    session: &mut Session,
+    session: &mut Session<'_>,
     at: u64,
     pid: u8,
     bytes: &[u8],
@@ -57,7 +62,7 @@ fn exchange(
 }
 /// Admits three capability pages into `session` at 0/22/44ms, advertising coolant, intake, voltage and oil PIDs.
 /// Panics if the synthetic scheduler exchange differs.
-fn discover(session: &mut Session) {
+fn discover(session: &mut Session<'_>) {
     exchange(session, 0, 0, &0x0802_0001u32.to_be_bytes()); // 05, 0F, 20
     exchange(session, 22, 0x20, &1u32.to_be_bytes()); // 40
     exchange(session, 44, 0x40, &0x4000_0010u32.to_be_bytes()); // 42, 5C
@@ -137,7 +142,7 @@ fn timeout_and_malformed_refresh_invalidate_without_corrupting_last_good_statist
     exchange(&mut session, 22, 5, &[130]);
     let before = session.snapshot();
     begin(&mut session, 1024, 5);
-    session.poll(1526).unwrap();
+    assert_eq!(session.poll(1526), Ok(None), "expired response enters backoff");
     let failed = session.snapshot();
     assert_eq!(failed.value_at(SensorId::Water, 1526), None);
     assert_eq!(failed.quality(SensorId::Water, 1526), Quality::TransportError);
@@ -161,7 +166,11 @@ fn timeout_and_malformed_refresh_invalidate_without_corrupting_last_good_statist
     );
     assert_eq!(water.history().bounds(), None, "fault invalidates connectivity");
     begin(&mut session, 2526, 5);
-    session.receive(&reply(5, &[140, 0]), 1, 2528).unwrap(); // bad decoder width
+    assert_eq!(
+        session.receive(&reply(5, &[140, 0]), 1, 2528),
+        Ok(None),
+        "no additional transmission"
+    ); // bad decoder width
     assert_eq!(
         session.snapshot().quality(SensorId::Water, 2528),
         Quality::InvalidPayload
@@ -199,27 +208,41 @@ fn known_wire_loss_blocks_queries_until_a_new_epoch_and_late_replies_cannot_rest
     exchange(&mut session, 22, 5, &[130]);
     let sequence = session.snapshot().metadata[SensorId::Water as usize].sequence;
     session.transport_fault(25).unwrap();
-    assert_eq!(session.poll(30), Err(SessionError::Client(ClientError::WireFault)));
+    assert_eq!(session.poll(30), Err(SessionError::Client(TransactionError::WireFault)));
     assert_eq!(session.snapshot().value_at(SensorId::Water, 30), None);
     assert_eq!(
         session.change_epoch(1, 31),
-        Err(SessionError::Client(ClientError::Epoch))
+        Err(SessionError::Client(TransactionError::Epoch))
     );
     session.change_epoch(2, 32).unwrap();
-    let tx = begin(&mut session, 32, 0);
+    let tx = session
+        .poll(32)
+        .unwrap()
+        .expect("fresh epoch requires capability discovery");
+    assert_eq!(tx.frame.data(), &[2, 1, 0, 0, 0, 0, 0, 0], "fresh epoch request");
+    assert_eq!(tx.frame.id(), 0x7E0, "configured route");
+    assert_eq!(session.tx_completed(tx.token, 33), Ok(None), "accept token once");
     assert_eq!(
         session.tx_completed(tx.token, 34),
-        Err(SessionError::Client(ClientError::StaleTx))
+        Err(SessionError::Client(TransactionError::StaleTx))
     );
-    session
-        .receive(&reply(0, &0x0800_0000u32.to_be_bytes()), 1, 35)
-        .unwrap();
+    assert_eq!(
+        session.receive(&reply(0, &0x0800_0000u32.to_be_bytes()), 1, 35),
+        Ok(None),
+        "no additional transmission"
+    );
     assert_eq!(session.poll(35).unwrap(), None); // old epoch didn't complete request
-    session
-        .receive(&reply(0, &0x0800_0000u32.to_be_bytes()), 2, 36)
-        .unwrap();
+    assert_eq!(
+        session.receive(&reply(0, &0x0800_0000u32.to_be_bytes()), 2, 36),
+        Ok(None),
+        "no additional transmission"
+    );
     begin(&mut session, 56, 5);
-    session.receive(&reply(5, &[140]), 2, 58).unwrap();
+    assert_eq!(
+        session.receive(&reply(5, &[140]), 2, 58),
+        Ok(None),
+        "no additional transmission"
+    );
     let after = session.snapshot();
     assert_eq!(after.value_at(SensorId::Water, 58), Some(100.0));
     assert!(after.metadata[SensorId::Water as usize].sequence > sequence);
@@ -237,18 +260,26 @@ fn bad_source_negative_reply_clock_fault_and_tx_timeout_fail_closed() {
     let mut session = Session::new(0x7E8, 1).unwrap();
     begin(&mut session, 0, 0);
     let other = CanFrame::new(0x7E9, reply(0, &0u32.to_be_bytes()).data()).unwrap();
-    session.receive(&other, 1, 2).unwrap();
+    assert_eq!(session.receive(&other, 1, 2), Ok(None), "no additional transmission");
     assert_eq!(session.poll(3).unwrap(), None);
-    session
-        .receive(&CanFrame::new(0x7E8, &[3, 0x7F, 1, 0x12]).unwrap(), 1, 4)
-        .unwrap();
+    assert_eq!(
+        session.receive(&CanFrame::new(0x7E8, &[3, 0x7F, 1, 0x12]).unwrap(), 1, 4),
+        Ok(None),
+        "no additional transmission"
+    );
     assert_eq!(session.counters().negative, 1);
     assert_eq!(session.snapshot().quality(SensorId::Water, 4), Quality::Unknown);
-    assert_eq!(session.poll(3), Err(SessionError::Client(ClientError::Clock)));
+    assert_eq!(session.poll(3), Err(SessionError::Client(TransactionError::Clock)));
     assert_eq!(session.snapshot().quality(SensorId::Water, 4), Quality::TransportError);
     session.change_epoch(2, 5).unwrap();
-    session.poll(5).unwrap().unwrap(); // no UART completion
-    assert_eq!(session.poll(106), Err(SessionError::Client(ClientError::WireFault)));
+    assert!(
+        matches!(session.poll(5), Ok(Some(tx)) if tx.frame.id() == 0x7E0 && tx.frame.data() == [2, 1, 0, 0, 0, 0, 0, 0]),
+        "expected unsent capability request"
+    ); // no UART completion
+    assert_eq!(
+        session.poll(106),
+        Err(SessionError::Client(TransactionError::WireFault))
+    );
     assert_eq!(session.snapshot().value_at(SensorId::Water, 106), None);
 }
 
@@ -261,7 +292,7 @@ fn regressed_tx_completion_invalidates_every_previously_valid_sample() {
     let tx = session.poll(1024).unwrap().unwrap();
     assert_eq!(
         session.tx_completed(tx.token, 23),
-        Err(SessionError::Client(ClientError::Clock))
+        Err(SessionError::Client(TransactionError::Clock))
     );
     assert_eq!(
         session.snapshot().quality(SensorId::Water, 1024),
@@ -301,13 +332,19 @@ fn per_pid_timing_starts_at_actual_request_tx_and_preserves_epoch_totals() {
     let tx = session.poll(10).unwrap().unwrap();
     assert_eq!(session.channel(0).unwrap().requested, 1);
     assert_eq!(session.channel(0).unwrap().transmitted, 0);
-    session.tx_completed(tx.token, 20).unwrap();
+    assert_eq!(
+        session.tx_completed(tx.token, 20),
+        Ok(None),
+        "no additional transmission"
+    );
     let pending = CanFrame::new(0x7E8, &[3, 0x7F, 1, 0x78]).unwrap();
-    session.receive(&pending, 1, 30).unwrap();
+    assert_eq!(session.receive(&pending, 1, 30), Ok(None), "no additional transmission");
     assert!(session.tx_completed(tx.token, 1).is_err());
-    session
-        .receive(&reply(0, &0x0800_0000u32.to_be_bytes()), 1, 50)
-        .unwrap();
+    assert_eq!(
+        session.receive(&reply(0, &0x0800_0000u32.to_be_bytes()), 1, 50),
+        Ok(None),
+        "no additional transmission"
+    );
     let stats = session.channel(0).unwrap();
     assert_eq!((stats.requested, stats.transmitted, stats.completed), (1, 1, 1));
     assert_eq!(
@@ -324,14 +361,32 @@ fn per_pid_timing_starts_at_actual_request_tx_and_preserves_epoch_totals() {
     session.change_epoch(2, 51).unwrap();
     assert_eq!(session.channel(0), Some(stats));
     let tx = session.poll(51).unwrap().unwrap();
-    session.tx_completed(tx.token, 52).unwrap();
-    session
-        .receive(&reply(0, &0x0800_0000u32.to_be_bytes()), 2, 54)
-        .unwrap();
+    assert_eq!(
+        session.tx_completed(tx.token, 52),
+        Ok(None),
+        "no additional transmission"
+    );
+    assert_eq!(
+        session.receive(&reply(0, &0x0800_0000u32.to_be_bytes()), 2, 54),
+        Ok(None),
+        "no additional transmission"
+    );
     let tx = session.poll(74).unwrap().unwrap();
-    session.tx_completed(tx.token, 75).unwrap();
-    session.receive(&pending, 2, 100).unwrap();
-    session.receive(&reply(5, &[130]), 2, 600).unwrap(); // beyond initial500ms, within NRC78
+    assert_eq!(
+        session.tx_completed(tx.token, 75),
+        Ok(None),
+        "no additional transmission"
+    );
+    assert_eq!(
+        session.receive(&pending, 2, 100),
+        Ok(None),
+        "no additional transmission"
+    );
+    assert_eq!(
+        session.receive(&reply(5, &[130]), 2, 600),
+        Ok(None),
+        "no additional transmission"
+    ); // beyond initial500ms, within NRC78
     let telemetry = session.telemetry();
     let water = telemetry.channels.iter().find(|c| c.pid == 5).unwrap();
     assert_eq!(
@@ -357,7 +412,10 @@ fn per_pid_timing_starts_at_actual_request_tx_and_preserves_epoch_totals() {
 #[test]
 fn per_pid_failures_do_not_invent_rtt_or_double_count_stale_events() {
     let mut session = Session::new(0x7E8, 1).unwrap();
-    session.poll(0).unwrap(); // request never reaches the wire
+    assert!(
+        matches!(session.poll(0), Ok(Some(tx)) if tx.frame.id() == 0x7E0 && tx.frame.data() == [2, 1, 0, 0, 0, 0, 0, 0]),
+        "expected unsent capability request"
+    ); // request never reaches the wire
     assert!(session.tick(101).is_err());
     let stats = session.channel(0).unwrap();
     assert_eq!(
@@ -367,13 +425,21 @@ fn per_pid_failures_do_not_invent_rtt_or_double_count_stale_events() {
     assert_eq!(stats.last_reply_ms, None);
     session.change_epoch(2, 102).unwrap();
     let tx = session.poll(102).unwrap().unwrap();
-    session.tx_completed(tx.token, 103).unwrap();
-    session
-        .receive(&CanFrame::new(0x7E8, &[3, 0x7F, 1, 0x12]).unwrap(), 2, 108)
-        .unwrap();
-    session
-        .receive(&CanFrame::new(0x7E8, &[3, 0x7F, 1, 0x12]).unwrap(), 2, 109)
-        .unwrap();
+    assert_eq!(
+        session.tx_completed(tx.token, 103),
+        Ok(None),
+        "no additional transmission"
+    );
+    assert_eq!(
+        session.receive(&CanFrame::new(0x7E8, &[3, 0x7F, 1, 0x12]).unwrap(), 2, 108),
+        Ok(None),
+        "no additional transmission"
+    );
+    assert_eq!(
+        session.receive(&CanFrame::new(0x7E8, &[3, 0x7F, 1, 0x12]).unwrap(), 2, 109),
+        Ok(None),
+        "no additional transmission"
+    );
     assert_eq!(
         (
             session.channel(0).unwrap().negative,
@@ -382,8 +448,16 @@ fn per_pid_failures_do_not_invent_rtt_or_double_count_stale_events() {
         (1, 1)
     );
     let tx = session.poll(1108).unwrap().unwrap();
-    session.tx_completed(tx.token, 1109).unwrap();
-    session.receive(&reply(0, &[0]), 2, 1110).unwrap();
+    assert_eq!(
+        session.tx_completed(tx.token, 1109),
+        Ok(None),
+        "no additional transmission"
+    );
+    assert_eq!(
+        session.receive(&reply(0, &[0]), 2, 1110),
+        Ok(None),
+        "no additional transmission"
+    );
     assert_eq!(
         (
             session.channel(0).unwrap().malformed,
@@ -391,16 +465,25 @@ fn per_pid_failures_do_not_invent_rtt_or_double_count_stale_events() {
         ),
         (1, 1)
     );
-    session.poll(2110).unwrap().unwrap();
+    assert!(
+        matches!(session.poll(2110), Ok(Some(tx)) if tx.frame.id() == 0x7E0 && tx.frame.data() == [2, 1, 0, 0, 0, 0, 0, 0]),
+        "expected unsent capability request"
+    );
     session.transport_fault(2111).unwrap();
     session.transport_fault(2112).unwrap();
     let stats = session.channel(0).unwrap();
     assert_eq!((stats.abandoned, stats.transport_faults, stats.requested), (1, 1, 4));
     session.change_epoch(3, 2113).unwrap();
-    session.poll(2113).unwrap().unwrap();
+    assert!(
+        matches!(session.poll(2113), Ok(Some(tx)) if tx.frame.id() == 0x7E0 && tx.frame.data() == [2, 1, 0, 0, 0, 0, 0, 0]),
+        "expected unsent capability request"
+    );
     session.change_epoch(4, 2114).unwrap();
     assert_eq!(session.channel(0).unwrap().abandoned, 2);
-    session.poll(2114).unwrap();
+    assert!(
+        matches!(session.poll(2114), Ok(Some(tx)) if tx.frame.id() == 0x7E0 && tx.frame.data() == [2, 1, 0, 0, 0, 0, 0, 0]),
+        "expected unsent capability request"
+    );
     assert!(session.tick(2113).is_err());
     assert_eq!(session.channel(0).unwrap().transport_faults, 2);
     assert_eq!(session.channel(0).unwrap().abandoned, 3);
@@ -411,10 +494,9 @@ fn per_pid_failures_do_not_invent_rtt_or_double_count_stale_events() {
 #[test]
 fn telemetry_storage_is_bounded_and_covers_all_scheduler_slots() {
     use dashboard_host_validation::diagnostics::session::{PIDS, Telemetry};
-    let session_overhead = core::mem::size_of::<Session>()
-        - core::mem::size_of::<dashboard_host_validation::acquisition::AcquisitionModel>();
+    let session_overhead = size_of::<Session<'_>>() - size_of::<AcquisitionModel<&ValidatedConfig>>();
     assert!(session_overhead < 8 * 1024, "session overhead: {session_overhead}");
-    assert!(core::mem::size_of::<Telemetry>() < 2 * 1024);
+    assert!(size_of::<Telemetry>() < 2 * 1024);
     let session = Session::new(0x7E8, 1).unwrap();
     let snapshot = session.telemetry();
     for (index, channel) in snapshot.channels.iter().enumerate() {

@@ -29,7 +29,10 @@ fn probe() -> Probe {
         &[],
         10,
     ));
-    p.input(Input::Click, 11).unwrap();
+    assert!(matches!(
+        p.input(Input::Click, 11).map(|request| request.action),
+        Some(Action::Inspect(_))
+    ));
     p
 }
 /// Encodes `p` at boot-relative `at` milliseconds with stock build metadata into 8192 temporary bytes.
@@ -226,8 +229,14 @@ fn partial_failure_and_passive_snapshots_keep_valid_evidence() {
     p.inspection.ended_at_ms = Some(12);
     p.inspection.cleanup_complete = true;
     assert!(encode_probe(&p, 13).is_ok(), "failed attempt has no established link");
-    p.input(Input::Back, 14);
-    p.input(Input::Details, 15);
+    assert_eq!(
+        p.input(Input::Back, 14).map(|request| request.action),
+        Some(Action::Scan(true))
+    );
+    assert_eq!(
+        p.input(Input::Details, 15).map(|request| request.action),
+        Some(Action::Scan(false))
+    );
     assert!(encode_probe(&p, 16).is_ok(), "fresh passive view clears old inspection");
 }
 

@@ -46,7 +46,7 @@ fn reporting_lifetime_consumes_failed_sink_attempts_once_per_cause() {
         for _ in 0..3 {
             firmware_reporting::report(&mut seen, Status::from_cause(cause), |new| calls.push(new));
             let mut replacement = AcquisitionModel::demo();
-            replacement.reset_statistics(1);
+            assert!(replacement.reset_statistics(1));
             assert_eq!(
                 seen.observe(replacement.snapshot().cache_exhaustion_status())
                     .causes()
@@ -72,20 +72,20 @@ fn reporting_lifetime_consumes_failed_sink_attempts_once_per_cause() {
 fn independent_origins_and_reset_do_not_reuse_graph_identity() {
     let mut first = AcquisitionModel::demo();
     let mut second = AcquisitionModel::demo();
-    first.ingest_batch([1.0; 8], 0);
-    second.ingest_batch([2.0; 8], 0);
-    first.ingest_batch([3.0; 8], 2_000);
-    second.ingest_batch([3.0; 8], 2_000);
+    assert!(first.ingest_batch([1.0; 8], 0));
+    assert!(second.ingest_batch([2.0; 8], 0));
+    assert!(first.ingest_batch([3.0; 8], 2_000));
+    assert!(second.ingest_batch([3.0; 8], 2_000));
     let a = first.snapshot();
     let b = second.snapshot();
     assert_ne!(a.sensors[0].graph_cache_identity(), b.sensors[0].graph_cache_identity());
     assert_ne!(a.sensors[0].graph_cache_identity(), a.sensors[1].graph_cache_identity());
-    first.ingest_batch([3.0; 8], 2_000);
+    assert!(!first.ingest_batch([3.0; 8], 2_000));
     assert_eq!(
         a.sensors[0].graph_cache_identity(),
         first.snapshot().sensors[0].graph_cache_identity()
     );
-    first.reset_statistics(1);
+    assert!(first.reset_statistics(1));
     assert_ne!(
         a.sensors[0].graph_cache_identity(),
         first.snapshot().sensors[0].graph_cache_identity()
@@ -105,6 +105,6 @@ fn all_cause_messages_fit_the_existing_firmware_log_and_have_ten_distinct_bits()
         status = status.union(Status::from_cause(cause));
     }
     assert_eq!(status.causes().count(), 10);
-    assert_eq!(std::mem::size_of::<Status>(), 2);
-    assert_eq!(std::mem::size_of::<CacheExhaustionSeen>(), 2);
+    assert_eq!(size_of::<Status>(), 2);
+    assert_eq!(size_of::<CacheExhaustionSeen>(), 2);
 }

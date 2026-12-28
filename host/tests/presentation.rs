@@ -13,9 +13,12 @@
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Canonical-to-display conversions and immutable prepared filters, with numeric and retained-pixel oracles.
 
+mod redraw;
+
 use dashboard_host_validation::acquisition::AcquisitionModel;
 use dashboard_host_validation::configured_scene::widget_text;
 use dashboard_host_validation::view_config::*;
+use dashboard_host_validation::widgets::cell_text::CellText;
 
 /// Fixed kPa/bar units ignore the physical pressure toggle; absolute Fahrenheit applies its affine offset.
 #[test]
@@ -38,6 +41,7 @@ fn configured_readout_uses_affine_temperature_and_fixed_pressure_units() {
             config.stoich(),
             &config.config().fuel,
         )
+        .0
     };
     assert_eq!(text(0, false)[0], "100.000");
     assert_eq!(text(0, true)[0], "100.000");
@@ -76,9 +80,14 @@ fn accepted_same_batch_view_round_trip_resets_the_prepared_filter() {
     let cfg = validate(raw).unwrap();
     let mut model = AcquisitionModel::demo_configured(&cfg);
     let mut state = PresentationState::new();
-    model.ingest_batch(values(0.), 1000);
-    state.prepare(&cfg, &model.snapshot(), 1, 1000, false);
-    model.ingest_batch(values(1.), 1100);
+    assert!(model.ingest_batch(values(0.), 1000));
+    assert!(
+        state
+            .prepare(&cfg, &model.snapshot(), 1, 1000, false)
+            .widget(0)
+            .is_some()
+    );
+    assert!(model.ingest_batch(values(1.), 1100));
     let snapshot = model.snapshot();
     let smooth = state
         .prepare(&cfg, &snapshot, 1, 1100, false)
@@ -200,7 +209,7 @@ fn visible_filter_advances_once_and_resets_for_time_stale_owner_view_and_statist
     let cfg = smooth_config();
     let mut model = AcquisitionModel::demo_configured(&cfg);
     let mut state = PresentationState::new();
-    model.ingest_batch(values(0.), 1000);
+    assert!(model.ingest_batch(values(0.), 1000));
     assert_eq!(
         state
             .prepare(&cfg, &model.snapshot(), 1, 1000, false)
@@ -209,7 +218,7 @@ fn visible_filter_advances_once_and_resets_for_time_stale_owner_view_and_statist
             .value,
         Some(0.)
     );
-    model.ingest_batch(values(1.), 1100);
+    assert!(model.ingest_batch(values(1.), 1100));
     let snapshot = model.snapshot();
     let prepared = state.prepare(&cfg, &snapshot, 1, 1100, false);
     let first = prepared.widget(0).unwrap().value.unwrap();
@@ -221,8 +230,10 @@ fn visible_filter_advances_once_and_resets_for_time_stale_owner_view_and_statist
         state.prepare(&cfg, &snapshot, 1, 1100, false).widget(0).unwrap().value,
         Some(first)
     );
-    // Backwards time has a fresh eligible input and snaps rather than underflowing.
-    model.ingest_batch(values(1.), 1100);
+    // The repeated sample cannot advance the producer. Reversed presentation time
+    // makes that sample ineligible until the display clock catches up.
+    assert!(!model.ingest_batch(values(1.), 1100));
+    assert_eq!(model.snapshot(), snapshot);
     assert_eq!(
         state.prepare(&cfg, &snapshot, 1, 1099, false).widget(0).unwrap().value,
         None
@@ -235,7 +246,7 @@ fn visible_filter_advances_once_and_resets_for_time_stale_owner_view_and_statist
         state.prepare(&cfg, &snapshot, 1, 9999, false).widget(0).unwrap().value,
         None
     );
-    model.ingest_batch(values(0.5), 10000);
+    assert!(model.ingest_batch(values(0.5), 10000));
     assert_eq!(
         state
             .prepare(&cfg, &model.snapshot(), 1, 10000, false)
@@ -244,8 +255,13 @@ fn visible_filter_advances_once_and_resets_for_time_stale_owner_view_and_statist
             .value,
         Some(0.5)
     );
-    state.prepare(&cfg, &model.snapshot(), 2, 10000, false);
-    model.ingest_batch(values(1.), 10100);
+    assert!(
+        state
+            .prepare(&cfg, &model.snapshot(), 2, 10000, false)
+            .widget(0)
+            .is_none()
+    );
+    assert!(model.ingest_batch(values(1.), 10100));
     assert_eq!(
         state
             .prepare(&cfg, &model.snapshot(), 1, 10100, false)
@@ -255,7 +271,7 @@ fn visible_filter_advances_once_and_resets_for_time_stale_owner_view_and_statist
         Some(1.)
     );
     let mut replacement = AcquisitionModel::demo_configured(&cfg);
-    replacement.ingest_batch(values(0.), 10101);
+    assert!(replacement.ingest_batch(values(0.), 10101));
     assert_eq!(
         state
             .prepare(&cfg, &replacement.snapshot(), 1, 10101, false)
@@ -264,8 +280,8 @@ fn visible_filter_advances_once_and_resets_for_time_stale_owner_view_and_statist
             .value,
         Some(0.)
     );
-    replacement.ingest_batch(values(1.), 10200);
-    replacement.reset_statistics(1);
+    assert!(replacement.ingest_batch(values(1.), 10200));
+    assert!(replacement.reset_statistics(1));
     assert_eq!(
         state
             .prepare(&cfg, &replacement.snapshot(), 1, 10200, false)
@@ -294,7 +310,7 @@ fn irregular_changing_targets_and_raw_statistics_have_independent_trajectories()
         (600, 0.2),
         (20000, 1.),
     ] {
-        model.ingest_batch(values(target), now);
+        assert!(model.ingest_batch(values(target), now));
         let snapshot = model.snapshot();
         let output = state
             .prepare(&cfg, &snapshot, 1, now, false)
@@ -335,9 +351,9 @@ fn prepared_text_gauge_and_retained_keys_share_one_filter_epoch() {
     let cfg = validate(raw).unwrap();
     let mut model = AcquisitionModel::demo_configured(&cfg);
     let mut state = PresentationState::new();
-    model.ingest_batch(values(0.), 0);
-    state.prepare(&cfg, &model.snapshot(), 1, 0, false);
-    model.ingest_batch(values(1.), 100);
+    assert!(model.ingest_batch(values(0.), 0));
+    assert!(state.prepare(&cfg, &model.snapshot(), 1, 0, false).widget(0).is_some());
+    assert!(model.ingest_batch(values(1.), 100));
     let snapshot = model.snapshot();
     let readings = state.prepare(&cfg, &snapshot, 1, 100, false);
     let scene = DashboardScene {
@@ -354,7 +370,7 @@ fn prepared_text_gauge_and_retained_keys_share_one_filter_epoch() {
         backgrounds: [colors::BLACK; 8],
         overlay: None,
     };
-    assert_eq!(scene.configured_text(0).unwrap()[0], "9.516");
+    assert_eq!(scene.configured_text(0).unwrap().0[0], "9.516");
     let gauge = scene.gauge_reading(0).unwrap();
     assert!((gauge.value.unwrap() - 9.516).abs() < 0.001);
     assert_eq!(gauge.min, -100.);
@@ -364,12 +380,13 @@ fn prepared_text_gauge_and_retained_keys_share_one_filter_epoch() {
     let mut full = AlignedFrame::boxed();
     scene.draw_full(&mut St7789Renderer::new(&mut full.0));
     for (index, frame) in frames.iter_mut().enumerate() {
-        cache.draw(&mut St7789Renderer::new(&mut frame.0), index, &scene);
+        let redraw = cache.draw(&mut St7789Renderer::new(&mut frame.0), index, &scene);
+        redraw::check(redraw, &scene);
         assert!(frame.0 == full.0);
         assert_eq!(cache.prepare(index, &scene).cells, 0);
         assert_eq!(cache.prepare(index, &scene).cells, 0);
     }
-    assert_eq!(scene.configured_text(0).unwrap()[0], "9.516");
+    assert_eq!(scene.configured_text(0).unwrap().0[0], "9.516");
 }
 
 /// Readout/span/gauge combinations show AFR assumptions only when AFR is visible and hide stale secondary statistics.
@@ -400,14 +417,14 @@ fn all_readout_modes_obey_capabilities_and_keep_afr_assumptions_visible_only_wit
                 widget.placement.span = span;
                 for &readout in readouts {
                     widget.advanced.readout = readout;
-                    widget.display.afr = readout.includes_afr();
+                    widget.display.afr = readout.includes_afr().into();
                     for decimals in [0, 3] {
                         widget.display.decimals = decimals;
                         for toggle in [false, true] {
                             let mut model = AcquisitionModel::demo();
-                            model.ingest_batch(values(1.), 0);
+                            assert!(model.ingest_batch(values(1.), 0));
                             let snapshot = model.snapshot();
-                            let text =
+                            let CellText(text) =
                                 widget_text(&widget, &snapshot, 0, toggle, 25., &Fuel::Stoichiometric { ratio: 25. });
                             let secondary = kind.is_numeric() || span != Span::OneByOne;
                             if readout == Readout::LambdaAndAfr {
@@ -420,7 +437,7 @@ fn all_readout_modes_obey_capabilities_and_keep_afr_assumptions_visible_only_wit
                             if readout == Readout::Lambda {
                                 assert!(text[1].is_empty() && text[5].is_empty());
                             }
-                            let stale =
+                            let CellText(stale) =
                                 widget_text(&widget, &snapshot, 100_000, toggle, 25., &Fuel::EquivalentGasoline);
                             assert_eq!(stale[0], "--");
                             assert!(stale[1..5].iter().all(|s| s.is_empty()));
@@ -438,7 +455,7 @@ fn duplicate_secondary_is_omitted_and_fixed_pressure_ignores_toggle() {
     let base = default_config();
     let mut widget = base.widgets[0].clone();
     let mut model = AcquisitionModel::demo();
-    model.ingest_batch(values(-0.5), 0);
+    assert!(model.ingest_batch(values(-0.5), 0));
     let snapshot = model.snapshot();
     for (primary, secondary) in [
         (Readout::Bar, Secondary::Bar),
@@ -447,16 +464,16 @@ fn duplicate_secondary_is_omitted_and_fixed_pressure_ignores_toggle() {
     ] {
         widget.advanced.readout = primary;
         widget.advanced.secondary = secondary;
-        let a = widget_text(&widget, &snapshot, 0, false, 14.7, &Fuel::EquivalentGasoline);
-        let b = widget_text(&widget, &snapshot, 0, true, 14.7, &Fuel::EquivalentGasoline);
+        let CellText(a) = widget_text(&widget, &snapshot, 0, false, 14.7, &Fuel::EquivalentGasoline);
+        let CellText(b) = widget_text(&widget, &snapshot, 0, true, 14.7, &Fuel::EquivalentGasoline);
         assert_eq!(a, b);
         assert!(a[1].is_empty());
     }
     widget.advanced.readout = Readout::FollowBoost;
     widget.advanced.secondary = Secondary::Bar;
-    assert!(widget_text(&widget, &snapshot, 0, false, 14.7, &Fuel::EquivalentGasoline)[1].is_empty());
+    assert!(widget_text(&widget, &snapshot, 0, false, 14.7, &Fuel::EquivalentGasoline).0[1].is_empty());
     assert_eq!(
-        widget_text(&widget, &snapshot, 0, true, 14.7, &Fuel::EquivalentGasoline)[1],
+        widget_text(&widget, &snapshot, 0, true, 14.7, &Fuel::EquivalentGasoline).0[1],
         "-0.50 BAR"
     );
 }
@@ -485,7 +502,7 @@ fn smoothing_off_reduced_motion_and_raw_warning_extrema_peak_paths_remain_canoni
     let mut states = core::array::from_fn::<_, 3, _>(|_| PresentationState::new());
     for (now, target) in [(0, 0.), (100, 3.), (200, 3.), (300, -0.5), (400, 0.3)] {
         for model in &mut models {
-            model.ingest_batch(values(target), now);
+            assert!(model.ingest_batch(values(target), now));
         }
         let snapshots = models.each_ref().map(|m| m.snapshot());
         for i in 0..3 {
@@ -520,11 +537,11 @@ fn step_response_is_monotonic_bounded_and_stalls_snap_without_overflow() {
     let cfg = smooth_config();
     let mut model = AcquisitionModel::demo_configured(&cfg);
     let mut state = PresentationState::new();
-    model.ingest_batch(values(0.), 0);
-    state.prepare(&cfg, &model.snapshot(), 1, 0, false);
+    assert!(model.ingest_batch(values(0.), 0));
+    assert!(state.prepare(&cfg, &model.snapshot(), 1, 0, false).widget(0).is_some());
     let mut last = 0.;
     for now in (1..=2000).step_by(17) {
-        model.ingest_batch(values(1.), now);
+        assert!(model.ingest_batch(values(1.), now));
         let y = state
             .prepare(&cfg, &model.snapshot(), 1, now, false)
             .widget(0)
@@ -534,7 +551,7 @@ fn step_response_is_monotonic_bounded_and_stalls_snap_without_overflow() {
         assert!(y >= last && y <= 1.);
         last = y;
     }
-    model.ingest_batch(values(0.), 20_000);
+    assert!(model.ingest_batch(values(0.), 20_000));
     assert_eq!(
         state
             .prepare(&cfg, &model.snapshot(), 1, 20_000, false)
@@ -557,9 +574,9 @@ fn identity_exhaustion_and_source_changes_cannot_reuse_filtered_value() {
     let cfg = smooth_config();
     let mut model = AcquisitionModel::demo_configured(&cfg);
     let mut state = PresentationState::new();
-    model.ingest_batch(values(0.), 0);
-    state.prepare(&cfg, &model.snapshot(), 1, 0, false);
-    model.ingest_batch(values(1.), 100);
+    assert!(model.ingest_batch(values(0.), 0));
+    assert!(state.prepare(&cfg, &model.snapshot(), 1, 0, false).widget(0).is_some());
+    assert!(model.ingest_batch(values(1.), 100));
     let snapshot = model.snapshot();
     assert!(
         state
@@ -618,7 +635,7 @@ fn converted_secondary_and_fuel_only_changes_repair_both_prepared_framebuffers()
     for (now, boost, lambda, config) in [(0, 1., 1., &cfg), (1, 1.08, 1.01, &cfg), (2, 1.08, 1.01, &fuel)] {
         let mut batch = values(boost);
         batch[7] = lambda;
-        model.ingest_batch(batch, now);
+        assert!(model.ingest_batch(batch, now));
         let snapshot = model.snapshot();
         let readings = presentation.prepare(config, &snapshot, 1, now, false);
         let scene = DashboardScene {
@@ -635,8 +652,8 @@ fn converted_secondary_and_fuel_only_changes_repair_both_prepared_framebuffers()
             backgrounds: [colors::BLACK; 8],
             overlay: None,
         };
-        let primary = scene.configured_text(0).unwrap()[0].clone();
-        let secondary = scene.configured_text(0).unwrap()[1].clone();
+        let primary = scene.configured_text(0).unwrap().0[0].clone();
+        let secondary = scene.configured_text(0).unwrap().0[1].clone();
         if now == 1 {
             assert_eq!(Some(&primary), previous_primary.as_ref());
             assert_ne!(Some(&secondary), previous_secondary.as_ref());
@@ -658,16 +675,16 @@ fn duplicate_time_preserves_signed_zero_and_long_stall_snaps_exact_target_bits()
     let cfg = smooth_config();
     let mut model = AcquisitionModel::demo_configured(&cfg);
     let mut state = PresentationState::new();
-    model.ingest_batch(values(-0.0), 0);
-    state.prepare(&cfg, &model.snapshot(), 1, 0, false);
-    model.ingest_batch(values(1.), 1);
+    assert!(model.ingest_batch(values(-0.0), 0));
+    assert!(state.prepare(&cfg, &model.snapshot(), 1, 0, false).widget(0).is_some());
+    assert!(model.ingest_batch(values(1.), 1));
     let snapshot = model.snapshot();
     // A duplicate display timestamp uses the prior immutable frame value.
     // The old snapshot is fresh at zero and preserves its signed-zero bits.
     let mut zero_model = AcquisitionModel::demo_configured(&cfg);
-    zero_model.ingest_batch(values(-0.0), 0);
+    assert!(zero_model.ingest_batch(values(-0.0), 0));
     let zero = zero_model.snapshot();
-    state.prepare(&cfg, &zero, 1, 0, false);
+    assert!(state.prepare(&cfg, &zero, 1, 0, false).widget(0).is_some());
     assert_eq!(
         state
             .prepare(&cfg, &zero, 1, 0, false)
@@ -678,8 +695,8 @@ fn duplicate_time_preserves_signed_zero_and_long_stall_snaps_exact_target_bits()
             .to_bits(),
         (-0.0_f32).to_bits()
     );
-    state.prepare(&cfg, &snapshot, 1, 1, false);
-    model.ingest_batch(values(0.1), 20_000);
+    assert!(state.prepare(&cfg, &snapshot, 1, 1, false).widget(0).is_some());
+    assert!(model.ingest_batch(values(0.1), 20_000));
     assert_eq!(
         state
             .prepare(&cfg, &model.snapshot(), 1, 20_000, false)

@@ -15,11 +15,11 @@ fn candidate(
         return Value::Null;
     };
     let (number, unit) = match value {
-        CandidateValue::Degrees(v) => (v, "degrees"),
-        CandidateValue::AbsoluteKpa(v) => (v, "kPa absolute"),
-        CandidateValue::Celsius(v) => (v, "degC"),
-        CandidateValue::Volts(v) => (v, "V at ECU module"),
-        CandidateValue::Lambda(v) => (v, "lambda"),
+        CandidateValue::Degrees(reading) => (reading, "degrees"),
+        CandidateValue::AbsoluteKpa(reading) => (reading, "kPa absolute"),
+        CandidateValue::Celsius(reading) => (reading, "degC"),
+        CandidateValue::Volts(reading) => (reading, "V at ECU module"),
+        CandidateValue::Lambda(reading) => (reading, "lambda"),
     };
     json!({"value":number,"unit":unit,"qualification":"unqualified family interpretation; no sentinel or exact ECU qualification","live_measurement":false})
 }
@@ -40,25 +40,25 @@ pub(super) fn project(view: &CaptureView<'_>) -> Value {
             "request_hex":hex(&row.id.request()),"attempted_at_boot_ms":row.attempted_at_ms(),
             "locally_submitted_at_boot_ms":row.submitted_at_ms(),"response_at_boot_ms":row.completed_at_ms(),
             "submission_unknown":row.attempted_at_ms().is_some()&&row.submitted_at_ms().is_none(),
-            "result":row.status.map(|s|format!("{s:?}")),"pending_nrc_78_count":row.pending,
+            "result":row.status.map(|submission|format!("{submission:?}")),"pending_nrc_78_count":row.pending,
             "declared_response_bytes":row.declared_len,"retained_response_bytes":row.raw.len(),
             "response_complete":row.complete(),"raw_hex":hex(row.raw),
             "candidate_expected_data_bytes":row.id.expected_data_len(),
-            "classification":if row.complete(){row.id.classify(row.raw).ok().map(|r|format!("{r:?}"))}else{None},
+            "classification":if row.complete(){row.id.classify(row.raw).ok().map(|classification|format!("{classification:?}"))}else{None},
             "candidate":if row.complete(){candidate(row.id,row.raw)}else{Value::Null},"live_measurement":false}),
             )
         })
         .collect();
-    let terminal=view.records().find_map(|r|if let Record::CollectionEnvelope(v)=r{Some(json!({"kind":format!("{:?}",v.kind),
-        "declared_prefix_bytes":v.declared_len,"retained_prefix_bytes":v.raw.len(),"raw_hex":hex(v.raw),
-        "prefix_complete":v.raw.len()==usize::from(v.declared_len),"scope":"latest retained envelope or UDS prefix; not a complete wire transcript"}))}else{None});
+    let terminal=view.records().find_map(|record|if let Record::CollectionEnvelope(reading)=record{Some(json!({"kind":format!("{:?}",reading.kind),
+        "declared_prefix_bytes":reading.declared_len,"retained_prefix_bytes":reading.raw.len(),"raw_hex":hex(reading.raw),
+        "prefix_complete":reading.raw.len()==usize::from(reading.declared_len),"scope":"latest retained envelope or UDS prefix; not a complete wire transcript"}))}else{None});
     json!({"policy":"explicit-fixed-engine-single-DID-raw-collection-v1","qualification":"unqualified raw evidence; no live vehicle values or alarms",
         "route":{"request_can_id":"7E0","response_can_id":"7E8","protocol":"classical raw CAN00 with host ISO-TP","physical_route_qualified":false},
         "started_at_boot_ms":summary.started_at_ms,"updated_at_boot_ms":summary.updated_at_ms,"ended_at_boot_ms":summary.ended_at_ms,
         "adapter_supply":{"millivolts":summary.adapter_mv,"scope":"adapter-reported supply, not ECU module or battery-post voltage"},
         "fresh_handle_observed":summary.handle,"fixed_arbitration_acknowledged":summary.configured,
-        "close_acknowledged":summary.completed,"fault":summary.fault.map(|f|format!("{f:?}")),"cleanup":format!("{:?}",summary.cleanup),
-        "last_submission":summary.last_submission.map(|s|json!({"command":format!("{:?}",s.command),"state":format!("{:?}",s.state),"attempted_at_boot_ms":s.attempted_at_ms,"completed_at_boot_ms":s.completed_at_ms})),
+        "close_acknowledged":summary.completed,"fault":summary.fault.map(|fault|format!("{fault:?}")),"cleanup":format!("{:?}",summary.cleanup),
+        "last_submission":summary.last_submission.map(|submission|json!({"command":format!("{:?}",submission.command),"state":format!("{:?}",submission.state),"attempted_at_boot_ms":submission.attempted_at_ms,"completed_at_boot_ms":submission.completed_at_ms})),
         "manifest_count":view.metadata().collection_row_count,"rows":rows,"terminal_prefix":terminal,
         "limits":"Local submission does not prove CAN acceptance. Saved handles and responses grant no command authority. Read requests and ISO-TP flow control are active traffic."})
 }

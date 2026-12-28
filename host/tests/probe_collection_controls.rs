@@ -81,7 +81,7 @@ fn collection_requires_image_and_separate_local_confirmation() {
 fn confirmation_never_survives_changed_context_or_invalid_time() {
     for case in 0..6 {
         let mut p = probe(true);
-        p.input(Input::Collect, 20);
+        assert!(p.input(Input::Collect, 20).is_none());
         presented(&mut p, 20);
         let now = match case {
             0 => 15_020,
@@ -113,7 +113,7 @@ fn confirmation_never_survives_changed_context_or_invalid_time() {
 #[test]
 fn expired_visible_prompt_never_falls_through_to_inspect() {
     let mut p = probe(true);
-    p.input(Input::Collect, 20);
+    assert!(p.input(Input::Collect, 20).is_none());
     presented(&mut p, 21);
     let request = p.request;
     p.expire_collection(15_020);
@@ -141,7 +141,7 @@ fn navigation_and_recovery_cancel_collection_consent() {
         Input::Recover,
     ] {
         let mut p = probe(true);
-        p.input(Input::Collect, 20);
+        assert!(p.input(Input::Collect, 20).is_none());
         let result = p.input(input, 21);
         assert!(!result.is_some_and(|r| matches!(r.action, Action::Collect(_))));
         assert!(p.collection_confirmation.is_none());
@@ -167,7 +167,7 @@ fn busy_and_exhausted_generation_reject_collection() {
     }
     let mut p = probe(true);
     p.request.revision = u32::MAX;
-    p.input(Input::Collect, 20);
+    assert!(p.input(Input::Collect, 20).is_none());
     presented(&mut p, 20);
     assert!(p.input(Input::Click, 21).is_none());
     assert_eq!(p.phase, RadioPhase::Fault);
@@ -178,10 +178,10 @@ fn busy_and_exhausted_generation_reject_collection() {
 #[test]
 fn prompt_completion_identity_and_active_cancel_are_not_generation_replacements() {
     let mut p = probe(true);
-    p.input(Input::Collect, 20);
+    assert!(p.input(Input::Collect, 20).is_none());
     let old = p.collection_prompt_id().unwrap();
-    p.input(Input::Back, 21);
-    p.input(Input::Collect, 22);
+    assert!(p.input(Input::Back, 21).is_none());
+    assert!(p.input(Input::Collect, 22).is_none());
     p.collection_presented(old, 23);
     assert!(p.input(Input::Click, 24).is_none());
     presented(&mut p, 25);

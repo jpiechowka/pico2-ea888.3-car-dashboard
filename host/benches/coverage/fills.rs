@@ -39,12 +39,16 @@ fn color(index: usize) -> Rgb565 {
 }
 
 /// Fills `rect` in landscape `frame`; `solid` chooses green or the deterministic source-index pattern.
-/// Clips through the production renderer and leaves untouched pixels intact; renderer errors panic.
-fn draw(
-    frame: &mut FrameBuffer,
+/// Returns the rendered buffer for pixel verification and keeps untouched pixels intact.
+///
+/// # Panics
+///
+/// A production renderer error fails the workload.
+fn draw<'frame>(
+    frame: &'frame mut FrameBuffer,
     rect: &Rectangle,
     solid: bool,
-) {
+) -> &'frame FrameBuffer {
     let mut display = St7789Renderer::new(frame);
     if solid {
         display.fill_solid(black_box(rect), black_box(Rgb565::GREEN)).unwrap();
@@ -54,15 +58,15 @@ fn draw(
             .fill_contiguous(black_box(rect), (0..black_box(count)).map(color))
             .unwrap();
     }
-    black_box(frame);
+    black_box(frame)
 }
 
 /// Asserts every workload's complete pixels and source-iterator consumption against a coordinate oracle.
-pub fn verify() {
+pub(crate) fn verify() {
     for (label, rect, written, consumed) in cases() {
         for solid in [true, false] {
             let mut frame = Box::new(FrameBuffer::new());
-            draw(&mut frame, &rect, solid);
+            let rendered = draw(&mut frame, &rect, solid);
             let mut pixels = 0;
             // Independent coordinate oracle, including every untouched pixel.
             for y in 0..240i32 {
@@ -82,7 +86,7 @@ pub fn verify() {
                     };
                     let at = (y as usize * 320 + x as usize) * 2;
                     assert_eq!(
-                        &frame[at..at + 2],
+                        &rendered[at..at + 2],
                         &expected.into_storage().to_be_bytes(),
                         "{label}, {solid}, ({x},{y})"
                     );
@@ -106,18 +110,25 @@ pub fn verify() {
 }
 
 /// Registers verified fills with `c`, reporting visible output-byte throughput and exact source work to stderr.
-pub fn benchmarks(c: &mut Criterion) {
+pub(crate) fn benchmarks(c: &mut crate::registration::Series<'_, Criterion>) {
     verify();
     for solid in [true, false] {
-        let mut group = c.benchmark_group(if solid { "fill_solid" } else { "fill_contiguous" });
+        let prefix = if solid { "fill_solid" } else { "fill_contiguous" };
+        let (runner, names) = c.parts();
+        let mut live = runner.map(|criterion| criterion.benchmark_group(prefix));
+        let mut group = crate::registration::Series::new(live.as_mut());
         for (label, rect, written, consumed) in cases() {
             eprintln!("WORK fill {label}: written_pixels={written} contiguous_source_elements={consumed}");
-            group.throughput(Throughput::Bytes(written as u64 * 2));
+            group.configure(|settings| settings.throughput(Throughput::Bytes(written as u64 * 2)));
             let mut frame = Box::new(FrameBuffer::new());
             group.bench_function(label, |b| {
-                b.iter(|| draw(black_box(&mut frame), black_box(&rect), black_box(solid)))
+                b.iter(|| draw(black_box(&mut frame), black_box(&rect), black_box(solid)).as_ptr())
             });
         }
-        group.finish();
+        let (_, entries) = group.parts();
+        names.extend(entries.drain(..).map(|name| format!("{prefix}/{name}")));
+        if let Some(owner) = live {
+            owner.finish();
+        }
     }
 }

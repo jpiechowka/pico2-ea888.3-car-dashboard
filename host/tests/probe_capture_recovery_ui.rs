@@ -69,16 +69,24 @@ impl journal::Storage for Flash {
 fn older_valid_capture_remains_loadable_and_unknown_sibling_requires_full_reset_confirmation() {
     block_on(async {
         let mut flash = Flash(vec![255; journal::SLOT_BYTES * 4]);
-        journal::save_slot(&mut flash, 0, b"older supported capture")
-            .await
-            .unwrap();
-        journal::save_slot(&mut flash, 0, b"newer unsupported capture")
-            .await
-            .unwrap();
+        assert_eq!(
+            journal::save_slot(&mut flash, 0, b"older supported capture")
+                .await
+                .unwrap()
+                .generation,
+            1
+        );
+        assert_eq!(
+            journal::save_slot(&mut flash, 0, b"newer unsupported capture")
+                .await
+                .unwrap()
+                .generation,
+            2
+        );
         flash.0[journal::COPY_BYTES + 8..journal::COPY_BYTES + 10].copy_from_slice(&2u16.to_le_bytes());
         let info = journal::inspect_slot(&mut flash, 0).await.unwrap();
         assert_eq!(info.selected().unwrap().generation, 1);
-        assert_eq!(info.copies()[1], journal::CopyState::UnsupportedSchema(2));
+        assert_eq!(info.copies()[1], Err(journal::CopyIssue::UnsupportedSchema(2)));
         let status = ui::slot_from_journal(&info);
         assert_eq!(status, ui::Slot::SavedBlocked { generation: 1 });
         assert_eq!(
@@ -90,38 +98,35 @@ fn older_valid_capture_remains_loadable_and_unknown_sibling_requires_full_reset_
             save: ui::SaveAvailability::Ready,
             revision: 1,
         };
-        state.input(ui::Input::XDown, 0, context);
+        assert_eq!(state.input(ui::Input::XDown, 0, context), None);
         let ui::Action::Refresh { id } = state.tick(2000).unwrap() else {
             panic!()
         };
-        state.complete(
+        assert!(state.complete(
             id,
-            ui::Completion::Listed {
-                slots: [status, ui::Slot::Empty, ui::Slot::Empty, ui::Slot::Empty],
-                identities: [None; 4],
-            },
-        );
-        state.input(ui::Input::XUp, 2001, context);
+            ui::Completion::listed([status, ui::Slot::Empty, ui::Slot::Empty, ui::Slot::Empty], [None; 4]),
+        ));
+        assert_eq!(state.input(ui::Input::XUp, 2001, context), None);
         let ui::Action::Load { id, slot: 0 } = state.input(ui::Input::Click, 2100, context).unwrap() else {
             panic!()
         };
         let mut output = [0; 128];
         let loaded = journal::load_slot(&mut flash, 0, &mut output).await.unwrap();
         assert_eq!(&output[..loaded.length as usize], b"older supported capture");
-        state.complete(id, ui::Completion::Loaded { pages: 1 });
-        state.input(ui::Input::Back, 2200, context);
-        state.input(ui::Input::XDown, 2300, context);
-        state.input(ui::Input::XUp, 2301, context);
+        assert!(state.complete(id, ui::Completion::loaded(1)));
+        assert_eq!(state.input(ui::Input::Back, 2200, context), None);
+        assert_eq!(state.input(ui::Input::XDown, 2300, context), None);
+        assert_eq!(state.input(ui::Input::XUp, 2301, context), None);
         assert_eq!(state.screen(), ui::Screen::ConfirmReset);
-        state.input(ui::Input::Back, 2302, context);
+        assert_eq!(state.input(ui::Input::Back, 2302, context), None);
         assert_eq!(journal::inspect_slot(&mut flash, 0).await.unwrap(), info);
-        state.input(ui::Input::XDown, 2400, context);
-        state.input(ui::Input::XUp, 2401, context);
+        assert_eq!(state.input(ui::Input::XDown, 2400, context), None);
+        assert_eq!(state.input(ui::Input::XUp, 2401, context), None);
         let ui::Action::Reset { id, slot: 0 } = state.input(ui::Input::Click, 2402, context).unwrap() else {
             panic!()
         };
         journal::reset_slot(&mut flash, 0).await.unwrap();
-        state.complete(id, ui::Completion::Reset);
+        assert!(state.complete(id, ui::Completion::reset()));
         assert_eq!(state.slots()[0], ui::Slot::Empty);
         assert!(
             journal::inspect_slot(&mut flash, 0)
@@ -129,7 +134,7 @@ fn older_valid_capture_remains_loadable_and_unknown_sibling_requires_full_reset_
                 .unwrap()
                 .copies()
                 .iter()
-                .all(|v| *v == journal::CopyState::Empty)
+                .all(|v| *v == Err(journal::CopyIssue::Empty))
         );
     });
 }

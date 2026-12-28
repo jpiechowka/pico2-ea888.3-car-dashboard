@@ -12,6 +12,7 @@
 #![doc(test(attr(deny(warnings))))]
 #![deny(unsafe_code)]
 //! Host CPU costs only; no BLE scheduling, CAN, ECU or display timing.
+mod registration;
 use std::hint::black_box;
 use std::time::Duration;
 
@@ -19,6 +20,8 @@ use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use dashboard_core::ble::link::LinkSnapshot;
 use dashboard_core::ble::poll::{Cadence, Scheduler};
 use dashboard_core::ble::session::{Command, Completion, INITIALIZATION, Mode, QualifiedRead, Session};
+
+use self::registration::Series;
 
 /// Returns a fully initialized synthetic-peer session at epoch one and its last notification sequence.
 /// Feeds fixed OK prompts for every initialization command at 0 ms; protocol/setup rejection panics.
@@ -30,7 +33,13 @@ fn initialized() -> (Session, u64) {
         let tx = session.begin(Command::Initialize(init), 0, 500).unwrap();
         session.sent(tx.token, 0).unwrap();
         sequence += 1;
-        session.notify(1, sequence, b"OK\r>", 0).unwrap().unwrap();
+        let done = session.notify(1, sequence, b"OK\r>", 0).unwrap().unwrap();
+        assert_eq!(done.token, tx.token, "matched initialization ticket");
+        assert_eq!(
+            done.command,
+            Command::Initialize(init),
+            "matched initialization command"
+        );
     }
     (session, sequence)
 }
@@ -45,10 +54,11 @@ fn transactions(c: &mut Criterion) {
         size_of::<Scheduler<8>>(),
         size_of::<LinkSnapshot>()
     );
-    let mut group = c.benchmark_group("ble_protocol");
-    group.sample_size(30);
-    group.warm_up_time(Duration::from_secs(1));
-    group.measurement_time(Duration::from_secs(2));
+    let mut owner = c.benchmark_group("ble_protocol");
+    let mut group = Series::new(Some(&mut owner));
+    group.configure(|settings| settings.sample_size(30));
+    group.configure(|settings| settings.warm_up_time(Duration::from_secs(1)));
+    group.configure(|settings| settings.measurement_time(Duration::from_secs(2)));
     let reply = b"7E8 8 03 41 05 82 00 00 00 00\r>";
     for chunk_size in [reply.len(), 1] {
         group.bench_function(format!("coolant_chunks_{chunk_size}"), |b| {
@@ -58,11 +68,12 @@ fn transactions(c: &mut Criterion) {
                     let read = QualifiedRead::synthetic_obd(black_box(5)).unwrap();
                     let tx = session.begin(Command::Read(read), 1, 500).unwrap();
                     session.sent(tx.token, 2).unwrap();
+                    let mut completed = 0_usize;
                     for chunk in black_box(reply).chunks(chunk_size) {
                         sequence += 1;
-                        black_box(session.notify(1, sequence, chunk, 10).unwrap());
+                        completed += usize::from(black_box(session.notify(1, sequence, chunk, 10).unwrap()).is_some());
                     }
-                    black_box(session);
+                    (completed, black_box(session))
                 },
                 BatchSize::SmallInput,
             );
@@ -84,11 +95,10 @@ fn transactions(c: &mut Criterion) {
                 let ticket = scheduler.next(black_box(now)).unwrap().unwrap();
                 scheduler.complete(ticket, now + 40, true).unwrap();
             }
-            black_box(scheduler.latency());
-            black_box(scheduler);
+            (black_box(scheduler.latency()), black_box(scheduler))
         });
     });
-    group.finish();
+    owner.finish();
 }
 
 criterion_group!(benches, transactions);

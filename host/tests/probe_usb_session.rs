@@ -16,7 +16,7 @@
 /// Production generation guard, including its internal exhaustion regression.
 #[path = "../../firmware/ble-probe/src/usb_session.rs"]
 mod usb_session;
-use core::future::{Future, poll_fn, ready};
+use core::future::{poll_fn, ready};
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 use std::cell::{Cell, RefCell};
@@ -84,10 +84,14 @@ struct Counter(
 );
 impl Wake for Counter {
     /// Consumes this `self` reference and records one wake notification.
-    fn wake(self: Arc<Self>) { self.0.fetch_add(1, Ordering::SeqCst); }
+    fn wake(self: Arc<Self>) {
+        assert_ne!(self.0.fetch_add(1, Ordering::SeqCst), usize::MAX, "wake count wrapped");
+    }
 
     /// Borrows `self` and records one wake without consuming the caller's reference.
-    fn wake_by_ref(self: &Arc<Self>) { self.0.fetch_add(1, Ordering::SeqCst); }
+    fn wake_by_ref(self: &Arc<Self>) {
+        assert_ne!(self.0.fetch_add(1, Ordering::SeqCst), usize::MAX, "wake count wrapped");
+    }
 }
 /// Deconfiguration wakes a stalled guard and rejects it without polling the endpoint again.
 #[test]

@@ -12,6 +12,8 @@
 #![doc(test(attr(deny(warnings))))]
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Synthetic alarm qualification, hysteresis/dwell and producer-owned warning publication.
+mod redraw;
+
 use dashboard_host_validation::acquisition::AcquisitionModel;
 use dashboard_host_validation::alarms::{AlarmEngine, Context, EgtLocation, Limit, Rule, Status};
 use dashboard_host_validation::backlight::Brightness;
@@ -38,7 +40,7 @@ fn engine(
 /// Publishes `value` in `id`'s canonical unit into demo `model` at milliseconds
 /// `at`, retaining nominal other channels; panics if batch admission fails.
 fn samples(
-    model: &mut AcquisitionModel,
+    model: &mut AcquisitionModel<&dashboard_host_validation::view_config::ValidatedConfig>,
     id: SensorId,
     value: f32,
     at: u64,
@@ -51,7 +53,7 @@ fn samples(
 /// with running/warm/no-cut, 80% load, target lambda 0.8 and measured manifold EGT.
 /// Panics if that sensor has never received a timestamped sample.
 fn context(
-    model: &AcquisitionModel,
+    model: &AcquisitionModel<&dashboard_host_validation::view_config::ValidatedConfig>,
     id: SensorId,
 ) -> [Option<Context>; 8] {
     let snapshot = model.snapshot();
@@ -163,7 +165,10 @@ fn lambda_requires_matching_fresh_running_warm_loaded_non_fuel_cut_context() {
     assert!(!engine.update(&model.snapshot(), &context(&model, id), 0).active(id));
     for at in [10, 510] {
         samples(&mut model, id, 1.1, at);
-        engine.update(&model.snapshot(), &context(&model, id), at);
+        assert_eq!(
+            engine.update(&model.snapshot(), &context(&model, id), at),
+            engine.snapshot()
+        );
     }
     assert!(engine.snapshot().active(id));
     let valid = context(&model, id)[id as usize].unwrap();
@@ -213,7 +218,7 @@ fn disabled_unknown_stale_gap_and_clock_failure_suppress_alarms() {
     let mut engine = engine(id, Limit::High { on: 110.0, off: 105.0 });
     for at in [0, 500] {
         samples(&mut model, id, 120.0, at);
-        engine.update(&model.snapshot(), &[None; 8], at);
+        assert_eq!(engine.update(&model.snapshot(), &[None; 8], at), engine.snapshot());
     }
     assert!(engine.snapshot().active(id));
     assert!(!engine.update(&model.snapshot(), &[None; 8], 3501).active(id));
@@ -441,8 +446,8 @@ fn clock_fault_consumes_rejected_data_before_recovery() {
     let mut model = AcquisitionModel::demo();
     let mut alarm = engine(id, Limit::High { on: 110.0, off: 105.0 });
     samples(&mut model, id, 120.0, 1000);
-    alarm.update(&model.snapshot(), &[None; 8], 1000);
-    alarm.update(&model.snapshot(), &[None; 8], 1500);
+    assert_eq!(alarm.update(&model.snapshot(), &[None; 8], 1000), alarm.snapshot());
+    assert_eq!(alarm.update(&model.snapshot(), &[None; 8], 1500), alarm.snapshot());
     samples(&mut model, id, 120.0, 1100);
     assert_eq!(
         alarm.update(&model.snapshot(), &[None; 8], 1499).status(id),
@@ -500,7 +505,7 @@ fn user_feedback_precedes_warning_and_clear_restores_both_retained_buffers() {
     use dashboard_host_validation::{AlignedFrame, colors};
     let mut model = AcquisitionModel::demo();
     for at in [0, 500, 1000] {
-        model.ingest_batch([1.0, 140.0, 120.0, 130.0, 70.0, 1100.0, 11.0, 1.3], at);
+        assert!(model.ingest_batch([1.0, 140.0, 120.0, 130.0, 70.0, 1100.0, 11.0, 1.3], at));
     }
     let active = model.snapshot();
     let alerts = active.alerts_at(1000);
@@ -546,7 +551,8 @@ fn user_feedback_precedes_warning_and_clear_restores_both_retained_buffers() {
         scene.overlay = popup;
         scene.blink_on = blink;
         for (i, frame) in frames.iter_mut().enumerate() {
-            cache.draw(&mut St7789Renderer::new(&mut frame.0), i, &scene);
+            let redraw = cache.draw(&mut St7789Renderer::new(&mut frame.0), i, &scene);
+            redraw::check(redraw, &scene);
             scene.draw_full(&mut St7789Renderer::new(&mut full.0));
             assert!(frame.0 == full.0);
             // Independent overlay oracle: shared full/retained rendering must
@@ -557,7 +563,7 @@ fn user_feedback_precedes_warning_and_clear_restores_both_retained_buffers() {
         }
     }
     for at in [1100, 1500, 1600] {
-        model.ingest_batch([1.0, 95.0, 95.0, 90.0, 30.0, 700.0, 14.0, 1.0], at);
+        assert!(model.ingest_batch([1.0, 95.0, 95.0, 90.0, 30.0, 700.0, 14.0, 1.0], at));
     }
     let normal = model.snapshot();
     assert_eq!(normal.alerts_at(1600).priority(), None);
@@ -589,7 +595,9 @@ fn producer_alarm_timing_is_independent_of_twenty_forty_sixty_and_irregular_disp
                 );
             }
             if now >= next_display {
-                displayed.accept(pending);
+                let has_new_sample = displayed.sequence != pending.sequence;
+                assert_eq!(displayed.accept(pending), has_new_sample);
+                assert_eq!(displayed.sequence, pending.sequence);
                 assert_eq!(
                     displayed.alerts_at(now).active(SensorId::Water),
                     (1000..1800).contains(&(now / 100 * 100))

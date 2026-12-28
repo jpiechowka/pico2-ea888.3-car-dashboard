@@ -15,6 +15,9 @@
 /// Fill/scene/diagnostic/history workloads shared with Criterion benches.
 #[path = "../benches/coverage/mod.rs"]
 mod coverage;
+/// Shared live or catalogue destination for the Criterion fixtures.
+#[path = "../benches/registration/mod.rs"]
+mod registration;
 
 /// Fill output matches every coordinate while visible pixels and source iterator consumption remain exact.
 #[test]
@@ -37,3 +40,29 @@ fn slow_bursty_diagnostics_preserve_quality_ages_peaks_and_pixels() { coverage::
 /// Constant history draws its exact expected row and repeated no-sample ticks preserve sensor state.
 #[test]
 fn constant_history_and_no_new_sample_workloads_have_fixed_outputs() { coverage::verify_history(); }
+
+/// Every verified fixture registers once with stable names.
+///
+/// # Panics
+///
+/// A duplicate ID, missing category or empty catalogue invalidates the smoke workload.
+#[test]
+fn benchmark_fixtures_register_once() {
+    let mut suite = registration::Series::new(None);
+    coverage::benchmarks(&mut suite);
+    let (_, names) = suite.parts();
+    let count = names.len();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), count, "unique benchmark identities");
+    for prefix in [
+        "fill_solid/",
+        "fill_contiguous/",
+        "scene_transition/",
+        "damage/",
+        "client_terminal/",
+        "replay/",
+    ] {
+        assert!(names.iter().any(|name| name.starts_with(prefix)), "missing {prefix}");
+    }
+}

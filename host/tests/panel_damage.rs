@@ -353,7 +353,7 @@ fn render_transition_follows_pending_orientation_before_old_completion() {
 fn oriented_regions_fit_the_vehicle_trace_storage_budget() {
     // Plans are copied into the producer/consumer futures and channel slots.
     // Six-byte rectangles meet the 64 KiB core0 headroom requirement with tracing.
-    assert_eq!(core::mem::size_of::<Region>(), 6);
+    assert_eq!(size_of::<Region>(), 6);
 }
 
 /// Every origin preserves inclusive endpoints, exact byte counts and geometry-specific strides.

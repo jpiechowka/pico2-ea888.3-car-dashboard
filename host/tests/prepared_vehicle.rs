@@ -16,7 +16,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
-use dashboard_host_validation::diagnostics::client::ClientError;
+use dashboard_host_validation::diagnostics::client::TransactionError;
 use dashboard_host_validation::diagnostics::service::{Fault, IoError, LinkState, Port, Profile, Vehicle};
 use dashboard_host_validation::diagnostics::session::SessionError;
 use dashboard_host_validation::samples::SensorId;
@@ -133,7 +133,7 @@ fn prepared_construction_preserves_bound_configuration_time_and_port_ownership()
     )
     .err()
     .unwrap();
-    assert_eq!(error, SessionError::Client(ClientError::Address));
+    assert_eq!(error, SessionError::Client(TransactionError::Address));
     assert_eq!(counts.drops.get(), 2);
     assert_eq!(counts.io.get(), 0);
     assembled.step(&mut Context::from_waker(Waker::noop()), 41);

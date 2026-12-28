@@ -143,7 +143,7 @@ fn stable_release_survives_bounce_and_never_completes_a_phantom_short_press() {
     }
     assert_eq!(edges, [(true, 60), (false, 250), (true, 350)]);
     assert_eq!(button.stable_pressed(), Some(true));
-    button.update(false, 100); // a reversed clock cannot release the current press
+    assert!(!button.update(false, 100)); // a reversed clock cannot release the current press
     assert_eq!(button.stable_pressed(), Some(true));
     let mut held_at_boot = DebouncedButton::new();
     assert!(!held_at_boot.update(true, 0));
@@ -160,7 +160,7 @@ fn deferred_buttons_separate_short_release_long_hold_and_a_late_held_release() {
     use dashboard_host_validation::input_model::{ButtonEdges, DeferredButton};
     let mut button = DeferredButton::new();
     assert_eq!(button.update(false, 0), ButtonEdges::default());
-    button.update(true, 10);
+    assert_eq!(button.update(true, 10), ButtonEdges::default());
     assert_eq!(
         button.update(true, 60),
         ButtonEdges {
@@ -179,8 +179,14 @@ fn deferred_buttons_separate_short_release_long_hold_and_a_late_held_release() {
             ..ButtonEdges::default()
         }
     );
-    button.update(true, 200);
-    button.update(true, 250);
+    assert_eq!(button.update(true, 200), ButtonEdges::default());
+    assert_eq!(
+        button.update(true, 250),
+        ButtonEdges {
+            pressed: true,
+            ..ButtonEdges::default()
+        }
+    );
     assert_eq!(button.update(true, 2249), ButtonEdges::default());
     assert_eq!(
         button.update(true, 2250),
@@ -190,7 +196,7 @@ fn deferred_buttons_separate_short_release_long_hold_and_a_late_held_release() {
         }
     );
     assert_eq!(button.update(true, 2251), ButtonEdges::default());
-    button.update(false, 2300);
+    assert_eq!(button.update(false, 2300), ButtonEdges::default());
     assert_eq!(
         button.update(false, 2350),
         ButtonEdges {
@@ -198,9 +204,15 @@ fn deferred_buttons_separate_short_release_long_hold_and_a_late_held_release() {
             ..ButtonEdges::default()
         }
     );
-    button.update(true, 2400);
-    button.update(true, 2450);
-    button.update(false, 5000);
+    assert_eq!(button.update(true, 2400), ButtonEdges::default());
+    assert_eq!(
+        button.update(true, 2450),
+        ButtonEdges {
+            pressed: true,
+            ..ButtonEdges::default()
+        }
+    );
+    assert_eq!(button.update(false, 5000), ButtonEdges::default());
     assert_eq!(
         button.update(false, 5050),
         ButtonEdges {
@@ -210,9 +222,15 @@ fn deferred_buttons_separate_short_release_long_hold_and_a_late_held_release() {
         }
     );
     assert_eq!(button.update(true, 4999), ButtonEdges::default());
-    button.update(true, 5100);
-    button.update(true, 5150);
-    button.update(false, 5200);
+    assert_eq!(button.update(true, 5100), ButtonEdges::default());
+    assert_eq!(
+        button.update(true, 5150),
+        ButtonEdges {
+            pressed: true,
+            ..ButtonEdges::default()
+        }
+    );
+    assert_eq!(button.update(false, 5200), ButtonEdges::default());
     assert_eq!(
         button.update(false, 9000),
         ButtonEdges {
@@ -224,7 +242,7 @@ fn deferred_buttons_separate_short_release_long_hold_and_a_late_held_release() {
     let mut boot = DeferredButton::new();
     assert_eq!(boot.update(true, 0), ButtonEdges::default());
     assert_eq!(boot.update(true, 3000), ButtonEdges::default());
-    boot.update(false, 4000);
+    assert_eq!(boot.update(false, 4000), ButtonEdges::default());
     assert_eq!(boot.update(false, 4050), ButtonEdges::default());
 }
 
@@ -236,7 +254,7 @@ fn concurrent_input_is_consumed_or_counted_as_dropped_without_wrap() {
     let done = AtomicBool::new(false);
     let mut consumed = 0u64;
     std::thread::scope(|scope| {
-        scope.spawn(|| {
+        let producer = scope.spawn(|| {
             for _ in 0..50_000 {
                 events.publish_delta(1);
                 events.publish_press();
@@ -250,6 +268,7 @@ fn concurrent_input_is_consumed_or_counted_as_dropped_without_wrap() {
             consumed += delta as u64 + u64::from(presses);
             std::thread::yield_now();
         }
+        assert!(matches!(producer.join(), Ok(())));
     });
     let (delta, presses) = events.take();
     consumed += delta as u64 + u64::from(presses);

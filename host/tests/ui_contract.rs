@@ -274,9 +274,12 @@ fn assert_boost_peak_text(
         true,
         0,
     );
-    Text::with_text_style(expected, Point::new(40, 125), ui::LABEL_STYLE_ORANGE, ui::CENTERED)
-        .draw(&mut St7789Renderer::new(&mut reference.0))
-        .unwrap();
+    assert_eq!(
+        Text::with_text_style(expected, Point::new(40, 125), ui::LABEL_STYLE_ORANGE, ui::CENTERED)
+            .draw(&mut St7789Renderer::new(&mut reference.0))
+            .map(|cursor| cursor.y),
+        Ok(125)
+    );
     for y in 116..132 {
         for x in 2..78 {
             assert_eq!(

@@ -28,13 +28,16 @@ fn respond(
     data: &[u8],
     now: u64,
 ) {
-    session.tx_completed(tx.token, now).unwrap();
+    assert!(session.tx_completed(tx.token, now).unwrap().is_none());
     let mut frame = [0; 8];
     frame[0] = data.len() as u8;
     frame[1..1 + data.len()].copy_from_slice(data);
-    session
-        .receive(&CanFrame::new(0x7E8, &frame).unwrap(), 1, now + 1)
-        .unwrap();
+    assert!(
+        session
+            .receive(&CanFrame::new(0x7E8, &frame).unwrap(), 1, now + 1)
+            .unwrap()
+            .is_none()
+    );
 }
 
 /// Statistics resets retain the exact immutable config and its shortened freshness/alarm deadline.
@@ -45,7 +48,7 @@ fn immutable_configuration_survives_statistics_resets_and_limits_snapshot_freshn
     let config = validate(config).unwrap();
     let mut model = AcquisitionModel::demo_configured(&config);
     for at in (0..=1500).step_by(50) {
-        model.ingest_batch([1.0, 90.0, 120.0, 80.0, 30.0, 750.0, 13.8, 1.0], at);
+        assert!(model.ingest_batch([1.0, 90.0, 120.0, 80.0, 30.0, 750.0, 13.8, 1.0], at));
     }
     let snapshot = model.snapshot();
     let water_rule = RuleIndex::new(
@@ -61,7 +64,7 @@ fn immutable_configuration_survives_statistics_resets_and_limits_snapshot_freshn
     assert_eq!(snapshot.quality(SensorId::Water, 1601), Quality::Stale);
     assert!(snapshot.rule_active_at(water_rule, 1600));
     assert!(!snapshot.rule_active_at(water_rule, 1601));
-    model.reset_statistics(7);
+    assert!(model.reset_statistics(7));
     assert!(core::ptr::eq(model.configuration().unwrap(), &config));
     assert_eq!(model.snapshot().quality(SensorId::Water, 1601), Quality::Stale);
 }
@@ -74,7 +77,7 @@ fn tightened_freshness_breaks_alarm_dwell_across_measurement_gaps() {
     let config = validate(config).unwrap();
     let mut model = AcquisitionModel::demo_configured(&config);
     for at in [0, 1000, 2000] {
-        model.ingest_batch([1.0, 90.0, 120.0, 80.0, 30.0, 750.0, 13.8, 1.0], at);
+        assert!(model.ingest_batch([1.0, 90.0, 120.0, 80.0, 30.0, 750.0, 13.8, 1.0], at));
     }
     let water_rule = RuleIndex::new(
         config
@@ -97,7 +100,7 @@ fn configured_candidates_disabled_and_other_routes_reject_old_live_sources() {
     for source in [
         definition(DefinitionId::SimosCoolant11cd).source(Channel::Water),
         ChannelSource {
-            poll: dashboard_config::Poll::Off,
+            poll: Poll::Off,
             ..default_config().sources[Channel::Water.index()]
         },
         ChannelSource {
@@ -133,9 +136,9 @@ fn configured_candidates_disabled_and_other_routes_reject_old_live_sources() {
 fn selected_period_bounds_success_and_retry_admission_across_new_epochs() {
     let mut config = default_config();
     for source in &mut config.sources {
-        source.poll = dashboard_config::Poll::Off;
+        source.poll = Poll::Off;
     }
-    config.sources[Channel::Water.index()].poll = dashboard_config::Poll::EveryMs(5000);
+    config.sources[Channel::Water.index()].poll = Poll::EveryMs(5000);
     let config = validate(config).unwrap();
     let mut session = Session::configured(0x7E8, 1, &config).unwrap();
     let discovery = session.poll(0).unwrap().unwrap();
@@ -150,7 +153,7 @@ fn selected_period_bounds_success_and_retry_admission_across_new_epochs() {
     session.transport_fault(10024).unwrap();
     session.change_epoch(2, 10025).unwrap();
     assert!(core::ptr::eq(session.configuration().unwrap(), &config));
-    session.reset_statistics(9);
+    assert!(session.reset_statistics(9));
     assert!(core::ptr::eq(session.configuration().unwrap(), &config));
 }
 
@@ -159,9 +162,9 @@ fn selected_period_bounds_success_and_retry_admission_across_new_epochs() {
 fn all_disabled_or_candidate_configuration_emits_no_diagnostic_queries() {
     let mut config = default_config();
     for source in &mut config.sources {
-        source.poll = dashboard_config::Poll::Off;
+        source.poll = Poll::Off;
     }
-    config.sources[Channel::Lambda.index()].poll = dashboard_config::Poll::EveryMs(500);
+    config.sources[Channel::Lambda.index()].poll = Poll::EveryMs(500);
     let config = validate(config).unwrap();
     let mut session = Session::configured(0x7E8, 1, &config).unwrap();
     for now in [0, 1000, 10_000, 100_000] {

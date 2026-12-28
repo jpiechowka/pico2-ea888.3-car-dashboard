@@ -32,7 +32,10 @@ fn fixture() -> Probe {
         &[],
         1,
     ));
-    p.input(Input::Click, 2);
+    assert!(matches!(
+        p.input(Input::Click, 2).map(|request| request.action),
+        Some(Action::Inspect(_))
+    ));
     p.request.action = Action::Collect(p.selected_device().unwrap().peer);
     p.identity_mode = true;
     p.collection_enabled = true;
@@ -89,7 +92,7 @@ fn resident_collection_clear_restart_and_duplicate_ordering() {
             bytes: Payload::new(&[0x1F, 0xB2, 0]),
         },
     );
-    let resident = p.inspection.collection.as_ref().unwrap() as *const _;
+    let resident = core::ptr::from_ref(p.inspection.collection.as_ref().unwrap());
     assert!(!p.inspection.collection.start(90));
     assert_eq!(p.inspection.collection.as_ref().unwrap().summary.started_at_ms, 3);
     p.inspection
@@ -131,7 +134,7 @@ fn resident_collection_clear_restart_and_duplicate_ordering() {
     p.inspection
         .accept(InspectionItem::Collection(Update::Start { at_ms: 100 }));
     let fresh = p.inspection.collection.as_ref().unwrap();
-    assert_eq!(fresh as *const _, resident);
+    assert_eq!(core::ptr::from_ref(fresh), resident);
     assert_eq!(fresh.summary.started_at_ms, 100);
     assert_eq!(fresh.summary.updated_at_ms, 100);
     assert!(fresh.summary.adapter_mv.is_none() && fresh.summary.handle.is_none());

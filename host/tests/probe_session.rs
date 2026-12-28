@@ -16,8 +16,11 @@
 
 #[path = "../../firmware/ble-probe/src/session.rs"]
 mod session;
+/// Production disconnect reporting for standard inspection.
+#[path = "../../firmware/ble-probe/src/standard_cleanup.rs"]
+mod standard_cleanup;
 
-use core::future::{Future, pending, poll_fn, ready};
+use core::future::{pending, poll_fn, ready};
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 use std::cell::Cell;
@@ -62,9 +65,9 @@ fn large_client_is_borrowed_until_work_drop_then_released_once() {
                 })),
                 async |client: &LargeClient<'_>| {
                     let _borrow = ClientBorrow(client);
-                    address.set(core::ptr::from_ref(client) as usize);
+                    address.set(core::ptr::from_ref(client).addr());
                     poll_fn(|_| {
-                        assert_eq!(core::ptr::from_ref(client) as usize, address.get());
+                        assert_eq!(core::ptr::from_ref(client).addr(), address.get());
                         assert!(client.bytes.iter().all(|&byte| byte == 0xA5));
                         if finish.get() && outcome == 0 {
                             Poll::Ready(Ok(true))
@@ -366,7 +369,7 @@ fn every_attempt_publishes_end_after_cleanup_ack_including_failed_connect() {
     ] {
         let ack = Cell::new(false);
         let events = RefCell::new(Vec::new());
-        let mut finish = pin!(session::finish_cleanup(
+        let mut finish = pin!(standard_cleanup::finish_cleanup(
             77,
             poll_fn(|_| {
                 if ack.get() {
@@ -412,12 +415,12 @@ fn terminal_latch_does_not_duplicate_runner_storage() {
     let runner = async {
         let payload = [0xA5_u8; 4096];
         pending::<()>().await;
-        core::hint::black_box(payload);
+        assert_eq!(core::hint::black_box(payload), [0xA5; 4096]);
     };
-    assert!(core::mem::size_of_val(&runner) >= 4096);
+    assert!(size_of_val(&runner) >= 4096);
     let runner = pin!(runner);
     let latch = session::latch_completion(runner, || {});
-    assert!(core::mem::size_of_val(&latch) < 256, "latch duplicates runner storage");
+    assert!(size_of_val(&latch) < 256, "latch duplicates runner storage");
 }
 
 /// The caller releases its runner once on Ready or cancellation; only actual Ready runs the latch.

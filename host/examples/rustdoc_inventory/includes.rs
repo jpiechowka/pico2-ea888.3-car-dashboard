@@ -8,7 +8,7 @@ use syn::visit::{self, Visit};
 
 /// One directly documented owner of a literal included source fragment.
 #[derive(Clone, Debug)]
-pub struct Owner {
+pub(crate) struct Owner {
     /// Repository-relative includer path; never an external file.
     pub path: String,
     /// One-based literal include invocation line.
@@ -22,7 +22,7 @@ pub struct Owner {
 /// fragment file contract may inherit; its individual items remain independently checked.
 /// Dynamic includes grant nothing. Missing/escaping paths, syntax errors, cycles and
 /// nesting beyond128 files return Err; no filesystem access or macro expansion occurs.
-pub fn resolve(sources: &BTreeMap<String, String>) -> Result<BTreeMap<String, Vec<Owner>>, String> {
+pub(crate) fn resolve(sources: &BTreeMap<String, String>) -> Result<BTreeMap<String, Vec<Owner>>, String> {
     let mut incoming: BTreeMap<String, Vec<Owner>> = BTreeMap::new();
     let mut outgoing: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (path, source) in sources {
@@ -30,8 +30,12 @@ pub fn resolve(sources: &BTreeMap<String, String>) -> Result<BTreeMap<String, Ve
         let mut visitor = Includes {
             contracts: vec![super::documentation(&file.attrs)],
             found: Vec::new(),
+            invalid_scope: false,
         };
         visitor.visit_file(&file);
+        if visitor.invalid_scope || visitor.contracts.len() != 1 {
+            return Err(format!("{path}: unsupported or unbalanced include owner"));
+        }
         for (literal, line, docs) in visitor.found {
             let target = relative_target(path, &literal)?;
             if !sources.contains_key(&target) {
@@ -47,7 +51,10 @@ pub fn resolve(sources: &BTreeMap<String, String>) -> Result<BTreeMap<String, Ve
     }
     let mut complete = BTreeMap::new();
     for path in sources.keys() {
-        acyclic(path, &outgoing, &mut BTreeSet::new(), &mut complete)?;
+        let depth = acyclic(path, &outgoing, &mut BTreeSet::new(), &mut complete)?;
+        if !(1..=128).contains(&depth) {
+            return Err(format!("invalid include depth {depth} at {path}"));
+        }
     }
     incoming.retain(|_, owners| owners.iter().all(|owner| !owner.docs.trim().is_empty()));
     Ok(incoming)
@@ -62,8 +69,9 @@ fn relative_target(
     if literal.is_empty() || literal.starts_with('/') || literal.contains(['\\', ':']) {
         return Err(format!("{caller}: unsafe literal include path: {literal}"));
     }
-    let mut parts: Vec<_> = caller.split('/').collect();
-    parts.pop();
+    let mut parts: Vec<_> = caller
+        .rsplit_once('/')
+        .map_or_else(Vec::new, |(parent, _)| parent.split('/').collect());
     for part in literal.split('/') {
         match part {
             "" | "." => {}
@@ -103,8 +111,9 @@ fn acyclic(
             depth = depth.max(1 + acyclic(child, edges, active, complete)?);
         }
     }
-    active.remove(path);
-    complete.insert(path.into(), depth);
+    if !active.remove(path) || complete.insert(path.into(), depth).is_some() {
+        return Err(format!("incoherent include graph at {path}"));
+    }
     Ok(depth)
 }
 
@@ -114,6 +123,8 @@ struct Includes {
     contracts: Vec<String>,
     /// Literal path, one-based line and qualifying owner docs, empty if undocumented.
     found: Vec<(String, usize, String)>,
+    /// First unclassified or unbalanced scope blocks all inherited documentation.
+    invalid_scope: bool,
 }
 impl<'ast> Visit<'ast> for Includes {
     /// Records literal built-in `node` invocations in any syntax position, without expansion.
@@ -147,18 +158,33 @@ impl<'ast> Visit<'ast> for Includes {
         node: &'ast syn::Item,
     ) {
         let attrs = match node {
-            syn::Item::Mod(v) if v.content.is_some() => Some(&v.attrs),
+            syn::Item::Mod(v) => v.content.as_ref().map(|_| &v.attrs),
             syn::Item::Fn(v) => Some(&v.attrs),
             syn::Item::Impl(v) => Some(&v.attrs),
             syn::Item::Trait(v) => Some(&v.attrs),
-            _ => None,
+            syn::Item::Const(_)
+            | syn::Item::Enum(_)
+            | syn::Item::ExternCrate(_)
+            | syn::Item::ForeignMod(_)
+            | syn::Item::Macro(_)
+            | syn::Item::Static(_)
+            | syn::Item::Struct(_)
+            | syn::Item::TraitAlias(_)
+            | syn::Item::Type(_)
+            | syn::Item::Union(_)
+            | syn::Item::Use(_)
+            | syn::Item::Verbatim(_) => None,
+            _ => {
+                self.invalid_scope = true;
+                None
+            }
         };
         if let Some(attrs) = attrs {
             self.contracts.push(super::documentation(attrs));
         }
         visit::visit_item(self, node);
-        if attrs.is_some() {
-            self.contracts.pop();
+        if attrs.is_some() && self.contracts.pop().is_none() {
+            self.invalid_scope = true;
         }
     }
 }
@@ -244,13 +270,23 @@ mod tests {
     fn cached_tail_depth_enforces_exact_file_limit() {
         let mut input = BTreeMap::from([("f000.rs".into(), "//! Leaf.".into())]);
         for index in 1..128 {
-            input.insert(
-                format!("f{index:03}.rs"),
-                format!("//! Owner.\ninclude!(\"f{:03}.rs\");", index - 1),
+            assert!(
+                input
+                    .insert(
+                        format!("f{index:03}.rs"),
+                        format!("//! Owner.\ninclude!(\"f{:03}.rs\");", index - 1),
+                    )
+                    .is_none(),
+                "unique include source"
             );
         }
         assert!(resolve(&input).is_ok(), "128 files must be accepted");
-        input.insert("f128.rs".into(), "//! Owner.\ninclude!(\"f127.rs\");".into());
+        assert!(
+            input
+                .insert("f128.rs".into(), "//! Owner.\ninclude!(\"f127.rs\");".into())
+                .is_none(),
+            "unique include source"
+        );
         assert!(resolve(&input).is_err(), "129 files must be rejected");
     }
 
@@ -262,7 +298,10 @@ mod tests {
             ("part.rs", "fn f() {}"),
         ]);
         assert_eq!(resolve(&input).unwrap()["part.rs"].len(), 1);
-        input.insert("b.rs".into(), "include!(\"part.rs\",);".into());
+        assert!(
+            input.insert("b.rs".into(), "include!(\"part.rs\",);".into()).is_none(),
+            "unique include source"
+        );
         assert!(!resolve(&input).unwrap().contains_key("part.rs"));
     }
 

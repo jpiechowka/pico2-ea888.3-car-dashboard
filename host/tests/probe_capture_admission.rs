@@ -13,7 +13,7 @@
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Saved-slot labels must pass the same journal and full payload admission as a load.
 use dashboard_core::discovery::capture_ui::Slot;
-use dashboard_core::discovery::{capture, capture_store as journal, *};
+use dashboard_core::discovery::{capture_store as journal, *};
 use embassy_futures::block_on;
 
 /// Production capture policy layered over opaque journal storage.
@@ -125,7 +125,10 @@ fn evidence(
         &packet,
         10,
     ));
-    probe.input(Input::Click, 11).unwrap();
+    assert!(matches!(
+        probe.input(Input::Click, 11).map(|request| request.action),
+        Some(Action::Inspect(_))
+    ));
     let mut bytes = vec![0; journal::PAYLOAD_MAX];
     let length = capture::encode(
         &probe,
@@ -177,15 +180,27 @@ fn directory_reuses_one_buffer_without_borrowing_identity_from_another_slot() {
         let mut decoder = capture::Decoder::new();
         let mut bytes = [0; journal::PAYLOAD_MAX];
         let first = evidence([0xC0, 0x12, 0x34, 0x56, 0x78, 0x9A], true, b"NEEWER-TL21C");
-        admission::save(&mut flash, &mut decoder, 0, &first, false)
-            .await
-            .unwrap();
-        journal::save_slot(&mut flash, 2, &malformed_body(evidence([2; 6], false, b"Bad")))
-            .await
-            .unwrap();
-        admission::save(&mut flash, &mut decoder, 3, &evidence([4; 6], false, b""), false)
-            .await
-            .unwrap();
+        assert_eq!(
+            admission::save(&mut flash, &mut decoder, 0, &first, false)
+                .await
+                .unwrap()
+                .generation,
+            1
+        );
+        assert_eq!(
+            journal::save_slot(&mut flash, 2, &malformed_body(evidence([2; 6], false, b"Bad")))
+                .await
+                .unwrap()
+                .generation,
+            1
+        );
+        assert_eq!(
+            admission::save(&mut flash, &mut decoder, 3, &evidence([4; 6], false, b""), false)
+                .await
+                .unwrap()
+                .generation,
+            1
+        );
         let before = flash.bytes.clone();
         let writes = flash.writes;
 
@@ -245,7 +260,10 @@ fn label_uses_selected_supported_generation_when_a_future_sibling_blocks_replace
             } else {
                 [&supported, &unknown]
             } {
-                journal::save_slot(&mut flash, 1, payload).await.unwrap();
+                assert_eq!(
+                    journal::save_slot(&mut flash, 1, payload).await.unwrap().payload_crc,
+                    journal::crc32(payload)
+                );
             }
             let before = flash.bytes.clone();
             let writes = flash.writes;
@@ -286,13 +304,23 @@ fn no_label_is_published_for_future_corrupt_or_unreadable_copies() {
         let mut flash = Flash::new();
         let good = evidence([1; 6], true, b"Earlier label");
         let mut decoder = capture::Decoder::new();
-        decoder.decode(&good).unwrap();
+        assert_eq!(decoder.decode(&good).unwrap().metadata().peer.address, [1; 6]);
         let mut bytes = [0; journal::PAYLOAD_MAX];
-        journal::save_slot(&mut flash, 0, &future(good.clone())).await.unwrap();
-        journal::save_slot(&mut flash, 1, &malformed_body(good.clone()))
-            .await
-            .unwrap();
-        journal::save_slot(&mut flash, 2, &good).await.unwrap();
+        assert_eq!(
+            journal::save_slot(&mut flash, 0, &future(good.clone()))
+                .await
+                .unwrap()
+                .generation,
+            1
+        );
+        assert_eq!(
+            journal::save_slot(&mut flash, 1, &malformed_body(good.clone()))
+                .await
+                .unwrap()
+                .generation,
+            1
+        );
+        assert_eq!(journal::save_slot(&mut flash, 2, &good).await.unwrap().generation, 1);
         flash.bytes[journal::SLOT_BYTES * 2 + journal::PAGE_BYTES + 30] ^= 1;
         assert_eq!(
             admission::directory_entry(&mut flash, &mut decoder, 0, &mut bytes)
@@ -323,12 +351,20 @@ fn no_label_is_published_for_future_corrupt_or_unreadable_copies() {
 fn each_directory_read_failure_returns_no_identity_and_performs_no_writes() {
     block_on(async {
         let mut initial = Flash::new();
-        journal::save_slot(&mut initial, 0, &evidence([1; 6], true, b"Older"))
-            .await
-            .unwrap();
-        journal::save_slot(&mut initial, 0, &evidence([2; 6], false, b"Latest"))
-            .await
-            .unwrap();
+        assert_eq!(
+            journal::save_slot(&mut initial, 0, &evidence([1; 6], true, b"Older"))
+                .await
+                .unwrap()
+                .generation,
+            1
+        );
+        assert_eq!(
+            journal::save_slot(&mut initial, 0, &evidence([2; 6], false, b"Latest"))
+                .await
+                .unwrap()
+                .generation,
+            2
+        );
         initial.reads = 0;
         let mut counted = initial.clone();
         let mut decoder = capture::Decoder::new();
@@ -361,7 +397,13 @@ fn reset_and_save_replace_identity_only_from_new_committed_payload() {
         let mut bytes = [0; journal::PAYLOAD_MAX];
         let old = evidence([1; 6], true, b"Old");
         let new = evidence([2; 6], false, b"New");
-        admission::save(&mut flash, &mut decoder, 0, &old, false).await.unwrap();
+        assert_eq!(
+            admission::save(&mut flash, &mut decoder, 0, &old, false)
+                .await
+                .unwrap()
+                .generation,
+            1
+        );
         assert!(matches!(
             admission::save(&mut flash, &mut decoder, 0, &new, false).await,
             Err(admission::Error::Changed)
@@ -376,7 +418,13 @@ fn reset_and_save_replace_identity_only_from_new_committed_payload() {
                 .as_slice(),
             b"Old"
         );
-        admission::save(&mut flash, &mut decoder, 0, &new, true).await.unwrap();
+        assert_eq!(
+            admission::save(&mut flash, &mut decoder, 0, &new, true)
+                .await
+                .unwrap()
+                .generation,
+            2
+        );
         let (slot, label) = admission::directory_entry(&mut flash, &mut decoder, 0, &mut bytes)
             .await
             .unwrap();

@@ -12,7 +12,7 @@
 #![doc(test(attr(deny(warnings))))]
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Real collector lifecycle with synthetic transport; never opens a device or port.
-use core::future::{Future, pending, poll_fn};
+use core::future::{pending, poll_fn};
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 use std::cell::{Cell, RefCell};
@@ -21,23 +21,17 @@ use std::rc::Rc;
 
 use dashboard_core::ble::canyonero::{CleanupOutcome, Epoch, Event, Session, Stage, collection as protocol};
 use dashboard_core::discovery::collection::Update;
-#[path = "../../firmware/ble-probe/src/bridge.rs"]
+#[path = "../../firmware/ble-probe/src/request_state.rs"]
 /// Actual cancellation intent and retained request generation shared with firmware.
 mod bridge;
 #[path = "../../firmware/ble-probe/src/collection_flow.rs"]
 /// Production sequencing exercised below the hardware boundary.
 mod collection_flow;
-#[path = "../../firmware/ble-probe/src/errors.rs"]
-/// Shared identity flow's error adapter; unrelated helpers are unused in this harness.
-mod errors;
-#[path = "../../firmware/ble-probe/src/identity_flow.rs"]
-/// Actual deadline/clock seam; identity-specific helpers have their own flow tests.
+#[path = "../../firmware/ble-probe/src/deadline.rs"]
+/// Shared production monotonic deadline race.
 mod identity_flow;
-#[path = "../../firmware/ble-probe/src/status.rs"]
-/// Bridge status dependency; no physical LED or hardware task runs in this harness.
-mod status;
-use collection_flow::Transport;
-use identity_flow::Clock;
+use self::collection_flow::Transport;
+use self::identity_flow::Clock;
 
 /// One synthetic operation identity, independent of physical peers.
 const EPOCH: Epoch = Epoch {
@@ -51,23 +45,24 @@ fn identified(
     session: &mut Session,
     now_ms: u64,
 ) -> u64 {
-    session.start(EPOCH, now_ms).unwrap();
-    for event in [
-        Event::Connected,
-        Event::Discovered,
-        Event::ParametersReady,
-        Event::ChannelOpened,
+    assert_eq!(session.start(EPOCH, now_ms), Ok(Stage::Connecting));
+    for (event, expected) in [
+        (Event::Connected, Stage::Discovering),
+        (Event::Discovered, Stage::TransportParameters),
+        (Event::ParametersReady, Stage::OpeningCoc),
+        (Event::ChannelOpened, Stage::SendingInfo),
     ] {
-        session.event(EPOCH, now_ms, event).unwrap();
+        assert_eq!(session.event(EPOCH, now_ms, event), Ok(expected));
     }
     assert_eq!(
         session.take_request(EPOCH, now_ms).unwrap().bytes(),
         &[0x1F, 0x11, 0, 0]
     );
-    session.event(EPOCH, now_ms, Event::InfoSent).unwrap();
-    session
-        .receive(EPOCH, now_ms, b"\x1f\x91\x00\x09A\nB\nC\nD\nE")
-        .unwrap();
+    assert_eq!(session.event(EPOCH, now_ms, Event::InfoSent), Ok(Stage::AwaitingInfo));
+    assert_eq!(
+        session.receive(EPOCH, now_ms, b"\x1f\x91\x00\x09A\nB\nC\nD\nE"),
+        Ok(dashboard_core::ble::canyonero::DecodeStatus::Complete)
+    );
     assert_eq!(session.stage(), Stage::Closing);
     session.deadline_ms().unwrap()
 }
@@ -85,7 +80,7 @@ fn collector_window_is_explicit_and_real_cleanup_only_shortens_it() {
     assert_eq!(session.deadline_ms(), Some(85_100));
     assert!(session.outcome().is_none());
     let mut session = Session::new_for_collection();
-    identified(&mut session, 100);
+    assert_eq!(identified(&mut session, 100), 90_100);
     session.begin_link_cleanup(EPOCH, 89_100).unwrap();
     assert_eq!(session.deadline_ms(), Some(90_100));
 }
@@ -94,8 +89,8 @@ fn collector_window_is_explicit_and_real_cleanup_only_shortens_it() {
 #[test]
 fn collector_failed_identity_retains_short_cleanup_budget() {
     let mut session = Session::new_for_collection();
-    session.start(EPOCH, 0).unwrap();
-    session.event(EPOCH, 100, Event::Cancel).unwrap();
+    assert_eq!(session.start(EPOCH, 0), Ok(Stage::Connecting));
+    assert_eq!(session.event(EPOCH, 100, Event::Cancel), Ok(Stage::Closing));
     assert_eq!(session.deadline_ms(), Some(5_100));
     assert!(
         session
@@ -510,7 +505,10 @@ fn early_session_stop_survives_real_flow_publication_and_final_capture() {
             &[],
             0,
         ));
-        probe.input(Input::Click, 0).unwrap();
+        assert!(matches!(
+            probe.input(Input::Click, 0).map(|request| request.action),
+            Some(dashboard_core::discovery::Action::Inspect(_))
+        ));
         probe.phase = RadioPhase::Paused;
         probe.request.action = dashboard_core::discovery::Action::Collect(probe.selected_device().unwrap().peer);
         for update in updates.into_inner() {
@@ -571,7 +569,7 @@ fn retained_generation_cancel_finishes_and_exports_before_next_scan() {
         0,
     ));
     probe.phase = RadioPhase::Scanning;
-    probe.input(Input::Collect, 0);
+    assert!(probe.input(Input::Collect, 0).is_none());
     probe.collection_presented(probe.collection_prompt_id().unwrap(), 1);
     let request = probe.input(Input::Click, 2).unwrap();
     probe.phase = RadioPhase::Discovering;

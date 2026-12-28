@@ -106,18 +106,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     )?;
                 }
             }
+            let mut framebuffer = &mut frame.0;
             for sample in 0..30 {
                 let start = Instant::now();
                 for time in 0..100 {
                     draw(
-                        &mut St7789Renderer::with_geometry(black_box(&mut frame.0), geometry),
+                        &mut St7789Renderer::with_geometry(black_box(&mut *framebuffer), geometry),
                         Phase::Splash,
                         profile,
                         time * 20,
                         false,
                         facts,
                     );
-                    black_box(&frame.0);
+                    framebuffer = black_box(framebuffer);
                 }
                 samples.push_str(&format!(
                     "{name},{geometry:?},{sample},{}\n",

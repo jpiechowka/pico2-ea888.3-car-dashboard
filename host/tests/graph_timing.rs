@@ -12,6 +12,8 @@
 #![doc(test(attr(deny(warnings))))]
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Producer-owned history under watch coalescing, display stalls and timed retained rendering.
+mod redraw;
+
 use dashboard_host_validation::acquisition::{AcquisitionModel, DashboardSnapshot};
 use dashboard_host_validation::dashboard::{DashboardCache, DashboardScene};
 use dashboard_host_validation::display::St7789Renderer;
@@ -46,12 +48,12 @@ fn coalesced_graph_history_and_both_buffers_match_literal_points_after_a_long_di
         for now in (0..=124_000).step_by(10) {
             // One sample per 100 ms; each two-second bucket keeps its last real observation.
             if now % 100 == 0 {
-                model.ingest_batch([1.0, now as f32 / 1000.0, 95.0, 80.0, 30.0, 750.0, 14.0, 1.0], now);
+                assert!(model.ingest_batch([1.0, now as f32 / 1000.0, 95.0, 80.0, 30.0, 750.0, 14.0, 1.0], now));
                 watch.sender().send(model.snapshot());
             }
             if now >= next_read || now == 124_000 {
                 if let Some(latest) = reader.try_changed() {
-                    displayed.accept(latest);
+                    assert!(displayed.accept(latest));
                 }
                 next_read = now + periods[reads % periods.len()];
                 reads += 1;
@@ -74,7 +76,8 @@ fn coalesced_graph_history_and_both_buffers_match_literal_points_after_a_long_di
                     overlay: None,
                 };
                 for (buffer, frame) in frames.iter_mut().enumerate() {
-                    cache.draw(&mut St7789Renderer::new(&mut frame.0), buffer, &scene);
+                    let redraw = cache.draw(&mut St7789Renderer::new(&mut frame.0), buffer, &scene);
+                    redraw::check(redraw, &scene);
                 }
             }
         }
@@ -116,16 +119,16 @@ fn irregular_acquisition_selects_real_samples_without_backfill_or_fps_ticks() {
 #[test]
 fn graph_identity_tracks_only_history_changes_and_reset_not_display_ticks() {
     let mut model = AcquisitionModel::demo();
-    model.ingest_batch([1.0; 8], 0);
+    assert!(model.ingest_batch([1.0; 8], 0));
     let first = model.snapshot().sensors[0].graph_cache_identity();
-    model.ingest_batch([2.0; 8], 1000);
+    assert!(model.ingest_batch([2.0; 8], 1000));
     assert_ne!(model.snapshot().sensors[0].graph_cache_identity(), first);
-    model.ingest_batch([3.0; 8], 2000);
+    assert!(model.ingest_batch([3.0; 8], 2000));
     let sampled = model.snapshot().sensors[0].graph_cache_identity();
     assert_ne!(sampled, first);
     assert!(!model.ingest_batch([4.0; 8], 2000));
     assert_eq!(model.snapshot().sensors[0].graph_cache_identity(), sampled);
-    model.reset_statistics(1);
+    assert!(model.reset_statistics(1));
     assert_ne!(model.snapshot().sensors[0].graph_cache_identity(), sampled);
 }
 
@@ -137,7 +140,7 @@ fn timed_graph_connects_only_adjacent_buckets_and_draws_isolated_points() {
     let mut history = History::new(10);
     history.observe(1.0, 9500); // bucket57
     history.observe(1.0, 9667); // bucket58
-    history.advance(9834); // bucket59, absent
+    assert_eq!(history.advance(9834), 1); // bucket59, absent
     let mut frame = AlignedFrame::boxed();
     draw_history_graph(
         &mut St7789Renderer::new(&mut frame.0),
@@ -175,8 +178,8 @@ fn timed_graph_connects_only_adjacent_buckets_and_draws_isolated_points() {
 #[test]
 fn timer_scrolls_repeated_values_in_both_retained_buffers() {
     let mut model = AcquisitionModel::demo();
-    model.ingest_batch([1.0; 8], 0);
-    model.ingest_batch([1.0; 8], 2000);
+    assert!(model.ingest_batch([1.0; 8], 0));
+    assert!(model.ingest_batch([1.0; 8], 2000));
     let mut cache = DashboardCache::new();
     let mut frames = [AlignedFrame::boxed(), AlignedFrame::boxed()];
     let before = model.snapshot();
@@ -198,7 +201,8 @@ fn timer_scrolls_repeated_values_in_both_retained_buffers() {
             overlay: None,
         };
         for (buffer, frame) in frames.iter_mut().enumerate() {
-            cache.draw(&mut St7789Renderer::new(&mut frame.0), buffer, &scene);
+            let redraw = cache.draw(&mut St7789Renderer::new(&mut frame.0), buffer, &scene);
+            redraw::check(redraw, &scene);
         }
         assert!(frames[0].0 == frames[1].0);
         // Oil's newest graph point moves left when the new bucket is absent.

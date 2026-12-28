@@ -34,25 +34,29 @@ fn navigation_hints_follow_current_page_actions_and_never_advertise_reserved_or_
     }
     let page = ControlPage::Debug;
     let screen = &mut map.screens[page.index()];
-    screen.buttons[ButtonId::Y.index()].tap = ControlAction::Debug;
-    screen.buttons[ButtonId::A.index()].hold = ControlAction::Logs;
+    screen.buttons[ButtonId::YGp15.index()].tap = ControlAction::Debug;
+    screen.buttons[ButtonId::AGp12.index()].hold = ControlAction::Logs;
     assert_eq!(
         navigation_hint(&map, page, ControlPage::Logs).as_str(),
         "A hold:Logs | Y hold 2s:Dash/Full"
     );
     let c = dashboard_config::validate(dashboard_config::default_config()).unwrap();
-    let mut session = ControlSession::new(&c, dashboard_core::render::FpsMode::Off, false);
+    let mut session = ControlSession::new(&c, FpsMode::Off, false);
     let logs = LogStore::<NoopRawMutex>::new();
     let mut batch = dashboard_core::controls::ControlBatch::default();
     batch
         .actions
         .push(dashboard_core::controls::ControlEvent {
-            button: ButtonId::Y,
+            button: ButtonId::YGp15,
             action: ControlAction::Debug,
             observation: Observation::new(0, 0).unwrap(),
         })
         .unwrap();
-    session.apply(&c, &map, batch, EncoderBatch::default(), &logs, 0);
+    assert!(
+        session
+            .apply(&c, &map, batch, EncoderBatch::default(), &logs, 0)
+            .page_changed
+    );
     let mut gestures = ControlGestures::new();
     for (pressed, now) in [
         ([false; 4], 1),
@@ -61,7 +65,12 @@ fn navigation_hints_follow_current_page_actions_and_never_advertise_reserved_or_
         ([true, false, false, false], 900),
     ] {
         let batch = gestures.update(&map, session.page(), pressed, now);
-        session.apply(&c, &map, batch, EncoderBatch::default(), &logs, now);
+        assert_eq!(
+            session
+                .apply(&c, &map, batch, EncoderBatch::default(), &logs, now)
+                .page_changed,
+            now == 900
+        );
     }
     assert_eq!(
         session.page(),
@@ -69,8 +78,8 @@ fn navigation_hints_follow_current_page_actions_and_never_advertise_reserved_or_
         "advertised hold reaches the real dispatcher destination"
     );
     let screen = &mut map.screens[page.index()];
-    screen.buttons[ButtonId::A.index()].hold = ControlAction::NextView; // incompatible
-    screen.buttons[ButtonId::Y.index()].hold = ControlAction::Logs; // recovery is protected, even for raw inspection
+    screen.buttons[ButtonId::AGp12.index()].hold = ControlAction::NextView; // incompatible
+    screen.buttons[ButtonId::YGp15.index()].hold = ControlAction::Logs; // recovery is protected, even for raw inspection
     screen.encoder_click = ControlAction::Logs;
     assert_eq!(
         navigation_hint(&map, page, ControlPage::Logs).as_str(),
@@ -81,7 +90,7 @@ fn navigation_hints_follow_current_page_actions_and_never_advertise_reserved_or_
         navigation_hint(&map, page, ControlPage::Logs).as_str(),
         "Y hold 2s:Dash/Full"
     );
-    map.screens[page.index()].buttons[ButtonId::B.index()].tap = ControlAction::PreviousScreen;
+    map.screens[page.index()].buttons[ButtonId::BGp13.index()].tap = ControlAction::PreviousScreen;
     assert_eq!(
         navigation_hint(&map, page, ControlPage::Logs).as_str(),
         "B tap:Dash | Y hold 2s:Dash/Full"
@@ -97,13 +106,17 @@ fn warning_rejection_is_logged_once_at_the_consumed_result_edge() {
     let logs = LogStore::<NoopRawMutex>::new();
     let mut requests = WarningRequests::new();
     let original = AcquisitionModel::new();
-    requests
-        .request_presented(PresentedWarning {
-            run_id: original.snapshot().warning_run_id().unwrap(),
-            event_serial: 1,
-            rules: 1,
-        })
-        .unwrap();
+    assert_eq!(
+        requests
+            .request_presented(PresentedWarning {
+                run_id: original.snapshot().warning_run_id().unwrap(),
+                event_serial: 1,
+                rules: 1,
+            })
+            .unwrap()
+            .rules,
+        1
+    );
     let replacement = AcquisitionModel::new();
     let feedback = requests.observe(&replacement.snapshot()).unwrap();
     assert!(log_warning_rejection(&logs, feedback, 1));
@@ -152,10 +165,10 @@ fn physical_transition_discards_encoder_and_old_release_then_maintenance_disarms
         let buttons = gestures.update(&map, session.page(), pressed, now);
         session.apply(&c, &map, buttons, encoder, &logs, now)
     };
-    tick([false; 4], 0, EncoderBatch::default());
-    tick([true, false, false, true], 100, EncoderBatch::default());
-    tick([true, false, false, true], 150, EncoderBatch::default());
-    tick([true, false, false, false], 200, EncoderBatch::default());
+    assert!(!tick([false; 4], 0, EncoderBatch::default()).page_changed);
+    assert!(!tick([true, false, false, true], 100, EncoderBatch::default()).page_changed);
+    assert!(!tick([true, false, false, true], 150, EncoderBatch::default()).page_changed);
+    assert!(!tick([true, false, false, false], 200, EncoderBatch::default()).page_changed);
     let effect = tick(
         [true, false, false, false],
         250,
@@ -186,7 +199,11 @@ fn physical_transition_discards_encoder_and_old_release_then_maintenance_disarms
     for (pressed, now) in [([true, false, false, false], 300), ([false; 4], 400), ([false; 4], 450)] {
         let b = gestures.update(&map, session.page(), pressed, now);
         assert!(b.actions.is_empty());
-        session.apply(&c, &map, b, EncoderBatch::default(), &logs, now);
+        assert!(
+            !session
+                .apply(&c, &map, b, EncoderBatch::default(), &logs, now)
+                .page_changed
+        );
     }
     gestures.reset();
     for (pressed, now) in [
@@ -233,12 +250,12 @@ fn reset_acknowledgment_after_navigation_clears_pending_without_late_popup() {
     let mut b = dashboard_core::controls::ControlBatch::default();
     b.actions
         .push(dashboard_core::controls::ControlEvent {
-            button: dashboard_config::ButtonId::Y,
+            button: dashboard_config::ButtonId::YGp15,
             action: ControlAction::Debug,
             observation: Observation::new(300000, 300000).unwrap(),
         })
         .unwrap();
-    s.apply(&c, &map, b, EncoderBatch::default(), &logs, 300);
+    assert!(s.apply(&c, &map, b, EncoderBatch::default(), &logs, 300).page_changed);
     assert!(s.popup().is_none());
     assert!(!requests.acknowledge(requested - 1));
     assert!(s.popup().is_none());
@@ -249,7 +266,7 @@ fn reset_acknowledgment_after_navigation_clears_pending_without_late_popup() {
         recovery: Observation::new(400000, 400000),
         ..Default::default()
     };
-    s.apply(&c, &map, b, EncoderBatch::default(), &logs, 400);
+    assert!(s.apply(&c, &map, b, EncoderBatch::default(), &logs, 400).recovered);
     assert!(!requests.acknowledge(requested));
     s.statistics_acknowledged(450);
     assert!(s.popup().is_none());
@@ -298,7 +315,7 @@ fn completed_diagnostic_scene_and_pending_return_use_the_same_led_owner() {
     use dashboard_core::display::pipeline::{BufferId, FrameToken};
     use dashboard_core::status_led::{LedController, LedDuty, PresentedLed, PresentedScene};
     let mut settings = dashboard_config::LedSettings {
-        on_debug: true,
+        on_debug: true.into(),
         ..Default::default()
     };
     settings.warning.kind = dashboard_config::LedPatternKind::Solid;

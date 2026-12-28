@@ -215,7 +215,7 @@ fn demo_batches_preserve_each_typed_channel_sequence_and_preflight_exhaustion() 
 #[test]
 fn every_channel_has_a_bounded_deadline_and_unrelated_can_ids_are_rejected() {
     let mut demo = AcquisitionModel::demo();
-    demo.ingest_batch([1.0; 8], 100);
+    assert!(demo.ingest_batch([1.0; 8], 100));
     for sensor in SensorId::ALL {
         let limit = 100 + sensor.stale_after_ms();
         assert_eq!(demo.snapshot().quality(sensor, limit), Quality::Valid);

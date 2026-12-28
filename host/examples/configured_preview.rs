@@ -48,9 +48,15 @@ fn main() {
     let mut presentation = PresentationState::new();
     for n in 0..60 {
         let now = n * 2000;
-        model.ingest_batch(dashboard_host_validation::demo::values(now), now);
-        model.ingest_ignition_demo(dashboard_host_validation::demo::ignition_values(now), now);
-        presentation.prepare(&config, &model.snapshot(), view, now, false);
+        assert!(model.ingest_batch(dashboard_host_validation::demo::values(now), now));
+        assert!(model.ingest_ignition_demo(dashboard_host_validation::demo::ignition_values(now), now));
+        assert_eq!(
+            presentation
+                .prepare(&config, &model.snapshot(), view, now, false)
+                .widget(0)
+                .is_some(),
+            layout.widget(0).is_some()
+        );
     }
     let snapshot = model.snapshot();
     let readings = presentation.prepare(&config, &snapshot, view, 118000, false);

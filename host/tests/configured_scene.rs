@@ -14,12 +14,15 @@
 //! Configured widget text/layout and retained framebuffer parity against independent glyph, geometry and full-render
 //! oracles.
 
+mod redraw;
+
 use dashboard_host_validation::acquisition::AcquisitionModel;
 use dashboard_host_validation::configured_scene::{Layout, widget_text};
 use dashboard_host_validation::dashboard::{DashboardCache, DashboardScene, Overlay};
 use dashboard_host_validation::display::St7789Renderer;
 use dashboard_host_validation::render::FpsMode;
 use dashboard_host_validation::view_config::*;
+use dashboard_host_validation::widgets::cell_text::CellText;
 use dashboard_host_validation::{AlignedFrame, colors};
 
 /// Config-fault transitions preserve mode/title/FPS lanes and repaint both headers against independent glyph positions.
@@ -67,13 +70,19 @@ fn configuration_fault_keeps_mode_visible_and_repairs_both_headers() {
             oracle.clear(colors::RED).unwrap();
             let style = MonoTextStyle::new(&FONT_6X10, colors::WHITE);
             // Independent glyph/position oracle, not a second call to the header.
-            Text::new(label, Point::new(4, if fault { 10 } else { 17 }), style)
-                .draw(&mut oracle)
-                .unwrap();
-            if fault {
-                Text::new("CONFIG!", Point::new(4, 22), style)
+            assert_eq!(
+                Text::new(label, Point::new(4, if fault { 10 } else { 17 }), style)
                     .draw(&mut oracle)
-                    .unwrap();
+                    .map(|cursor| cursor.y),
+                Ok(if fault { 10 } else { 17 })
+            );
+            if fault {
+                assert_eq!(
+                    Text::new("CONFIG!", Point::new(4, 22), style)
+                        .draw(&mut oracle)
+                        .map(|cursor| cursor.y),
+                    Ok(22)
+                );
             } else {
                 normal.0.copy_from_slice(&full.0[..]);
             }
@@ -105,8 +114,8 @@ fn configuration_fault_keeps_mode_visible_and_repairs_both_headers() {
 fn default_small_widgets_prioritize_the_primary_measurement() {
     let config = default_config();
     let lambda = &config.widgets[1].display;
-    assert!(lambda.afr && lambda.graph);
-    assert!(!lambda.average && !lambda.extrema && !lambda.trend);
+    assert!(lambda.afr.enabled() && lambda.graph);
+    assert!(!lambda.average && !lambda.extrema && !lambda.trend.enabled());
     assert!(!config.widgets[0].display.graph && !config.widgets[0].display.average);
 }
 
@@ -125,10 +134,10 @@ fn wider_and_taller_widgets_use_visibly_larger_primary_digits() {
         widget.display.graph = false;
         widget.display.average = false;
         widget.display.extrema = false;
-        widget.display.trend = false;
+        widget.display.trend = false.into();
         let config = validate(raw).unwrap();
         let mut model = AcquisitionModel::demo();
-        model.ingest_batch([1.7, 90.0, 90.0, 80.0, 30.0, 700.0, 13.8, 1.0], 0);
+        assert!(model.ingest_batch([1.7, 90.0, 90.0, 80.0, 30.0, 700.0, 13.8, 1.0], 0));
         let snapshot = model.snapshot();
         let scene = DashboardScene {
             readings: None,
@@ -192,7 +201,7 @@ fn growing_and_shrinking_digits_repair_both_buffers_across_fit_thresholds() {
         w.display.graph = false;
         w.display.extrema = false;
         w.display.average = false;
-        w.display.trend = false;
+        w.display.trend = false.into();
         let config = validate(raw).unwrap();
         let mut buffers = [AlignedFrame::boxed(), AlignedFrame::boxed()];
         let mut reference = AlignedFrame::boxed();
@@ -200,9 +209,9 @@ fn growing_and_shrinking_digits_repair_both_buffers_across_fit_thresholds() {
         let mut sizes = Vec::new();
         for (step, value) in values.into_iter().enumerate() {
             let mut model = AcquisitionModel::demo();
-            model.ingest_batch([value, 90.0, 90.0, 80.0, 30.0, 700.0, 13.8, 1.0], step as u64);
+            assert!(model.ingest_batch([value, 90.0, 90.0, 80.0, 30.0, 700.0, 13.8, 1.0], step as u64));
             let snapshot = model.snapshot();
-            let text = widget_text(
+            let CellText(text) = widget_text(
                 &config.config().widgets[0],
                 &snapshot,
                 step as u64,
@@ -237,7 +246,8 @@ fn growing_and_shrinking_digits_repair_both_buffers_across_fit_thresholds() {
                 };
                 scene.draw_full(&mut St7789Renderer::new(&mut reference.0));
                 for (slot, frame) in buffers.iter_mut().enumerate() {
-                    cache.draw(&mut St7789Renderer::new(&mut frame.0), slot, &scene);
+                    let redraw = cache.draw(&mut St7789Renderer::new(&mut frame.0), slot, &scene);
+                    redraw::check(redraw, &scene);
                     assert!(frame.0 == reference.0, "{span:?}, {value}, PSI={psi}, buffer={slot}");
                 }
             }
@@ -268,9 +278,9 @@ fn extreme_text_stays_measurable_and_invalid_lambda_has_no_numeric_afr() {
     let config = validate(default_config()).unwrap();
     for lambda in [-1.0, 0.0, 0.0001, 1000.0] {
         let mut model = AcquisitionModel::demo();
-        model.ingest_batch([1.0, 90.0, 90.0, 80.0, 30.0, 700.0, 13.8, lambda], 0);
+        assert!(model.ingest_batch([1.0, 90.0, 90.0, 80.0, 30.0, 700.0, 13.8, lambda], 0));
         let snapshot = model.snapshot();
-        let text = widget_text(
+        let CellText(text) = widget_text(
             &config.config().widgets[1],
             &snapshot,
             0,
@@ -290,24 +300,24 @@ fn configured_text_respects_precision_units_flags_and_fuel_scale() {
     config.fuel = Fuel::Stoichiometric { ratio: 14.0 };
     let config = validate(config).unwrap();
     let mut model = AcquisitionModel::demo();
-    model.ingest_batch([1.234, 90.0, 95.0, 80.0, -3.5, 750.0, 13.8, 0.8], 0);
+    assert!(model.ingest_batch([1.234, 90.0, 95.0, 80.0, -3.5, 750.0, 13.8, 0.8], 0));
     let snapshot = model.snapshot();
     let lambda = &config.config().widgets[1];
-    let text = widget_text(lambda, &snapshot, 0, false, config.stoich(), &config.config().fuel);
+    let CellText(text) = widget_text(lambda, &snapshot, 0, false, config.stoich(), &config.config().fuel);
     assert_eq!(text[0], "0.800");
     assert_eq!(text[1], "AFR 11.20");
     assert_eq!(text[5], "S 14.00");
     let mut boost = config.config().widgets[0].clone();
     boost.display.decimals = 3;
     boost.advanced.secondary = Secondary::Bar;
-    let bar = widget_text(&boost, &snapshot, 0, false, config.stoich(), &config.config().fuel);
-    let psi = widget_text(&boost, &snapshot, 0, true, config.stoich(), &config.config().fuel);
+    let CellText(bar) = widget_text(&boost, &snapshot, 0, false, config.stoich(), &config.config().fuel);
+    let CellText(psi) = widget_text(&boost, &snapshot, 0, true, config.stoich(), &config.config().fuel);
     assert_eq!(bar[0], "1.234");
     assert_eq!(psi[0], "17.898");
     assert!(psi[1].ends_with("BAR"));
     boost.display.average = false;
     boost.display.extrema = false;
-    let text = widget_text(&boost, &snapshot, 0, false, config.stoich(), &config.config().fuel);
+    let CellText(text) = widget_text(&boost, &snapshot, 0, false, config.stoich(), &config.config().fuel);
     assert!(text[2..].iter().all(|s| s.is_empty()));
 }
 
@@ -316,8 +326,8 @@ fn configured_text_respects_precision_units_flags_and_fuel_scale() {
 fn peak_highlight_expires_on_elapsed_time_without_a_new_sample() {
     let config = validate(default_config()).unwrap();
     let mut model = AcquisitionModel::demo();
-    model.ingest_batch([1.0, 90.0, 95.0, 80.0, 30.0, 750.0, 13.8, 0.8], 0);
-    model.ingest_batch([1.0, 100.0, 95.0, 80.0, 30.0, 750.0, 13.8, 0.8], 1);
+    assert!(model.ingest_batch([1.0, 90.0, 95.0, 80.0, 30.0, 750.0, 13.8, 0.8], 0));
+    assert!(model.ingest_batch([1.0, 100.0, 95.0, 80.0, 30.0, 750.0, 13.8, 0.8], 1));
     let snapshot = model.snapshot();
     let mut scene = DashboardScene {
         readings: None,
@@ -334,7 +344,7 @@ fn peak_highlight_expires_on_elapsed_time_without_a_new_sample() {
         overlay: None,
     };
     let mut cache = DashboardCache::new();
-    cache.prepare(0, &scene);
+    assert!(cache.prepare(0, &scene).clear);
     scene.now_ms = 751;
     assert_ne!(cache.prepare(0, &scene).cells & (1 << 4), 0);
 }
@@ -343,7 +353,7 @@ fn peak_highlight_expires_on_elapsed_time_without_a_new_sample() {
 #[test]
 fn blend_percentage_is_explicit_and_afr_only_changes_repaint_both_buffers() {
     let mut model = AcquisitionModel::demo();
-    model.ingest_batch([1.0, 90.0, 95.0, 80.0, 30.0, 750.0, 13.8, 0.8002], 0);
+    assert!(model.ingest_batch([1.0, 90.0, 95.0, 80.0, 30.0, 750.0, 13.8, 0.8002], 0));
     for percent in [0.0, 5.5, 100.0] {
         let mut config = default_config();
         config.fuel = Fuel::ethanol_blend(Blend {
@@ -351,7 +361,7 @@ fn blend_percentage_is_explicit_and_afr_only_changes_repaint_both_buffers() {
             ..Blend::illustrative()
         });
         let config = validate(config).unwrap();
-        let text = widget_text(
+        let CellText(text) = widget_text(
             &config.config().widgets[1],
             &model.snapshot(),
             0,
@@ -363,7 +373,7 @@ fn blend_percentage_is_explicit_and_afr_only_changes_repaint_both_buffers() {
     }
     let config = validate(default_config()).unwrap();
     let first = model.snapshot();
-    model.ingest_batch([1.0, 90.0, 95.0, 80.0, 30.0, 750.0, 13.8, 0.8004], 1);
+    assert!(model.ingest_batch([1.0, 90.0, 95.0, 80.0, 30.0, 750.0, 13.8, 0.8004], 1));
     let second = model.snapshot();
     let mut cache = DashboardCache::new();
     let mut frames = [AlignedFrame::boxed(), AlignedFrame::boxed()];
@@ -395,7 +405,7 @@ fn blend_percentage_is_explicit_and_afr_only_changes_repaint_both_buffers() {
         dashboard_host_validation::samples::Quality::Unsupported,
         dashboard_host_validation::samples::Quality::TransportError,
     ] {
-        model.mark_fault(dashboard_host_validation::samples::SensorId::Lambda, quality, 600);
+        assert!(model.mark_fault(dashboard_host_validation::samples::SensorId::Lambda, quality, 600));
         let snapshot = model.snapshot();
         let scene = DashboardScene {
             readings: None,
@@ -413,7 +423,8 @@ fn blend_percentage_is_explicit_and_afr_only_changes_repaint_both_buffers() {
         };
         scene.draw_full(&mut St7789Renderer::new(&mut reference.0));
         for (buffer, frame) in frames.iter_mut().enumerate() {
-            cache.draw(&mut St7789Renderer::new(&mut frame.0), buffer, &scene);
+            let redraw = cache.draw(&mut St7789Renderer::new(&mut frame.0), buffer, &scene);
+            redraw::check(redraw, &scene);
             assert!(frame.0 == reference.0);
         }
     }
@@ -449,10 +460,10 @@ fn both_buffers_match_full_redraw_for_spans_holes_views_overlays_and_options() {
     let mut reference = AlignedFrame::boxed();
     for step in 0..16 {
         let now = step * 2000;
-        model.ingest_batch(
+        assert!(model.ingest_batch(
             [1.5, 90.0, 95.0, 80.0, -3.5, 1500.0, 13.8, 0.8 + step as f32 * 0.001],
             now,
-        );
+        ));
         let snapshot = model.snapshot();
         let scene = DashboardScene {
             readings: None,
@@ -470,7 +481,8 @@ fn both_buffers_match_full_redraw_for_spans_holes_views_overlays_and_options() {
         };
         scene.draw_full(&mut St7789Renderer::new(&mut reference.0));
         let buffer = step as usize % 2;
-        cache.draw(&mut St7789Renderer::new(&mut buffers[buffer].0), buffer, &scene);
+        let redraw = cache.draw(&mut St7789Renderer::new(&mut buffers[buffer].0), buffer, &scene);
+        redraw::check(redraw, &scene);
         assert!(buffers[buffer].0 == reference.0, "retained differs on step {step}");
         let clean = cache.prepare(buffer, &scene);
         assert!(!clean.clear && !clean.header && clean.cells == 0 && !clean.overlay);
@@ -485,7 +497,7 @@ fn every_span_and_display_option_stays_inside_its_declared_rectangle() {
     use embedded_graphics::pixelcolor::Rgb565;
     use embedded_graphics::prelude::*;
     let mut model = AcquisitionModel::demo();
-    model.ingest_batch([9.999, -99.9, 1999.0, 2000.0, -99.0, 1999.9, 65.535, 9.999], 0);
+    assert!(model.ingest_batch([9.999, -99.9, 1999.0, 2000.0, -99.0, 1999.9, 65.535, 9.999], 0));
     let snapshot = model.snapshot();
     let mut frame = AlignedFrame::boxed();
     for span in [Span::OneByOne, Span::TwoByOne, Span::TwoByTwo] {
@@ -505,13 +517,13 @@ fn every_span_and_display_option_stays_inside_its_declared_rectangle() {
                 widget.display.graph = flags & 1 != 0;
                 widget.display.average = flags & 2 != 0;
                 widget.display.extrema = flags & 4 != 0;
-                widget.display.trend = flags & 8 != 0;
-                widget.display.afr = channel == Channel::Lambda && flags & 16 != 0;
+                widget.display.trend = (flags & 8 != 0).into();
+                widget.display.afr = (channel == Channel::Lambda && flags & 16 != 0).into();
                 if channel == Channel::Lambda {
-                    widget.advanced.readout = if widget.display.afr {
-                        dashboard_host_validation::view_config::Readout::LambdaAndAfr
+                    widget.advanced.readout = if widget.display.afr.enabled() {
+                        Readout::LambdaAndAfr
                     } else {
-                        dashboard_host_validation::view_config::Readout::Lambda
+                        Readout::Lambda
                     };
                 }
                 config.widgets.push(widget).unwrap();
@@ -556,12 +568,12 @@ fn every_span_and_display_option_stays_inside_its_declared_rectangle() {
 #[test]
 fn cache_repairs_empty_views_and_reused_ids_with_changed_options() {
     let mut model = AcquisitionModel::demo();
-    model.ingest_batch([1.2, 90.0, 95.0, 80.0, 30.0, 750.0, 13.8, 0.8002], 0);
+    assert!(model.ingest_batch([1.2, 90.0, 95.0, 80.0, 30.0, 750.0, 13.8, 0.8002], 0));
     let snapshot = model.snapshot();
     let mut configs = vec![validate(default_config()).unwrap()];
     let mut changed = default_config();
-    changed.widgets[1].display.afr = false;
-    changed.widgets[1].advanced.readout = dashboard_host_validation::view_config::Readout::Lambda;
+    changed.widgets[1].display.afr = false.into();
+    changed.widgets[1].advanced.readout = Readout::Lambda;
     changed.widgets[1].display.graph = false;
     changed.widgets[1].label = "RENAMED".try_into().unwrap();
     configs.push(validate(changed).unwrap());
@@ -588,7 +600,8 @@ fn cache_repairs_empty_views_and_reused_ids_with_changed_options() {
         };
         scene.draw_full(&mut St7789Renderer::new(&mut reference.0));
         for (buffer, frame) in buffers.iter_mut().enumerate() {
-            cache.draw(&mut St7789Renderer::new(&mut frame.0), buffer, &scene);
+            let redraw = cache.draw(&mut St7789Renderer::new(&mut frame.0), buffer, &scene);
+            redraw::check(redraw, &scene);
             assert!(frame.0 == reference.0, "repair failed for selection {selection:?}");
         }
     }

@@ -95,31 +95,19 @@ fn save_timeout_scenes(
         let Some(Action::Refresh { id }) = ui.input(Input::XHold, 0, context) else {
             panic!()
         };
-        ui.complete(
-            id,
-            Completion::Listed {
-                slots: [slot; 4],
-                identities: [Some(identity); 4],
-            },
-        );
-        ui.input(Input::XShort, 10, context);
-        ui.tick(10_010);
+        assert!(ui.complete(id, Completion::listed([slot; 4], [Some(identity); 4])));
+        assert_eq!(ui.input(Input::XShort, 10, context), None);
+        assert_eq!(ui.tick(10_010), None);
         save_slots(dir, name, &ui, diagnostics);
         if matches!(slot, Slot::Saved { .. }) {
-            ui.input(Input::Back, 10_011, context);
-            ui.input(Input::XShort, 10_012, context);
+            assert_eq!(ui.input(Input::Back, 10_011, context), None);
+            assert_eq!(ui.input(Input::XShort, 10_012, context), None);
             let Some(Action::Save { id, .. }) = ui.input(Input::Click, 10_013, context) else {
                 panic!()
             };
-            ui.tick(40_013);
+            assert_eq!(ui.tick(40_013), None);
             save_slots(dir, "slot-timeout-pending-synthetic", &ui, diagnostics);
-            ui.complete(
-                id,
-                Completion::Saved {
-                    generation: 2,
-                    identity,
-                },
-            );
+            assert!(ui.complete(id, Completion::saved(2, identity)));
             save_slots(dir, "slot-timeout-finished-synthetic", &ui, diagnostics);
         }
     }
@@ -157,7 +145,10 @@ fn identity_probe(diagnostics: ProbeDiagnostics) -> Probe {
         b"\x02\x01\x06\x0e\x09SYNTHETIC NGM",
         10_000,
     ));
-    p.input(Input::Click, 12_000).unwrap();
+    assert!(matches!(
+        p.input(Input::Click, 12_000).map(|request| request.action),
+        Some(Action::Inspect(_))
+    ));
     p.phase = RadioPhase::Paused;
     p.inspection.accept(InspectionItem::Service(Service {
         start: 1,
@@ -621,12 +612,18 @@ fn main() {
     });
     p.encoder_connected = false;
     save(directory, "paused-synthetic", &p);
-    p.input(Input::Details, 12_000).unwrap();
+    assert_eq!(
+        p.input(Input::Details, 12_000).map(|request| request.action),
+        Some(Action::Scan(false))
+    );
     p.phase = RadioPhase::Paused;
     save(directory, "advertisement-synthetic", &p);
     p.page = page_count(&p) - 1;
     save(directory, "not-inspected-synthetic", &p);
-    p.input(Input::Click, 12_000).unwrap();
+    assert!(matches!(
+        p.input(Input::Click, 12_000).map(|request| request.action),
+        Some(Action::Inspect(_))
+    ));
     p.phase = RadioPhase::Discovering;
     save(directory, "inspecting-synthetic", &p);
     p.phase = RadioPhase::Paused;
@@ -807,18 +804,18 @@ fn main() {
             panic!()
         };
         save_slots(directory, "slots-loading-synthetic", &ui, p.diagnostics);
-        ui.complete(
+        assert!(ui.complete(
             id,
-            Completion::Listed {
-                slots: [
+            Completion::listed(
+                [
                     Slot::Saved { generation: 1 },
                     Slot::Empty,
                     Slot::Corrupt,
                     Slot::Unsupported,
                 ],
-                identities: [Some(saved_identity), None, None, None],
-            },
-        );
+                [Some(saved_identity), None, None, None],
+            ),
+        ));
         for (name, input, at) in [
             ("slots-synthetic", CaptureInput::Turn(0), 2010),
             ("overwrite-synthetic", CaptureInput::XShort, 2030),
@@ -826,15 +823,15 @@ fn main() {
             ("slots-damaged-synthetic", CaptureInput::Turn(2), 2050),
             ("erase-confirm-synthetic", CaptureInput::XShort, 2070),
         ] {
-            ui.input(input, at, context);
+            assert_eq!(ui.input(input, at, context), None);
             save_slots(directory, name, &ui, p.diagnostics);
         }
         let CaptureAction::Reset { id, .. } = ui.input(CaptureInput::Click, 2080, context).unwrap() else {
             panic!()
         };
         save_slots(directory, "resetting-synthetic", &ui, p.diagnostics);
-        ui.complete(id, Completion::Reset);
-        ui.input(CaptureInput::Turn(-1), 2090, context);
+        assert!(ui.complete(id, Completion::reset()));
+        assert_eq!(ui.input(CaptureInput::Turn(-1), 2090, context), None);
         let CaptureAction::Save {
             id, overwrite: false, ..
         } = ui.input(CaptureInput::XShort, 2100, context).unwrap()
@@ -842,48 +839,48 @@ fn main() {
             panic!()
         };
         save_slots(directory, "saving-synthetic", &ui, p.diagnostics);
-        ui.complete(
+        assert!(ui.complete(
             id,
-            Completion::Saved {
-                generation: 1,
-                identity: names::SavedIdentity {
+            Completion::saved(
+                1,
+                names::SavedIdentity {
                     peer: Peer {
                         address: [0xDE, 0xAD, 0xBE, 0xEF, 0x12, 0x34],
                         random: false,
                     },
                     name: Payload::new(&[]),
                 },
-            },
-        );
+            ),
+        ));
         save_slots(directory, "saved-slot-synthetic", &ui, p.diagnostics);
         let CaptureAction::Load { id, .. } = ui.input(CaptureInput::Click, 2110, context).unwrap() else {
             panic!()
         };
         save_slots(directory, "capture-loading-synthetic", &ui, p.diagnostics);
-        ui.complete(id, Completion::Failed(UiError::Storage));
+        assert!(ui.complete(id, Completion::failed(UiError::Storage)));
         save_slots(directory, "storage-error-synthetic", &ui, p.diagnostics);
-        ui.input(CaptureInput::Back, 2120, context);
+        assert_eq!(ui.input(CaptureInput::Back, 2120, context), None);
         let CaptureAction::Refresh { id } = ui.input(CaptureInput::XHold, 3000, context).unwrap() else {
             panic!()
         };
-        ui.complete(
+        assert!(ui.complete(
             id,
-            Completion::Listed {
-                slots: [
+            Completion::listed(
+                [
                     Slot::SavedBlocked { generation: 1 },
                     Slot::Empty,
                     Slot::Empty,
                     Slot::Empty,
                 ],
-                identities: [Some(saved_identity), None, None, None],
-            },
-        );
-        ui.input(CaptureInput::Turn(-1), 3001, context);
+                [Some(saved_identity), None, None, None],
+            ),
+        ));
+        assert_eq!(ui.input(CaptureInput::Turn(-1), 3001, context), None);
         for (name, input, at) in [
             ("blocked-save-synthetic", CaptureInput::Turn(0), 3010),
             ("blocked-erase-confirm-synthetic", CaptureInput::XShort, 3020),
         ] {
-            ui.input(input, at, context);
+            assert_eq!(ui.input(input, at, context), None);
             save_slots(directory, name, &ui, p.diagnostics);
         }
     }
@@ -916,7 +913,10 @@ fn main() {
     save(directory, "rejected-declaration-synthetic", &p);
     p.page = 1;
     save(directory, "rejected-context-synthetic", &p);
-    p.input(Input::Click, 12_000).unwrap();
+    assert!(matches!(
+        p.input(Input::Click, 12_000).map(|request| request.action),
+        Some(Action::Inspect(_))
+    ));
     p.phase = RadioPhase::Paused;
     p.event(Event::Failure {
         revision: p.request.revision,
@@ -966,7 +966,10 @@ fn main() {
         at_ms: 11_000,
     });
     p.malformed_reports = p.scan_diagnostics.total;
-    p.input(Input::Details, 12_000).unwrap();
+    assert_eq!(
+        p.input(Input::Details, 12_000).map(|request| request.action),
+        Some(Action::Scan(false))
+    );
     p.phase = RadioPhase::Paused;
     save(directory, "scan-errors-synthetic", &p);
     p.page = page_count(&p) - 1;

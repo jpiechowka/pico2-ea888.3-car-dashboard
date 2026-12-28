@@ -195,9 +195,9 @@ fn every_rollover_erase_cut_preserves_the_latest_other_sector() {
 #[test]
 fn every_single_corrupt_bit_in_a_record_pair_is_rejected() {
     let mut base = Flash::blank();
-    settings::save(&mut base, choice(1)).unwrap();
+    assert_eq!(settings::save(&mut base, choice(1)).unwrap().settings, choice(1));
     let previous = settings::load(&mut base).unwrap().latest;
-    settings::save(&mut base, choice(2)).unwrap();
+    assert_eq!(settings::save(&mut base, choice(2)).unwrap().settings, choice(2));
     for byte in 512..1024 {
         for bit in 0..8 {
             let mut flash = base.clone();
@@ -223,7 +223,7 @@ fn read_errors_and_silent_program_or_erase_failures_never_report_saved() {
     assert_eq!(settings::save(&mut flash, choice(1)), Err(Error::Readback));
     flash.silent_write = false;
     for n in 1..=16 {
-        settings::save(&mut flash, choice(n)).unwrap();
+        assert_eq!(settings::save(&mut flash, choice(n)).unwrap().settings, choice(n));
     }
     let previous = settings::load(&mut flash).unwrap().latest;
     flash.silent_erase = true;
@@ -235,7 +235,7 @@ fn read_errors_and_silent_program_or_erase_failures_never_report_saved() {
 #[test]
 fn duplicated_generation_blocks_mutation_and_all_corrupt_records_fall_back() {
     let mut flash = Flash::blank();
-    settings::save(&mut flash, choice(1)).unwrap();
+    assert_eq!(settings::save(&mut flash, choice(1)).unwrap().settings, choice(1));
     flash.bytes.copy_within(0..512, 512);
     assert_eq!(settings::load(&mut flash), Err(Error::Ambiguous));
     let operations = flash.operations;
@@ -264,7 +264,7 @@ fn repair_envelope(flash: &mut Flash) {
 #[test]
 fn unsupported_schema_and_length_block_saves_and_generation_never_wraps() {
     let mut base = Flash::blank();
-    settings::save(&mut base, choice(1)).unwrap();
+    assert_eq!(settings::save(&mut base, choice(1)).unwrap().settings, choice(1));
     let mut future = base.clone();
     future.bytes[4..8].copy_from_slice(&[2, 0, 20, 0]);
     future.bytes[24..36].fill(0xA5);
@@ -294,7 +294,7 @@ fn unsupported_schema_and_length_block_saves_and_generation_never_wraps() {
 #[test]
 fn intact_crc_cannot_authorize_invalid_values_or_a_foreign_commit() {
     let mut base = Flash::blank();
-    settings::save(&mut base, choice(1)).unwrap();
+    assert_eq!(settings::save(&mut base, choice(1)).unwrap().settings, choice(1));
     for (offset, limit) in [(16, 100), (17, 100), (18, 1), (19, 3)] {
         for value in 0..=255 {
             let mut flash = base.clone();
@@ -306,7 +306,7 @@ fn intact_crc_cannot_authorize_invalid_values_or_a_foreign_commit() {
             );
         }
     }
-    settings::save(&mut base, choice(2)).unwrap();
+    assert_eq!(settings::save(&mut base, choice(2)).unwrap().settings, choice(2));
     base.bytes.copy_within(256..512, 768);
     assert_eq!(settings::load(&mut base).unwrap().latest.unwrap().generation, 1);
 }

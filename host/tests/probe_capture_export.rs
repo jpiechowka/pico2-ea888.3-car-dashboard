@@ -222,7 +222,7 @@ fn malformed_response_sequences_and_crc_valid_invalid_capture_are_refused() {
     assert!(exchange(&mut fake(end()), Request::List, Duration::from_secs(1)).is_err());
     let mut unknown = valid.clone();
     unknown[8..10].copy_from_slice(&u16::MAX.to_le_bytes());
-    let checksum = dashboard_core::discovery::capture_store::crc32(&unknown[..20]);
+    let checksum = capture_store::crc32(&unknown[..20]);
     unknown[20..24].copy_from_slice(&checksum.to_le_bytes());
     let mut bad = frame(FrameKind::Capture, FrameStatus::Ok, Some(0), 1, &unknown);
     bad.extend(end());
@@ -558,7 +558,10 @@ fn structured_export_includes_every_gatt_row_raw_status_link_and_cleanup() {
         &[],
         10,
     ));
-    p.input(Input::Click, 11);
+    assert!(matches!(
+        p.input(Input::Click, 11).map(|request| request.action),
+        Some(Action::Inspect(_))
+    ));
     p.inspection.accept(InspectionItem::Service(Service {
         start: 1,
         end: 10,

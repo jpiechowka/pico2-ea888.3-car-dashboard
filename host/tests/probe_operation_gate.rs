@@ -12,14 +12,14 @@
 #![doc(test(attr(deny(warnings))))]
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Actual probe operation admission prevents flash maintenance from parking a live connection.
-#[path = "../../firmware/ble-probe/src/bridge.rs"]
+#[path = "../../firmware/ble-probe/src/operation_gate.rs"]
 mod bridge;
-#[path = "../../firmware/ble-probe/src/session.rs"]
+#[path = "../../firmware/ble-probe/src/event_delivery.rs"]
+mod events;
+#[path = "../../firmware/ble-probe/src/terminal_latch.rs"]
 mod session;
-#[path = "../../firmware/ble-probe/src/status.rs"]
-mod status;
 
-use core::future::{Future, pending, poll_fn};
+use core::future::{pending, poll_fn};
 use core::pin::pin;
 use core::sync::atomic::Ordering;
 use core::task::{Context, Poll, Waker};
@@ -39,7 +39,7 @@ fn stopped_host_latches_before_operation_drop_and_blocked_terminal_publication()
     };
     bridge::RADIO_READY.store(true, Ordering::Release);
     for _ in 0..8 {
-        bridge::EVENTS.try_send(terminal).unwrap();
+        events::EVENTS.try_send(terminal).unwrap();
     }
     let hci = poll_fn(|_| if stopped.get() { Poll::Ready(()) } else { Poll::Pending });
     let work = async {
@@ -50,8 +50,11 @@ fn stopped_host_latches_before_operation_drop_and_blocked_terminal_publication()
     };
     let mut host = pin!(async {
         let hci = pin!(hci);
-        embassy_futures::select::select(session::latch_completion(hci, bridge::latch_radio_fault), work).await;
-        bridge::emit_event(terminal).await;
+        assert!(matches!(
+            embassy_futures::select::select(session::latch_completion(hci, bridge::latch_radio_fault), work).await,
+            embassy_futures::select::Either::First(())
+        ));
+        events::emit_event(terminal).await;
     });
     let mut cx = Context::from_waker(Waker::noop());
     assert!(host.as_mut().poll(&mut cx).is_pending());
@@ -69,7 +72,7 @@ fn stopped_host_latches_before_operation_drop_and_blocked_terminal_publication()
         "cancellation released unconfirmed link admission"
     );
     assert!(bridge::OPERATION_GATE.connection().is_none());
-    while bridge::EVENTS.try_receive().is_ok() {}
+    while events::EVENTS.try_receive().is_ok() {}
     assert!(host.as_mut().poll(&mut cx).is_ready());
     assert!(bridge::OPERATION_GATE.mutation().is_none());
 }
@@ -116,14 +119,17 @@ fn terminal_closure_wins_concurrent_release() {
         let lease = gate.connection().unwrap();
         let barrier = std::sync::Barrier::new(2);
         std::thread::scope(|scope| {
-            scope.spawn(|| {
-                barrier.wait();
+            let close = scope.spawn(|| {
+                let role = barrier.wait();
                 gate.close();
+                role.is_leader()
             });
-            scope.spawn(|| {
-                barrier.wait();
+            let release = scope.spawn(|| {
+                let role = barrier.wait();
                 drop(lease);
+                role.is_leader()
             });
+            assert_ne!(close.join().unwrap(), release.join().unwrap());
         });
         assert!(gate.connection().is_none());
         assert!(gate.mutation().is_none());
@@ -153,19 +159,20 @@ fn simultaneous_admission_has_one_owner() {
     std::thread::scope(|scope| {
         let first = scope.spawn(|| {
             let lease = gate.connection();
-            barrier.wait();
+            let ready = barrier.wait().is_leader();
             let admitted = lease.is_some();
-            barrier.wait();
-            admitted
+            let finish = barrier.wait().is_leader();
+            (ready, admitted, finish)
         });
         let second = scope.spawn(|| {
             let lease = gate.mutation();
-            barrier.wait();
+            let ready = barrier.wait().is_leader();
             let admitted = lease.is_some();
-            barrier.wait();
-            admitted
+            let finish = barrier.wait().is_leader();
+            (ready, admitted, finish)
         });
-        assert_ne!(first.join().unwrap(), second.join().unwrap());
+        let (ready, admitted, finish) = first.join().unwrap();
+        assert_eq!(second.join().unwrap(), (!ready, !admitted, !finish));
     });
     assert!(gate.mutation().is_some());
 }

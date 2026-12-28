@@ -19,10 +19,10 @@ use dashboard_host_validation::input_trace::InputTrace;
 /// Guards compact trace size and the 64-entry RAM budget on the wider native host ABI.
 #[test]
 fn trace_storage_retains_the_64_entry_ram_budget() {
-    assert_eq!(core::mem::size_of::<FrameTrace>(), 152);
-    assert_eq!(core::mem::size_of::<Option<FrameTrace>>(), 152);
+    assert_eq!(size_of::<FrameTrace>(), 152);
+    assert_eq!(size_of::<Option<FrameTrace>>(), 152);
     // Native usize is wider than ARM's; neither target needs more than this.
-    assert!(core::mem::size_of::<TraceRing<64>>() <= 9752);
+    assert!(size_of::<TraceRing<64>>() <= 9752);
 }
 
 /// Optional sample/input/cycle fields round-trip at zero and maximum values without reserving a cycle sentinel.

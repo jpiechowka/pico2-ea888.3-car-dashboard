@@ -24,6 +24,11 @@ fn requests_only_expose_read_services_and_match_exact_response_identifiers() {
         Request::ReadDid(0xF190).frame(0x7E0).unwrap().data(),
         &[3, 0x22, 0xF1, 0x90, 0, 0, 0, 0]
     );
+    assert_eq!(
+        Request::ReadDid(0xF190).reply(&[0x62, 0x00]),
+        Err(ReplyError::Length),
+        "truncated DID takes precedence over mismatched high byte"
+    );
     for (request, positive) in [
         (Request::Obd(5), vec![0x41, 5, 70]),
         (Request::ReadDid(0xF190), vec![0x62, 0xF1, 0x90, 1, 2]),
@@ -32,9 +37,9 @@ fn requests_only_expose_read_services_and_match_exact_response_identifiers() {
         assert_eq!(request.reply(&[0x7F, request.service(), 0x78]), Ok(Reply::Pending));
         assert_eq!(
             request.reply(&[0x7F, request.service(), 0x31]),
-            Ok(Reply::Negative(0x31))
+            Ok(Reply::Negative(&[0x7F, request.service(), 0x31]))
         );
-        assert!(request.reply(&[]).is_err());
+        assert_eq!(request.reply(&[]), Err(ReplyError::Length));
         assert!(request.reply(&[0x7F, request.service()]).is_err());
         assert!(request.reply(&[0x7F, request.service(), 0x78, 0]).is_err());
         assert_eq!(request.reply(&[0x7F, 0x2E, 0x78]), Err(ReplyError::Service));

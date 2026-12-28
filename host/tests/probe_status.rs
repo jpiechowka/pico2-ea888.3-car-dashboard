@@ -14,14 +14,15 @@
 //! Probe RGB qualification, fault precedence and cross-thread latch conservation.
 
 /// Production cross-core channels used to exercise real bounded report overflow.
-#[path = "../../firmware/ble-probe/src/bridge.rs"]
+#[path = "../../firmware/ble-probe/src/report_delivery.rs"]
 mod bridge;
 /// Production atomic status policy, independent of physical PWM/GPIO writes.
 #[path = "../../firmware/ble-probe/src/status.rs"]
 mod status;
 
 use dashboard_core::discovery::{capture_ui as cap, *};
-use status::{Fault, Status};
+
+use self::status::Status;
 
 /// Publishes `model` with a fresh live capture UI into `status`.
 /// Returns active-low RGB levels at 0 ms without an external fatal fault.
@@ -57,7 +58,12 @@ fn scan_only_faults_blink_slowly_and_remain_latched_across_healthy_publications(
                 assert_eq!(status.levels(at, false), [true; 3], "off at {at}");
             }
         }
-        status.input(&mut model, Input::Recover, 1600);
+        assert_eq!(
+            status
+                .input(&mut model, Input::Recover, 1600)
+                .map(|request| request.action),
+            Some(Action::Scan(true))
+        );
         assert_eq!(status.error_latch(), ErrorLatch::None);
         model.phase = RadioPhase::Scanning;
         assert_eq!(levels(&status, &model), [true, true, false]);
@@ -175,7 +181,10 @@ fn start(status: &Status) -> Probe {
             ),
         },
     );
-    status.input(&mut model, Input::Click, 20).unwrap();
+    assert!(matches!(
+        status.input(&mut model, Input::Click, 20).map(|request| request.action),
+        Some(Action::Inspect(_))
+    ));
     model
 }
 /// Delivers `item` to `model` under its current request generation through `status` fault observation.
@@ -654,15 +663,18 @@ fn clean_identity_requires_both_cleanup_observations_and_saved_view_stays_amber(
     end(&status, &mut model, true);
     assert_eq!(levels(&status, &model), [true, false, true]);
     let mut ui = cap::CaptureUi::new();
-    status.capture_input(
-        &mut ui,
-        cap::Input::XHold,
-        60,
-        cap::Context {
-            save: cap::SaveAvailability::Ready,
-            revision: 2,
-        },
-    );
+    assert!(matches!(
+        status.capture_input(
+            &mut ui,
+            cap::Input::XHold,
+            60,
+            cap::Context {
+                save: cap::SaveAvailability::Ready,
+                revision: 2,
+            },
+        ),
+        Some(cap::Action::Refresh { .. })
+    ));
     status.publish(&model, &ui);
     assert_ne!(status.levels(0, false), [true, false, true]);
     model.inspection.identity.as_mut().unwrap().cleanup = CleanupOutcome::TimedOut;
@@ -706,9 +718,17 @@ fn terminal_reason_is_checked_after_completed_inventory_without_losing_evidence(
             );
             assert_eq!(levels(&status, &model), [false, true, true]);
             assert!(status.fault_latch().contains(Fault::Probe));
-            status.input(&mut model, Input::Back, 60);
+            assert_eq!(
+                status.input(&mut model, Input::Back, 60).map(|request| request.action),
+                Some(Action::Scan(true))
+            );
             assert_eq!(levels(&status, &model), [false, true, true]);
-            status.input(&mut model, Input::Recover, 70);
+            assert_eq!(
+                status
+                    .input(&mut model, Input::Recover, 70)
+                    .map(|request| request.action),
+                Some(Action::Scan(true))
+            );
             assert_eq!(status.fault_latch(), FaultLatch::EMPTY);
         }
     }
@@ -768,7 +788,12 @@ fn stale_terminal_context_and_disconnect_do_not_poison_recovered_scan() {
     let mut model = start(&status);
     inventory(&status, &mut model);
     let revision = model.request.revision;
-    status.input(&mut model, Input::Recover, 40);
+    assert_eq!(
+        status
+            .input(&mut model, Input::Recover, 40)
+            .map(|request| request.action),
+        Some(Action::Scan(true))
+    );
     status.event(
         &mut model,
         Event::FailureContext {
@@ -857,7 +882,10 @@ fn completed_live_probe_returns_to_blue_on_back_and_amber_when_paused() {
     end(&status, &mut model, true);
     complete(&status, &mut model, false);
     assert_eq!(levels(&status, &model), [true, false, true]);
-    status.input(&mut model, Input::Back, 100);
+    assert_eq!(
+        status.input(&mut model, Input::Back, 100).map(|request| request.action),
+        Some(Action::Scan(true))
+    );
     let revision = model.request.revision;
     status.event(
         &mut model,
@@ -868,7 +896,10 @@ fn completed_live_probe_returns_to_blue_on_back_and_amber_when_paused() {
         },
     );
     assert_eq!(levels(&status, &model), [true, true, false]);
-    status.input(&mut model, Input::Back, 101);
+    assert_eq!(
+        status.input(&mut model, Input::Back, 101).map(|request| request.action),
+        Some(Action::Scan(false))
+    );
     let revision = model.request.revision;
     status.event(
         &mut model,
@@ -989,12 +1020,20 @@ fn every_probe_failure_latches_across_retry_and_only_y_recovery_clears() {
             },
         );
         assert_eq!(levels(&status, &model), [false, true, true]);
-        status.input(&mut model, Input::Click, 30);
+        assert!(matches!(
+            status.input(&mut model, Input::Click, 30).map(|request| request.action),
+            Some(Action::Inspect(_))
+        ));
         inventory(&status, &mut model);
         end(&status, &mut model, true);
         complete(&status, &mut model, false);
         assert_eq!(levels(&status, &model), [false, true, true]);
-        status.input(&mut model, Input::Recover, 100);
+        assert_eq!(
+            status
+                .input(&mut model, Input::Recover, 100)
+                .map(|request| request.action),
+            Some(Action::Scan(true))
+        );
         assert_eq!(
             status.levels(0, false),
             [true, true, false],
@@ -1021,7 +1060,10 @@ fn cancel_and_recovery_reject_late_failure_and_completion_generations() {
         let status = Status::new();
         let mut model = start(&status);
         let revision = model.request.revision;
-        status.input(&mut model, input, 30);
+        assert_eq!(
+            status.input(&mut model, input, 30).map(|request| request.action),
+            Some(Action::Scan(true))
+        );
         status.event(
             &mut model,
             Event::Failure {
@@ -1131,10 +1173,20 @@ fn faults_win_every_activity_update_even_after_diagnostic_counters_saturate() {
         model.dropped_reports = u32::MAX;
         model.malformed_reports = u32::MAX;
         // Lifetime counters alone do not relatch after a clear.
-        status.input(&mut model, Input::Recover, 10);
+        assert_eq!(
+            status
+                .input(&mut model, Input::Recover, 10)
+                .map(|request| request.action),
+            Some(Action::Scan(true))
+        );
         status.record(fault);
         assert_eq!(levels(&status, &model), [false, true, true]);
-        status.input(&mut model, Input::Recover, 11);
+        assert_eq!(
+            status
+                .input(&mut model, Input::Recover, 11)
+                .map(|request| request.action),
+            Some(Action::Scan(true))
+        );
         assert_eq!(levels(&status, &model), [true, true, false]);
         status.record(fault);
         status.record(fault);
@@ -1154,18 +1206,24 @@ fn concurrent_activity_publication_never_loses_a_fault_after_recovery() {
     let other = status.clone();
     let sync = barrier.clone();
     let worker = std::thread::spawn(move || {
-        sync.wait();
+        let leader = sync.wait().is_leader();
         for _ in 0..10_000 {
             other.record(Fault::Scan);
         }
+        leader
     });
     let mut model = Probe::new();
-    status.input(&mut model, Input::Recover, 0);
-    barrier.wait();
+    assert_eq!(
+        status
+            .input(&mut model, Input::Recover, 0)
+            .map(|request| request.action),
+        Some(Action::Scan(true))
+    );
+    let leader = barrier.wait().is_leader();
     for _ in 0..10_000 {
         status.publish(&model, &cap::CaptureUi::new());
     }
-    worker.join().unwrap();
+    assert_ne!(worker.join().unwrap(), leader);
     assert_eq!(status.levels(0, false), [false, true, true]);
 }
 
@@ -1199,7 +1257,12 @@ fn blinking_uses_elapsed_milliseconds_and_fatal_fault_overrides_recovery() {
         assert_eq!(status.levels(now, false), [true, true, blue_high]);
     }
     let mut model = Probe::new();
-    status.input(&mut model, Input::Recover, 0);
+    assert_eq!(
+        status
+            .input(&mut model, Input::Recover, 0)
+            .map(|request| request.action),
+        Some(Action::Scan(true))
+    );
     for (now, red_high) in [(0, false), (124, false), (125, true), (249, true), (250, false)] {
         assert_eq!(status.levels(now, true), [red_high, true, true]);
     }
@@ -1231,15 +1294,12 @@ fn capture_activity_and_saved_browsing_never_present_saved_evidence_as_live_succ
     status.capture_complete(
         &mut ui,
         id,
-        &cap::Completion::Listed {
-            slots: [cap::Slot::Saved { generation: 1 }; 4],
-            identities: [None; 4],
-        },
+        &cap::Completion::listed([cap::Slot::Saved { generation: 1 }; 4], [None; 4]),
     );
     let Some(cap::Action::Load { id, .. }) = status.capture_input(&mut ui, cap::Input::Click, 60, context) else {
         panic!()
     };
-    status.capture_complete(&mut ui, id, &cap::Completion::Loaded { pages: 3 });
+    status.capture_complete(&mut ui, id, &cap::Completion::loaded(3));
     status.publish(&model, &ui);
     assert_eq!(status.levels(0, false), [false, false, true]);
 }
@@ -1263,19 +1323,12 @@ fn confirmation_expiry_keeps_the_existing_latch_without_a_storage_failure() {
                 else {
                     panic!()
                 };
-                status.capture_complete(
-                    &mut ui,
-                    id,
-                    &cap::Completion::Listed {
-                        slots: [slot; 4],
-                        identities: [None; 4],
-                    },
-                );
+                status.capture_complete(&mut ui, id, &cap::Completion::listed([slot; 4], [None; 4]));
                 if let Some(fault) = prior {
                     status.record(fault);
                 }
                 let before = status.fault_latch();
-                status.capture_input(&mut ui, cap::Input::XShort, 10, context);
+                assert!(status.capture_input(&mut ui, cap::Input::XShort, 10, context).is_none());
                 let action = if click {
                     status.capture_input(&mut ui, cap::Input::Click, 10_010, context)
                 } else {
@@ -1288,8 +1341,16 @@ fn confirmation_expiry_keeps_the_existing_latch_without_a_storage_failure() {
                 if before == FaultLatch::EMPTY {
                     assert_ne!(status.levels(0, false), [false, true, true]);
                 }
-                status.capture_input(&mut ui, cap::Input::Back, 10_011, context);
-                status.capture_input(&mut ui, cap::Input::XShort, 10_012, context);
+                assert!(
+                    status
+                        .capture_input(&mut ui, cap::Input::Back, 10_011, context)
+                        .is_none()
+                );
+                assert!(
+                    status
+                        .capture_input(&mut ui, cap::Input::XShort, 10_012, context)
+                        .is_none()
+                );
                 assert_eq!(status.capture_tick(&mut ui, 10_011), None);
                 assert!(
                     status.fault_latch().contains(Fault::Storage),
@@ -1314,10 +1375,10 @@ fn capture_failure_and_timeout_survive_back_and_hidden_completion() {
             panic!()
         };
         if timeout {
-            status.capture_tick(&mut ui, 30_000);
+            assert!(status.capture_tick(&mut ui, 30_000).is_none());
         } else {
-            status.capture_input(&mut ui, cap::Input::Back, 1, context);
-            status.capture_complete(&mut ui, id, &cap::Completion::Failed(cap::UiError::Storage));
+            assert!(status.capture_input(&mut ui, cap::Input::Back, 1, context).is_none());
+            status.capture_complete(&mut ui, id, &cap::Completion::failed(cap::UiError::Storage));
         }
         status.publish(&Probe::new(), &ui);
         assert_eq!(status.levels(0, false), [false, true, true]);
@@ -1345,50 +1406,45 @@ fn operation_timeouts_cannot_overlap_or_clear_fault_on_late_success() {
         status.capture_complete(
             &mut ui,
             id,
-            &cap::Completion::Listed {
-                slots: [if operation == cap::Operation::Reset {
+            &cap::Completion::listed(
+                [if operation == cap::Operation::Reset {
                     cap::Slot::SavedBlocked { generation: 1 }
                 } else {
                     cap::Slot::Saved { generation: 1 }
                 }; 4],
-                identities: [None; 4],
-            },
+                [None; 4],
+            ),
         );
         let action = match operation {
             cap::Operation::Refresh => status.capture_input(&mut ui, cap::Input::XHold, 10, context),
             cap::Operation::Load => status.capture_input(&mut ui, cap::Input::Click, 10, context),
             cap::Operation::Save | cap::Operation::Reset => {
-                status.capture_input(&mut ui, cap::Input::XShort, 9, context);
+                assert!(status.capture_input(&mut ui, cap::Input::XShort, 9, context).is_none());
                 status.capture_input(&mut ui, cap::Input::Click, 10, context)
             }
         };
         assert!(action.is_some());
         let id = ui.pending().unwrap();
-        status.capture_tick(&mut ui, 30_010);
+        assert!(status.capture_tick(&mut ui, 30_010).is_none());
         assert_eq!(ui.screen(), cap::Screen::Error(cap::UiError::Timeout));
         assert_eq!(status.capture_input(&mut ui, cap::Input::Click, 30_011, context), None);
         assert_eq!(ui.pending(), Some(id));
         let completion = match operation {
-            cap::Operation::Refresh => {
-                cap::Completion::Listed {
-                    slots: [cap::Slot::Empty; 4],
-                    identities: [None; 4],
-                }
-            }
-            cap::Operation::Load => cap::Completion::Loaded { pages: 1 },
+            cap::Operation::Refresh => cap::Completion::listed([cap::Slot::Empty; 4], [None; 4]),
+            cap::Operation::Load => cap::Completion::loaded(1),
             cap::Operation::Save => {
-                cap::Completion::Saved {
-                    generation: 2,
-                    identity: names::SavedIdentity {
+                cap::Completion::saved(
+                    2,
+                    names::SavedIdentity {
                         peer: Peer {
                             address: [1; 6],
                             random: true,
                         },
                         name: Payload::new(b"Saved"),
                     },
-                }
+                )
             }
-            cap::Operation::Reset => cap::Completion::Reset,
+            cap::Operation::Reset => cap::Completion::reset(),
         };
         status.capture_complete(&mut ui, id + 1, &completion);
         assert_eq!(ui.pending(), Some(id));
@@ -1421,14 +1477,7 @@ fn empty_slots_and_admission_guards_are_neutral_corrupt_or_unknown_slots_are_red
         let Some(cap::Action::Refresh { id }) = status.capture_input(&mut ui, cap::Input::XHold, 0, ctx) else {
             panic!()
         };
-        status.capture_complete(
-            &mut ui,
-            id,
-            &cap::Completion::Listed {
-                slots: [slot; 4],
-                identities: [None; 4],
-            },
-        );
+        status.capture_complete(&mut ui, id, &cap::Completion::listed([slot; 4], [None; 4]));
         status.publish(&Probe::new(), &ui);
         assert_eq!(
             status.levels(0, false),
@@ -1487,7 +1536,12 @@ fn actual_report_channel_overflow_relatches_after_clear_with_a_saturated_counter
     };
     let mut model = Probe::new();
     while bridge::REPORTS.try_receive().is_ok() {}
-    bridge::STATUS.input(&mut model, Input::Recover, 0);
+    assert_eq!(
+        bridge::STATUS
+            .input(&mut model, Input::Recover, 0)
+            .map(|request| request.action),
+        Some(Action::Scan(true))
+    );
     bridge::DROPPED_REPORTS.store(u32::MAX, Ordering::Relaxed);
     for _ in 0..32 {
         bridge::emit_report(report);
@@ -1496,7 +1550,12 @@ fn actual_report_channel_overflow_relatches_after_clear_with_a_saturated_counter
     bridge::emit_report(report);
     assert_eq!(bridge::STATUS.levels(0, false), [false, true, true]);
     assert_eq!(bridge::DROPPED_REPORTS.load(Ordering::Relaxed), u32::MAX);
-    bridge::STATUS.input(&mut model, Input::Recover, 1);
+    assert_eq!(
+        bridge::STATUS
+            .input(&mut model, Input::Recover, 1)
+            .map(|request| request.action),
+        Some(Action::Scan(true))
+    );
     assert_eq!(bridge::STATUS.levels(0, false), [true, true, false]);
     bridge::emit_report(report);
     assert_eq!(bridge::STATUS.levels(0, false), [false, true, true]);
@@ -1534,15 +1593,20 @@ fn late_storage_failure_after_recovery_is_new_evidence_but_stale_reply_is_ignore
         status.capture_input(&mut ui, cap::Input::Recover, 1, context),
         Some(cap::Action::Recover)
     );
-    status.input(&mut model, Input::Recover, 1);
-    status.capture_complete(&mut ui, id + 1, &cap::Completion::Failed(cap::UiError::Storage));
+    assert_eq!(
+        status
+            .input(&mut model, Input::Recover, 1)
+            .map(|request| request.action),
+        Some(Action::Scan(true))
+    );
+    status.capture_complete(&mut ui, id + 1, &cap::Completion::failed(cap::UiError::Storage));
     status.publish(&model, &ui);
     assert_eq!(
         status.levels(0, false),
         [false, true, false],
         "pending operation keeps its ownership fence"
     );
-    status.capture_complete(&mut ui, id, &cap::Completion::Failed(cap::UiError::Storage));
+    status.capture_complete(&mut ui, id, &cap::Completion::failed(cap::UiError::Storage));
     status.publish(&model, &ui);
     assert_eq!(status.levels(0, false), [false, true, true]);
 }
@@ -1562,7 +1626,12 @@ fn latch_retains_first_and_all_sources_until_recovery() {
             assert!(status.fault_latch().contains(fault));
         }
         assert_eq!(status.fault_latch().bits(), 0x1FF);
-        status.input(&mut model, Input::Recover, 100);
+        assert_eq!(
+            status
+                .input(&mut model, Input::Recover, 100)
+                .map(|request| request.action),
+            Some(Action::Scan(true))
+        );
         assert_eq!(status.fault_latch(), FaultLatch::EMPTY);
         status.record(Fault::Usb);
         status.publish(&model, &cap::CaptureUi::new());
@@ -1576,19 +1645,23 @@ fn latch_retains_first_and_all_sources_until_recovery() {
 fn concurrent_sources_and_activity_cannot_lose_latched_bits_or_first_cause() {
     let status = Status::new();
     std::thread::scope(|scope| {
-        for fault in Fault::ALL {
+        let writers = Fault::ALL.map(|fault| {
             let status = &status;
             scope.spawn(move || {
                 for _ in 0..1000 {
                     status.record(fault);
                 }
-            });
-        }
-        scope.spawn(|| {
+            })
+        });
+        let publisher = scope.spawn(|| {
             for _ in 0..1000 {
                 status.publish(&Probe::new(), &cap::CaptureUi::new());
             }
         });
+        for writer in writers {
+            assert!(writer.join().is_ok(), "fault writer panicked");
+        }
+        assert!(publisher.join().is_ok(), "status publisher panicked");
     });
     let latch = status.fault_latch();
     assert_eq!(latch.bits(), 0x1FF);

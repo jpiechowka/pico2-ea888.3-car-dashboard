@@ -123,13 +123,19 @@ fn explicit_admitted_gap_name_is_retained_after_return_to_scan() {
     let revision = p.request.revision;
     end(&mut p, revision, 5);
     assert_eq!(p.selected_device().unwrap().name(), "Light");
-    p.input(Input::Back, 6);
+    assert_eq!(
+        p.input(Input::Back, 6).map(|request| request.action),
+        Some(Action::Scan(true))
+    );
     p.event(Event::Report {
         revision: p.request.revision,
         report: report(PEER, ReportKind::Connectable, &[2, 1, 6], 7),
     });
     assert_eq!(p.selected_device().unwrap().name(), "Light");
-    p.input(Input::Recover, 8);
+    assert_eq!(
+        p.input(Input::Recover, 8).map(|request| request.action),
+        Some(Action::Scan(true))
+    );
     p.event(Event::Report {
         revision: p.request.revision,
         report: report(PEER, ReportKind::Connectable, &[2, 1, 6], 9),

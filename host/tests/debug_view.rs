@@ -93,13 +93,16 @@ fn literal(
     let mut display = St7789Renderer::new(&mut frame.0);
     let mut row = display.clipped(&Rectangle::new(Point::new(x, y - 7), Size::new(width, 10)));
     row.clear(BLACK).unwrap();
-    Text::new(
-        text,
-        Point::new(x, y),
-        MonoTextStyle::new(dashboard_host_validation::ui::LABEL_FONT, color),
-    )
-    .draw(&mut row)
-    .unwrap();
+    assert_eq!(
+        Text::new(
+            text,
+            Point::new(x, y),
+            MonoTextStyle::new(dashboard_host_validation::ui::LABEL_FONT, color),
+        )
+        .draw(&mut row)
+        .map(|cursor| cursor.y),
+        Ok(y)
+    );
 }
 
 /// Every measured Debug line matches fixed independent text/baselines, including valid zeros and the scanout
@@ -476,8 +479,8 @@ fn remapped_footer_preserves_scanout_qualification_and_recovery_below_fault_rows
     use dashboard_config::{ButtonId, ControlAction, ControlPage};
     let mut map = ControlMap::default();
     let screen = &mut map.screens[ControlPage::Debug.index()];
-    screen.buttons[ButtonId::Y.index()].tap = ControlAction::Dashboard;
-    screen.buttons[ButtonId::A.index()].hold = ControlAction::Logs;
+    screen.buttons[ButtonId::YGp15.index()].tap = ControlAction::Dashboard;
+    screen.buttons[ButtonId::AGp12.index()].hold = ControlAction::Logs;
     let data = measured();
     let mut actual = AlignedFrame::boxed();
     let mut expected = AlignedFrame::boxed();

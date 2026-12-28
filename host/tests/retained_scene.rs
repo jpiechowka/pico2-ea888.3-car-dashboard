@@ -13,6 +13,8 @@
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Retained framebuffer/cache parity against complete renders across timed state, navigation and identity changes.
 
+mod redraw;
+
 use dashboard_host_validation::acquisition::AcquisitionModel;
 use dashboard_host_validation::backlight::Brightness;
 use dashboard_host_validation::dashboard::{DashboardCache, DashboardScene, Overlay};
@@ -29,7 +31,7 @@ fn diagnostic_screens_clear_both_prior_histories_and_logs_hints_preserve_counter
     use dashboard_host_validation::logging_view::LogPage;
     use embassy_sync::blocking_mutex::raw::NoopRawMutex;
     let mut map = dashboard_config::ControlMap::default();
-    map.screens[dashboard_config::ControlPage::Debug.index()].buttons[dashboard_config::ButtonId::A.index()].hold =
+    map.screens[dashboard_config::ControlPage::Debug.index()].buttons[dashboard_config::ButtonId::AGp12.index()].hold =
         dashboard_config::ControlAction::Logs;
     let logs = LogStore::<NoopRawMutex>::new();
     logs.push(Level::Fault, 1, format_args!("separate latest fault"));
@@ -111,7 +113,7 @@ fn diagnostic_screens_clear_both_prior_histories_and_logs_hints_preserve_counter
 #[test]
 fn extreme_cell_text_cannot_overwrite_a_neighbor_or_leave_old_glyphs() {
     let mut model = AcquisitionModel::demo();
-    model.ingest_batch([-12345.5, 90.0, 95.0, 80.0, 30.0, 750.0, 13.8, 1.0], 0);
+    assert!(model.ingest_batch([-12345.5, 90.0, 95.0, 80.0, 30.0, 750.0, 13.8, 1.0], 0));
     let snapshot = model.snapshot();
     let scene = DashboardScene {
         readings: None,
@@ -136,8 +138,8 @@ fn extreme_cell_text_cannot_overwrite_a_neighbor_or_leave_old_glyphs() {
         }
     }
     // Reuse the actual pixels, then shorten both current and maximum text.
-    model.ingest_batch([0.0, 90.0, 95.0, 80.0, 30.0, 750.0, 13.8, 1.0], 1);
-    model.reset_statistics(1);
+    assert!(model.ingest_batch([0.0, 90.0, 95.0, 80.0, 30.0, 750.0, 13.8, 1.0], 1));
+    assert!(model.reset_statistics(1));
     let shortened = model.snapshot();
     let scene = DashboardScene {
         readings: None,
@@ -159,7 +161,7 @@ fn retained_peak_and_trend_expire_without_a_new_snapshot() {
     let mut model = AcquisitionModel::demo();
     for sample in 0..30 {
         let oil = 90.0 + sample as f32;
-        model.ingest_batch([1.0, oil, 95.0, 80.0, 30.0, 750.0, 13.8, 1.0], sample * 200);
+        assert!(model.ingest_batch([1.0, oil, 95.0, 80.0, 30.0, 750.0, 13.8, 1.0], sample * 200));
     }
     let snapshot = model.snapshot();
     let mut scene = DashboardScene {
@@ -181,7 +183,8 @@ fn retained_peak_and_trend_expire_without_a_new_snapshot() {
     let mut cache = DashboardCache::new();
     let mut retained = AlignedFrame::boxed();
     let mut reference = AlignedFrame::boxed();
-    cache.draw(&mut St7789Renderer::new(&mut retained.0), 0, &scene);
+    let redraw = cache.draw(&mut St7789Renderer::new(&mut retained.0), 0, &scene);
+    redraw::check(redraw, &scene);
     for now in [6550, 7801] {
         scene.now_ms = now;
         let redraw = cache.draw(&mut St7789Renderer::new(&mut retained.0), 0, &scene);
@@ -195,7 +198,7 @@ fn retained_peak_and_trend_expire_without_a_new_snapshot() {
 #[test]
 fn each_buffer_retains_exact_visible_values_and_ignores_hidden_precision() {
     let mut model = AcquisitionModel::demo();
-    model.ingest_batch([1.0001, 90.0, 95.0, 80.0, 30.0, 750.0, 13.8, 1.0], 0);
+    assert!(model.ingest_batch([1.0001, 90.0, 95.0, 80.0, 30.0, 750.0, 13.8, 1.0], 0));
     let first = model.snapshot();
     let mut scene = DashboardScene {
         readings: None,
@@ -217,7 +220,7 @@ fn each_buffer_retains_exact_visible_values_and_ignores_hidden_precision() {
         assert_eq!(cache.prepare(buffer, &scene).cells, 0);
     }
     // Only boost changes here; its two unit strings and peak stay identical.
-    model.ingest_batch(
+    assert!(model.ingest_batch(
         [
             1.0002,
             f32::NAN,
@@ -229,7 +232,7 @@ fn each_buffer_retains_exact_visible_values_and_ignores_hidden_precision() {
             f32::NAN,
         ],
         1,
-    );
+    ));
     let next = model.snapshot();
     scene.measurements = &next;
     scene.now_ms = 1;
@@ -255,7 +258,7 @@ fn alternating_retained_frames_and_partial_panel_equal_full_redraw_after_every_c
         let now = step * 100;
         if step % 3 == 0 {
             let wave = (step % 30) as f32;
-            model.ingest_batch(
+            assert!(model.ingest_batch(
                 [
                     wave / 12.0,
                     -15.0 + wave * 5.0,
@@ -267,10 +270,10 @@ fn alternating_retained_frames_and_partial_panel_equal_full_redraw_after_every_c
                     (10.0 + wave / 3.0) / 14.7,
                 ],
                 now,
-            );
+            ));
         }
         if step == 121 {
-            model.reset_statistics(1);
+            assert!(model.reset_statistics(1));
         }
         let snapshot = model.snapshot();
         let overlay = match step % 37 {
@@ -316,7 +319,8 @@ fn alternating_retained_frames_and_partial_panel_equal_full_redraw_after_every_c
             frames[buffer].0.fill(0x5A);
             cache.invalidate(buffer);
         }
-        cache.draw(&mut St7789Renderer::new(&mut frames[buffer].0), buffer, &scene);
+        let redraw = cache.draw(&mut St7789Renderer::new(&mut frames[buffer].0), buffer, &scene);
+        redraw::check(redraw, &scene);
         scene.draw_full(&mut St7789Renderer::new(&mut reference.0));
         assert!(frames[buffer].0 == reference.0, "retained scene step {step}");
         let plan = DamagePlan::between(&panel.0, &frames[buffer].0);
@@ -336,7 +340,7 @@ fn public_untracked_snapshots_force_each_physical_buffer_dirty() {
     use dashboard_host_validation::samples::{DataMode, Quality, SampleMeta, Source};
     use dashboard_host_validation::sensor_state::{PeakMode, SensorState};
     let mut sensor = SensorState::new();
-    sensor.ingest(90.0, 0, PeakMode::Maximum);
+    assert!(sensor.ingest(90.0, 0, PeakMode::Maximum));
     let mut snapshot = DashboardSnapshot::EMPTY;
     snapshot.mode = DataMode::Demo;
     snapshot.sensors = [sensor.snapshot(); 8];
@@ -388,16 +392,16 @@ fn identities_cover_independent_histories_channel_reassignment_and_config_republ
     let changed_config = view_config::validate(original).unwrap();
     let mut a = AcquisitionModel::demo_configured(&first_config);
     let mut b = AcquisitionModel::demo_configured(&first_config);
-    a.ingest_batch([1.0, 70.0, 95.0, 80.0, 30.0, 750.0, 13.8, 1.0], 0);
-    b.ingest_batch([1.0, 80.0, 95.0, 80.0, 30.0, 750.0, 13.8, 1.0], 0);
-    a.ingest_batch([1.0, 90.0, 95.0, 80.0, 30.0, 750.0, 13.8, 1.0], 2000);
-    b.ingest_batch([1.0, 90.0, 95.0, 80.0, 30.0, 750.0, 13.8, 1.0], 2000);
+    assert!(a.ingest_batch([1.0, 70.0, 95.0, 80.0, 30.0, 750.0, 13.8, 1.0], 0));
+    assert!(b.ingest_batch([1.0, 80.0, 95.0, 80.0, 30.0, 750.0, 13.8, 1.0], 0));
+    assert!(a.ingest_batch([1.0, 90.0, 95.0, 80.0, 30.0, 750.0, 13.8, 1.0], 2000));
+    assert!(b.ingest_batch([1.0, 90.0, 95.0, 80.0, 30.0, 750.0, 13.8, 1.0], 2000));
     let first = a.snapshot();
     let second = b.snapshot();
     let mut reassigned = second;
     reassigned.sensors.swap(1, 2);
-    a.reset_statistics(1);
-    a.ingest_batch([1.0, 90.0, 95.0, 80.0, 30.0, 750.0, 13.8, 1.0], 4000);
+    assert!(a.reset_statistics(1));
+    assert!(a.ingest_batch([1.0, 90.0, 95.0, 80.0, 30.0, 750.0, 13.8, 1.0], 4000));
     let reset = a.snapshot();
     let mut cache = DashboardCache::new();
     let mut frames = [AlignedFrame::boxed(), AlignedFrame::boxed()];
@@ -425,7 +429,8 @@ fn identities_cover_independent_histories_channel_reassignment_and_config_republ
         };
         scene.draw_full(&mut St7789Renderer::new(&mut reference.0));
         for (buffer, frame) in frames.iter_mut().enumerate() {
-            cache.draw(&mut St7789Renderer::new(&mut frame.0), buffer, &scene);
+            let redraw = cache.draw(&mut St7789Renderer::new(&mut frame.0), buffer, &scene);
+            redraw::check(redraw, &scene);
             assert!(frame.0 == reference.0);
             assert_eq!(cache.prepare(buffer, &scene).cells, 0);
         }

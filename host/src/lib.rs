@@ -12,6 +12,7 @@
 #![doc(test(attr(deny(warnings))))]
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Host checks against the production firmware's hardware-independent modules.
+//!
 //! This crate is deliberately outside the embedded Cargo workspace.
 //!
 //! A framebuffer cannot be reused after its lease moves into a DMA request:
@@ -43,6 +44,16 @@ pub use display::framebuffer as renderer;
 pub use renderer::FRAME_BYTES;
 
 /// Heap-ownable wrapper around the production aligned 153600-byte RGB565 frame.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_host_validation::AlignedFrame;
+///
+/// let frame = AlignedFrame::boxed();
+/// assert_eq!(frame.pixel(319, 239), 0);
+/// ```
+#[derive(Debug)]
 pub struct AlignedFrame(
     /// Raw panel-order bytes; geometry comes from the renderer using the buffer.
     pub renderer::FrameBuffer,
@@ -51,18 +62,48 @@ pub struct AlignedFrame(
 impl AlignedFrame {
     /// Returns a zeroed production framebuffer on the host heap; allocation
     /// failure follows the standard allocator's failure behavior.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_host_validation::AlignedFrame;
+    ///
+    /// let frame = AlignedFrame::boxed();
+    /// assert_eq!(frame.pixel(0, 0), 0);
+    /// ```
+    #[inline]
+    #[must_use = "retain the allocated pixels for rendering"]
     pub fn boxed() -> Box<Self> { Box::new(Self(renderer::FrameBuffer::new())) }
 
     /// Returns packed RGB565 at landscape pixel (`x`, `y`) using 320-pixel stride.
-    /// Callers require `x < 320`, `y < 240`; this helper does not validate axes
-    /// independently and panics if the resulting byte index is out of bounds
-    /// or checked arithmetic overflows. Portrait callers must use their stride.
+    ///
+    /// Callers use `x < 320`, `y < 240`. As before, only the linear offset is checked,
+    /// so (320, 0) aliases (0, 1). Portrait callers must use their own stride.
+    ///
+    /// # Panics
+    ///
+    /// A linear offset outside the frame, including arithmetic overflow, cannot
+    /// identify a complete pixel.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_host_validation::AlignedFrame;
+    /// let mut frame = AlignedFrame::boxed();
+    /// frame.0[0] = 0x12;
+    /// frame.0[1] = 0x34;
+    /// assert_eq!(frame.pixel(0, 0), 0x1234, "panel byte order");
+    /// ```
+    #[inline]
+    #[must_use = "reading a pixel does not modify the framebuffer"]
     pub fn pixel(
         &self,
         x: usize,
         y: usize,
     ) -> u16 {
-        let index = (y * 320 + x) * 2;
-        u16::from_be_bytes([self.0[index], self.0[index + 1]])
+        let offset = y.saturating_mul(320).saturating_add(x).saturating_mul(2);
+        let (_, tail) = self.0.split_at(offset);
+        let (pixel, _) = tail.split_at(2);
+        pixel.iter().fold(0_u16, |word, byte| (word << 8_u8) | u16::from(*byte))
     }
 }

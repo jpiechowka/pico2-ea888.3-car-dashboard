@@ -217,7 +217,7 @@ fn off_requires_visible_feedback_then_its_own_clear_completion() {
         } else {
             light.frame_completed(clear, visible + 12_000);
             assert_eq!(light.compare(), 0);
-            light.encoder(Page::Dashboard, 0, 1, visible + 12_001);
+            assert!(light.encoder(Page::Dashboard, 0, 1, visible + 12_001).press_applied);
             light.frame_completed(clear, visible + 12_002);
             assert_eq!(light.compare(), 10000);
         }

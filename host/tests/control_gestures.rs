@@ -35,8 +35,8 @@ fn page_change_release_bounce_cannot_rearm_old_screen_ordinary_key() { page_chan
 fn page_change_preserves_pending_release_qualification_before_a_debounced_press() {
     let map = ControlMap::default();
     let mut g = ControlGestures::new();
-    trace(&mut g, &map, Page::Dashboard, &[(0, RELEASED), (100, A)]);
-    trace(
+    assert_quiet_trace(&mut g, &map, Page::Dashboard, &[(0, RELEASED), (100, A)]);
+    assert_quiet_trace(
         &mut g,
         &map,
         Page::Debug,
@@ -58,9 +58,9 @@ fn page_change_bounce_trace(
     let map = ControlMap::default();
     let mut g = ControlGestures::new();
     if boot_held {
-        g.update(&map, Page::Dashboard, levels, 0);
+        assert!(g.update(&map, Page::Dashboard, levels, 0).actions.is_empty());
     } else {
-        trace(
+        assert_quiet_trace(
             &mut g,
             &map,
             Page::Dashboard,
@@ -85,13 +85,34 @@ fn page_change_bounce_trace(
             "a 10 ms released bounce must not arm recovery"
         );
     }
-    trace(&mut g, &map, Page::Debug, &[(2300, levels), (2350, levels)]);
+    assert_quiet_trace(&mut g, &map, Page::Debug, &[(2300, levels), (2350, levels)]);
     let threshold = if boot_held { 4300 } else { 3100 };
     let batch = g.update(&map, Page::Debug, levels, threshold);
     if boot_held {
         assert!(batch.recovery.is_some());
     } else {
         assert_eq!(batch.actions[0].action, Action::BrightnessDown);
+    }
+}
+
+/// Feed timestamped `samples` in milliseconds to `gestures` with the fixed
+/// `map` and `page`. Debounce and arming may advance without dispatch.
+///
+/// # Panics
+///
+/// Fail if any sampled button dispatches an action or enters recovery.
+fn assert_quiet_trace(
+    gestures: &mut ControlGestures,
+    map: &ControlMap,
+    page: Page,
+    samples: &[(u64, [bool; 4])],
+) {
+    for &(now, levels) in samples {
+        let batch = gestures.update(map, page, levels, now);
+        assert!(
+            batch.actions.is_empty() && batch.recovery.is_none(),
+            "unexpected dispatch at {now} ms: {batch:?}"
+        );
     }
 }
 
@@ -167,11 +188,11 @@ fn every_compatible_action_is_dispatched_for_tap_and_hold() {
                 map.screens[page.index()].buttons[0].tap = if hold { Action::None } else { action };
                 map.screens[page.index()].buttons[0].hold = if hold { action } else { Action::None };
                 let mut g = ControlGestures::new();
-                trace(&mut g, &map, page, &[(0, RELEASED), (100, A), (150, A)]);
+                assert_quiet_trace(&mut g, &map, page, &[(0, RELEASED), (100, A), (150, A)]);
                 let batch = if hold {
                     g.update(&map, page, A, 900)
                 } else {
-                    g.update(&map, page, RELEASED, 200);
+                    assert!(g.update(&map, page, RELEASED, 200).actions.is_empty());
                     g.update(&map, page, RELEASED, 250)
                 };
                 if action == Action::None {
@@ -225,7 +246,7 @@ fn candidate_bounce_same_timestamp_and_regression_do_not_advance_gestures() {
 fn release_before_threshold_debounced_after_threshold_remains_a_tap() {
     let map = ControlMap::default();
     let mut g = ControlGestures::new();
-    trace(
+    assert_quiet_trace(
         &mut g,
         &map,
         Page::Dashboard,
@@ -244,7 +265,7 @@ fn recovery_overrides_simultaneous_units_reset_and_disarms_other_held_keys() {
     map.screens[0].buttons[3].hold = Action::Logs; // raw corruption cannot replace recovery
     let levels = [true, true, false, true];
     let mut g = ControlGestures::new();
-    trace(
+    assert_quiet_trace(
         &mut g,
         &map,
         Page::Dashboard,
@@ -264,8 +285,8 @@ fn recovery_overrides_simultaneous_units_reset_and_disarms_other_held_keys() {
     ) {
         assert!(batch.actions.is_empty() && batch.recovery.is_none());
     }
-    g.update(&map, Page::Dashboard, A, 2400);
-    g.update(&map, Page::Dashboard, A, 2450);
+    assert!(g.update(&map, Page::Dashboard, A, 2400).actions.is_empty());
+    assert!(g.update(&map, Page::Dashboard, A, 2450).actions.is_empty());
     assert_eq!(
         g.update(&map, Page::Dashboard, A, 3200).actions[0].action,
         Action::ToggleBoostUnits
@@ -289,7 +310,7 @@ fn transition_wins_in_button_order_and_self_navigation_keeps_other_actions() {
         };
         let levels = [true, true, true, false];
         let mut g = ControlGestures::new();
-        trace(
+        assert_quiet_trace(
             &mut g,
             &map,
             Page::Dashboard,
@@ -314,7 +335,7 @@ fn transition_wins_in_button_order_and_self_navigation_keeps_other_actions() {
 fn page_changes_cancel_old_releases_and_held_keys_until_release() {
     let map = ControlMap::default();
     let mut g = ControlGestures::new();
-    trace(&mut g, &map, Page::Dashboard, &[(0, RELEASED), (100, A), (150, A)]);
+    assert_quiet_trace(&mut g, &map, Page::Dashboard, &[(0, RELEASED), (100, A), (150, A)]);
     for batch in trace(
         &mut g,
         &map,
@@ -323,7 +344,7 @@ fn page_changes_cancel_old_releases_and_held_keys_until_release() {
     ) {
         assert!(batch.actions.is_empty());
     }
-    trace(&mut g, &map, Page::Debug, &[(5200, A), (5250, A)]);
+    assert_quiet_trace(&mut g, &map, Page::Debug, &[(5200, A), (5250, A)]);
     assert_eq!(
         g.update(&map, Page::Debug, A, 6000).actions[0].action,
         Action::BrightnessDown
@@ -339,7 +360,7 @@ fn invalid_hold_bounds_saturate_and_microsecond_overflow_fails_closed() {
             ..ControlMap::default()
         };
         let mut g = ControlGestures::new();
-        trace(&mut g, &map, Page::Dashboard, &[(0, RELEASED), (100, A), (150, A)]);
+        assert_quiet_trace(&mut g, &map, Page::Dashboard, &[(0, RELEASED), (100, A), (150, A)]);
         assert!(
             g.update(&map, Page::Dashboard, A, 100 + threshold - 1)
                 .actions
@@ -353,7 +374,7 @@ fn invalid_hold_bounds_saturate_and_microsecond_overflow_fails_closed() {
     let map = ControlMap::default();
     let mut g = ControlGestures::new();
     let start = u64::MAX - 3000;
-    trace(
+    assert_quiet_trace(
         &mut g,
         &map,
         Page::Dashboard,
@@ -372,7 +393,7 @@ fn recovery_wins_over_navigation_and_cancels_an_unfired_held_tap_on_dashboard() 
     map.screens[0].buttons[1].hold = Action::None;
     let levels = [true, true, false, true];
     let mut g = ControlGestures::new();
-    trace(
+    assert_quiet_trace(
         &mut g,
         &map,
         Page::Dashboard,
@@ -395,7 +416,7 @@ fn a_returned_transition_immediately_cancels_other_old_page_releases() {
     map.screens[0].buttons[1].hold = Action::None;
     let levels = [true, true, false, false];
     let mut g = ControlGestures::new();
-    trace(
+    assert_quiet_trace(
         &mut g,
         &map,
         Page::Dashboard,
@@ -424,8 +445,8 @@ fn tap_and_hold_use_first_observation_and_stable_debounce() {
     assert_eq!(tap.actions[0].action, Action::ToggleBoostUnits);
     assert_eq!(tap.actions[0].observation.observed_us, 100_000);
     assert_eq!(tap.actions[0].observation.accepted_us, 250_000);
-    g.update(&map, Page::Dashboard, A, 300);
-    g.update(&map, Page::Dashboard, A, 350);
+    assert!(g.update(&map, Page::Dashboard, A, 300).actions.is_empty());
+    assert!(g.update(&map, Page::Dashboard, A, 350).actions.is_empty());
     assert!(g.update(&map, Page::Dashboard, A, 1099).actions.is_empty());
     let hold = g.update(&map, Page::Dashboard, A, 1100);
     assert_eq!(hold.actions[0].action, Action::PreviousView);
@@ -450,10 +471,10 @@ fn held_boot_and_reset_require_stable_release_before_recovery() {
     ] {
         assert!(g.update(&map, Page::Dashboard, levels, t).recovery.is_none());
     }
-    g.update(&map, Page::Dashboard, RELEASED, 6100);
-    g.update(&map, Page::Dashboard, RELEASED, 6150);
-    g.update(&map, Page::Dashboard, Y, 6200);
-    g.update(&map, Page::Dashboard, Y, 6250);
+    assert!(g.update(&map, Page::Dashboard, RELEASED, 6100).actions.is_empty());
+    assert!(g.update(&map, Page::Dashboard, RELEASED, 6150).actions.is_empty());
+    assert!(g.update(&map, Page::Dashboard, Y, 6200).actions.is_empty());
+    assert!(g.update(&map, Page::Dashboard, Y, 6250).actions.is_empty());
     assert!(g.update(&map, Page::Dashboard, Y, 8199).recovery.is_none());
     assert!(g.update(&map, Page::Dashboard, Y, 8200).recovery.is_some());
     g.reset();

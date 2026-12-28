@@ -65,7 +65,7 @@ fn every_banner_split_and_binary_tail_preserves_the_exact_boundary() {
         let mut boot = Bootstrap::new(0);
         enter(&mut boot);
         let tx = command(&mut boot, 54, b"AT+Q\r\n");
-        boot.tx_completed(tx.token, 55).unwrap();
+        assert_eq!(boot.tx_completed(tx.token, 55).unwrap(), Event::None);
         let binary = [0, 0, 7, 0xE8, 3, 0x41, 5, 135, 0, 0, 0, 0];
         let mut got = Vec::new();
         let mut boundaries = 0;
@@ -93,12 +93,13 @@ fn quiet_input_guard_is_bounded_and_never_establishes_a_record_boundary() {
     }
     assert_eq!(boot.receive(b'x', 49), Ok(Event::None));
     assert!(boot.poll(98).unwrap().is_none());
-    command(&mut boot, 99, b"+++");
+    let first = command(&mut boot, 99, b"+++");
+    assert_eq!(boot.tx_completed(first.token, 100), Ok(Event::None));
     assert_ne!(boot.status(), Status::Online);
 
     let mut busy = Bootstrap::new(0);
     for now in 0..=1000 {
-        busy.receive(b'x', now).unwrap();
+        assert_eq!(busy.receive(b'x', now).unwrap(), Event::None);
         assert!(busy.poll(now).unwrap().is_none());
     }
     assert_eq!(busy.poll(1001), Err(Error::QuietTimeout));
@@ -120,12 +121,12 @@ fn transmit_and_reply_timeouts_have_fixed_inclusive_deadlines() {
 
     let mut boot = Bootstrap::new(0);
     let tx = command(&mut boot, 50, b"+++");
-    boot.tx_completed(tx.token, 51).unwrap();
+    assert_eq!(boot.tx_completed(tx.token, 51).unwrap(), Event::None);
     for (i, &byte) in SETTING.iter().enumerate() {
         if i + 1 == SETTING.len() {
             assert_eq!(boot.receive(byte, 551), Err(Error::ReplyTimeout));
         } else {
-            boot.receive(byte, 60 + i as u64 * 20).unwrap();
+            assert_eq!(boot.receive(byte, 60 + i as u64 * 20).unwrap(), Event::None);
         }
     }
 }
@@ -136,8 +137,8 @@ fn every_changed_reply_byte_and_extra_response_fail_closed() {
     for position in 0..SETTING.len() {
         let mut boot = Bootstrap::new(0);
         let tx = command(&mut boot, 50, b"+++");
-        boot.tx_completed(tx.token, 51).unwrap();
-        reply(&mut boot, &SETTING[..position], 52);
+        assert_eq!(boot.tx_completed(tx.token, 51).unwrap(), Event::None);
+        assert_eq!(reply(&mut boot, &SETTING[..position], 52), Event::None);
         assert_eq!(boot.receive(SETTING[position] ^ 1, 52), Err(Error::UnexpectedReply));
         assert!(boot.poll(1000).is_err());
     }
@@ -154,7 +155,8 @@ fn delayed_uart_ack_cannot_be_replaced_by_a_complete_response() {
     assert_eq!(reply(&mut boot, SETTING, 51), Event::None);
     assert!(boot.poll(51).unwrap().is_none());
     assert_eq!(boot.tx_completed(tx.token, 52), Ok(Event::None));
-    command(&mut boot, 52, b"AT\r\n");
+    let second = command(&mut boot, 52, b"AT\r\n");
+    assert_ne!(second.token, tx.token);
     assert_eq!(boot.tx_completed(tx.token, 10_000), Err(Error::StaleTx));
     assert!(boot.poll(52).unwrap().is_none());
 }
@@ -195,12 +197,12 @@ fn old_partial_banner_is_not_reused_after_loss() {
     for at in 1..SETTING.len() {
         let mut boot = Bootstrap::new(0);
         let tx = command(&mut boot, 50, b"+++");
-        boot.tx_completed(tx.token, 51).unwrap();
-        reply(&mut boot, &SETTING[..at], 52);
+        assert_eq!(boot.tx_completed(tx.token, 51).unwrap(), Event::None);
+        assert_eq!(reply(&mut boot, &SETTING[..at], 52), Event::None);
         boot.fault(Error::ReceiveLoss);
         boot.restart_after_discard(100).unwrap();
         let tx = command(&mut boot, 150, b"+++");
-        boot.tx_completed(tx.token, 151).unwrap();
+        assert_eq!(boot.tx_completed(tx.token, 151).unwrap(), Event::None);
         // Even a suffix starting in 'E' eventually disagrees with the full banner.
         let mut result = Ok(Event::None);
         for &byte in SETTING[at..].iter().chain(b"\0") {

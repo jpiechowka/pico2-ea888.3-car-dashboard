@@ -24,7 +24,10 @@ fn probe(peer: Peer) -> Probe {
     let mut p = Probe::new();
     p.catalog
         .observe(Advertisement::new(peer, ReportKind::Connectable, -44, &[], 1));
-    p.input(Input::Click, 2);
+    assert_eq!(
+        p.input(Input::Click, 2).map(|request| request.action),
+        Some(Action::Inspect(peer))
+    );
     p
 }
 /// Returns the common explicitly selected public-address peer fixture.

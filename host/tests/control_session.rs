@@ -67,7 +67,7 @@ fn apply_action(
     let mut b = ControlBatch::default();
     b.actions
         .push(ControlEvent {
-            button: ButtonId::A,
+            button: ButtonId::AGp12,
             action,
             observation: Observation::new(now * 1000, now * 1000).unwrap(),
         })
@@ -86,9 +86,13 @@ fn apply_action(
 fn brightness_recovery_and_round_trip() {
     let c = config();
     let mut s = ControlSession::new(&c, FpsMode::Off, false);
-    apply_action(&mut s, &c, ControlAction::CycleBrightness, 100);
+    assert!(
+        apply_action(&mut s, &c, ControlAction::CycleBrightness, 100)
+            .observations
+            .is_some()
+    );
     assert_eq!(s.backlight().compare(), 5000);
-    apply_action(&mut s, &c, ControlAction::NextScreen, 200);
+    assert!(apply_action(&mut s, &c, ControlAction::NextScreen, 200).page_changed);
     assert_eq!(s.page(), Page::Debug);
     let b = ControlBatch {
         recovery: Observation::new(300000, 300000),
@@ -207,19 +211,22 @@ fn matrix_setup(
         logs.push(dashboard_core::logging::Level::Info, i, format_args!("entry"));
     }
     if page != Page::Dashboard {
-        apply_action(
-            s,
-            c,
-            if page == Page::Debug {
-                ControlAction::Debug
-            } else {
-                ControlAction::Logs
-            },
-            0,
+        assert!(
+            apply_action(
+                s,
+                c,
+                if page == Page::Debug {
+                    ControlAction::Debug
+                } else {
+                    ControlAction::Logs
+                },
+                0,
+            )
+            .page_changed
         );
     }
     if page == Page::Debug {
-        s.backlight_mut().encoder(Page::Debug, -1, 0, 0);
+        assert!(s.backlight_mut().encoder(Page::Debug, -1, 0, 0).motion_applied);
         assert_eq!(s.backlight().compare(), 9725);
     }
     if page == Page::Logs {
@@ -228,7 +235,11 @@ fn matrix_setup(
             motion: Some(observation(0, 1)),
             ..Default::default()
         };
-        s.apply(c, &ControlMap::default(), ControlBatch::default(), e, &logs, 0);
+        assert!(
+            s.apply(c, &ControlMap::default(), ControlBatch::default(), e, &logs, 0)
+                .observations
+                .is_some()
+        );
         assert_eq!(s.log_anchor(), Some(28));
     }
     assert!(s.popup().is_none());
@@ -396,7 +407,7 @@ fn all_compatible_actions_and_invalid_page_pairs() {
             let mut b = ControlBatch::default();
             b.actions
                 .push(ControlEvent {
-                    button: ButtonId::A,
+                    button: ButtonId::AGp12,
                     action,
                     observation: observation(2_000_000, 1),
                 })
@@ -432,17 +443,25 @@ fn default_dashboard_actions_and_view_preservation() {
 fn debug_defaults_saturate_and_toggle() {
     let c = config();
     let mut s = ControlSession::new(&c, FpsMode::Off, false);
-    apply_action(&mut s, &c, ControlAction::Debug, 1);
+    assert!(apply_action(&mut s, &c, ControlAction::Debug, 1).page_changed);
     assert_eq!(apply_action(&mut s, &c, ControlAction::BrightnessUp, 2).ignored, 1);
     assert_eq!(apply_action(&mut s, &c, ControlAction::BrightnessDown, 3).ignored, 0);
     assert_eq!(
         s.backlight().brightness(),
         dashboard_core::backlight::Brightness::Percent(95)
     );
-    apply_action(&mut s, &c, ControlAction::ToggleBacklight, 4);
+    assert!(
+        apply_action(&mut s, &c, ControlAction::ToggleBacklight, 4)
+            .observations
+            .is_some()
+    );
     s.expire_feedback(1504);
     assert_eq!(s.backlight().compare(), 0);
-    apply_action(&mut s, &c, ControlAction::ToggleBacklight, 1505);
+    assert!(
+        apply_action(&mut s, &c, ControlAction::ToggleBacklight, 1505)
+            .observations
+            .is_some()
+    );
     assert_ne!(s.backlight().compare(), 0);
 }
 /// Log actions ignore empty/no-op requests and move through actual sequence IDs before restoring live mode.
@@ -451,12 +470,12 @@ fn logs_actions_use_actual_history() {
     let c = config();
     let mut s = ControlSession::new(&c, FpsMode::Off, false);
     let logs = LogStore::<NoopRawMutex>::new();
-    apply_action(&mut s, &c, ControlAction::Logs, 0);
+    assert!(apply_action(&mut s, &c, ControlAction::Logs, 0).page_changed);
     let action = |s: &mut ControlSession, a, t| {
         let mut b = ControlBatch::default();
         b.actions
             .push(ControlEvent {
-                button: ButtonId::A,
+                button: ButtonId::AGp12,
                 action: a,
                 observation: observation(t, 1),
             })
@@ -470,11 +489,11 @@ fn logs_actions_use_actual_history() {
     }
     assert_eq!(action(&mut s, ControlAction::ScrollOlder, 2).ignored, 0);
     let anchor = s.log_anchor().unwrap();
-    action(&mut s, ControlAction::ScrollOlder, 3);
+    assert!(action(&mut s, ControlAction::ScrollOlder, 3).observations.is_some());
     assert_eq!(s.log_anchor(), Some(anchor - 1));
-    action(&mut s, ControlAction::ScrollNewer, 4);
+    assert!(action(&mut s, ControlAction::ScrollNewer, 4).observations.is_some());
     assert_eq!(s.log_anchor(), Some(anchor));
-    action(&mut s, ControlAction::LogsLive, 5);
+    assert!(action(&mut s, ControlAction::LogsLive, 5).observations.is_some());
     assert!(s.log_anchor().is_none());
     assert_eq!(action(&mut s, ControlAction::LogsLive, 6).ignored, 1);
 }
@@ -489,7 +508,7 @@ fn custom_click_transition_wins_over_motion_and_buttons() {
     let mut b = ControlBatch::default();
     b.actions
         .push(ControlEvent {
-            button: ButtonId::A,
+            button: ButtonId::AGp12,
             action: ControlAction::ToggleBoostUnits,
             observation: observation(1, 1),
         })
@@ -514,7 +533,10 @@ fn raw_button_order_and_self_navigation() {
     let c = config();
     let mut s = ControlSession::new(&c, FpsMode::Off, false);
     let mut b = ControlBatch::default();
-    for (button, action) in [(ButtonId::Y, ControlAction::Logs), (ButtonId::A, ControlAction::Debug)] {
+    for (button, action) in [
+        (ButtonId::YGp15, ControlAction::Logs),
+        (ButtonId::AGp12, ControlAction::Debug),
+    ] {
         b.actions
             .push(ControlEvent {
                 button,
@@ -535,8 +557,8 @@ fn raw_button_order_and_self_navigation() {
     assert_eq!(result.ignored, 1);
     let mut b = ControlBatch::default();
     for (button, action) in [
-        (ButtonId::A, ControlAction::Debug),
-        (ButtonId::B, ControlAction::BrightnessDown),
+        (ButtonId::AGp12, ControlAction::Debug),
+        (ButtonId::BGp13, ControlAction::BrightnessDown),
     ] {
         b.actions
             .push(ControlEvent {
@@ -618,7 +640,7 @@ fn malformed_observations_overflow_and_time_regression_have_no_effect() {
     let mut b = ControlBatch::default();
     b.actions
         .push(ControlEvent {
-            button: ButtonId::A,
+            button: ButtonId::AGp12,
             action: ControlAction::CycleFps,
             observation: Observation {
                 observed_us: 2,
@@ -643,7 +665,7 @@ fn malformed_observations_overflow_and_time_regression_have_no_effect() {
     let mut b = ControlBatch::default();
     b.actions
         .push(ControlEvent {
-            button: ButtonId::A,
+            button: ButtonId::AGp12,
             action: ControlAction::CycleFps,
             observation: observation(1, u32::MAX),
         })
@@ -662,13 +684,21 @@ fn malformed_observations_overflow_and_time_regression_have_no_effect() {
 fn ordinary_feedback_interrupts_pending_off_and_ack_off_dashboard_is_quiet() {
     let c = config();
     let mut s = ControlSession::new(&c, FpsMode::Off, false);
-    apply_action(&mut s, &c, ControlAction::CycleBrightness, 1);
-    apply_action(&mut s, &c, ControlAction::CycleBrightness, 2);
+    assert!(
+        apply_action(&mut s, &c, ControlAction::CycleBrightness, 1)
+            .observations
+            .is_some()
+    );
+    assert!(
+        apply_action(&mut s, &c, ControlAction::CycleBrightness, 2)
+            .observations
+            .is_some()
+    );
     assert_eq!(s.backlight().brightness(), dashboard_core::backlight::Brightness::Off);
-    apply_action(&mut s, &c, ControlAction::CycleFps, 3);
+    assert!(apply_action(&mut s, &c, ControlAction::CycleFps, 3).fps_changed);
     assert_eq!(s.backlight().compare(), 5000);
-    apply_action(&mut s, &c, ControlAction::ResetStatistics, 4);
-    apply_action(&mut s, &c, ControlAction::Debug, 5);
+    assert!(apply_action(&mut s, &c, ControlAction::ResetStatistics, 4).reset_requested);
+    assert!(apply_action(&mut s, &c, ControlAction::Debug, 5).page_changed);
     s.statistics_acknowledged(6);
     assert!(s.popup().is_none());
 }
@@ -687,25 +717,28 @@ fn recovery_cancels_all_shutdown_phases_on_every_screen_and_retains_preferences(
         for phase in 0..7 {
             let c = multi_config();
             let mut s = ControlSession::new(&c, FpsMode::Combined, true);
-            apply_action(&mut s, &c, ControlAction::NextView, 0);
+            assert!(apply_action(&mut s, &c, ControlAction::NextView, 0).view_changed);
             if page != Page::Dashboard {
-                apply_action(
-                    &mut s,
-                    &c,
-                    if page == Page::Debug {
-                        ControlAction::Debug
-                    } else {
-                        ControlAction::Logs
-                    },
-                    0,
+                assert!(
+                    apply_action(
+                        &mut s,
+                        &c,
+                        if page == Page::Debug {
+                            ControlAction::Debug
+                        } else {
+                            ControlAction::Logs
+                        },
+                        0,
+                    )
+                    .page_changed
                 );
             }
             // Existing frame owner may complete a shutdown independently of the UI page.
             if phase > 0 {
-                s.backlight_mut().encoder(Page::Dashboard, 0, 1, 100);
+                assert!(s.backlight_mut().encoder(Page::Dashboard, 0, 1, 100).press_applied);
             }
             if phase > 1 {
-                s.backlight_mut().encoder(Page::Dashboard, 0, 1, 100);
+                assert!(s.backlight_mut().encoder(Page::Dashboard, 0, 1, 100).press_applied);
             }
             if phase > 2 {
                 s.backlight_mut().frame_submitted(frame(1));
@@ -713,7 +746,7 @@ fn recovery_cancels_all_shutdown_phases_on_every_screen_and_retains_preferences(
             if phase > 3 {
                 s.backlight_mut().frame_completed(frame(1), 100);
                 let popup = dashboard_core::popup::Popup::Brightness(100, dashboard_core::backlight::Brightness::Off);
-                s.backlight_mut().expire_popup(popup, 2100);
+                assert!(s.backlight_mut().expire_popup(popup, 2100));
             }
             if phase > 4 {
                 s.backlight_mut().frame_submitted(frame(2));
@@ -758,8 +791,16 @@ fn recovery_cancels_all_shutdown_phases_on_every_screen_and_retains_preferences(
 fn off_requires_completed_feedback_then_completed_clear() {
     let c = config();
     let mut s = ControlSession::new(&c, FpsMode::Off, false);
-    apply_action(&mut s, &c, ControlAction::CycleBrightness, 100);
-    apply_action(&mut s, &c, ControlAction::CycleBrightness, 100);
+    assert!(
+        apply_action(&mut s, &c, ControlAction::CycleBrightness, 100)
+            .observations
+            .is_some()
+    );
+    assert!(
+        apply_action(&mut s, &c, ControlAction::CycleBrightness, 100)
+            .observations
+            .is_some()
+    );
     s.expire_feedback(4000);
     assert!(s.popup().is_some());
     assert_eq!(s.backlight().compare(), 5000);
@@ -856,8 +897,8 @@ fn encoder_custom_actions_respect_every_page_pair_and_count_saturated_clicks() {
     }
     let c = config();
     let mut s = ControlSession::new(&c, FpsMode::Off, false);
-    apply_action(&mut s, &c, Debug, 0);
-    apply_action(&mut s, &c, BrightnessDown, 0);
+    assert!(apply_action(&mut s, &c, Debug, 0).page_changed);
+    assert!(apply_action(&mut s, &c, BrightnessDown, 0).observations.is_some());
     let mut map = ControlMap::default();
     map.screens[1].encoder_click = BrightnessUp;
     let e = EncoderBatch {
@@ -920,7 +961,7 @@ fn future_observations_and_consumption_overflow_fail_closed() {
     };
     b.actions
         .push(ControlEvent {
-            button: ButtonId::Y,
+            button: ButtonId::YGp15,
             action: ControlAction::Debug,
             observation: observation(2000, 1),
         })
@@ -980,7 +1021,7 @@ fn observations_in_current_millisecond_bucket_are_accepted_including_recovery() 
     let mut b = ControlBatch::default();
     b.actions
         .push(ControlEvent {
-            button: ButtonId::A,
+            button: ButtonId::AGp12,
             action: ControlAction::ToggleBoostUnits,
             observation: observation(1_200_999, 1),
         })

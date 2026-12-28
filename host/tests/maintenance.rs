@@ -65,10 +65,10 @@ fn radio_failure_or_missing_ack_cannot_be_masked_by_other_owners() {
         let mut gate = Gate::with_radio(true);
         let request = gate.begin(&ticket).unwrap();
         for owner in [Owner::Acquisition, Owner::Input] {
-            gate.acknowledge(Command::Park(request), owner, true);
+            assert!(gate.acknowledge(Command::Park(request), owner, true));
         }
         if let Some(ok) = success {
-            gate.acknowledge(Command::Park(request), Owner::Radio, ok);
+            assert!(gate.acknowledge(Command::Park(request), Owner::Radio, ok));
         }
         assert!(gate.begin_write(400).is_err());
         assert!(gate.begin_write(401).is_err());
@@ -128,7 +128,7 @@ fn late_duplicate_failed_and_old_acknowledgements_cannot_authorize_a_write() {
     assert_eq!(gate.ready(100), Err(Error::Owner));
     gate.release(first).unwrap();
     for owner in [Owner::Input, Owner::Acquisition] {
-        gate.acknowledge(Command::Resume(first), owner, true);
+        assert!(gate.acknowledge(Command::Resume(first), owner, true));
     }
     gate.finish(first, 101).unwrap();
     assert!(gate.begin(&ticket).is_err());
@@ -138,7 +138,7 @@ fn late_duplicate_failed_and_old_acknowledgements_cannot_authorize_a_write() {
     assert!(!gate.acknowledge(park, Owner::Input, true));
     assert!(gate.release(first).is_err());
     for owner in [Owner::Input, Owner::Acquisition] {
-        gate.acknowledge(Command::Park(second), owner, true);
+        assert!(gate.acknowledge(Command::Park(second), owner, true));
     }
     assert_eq!(gate.ready(503), Err(Error::Timeout));
     assert_eq!(gate.ready(502), Err(Error::Timeout)); // expiry stays rejected
@@ -159,7 +159,7 @@ fn cancelled_preparation_and_clock_failure_still_require_resume_acknowledgements
     gate.release(request).unwrap();
     assert_eq!(gate.resumed(100), Err(Error::Clock));
     for owner in [Owner::Input, Owner::Acquisition] {
-        gate.acknowledge(Command::Resume(request), owner, true);
+        assert!(gate.acknowledge(Command::Resume(request), owner, true));
     }
     assert!(gate.finish(request, 101).is_err());
 
@@ -182,7 +182,7 @@ fn write_window_starts_once_after_both_acks_and_retains_absolute_limit() {
     let request = gate.begin(&ticket).unwrap();
     assert_eq!(gate.begin_write(1), Err(Error::Pending));
     for owner in [Owner::Input, Owner::Acquisition] {
-        gate.acknowledge(Command::Park(request), owner, true);
+        assert!(gate.acknowledge(Command::Park(request), owner, true));
     }
     gate.begin_write(400).unwrap();
     assert_eq!(gate.ready(400), Err(Error::State));
@@ -193,7 +193,7 @@ fn write_window_starts_once_after_both_acks_and_retains_absolute_limit() {
     gate.release(request).unwrap();
     assert_eq!(gate.writing(request, 902), Err(Error::Timeout));
     for owner in [Owner::Input, Owner::Acquisition] {
-        gate.acknowledge(Command::Resume(request), owner, true);
+        assert!(gate.acknowledge(Command::Resume(request), owner, true));
     }
     assert_eq!(gate.finish(request, 999), Err(Error::Timeout));
 }
@@ -207,7 +207,7 @@ fn regression_inside_each_window_is_fatal_even_after_release() {
         let mut gate = Gate::new();
         let request = gate.begin(&ticket).unwrap();
         for owner in [Owner::Input, Owner::Acquisition] {
-            gate.acknowledge(Command::Park(request), owner, true);
+            assert!(gate.acknowledge(Command::Park(request), owner, true));
         }
         match phase {
             0 => {
@@ -222,13 +222,13 @@ fn regression_inside_each_window_is_fatal_even_after_release() {
                 gate.release(request).unwrap();
             }
             _ => {
-                gate.ready(200).unwrap();
+                assert_eq!(gate.ready(200), Ok(true));
                 gate.release(request).unwrap();
                 assert_eq!(gate.resumed(199), Err(Error::Clock));
             }
         }
         for owner in [Owner::Input, Owner::Acquisition] {
-            gate.acknowledge(Command::Resume(request), owner, true);
+            assert!(gate.acknowledge(Command::Resume(request), owner, true));
         }
         assert_eq!(gate.finish(request, 400), Err(Error::Clock));
     }

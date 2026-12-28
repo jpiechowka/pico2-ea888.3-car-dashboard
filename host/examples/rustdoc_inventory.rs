@@ -89,13 +89,19 @@ fn rust_paths(root: &Path) -> Result<BTreeSet<String>, String> {
     let read = child
         .stdout
         .take()
-        .ok_or("Git stdout unavailable")?
-        .take(MAX_LIST_BYTES + 1)
-        .read_to_end(&mut bytes);
-    if read.is_err() || bytes.len() as u64 > MAX_LIST_BYTES {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err("Git inventory read failed or exceeded 2 MiB".into());
+        .ok_or_else(|| "Git stdout unavailable".to_owned())
+        .and_then(|stream| {
+            stream
+                .take(MAX_LIST_BYTES + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|error| error.to_string())
+        });
+    if read.is_err() || !u64::try_from(bytes.len()).is_ok_and(|length| length <= MAX_LIST_BYTES) {
+        let kill = child.kill();
+        let wait = child.wait();
+        return Err(format!(
+            "Git inventory read failed or exceeded 2 MiB ({read:?}), kill={kill:?}, wait={wait:?}"
+        ));
     }
     if !child.wait().map_err(|error| error.to_string())?.success() {
         return Err("Git inventory command failed".into());
@@ -151,17 +157,19 @@ fn inventory(root: &Path) -> Result<serde_json::Value, String> {
             return Err(format!("source path escapes or is a symlink: {relative}"));
         }
         let mut bytes = Vec::new();
-        std::fs::File::open(&resolved)
+        let count = std::fs::File::open(&resolved)
             .map_err(|error| format!("{relative}: {error}"))?
             .take(MAX_SOURCE_BYTES + 1)
             .read_to_end(&mut bytes)
             .map_err(|error| format!("{relative}: {error}"))?;
-        if bytes.len() as u64 > MAX_SOURCE_BYTES {
+        if !u64::try_from(count).is_ok_and(|length| length <= MAX_SOURCE_BYTES) {
             return Err(format!("source larger than 4 MiB: {relative}"));
         }
         let source = String::from_utf8(bytes).map_err(|error| format!("{relative}: {error}"))?;
         let entries = rustdoc_inventory::inspect_source(&source).map_err(|error| format!("{relative}: {error}"))?;
-        sources.insert(relative.clone(), source);
+        if sources.insert(relative.clone(), source).is_some() {
+            return Err(format!("duplicate inventory owner: {relative}"));
+        }
         parsed.push((relative, entries));
     }
     let inherited = rustdoc_inventory::includes::resolve(&sources)?;

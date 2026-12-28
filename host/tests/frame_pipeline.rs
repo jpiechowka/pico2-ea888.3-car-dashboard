@@ -13,7 +13,7 @@
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Two-buffer lease ownership, immutable presentation identity and delayed completion guards.
 use std::cell::Cell;
-use std::future::{Future, poll_fn};
+use std::future::poll_fn;
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
 
@@ -222,12 +222,13 @@ fn queued_request_rejects_geometry_mismatch() {
         buffer: a.id(),
         sequence: 1,
     };
-    a.submit_plan_in(
+    let request = a.submit_plan_in(
         token,
         RenderTrace::instant(10),
         DamagePlan::full(),
         Orientation::Portrait,
     );
+    assert_eq!(request.plan().geometry(), request.orientation().geometry());
 }
 
 /// Off waits for the rotated clear frame; old popup completions and post-recovery completions cannot darken it.

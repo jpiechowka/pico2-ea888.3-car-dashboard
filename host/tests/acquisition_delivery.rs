@@ -26,7 +26,7 @@ fn between_frame_peak_survives_coalesced_publication() {
     let mut receiver = watch.receiver().unwrap();
     let mut model = AcquisitionModel::demo();
     for (at, value) in [(0, 1.0), (20, 2.0), (30, 1.0)] {
-        model.ingest_batch([value; 8], at);
+        assert!(model.ingest_batch([value; 8], at));
         sender.send(model.snapshot());
     }
     let snapshot = receiver.try_changed().unwrap();
@@ -53,8 +53,8 @@ fn display_cadence_never_changes_statistics() {
                 (at % 2510) as f32 / 100.0 - 10.0
             };
             if at.is_multiple_of(10) {
-                reference.ingest(value, at, PeakMode::Maximum);
-                model.ingest_batch([value; 8], at);
+                assert!(reference.ingest(value, at, PeakMode::Maximum));
+                assert!(model.ingest_batch([value; 8], at));
                 watch.sender().send(model.snapshot());
             }
             if at >= next_read {
@@ -73,7 +73,7 @@ fn display_cadence_never_changes_statistics() {
             _ => {}
         }
         if let Some(snapshot) = receiver.try_changed() {
-            display.accept(snapshot);
+            assert!(display.accept(snapshot));
         }
         assert_eq!(*display.sensor(SensorId::Oil), reference.snapshot());
         assert_eq!(display.sensor(SensorId::Oil).maximum(), Some(125.0));
@@ -129,9 +129,9 @@ fn invalid_and_out_of_order_samples_are_isolated_per_channel() {
 fn reset_generation_is_acknowledged_atomically_and_replays_do_nothing() {
     let commands = Signal::<CriticalSectionRawMutex, u64>::new();
     let mut model = AcquisitionModel::demo();
-    model.ingest_batch([1.0; 8], 0);
-    model.ingest_batch([20.0; 8], 10);
-    model.ingest_batch([2.0; 8], 20);
+    assert!(model.ingest_batch([1.0; 8], 0));
+    assert!(model.ingest_batch([20.0; 8], 10));
+    assert!(model.ingest_batch([2.0; 8], 20));
     let old = model.snapshot();
     commands.signal(1);
     commands.signal(2);
@@ -153,7 +153,7 @@ fn reset_generation_is_acknowledged_atomically_and_replays_do_nothing() {
     assert!(display.accept(reset));
     assert!(!display.accept(old));
     assert!(!display.accept(reset));
-    model.ingest_batch([3.0; 8], 30);
+    assert!(model.ingest_batch([3.0; 8], 30));
     assert!(display.accept(model.snapshot()));
     assert_eq!(display.sensor(SensorId::Oil).maximum(), Some(3.0));
     assert!(model.reset_statistics(u64::MAX));
@@ -165,7 +165,7 @@ fn reset_generation_is_acknowledged_atomically_and_replays_do_nothing() {
 fn snapshot_indicators_expire_without_a_new_measurement() {
     let mut model = AcquisitionModel::demo();
     for at in (0..=4000).step_by(200) {
-        model.ingest_batch([at as f32; 8], at);
+        assert!(model.ingest_batch([at as f32; 8], at));
     }
     let snapshot = model.snapshot();
     let oil = snapshot.sensor(SensorId::Oil);
@@ -187,10 +187,10 @@ fn concurrent_watch_publication_is_coherent_and_eventually_latest() {
     let watch = Watch::<CriticalSectionRawMutex, DashboardSnapshot, 1>::new();
     let mut receiver = watch.receiver().unwrap();
     std::thread::scope(|scope| {
-        scope.spawn(|| {
+        let producer = scope.spawn(|| {
             let mut model = AcquisitionModel::demo();
             for i in 1..=10_000u64 {
-                model.ingest_batch([i as f32; 8], i * 10);
+                assert!(model.ingest_batch([i as f32; 8], i * 10));
                 watch.sender().send(model.snapshot());
             }
         });
@@ -210,6 +210,7 @@ fn concurrent_watch_publication_is_coherent_and_eventually_latest() {
                 std::thread::yield_now();
             }
         }
+        assert!(producer.join().is_ok(), "publisher panicked");
     });
 }
 
@@ -218,12 +219,12 @@ fn concurrent_watch_publication_is_coherent_and_eventually_latest() {
 fn publication_copy_and_single_owner_storage_have_fixed_bounds() {
     assert!(
         // Traced Task5 ARM snapshot4144 B, rounded guard4160 B.
-        core::mem::size_of::<DashboardSnapshot>() <= 4160,
+        size_of::<DashboardSnapshot>() <= 4160,
         "snapshot {} B",
-        core::mem::size_of::<DashboardSnapshot>()
+        size_of::<DashboardSnapshot>()
     );
     // One engine shares storage with the historical replay engine; no config copy.
-    assert!(core::mem::size_of::<AcquisitionModel>() <= 12_288 + 4096);
+    assert!(size_of::<AcquisitionModel<&dashboard_host_validation::view_config::ValidatedConfig>>() <= 12_288 + 4096);
 }
 
 /// Public manually assembled snapshots lack deduplication identity without falsely reporting issuer exhaustion.
@@ -232,8 +233,8 @@ fn untracked_public_snapshots_do_not_invent_diagnostic_events() {
     use dashboard_host_validation::cache_diagnostics::CacheExhaustionSeen;
     let mut seen = CacheExhaustionSeen::new();
     let mut snapshot = DashboardSnapshot::EMPTY;
-    let mut state = dashboard_host_validation::sensor_state::SensorState::new();
-    state.update_at(10.0, false, 0);
+    let mut state = SensorState::new();
+    assert!(state.update_at(10.0, false, 0));
     state.reset_graph();
     snapshot.sensors[0] = state.snapshot();
     assert_eq!(snapshot.sensors[0].graph_cache_identity(), None);
@@ -249,7 +250,7 @@ fn untracked_public_snapshots_do_not_invent_diagnostic_events() {
 #[test]
 fn timer_only_publication_is_accepted_without_advancing_sample_identity() {
     let mut model = AcquisitionModel::demo();
-    model.ingest_batch([1.0; 8], 0);
+    assert!(model.ingest_batch([1.0; 8], 0));
     let mut displayed = model.snapshot();
     model.tick(2_000);
     let scrolled = model.snapshot();
@@ -264,16 +265,16 @@ fn timer_only_publication_is_accepted_without_advancing_sample_identity() {
 #[test]
 fn freshness_gap_preserves_prior_qualified_buckets_until_eviction() {
     let mut model = AcquisitionModel::demo();
-    model.ingest_batch([1.0; 8], 0);
-    model.ingest_batch([2.0; 8], 2_000);
-    model.ingest_batch([3.0; 8], 4_000);
+    assert!(model.ingest_batch([1.0; 8], 0));
+    assert!(model.ingest_batch([2.0; 8], 2_000));
+    assert!(model.ingest_batch([3.0; 8], 4_000));
     let before = model.snapshot();
     model.tick(8_000);
     let gap = model.snapshot();
     assert_eq!(gap.metadata, before.metadata);
     assert_eq!(gap.sensors[1].history().bounds(), Some((1.0, 3.0)));
     assert_eq!(gap.sensors[1].history().iter().last().unwrap().1, None);
-    model.ingest_batch([4.0; 8], 8_001);
+    assert!(model.ingest_batch([4.0; 8], 8_001));
     let recovered = model.snapshot();
     assert_eq!(recovered.sensors[1].history().count(), 4);
     assert_eq!(recovered.sensors[1].minimum(), Some(1.0));
@@ -295,8 +296,8 @@ fn configured_dual_units_share_channel_history_and_new_owner_clears_it() {
         .clone();
     twin.placement = placement;
     twin.id = id;
-    twin.display.afr = !twin.display.afr;
-    twin.advanced.readout = if twin.display.afr {
+    twin.display.afr = (!twin.display.afr.enabled()).into();
+    twin.advanced.readout = if twin.display.afr.enabled() {
         dashboard_host_validation::view_config::Readout::Afr
     } else {
         dashboard_host_validation::view_config::Readout::Lambda
@@ -304,8 +305,8 @@ fn configured_dual_units_share_channel_history_and_new_owner_clears_it() {
     raw.widgets[0] = twin;
     let config = validate(raw).unwrap();
     let mut model = AcquisitionModel::demo_configured(&config);
-    model.ingest_batch([1.0; 8], 0);
-    model.ingest_batch([2.0; 8], 167);
+    assert!(model.ingest_batch([1.0; 8], 0));
+    assert!(model.ingest_batch([2.0; 8], 167));
     let snapshot = model.snapshot();
     assert_eq!(snapshot.sensors[7].history().duration_seconds(), 10);
     assert_eq!(
@@ -327,6 +328,6 @@ fn configured_dual_units_share_channel_history_and_new_owner_clears_it() {
     let mut displayed = snapshot;
     assert!(displayed.accept(empty), "new run can begin with sequence zero");
     assert!(!displayed.accept(snapshot), "old run cannot replace new run");
-    replacement.ingest_batch([3.0; 8], 0);
+    assert!(replacement.ingest_batch([3.0; 8], 0));
     assert!(displayed.accept(replacement.snapshot()));
 }

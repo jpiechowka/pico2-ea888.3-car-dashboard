@@ -13,6 +13,8 @@
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Gauge pixel geometry, visible cache identity, raw peak/reference decorations and bounded widget ownership.
 
+mod redraw;
+
 use dashboard_host_validation::acquisition::AcquisitionModel;
 use dashboard_host_validation::configured_scene::Layout;
 use dashboard_host_validation::dashboard::{DashboardCache, DashboardScene};
@@ -36,7 +38,7 @@ fn prepared_subpixel_gauge_motion_keeps_both_buffers_clean() {
         w.display.extrema = false;
         w.display.average = false;
         w.display.graph = false;
-        w.display.trend = false;
+        w.display.trend = false.into();
         w.advanced.smoothing_ms = 5000;
         w.advanced.peak_mode = PeakSelection::Off;
         w.advanced.reference_mode = ReferenceMode::Zero;
@@ -54,7 +56,7 @@ fn prepared_subpixel_gauge_motion_keeps_both_buffers_clean() {
         let mut frames = [AlignedFrame::boxed(), AlignedFrame::boxed()];
         let mut previous = None;
         for (now, value) in [(0, 1.), (100, 1.001)] {
-            model.ingest_batch([value; 8], now);
+            assert!(model.ingest_batch([value; 8], now));
             let snapshot = model.snapshot();
             let readings = presentation.prepare(&config, &snapshot, 1, now, false);
             let mut scene = scene(&config, &snapshot, now);
@@ -119,9 +121,14 @@ fn advanced_gauge_markers_use_prepared_raw_peaks_and_static_bands_in_every_span(
             let config = validate(raw).unwrap();
             let mut model = AcquisitionModel::demo_configured(&config);
             let mut presentation = PresentationState::new();
-            model.ingest_batch([0.; 8], 0);
-            presentation.prepare(&config, &model.snapshot(), 1, 0, false);
-            model.ingest_batch([2.; 8], 100);
+            assert!(model.ingest_batch([0.; 8], 0));
+            assert!(
+                presentation
+                    .prepare(&config, &model.snapshot(), 1, 0, false)
+                    .widget(0)
+                    .is_some()
+            );
+            assert!(model.ingest_batch([2.; 8], 100));
             let snapshot = model.snapshot();
             let mut cache = DashboardCache::new();
             let mut frames = [AlignedFrame::boxed(), AlignedFrame::boxed()];
@@ -135,7 +142,8 @@ fn advanced_gauge_markers_use_prepared_raw_peaks_and_static_bands_in_every_span(
                 let mut full = AlignedFrame::boxed();
                 scene.draw_full(&mut St7789Renderer::new(&mut full.0));
                 for (i, frame) in frames.iter_mut().enumerate() {
-                    cache.draw(&mut St7789Renderer::new(&mut frame.0), i, &scene);
+                    let redraw = cache.draw(&mut St7789Renderer::new(&mut frame.0), i, &scene);
+                    redraw::check(redraw, &scene);
                     assert!(frame.0 == full.0, "{kind:?}/{span:?}/{now}");
                 }
                 let mut cell = AlignedFrame::boxed();
@@ -266,14 +274,17 @@ fn wide_compact_gauges_give_short_values_larger_complete_digits() {
         );
         let mut expected = AlignedFrame::boxed();
         // 13 four-pixel glyphs + two outline pixels =54, centered in78.
-        Text::with_text_style(
-            text,
-            Point::new(93, 54),
-            MonoTextStyle::new(&FONT_4X6, colors::YELLOW),
-            TextStyleBuilder::new().baseline(Baseline::Top).build(),
-        )
-        .draw(&mut St7789Renderer::new(&mut expected.0))
-        .unwrap();
+        assert_eq!(
+            Text::with_text_style(
+                text,
+                Point::new(93, 54),
+                MonoTextStyle::new(&FONT_4X6, colors::YELLOW),
+                TextStyleBuilder::new().baseline(Baseline::Top).build(),
+            )
+            .draw(&mut St7789Renderer::new(&mut expected.0))
+            .map(|cursor| cursor.y),
+            Ok(54)
+        );
         let mut glyphs = 0;
         for y in 53..89 {
             for x in 80..158 {
@@ -389,8 +400,8 @@ fn peak_only_expiry_and_reset_repair_both_buffers_and_raw_lookup_uses_global_rul
     raw.widgets.push(w).unwrap();
     let cfg = validate(raw).unwrap();
     let mut model = AcquisitionModel::demo_configured(&cfg);
-    model.ingest_batch([5.; 8], 0);
-    model.ingest_batch([1.; 8], 100);
+    assert!(model.ingest_batch([5.; 8], 0));
+    assert!(model.ingest_batch([1.; 8], 100));
     let mut state = PresentationState::new();
     let mut cache = DashboardCache::new();
     let mut frames = [AlignedFrame::boxed(), AlignedFrame::boxed()];
@@ -402,7 +413,7 @@ fn peak_only_expiry_and_reset_repair_both_buffers_and_raw_lookup_uses_global_rul
     ] {
         model.tick(now);
         if reset {
-            model.reset_statistics(1);
+            assert!(model.reset_statistics(1));
         }
         let snapshot = model.snapshot();
         let prepared = state.prepare(&cfg, &snapshot, 2, now, false);
@@ -496,7 +507,7 @@ fn widget_clears_each_background_once_and_preserves_warning_inset() {
         let interior = Rectangle::new(Point::new(2, 28), outer.size - Size::new(4, 4));
         let mut model = AcquisitionModel::demo_configured(&config);
         for now in [0, 1] {
-            model.ingest_batch([150.; 8], now);
+            assert!(model.ingest_batch([150.; 8], now));
         }
         let snapshot = model.snapshot();
         for (now, blink, warning) in [
@@ -568,7 +579,8 @@ fn widget_background_palette_is_rendered_and_invalidated_on_both_buffers() {
             &config.config().widgets[0].colors.background.0.to_be_bytes()
         );
         for (i, frame) in frames.iter_mut().enumerate() {
-            cache.draw(&mut St7789Renderer::new(&mut frame.0), i, &scene);
+            let redraw = cache.draw(&mut St7789Renderer::new(&mut frame.0), i, &scene);
+            redraw::check(redraw, &scene);
             assert!(full.0 == frame.0);
         }
     }
@@ -647,7 +659,7 @@ fn gauge_matrix_fits_every_channel_span_and_value_and_matches_retained_frames() 
                 widget.gauge.expand = true;
                 widget.display.average = true;
                 widget.display.extrema = true;
-                widget.display.trend = true;
+                widget.display.trend = true.into();
                 widget.display.decimals = 3;
                 let min = widget.gauge.min;
                 let max = widget.gauge.max;
@@ -661,7 +673,7 @@ fn gauge_matrix_fits_every_channel_span_and_value_and_matches_retained_frames() 
                     .into_iter()
                     .enumerate()
                 {
-                    model.ingest_batch([value; 8], at as u64);
+                    assert!(model.ingest_batch([value; 8], at as u64));
                     let snapshot = model.snapshot();
                     for stale in [false, true] {
                         let mut scene = scene(&config, &snapshot, if stale { 4000 + at as u64 } else { at as u64 });
@@ -669,7 +681,8 @@ fn gauge_matrix_fits_every_channel_span_and_value_and_matches_retained_frames() 
                         let mut full = AlignedFrame::boxed();
                         scene.draw_full(&mut St7789Renderer::new(&mut full.0));
                         for (i, frame) in frames.iter_mut().enumerate() {
-                            cache.draw(&mut St7789Renderer::new(&mut frame.0), i, &scene);
+                            let redraw = cache.draw(&mut St7789Renderer::new(&mut frame.0), i, &scene);
+                            redraw::check(redraw, &scene);
                             assert!(full.0 == frame.0, "{channel:?}/{span:?}/{kind:?}/{value}/{stale}");
                         }
                         let mut owned = AlignedFrame::boxed();
@@ -711,13 +724,13 @@ fn hidden_statistics_and_trend_do_not_dirty_a_compact_gauge() {
     raw.widgets.push(widget).unwrap();
     let config = validate(raw).unwrap();
     let mut model = AcquisitionModel::demo();
-    model.ingest_batch([80.0; 8], 0);
-    model.ingest_batch([90.0; 8], 1);
+    assert!(model.ingest_batch([80.0; 8], 0));
+    assert!(model.ingest_batch([90.0; 8], 1));
     let snapshot = model.snapshot();
     let mut cache = DashboardCache::new();
     let first = scene(&config, &snapshot, 1);
-    cache.prepare(0, &first);
-    cache.prepare(1, &first);
+    assert!(cache.prepare(0, &first).clear);
+    assert!(cache.prepare(1, &first).clear);
     for now in [751, 2002] {
         let later = scene(&config, &snapshot, now);
         for buffer in 0..2 {
@@ -736,13 +749,13 @@ fn unavailable_gauge_unit_toggle_and_reset_repair_both_buffers() {
     raw.widgets[0].gauge.expand = true;
     let config = validate(raw).unwrap();
     let mut model = AcquisitionModel::demo();
-    model.ingest_batch([5.0; 8], 0);
-    model.ingest_batch([1.0; 8], 1);
+    assert!(model.ingest_batch([5.0; 8], 0));
+    assert!(model.ingest_batch([1.0; 8], 1));
     let mut cache = DashboardCache::new();
     let mut frames = [AlignedFrame::boxed(), AlignedFrame::boxed()];
     for (psi, reset) in [(false, false), (true, false), (true, true), (false, false)] {
         if reset {
-            model.reset_statistics(1);
+            assert!(model.reset_statistics(1));
         }
         let snapshot = model.snapshot();
         let mut scene = scene(&config, &snapshot, 4000);
@@ -750,7 +763,8 @@ fn unavailable_gauge_unit_toggle_and_reset_repair_both_buffers() {
         let mut full = AlignedFrame::boxed();
         scene.draw_full(&mut St7789Renderer::new(&mut full.0));
         for (i, frame) in frames.iter_mut().enumerate() {
-            cache.draw(&mut St7789Renderer::new(&mut frame.0), i, &scene);
+            let redraw = cache.draw(&mut St7789Renderer::new(&mut frame.0), i, &scene);
+            redraw::check(redraw, &scene);
             assert!(full.0 == frame.0, "stale psi={psi} reset={reset}");
         }
     }
@@ -782,7 +796,7 @@ fn scene<'a>(
 #[test]
 fn every_gauge_draws_a_distinct_indicator_and_repairs_both_buffers() {
     let mut model = AcquisitionModel::demo();
-    model.ingest_batch([1.1, 80.0, 90.0, 75.0, 30.0, 700.0, 13.8, 0.9], 0);
+    assert!(model.ingest_batch([1.1, 80.0, 90.0, 75.0, 30.0, 700.0, 13.8, 0.9], 0));
     let snapshot = model.snapshot();
     let mut pictures = Vec::new();
     let mut cache = DashboardCache::new();
@@ -796,7 +810,8 @@ fn every_gauge_draws_a_distinct_indicator_and_repairs_both_buffers() {
         let mut full = AlignedFrame::boxed();
         scene.draw_full(&mut St7789Renderer::new(&mut full.0));
         for (i, frame) in buffers.iter_mut().enumerate() {
-            cache.draw(&mut St7789Renderer::new(&mut frame.0), i, &scene);
+            let redraw = cache.draw(&mut St7789Renderer::new(&mut frame.0), i, &scene);
+            redraw::check(redraw, &scene);
             assert!(frame.0 == full.0);
         }
         assert!(
@@ -825,13 +840,14 @@ fn needle_changes_below_numeric_rounding_and_when_only_scale_changes() {
     let mut cache = DashboardCache::new();
     let mut buffers = [AlignedFrame::boxed(), AlignedFrame::boxed()];
     for (now, value) in [(0, 0.11), (1, 0.12), (2, 3.0), (3, 0.12)] {
-        model.ingest_batch([value, 80.0, 90.0, 75.0, 30.0, 700.0, 13.8, 0.9], now);
+        assert!(model.ingest_batch([value, 80.0, 90.0, 75.0, 30.0, 700.0, 13.8, 0.9], now));
         let snapshot = model.snapshot();
         let scene = scene(&config, &snapshot, now);
         let mut full = AlignedFrame::boxed();
         scene.draw_full(&mut St7789Renderer::new(&mut full.0));
         for (i, frame) in buffers.iter_mut().enumerate() {
-            cache.draw(&mut St7789Renderer::new(&mut frame.0), i, &scene);
+            let redraw = cache.draw(&mut St7789Renderer::new(&mut frame.0), i, &scene);
+            redraw::check(redraw, &scene);
             assert!(frame.0 == full.0);
         }
     }
@@ -892,7 +908,8 @@ fn vehicle_gauges_expand_only_on_accepted_samples_and_reset_with_statistics() {
         let mut full = AlignedFrame::boxed();
         scene.draw_full(&mut St7789Renderer::new(&mut full.0));
         for (i, frame) in buffers.iter_mut().enumerate() {
-            cache.draw(&mut St7789Renderer::new(&mut frame.0), i, &scene);
+            let redraw = cache.draw(&mut St7789Renderer::new(&mut frame.0), i, &scene);
+            redraw::check(redraw, &scene);
             assert!(full.0 == frame.0);
         }
     }
@@ -976,7 +993,7 @@ fn each_active_palette_role_has_its_own_pixels_without_leaking_from_the_cell() {
             w.advanced.secondary = Secondary::Psi;
         }
         w.display.graph = true;
-        w.display.trend = true;
+        w.display.trend = true.into();
         w.display.average = true;
         w.display.extrema = true;
         if matches!(role, ColorRole::Gauge | ColorRole::Track | ColorRole::Ticks) {
@@ -991,12 +1008,12 @@ fn each_active_palette_role_has_its_own_pixels_without_leaking_from_the_cell() {
         raw.widgets.push(w).unwrap();
         let config = validate(raw).unwrap();
         let mut model = AcquisitionModel::demo();
-        model.ingest_batch([0.5; 8], 0);
-        model.ingest_batch([2.; 8], 2000);
+        assert!(model.ingest_batch([0.5; 8], 0));
+        assert!(model.ingest_batch([2.; 8], 2000));
         let now = if role == ColorRole::Peak {
             2001
         } else {
-            model.ingest_batch([1.5; 8], 4000);
+            assert!(model.ingest_batch([1.5; 8], 4000));
             4100
         };
         let snapshot = model.snapshot();
@@ -1052,7 +1069,7 @@ fn warning_foreground_only_phase_and_overlay_palette_change_repaint_both_buffers
     let changed = validate(changed).unwrap();
     let mut model = AcquisitionModel::demo_configured(&config);
     for at in [0, 1] {
-        model.ingest_batch([150.; 8], at);
+        assert!(model.ingest_batch([150.; 8], at));
     }
     let snapshot = model.snapshot();
     let mut cache = DashboardCache::new();
@@ -1071,7 +1088,7 @@ fn warning_foreground_only_phase_and_overlay_palette_change_repaint_both_buffers
         if popup {
             scene.overlay = WarningPager::new()
                 .select(config, &snapshot, 1, now, blink)
-                .map(Overlay::Warnings);
+                .map(Overlay::warnings);
         }
         let mut full = AlignedFrame::boxed();
         scene.draw_full(&mut St7789Renderer::new(&mut full.0));
@@ -1083,7 +1100,8 @@ fn warning_foreground_only_phase_and_overlay_palette_change_repaint_both_buffers
         }
         previous = Some(full.0.to_vec());
         for (i, frame) in frames.iter_mut().enumerate() {
-            cache.draw(&mut St7789Renderer::new(&mut frame.0), i, &scene);
+            let redraw = cache.draw(&mut St7789Renderer::new(&mut frame.0), i, &scene);
+            redraw::check(redraw, &scene);
             assert!(frame.0 == full.0);
         }
     }
@@ -1158,7 +1176,7 @@ fn same_raster_level_with_changed_text_still_repaints_both_buffers() {
     let mut level = None;
     let mut previous = None;
     for (now, value) in [(0, 1.000), (1, 1.001)] {
-        model.ingest_batch([value; 8], now);
+        assert!(model.ingest_batch([value; 8], now));
         let snapshot = model.snapshot();
         let scene = scene(&config, &snapshot, now);
         let current = scene.gauge_reading(0).unwrap().level();

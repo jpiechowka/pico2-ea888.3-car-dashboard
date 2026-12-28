@@ -38,7 +38,7 @@ use embedded_graphics::text::Text;
 /// Ingests canonical boost `value` in bar with fixed healthy companion channels into `model` at `now` ms.
 /// Advances quality/alarms to the same time; panics if the batch is rejected.
 fn sample(
-    model: &mut AcquisitionModel<'_>,
+    model: &mut AcquisitionModel<&ValidatedConfig>,
     value: f32,
     now: u64,
 ) {
@@ -60,7 +60,7 @@ fn fixture(
     w.gauge.kind = kind;
     w.display.average = true;
     w.display.extrema = true;
-    w.display.trend = true;
+    w.display.trend = true.into();
     w.display.graph = true;
     w.advanced.reference_mode = ReferenceMode::Manual;
     w.advanced.reference = 1.;
@@ -89,14 +89,14 @@ fn fixture(
 /// Panics without eligible attention or if one-rule acceptance changes raw sensors/rule status.
 fn acknowledge(
     c: &ValidatedConfig,
-    model: &mut AcquisitionModel<'_>,
+    model: &mut AcquisitionModel<&ValidatedConfig>,
     now: u64,
     requests: &mut WarningRequests,
 ) -> ControlSession {
     let s = model.snapshot();
     let mut pager = WarningPager::new();
     let page = pager.select(c, &s, 1, now, true).expect("attention page");
-    let scene = PresentedScene::capture(c, &s, Page::Dashboard, 1, Some(Overlay::Warnings(page)), now);
+    let scene = PresentedScene::capture(c, &s, Page::Dashboard, 1, Some(Overlay::warnings(page)), now);
     let mut presented = PresentedLed::new();
     let token = FrameToken {
         buffer: BufferId::A,
@@ -154,7 +154,7 @@ impl RasterCheck {
         steady: bool,
     ) {
         let geometry = c.config().orientation.geometry();
-        let portrait = geometry == dashboard_config::Geometry::Portrait;
+        let portrait = geometry == Geometry::Portrait;
         let line_height = if portrait { 7 } else { 8 };
         let baseline = if portrait { 5 } else { 6 };
         let before = *snapshot;
@@ -208,29 +208,35 @@ impl RasterCheck {
                         background,
                     )
                     .unwrap();
-                Text::new(
-                    marker,
-                    Point::new(x, y + baseline),
-                    MonoTextStyle::new(&FONT_4X6, foreground),
-                )
-                .draw(&mut target)
-                .unwrap();
+                assert_eq!(
+                    Text::new(
+                        marker,
+                        Point::new(x, y + baseline),
+                        MonoTextStyle::new(&FONT_4X6, foreground),
+                    )
+                    .draw(&mut target)
+                    .map(|cursor| cursor.y),
+                    Ok(y + baseline)
+                );
                 if stale {
                     let unavailable = if snapshot.quality(SensorId::Boost, now) == Quality::Stale {
                         "DATA STALE"
                     } else {
                         "UNAVAILABLE"
                     };
-                    Text::new(
-                        unavailable,
-                        Point::new(
-                            center - (unavailable.len() as i32 * 4 - 1) / 2,
-                            y + baseline + line_height as i32,
-                        ),
-                        MonoTextStyle::new(&FONT_4X6, foreground),
-                    )
-                    .draw(&mut target)
-                    .unwrap();
+                    assert_eq!(
+                        Text::new(
+                            unavailable,
+                            Point::new(
+                                center - (unavailable.len() as i32 * 4 - 1) / 2,
+                                y + baseline + line_height as i32,
+                            ),
+                            MonoTextStyle::new(&FONT_4X6, foreground),
+                        )
+                        .draw(&mut target)
+                        .map(|cursor| cursor.y),
+                        Ok(y + baseline + line_height as i32)
+                    );
                 }
                 for row in y as usize..y as usize + (if stale { line_height * 2 } else { line_height }) as usize {
                     let start = (row * usize::from(geometry.width()) + rect.x as usize + 2) * 2;
@@ -298,15 +304,12 @@ impl RasterCheck {
 /// Every style/span/orientation preserves full acknowledgment, snooze and stale-latch badges in both buffers.
 #[test]
 fn acknowledged_snoozed_and_stale_latch_badges_fit_every_style_span_and_both_buffers() {
-    for orientation in [
-        dashboard_config::Orientation::Landscape,
-        dashboard_config::Orientation::Portrait,
-    ] {
+    for orientation in [Orientation::Landscape, Orientation::Portrait] {
         for kind in GaugeKind::ALL {
             for span in [Span::OneByOne, Span::TwoByOne, Span::TwoByTwo] {
                 let mut raw = fixture(kind, span, true).config().clone();
                 raw.orientation = orientation;
-                if orientation == dashboard_config::Orientation::Portrait {
+                if orientation == Orientation::Portrait {
                     raw.widgets[0].placement.row = if span == Span::TwoByTwo { 2 } else { 3 };
                 }
                 let c = validate(raw).unwrap();
@@ -330,7 +333,7 @@ fn acknowledged_snoozed_and_stale_latch_badges_fit_every_style_span_and_both_buf
                 m.tick(3901);
                 assert_eq!(m.snapshot().quality(SensorId::Boost, 3901), Quality::Stale);
                 raster.check(&c, &m.snapshot(), 3901, "LATCH ACK SNOOZE", true, true);
-                m.mark_fault(SensorId::Boost, Quality::TransportError, 4000);
+                assert!(m.mark_fault(SensorId::Boost, Quality::TransportError, 4000));
                 assert_eq!(m.snapshot().value_at(SensorId::Boost, 4000), None);
                 assert_eq!(
                     m.snapshot().rule_status_at(RuleIndex::new(0).unwrap(), 4000),
@@ -348,12 +351,12 @@ fn acknowledged_snoozed_and_stale_latch_badges_fit_every_style_span_and_both_buf
                 sample(&mut m, 0., 5400);
                 sample(&mut m, 0., 5500);
                 raster.check(&c, &m.snapshot(), 5500, "CLEARED ACK DUE", false, true);
-                acknowledge(&c, &mut m, 5500, &mut requests);
+                assert_eq!(acknowledge(&c, &mut m, 5500, &mut requests).page(), Page::Dashboard);
                 raster.check(&c, &m.snapshot(), 5500, "", false, true);
                 // The other ordering: acknowledgment while active, expiry, qualified clear.
                 sample(&mut m, 3., 5600);
                 sample(&mut m, 3., 5700);
-                acknowledge(&c, &mut m, 5700, &mut requests);
+                assert_eq!(acknowledge(&c, &mut m, 5700, &mut requests).page(), Page::Dashboard);
                 for now in (5800..=10700).step_by(100) {
                     sample(&mut m, 3., now);
                 }

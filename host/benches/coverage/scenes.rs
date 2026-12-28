@@ -83,7 +83,7 @@ impl Raster {
             cache: DashboardCache::new(),
         };
         if !case.cold {
-            raster.draw(&case.initial);
+            assert!(raster.draw(&case.initial).clear, "cold buffer");
         }
         raster
     }
@@ -97,15 +97,16 @@ impl Raster {
             .draw(&mut St7789Renderer::new(&mut self.frame), 0, black_box(&input.scene()))
     }
 
-    /// Applies all `case` steps in order, retaining final pixels/cache for Criterion observation.
+    /// Applies all `case` steps in order, retaining final pixels/cache and returning the union of repainted cell masks.
     fn run(
         &mut self,
         case: &Case,
-    ) {
+    ) -> u8 {
+        let mut touched = 0;
         for input in &case.steps {
-            black_box(self.draw(black_box(input)));
+            touched |= black_box(self.draw(black_box(input))).cells;
         }
-        black_box(&self.frame);
+        black_box((&self.frame, touched)).1
     }
 }
 
@@ -293,7 +294,7 @@ fn verify_damage(
 }
 
 /// Asserts exact retained/full pixels, expected redraw categories and sparse/full damage work counts.
-pub fn verify() {
+pub(crate) fn verify() {
     for case in cases() {
         let mut raster = Raster::new(&case);
         for input in &case.steps {
@@ -307,7 +308,12 @@ pub fn verify() {
             }
         }
         let mut measured = Raster::new(&case);
-        measured.run(&case);
+        let touched = measured.run(&case);
+        assert_eq!(
+            touched == 0,
+            case.label == "same_rounded_text_one_frame",
+            "changed pixels"
+        );
         assert!(measured.frame == raster.frame);
     }
     for (label, previous, current) in damage_cases() {
@@ -326,7 +332,7 @@ pub fn verify() {
 
 /// Registers verified cell, scene-transition and damage workloads with `c`, logging measured work shape.
 /// Setup/prechecks run outside timed bodies; results are host timings, not panel transfer or scanout measurements.
-pub fn benchmarks(c: &mut Criterion) {
+pub(crate) fn benchmarks(c: &mut crate::registration::Series<'_, Criterion>) {
     verify();
     let initial = cases().remove(0).initial;
     for (label, cell) in [("boost", 0), ("lambda", 1), ("battery", 2), ("temperature", 3)] {
@@ -351,7 +357,7 @@ pub fn benchmarks(c: &mut Criterion) {
         c.bench_function(&format!("cell_render/{label}"), |b| {
             b.iter(|| {
                 black_box(initial.scene()).draw_cell(&mut St7789Renderer::new(&mut frame), black_box(cell));
-                black_box(&frame);
+                black_box(&frame).as_ptr()
             })
         });
     }
@@ -386,12 +392,13 @@ pub fn benchmarks(c: &mut Criterion) {
         c.bench_function(&format!("damage/{label}_with_ranges"), |b| {
             b.iter(|| {
                 let plan = DamagePlan::between(black_box(&previous), black_box(&current));
+                let mut total = 0;
                 for region in plan.regions() {
                     for range in region.payload_ranges() {
-                        black_box(range);
+                        total += black_box(range).len();
                     }
                 }
-                black_box(plan);
+                (total, black_box(plan))
             })
         });
     }

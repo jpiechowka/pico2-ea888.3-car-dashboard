@@ -86,7 +86,7 @@ fn visible_warning_blinks_red_and_off_without_a_green_phase() {
 fn hidden_warnings_are_green_during_feedback_and_on_diagnostic_pages() {
     let mut model = AcquisitionModel::demo();
     for at in [0, 500, 1000] {
-        model.ingest_batch([1.0, 140.0, 120.0, 130.0, 70.0, 1100.0, 11.0, 1.3], at);
+        assert!(model.ingest_batch([1.0, 140.0, 120.0, 130.0, 70.0, 1100.0, 11.0, 1.3], at));
     }
     let alerts = model.snapshot().alerts_at(1000);
     assert!(alerts.priority().is_some());
@@ -166,7 +166,8 @@ fn duty(
     at: u64,
 ) -> LedDuty {
     let mut c = LedController::new();
-    c.update(settings, PresentedScene::EMPTY, true, 0, false);
+    let initial = c.update(settings, PresentedScene::EMPTY, true, 0, false);
+    assert!(initial.red <= 10_000 && initial.green <= 10_000 && initial.blue <= 10_000);
     c.update(settings, PresentedScene::EMPTY, true, at, false)
 }
 /// RGB565 scaling, percent brightness, blink edges and cubic breathe checkpoints have exact integer duties.
@@ -224,8 +225,8 @@ fn policy_matrix_requires_each_applicable_background_switch() {
     for bits in 0..16 {
         let s = LedSettings {
             during_feedback: bits & 1 != 0,
-            on_debug: bits & 2 != 0,
-            on_logs: bits & 4 != 0,
+            on_debug: (bits & 2 != 0).into(),
+            on_logs: (bits & 4 != 0).into(),
             backlight_off: bits & 8 != 0,
             ..LedSettings::default()
         };
@@ -241,8 +242,8 @@ fn policy_matrix_requires_each_applicable_background_switch() {
                         };
                         let page_allowed = match page {
                             Page::Dashboard => !feedback || s.during_feedback,
-                            Page::Debug => s.on_debug,
-                            Page::Logs => s.on_logs,
+                            Page::Debug => s.on_debug.enabled(),
+                            Page::Logs => s.on_logs.enabled(),
                         };
                         let warning = eligible && page_allowed && (lit || s.backlight_off);
                         assert_eq!(
@@ -286,8 +287,8 @@ fn animation_is_cadence_independent_bounded_and_reduced_motion_only_stops_breath
     let mut dense = LedController::new();
     let mut sparse = LedController::new();
     let start = u64::MAX - 10000;
-    dense.update(&s, PresentedScene::EMPTY, true, start, false);
-    sparse.update(&s, PresentedScene::EMPTY, true, start, false);
+    let initial = dense.update(&s, PresentedScene::EMPTY, true, start, false);
+    assert_eq!(sparse.update(&s, PresentedScene::EMPTY, true, start, false), initial);
     for offset in 0..=10000 {
         let out = dense.update(&s, PresentedScene::EMPTY, true, start + offset, false);
         assert!(out.green <= 10000);
@@ -371,19 +372,24 @@ fn completed_eligibility_retains_snoozed_active_but_expires_unlatched_stale_data
         let config = dashboard_config::validate(raw).unwrap();
         let mut model = AcquisitionModel::demo_configured(&config);
         for at in [0, 1] {
-            model.ingest_batch([3., 90., 95., 80., 30., 700., 13.8, 1.], at);
+            assert!(model.ingest_batch([3., 90., 95., 80., 30., 700., 13.8, 1.], at));
         }
         let snap = model.snapshot();
         let other = PresentedScene::capture(&config, &snap, Page::Dashboard, 2, None, 1);
         assert!(!other.eligible);
-        model.apply_warning_command(
-            WarningCommand {
-                request_id: 1,
-                run_id: snap.warning_run_id().unwrap(),
-                observed_event_serial: snap.warning_event_serial(),
-                rules: 1,
-            },
-            1,
+        assert_eq!(
+            model
+                .apply_warning_command(
+                    WarningCommand {
+                        request_id: 1,
+                        run_id: snap.warning_run_id().unwrap(),
+                        observed_event_serial: snap.warning_event_serial(),
+                        rules: 1,
+                    },
+                    1,
+                )
+                .accepted,
+            1
         );
         let snap = model.snapshot();
         let acknowledged = PresentedScene::capture(&config, &snap, Page::Dashboard, 1, None, 1);
@@ -408,6 +414,6 @@ fn reduced_motion_keeps_explicit_blink_off_phase() {
     let mut s = LedSettings::default();
     s.normal.kind = LedPatternKind::Blink;
     let mut c = LedController::new();
-    c.update(&s, PresentedScene::EMPTY, true, 0, true);
+    assert_eq!(c.update(&s, PresentedScene::EMPTY, true, 0, true), rgb(0, 10_000, 0));
     assert_eq!(c.update(&s, PresentedScene::EMPTY, true, 200, true), rgb(0, 0, 0));
 }

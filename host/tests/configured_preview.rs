@@ -33,14 +33,12 @@ fn executable() -> &'static PathBuf {
     static EXE: OnceLock<PathBuf> = OnceLock::new();
     EXE.get_or_init(|| {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let mut build = Command::new(env!("CARGO"));
-        build
+        let status = Command::new(env!("CARGO"))
             .current_dir(&root)
-            .args(["build", "--locked", "--example", "configured_preview"]);
-        if !cfg!(feature = "simple-outline") {
-            build.arg("--no-default-features");
-        }
-        let status = build.status().unwrap();
+            .args(["build", "--locked", "--example", "configured_preview"])
+            .args((!cfg!(feature = "simple-outline")).then_some("--no-default-features"))
+            .status()
+            .unwrap();
         assert!(status.success());
         let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), |path| root.join(path));
         target
@@ -89,8 +87,13 @@ fn published_snapshot_uses_bound_advanced_acquisition_and_prepared_readings() {
     let mut presentation = PresentationState::new();
     for n in 0..60 {
         let now = n * 2000;
-        model.ingest_batch(dashboard_host_validation::demo::values(now), now);
-        presentation.prepare(&config, &model.snapshot(), config.config().boot_view, now, false);
+        assert!(model.ingest_batch(dashboard_host_validation::demo::values(now), now));
+        assert!(
+            presentation
+                .prepare(&config, &model.snapshot(), config.config().boot_view, now, false)
+                .widget(0)
+                .is_some()
+        );
     }
     let snapshot = model.snapshot();
     let readings = presentation.prepare(&config, &snapshot, config.config().boot_view, 118000, false);
@@ -178,8 +181,13 @@ fn published_snapshot_resolves_selected_view_geometry() {
         let mut presentation = PresentationState::new();
         for n in 0..60 {
             let now = n * 2000;
-            model.ingest_batch(dashboard_host_validation::demo::values(now), now);
-            presentation.prepare(&config, &model.snapshot(), 2, now, false);
+            assert!(model.ingest_batch(dashboard_host_validation::demo::values(now), now));
+            assert!(
+                presentation
+                    .prepare(&config, &model.snapshot(), 2, now, false)
+                    .widget(0)
+                    .is_some()
+            );
         }
         let snapshot = model.snapshot();
         let readings = presentation.prepare(&config, &snapshot, 2, 118000, false);

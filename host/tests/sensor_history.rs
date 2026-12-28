@@ -199,8 +199,8 @@ fn old_tick_and_late_peak_do_not_resurrect_expired_highlight() {
 #[test]
 fn timed_bucket_keeps_last_observation_and_expires_without_samples() {
     let mut state = SensorState::new();
-    state.update_at(1.0, false, 0);
-    state.update_at(2.0, false, 100);
+    assert!(state.update_at(1.0, false, 0));
+    assert!(state.update_at(2.0, false, 100));
     assert_eq!(state.history().bounds().unwrap().1, 2.0, "last observation in bucket");
     state.tick(120_000);
     assert_eq!(state.history().count(), 0, "no held points after a full window");
@@ -295,8 +295,8 @@ fn all_duration_presets_custom_and_u64_boundaries_match_wide_integer_oracle() {
 #[test]
 fn history_duration_change_does_not_reset_statistics() {
     let mut state = SensorState::new();
-    state.ingest(1.0, 0, dashboard_host_validation::sensor_state::PeakMode::Maximum);
-    state.ingest(3.0, 5_000, dashboard_host_validation::sensor_state::PeakMode::Maximum);
+    assert!(state.ingest(1.0, 0, dashboard_host_validation::sensor_state::PeakMode::Maximum));
+    assert!(state.ingest(3.0, 5_000, dashboard_host_validation::sensor_state::PeakMode::Maximum));
     state.set_history_duration(10);
     assert_eq!(state.history().bounds(), None);
     assert_eq!(state.get_average(), Some(2.0));

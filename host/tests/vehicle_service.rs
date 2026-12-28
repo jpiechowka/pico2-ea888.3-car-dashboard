@@ -171,7 +171,7 @@ fn new(contract: ReceiveContract) -> (Vehicle<'static, Hardware>, Hardware) {
 }
 /// Drives one bounded `vehicle` step at `now` milliseconds with a noop waker.
 fn tick(
-    vehicle: &mut Vehicle<Hardware>,
+    vehicle: &mut Vehicle<'_, Hardware>,
     now: u64,
 ) {
     vehicle.step(&mut Context::from_waker(Waker::noop()), now);
@@ -189,7 +189,7 @@ fn record(
 /// Drives `vehicle`/`hw` through exact setting-mode/AT exchanges relative to `base` milliseconds, stopping after AT+Q
 /// TX. Panics on unexpected command bytes or fixture clock overflow.
 fn handshake_until_exit(
-    vehicle: &mut Vehicle<Hardware>,
+    vehicle: &mut Vehicle<'_, Hardware>,
     hw: &Hardware,
     base: u64,
 ) {
@@ -209,7 +209,7 @@ fn handshake_until_exit(
 /// Completes `vehicle`/`hw` bootstrap from `base` milliseconds, then separately observes drained RX at a record
 /// boundary. Uses exact banners and panics on command/clock fixture mismatch.
 fn handshake(
-    vehicle: &mut Vehicle<Hardware>,
+    vehicle: &mut Vehicle<'_, Hardware>,
     hw: &Hardware,
     base: u64,
 ) {
@@ -221,7 +221,7 @@ fn handshake(
 /// Bootstraps `vehicle`/`hw` at 0ms, advertises coolant support and advances to its due request at 78ms.
 /// Panics unless capability query bytes match the standard OBD fixture transaction.
 fn coolant_request(
-    vehicle: &mut Vehicle<Hardware>,
+    vehicle: &mut Vehicle<'_, Hardware>,
     hw: &Hardware,
 ) {
     handshake(vehicle, hw, 0);
@@ -284,7 +284,7 @@ fn configured_owner_preserves_selection_and_freshness_through_recovery_and_maint
         assert_eq!(vehicle.snapshot().value_at(SensorId::Water, base + 180), Some(95.0));
         assert_eq!(vehicle.snapshot().quality(SensorId::Water, base + 181), Quality::Stale);
         assert!(core::ptr::eq(vehicle.configuration().unwrap(), &config));
-        vehicle.reset_statistics(cycle as u64 + 1);
+        assert!(vehicle.reset_statistics(cycle as u64 + 1));
         assert!(core::ptr::eq(vehicle.configuration().unwrap(), &config));
         if cycle == 0 {
             hw.0.borrow_mut().rx_error = Some(IoError::Overrun);
@@ -437,7 +437,7 @@ fn qualified_session_discovers_support_and_reports_only_the_matching_value() {
     assert_eq!(vehicle.snapshot().quality(SensorId::Oil, 80), Quality::Unsupported);
     assert_eq!(vehicle.link().state, LinkState::Polling);
     assert_eq!(vehicle.link().diagnostics.completed, 2);
-    vehicle.reset_statistics(1);
+    assert!(vehicle.reset_statistics(1));
     assert_eq!(vehicle.snapshot().reset_generation, 1);
 }
 
@@ -508,7 +508,7 @@ fn silent_ecu_times_out_without_restarting_the_adapter_or_blocking_service() {
     let (mut vehicle, hw) = new(ReceiveContract::PaddedStandardDataDlc8);
     handshake(&mut vehicle, &hw, 0);
     tick(&mut vehicle, 57);
-    hw.take_tx();
+    assert_eq!(hw.take_tx(), [0, 0, 7, 0xE0, 0, 0, 2, 1, 0, 0, 0, 0, 0, 0]);
     tick(&mut vehicle, 558);
     assert_eq!(vehicle.link().diagnostics.timeouts, 1);
     assert_eq!(vehicle.link().state, LinkState::Polling);
@@ -633,7 +633,7 @@ fn every_partial_record_must_drain_before_the_next_polling_request() {
         let (mut vehicle, hw) = new(ReceiveContract::PaddedStandardDataDlc8);
         coolant_request(&mut vehicle, &hw);
         tick(&mut vehicle, 79);
-        hw.take_tx();
+        assert_eq!(hw.take_tx(), [0, 0, 7, 0xE0, 0, 0, 2, 1, 5, 0, 0, 0, 0, 0]);
         hw.feed(&record(0x7E8, [3, 0x41, 5, 135, 0, 0, 0, 0]));
         tick(&mut vehicle, 80);
         let old = record(0x7E8, [3, 0x41, 5, 155, 0, 0, 0, 0]);
@@ -687,7 +687,7 @@ fn receive_backlog_cannot_starve_an_active_response_deadline() {
     let (mut vehicle, hw) = new(ReceiveContract::PaddedStandardDataDlc8);
     handshake(&mut vehicle, &hw, 0);
     tick(&mut vehicle, 57);
-    hw.take_tx();
+    assert_eq!(hw.take_tx(), [0, 0, 7, 0xE0, 0, 0, 2, 1, 0, 0, 0, 0, 0, 0]);
     for _ in 0..16 {
         hw.feed(&record(0x7E8, [3, 0x41, 5, 135, 0, 0, 0, 0]));
     }

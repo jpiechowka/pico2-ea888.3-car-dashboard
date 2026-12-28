@@ -98,16 +98,25 @@ fn observations_distinguish_absent_zero_stale_and_future() {
 fn rates_have_first_window_reset_and_freshness_validity() {
     let mut meter = CompletionRate::new(0, 0);
     assert!(meter.latest(0).is_none());
-    meter.sample(999_999, 19).unwrap();
+    assert_eq!(
+        meter.sample(999_999, 19).unwrap().map(|rate| rate.current.to_bits()),
+        None
+    );
     assert!(meter.latest(999_999).is_none());
-    meter.sample(1_000_000, 20).unwrap();
+    assert_eq!(
+        meter.sample(1_000_000, 20).unwrap().map(|rate| rate.current.to_bits()),
+        Some(20.0_f32.to_bits())
+    );
     assert_eq!(meter.latest(1_000_000).unwrap().current, 20.0);
     assert!(meter.latest(999_999).is_none());
     assert!(meter.latest(3_000_000).is_some());
     assert!(meter.latest(3_000_001).is_none());
     assert!(meter.sample(999_999, 20).is_err());
     assert!(meter.latest(1_000_000).is_none());
-    meter.sample(2_000_000, 20).unwrap();
+    assert_eq!(
+        meter.sample(2_000_000, 20).unwrap().map(|rate| rate.current.to_bits()),
+        Some(0.0_f32.to_bits())
+    );
     assert_eq!(meter.latest(2_000_000).unwrap().current, 0.0);
     meter = CompletionRate::new(2_000_000, 20);
     assert!(meter.latest(2_000_000).is_none());

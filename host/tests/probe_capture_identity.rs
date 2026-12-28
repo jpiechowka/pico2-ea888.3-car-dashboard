@@ -48,7 +48,10 @@ fn probe(
         p.catalog
             .observe(Advertisement::new(peer, ReportKind::ScanResponse, -45, response, 2));
     }
-    p.input(Input::Click, 3);
+    assert!(matches!(
+        p.input(Input::Click, 3).map(|request| request.action),
+        Some(Action::Inspect(_))
+    ));
     p
 }
 /// Returns encoded selected-peer capture bytes from `p` at 100 ms with fixed stock build identity.
@@ -129,8 +132,14 @@ fn cached_packet_and_gap_names_agree_in_directory_and_export_without_fabricated_
         cleanup_complete: true,
         disconnect_reason: Some(0x16),
     });
-    p.input(Input::Back, 11);
-    p.input(Input::Details, 12);
+    assert_eq!(
+        p.input(Input::Back, 11).map(|request| request.action),
+        Some(Action::Scan(true))
+    );
+    assert_eq!(
+        p.input(Input::Details, 12).map(|request| request.action),
+        Some(Action::Scan(false))
+    );
     assert!(p.inspection.values.is_empty());
     let data = bytes(&p);
     let capture = capture::decode(&data).unwrap();
@@ -217,7 +226,7 @@ fn malformed_empty_duplicate_and_truncated_packets_preserve_evidence_without_gue
     assert_eq!(i["device_name"]["complete"], true);
     assert_eq!(i["device_name"]["truncated"], true);
     let data = bytes(&probe(&packet, &[]));
-    let capture = dashboard_core::discovery::capture::decode(&data).unwrap();
+    let capture = capture::decode(&data).unwrap();
     assert!(names::SavedIdentity::from_capture(&capture.view()).name.truncated);
 }
 
@@ -420,7 +429,7 @@ fn publication_uses_same_named_artifacts_across_slot_envelopes_and_offline_decod
         ("offline", None, None),
     ] {
         let output = temp.0.join(dir);
-        publish(&output, &data, slot, generation).unwrap();
+        assert_eq!(publish(&output, &data, slot, generation).unwrap().file_stem, stem);
         let binary = format!("{stem}.blecap");
         let json_name = format!("{stem}.json");
         let txt = format!("{stem}.txt");
@@ -480,10 +489,7 @@ fn real_offline_cli_rejects_missing_corrupt_oversized_inputs_and_unwritable_dest
     let input = temp.0.join("bad.blecap");
     let output = temp.0.join("output");
     assert!(!cli(&[&input, &output]).status.success());
-    for bad in [
-        b"invalid".to_vec(),
-        vec![0; dashboard_core::discovery::capture_store::PAYLOAD_MAX + 1],
-    ] {
+    for bad in [b"invalid".to_vec(), vec![0; capture_store::PAYLOAD_MAX + 1]] {
         fs::write(&input, bad).unwrap();
         assert!(!cli(&[&input, &output]).status.success());
         assert!(!output.exists());

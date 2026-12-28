@@ -12,6 +12,8 @@
 #![doc(test(attr(deny(warnings))))]
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Quality-aware pixels distinguish valid zero, unavailable diagnostics and unqualified vehicle warnings.
+mod redraw;
+
 use dashboard_host_validation::acquisition::{AcquisitionModel, DashboardSnapshot, SensorId};
 use dashboard_host_validation::dashboard::{DashboardCache, DashboardScene};
 use dashboard_host_validation::display::St7789Renderer;
@@ -164,7 +166,7 @@ fn stale_fault_and_recovery_replay_both_buffers_without_old_numbers_or_graphs() 
                 .unwrap();
         }
         if step == 4 {
-            model.mark_fault(SensorId::Battery, Quality::TransportError, now);
+            assert!(model.mark_fault(SensorId::Battery, Quality::TransportError, now));
         }
         let snapshot = model.snapshot();
         if step == 3 {
@@ -176,7 +178,8 @@ fn stale_fault_and_recovery_replay_both_buffers_without_old_numbers_or_graphs() 
         let scene = scene(&snapshot, now);
         scene.draw_full(&mut St7789Renderer::new(&mut full.0));
         for (buffer, frame) in buffers.iter_mut().enumerate() {
-            cache.draw(&mut St7789Renderer::new(&mut frame.0), buffer, &scene);
+            let redraw = cache.draw(&mut St7789Renderer::new(&mut frame.0), buffer, &scene);
+            redraw::check(redraw, &scene);
             assert!(frame.0 == full.0, "quality replay step {step} buffer {buffer}");
         }
     }

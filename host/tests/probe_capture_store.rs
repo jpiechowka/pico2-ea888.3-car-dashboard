@@ -164,7 +164,7 @@ fn set_generation(
 /// Host layout must not retain a third full envelope; ARM stack/resource admission is separate.
 #[test]
 fn slot_metadata_uses_less_storage_than_duplicated_selected_capture() {
-    assert!(core::mem::size_of::<SlotInfo>() < core::mem::size_of::<([CopyState; 2], Option<StoredCapture>)>());
+    assert!(size_of::<SlotInfo>() < size_of::<([Result<StoredCapture, CopyIssue>; 2], Option<StoredCapture>)>());
 }
 
 /// Selection follows generation rather than physical order and always resolves to its retained copy state.
@@ -175,7 +175,7 @@ fn selected_envelope_stays_coherent_across_copy_order_reset_and_restart() {
         for slot in 0..SLOT_COUNT {
             let empty = inspect_slot(&mut flash, slot).await.unwrap();
             assert_eq!(empty.selected(), None);
-            assert_eq!(empty.copies(), &[CopyState::Empty; 2]);
+            assert_eq!(empty.copies(), &[Err(CopyIssue::Empty); 2]);
             let first = save_slot(&mut flash, slot, b"first").await.unwrap();
             let one = inspect_slot(&mut flash, slot).await.unwrap();
             assert_eq!(one.selected(), Some(first));
@@ -189,7 +189,7 @@ fn selected_envelope_stays_coherent_across_copy_order_reset_and_restart() {
                 assert_eq!(selected.generation, generation);
                 assert_eq!(selected.slot, slot);
                 assert_eq!(usize::from(selected.copy), copy);
-                assert_eq!(info.copies()[copy], CopyState::Valid(selected));
+                assert_eq!(info.copies()[copy], Ok(selected));
             }
             reset_slot(&mut flash, slot).await.unwrap();
             assert_eq!(inspect_slot(&mut flash, slot).await.unwrap().selected(), None);
@@ -215,8 +215,8 @@ fn selected_envelope_stays_coherent_across_copy_order_reset_and_restart() {
 fn corrupted_newest_header_payload_or_commit_falls_back_to_previous() {
     block_on(async {
         let mut baseline = Flash::new();
-        save_slot(&mut baseline, 2, b"old").await.unwrap();
-        save_slot(&mut baseline, 2, b"new").await.unwrap();
+        assert_eq!(save_slot(&mut baseline, 2, b"old").await.unwrap().generation, 1);
+        assert_eq!(save_slot(&mut baseline, 2, b"new").await.unwrap().generation, 2);
         let start = 2 * SLOT_BYTES + COPY_BYTES;
         let offsets = (0..PAGE_BYTES)
             .chain(PAGE_BYTES..PAGE_BYTES + 3)
@@ -226,7 +226,12 @@ fn corrupted_newest_header_payload_or_commit_falls_back_to_previous() {
             flash.bytes[start + offset] ^= 1;
             let info = inspect_slot(&mut flash, 2).await.unwrap();
             assert_eq!(info.selected().unwrap().generation, 1, "offset {offset}");
-            assert!(!matches!(info.copies()[1], CopyState::Valid(_)));
+            let issue = match offset {
+                8 => CopyIssue::UnsupportedSchema(0),
+                9 => CopyIssue::UnsupportedSchema(257),
+                _ => CopyIssue::Corrupt,
+            };
+            assert_eq!(info.copies()[1], Err(issue));
             let mut output = [0; 8];
             let saved = load_slot(&mut flash, 2, &mut output).await.unwrap();
             assert_eq!(&output[..saved.length as usize], b"old");
@@ -239,13 +244,13 @@ fn corrupted_newest_header_payload_or_commit_falls_back_to_previous() {
 fn unknown_schema_is_reported_and_never_overwritten_even_with_valid_other_copy() {
     block_on(async {
         let mut flash = Flash::new();
-        save_slot(&mut flash, 0, b"old").await.unwrap();
-        save_slot(&mut flash, 0, b"future").await.unwrap();
+        assert_eq!(save_slot(&mut flash, 0, b"old").await.unwrap().generation, 1);
+        assert_eq!(save_slot(&mut flash, 0, b"future").await.unwrap().generation, 2);
         flash.bytes[COPY_BYTES + 8..COPY_BYTES + 10].copy_from_slice(&2u16.to_le_bytes());
         fix_page_crc(&mut flash.bytes[COPY_BYTES..COPY_BYTES + PAGE_BYTES]);
         assert_eq!(
             inspect_slot(&mut flash, 0).await.unwrap().copies()[1],
-            CopyState::UnsupportedSchema(2)
+            Err(CopyIssue::UnsupportedSchema(2))
         );
         let before = flash.bytes.clone();
         assert_eq!(
@@ -261,8 +266,8 @@ fn unknown_schema_is_reported_and_never_overwritten_even_with_valid_other_copy()
 fn equal_generations_and_overflow_are_refused_without_mutation() {
     block_on(async {
         let mut flash = Flash::new();
-        save_slot(&mut flash, 0, b"first").await.unwrap();
-        save_slot(&mut flash, 0, b"second").await.unwrap();
+        assert_eq!(save_slot(&mut flash, 0, b"first").await.unwrap().generation, 1);
+        assert_eq!(save_slot(&mut flash, 0, b"second").await.unwrap().generation, 2);
         set_generation(&mut flash, 0, 0, 2);
         let before = flash.bytes.clone();
         assert_eq!(inspect_slot(&mut flash, 0).await, Err(Error::AmbiguousGeneration));
@@ -296,7 +301,7 @@ fn garbage_is_not_empty_and_no_valid_copy_never_autoformats() {
         assert_eq!(load_slot(&mut flash, 0, &mut [0; 10]).await, Err(Error::Empty));
         flash.bytes[PAGE_BYTES + 50] = 0;
         let info = inspect_slot(&mut flash, 0).await.unwrap();
-        assert_eq!(info.copies(), &[CopyState::Corrupt, CopyState::Empty]);
+        assert_eq!(info.copies(), &[Err(CopyIssue::Corrupt), Err(CopyIssue::Empty)]);
         assert_eq!(load_slot(&mut flash, 0, &mut [0; 10]).await, Err(Error::Corrupt));
         assert_eq!(save_slot(&mut flash, 0, b"new").await, Err(Error::Corrupt));
         assert_eq!(flash.writes, 0);
@@ -308,8 +313,8 @@ fn garbage_is_not_empty_and_no_valid_copy_never_autoformats() {
 fn silent_erase_and_program_failures_never_commit_unverified_data() {
     block_on(async {
         let mut baseline = Flash::new();
-        save_slot(&mut baseline, 0, b"first").await.unwrap();
-        save_slot(&mut baseline, 0, b"second").await.unwrap();
+        assert_eq!(save_slot(&mut baseline, 0, b"first").await.unwrap().generation, 1);
+        assert_eq!(save_slot(&mut baseline, 0, b"second").await.unwrap().generation, 2);
         for bad_erase in [false, true] {
             let mut flash = baseline.clone();
             flash.silent_erase = bad_erase;
@@ -327,8 +332,8 @@ fn silent_erase_and_program_failures_never_commit_unverified_data() {
 fn metadata_and_commit_are_bound_to_slot_copy_generation_length_and_payload() {
     block_on(async {
         let mut baseline = Flash::new();
-        save_slot(&mut baseline, 0, b"first").await.unwrap();
-        save_slot(&mut baseline, 0, b"second").await.unwrap();
+        assert_eq!(save_slot(&mut baseline, 0, b"first").await.unwrap().generation, 1);
+        assert_eq!(save_slot(&mut baseline, 0, b"second").await.unwrap().generation, 2);
         for (offset, bytes) in [
             (12, vec![1]),
             (13, vec![0]),
@@ -373,7 +378,10 @@ fn explicit_reset_recovers_damaged_slot_and_preserves_other_slots() {
     block_on(async {
         let mut flash = Flash::new();
         for slot in 0..SLOT_COUNT {
-            save_slot(&mut flash, slot, &[slot + 1; 400]).await.unwrap();
+            assert_eq!(
+                save_slot(&mut flash, slot, &[slot + 1; 400]).await.unwrap().generation,
+                1
+            );
         }
         let before = flash.bytes.clone();
         flash.bytes[SLOT_BYTES + 8] = 2;
@@ -381,7 +389,7 @@ fn explicit_reset_recovers_damaged_slot_and_preserves_other_slots() {
         reset_slot(&mut flash, 1).await.unwrap();
         assert_eq!(
             inspect_slot(&mut flash, 1).await.unwrap().copies(),
-            &[CopyState::Empty; 2]
+            &[Err(CopyIssue::Empty); 2]
         );
         assert_eq!(&flash.bytes[..SLOT_BYTES], &before[..SLOT_BYTES]);
         assert_eq!(&flash.bytes[2 * SLOT_BYTES..], &before[2 * SLOT_BYTES..]);
@@ -404,8 +412,20 @@ fn interrupted_explicit_reset_is_local_and_repeat_requires_another_call() {
     block_on(async {
         let mut baseline = Flash::new();
         for slot in 0..SLOT_COUNT {
-            save_slot(&mut baseline, slot, &[slot + 1; 400]).await.unwrap();
-            save_slot(&mut baseline, slot, &[slot + 11; 400]).await.unwrap();
+            assert_eq!(
+                save_slot(&mut baseline, slot, &[slot + 1; 400])
+                    .await
+                    .unwrap()
+                    .generation,
+                1
+            );
+            assert_eq!(
+                save_slot(&mut baseline, slot, &[slot + 11; 400])
+                    .await
+                    .unwrap()
+                    .generation,
+                2
+            );
         }
         baseline.calls = 0;
         let mut completed = baseline.clone();
@@ -422,7 +442,7 @@ fn interrupted_explicit_reset_is_local_and_repeat_requires_another_call() {
                 reset_slot(&mut flash, 2).await.unwrap();
                 assert_eq!(
                     inspect_slot(&mut flash, 2).await.unwrap().copies(),
-                    &[CopyState::Empty; 2]
+                    &[Err(CopyIssue::Empty); 2]
                 );
             }
         }
@@ -434,7 +454,7 @@ fn interrupted_explicit_reset_is_local_and_repeat_requires_another_call() {
 fn canonical_envelopes_match_independent_python_zlib_fixture() {
     block_on(async {
         let mut flash = Flash::new();
-        save_slot(&mut flash, 0, b"abc").await.unwrap();
+        assert_eq!(save_slot(&mut flash, 0, b"abc").await.unwrap().generation, 1);
         // Independently generated with Python's zlib.crc32, explicit LE fields.
         let expected_header = [
             0x42, 0x4C, 0x45, 0x43, 0x41, 0x50, 0x4A, 0x31, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0xFF, 0xFF, 0x01, 0x00,
@@ -495,12 +515,12 @@ fn four_slots_keep_independent_payloads_across_alternating_commits() {
 fn every_storage_failure_or_torn_mutation_keeps_a_committed_generation() {
     block_on(async {
         let mut initial = Flash::new();
-        save_slot(&mut initial, 1, b"original").await.unwrap();
-        save_slot(&mut initial, 1, b"previous").await.unwrap();
+        assert_eq!(save_slot(&mut initial, 1, b"original").await.unwrap().generation, 1);
+        assert_eq!(save_slot(&mut initial, 1, b"previous").await.unwrap().generation, 2);
         initial.calls = 0;
         let payload = vec![0x5A; 777];
         let mut complete = initial.clone();
-        save_slot(&mut complete, 1, &payload).await.unwrap();
+        assert_eq!(save_slot(&mut complete, 1, &payload).await.unwrap().generation, 3);
         for cut in 0..complete.calls {
             for tear in [0, 1, 127, 256, 4095, 4096] {
                 let mut flash = initial.clone();
@@ -527,12 +547,18 @@ fn first_save_failure_never_admits_partial_payload_or_silently_repairs_a_torn_co
     block_on(async {
         let mut initial = Flash::new();
         for slot in [0, 2, 3] {
-            save_slot(&mut initial, slot, &[slot + 1; 300]).await.unwrap();
+            assert_eq!(
+                save_slot(&mut initial, slot, &[slot + 1; 300])
+                    .await
+                    .unwrap()
+                    .generation,
+                1
+            );
         }
         initial.calls = 0;
         let payload = vec![0x5A; 777];
         let mut completed = initial.clone();
-        save_slot(&mut completed, 1, &payload).await.unwrap();
+        assert_eq!(save_slot(&mut completed, 1, &payload).await.unwrap().generation, 1);
         let mut outcomes = [false; 3];
         for cut in 0..completed.calls {
             for tear in [0, 1, 127, 255, 256, 4095, 4096] {
@@ -557,7 +583,7 @@ fn first_save_failure_never_admits_partial_payload_or_silently_repairs_a_torn_co
                         outcomes[0] = true;
                         assert_eq!(
                             inspect_slot(&mut flash, 1).await.unwrap().copies(),
-                            &[CopyState::Empty; 2]
+                            &[Err(CopyIssue::Empty); 2]
                         );
                     }
                     Err(Error::Corrupt) => {
@@ -591,18 +617,21 @@ fn rejects_invalid_slots_lengths_and_short_destination_without_writes() {
             Err(Error::InvalidLength)
         );
         assert_eq!(flash.writes, 0);
-        save_slot(&mut flash, 0, &[42; PAYLOAD_MAX]).await.unwrap();
+        assert_eq!(
+            save_slot(&mut flash, 0, &[42; PAYLOAD_MAX]).await.unwrap().generation,
+            1
+        );
         let writes = flash.writes;
         assert_eq!(load_slot(&mut flash, 0, &mut [0; 1]).await, Err(Error::BufferTooSmall));
         assert_eq!(flash.writes, writes);
         let mut output = vec![0; PAYLOAD_MAX];
-        load_slot(&mut flash, 0, &mut output).await.unwrap();
+        assert_eq!(load_slot(&mut flash, 0, &mut output).await.unwrap().generation, 1);
         assert_eq!(output, vec![42; PAYLOAD_MAX]);
     });
 }
 #[path = "../../firmware/ble-probe/src/capture_admission.rs"]
 mod admission;
-use dashboard_core::discovery::{capture, capture_ui as ui, *};
+use dashboard_core::discovery::{capture_ui as ui, *};
 /// Returns a valid pending-inspection capture at 12ms with synthetic stock build identity; fixture admission/capacity
 /// failure panics.
 fn evidence() -> Vec<u8> {
@@ -617,7 +646,10 @@ fn evidence() -> Vec<u8> {
         &[],
         10,
     ));
-    p.input(Input::Click, 11).unwrap();
+    assert!(matches!(
+        p.input(Input::Click, 11).map(|request| request.action),
+        Some(Action::Inspect(_))
+    ));
     let mut out = vec![0; 8192];
     let n = capture::encode(
         &p,
@@ -645,12 +677,20 @@ fn future_payload_in_either_copy_blocks_save_but_loads_supported_copy() {
             let current = evidence();
             let mut future = current.clone();
             future[8..10].copy_from_slice(&u16::MAX.to_le_bytes());
-            save_slot(&mut flash, 0, if future_first { &future } else { &current })
-                .await
-                .unwrap();
-            save_slot(&mut flash, 0, if future_first { &current } else { &future })
-                .await
-                .unwrap();
+            assert_eq!(
+                save_slot(&mut flash, 0, if future_first { &future } else { &current })
+                    .await
+                    .unwrap()
+                    .generation,
+                1
+            );
+            assert_eq!(
+                save_slot(&mut flash, 0, if future_first { &current } else { &future })
+                    .await
+                    .unwrap()
+                    .generation,
+                2
+            );
             assert_eq!(
                 admission::inspect(&mut flash, 0).await.unwrap().slot,
                 ui::Slot::SavedBlocked {
@@ -691,7 +731,7 @@ fn future_or_malformed_payload_requires_reset_without_mutation() {
         wrong[0] = 0;
         for bad in [future, wrong, b"BLECAP01".to_vec(), vec![1], evidence()[..23].to_vec()] {
             let mut flash = Flash::new();
-            save_slot(&mut flash, 1, &bad).await.unwrap();
+            assert_eq!(save_slot(&mut flash, 1, &bad).await.unwrap().generation, 1);
             assert!(matches!(
                 admission::inspect(&mut flash, 1).await.unwrap().slot,
                 ui::Slot::Unsupported | ui::Slot::Corrupt
@@ -708,9 +748,13 @@ fn future_or_malformed_payload_requires_reset_without_mutation() {
             assert_eq!(flash.writes, writes);
             assert_eq!(flash.bytes, before);
             reset_slot(&mut flash, 1).await.unwrap();
-            admission::save(&mut flash, &mut capture::Decoder::new(), 1, &evidence(), false)
-                .await
-                .unwrap();
+            assert_eq!(
+                admission::save(&mut flash, &mut capture::Decoder::new(), 1, &evidence(), false)
+                    .await
+                    .unwrap()
+                    .generation,
+                1
+            );
         }
     });
 }
@@ -719,11 +763,14 @@ fn future_or_malformed_payload_requires_reset_without_mutation() {
 fn payload_admission_read_failures_never_mutate() {
     block_on(async {
         let mut initial = Flash::new();
-        save_slot(&mut initial, 0, &evidence()).await.unwrap();
-        save_slot(&mut initial, 0, &evidence()).await.unwrap();
+        assert_eq!(save_slot(&mut initial, 0, &evidence()).await.unwrap().generation, 1);
+        assert_eq!(save_slot(&mut initial, 0, &evidence()).await.unwrap().generation, 2);
         initial.calls = 0;
         let mut counted = initial.clone();
-        admission::inspect(&mut counted, 0).await.unwrap();
+        assert_eq!(
+            admission::inspect(&mut counted, 0).await.unwrap().slot,
+            ui::Slot::Saved { generation: 2 }
+        );
         for cut in 0..counted.calls {
             let mut flash = initial.clone();
             flash.fail_at = Some(cut);
@@ -808,8 +855,8 @@ fn malformed_inactive_payload_blocks_save_without_hiding_current_copy() {
         bad_length[20..24].copy_from_slice(&crc.to_le_bytes());
         for bad in [vec![0; 24], current[..23].to_vec(), bad_crc, bad_length] {
             let mut flash = Flash::new();
-            save_slot(&mut flash, 0, &bad).await.unwrap();
-            save_slot(&mut flash, 0, &current).await.unwrap();
+            assert_eq!(save_slot(&mut flash, 0, &bad).await.unwrap().generation, 1);
+            assert_eq!(save_slot(&mut flash, 0, &current).await.unwrap().generation, 2);
             assert_eq!(
                 admission::inspect(&mut flash, 0).await.unwrap().slot,
                 ui::Slot::SavedBlocked { generation: 2 }

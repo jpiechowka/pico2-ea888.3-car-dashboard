@@ -41,7 +41,7 @@ fn config(
 }
 /// Admits boost `x` in bar and fixed companion values into `m` at `at` milliseconds; panics on rejection.
 fn sample(
-    m: &mut AcquisitionModel<'_>,
+    m: &mut AcquisitionModel<&ValidatedConfig>,
     x: f32,
     at: u64,
 ) {
@@ -50,7 +50,7 @@ fn sample(
 /// Returns a rule-zero acknowledgment with `request_id`, fenced to `m`'s current run/event watermark.
 /// Panics if the fixture has exhausted its run identity.
 fn command(
-    m: &AcquisitionModel<'_>,
+    m: &AcquisitionModel<&ValidatedConfig>,
     request_id: u64,
 ) -> WarningCommand {
     let s = m.snapshot();
@@ -74,7 +74,7 @@ fn latch_clear_and_ack_work_in_both_orders_and_stale_never_clears() {
             let cmd = command(&m, 1);
             assert_eq!(m.apply_warning_command(cmd, 100).accepted, 1);
         }
-        m.mark_fault(SensorId::Boost, Quality::TransportError, 110);
+        assert!(m.mark_fault(SensorId::Boost, Quality::TransportError, 110));
         let e = m.snapshot().warning_eligibility(index(0), 110);
         assert_eq!(e.status, Status::Unavailable);
         assert!(e.latched);
@@ -131,7 +131,7 @@ fn commands_reject_newer_episodes_old_runs_and_replays_are_idempotent() {
     assert_eq!(m.apply_warning_command(current, 5499).rejected, 1);
     assert_eq!(m.apply_warning_command(current, 5500).accepted, 1);
     assert_eq!(m.apply_warning_command(old, 5500).rejected, 1);
-    m.reset_statistics(1);
+    assert!(m.reset_statistics(1));
     assert!(m.snapshot().warning_eligibility(index(0), 5500).acknowledged);
     let replacement = AcquisitionModel::demo_configured(&c);
     assert_ne!(replacement.snapshot().warning_run_id(), m.snapshot().warning_run_id());
@@ -175,7 +175,7 @@ fn statistics_reset_preserves_unacknowledged_latch_and_new_event_cancels_every_s
     let mut m = AcquisitionModel::demo_configured(&c);
     sample(&mut m, 2., 0);
     sample(&mut m, 2., 100);
-    m.reset_statistics(1);
+    assert!(m.reset_statistics(1));
     assert!(!m.snapshot().warning_eligibility(index(0), 100).acknowledged);
     let cmd = command(&m, 1);
     assert_eq!(m.apply_warning_command(cmd, 100).accepted, 1);
@@ -296,7 +296,7 @@ fn remembered_latch_does_not_skip_raw_on_dwell_after_a_fault() {
     let mut m = AcquisitionModel::demo_configured(&c);
     sample(&mut m, 3., 0);
     sample(&mut m, 3., 100);
-    m.mark_fault(SensorId::Boost, Quality::TransportError, 110);
+    assert!(m.mark_fault(SensorId::Boost, Quality::TransportError, 110));
     sample(&mut m, 3., 200);
     let e = m.snapshot().warning_eligibility(index(0), 200);
     assert_eq!(e.status, Status::Pending);
@@ -399,7 +399,7 @@ fn exact_transport_retry_does_not_mutate_publication_or_snooze_deadline() {
     let before = m.snapshot();
     assert_eq!(m.apply_warning_command(cmd, 100), result);
     assert_eq!(before.publication_identity(), m.snapshot().publication_identity());
-    m.apply_warning_command(cmd, 200);
+    assert_eq!(m.apply_warning_command(cmd, 200).accepted, cmd.rules);
     m.tick(5100);
     assert!(!m.snapshot().warning_eligibility(index(0), 5100).snoozed);
 }
@@ -423,7 +423,7 @@ fn completed_page_request_waits_for_exact_current_run_result() {
     let cmd = requests.request_presented(page).unwrap();
     assert_eq!(requests.request_presented(page), Err(RequestError::Busy));
     assert_eq!(requests.observe(&snap), None);
-    model.apply_warning_command(cmd, 101);
+    assert_eq!(model.apply_warning_command(cmd, 101).accepted, cmd.rules);
     assert_eq!(requests.observe(&model.snapshot()), Some(WarningFeedback::Accepted));
     assert_eq!(requests.observe(&model.snapshot()), None);
     let _ = requests.request_presented(page).unwrap();
@@ -455,7 +455,7 @@ fn old_completed_page_cannot_ack_new_hidden_episode_with_same_bit() {
         &snapshot,
         Page::Dashboard,
         1,
-        pager.select(&c, &snapshot, 1, 100, true).map(Overlay::Warnings),
+        pager.select(&c, &snapshot, 1, 100, true).map(Overlay::warnings),
         100,
     );
     let mut shown = PresentedLed::new();
@@ -463,8 +463,8 @@ fn old_completed_page_cannot_ack_new_hidden_episode_with_same_bit() {
         buffer: BufferId::A,
         sequence: 1,
     };
-    shown.submit(first, old);
-    shown.complete(first);
+    assert!(shown.submit(first, old));
+    assert!(shown.complete(first));
     sample(&mut m, 0., 200);
     sample(&mut m, 0., 300);
     sample(&mut m, 3., 400);
@@ -475,7 +475,7 @@ fn old_completed_page_cannot_ack_new_hidden_episode_with_same_bit() {
         &snapshot,
         Page::Dashboard,
         1,
-        pager.select(&c, &snapshot, 1, 500, true).map(Overlay::Warnings),
+        pager.select(&c, &snapshot, 1, 500, true).map(Overlay::warnings),
         500,
     );
     let second = FrameToken {

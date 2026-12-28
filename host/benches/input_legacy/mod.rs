@@ -9,7 +9,7 @@ const MAX_PRESSES: u32 = 8;
 const DEBOUNCE_MS: u64 = 50;
 
 /// Returns whether `hw_id` is SAMD09 0x55 and big-endian `version` embeds product 4991 in its upper half.
-pub fn valid_encoder_identity(
+pub(super) fn valid_encoder_identity(
     hw_id: u8,
     version: [u8; 4],
 ) -> bool {
@@ -18,14 +18,14 @@ pub fn valid_encoder_identity(
 }
 
 /// Returns negated big-endian signed encoder `bytes` within -128..=128, or None outside that bound.
-pub fn decode_encoder_delta(bytes: [u8; 4]) -> Option<i32> {
+pub(super) fn decode_encoder_delta(bytes: [u8; 4]) -> Option<i32> {
     let raw = i32::from_be_bytes(bytes);
     // PID5880's supplied encoder has the opposite sign to the loose encoder.
     (-MAX_DELTA..=MAX_DELTA).contains(&raw).then(|| -raw)
 }
 
 /// Legacy independent atomic motion/press accumulators with saturating loss accounting.
-pub struct EncoderEvents {
+pub(super) struct EncoderEvents {
     /// Coalesced motion clamped to -128..=128.
     delta: AtomicI32,
     /// Queued presses bounded to eight.
@@ -39,7 +39,7 @@ impl Default for EncoderEvents {
 }
 impl EncoderEvents {
     /// Returns empty motion/press streams with no prior dropped events.
-    pub const fn new() -> Self {
+    pub(super) const fn new() -> Self {
         Self {
             delta: AtomicI32::new(0),
             presses: AtomicU32::new(0),
@@ -48,7 +48,7 @@ impl EncoderEvents {
     }
 
     /// Adds bounded `delta`, clamping accumulated motion; invalid input or saturation counts one dropped event.
-    pub fn publish_delta(
+    pub(super) fn publish_delta(
         &self,
         delta: i32,
     ) {
@@ -68,7 +68,7 @@ impl EncoderEvents {
     }
 
     /// Queues one press up to eight; a full queue increments the saturating dropped-event count.
-    pub fn publish_press(&self) {
+    pub(super) fn publish_press(&self) {
         if self
             .presses
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
@@ -81,31 +81,31 @@ impl EncoderEvents {
     }
 
     /// Saturating-increments the dropped-event counter without altering queued motion or presses.
-    pub fn drop_event(&self) {
+    pub(super) fn drop_event(&self) {
         let _ = self
             .dropped
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| Some(v.saturating_add(1)));
     }
 
     /// Returns the current saturating count of invalid/overflow events.
-    pub fn dropped(&self) -> u32 { self.dropped.load(Ordering::Relaxed) }
+    pub(super) fn dropped(&self) -> u32 { self.dropped.load(Ordering::Relaxed) }
 
     /// Independent event streams, not a sensor snapshot. Each swap consumes once.
     /// Returns signed motion and press count, resetting each accumulator independently to zero.
-    pub fn take(&self) -> (i32, u8) {
+    pub(super) fn take(&self) -> (i32, u8) {
         (
             self.delta.swap(0, Ordering::Relaxed),
             self.presses.swap(0, Ordering::Relaxed) as u8,
         )
     }
 
-    /// Consumes both queued streams while preserving lifetime drop accounting.
-    pub fn clear(&self) { self.take(); }
+    /// Returns the discarded motion and presses while preserving lifetime drop accounting.
+    pub(super) fn clear(&self) -> (i32, u8) { self.take() }
 }
 
 /// Returns percent brightness after clamping `current` to 100 and applying five percentage points per `delta`.
 /// Wide arithmetic clamps the result to 0..=100 even for extreme signed deltas.
-pub fn brightness_after(
+pub(super) fn brightness_after(
     current: u32,
     delta: i32,
 ) -> u32 {
@@ -113,7 +113,7 @@ pub fn brightness_after(
 }
 /// Returns scroll offset after subtracting `delta` from bounded `current`, clamped to 0..=`maximum`.
 /// The effective maximum also clamps to i32::MAX; wide arithmetic prevents signed overflow.
-pub fn scroll_after(
+pub(super) fn scroll_after(
     current: i32,
     delta: i32,
     maximum: usize,
@@ -123,7 +123,7 @@ pub fn scroll_after(
 }
 
 /// Legacy edge detector qualifying stable transitions without boot-held synthetic presses.
-pub struct DebouncedButton {
+pub(super) struct DebouncedButton {
     /// Last debounced pressed state; None before the initial observation.
     stable: Option<bool>,
     /// Most recently sampled candidate pressed state.
@@ -139,7 +139,7 @@ impl Default for DebouncedButton {
 }
 impl DebouncedButton {
     /// Returns an uninitialized state whose first observation establishes the baseline without an event.
-    pub const fn new() -> Self {
+    pub(super) const fn new() -> Self {
         Self {
             stable: None,
             candidate: false,
@@ -150,7 +150,7 @@ impl DebouncedButton {
 
     /// Samples `pressed` at monotonic `now_ms` and returns true only for a newly qualified press.
     /// Requires 50 ms stable candidate time; releases update state silently and backward time is ignored.
-    pub fn update(
+    pub(super) fn update(
         &mut self,
         pressed: bool,
         now_ms: u64,
@@ -176,4 +176,29 @@ impl DebouncedButton {
         }
         false
     }
+}
+
+/// Check the frozen encoder polarity, saturation, drop accounting and debounce boundaries
+/// before comparing legacy and current mailbox costs.
+///
+/// # Panics
+///
+/// Any drift from the legacy ID, sign, range or stable-edge contract invalidates the fixture.
+pub(super) fn verify() {
+    assert!(valid_encoder_identity(0x55, [0x13, 0x7F, 0, 0]), "SAMD09 encoder ID");
+    assert_eq!(decode_encoder_delta(5_i32.to_be_bytes()), Some(-5), "legacy sign");
+    assert_eq!(brightness_after(95, 2), 100, "upper clamp");
+    assert_eq!(scroll_after(3, -5, 6), 6, "scroll clamp");
+    let mut button = DebouncedButton::new();
+    assert!(!button.update(false, 0), "idle baseline");
+    assert!(!button.update(true, 1), "new edge");
+    assert!(!button.update(true, 50), "49 ms is insufficient");
+    assert!(button.update(true, 51), "50 ms qualifies");
+    let queued = EncoderEvents::new();
+    queued.publish_delta(5);
+    queued.publish_press();
+    queued.drop_event();
+    assert_eq!(queued.clear(), (5, 1), "both queues consumed");
+    assert_eq!(queued.take(), (0, 0), "queues empty after clear");
+    assert_eq!(queued.dropped(), 1, "loss survives clear");
 }

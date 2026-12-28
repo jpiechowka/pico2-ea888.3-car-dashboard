@@ -6,13 +6,13 @@ use heapless::Deque;
 
 /// Immediate command-response adapter model with bounded queued RX bytes and no hardware I/O.
 #[derive(Default)]
-pub struct ScriptedPort(
+pub(super) struct ScriptedPort(
     /// Up to 64 unread fixture response bytes, consumed FIFO.
     Deque<u8, 64>,
 );
 impl ScriptedPort {
     /// Returns a port with no pending response bytes.
-    pub fn new() -> Self { Self(Deque::new()) }
+    pub(super) fn new() -> Self { Self(Deque::new()) }
 
     /// Appends `bytes` to the RX fixture queue; capacity exhaustion panics after any accepted prefix.
     fn reply(

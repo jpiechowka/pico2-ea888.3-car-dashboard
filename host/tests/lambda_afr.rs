@@ -12,6 +12,8 @@
 #![doc(test(attr(deny(warnings))))]
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Equivalent-gasoline AFR formatting, qualification and retained-cell pixel repair.
+mod redraw;
+
 use dashboard_host_validation::acquisition::{AcquisitionModel, DashboardSnapshot};
 use dashboard_host_validation::dashboard::{DashboardCache, DashboardScene};
 use dashboard_host_validation::display::St7789Renderer;
@@ -100,7 +102,7 @@ fn invalid_or_unrepresentable_lambda_never_produces_a_numeric_afr() {
 #[test]
 fn afr_and_scale_are_rasterized_inside_the_lambda_cell() {
     let mut model = AcquisitionModel::demo();
-    model.ingest_batch(values(0.8), 0);
+    assert!(model.ingest_batch(values(0.8), 0));
     let snapshot = model.snapshot();
     let mut actual = AlignedFrame::boxed();
     actual.0.fill(0x5A);
@@ -108,14 +110,17 @@ fn afr_and_scale_are_rasterized_inside_the_lambda_cell() {
     let mut expected = AlignedFrame::boxed();
     let mut renderer = St7789Renderer::new(&mut expected.0);
     for (text, baseline) in [("AFR 11.76", 84), ("EQ 14.7", 125)] {
-        Text::with_text_style(
-            text,
-            Point::new(120, baseline),
-            dashboard_host_validation::styles::LABEL_STYLE_WHITE,
-            dashboard_host_validation::styles::CENTERED,
-        )
-        .draw(&mut renderer)
-        .unwrap();
+        assert_eq!(
+            Text::with_text_style(
+                text,
+                Point::new(120, baseline),
+                dashboard_host_validation::styles::LABEL_STYLE_WHITE,
+                dashboard_host_validation::styles::CENTERED,
+            )
+            .draw(&mut renderer)
+            .map(|cursor| cursor.y),
+            Ok(baseline)
+        );
     }
     assert_eq!(row(&actual, 73, 91), row(&expected, 73, 91));
     assert_eq!(row(&actual, 115, 132), row(&expected, 115, 132));
@@ -133,15 +138,19 @@ fn afr_and_scale_are_rasterized_inside_the_lambda_cell() {
 #[test]
 fn afr_only_rounding_change_redraws_both_retained_buffers() {
     let mut model = AcquisitionModel::demo();
-    model.ingest_batch(values(0.8002), 0);
+    assert!(model.ingest_batch(values(0.8002), 0));
     let first = model.snapshot();
     let mut cache = DashboardCache::new();
     let mut frames = [AlignedFrame::boxed(), AlignedFrame::boxed()];
     for (buffer, frame) in frames.iter_mut().enumerate() {
-        cache.draw(&mut St7789Renderer::new(&mut frame.0), buffer, &scene(&first, 0));
+        assert!(
+            cache
+                .draw(&mut St7789Renderer::new(&mut frame.0), buffer, &scene(&first, 0))
+                .clear
+        );
     }
     let old_afr = row(&frames[0], 73, 91);
-    model.ingest_batch(values(0.8004), 1);
+    assert!(model.ingest_batch(values(0.8004), 1));
     let changed = model.snapshot();
     let mut reference = AlignedFrame::boxed();
     scene(&changed, 1).draw_full(&mut St7789Renderer::new(&mut reference.0));
@@ -162,7 +171,7 @@ fn afr_only_rounding_change_redraws_both_retained_buffers() {
 #[test]
 fn afr_disappears_with_stale_invalid_faulted_or_unqualified_lambda() {
     let mut model = AcquisitionModel::demo();
-    model.ingest_batch(values(0.8), 0);
+    assert!(model.ingest_batch(values(0.8), 0));
     let fresh = model.snapshot();
     let mut cases = Vec::new();
     for quality in [
@@ -188,7 +197,9 @@ fn afr_disappears_with_stale_invalid_faulted_or_unqualified_lambda() {
         let mut reference = AlignedFrame::boxed();
         scene(&snapshot, now_ms).draw_full(&mut St7789Renderer::new(&mut reference.0));
         for (buffer, frame) in frames.iter_mut().enumerate() {
-            cache.draw(&mut St7789Renderer::new(&mut frame.0), buffer, &scene(&fresh, 500));
+            let valid_scene = scene(&fresh, 500);
+            let redraw = cache.draw(&mut St7789Renderer::new(&mut frame.0), buffer, &valid_scene);
+            redraw::check(redraw, &valid_scene);
             let live_afr = row(frame, 73, 91);
             let redraw = cache.draw(
                 &mut St7789Renderer::new(&mut frame.0),

@@ -12,7 +12,6 @@
 #![doc(test(attr(deny(warnings))))]
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Exercise the actual firmware reply handoff, including hidden late completion.
-use core::future::Future;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 
@@ -29,10 +28,7 @@ fn reply_is_borrowed_until_consumed_and_the_same_record_returns_to_its_owner() {
     let reply = Box::leak(Box::new(mailbox::Reply::new()));
     let address = core::ptr::from_mut(reply);
     reply.id = 9;
-    reply.completion = ui::Completion::Listed {
-        slots: [ui::Slot::Saved { generation: 7 }; 4],
-        identities: [None; 4],
-    };
+    reply.completion = ui::Completion::listed([ui::Slot::Saved { generation: 7 }; 4], [None; 4]);
     let mut send = pin!(channel.publish(reply));
     let mut cx = Context::from_waker(Waker::noop());
     assert!(send.as_mut().poll(&mut cx).is_pending());
@@ -41,7 +37,13 @@ fn reply_is_borrowed_until_consumed_and_the_same_record_returns_to_its_owner() {
     assert!(channel.consume(|received| {
         assert_eq!(core::ptr::from_mut(received), address);
         assert_eq!(received.id, 9);
-        assert!(matches!(received.completion, ui::Completion::Listed { .. }));
+        for index in 0..4 {
+            assert_eq!(
+                received.completion.listing_mut(index).as_deref(),
+                Some(&(ui::Slot::Saved { generation: 7 }, None))
+            );
+        }
+        assert!(received.completion.listing_mut(4).is_none());
         received.length = 123;
     }));
     assert!(!channel.consume(|_| panic!("no duplicate reply")));
@@ -71,13 +73,16 @@ fn failed_or_stale_reply_returns_byte_lease_after_back_recovery_and_timeout() {
                 panic!("refresh missing")
             };
             if hide == ui::Input::Click {
-                captures.tick(1 + ui::OPERATION_TIMEOUT_MS);
+                assert!(captures.tick(1 + ui::OPERATION_TIMEOUT_MS).is_none());
             } else {
-                captures.input(hide, 2, context);
+                assert_eq!(
+                    captures.input(hide, 2, context),
+                    (hide == ui::Input::Recover).then_some(ui::Action::Recover)
+                );
             }
             let screen = captures.screen();
             reply.id = if stale { id + 1 } else { id };
-            reply.completion = ui::Completion::Failed(ui::UiError::Storage);
+            reply.completion = ui::Completion::failed(ui::UiError::Storage);
             reply.buffer = Some(bytes);
             let mut send = pin!(channel.publish(reply));
             let mut cx = Context::from_waker(Waker::noop());
@@ -107,7 +112,7 @@ fn repeated_handoffs_do_not_replay_old_replies_or_lose_a_lease() {
     let mut reply = Box::leak(Box::new(mailbox::Reply::new()));
     for id in 1..=32 {
         reply.id = id;
-        reply.completion = ui::Completion::Reset;
+        reply.completion = ui::Completion::reset();
         let mut send = pin!(channel.publish(reply));
         let mut cx = Context::from_waker(Waker::noop());
         assert!(send.as_mut().poll(&mut cx).is_pending());

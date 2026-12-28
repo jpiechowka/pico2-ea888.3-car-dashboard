@@ -38,7 +38,7 @@ fn config() -> ValidatedConfig {
 /// Publishes canonical boost `x` bar into demo model `m` at milliseconds `at`;
 /// panics if the fixture violates monotonic valid batch admission.
 fn sample(
-    m: &mut AcquisitionModel<'_>,
+    m: &mut AcquisitionModel<&ValidatedConfig>,
     x: f32,
     at: u64,
 ) {
@@ -47,7 +47,7 @@ fn sample(
 /// Returns widget-rule `i`'s currently eligible peak from `m` at milliseconds
 /// `now`, or `None` for expired/unqualified state; panics for an invalid rule index.
 fn peak(
-    m: &AcquisitionModel<'_>,
+    m: &AcquisitionModel<&ValidatedConfig>,
     i: usize,
     now: u64,
 ) -> Option<f32> {
@@ -79,7 +79,7 @@ fn raw_extremes_survive_coalescing_with_independent_durations() {
     sample(&mut m, 2., 250);
     assert_eq!(peak(&m, 0, 250), Some(2.));
     assert_eq!(peak(&m, 1, 250), Some(3.));
-    m.mark_fault(SensorId::Boost, Quality::TransportError, 260);
+    assert!(m.mark_fault(SensorId::Boost, Quality::TransportError, 260));
     assert_eq!(peak(&m, 0, 260), None);
 }
 /// Duplicate samples, reset, stale time and clock reversal cannot retain or extend expired peak markers.
@@ -92,7 +92,7 @@ fn repeats_invalids_staleness_and_reset_cannot_extend_markers() {
     m.tick(200);
     assert_eq!(peak(&m, 0, 200), None);
     sample(&mut m, 2., 210);
-    m.reset_statistics(1);
+    assert!(m.reset_statistics(1));
     assert_eq!(peak(&m, 0, 210), None);
     sample(&mut m, 1., 220);
     m.tick(1000);

@@ -37,7 +37,7 @@ fn qualified_quality_logs_only_changes_and_preserves_latest_fault() {
     transitions.log(&logs, &model.snapshot(), 2);
     assert_eq!(logs.window(None).unwrap().newest, first);
     logs.push(Level::Fault, 3, format_args!("transport fault"));
-    model.mark_fault(SensorId::Oil, Quality::TransportError, 4);
+    assert!(model.mark_fault(SensorId::Oil, Quality::TransportError, 4));
     transitions.log(&logs, &model.snapshot(), 4);
     let window = logs.window(None).unwrap();
     assert!(window.entries.last().unwrap().entry.message.as_str().contains("OIL"));
@@ -92,7 +92,7 @@ fn sequence_anchor_survives_full_ring_insertions_and_clamps_after_eviction() {
     assert_eq!(old.entries.len(), VISIBLE_LINES);
     assert_eq!(old.entries.last().unwrap().sequence, 108);
     for n in 129..=135 {
-        ring.push(entry(n));
+        assert!(ring.push(entry(n)));
     }
     let stable = ring.window(anchor);
     assert_eq!(old.entries, stable.entries);
@@ -101,7 +101,7 @@ fn sequence_anchor_survives_full_ring_insertions_and_clamps_after_eviction() {
     let oldest = ring.scroll(None, i32::MIN);
     assert_eq!(ring.window(oldest).entries.first().unwrap().sequence, 8);
     for n in 136..=300 {
-        ring.push(entry(n));
+        assert!(ring.push(entry(n)));
     }
     let clamped = ring.window(anchor);
     assert_eq!(clamped.entries.first().unwrap().sequence, 173);
@@ -136,13 +136,16 @@ fn fault_record_survives_informational_floods_and_counters_account_for_loss() {
 fn simultaneous_producers_account_for_every_attempt_without_waiting_for_history() {
     let store = LogStore::<CriticalSectionRawMutex>::new();
     std::thread::scope(|scope| {
-        for core in 0..2 {
+        let writers = [0, 1].map(|core| {
             let store = &store;
             scope.spawn(move || {
                 for n in 0..5000 {
                     store.push(Level::Info, n, format_args!("core {core} n {n}"));
                 }
-            });
+            })
+        });
+        for writer in writers {
+            assert!(writer.join().is_ok(), "log writer panicked");
         }
     });
     let window = store.window(None).unwrap();

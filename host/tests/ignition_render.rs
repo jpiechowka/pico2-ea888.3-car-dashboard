@@ -12,6 +12,8 @@
 #![doc(test(attr(deny(warnings))))]
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Shared cylinder formatting, clipped pixels and retained-buffer correctness.
+mod redraw;
+
 use dashboard_host_validation::acquisition::AcquisitionModel;
 use dashboard_host_validation::configured_scene::{Layout, widget_text};
 use dashboard_host_validation::dashboard::{DashboardCache, DashboardScene};
@@ -52,7 +54,7 @@ fn configuration(
 /// at `now` in monotonic milliseconds. Invalid built-in fixtures panic.
 fn text(
     config: &ValidatedConfig,
-    model: &AcquisitionModel<'_>,
+    model: &AcquisitionModel<&ValidatedConfig>,
     now: u64,
 ) -> [String; 6] {
     widget_text(
@@ -63,6 +65,7 @@ fn text(
         config.stoich(),
         &config.config().fuel,
     )
+    .0
     .map(|line| line.as_str().to_owned())
 }
 
@@ -70,7 +73,7 @@ fn text(
 /// Raw sign controls RET even when rounding hides magnitude; signed zero stays OK.
 fn modes_keep_signed_values_and_never_turn_missing_into_ok() {
     let mut model = AcquisitionModel::demo();
-    model.ingest_ignition_demo([0.0, -2.5, -0.00001, -0.0], 100);
+    assert!(model.ingest_ignition_demo([0.0, -2.5, -0.00001, -0.0], 100));
     for (mode, expected) in [
         (Readout::IgnitionNumeric, ["0.0°", "−2.5°", "−0.0°", "0.0°"]),
         (Readout::IgnitionStatus, ["OK", "RET", "RET", "OK"]),
@@ -91,7 +94,7 @@ fn modes_keep_signed_values_and_never_turn_missing_into_ok() {
 /// All precision/domain extremes fit complete 16-byte lanes; faults stay per-cylinder.
 fn bounded_precision_and_independent_faults() {
     let mut model = AcquisitionModel::demo();
-    model.ingest_ignition_demo([-327.68, 327.67, -1.25, 0.5], 100);
+    assert!(model.ingest_ignition_demo([-327.68, 327.67, -1.25, 0.5], 100));
     for decimals in 0..=3 {
         let config = configuration(
             Span::OneByOne,
@@ -107,7 +110,7 @@ fn bounded_precision_and_independent_faults() {
         assert_eq!(lines[1], format!("OK {:.prec$}°", 327.67_f32, prec = decimals as usize));
         assert!(lines.iter().all(|line| line.len() <= 16));
     }
-    model.mark_ignition_fault(Cylinder::Two, Quality::TransportError, 101);
+    assert!(model.mark_ignition_fault(Cylinder::Two, Quality::TransportError, 101));
     let config = configuration(
         Span::OneByOne,
         Orientation::Landscape,
@@ -118,8 +121,8 @@ fn bounded_precision_and_independent_faults() {
         &text(&config, &model, 101)[..4],
         &["RET −327.7°", "LINK ERR", "RET −1.2°", "OK 0.5°"]
     );
-    model
-        .ingest_ignition(
+    assert_eq!(
+        model.ingest_ignition(
             IgnitionSample {
                 cylinder: Cylinder::Three,
                 degrees: f32::NAN,
@@ -128,8 +131,9 @@ fn bounded_precision_and_independent_faults() {
                 source: Source::Demo,
             },
             102,
-        )
-        .unwrap_err();
+        ),
+        Err(dashboard_host_validation::samples::SampleError::InvalidValue)
+    );
     assert_eq!(text(&config, &model, 102)[2], "INVALID");
 }
 
@@ -160,19 +164,19 @@ fn retained_group_matches_full_renderer_on_each_cylinder_transition() {
                     };
                     match step {
                         1 => {
-                            model.ingest_ignition_demo([-327.68, 327.67, -0.00001, 0.0], now);
+                            assert!(model.ingest_ignition_demo([-327.68, 327.67, -0.00001, 0.0], now));
                         }
                         2 => {
-                            model.ingest_ignition_demo([-327.68, 0.0, -0.00001, 0.0], now);
+                            assert!(model.ingest_ignition_demo([-327.68, 0.0, -0.00001, 0.0], now));
                         }
                         4 => {
-                            model.ingest_ignition_demo([0.0, -2.5, 0.0, -1.0], now);
+                            assert!(model.ingest_ignition_demo([0.0, -2.5, 0.0, -1.0], now));
                         }
                         5 => {
-                            model.mark_ignition_fault(Cylinder::Four, Quality::TransportError, now);
+                            assert!(model.mark_ignition_fault(Cylinder::Four, Quality::TransportError, now));
                         }
                         6 => {
-                            model.mark_ignition_fault(Cylinder::One, Quality::InvalidPayload, now);
+                            assert!(model.mark_ignition_fault(Cylinder::One, Quality::InvalidPayload, now));
                         }
                         _ => {}
                     }
@@ -195,11 +199,12 @@ fn retained_group_matches_full_renderer_on_each_cylinder_transition() {
                     assert_eq!(scene.gauge_reading(0), None);
                     scene.draw_full(&mut St7789Renderer::with_geometry(&mut full.0, orientation.geometry()));
                     for (index, frame) in buffers.iter_mut().enumerate() {
-                        cache.draw(
+                        let redraw = cache.draw(
                             &mut St7789Renderer::with_geometry(&mut frame.0, orientation.geometry()),
                             index,
                             &scene,
                         );
+                        redraw::check(redraw, &scene);
                         assert!(
                             frame.0 == full.0,
                             "{orientation:?} {span:?} {mode:?} step{step} buffer{index}"
@@ -234,7 +239,7 @@ fn retained_warning_badges_and_blink_do_not_hide_cylinder_quality() {
             for (step, now) in [0, 100, 101, 601, 602, 702].into_iter().enumerate() {
                 match step {
                     0 | 1 => {
-                        owner.ingest_ignition_demo([-327.68, 0.0, -0.001, 327.67], now);
+                        assert!(owner.ingest_ignition_demo([-327.68, 0.0, -0.001, 327.67], now));
                     }
                     2 => {
                         let previous = owner.snapshot();
@@ -257,7 +262,7 @@ fn retained_warning_badges_and_blink_do_not_hide_cylinder_quality() {
                         owner.tick(now);
                     }
                     _ => {
-                        owner.ingest_ignition_demo([0.0; 4], now);
+                        assert!(owner.ingest_ignition_demo([0.0; 4], now));
                     }
                 }
                 let snapshot = owner.snapshot();
@@ -278,11 +283,12 @@ fn retained_warning_badges_and_blink_do_not_hide_cylinder_quality() {
                     };
                     scene.draw_full(&mut St7789Renderer::with_geometry(&mut full.0, orientation.geometry()));
                     for (index, frame) in buffers.iter_mut().enumerate() {
-                        cache.draw(
+                        let redraw = cache.draw(
                             &mut St7789Renderer::with_geometry(&mut frame.0, orientation.geometry()),
                             index,
                             &scene,
                         );
+                        redraw::check(redraw, &scene);
                         assert!(
                             frame.0 == full.0,
                             "{orientation:?} {span:?} step{step} blink{blink} buffer{index}"

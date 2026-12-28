@@ -46,13 +46,7 @@ fn open(
     let Action::Refresh { id } = ui.tick(2000).unwrap() else {
         panic!()
     };
-    assert!(ui.complete(
-        id,
-        Completion::Listed {
-            slots,
-            identities: [None; 4]
-        }
-    ));
+    assert!(ui.complete(id, Completion::listed(slots, [None; 4])));
     assert_eq!(ui.input(Input::XUp, 2001, context()), None);
 }
 
@@ -66,9 +60,9 @@ fn hold_opens_slots_once_and_short_x_only_fires_on_release() {
     open(&mut ui, [Slot::Empty; 4]);
     assert!(matches!(ui.screen(), Screen::Slots));
     assert_eq!(ui.tick(6000), None);
-    ui.input(Input::Turn(-1), 6001, context());
+    assert_eq!(ui.input(Input::Turn(-1), 6001, context()), None);
     assert_eq!(ui.selected(), 3);
-    ui.input(Input::Turn(i16::MIN), 6002, context());
+    assert_eq!(ui.input(Input::Turn(i16::MIN), 6002, context()), None);
     assert_eq!(ui.selected(), 3);
 }
 
@@ -78,7 +72,7 @@ fn hold_opens_slots_once_and_short_x_only_fires_on_release() {
 fn save_requires_current_revision_and_explicit_overwrite_then_stale_results_fail() {
     let mut ui = CaptureUi::new();
     open(&mut ui, [Slot::Saved { generation: 9 }; 4]);
-    ui.input(Input::XDown, 2100, context());
+    assert_eq!(ui.input(Input::XDown, 2100, context()), None);
     assert_eq!(ui.input(Input::XUp, 2200, context()), None);
     assert!(matches!(ui.screen(), Screen::ConfirmOverwrite));
     let changed = Context {
@@ -87,9 +81,9 @@ fn save_requires_current_revision_and_explicit_overwrite_then_stale_results_fail
     };
     assert_eq!(ui.input(Input::Click, 2201, changed), None);
     assert_eq!(ui.screen(), Screen::Error(UiError::Changed));
-    ui.input(Input::Back, 2202, context());
-    ui.input(Input::XDown, 2300, context());
-    ui.input(Input::XUp, 2400, context());
+    assert_eq!(ui.input(Input::Back, 2202, context()), None);
+    assert_eq!(ui.input(Input::XDown, 2300, context()), None);
+    assert_eq!(ui.input(Input::XUp, 2400, context()), None);
     let Action::Save {
         id,
         slot,
@@ -100,22 +94,10 @@ fn save_requires_current_revision_and_explicit_overwrite_then_stale_results_fail
         panic!()
     };
     assert_eq!((slot, revision, overwrite), (0, 7, true));
-    assert!(!ui.complete(
-        id + 1,
-        Completion::Saved {
-            generation: 10,
-            identity: identity(1)
-        }
-    ));
-    assert!(ui.complete(
-        id,
-        Completion::Saved {
-            generation: 10,
-            identity: identity(1)
-        }
-    ));
+    assert!(!ui.complete(id + 1, Completion::saved(10, identity(1))));
+    assert!(ui.complete(id, Completion::saved(10, identity(1))));
     assert_eq!(ui.slots()[0], Slot::Saved { generation: 10 });
-    assert!(!ui.complete(id, Completion::Failed(UiError::Storage)));
+    assert!(!ui.complete(id, Completion::failed(UiError::Storage)));
 }
 
 /// Empty/no-peer/busy/timeout paths never erase; timed-out save completion updates storage identity while retaining the
@@ -126,16 +108,16 @@ fn empty_missing_busy_timeout_and_recovery_never_erase_implicitly() {
     open(&mut ui, [Slot::Empty; 4]);
     assert_eq!(ui.input(Input::Click, 2100, context()), None);
     assert_eq!(ui.screen(), Screen::Error(UiError::Empty));
-    ui.input(Input::Back, 2101, context());
+    assert_eq!(ui.input(Input::Back, 2101, context()), None);
     let unavailable = Context {
         save: SaveAvailability::NoPeer,
         ..context()
     };
-    ui.input(Input::XDown, 2200, unavailable);
-    ui.input(Input::XUp, 2201, unavailable);
+    assert_eq!(ui.input(Input::XDown, 2200, unavailable), None);
+    assert_eq!(ui.input(Input::XUp, 2201, unavailable), None);
     assert_eq!(ui.screen(), Screen::Error(UiError::NoPeer));
-    ui.input(Input::Back, 2202, context());
-    ui.input(Input::XDown, 2300, context());
+    assert_eq!(ui.input(Input::Back, 2202, context()), None);
+    assert_eq!(ui.input(Input::XDown, 2300, context()), None);
     let Action::Save { id, overwrite, .. } = ui.input(Input::XUp, 2301, context()).unwrap() else {
         panic!()
     };
@@ -144,13 +126,7 @@ fn empty_missing_busy_timeout_and_recovery_never_erase_implicitly() {
     assert_eq!(ui.tick(2301 + OPERATION_TIMEOUT_MS), None);
     assert_eq!(ui.screen(), Screen::Error(UiError::Timeout));
     assert_eq!(ui.pending(), Some(id));
-    assert!(ui.complete(
-        id,
-        Completion::Saved {
-            generation: 1,
-            identity: identity(1)
-        }
-    ));
+    assert!(ui.complete(id, Completion::saved(1, identity(1))));
     assert_eq!(ui.screen(), Screen::Error(UiError::Timeout));
     assert_eq!(ui.input(Input::Recover, 40_000, context()), Some(Action::Recover));
     assert_eq!(ui.screen(), Screen::Live);
@@ -164,26 +140,26 @@ fn damaged_or_unknown_schema_needs_erase_confirmation_and_busy_io_stays_fenced()
     for slot in [Slot::Corrupt, Slot::Unsupported] {
         let mut ui = CaptureUi::new();
         open(&mut ui, [slot; 4]);
-        ui.input(Input::XDown, 2100, context());
-        ui.input(Input::XUp, 2101, context());
+        assert_eq!(ui.input(Input::XDown, 2100, context()), None);
+        assert_eq!(ui.input(Input::XUp, 2101, context()), None);
         assert_eq!(ui.screen(), Screen::ConfirmReset);
-        ui.input(Input::Back, 2102, context());
+        assert_eq!(ui.input(Input::Back, 2102, context()), None);
         assert_eq!(ui.slots()[0], slot);
-        ui.input(Input::XDown, 2200, context());
-        ui.input(Input::XUp, 2201, context());
+        assert_eq!(ui.input(Input::XDown, 2200, context()), None);
+        assert_eq!(ui.input(Input::XUp, 2201, context()), None);
         let Action::Reset { id, slot: 0 } = ui.input(Input::Click, 2202, context()).unwrap() else {
             panic!()
         };
-        assert!(!ui.complete(id, Completion::Loaded { pages: 1 }));
-        ui.input(Input::Back, 2203, context());
+        assert!(!ui.complete(id, Completion::loaded(1)));
+        assert_eq!(ui.input(Input::Back, 2203, context()), None);
         assert_eq!(ui.pending(), Some(id));
         assert_eq!(ui.input(Input::Click, 2204, context()), None);
-        assert!(ui.complete(id, Completion::Reset));
+        assert!(ui.complete(id, Completion::reset()));
         assert_eq!(ui.slots()[0], Slot::Empty);
     }
     let mut ui = CaptureUi::new();
     open(&mut ui, [Slot::Unavailable; 4]);
-    ui.input(Input::Click, 2100, context());
+    assert_eq!(ui.input(Input::Click, 2100, context()), None);
     assert_eq!(ui.screen(), Screen::Error(UiError::Unavailable));
 }
 
@@ -191,19 +167,13 @@ fn damaged_or_unknown_schema_needs_erase_confirmation_and_busy_io_stays_fenced()
 #[test]
 fn held_release_without_ticks_is_consumed_and_confirmation_expires() {
     let mut ui = CaptureUi::new();
-    ui.input(Input::XDown, 0, context());
+    assert_eq!(ui.input(Input::XDown, 0, context()), None);
     let Action::Refresh { id } = ui.input(Input::XUp, 2000, context()).unwrap() else {
         panic!()
     };
-    ui.complete(
-        id,
-        Completion::Listed {
-            slots: [Slot::Saved { generation: 1 }; 4],
-            identities: [None; 4],
-        },
-    );
-    ui.input(Input::XDown, 2100, context());
-    ui.input(Input::XUp, 2101, context());
+    assert!(ui.complete(id, Completion::listed([Slot::Saved { generation: 1 }; 4], [None; 4])));
+    assert_eq!(ui.input(Input::XDown, 2100, context()), None);
+    assert_eq!(ui.input(Input::XUp, 2101, context()), None);
     assert_eq!(ui.screen(), Screen::ConfirmOverwrite);
     assert_eq!(ui.input(Input::Click, 2101 + CONFIRM_TIMEOUT_MS, context()), None);
     assert_eq!(ui.screen(), Screen::Error(UiError::ConfirmationExpired));
@@ -229,7 +199,7 @@ fn confirmation_expiry_preserves_slots_and_requires_fresh_intent() {
                 assert_eq!(ui.input(input, expired, context()), None);
                 assert_eq!(ui.pending(), None);
             }
-            ui.input(Input::Back, expired, context());
+            assert_eq!(ui.input(Input::Back, expired, context()), None);
             assert_eq!(ui.input(Input::XShort, expired, context()), None);
             let action = ui.input(Input::Click, expired, context());
             assert_eq!(
@@ -256,7 +226,7 @@ fn confirmation_deadline_and_clock_reversal_do_not_authorize_expired_mutation() 
         for now in [9, 10_009] {
             let mut ui = CaptureUi::new();
             named_directory(&mut ui, slot);
-            ui.input(Input::XShort, 10, context());
+            assert_eq!(ui.input(Input::XShort, 10, context()), None);
             let result = ui.input(Input::Click, now, context());
             if now == 9 {
                 assert_eq!(result, None);
@@ -275,7 +245,7 @@ fn confirmation_deadline_and_clock_reversal_do_not_authorize_expired_mutation() 
 #[test]
 fn back_cancels_the_pending_x_gesture_without_opening_slots_or_forwarding_a_click() {
     let mut ui = CaptureUi::new();
-    ui.input(Input::XDown, 0, context());
+    assert_eq!(ui.input(Input::XDown, 0, context()), None);
     assert_eq!(ui.input(Input::Back, 2000, context()), None);
     assert_eq!(ui.screen(), Screen::Live);
     assert_eq!(ui.input(Input::XUp, 2001, context()), None);
@@ -288,42 +258,30 @@ fn back_cancels_the_pending_x_gesture_without_opening_slots_or_forwarding_a_clic
 fn abandoned_results_keep_original_slot_and_reject_wrong_operation_or_empty_page_count() {
     let mut ui = CaptureUi::new();
     open(&mut ui, [Slot::Empty; 4]);
-    ui.input(Input::XDown, 2100, context());
+    assert_eq!(ui.input(Input::XDown, 2100, context()), None);
     let Action::Save { id, slot: 0, .. } = ui.input(Input::XUp, 2101, context()).unwrap() else {
         panic!()
     };
-    assert!(!ui.complete(
-        id,
-        Completion::Saved {
-            generation: 0,
-            identity: identity(1)
-        }
-    ));
-    ui.input(Input::Back, 2102, context());
-    ui.input(Input::Turn(1), 2103, context());
-    assert!(ui.complete(
-        id,
-        Completion::Saved {
-            generation: 1,
-            identity: identity(1)
-        }
-    ));
+    assert!(!ui.complete(id, Completion::saved(0, identity(1))));
+    assert_eq!(ui.input(Input::Back, 2102, context()), None);
+    assert_eq!(ui.input(Input::Turn(1), 2103, context()), None);
+    assert!(ui.complete(id, Completion::saved(1, identity(1))));
     assert_eq!(ui.selected(), 1);
     assert_eq!(
         ui.slots(),
         &[Slot::Saved { generation: 1 }, Slot::Empty, Slot::Empty, Slot::Empty]
     );
     assert_eq!(ui.identities(), &[Some(identity(1)), None, None, None]);
-    ui.input(Input::Turn(-1), 2104, context());
+    assert_eq!(ui.input(Input::Turn(-1), 2104, context()), None);
     let Action::Load { id, .. } = ui.input(Input::Click, 2105, context()).unwrap() else {
         panic!()
     };
-    assert!(!ui.complete(id, Completion::Loaded { pages: 0 }));
+    assert!(!ui.complete(id, Completion::loaded(0)));
     assert_eq!(ui.pending(), Some(id));
-    assert!(ui.complete(id, Completion::Loaded { pages: usize::MAX }));
-    ui.input(Input::Turn(-1), 2106, context());
+    assert!(ui.complete(id, Completion::loaded(usize::MAX)));
+    assert_eq!(ui.input(Input::Turn(-1), 2106, context()), None);
     assert_eq!(ui.page(), usize::MAX - 1);
-    ui.input(Input::Turn(1), 2107, context());
+    assert_eq!(ui.input(Input::Turn(1), 2107, context()), None);
     assert_eq!(ui.page(), 0);
 }
 
@@ -360,13 +318,7 @@ fn semantic_x_uses_producer_hold_and_cannot_inspect_from_release_bounce() {
     let Action::Refresh { id } = state.input(Input::XHold, 5000, context()).unwrap() else {
         panic!()
     };
-    assert!(state.complete(
-        id,
-        Completion::Listed {
-            slots: [Slot::Empty; 4],
-            identities: [None; 4]
-        }
-    ));
+    assert!(state.complete(id, Completion::listed([Slot::Empty; 4], [None; 4])));
     let Action::Save { overwrite: false, .. } = state.input(Input::XShort, 5100, context()).unwrap() else {
         panic!()
     };
@@ -380,16 +332,16 @@ fn loading_pages_back_confirmation_cancel_and_clock_reversal_are_bounded() {
     let Action::Load { id, slot: 0 } = ui.input(Input::Click, 2100, context()).unwrap() else {
         panic!()
     };
-    assert!(ui.complete(id, Completion::Loaded { pages: 3 }));
-    ui.input(Input::Turn(-1), 2200, context());
+    assert!(ui.complete(id, Completion::loaded(3)));
+    assert_eq!(ui.input(Input::Turn(-1), 2200, context()), None);
     assert_eq!(ui.page(), 2);
-    ui.input(Input::Back, 2201, context());
+    assert_eq!(ui.input(Input::Back, 2201, context()), None);
     assert_eq!(ui.screen(), Screen::Slots);
-    ui.input(Input::XDown, 2300, context());
-    ui.input(Input::XUp, 2301, context());
-    ui.input(Input::Back, 2302, context());
+    assert_eq!(ui.input(Input::XDown, 2300, context()), None);
+    assert_eq!(ui.input(Input::XUp, 2301, context()), None);
+    assert_eq!(ui.input(Input::Back, 2302, context()), None);
     assert_eq!(ui.screen(), Screen::Slots);
-    ui.input(Input::XDown, 2400, context());
+    assert_eq!(ui.input(Input::XDown, 2400, context()), None);
     assert_eq!(ui.input(Input::XUp, 2399, context()), None);
     assert_eq!(ui.screen(), Screen::Error(UiError::Clock));
 }
@@ -405,15 +357,15 @@ fn named_directory(
     };
     assert!(ui.complete(
         id,
-        Completion::Listed {
-            slots: [slot; 4],
-            identities: [
+        Completion::listed(
+            [slot; 4],
+            [
                 Some(identity(1)),
                 Some(identity(2)),
                 Some(identity(3)),
                 Some(identity(4))
-            ],
-        }
+            ]
+        )
     ));
 }
 
@@ -426,29 +378,23 @@ fn listing_keeps_identity_only_for_readable_slots_and_ignores_stale_replies() {
     let Action::Refresh { id } = ui.input(Input::XHold, 10, context()).unwrap() else {
         panic!()
     };
-    let listed = Completion::Listed {
-        slots: [
+    let listed = Completion::listed(
+        [
             Slot::Saved { generation: 2 },
             Slot::SavedBlocked { generation: 1 },
             Slot::Empty,
             Slot::Corrupt,
         ],
-        identities: [
+        [
             Some(identity(8)),
             Some(identity(9)),
             Some(identity(10)),
             Some(identity(11)),
         ],
-    };
+    );
     assert!(!ui.complete(id - 1, listed));
     assert_eq!(ui.identities(), &previous);
-    assert!(!ui.complete(
-        id,
-        Completion::Saved {
-            generation: 2,
-            identity: identity(12)
-        }
-    ));
+    assert!(!ui.complete(id, Completion::saved(2, identity(12))));
     assert_eq!(ui.identities(), &previous);
     assert_eq!(ui.pending(), Some(id));
     assert!(ui.complete(id, listed));
@@ -468,12 +414,12 @@ fn matching_io_failure_clears_only_affected_identity_and_refresh_failure_clears_
                 Slot::Saved { generation: 1 }
             },
         );
-        ui.input(Input::Turn(2), 10, context());
+        assert_eq!(ui.input(Input::Turn(2), 10, context()), None);
         let action = match operation {
             Operation::Load => ui.input(Input::Click, 11, context()),
             Operation::Refresh => ui.input(Input::XHold, 11, context()),
             Operation::Save | Operation::Reset => {
-                ui.input(Input::XShort, 11, context());
+                assert_eq!(ui.input(Input::XShort, 11, context()), None);
                 ui.input(Input::Click, 12, context())
             }
         }
@@ -486,11 +432,11 @@ fn matching_io_failure_clears_only_affected_identity_and_refresh_failure_clears_
             other => panic!("unexpected {other:?}"),
         };
         let previous = *ui.identities();
-        assert!(!ui.complete(id + 1, Completion::Failed(UiError::Storage)));
+        assert!(!ui.complete(id + 1, Completion::failed(UiError::Storage)));
         assert_eq!(ui.identities(), &previous);
-        ui.input(Input::Back, 13, context());
-        ui.input(Input::Turn(1), 14, context());
-        assert!(ui.complete(id, Completion::Failed(UiError::Storage)));
+        assert_eq!(ui.input(Input::Back, 13, context()), None);
+        assert_eq!(ui.input(Input::Turn(1), 14, context()), None);
+        assert!(ui.complete(id, Completion::failed(UiError::Storage)));
         assert_eq!(ui.screen(), Screen::Slots);
         assert_eq!(
             *ui.identities(),
@@ -508,13 +454,13 @@ fn matching_io_failure_clears_only_affected_identity_and_refresh_failure_clears_
 fn reset_and_recovered_save_update_identity_only_when_the_owner_finishes() {
     let mut ui = CaptureUi::new();
     named_directory(&mut ui, Slot::SavedBlocked { generation: 1 });
-    ui.input(Input::XShort, 10, context());
+    assert_eq!(ui.input(Input::XShort, 10, context()), None);
     let Action::Reset { id, slot: 0 } = ui.input(Input::Click, 11, context()).unwrap() else {
         panic!()
     };
-    ui.input(Input::Recover, 12, context());
+    assert_eq!(ui.input(Input::Recover, 12, context()), Some(Action::Recover));
     assert_eq!(ui.pending(), Some(id));
-    assert!(ui.complete(id, Completion::Reset));
+    assert!(ui.complete(id, Completion::reset()));
     assert_eq!(ui.screen(), Screen::Live);
     assert_eq!(ui.slots()[0], Slot::Empty);
     assert_eq!(
@@ -524,25 +470,13 @@ fn reset_and_recovered_save_update_identity_only_when_the_owner_finishes() {
     let Action::Refresh { id } = ui.input(Input::XHold, 13, context()).unwrap() else {
         panic!()
     };
-    ui.complete(
-        id,
-        Completion::Listed {
-            slots: [Slot::Empty; 4],
-            identities: [None; 4],
-        },
-    );
+    assert!(ui.complete(id, Completion::listed([Slot::Empty; 4], [None; 4])));
     let Action::Save { id, slot: 0, .. } = ui.input(Input::XShort, 14, context()).unwrap() else {
         panic!()
     };
-    ui.input(Input::Recover, 15, context());
+    assert_eq!(ui.input(Input::Recover, 15, context()), Some(Action::Recover));
     assert_eq!(ui.pending(), Some(id));
-    assert!(ui.complete(
-        id,
-        Completion::Saved {
-            generation: 1,
-            identity: identity(5)
-        }
-    ));
+    assert!(ui.complete(id, Completion::saved(1, identity(5))));
     assert_eq!(ui.screen(), Screen::Live);
     assert_eq!(ui.identities(), &[Some(identity(5)), None, None, None]);
 }
@@ -553,23 +487,17 @@ fn reset_and_recovered_save_update_identity_only_when_the_owner_finishes() {
 fn timed_out_operation_hides_unconfirmed_identity_and_retains_its_completion_fence() {
     let mut ui = CaptureUi::new();
     named_directory(&mut ui, Slot::Saved { generation: 1 });
-    ui.input(Input::XShort, 10, context());
+    assert_eq!(ui.input(Input::XShort, 10, context()), None);
     let Action::Save { id, slot: 0, .. } = ui.input(Input::Click, 11, context()).unwrap() else {
         panic!()
     };
-    ui.tick(11 + OPERATION_TIMEOUT_MS);
+    assert_eq!(ui.tick(11 + OPERATION_TIMEOUT_MS), None);
     assert_eq!(
         ui.identities(),
         &[None, Some(identity(2)), Some(identity(3)), Some(identity(4))]
     );
     assert_eq!(ui.pending(), Some(id));
-    assert!(ui.complete(
-        id,
-        Completion::Saved {
-            generation: 2,
-            identity: identity(6)
-        }
-    ));
+    assert!(ui.complete(id, Completion::saved(2, identity(6))));
     assert_eq!(ui.screen(), Screen::Error(UiError::Timeout));
     assert_eq!(
         ui.identities(),
@@ -594,7 +522,7 @@ fn final_generation_save_stays_readable_and_requires_reset_without_refresh() {
         let mut ui = CaptureUi::new();
         named_directory(&mut ui, Slot::Saved { generation: before });
         let originals = *ui.identities();
-        ui.input(Input::Turn(2), 10, context());
+        assert_eq!(ui.input(Input::Turn(2), 10, context()), None);
         assert_eq!(ui.input(Input::XShort, 11, context()), None);
         assert_eq!(ui.screen(), Screen::ConfirmOverwrite);
         let Action::Save {
@@ -606,36 +534,30 @@ fn final_generation_save_stays_readable_and_requires_reset_without_refresh() {
         else {
             panic!()
         };
-        assert!(ui.complete(
-            id,
-            Completion::Saved {
-                generation: after,
-                identity: identity(9)
-            }
-        ));
+        assert!(ui.complete(id, Completion::saved(after, identity(9))));
         assert_eq!(ui.screen(), Screen::Slots);
         // The final generation remains readable; overflow blocks only replacement.
         let Action::Load { id, slot: 2 } = ui.input(Input::Click, 13, context()).unwrap() else {
             panic!()
         };
-        assert!(ui.complete(id, Completion::Loaded { pages: 2 }));
-        ui.input(Input::Back, 14, context());
+        assert!(ui.complete(id, Completion::loaded(2)));
+        assert_eq!(ui.input(Input::Back, 14, context()), None);
         assert_eq!(ui.input(Input::XShort, 15, context()), None);
         assert_eq!(ui.screen(), expected_screen, "generation {after}");
         assert_eq!(ui.pending(), None);
         // Cancelling must retain the newly saved identity and every other slot.
-        ui.input(Input::Back, 16, context());
+        assert_eq!(ui.input(Input::Back, 16, context()), None);
         assert_eq!(ui.identities()[2], Some(identity(9)));
         for index in [0, 1, 3] {
             assert_eq!(ui.slots()[index], Slot::Saved { generation: before });
             assert_eq!(ui.identities()[index], originals[index]);
         }
         if after == u64::MAX {
-            ui.input(Input::XShort, 17, context());
+            assert_eq!(ui.input(Input::XShort, 17, context()), None);
             let Action::Reset { id, slot: 2 } = ui.input(Input::Click, 18, context()).unwrap() else {
                 panic!()
             };
-            assert!(ui.complete(id, Completion::Reset));
+            assert!(ui.complete(id, Completion::reset()));
             assert_eq!(ui.slots()[2], Slot::Empty);
             assert_eq!(ui.identities()[2], None);
             for index in [0, 1, 3] {
@@ -658,31 +580,25 @@ fn hidden_final_generation_completion_updates_original_slot_and_keeps_screen() {
                 generation: u64::MAX - 1,
             },
         );
-        ui.input(Input::XShort, 10, context());
+        assert_eq!(ui.input(Input::XShort, 10, context()), None);
         let Action::Save { id, slot: 0, .. } = ui.input(Input::Click, 11, context()).unwrap() else {
             panic!()
         };
         match hide {
             0 => {
-                ui.input(Input::Back, 12, context());
-                ui.input(Input::Turn(1), 13, context());
+                assert_eq!(ui.input(Input::Back, 12, context()), None);
+                assert_eq!(ui.input(Input::Turn(1), 13, context()), None);
             }
             1 => {
-                ui.input(Input::Recover, 12, context());
+                assert_eq!(ui.input(Input::Recover, 12, context()), Some(Action::Recover));
             }
             _ => {
-                ui.tick(11 + OPERATION_TIMEOUT_MS);
+                assert_eq!(ui.tick(11 + OPERATION_TIMEOUT_MS), None);
             }
         }
         let screen = ui.screen();
         assert_eq!(ui.pending(), Some(id));
-        assert!(ui.complete(
-            id,
-            Completion::Saved {
-                generation: u64::MAX,
-                identity: identity(8)
-            }
-        ));
+        assert!(ui.complete(id, Completion::saved(u64::MAX, identity(8))));
         assert_eq!(ui.pending(), None);
         assert_eq!(ui.screen(), screen);
         assert_eq!(ui.slots()[0], Slot::SavedBlocked { generation: u64::MAX });
@@ -697,4 +613,40 @@ fn hidden_final_generation_completion_updates_original_slot_and_keeps_screen() {
             assert_eq!(ui.identities()[index], Some(identity(index as u8 + 1)));
         }
     }
+}
+
+/// Checks only directory replies expose rows and all four in-place updates match one refresh.
+/// Returns an error if the refresh or an in-range entry is missing.
+#[test]
+fn listing_writes_stay_bounded_and_do_not_alias_other_operations() -> Result<(), &'static str> {
+    let mut listing = Completion::listed([Slot::Unavailable; 4], [None; 4]);
+    let expected = [
+        Slot::Saved { generation: 1 },
+        Slot::Empty,
+        Slot::Corrupt,
+        Slot::SavedBlocked { generation: 4 },
+    ];
+    for (index, (state, address)) in expected.into_iter().zip(1..=4).enumerate() {
+        *listing.listing_mut(index).ok_or("missing listing row")? = (state, Some(identity(address)));
+    }
+    for index in [4, usize::MAX] {
+        assert!(listing.listing_mut(index).is_none());
+    }
+    for mut result in [
+        Completion::saved(1, identity(1)),
+        Completion::loaded(1),
+        Completion::reset(),
+        Completion::failed(UiError::Storage),
+    ] {
+        assert!(result.listing_mut(0).is_none());
+        assert!(result.listing_mut(3).is_none());
+    }
+    let mut ui = CaptureUi::new();
+    let Some(Action::Refresh { id }) = ui.input(Input::XHold, 0, context()) else {
+        return Err("missing refresh");
+    };
+    assert!(ui.complete_ref(id, &listing));
+    assert_eq!(ui.slots(), &expected);
+    assert_eq!(ui.identities(), &[Some(identity(1)), None, None, Some(identity(4))]);
+    Ok(())
 }

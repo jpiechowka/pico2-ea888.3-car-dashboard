@@ -32,7 +32,10 @@ fn probe() -> Probe {
         b"\x06\x09Label",
         10,
     ));
-    p.input(Input::Click, 20).unwrap();
+    assert!(matches!(
+        p.input(Input::Click, 20).map(|request| request.action),
+        Some(Action::Inspect(_))
+    ));
     p.phase = RadioPhase::Paused;
     update(&mut p, Update::Start { at_ms: 20 });
     p
@@ -344,7 +347,7 @@ fn success_projection_and_publication_keep_content_identity_and_observed_name() 
     assert_eq!(e["channel"]["observed_local_receive"]["remaining_credits"], 0);
     assert_eq!(e["channel"]["observed_peer_receive"]["mtu_bytes"], 512);
     assert_eq!(e["channel"]["observed_local_receive"]["cid"], 64);
-    assert_eq!(e["source_commit"], dashboard_core::discovery::identity::SOURCE_COMMIT);
+    assert_eq!(e["source_commit"], identity::SOURCE_COMMIT);
     assert_eq!(value["connection_handoff"]["enabled"], false);
     assert!(value["connection_handoff"]["profile"].is_null());
     assert_eq!(value["connection_handoff"]["saved_handles_reusable"], false);

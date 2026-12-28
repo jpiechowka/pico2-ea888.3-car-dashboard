@@ -12,6 +12,8 @@
 #![doc(test(attr(deny(warnings))))]
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Named-view navigation and warning rotation share completed feedback and raw warning state.
+mod redraw;
+
 use dashboard_host_validation::acquisition::AcquisitionModel;
 use dashboard_host_validation::backlight::{Backlight, Brightness};
 use dashboard_host_validation::dashboard::Overlay;
@@ -84,7 +86,7 @@ fn warning_pages_cycle_on_time_and_scope_resets_without_frame_counting() {
         let cfg = config(mode, WarningScope::AllViews);
         let mut model = AcquisitionModel::demo_configured(&cfg);
         for at in [0, 1] {
-            model.ingest_batch([1., 150., 95., 80., 30., 700., 13.8, 1.], at);
+            assert!(model.ingest_batch([1., 150., 95., 80., 30., 700., 13.8, 1.], at));
         }
         let snap = model.snapshot();
         let mut pager = WarningPager::new();
@@ -113,7 +115,7 @@ fn warning_pages_cycle_on_time_and_scope_resets_without_frame_counting() {
     let cfg = config(WarningMode::ListThree, WarningScope::CurrentView);
     let mut model = AcquisitionModel::demo_configured(&cfg);
     for at in [0, 1] {
-        model.ingest_batch([1., 150., 95., 80., 30., 700., 13.8, 1.], at);
+        assert!(model.ingest_batch([1., 150., 95., 80., 30., 700., 13.8, 1.], at));
     }
     let mut pager = WarningPager::new();
     assert_eq!(
@@ -132,13 +134,13 @@ fn feedback_diagnostics_and_shutdown_have_one_overlay_policy() {
     let cfg = config(WarningMode::CycleOne, WarningScope::AllViews);
     let mut model = AcquisitionModel::demo_configured(&cfg);
     for at in [0, 1] {
-        model.ingest_batch([1., 150., 95., 80., 30., 700., 13.8, 1.], at);
+        assert!(model.ingest_batch([1., 150., 95., 80., 30., 700., 13.8, 1.], at));
     }
     let mut pager = WarningPager::new();
     let warning = pager.select(&cfg, &model.snapshot(), 1, 1, true);
     assert!(matches!(
         Overlay::configured_for_page(Page::Dashboard, None, warning),
-        Some(Overlay::Warnings(_))
+        Some(Overlay::SingleWarning(_))
     ));
     assert_eq!(
         Overlay::configured_for_page(Page::Dashboard, Some(Overlay::Reset), warning),
@@ -151,7 +153,7 @@ fn feedback_diagnostics_and_shutdown_have_one_overlay_policy() {
     );
     let mut views = ViewSelection::new(&cfg);
     let mut bl = Backlight::new();
-    bl.encoder(Page::Dashboard, 0, 2, 0); // Dim then pending Off
+    assert!(bl.encoder(Page::Dashboard, 0, 2, 0).press_applied); // Dim then pending Off
     assert_eq!(bl.brightness(), Brightness::Off);
     let effect = views.encoder(&cfg, &mut bl, 1, 0, 1);
     assert!(effect.motion_applied);
@@ -195,14 +197,14 @@ fn set_churn_preserves_cursor_deadline_and_configured_view_order() {
     let mut model = AcquisitionModel::demo_configured(&cfg);
     let mut pager = WarningPager::new();
     for at in [0, 1] {
-        model.ingest_batch([1., 150., 95., 80., 30., 700., 13.8, 1.], at);
+        assert!(model.ingest_batch([1., 150., 95., 80., 30., 700., 13.8, 1.], at));
     }
     assert_eq!(
         pager.select(&cfg, &model.snapshot(), 1, 1, true).unwrap().lines()[0].as_str(),
         "OIL 0"
     );
     for at in [250, 251] {
-        model.ingest_batch([1., 135., 95., 80., 30., 700., 13.8, 1.], at);
+        assert!(model.ingest_batch([1., 135., 95., 80., 30., 700., 13.8, 1.], at));
         assert_eq!(
             pager.select(&cfg, &model.snapshot(), 1, at, true).unwrap().lines()[0].as_str(),
             "OIL 0"
@@ -214,7 +216,7 @@ fn set_churn_preserves_cursor_deadline_and_configured_view_order() {
     );
     // New episodes interrupt immediately without replacing the retained rotation cursor.
     for at in [600, 601] {
-        model.ingest_batch([1., 150., 95., 80., 30., 700., 13.8, 1.], at);
+        assert!(model.ingest_batch([1., 150., 95., 80., 30., 700., 13.8, 1.], at));
         assert_eq!(
             pager.select(&cfg, &model.snapshot(), 1, at, true).unwrap().lines()[0].as_str(),
             if at == 600 { "OIL 2" } else { "OIL 0" }
@@ -245,7 +247,7 @@ fn multiple_warning_pixels_and_indicator_follow_the_same_completed_overlay() {
     let cfg = validate(cfg).unwrap();
     let mut model = AcquisitionModel::demo_configured(&cfg);
     for at in [0, 1] {
-        model.ingest_batch([1., 150., 95., 80., 30., 700., 13.8, 1.], at);
+        assert!(model.ingest_batch([1., 150., 95., 80., 30., 700., 13.8, 1.], at));
     }
     let snapshot = model.snapshot();
     let mut pager = WarningPager::new();
@@ -275,7 +277,7 @@ fn multiple_warning_pixels_and_indicator_follow_the_same_completed_overlay() {
         buffer: BufferId::B,
         sequence: 1,
     };
-    let warning = Overlay::Warnings(pager.select(&cfg, &snapshot, 1, 1, true).unwrap());
+    let warning = Overlay::warnings(pager.select(&cfg, &snapshot, 1, 1, true).unwrap());
     assert!(led.submit(first, Some(warning)));
     assert_eq!(led.output(true), StatusLed::Green);
     assert!(!led.complete(wrong));
@@ -298,7 +300,7 @@ fn multiple_warning_pixels_and_indicator_follow_the_same_completed_overlay() {
     for (sequence, overlay) in [
         Some(warning),
         Some(feedback),
-        Some(Overlay::Warnings(pager.select(&cfg, &snapshot, 1, 501, false).unwrap())),
+        Some(Overlay::warnings(pager.select(&cfg, &snapshot, 1, 501, false).unwrap())),
         None,
     ]
     .into_iter()
@@ -307,7 +309,8 @@ fn multiple_warning_pixels_and_indicator_follow_the_same_completed_overlay() {
         scene.overlay = overlay;
         scene.draw_full(&mut St7789Renderer::new(&mut reference.0));
         for (slot, frame) in frames.iter_mut().enumerate() {
-            cache.draw(&mut St7789Renderer::new(&mut frame.0), slot, &scene);
+            let redraw = cache.draw(&mut St7789Renderer::new(&mut frame.0), slot, &scene);
+            redraw::check(redraw, &scene);
             assert!(frame.0 == reference.0);
         }
         if !led.unchanged(overlay) {
@@ -410,8 +413,8 @@ fn all64_warnings_are_reached_in_both_modes_and_feedback_restarts_cleanly() {
         let cfg = validate(cfg).unwrap();
         let mut model = AcquisitionModel::demo_configured(&cfg);
         let values = [1., 150., 95., 80., 30., 700., 13.8, 1.];
-        model.ingest_batch(values, 0);
-        model.ingest_batch(values, 1);
+        assert!(model.ingest_batch(values, 0));
+        assert!(model.ingest_batch(values, 1));
         let mut pager = WarningPager::new();
         let per_page: usize = if mode == WarningMode::CycleOne { 1 } else { 3 };
         let pages = 64usize.div_ceil(per_page);
@@ -419,7 +422,7 @@ fn all64_warnings_are_reached_in_both_modes_and_feedback_restarts_cleanly() {
         for p in 0..pages {
             let now = 1 + p as u64 * 500;
             if p != 0 {
-                model.ingest_batch(values, now);
+                assert!(model.ingest_batch(values, now));
             }
             let page = pager.select(&cfg, &model.snapshot(), 1, now, true).unwrap();
             assert_eq!(usize::from(page.number), p + 1);
@@ -430,7 +433,7 @@ fn all64_warnings_are_reached_in_both_modes_and_feedback_restarts_cleanly() {
         }
         assert_eq!(seen.len(), 64);
         let now = 1 + pages as u64 * 500;
-        model.ingest_batch(values, now);
+        assert!(model.ingest_batch(values, now));
         pager.pause(now);
         assert_eq!(
             pager
@@ -468,7 +471,7 @@ fn warning_palettes_follow_actual_rule_and_list_mode_even_for_a_single_line() {
         let config = validate(raw).unwrap();
         let mut model = AcquisitionModel::demo_configured(&config);
         for at in [0, 1] {
-            model.ingest_batch([1., 150., 95., 80., 30., 700., 13.8, 1.], at);
+            assert!(model.ingest_batch([1., 150., 95., 80., 30., 700., 13.8, 1.], at));
         }
         let mut pager = WarningPager::new();
         let expected = if mode == WarningMode::CycleOne {
@@ -515,13 +518,17 @@ fn priorities_are_stable_and_lower_priorities_rotate() {
         let cfg = validate(raw).unwrap();
         let mut model = AcquisitionModel::demo_configured(&cfg);
         let values = [1., 150., 95., 80., 30., 700., 13.8, 1.];
-        model.ingest_batch(values, 0);
-        model.ingest_batch(values, 1);
+        assert!(model.ingest_batch(values, 0));
+        assert!(model.ingest_batch(values, 1));
         let mut pager = WarningPager::new();
         let mut seen = Vec::new();
         for step in 0..if mode == WarningMode::CycleOne { 5 } else { 2 } {
             let now = 1 + step * 500;
-            model.ingest_batch(values, now);
+            assert_eq!(
+                model.ingest_batch(values, now),
+                step != 0,
+                "time 1 was already published"
+            );
             let page = pager.select(&cfg, &model.snapshot(), 1, now, true).unwrap();
             seen.extend(page.lines().iter().map(|l| l.as_str().to_owned()));
         }
@@ -544,30 +551,28 @@ fn repeated_new_episodes_interrupt_without_erasing_scheduled_rotation() {
         let c = validate(raw).unwrap();
         let mut m = AcquisitionModel::demo_configured(&c);
         let mut pager = WarningPager::new();
-        let sample = |m: &mut AcquisitionModel<'_>, oil, now| {
-            m.ingest_batch([1., oil, 95., 80., 30., 700., 13.8, 1.], now);
+        let sample = |m: &mut AcquisitionModel<&ValidatedConfig>, oil, now| {
+            assert!(m.ingest_batch([1., oil, 95., 80., 30., 700., 13.8, 1.], now));
         };
         sample(&mut m, 150., 0);
         sample(&mut m, 150., 1);
-        pager.select(&c, &m.snapshot(), 1, 1, true).unwrap();
+        assert_eq!(pager.select(&c, &m.snapshot(), 1, 1, true).unwrap().rules, 1);
         let mut seen = std::collections::BTreeSet::new();
         for cycle in 1..=4 {
             let boundary = 1 + cycle * 1000;
             let event_at = (boundary as i64 + offset) as u64;
             for now in [event_at - 4, event_at - 3] {
                 sample(&mut m, 135., now);
-                seen.insert(
-                    pager.select(&c, &m.snapshot(), 1, now, true).unwrap().lines()[0]
-                        .as_str()
-                        .to_owned(),
-                );
+                seen.extend([pager.select(&c, &m.snapshot(), 1, now, true).unwrap().lines()[0]
+                    .as_str()
+                    .to_owned()]);
             }
             sample(&mut m, 150., event_at - 1);
-            seen.insert(
+            seen.extend([
                 pager.select(&c, &m.snapshot(), 1, event_at - 1, true).unwrap().lines()[0]
                     .as_str()
                     .to_owned(),
-            );
+            ]);
             sample(&mut m, 150., event_at);
             assert_eq!(
                 pager.select(&c, &m.snapshot(), 1, event_at, true).unwrap().lines()[0].as_str(),
@@ -575,7 +580,7 @@ fn repeated_new_episodes_interrupt_without_erasing_scheduled_rotation() {
             );
             let resumed_at = boundary.max(event_at) + 1;
             let page = pager.select(&c, &m.snapshot(), 1, resumed_at, true).unwrap();
-            seen.insert(page.lines()[0].as_str().to_owned());
+            seen.extend([page.lines()[0].as_str().to_owned()]);
         }
         for message in ["OIL 1", "OIL 2", "OIL 3"] {
             assert!(seen.contains(message), "{offset}: {seen:?}");
@@ -616,30 +621,35 @@ fn max_message_status_changes_invalidate_both_retained_frames() {
             match stage {
                 0 => {
                     for at in [0, 1] {
-                        model.ingest_batch([1., 150., 95., 80., 30., 700., 13.8, 1.], at);
+                        assert!(model.ingest_batch([1., 150., 95., 80., 30., 700., 13.8, 1.], at));
                     }
                 }
                 1 => {
-                    model.mark_fault(SensorId::Oil, Quality::TransportError, now);
+                    assert!(model.mark_fault(SensorId::Oil, Quality::TransportError, now));
                 }
                 2 => {
                     for at in [now - 1, now] {
-                        model.ingest_batch([1., 90., 95., 80., 30., 700., 13.8, 1.], at);
+                        assert!(model.ingest_batch([1., 90., 95., 80., 30., 700., 13.8, 1.], at));
                     }
                 }
                 _ => {
                     for at in [now - 1, now] {
-                        model.ingest_batch([1., 150., 95., 80., 30., 700., 13.8, 1.], at);
+                        assert!(model.ingest_batch([1., 150., 95., 80., 30., 700., 13.8, 1.], at));
                     }
                     let snap = model.snapshot();
-                    model.apply_warning_command(
-                        WarningCommand {
-                            request_id: 1,
-                            run_id: snap.warning_run_id().unwrap(),
-                            observed_event_serial: snap.warning_event_serial(),
-                            rules: 7,
-                        },
-                        now,
+                    assert_eq!(
+                        model
+                            .apply_warning_command(
+                                WarningCommand {
+                                    request_id: 1,
+                                    run_id: snap.warning_run_id().unwrap(),
+                                    observed_event_serial: snap.warning_event_serial(),
+                                    rules: 7,
+                                },
+                                now,
+                            )
+                            .accepted,
+                        7
                     );
                 }
             }
@@ -670,11 +680,12 @@ fn max_message_status_changes_invalidate_both_retained_frames() {
                 fps_instant: 0.,
                 fps_average: 0.,
                 backgrounds: [colors::BLACK; 8],
-                overlay: Some(Overlay::Warnings(page)),
+                overlay: Some(Overlay::warnings(page)),
             };
             scene.draw_full(&mut St7789Renderer::new(&mut reference.0));
             for (slot, frame) in frames.iter_mut().enumerate() {
-                cache.draw(&mut St7789Renderer::new(&mut frame.0), slot, &scene);
+                let redraw = cache.draw(&mut St7789Renderer::new(&mut frame.0), slot, &scene);
+                redraw::check(redraw, &scene);
                 assert!(frame.0 == reference.0, "{mode:?} stage{stage} slot{slot}");
             }
             if let Some(dir) = std::env::var_os("WARNING_EVIDENCE_DIR") {
@@ -707,8 +718,8 @@ fn interruption_churn_and_long_stall_keep_bounded_rotation_and_run_reset() {
     let c = validate(raw).unwrap();
     let mut m = AcquisitionModel::demo_configured(&c);
     let mut p = WarningPager::new();
-    let sample = |m: &mut AcquisitionModel<'_>, value, now| {
-        m.ingest_batch([1., value, 95., 80., 30., 700., 13.8, 1.], now);
+    let sample = |m: &mut AcquisitionModel<&ValidatedConfig>, value, now| {
+        assert!(m.ingest_batch([1., value, 95., 80., 30., 700., 13.8, 1.], now));
     };
     sample(&mut m, 150., 0);
     sample(&mut m, 150., 1);
@@ -750,22 +761,26 @@ fn out_of_view_event_interrupts_snooze_without_overriding_current_view_scope() {
     let mut m = AcquisitionModel::demo_configured(&c);
     let mut p = WarningPager::new();
     for at in [0, 1] {
-        m.ingest_batch([1., 135., 95., 80., 30., 700., 13.8, 1.], at);
+        assert!(m.ingest_batch([1., 135., 95., 80., 30., 700., 13.8, 1.], at));
     }
     assert_eq!(p.select(&c, &m.snapshot(), 1, 1, true).unwrap().rules, 1);
     let before = m.snapshot();
-    m.apply_warning_command(
-        WarningCommand {
-            request_id: 1,
-            run_id: before.warning_run_id().unwrap(),
-            observed_event_serial: before.warning_event_serial(),
-            rules: 1,
-        },
-        2,
+    assert_eq!(
+        m.apply_warning_command(
+            WarningCommand {
+                request_id: 1,
+                run_id: before.warning_run_id().unwrap(),
+                observed_event_serial: before.warning_event_serial(),
+                rules: 1,
+            },
+            2,
+        )
+        .accepted,
+        1
     );
     assert!(p.select(&c, &m.snapshot(), 1, 2, true).is_none());
     for at in [100, 101] {
-        m.ingest_batch([1., 150., 95., 80., 30., 700., 13.8, 1.], at);
+        assert!(m.ingest_batch([1., 150., 95., 80., 30., 700., 13.8, 1.], at));
     }
     let page = p.select(&c, &m.snapshot(), 1, 101, true).unwrap();
     assert_eq!(page.rules, 1);

@@ -15,6 +15,8 @@
 /// Shared panic-only seed/step reporting.
 #[path = "../../test-support/generated.rs"]
 mod generated;
+mod redraw;
+
 use dashboard_config::*;
 use dashboard_core::acquisition::AcquisitionModel;
 use dashboard_core::configured_scene::Layout;
@@ -61,7 +63,7 @@ fn capacity_config() -> ValidatedConfig {
             widget.display.graph = true;
             widget.display.average = true;
             widget.display.extrema = true;
-            widget.display.trend = true;
+            widget.display.trend = true.into();
             widget.gauge.expand = true;
             widget.advanced.smoothing_ms = 250;
             widget.warning.enabled = true;
@@ -113,7 +115,7 @@ fn maximum_configuration_stays_coherent_after_view_warning_and_geometry_changes(
         // Include missing/stale periods without inventing replacement samples.
         if step % 17 < 11 {
             let values = Channel::ALL.map(|channel| channel.domain().1);
-            model.ingest_batch(values, now);
+            assert!(model.ingest_batch(values, now));
         }
         let snapshot = model.snapshot();
         let psi = rng & 16 != 0;
@@ -123,7 +125,7 @@ fn maximum_configuration_stays_coherent_after_view_warning_and_geometry_changes(
         let overlay = if step % 5 == 0 {
             Some(Overlay::Fps(FpsMode::Combined))
         } else if step % 3 == 0 {
-            warnings.map(Overlay::Warnings)
+            warnings.map(Overlay::warnings)
         } else {
             None
         };
@@ -146,11 +148,12 @@ fn maximum_configuration_stays_coherent_after_view_warning_and_geometry_changes(
         oracle.0.fill(0xA5);
         scene.draw_full(&mut St7789Renderer::with_geometry(&mut oracle.0, geometry));
         for (index, buffer) in buffers.iter_mut().enumerate() {
-            cache.draw(
+            let redraw = cache.draw(
                 &mut St7789Renderer::with_geometry(&mut buffer.0, geometry),
                 index,
                 &scene,
             );
+            redraw::check(redraw, &scene);
             assert!(
                 buffer.0 == oracle.0,
                 "seed=17235001 step={step} view={view} buffer={index}"

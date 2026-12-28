@@ -3,20 +3,21 @@ use dashboard_core::ble::termination::{normal_reason, reason_label};
 use dashboard_core::discovery::capture::CaptureMetadata;
 use serde_json::{Value, json};
 
-/// Returns a versioned termination assessment derived from immutable metadata `m`.
+/// Returns a versioned termination assessment derived from immutable metadata `metadata`.
+///
 /// Distinguishes unobserved/local-error/unconfirmed/conflicting/missing/normal/abnormal evidence;
 /// clean eligibility also requires link and end time, but does not certify complete inspection.
-pub(super) fn termination(m: &CaptureMetadata) -> Value {
-    let reason = m.disconnect_reason;
-    let consistent = m
+pub(super) fn termination(metadata: &CaptureMetadata) -> Value {
+    let reason = metadata.disconnect_reason;
+    let consistent = metadata
         .failure_context
         .disconnect_reason
         .is_none_or(|code| Some(code) == reason);
-    let status = if !m.gatt_requested || (m.link.is_none() && reason.is_none()) {
+    let status = if !metadata.gatt_requested || (metadata.link.is_none() && reason.is_none()) {
         "not_observed"
-    } else if m.failure_context.local_error.is_some() {
+    } else if metadata.failure_context.local_error.is_some() {
         "local_ingress_error"
-    } else if !m.cleanup_complete {
+    } else if !metadata.cleanup_complete {
         "cleanup_unconfirmed"
     } else if !consistent {
         "conflicting_reason"
@@ -27,9 +28,9 @@ pub(super) fn termination(m: &CaptureMetadata) -> Value {
     } else {
         "abnormal_reason"
     };
-    json!({"version":1,"status":status,
+    json!({"version":1_u8,"status":status,
         "reason_hex":reason.map(|code|format!("0x{code:02X}")),
         "reason_label":reason.map(reason_label),
-        "acceptable_for_clean_probe":status == "normal_reason" && m.link.is_some() && m.ended_at_ms.is_some(),
+        "acceptable_for_clean_probe":status == "normal_reason" && metadata.link.is_some() && metadata.ended_at_ms.is_some(),
         "scope":"Derived termination assessment only; original completion, failure and LED fields remain historical evidence. Normal termination does not establish successful inspection or adapter compatibility."})
 }

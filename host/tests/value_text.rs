@@ -47,7 +47,7 @@ impl DrawTarget for Pixels {
         pixels: I,
     ) -> Result<(), Self::Error> {
         for Pixel(p, color) in pixels {
-            self.0.insert((p.x, p.y), color);
+            self.0.extend([((p.x, p.y), color)]);
         }
         Ok(())
     }
@@ -66,26 +66,32 @@ fn enlarged_glyphs_match_independent_expansion_and_one_pixel_outline() {
         let lane = Rectangle::new(Point::new(7, 31), size);
         for color in [colors::WHITE, colors::BLACK] {
             let mut glyphs = Pixels::default();
-            Text::with_text_style(
-                text,
-                Point::zero(),
-                MonoTextStyle::new(layout.font, color),
-                TextStyleBuilder::new().baseline(Baseline::Top).build(),
-            )
-            .draw(&mut glyphs)
-            .unwrap();
+            assert_eq!(
+                Text::with_text_style(
+                    text,
+                    Point::zero(),
+                    MonoTextStyle::new(layout.font, color),
+                    TextStyleBuilder::new().baseline(Baseline::Top).build(),
+                )
+                .draw(&mut glyphs)
+                .map(|cursor| cursor.y),
+                Ok(0)
+            );
             // Independent nearest-neighbour oracle, including transparent holes.
             let origin = lane.top_left + Point::new(((size.width - layout.size.width) / 2 + 1) as i32, 1);
             let mut body = BTreeMap::new();
             for &(x, y) in glyphs.0.keys() {
                 for dy in 0..layout.scale as i32 {
                     for dx in 0..layout.scale as i32 {
-                        body.insert(
-                            (
-                                origin.x + x * layout.scale as i32 + dx,
-                                origin.y + y * layout.scale as i32 + dy,
+                        assert_eq!(
+                            body.insert(
+                                (
+                                    origin.x + x * layout.scale as i32 + dx,
+                                    origin.y + y * layout.scale as i32 + dy,
+                                ),
+                                color,
                             ),
-                            color,
+                            None
                         );
                     }
                 }
@@ -103,7 +109,9 @@ fn enlarged_glyphs_match_independent_expansion_and_one_pixel_outline() {
                             continue;
                         }
                         if dx != 0 || dy != 0 {
-                            expected.insert((x + dx, y + dy), outline);
+                            if let Some(previous) = expected.insert((x + dx, y + dy), outline) {
+                                assert_eq!(previous, outline);
+                            };
                         }
                     }
                 }
@@ -179,11 +187,12 @@ fn framebuffer_clips_unscaled_and_enlarged_values_at_every_panel_edge() {
         for cap in [1, 3] {
             let lane = Rectangle::new(point, Size::new(156, 100));
             let mut pixels = Pixels::default();
-            draw_fitted_value(&mut pixels, "82C", lane, cap, colors::WHITE);
+            let height = draw_fitted_value(&mut pixels, "82C", lane, cap, colors::WHITE);
+            assert!((1..=lane.size.height).contains(&height));
             let mut frame = AlignedFrame::boxed();
             let mut target = St7789Renderer::new(&mut frame.0);
             target.clear(colors::BLUE).unwrap();
-            draw_fitted_value(&mut target, "82C", lane, cap, colors::WHITE);
+            assert_eq!(draw_fitted_value(&mut target, "82C", lane, cap, colors::WHITE), height);
             for y in 0..240 {
                 for x in 0..320 {
                     let color = pixels

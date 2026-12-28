@@ -45,7 +45,10 @@ fn probe() -> Probe {
         &[4, 9, b'N', b'G', b'M'],
         20,
     ));
-    p.input(Input::Click, 25);
+    assert!(matches!(
+        p.input(Input::Click, 25).map(|request| request.action),
+        Some(Action::Inspect(_))
+    ));
     p.inspection.accept(InspectionItem::Service(Service {
         start: 1,
         end: 20,
@@ -628,7 +631,10 @@ fn reusable_decoder_releases_buffer_and_replaces_all_prior_evidence() {
         &[2, 1, 4],
         100,
     ));
-    passive.input(Input::Details, 101);
+    assert_eq!(
+        passive.input(Input::Details, 101).map(|request| request.action),
+        Some(Action::Scan(false))
+    );
     let size = decoder.encode(&passive, build(), 110, &mut bytes).unwrap();
     let view = decoder.decode(&bytes[..size]).unwrap();
     assert_eq!(view.metadata().peer.address, [9; 6]);
@@ -787,7 +793,7 @@ fn v4_metadata_rejects_corrupt_names_timestamps_flags_and_reset_stages_with_vali
         broken[at] = byte;
         fix_crc(&mut broken);
         assert!(decode(&broken).is_err(), "offset {at}, byte {byte}");
-        decoder.decode(&output[..n]).unwrap();
+        assert_eq!(decoder.decode(&output[..n]).unwrap().metadata().boot, p.boot);
         // Several cuts occur after cached-name insertion. Failed partial
         // metadata must remain unpublished and cannot leak into the next load.
         assert!(decoder.decode(&broken).is_err(), "reused offset {at}");

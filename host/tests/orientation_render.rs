@@ -154,7 +154,7 @@ fn portrait_numeric_history_keeps_curve_variation_separate_from_duration() {
                 widget.display.graph_range = GraphRange::Auto;
                 widget.display.average = crowded;
                 widget.display.extrema = crowded;
-                widget.display.trend = crowded;
+                widget.display.trend = crowded.into();
                 widget.colors.graph = Color(0x07FF);
                 widget.warning.enabled = warning;
                 widget.warning.trigger = 0.5;
@@ -215,14 +215,17 @@ fn portrait_numeric_history_keeps_curve_variation_separate_from_duration() {
                     "flat history: {curve_rows} rows, {span:?}/{crowded}/{warning}"
                 );
                 let mut label = AlignedFrame::boxed();
-                Text::with_text_style(
-                    "10s",
-                    Point::new(graph.top_left.x + graph.size.width as i32 / 2, bottom - 1),
-                    MonoTextStyle::new(&FONT_4X6, Rgb565::new(0, 63, 31)),
-                    TextStyleBuilder::new().alignment(Alignment::Center).build(),
-                )
-                .draw(&mut St7789Renderer::with_geometry(&mut label.0, Geometry::Portrait))
-                .unwrap();
+                assert_eq!(
+                    Text::with_text_style(
+                        "10s",
+                        Point::new(graph.top_left.x + graph.size.width as i32 / 2, bottom - 1),
+                        MonoTextStyle::new(&FONT_4X6, Rgb565::new(0, 63, 31)),
+                        TextStyleBuilder::new().alignment(Alignment::Center).build(),
+                    )
+                    .draw(&mut St7789Renderer::with_geometry(&mut label.0, Geometry::Portrait))
+                    .map(|cursor| cursor.y),
+                    Ok(bottom - 1)
+                );
                 let mut label_pixels = 0;
                 for y in bottom - 7..bottom {
                     for x in graph.top_left.x..graph.top_left.x + graph.size.width as i32 {
@@ -247,7 +250,7 @@ fn every_portrait_gauge_span_flags_draws_bottom_row_and_matches_retained() {
                 let mut raw = default_config();
                 raw.orientation = Orientation::Portrait;
                 raw.views[0].name = "12345678901234".try_into().unwrap();
-                raw.widgets.remove(0);
+                assert_eq!(raw.widgets.remove(0).id, 1);
                 raw.widgets.truncate(1);
                 let widget = &mut raw.widgets[0];
                 widget.gauge.kind = kind;
@@ -264,9 +267,9 @@ fn every_portrait_gauge_span_flags_draws_bottom_row_and_matches_retained() {
                 widget.display.graph = flags & 1 != 0;
                 widget.display.average = flags & 2 != 0;
                 widget.display.extrema = flags & 4 != 0;
-                widget.display.trend = flags & 8 != 0;
-                widget.display.afr = flags & 16 != 0;
-                widget.advanced.readout = if widget.display.afr {
+                widget.display.trend = (flags & 8 != 0).into();
+                widget.display.afr = (flags & 16 != 0).into();
+                widget.advanced.readout = if widget.display.afr.enabled() {
                     dashboard_config::Readout::LambdaAndAfr
                 } else {
                     dashboard_config::Readout::Lambda
@@ -275,7 +278,7 @@ fn every_portrait_gauge_span_flags_draws_bottom_row_and_matches_retained() {
                 widget.colors.value = dashboard_config::Color(0x07E0);
                 let config = validate(raw).unwrap();
                 let mut model = AcquisitionModel::demo_configured(&config);
-                model.ingest_batch([1.2, 90., 95., 80., 30., 700., 13.8, 1.], 0);
+                assert!(model.ingest_batch([1.2, 90., 95., 80., 30., 700., 13.8, 1.], 0));
                 let snapshot = model.snapshot();
                 let scene = scene(&config, &snapshot);
                 let mut full = AlignedFrame::boxed();
@@ -453,9 +456,12 @@ fn portrait_logs_preserve_twelve_complete_messages_and_fault() {
     for row in 0..=12 {
         let y = if row == 0 { 28 } else { 44 + (row - 1) * 20 };
         let mut expected = AlignedFrame::boxed();
-        Text::new(message, Point::new(52, y), MonoTextStyle::new(&FONT_4X6, colors::WHITE))
-            .draw(&mut St7789Renderer::with_geometry(&mut expected.0, Geometry::Portrait))
-            .unwrap();
+        assert_eq!(
+            Text::new(message, Point::new(52, y), MonoTextStyle::new(&FONT_4X6, colors::WHITE))
+                .draw(&mut St7789Renderer::with_geometry(&mut expected.0, Geometry::Portrait))
+                .map(|cursor| cursor.y),
+            Ok(y)
+        );
         for line in y - 5..y + 2 {
             let start = (line as usize * 240 + 52) * 2;
             let end = (line as usize * 240 + 212) * 2;
@@ -578,8 +584,8 @@ fn portrait_peak_highlight_is_visible_and_expires() {
     raw.widgets[0].colors.peak = dashboard_config::Color(0xF81F);
     let config = validate(raw).unwrap();
     let mut model = AcquisitionModel::demo_configured(&config);
-    model.ingest_batch([1., 90., 95., 80., 30., 700., 13.8, 1.], 0);
-    model.ingest_batch([1., 100., 95., 80., 30., 700., 13.8, 1.], 1);
+    assert!(model.ingest_batch([1., 90., 95., 80., 30., 700., 13.8, 1.], 0));
+    assert!(model.ingest_batch([1., 100., 95., 80., 30., 700., 13.8, 1.], 1));
     let snapshot = model.snapshot();
     let mut scene = scene(&config, &snapshot);
     let mut frame = AlignedFrame::boxed();

@@ -13,7 +13,6 @@
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Software panel transaction model for exact payload reconstruction and fault-boundary ownership.
 use std::cell::Cell;
-use std::future::Future;
 use std::task::{Context, Poll, Waker};
 
 use dashboard_config::{Geometry, Orientation};

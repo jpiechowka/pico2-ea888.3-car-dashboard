@@ -20,13 +20,13 @@ use dashboard_core::sensor_state::{PeakMode, SensorSnapshot, SensorState};
 fn scalar_snapshot_recovers_group_publication_space() {
     eprintln!(
         "SensorSnapshot={} DashboardSnapshot={} AcquisitionModel={}",
-        core::mem::size_of::<SensorSnapshot>(),
-        core::mem::size_of::<DashboardSnapshot>(),
-        core::mem::size_of::<AcquisitionModel>()
+        size_of::<SensorSnapshot>(),
+        size_of::<DashboardSnapshot>(),
+        size_of::<AcquisitionModel<&dashboard_host_validation::view_config::ValidatedConfig>>()
     );
-    assert!(core::mem::size_of::<SensorSnapshot>() <= 328);
-    assert!(core::mem::size_of::<DashboardSnapshot>() <= 4160);
-    assert!(core::mem::size_of::<AcquisitionModel>() <= 16_384);
+    assert!(size_of::<SensorSnapshot>() <= 328);
+    assert!(size_of::<DashboardSnapshot>() <= 4160);
+    assert!(size_of::<AcquisitionModel<&dashboard_host_validation::view_config::ValidatedConfig>>() <= 16_384);
 }
 
 /// Public snapshots retain exact admitted float bits and retain unavailable statistics after reset.

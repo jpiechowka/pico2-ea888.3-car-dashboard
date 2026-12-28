@@ -215,7 +215,7 @@ fn outer_truncation_padding_and_wrong_lengths_do_not_reach_the_report_iterator()
         ));
         let mut exact_buffer = vec![0; usize::from(wire[2])];
         assert!(decode(&wire, &mut exact_buffer).is_ok());
-        exact_buffer.pop();
+        assert!(exact_buffer.pop().is_some(), "test frame must have a body");
         assert!(matches!(
             decode(&wire, &mut exact_buffer),
             Err(FrameError::TrailingBytes)

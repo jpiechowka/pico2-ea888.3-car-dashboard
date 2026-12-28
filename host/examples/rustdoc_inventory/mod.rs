@@ -7,11 +7,11 @@ use syn::visit::{self, Visit};
 use syn::{Attribute, Expr, FnArg, ImplItem, Item, Lit, Meta, ReturnType, Signature, TraitItem};
 
 /// Cross-file contracts for literal included fragments, without macro expansion.
-pub mod includes;
+pub(super) mod includes;
 
 /// One source item and the structural gaps its documentation still contains.
 #[derive(Debug)]
-pub struct Entry {
+pub(super) struct Entry {
     /// Stable category, such as `function`, `field` or `module`.
     pub kind: &'static str,
     /// Lexical path within the file; tuple fields use decimal indices.
@@ -27,12 +27,15 @@ pub struct Entry {
 /// Parse `source` and return all defining items, including private/disabled code.
 ///
 /// Returns a syntax error for invalid Rust; macro expansion is not performed.
-pub fn inspect_source(source: &str) -> syn::Result<Vec<Entry>> {
+pub(super) fn inspect_source(source: &str) -> syn::Result<Vec<Entry>> {
     let parsed = parse_source(source)?;
     let mut inventory = Inventory::default();
     inventory.record("file", "<file>", &parsed.attrs, Span::call_site(), None);
     inventory.visit_file(&parsed);
-    Ok(inventory.entries)
+    match inventory.unsupported {
+        Some(error) => Err(error),
+        None => Ok(inventory.entries),
+    }
 }
 
 /// Return the inventory AST for `source`, preserving comments and identifier spans.
@@ -96,6 +99,8 @@ struct Inventory {
     scopes: Vec<String>,
     /// Source-order entries accumulated without evaluating cfg predicates.
     entries: Vec<Entry>,
+    /// Reject new, unclassified syntax until its documentation rules have been reviewed.
+    unsupported: Option<syn::Error>,
 }
 
 /// Join literal documentation in `attrs`; returns empty for comments/doc(hidden).
@@ -108,15 +113,15 @@ fn documentation(attrs: &[Attribute]) -> String {
         .filter_map(|attr| {
             match &attr.meta {
                 Meta::NameValue(meta) if meta.path.is_ident("doc") => {
-                    Some(match &meta.value {
-                        Expr::Lit(value) => {
-                            match &value.lit {
-                                Lit::Str(value) => value.value(),
-                                _ => String::new(),
-                            }
+                    if let Expr::Lit(value) = &meta.value {
+                        if let Lit::Str(literal) = &value.lit {
+                            Some(literal.value())
+                        } else {
+                            Some(String::new())
                         }
-                        _ => "[computed documentation: verify rendered output]".into(),
-                    })
+                    } else {
+                        Some("[computed documentation: verify rendered output]".into())
+                    }
                 }
                 _ => None,
             }
@@ -211,14 +216,18 @@ impl<'ast> Visit<'ast> for Inventory {
             Item::Enum(v) => Some(("enum", &v.ident, &v.attrs, None)),
             Item::Fn(v) => Some(("function", &v.sig.ident, &v.attrs, Some(&v.sig))),
             Item::Macro(v) => v.ident.as_ref().map(|id| ("macro", id, &v.attrs, None)),
-            Item::Mod(v) if v.content.is_some() => Some(("module", &v.ident, &v.attrs, None)),
+            Item::Mod(v) => v.content.as_ref().map(|_| ("module", &v.ident, &v.attrs, None)),
             Item::Static(v) => Some(("static", &v.ident, &v.attrs, None)),
             Item::Struct(v) => Some(("struct", &v.ident, &v.attrs, None)),
             Item::Trait(v) => Some(("trait", &v.ident, &v.attrs, None)),
             Item::TraitAlias(v) => Some(("trait alias", &v.ident, &v.attrs, None)),
             Item::Type(v) => Some(("type alias", &v.ident, &v.attrs, None)),
             Item::Union(v) => Some(("union", &v.ident, &v.attrs, None)),
-            _ => None,
+            Item::ExternCrate(_) | Item::ForeignMod(_) | Item::Impl(_) | Item::Use(_) | Item::Verbatim(_) => None,
+            _ => {
+                self.unsupported = Some(syn::Error::new(node.span(), "unsupported documentation node"));
+                None
+            }
         };
         let scope = if let Some((kind, ident, attrs, signature)) = details {
             let name = ident.to_string();
@@ -232,7 +241,9 @@ impl<'ast> Visit<'ast> for Inventory {
         if let Some(scope) = scope {
             self.scopes.push(scope);
             visit::visit_item(self, node);
-            self.scopes.pop();
+            if self.scopes.pop().is_none() {
+                self.unsupported = Some(syn::Error::new(node.span(), "unbalanced documentation scope"));
+            }
         } else {
             visit::visit_item(self, node);
         }
@@ -247,13 +258,19 @@ impl<'ast> Visit<'ast> for Inventory {
             TraitItem::Const(v) => Some(("associated constant", &v.ident, &v.attrs, None)),
             TraitItem::Fn(v) => Some(("method", &v.sig.ident, &v.attrs, Some(&v.sig))),
             TraitItem::Type(v) => Some(("associated type", &v.ident, &v.attrs, None)),
-            _ => None,
+            TraitItem::Macro(_) | TraitItem::Verbatim(_) => None,
+            _ => {
+                self.unsupported = Some(syn::Error::new(node.span(), "unsupported documentation node"));
+                None
+            }
         };
         if let Some((kind, ident, attrs, signature)) = details {
             self.record(kind, &ident.to_string(), attrs, ident.span(), signature);
             self.scopes.push(ident.to_string());
             visit::visit_trait_item(self, node);
-            self.scopes.pop();
+            if self.scopes.pop().is_none() {
+                self.unsupported = Some(syn::Error::new(node.span(), "unbalanced documentation scope"));
+            }
         } else {
             visit::visit_trait_item(self, node);
         }
@@ -268,13 +285,19 @@ impl<'ast> Visit<'ast> for Inventory {
             ImplItem::Const(v) => Some(("associated constant", &v.ident, &v.attrs, None)),
             ImplItem::Fn(v) => Some(("method", &v.sig.ident, &v.attrs, Some(&v.sig))),
             ImplItem::Type(v) => Some(("associated type", &v.ident, &v.attrs, None)),
-            _ => None,
+            ImplItem::Macro(_) | ImplItem::Verbatim(_) => None,
+            _ => {
+                self.unsupported = Some(syn::Error::new(node.span(), "unsupported documentation node"));
+                None
+            }
         };
         if let Some((kind, ident, attrs, signature)) = details {
             self.record(kind, &ident.to_string(), attrs, ident.span(), signature);
             self.scopes.push(ident.to_string());
             visit::visit_impl_item(self, node);
-            self.scopes.pop();
+            if self.scopes.pop().is_none() {
+                self.unsupported = Some(syn::Error::new(node.span(), "unbalanced documentation scope"));
+            }
         } else {
             visit::visit_impl_item(self, node);
         }
@@ -288,7 +311,9 @@ impl<'ast> Visit<'ast> for Inventory {
         self.record("variant", &node.ident.to_string(), &node.attrs, node.ident.span(), None);
         self.scopes.push(node.ident.to_string());
         visit::visit_variant(self, node);
-        self.scopes.pop();
+        if self.scopes.pop().is_none() {
+            self.unsupported = Some(syn::Error::new(node.span(), "unbalanced documentation scope"));
+        }
     }
 
     /// Record named fields in `node`; returns after visiting nested type syntax.
@@ -324,7 +349,11 @@ impl<'ast> Visit<'ast> for Inventory {
             syn::ForeignItem::Fn(v) => Some(("foreign function", &v.sig.ident, &v.attrs, Some(&v.sig))),
             syn::ForeignItem::Static(v) => Some(("foreign static", &v.ident, &v.attrs, None)),
             syn::ForeignItem::Type(v) => Some(("foreign type", &v.ident, &v.attrs, None)),
-            _ => None,
+            syn::ForeignItem::Macro(_) | syn::ForeignItem::Verbatim(_) => None,
+            _ => {
+                self.unsupported = Some(syn::Error::new(node.span(), "unsupported documentation node"));
+                None
+            }
         };
         if let Some((kind, ident, attrs, signature)) = details {
             self.record(kind, &ident.to_string(), attrs, ident.span(), signature);

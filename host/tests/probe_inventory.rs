@@ -19,15 +19,15 @@ mod errors;
 #[path = "../../firmware/ble-probe/src/inventory.rs"]
 mod inventory;
 
-use core::future::Future;
 use core::ops::ControlFlow;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 use std::cell::{Cell, RefCell};
 
 use dashboard_core::discovery::{Event, FailureReason, InspectionItem, InventoryStage, Service, Uuid as ProbeUuid};
-use inventory::InventoryClient;
 use trouble_host::prelude::Uuid;
+
+use self::inventory::InventoryClient;
 
 /// Recorded ATT procedure intent; no transport is attached.
 #[derive(Debug, PartialEq)]
@@ -149,6 +149,12 @@ struct Fixture {
     values: Vec<(u16, Result<Vec<u8>, FailureReason>)>,
     /// Database Hash handle/value returned by its UUID procedure; none is ATT Attribute Not Found.
     hash: Option<(u16, Vec<u8>)>,
+    /// Inject a driver violating the bounded read contract, before any follow-up read.
+    oversized_count: bool,
+    /// Report a callback break that never occurred.
+    unexpected_break: bool,
+    /// Invert the completion bit from a descriptor walk, without changing its callbacks.
+    wrong_descriptor_stop: bool,
     /// Ordered procedure requests observed so far.
     calls: RefCell<Vec<Request>>,
     /// Fail after delivering this descriptor handle; none permits normal completion.
@@ -233,6 +239,9 @@ impl InventoryClient for Fixture {
     ) -> Result<Option<()>, FailureReason> {
         let uuid = u16::from_le_bytes(uuid.as_raw().try_into().unwrap());
         self.calls.borrow_mut().push(Request::Type(start, end, uuid));
+        if self.unexpected_break {
+            return Ok(Some(()));
+        }
         let rows = if uuid == 0x2803 {
             &self.declarations
         } else {
@@ -262,14 +271,14 @@ impl InventoryClient for Fixture {
         for &handle in &self.descriptors {
             if (start..=end).contains(&handle) {
                 if callback(handle, Uuid::new_short(0x2902)).is_break() {
-                    return Ok(Some(()));
+                    return Ok((!self.wrong_descriptor_stop).then_some(()));
                 }
                 if self.descriptor_error_after == Some(handle) {
                     return Err(FailureReason::UnexpectedResponse);
                 }
             }
         }
-        Ok(None)
+        Ok(self.wrong_descriptor_stop.then_some(()))
     }
 
     /// Records `handle`, copying the scripted value (default ASCII x) into bounded `bytes`.
@@ -280,6 +289,9 @@ impl InventoryClient for Fixture {
         bytes: &mut [u8],
     ) -> Result<usize, FailureReason> {
         self.calls.borrow_mut().push(Request::Read(handle));
+        if self.oversized_count {
+            return Ok(usize::MAX);
+        }
         let value = self
             .values
             .iter()
@@ -674,6 +686,68 @@ fn hash_at_unexpected_handle_is_not_relabelled_as_the_discovered_characteristic(
     assert_eq!(values[0].handle, 3);
     assert_eq!(values[0].failure, Some(FailureReason::NotFound));
 }
+/// Missing or spurious ATT stops must not advance into standard reads, even
+/// when the last descriptor exactly reaches the end of the service range.
+#[test]
+fn descriptor_disposition_must_acknowledge_the_exact_stop() {
+    for count in [0_u16, 1, 7, 8, 9] {
+        let mut fixture = Fixture {
+            wrong_descriptor_stop: true,
+            descriptors: (4..4 + count).collect(),
+            ..Fixture::default()
+        };
+        let end = if count == 8 { 11 } else { 15 };
+        fixture.service(1, end, 0x180A);
+        fixture.characteristic(2, 0x2A29, true);
+        let (result, events) = run(&fixture);
+        assert_eq!(result.map_err(|failure| (failure.stage, failure.reason, failure.range)),
+            Err((dashboard_core::discovery::FailureStage::Descriptors, FailureReason::UnexpectedResponse, Some((4, end)))));
+        assert!(!complete(&events, InventoryStage::Descriptors));
+        assert_eq!(fixture.calls.borrow().last(), Some(&Request::Find(4, end)));
+    }
+}
+
+/// A driver reporting more bytes than it received must publish no data and stop.
+#[test]
+fn overreported_count_stops_reads_without_using_uninitialized_bytes() {
+    let mut fixture = Fixture {
+        oversized_count: true,
+        ..Fixture::default()
+    };
+    fixture.service(1, 7, 0x180A);
+    fixture.characteristic(2, 0x2A29, true);
+    fixture.characteristic(5, 0x2A24, true);
+    let (result, events) = run(&fixture);
+    assert_eq!(
+        result.map_err(|failure| failure.reason),
+        Err(FailureReason::UnexpectedResponse)
+    );
+    assert!(!fixture.calls.borrow().contains(&Request::Read(6)));
+    assert!(events.iter().any(|event| {
+        matches!(event,
+            Event::Item { item: InspectionItem::Value(value), .. }
+            if value.handle == 3 && value.value.as_slice().is_empty()
+                && value.failure == Some(FailureReason::UnexpectedResponse)
+        )
+    }));
+}
+
+/// An early successful stop without a callback break cannot prove a complete inventory.
+#[test]
+fn unexplained_driver_break_prevents_characteristic_completion() {
+    let mut fixture = Fixture {
+        unexpected_break: true,
+        ..Fixture::default()
+    };
+    fixture.service(1, 7, 0x180A);
+    let (result, events) = run(&fixture);
+    assert_eq!(
+        result.map_err(|failure| failure.reason),
+        Err(FailureReason::UnexpectedResponse)
+    );
+    assert!(!complete(&events, InventoryStage::Characteristics));
+}
+
 /// Protected/unavailable ATT reads retain exact codes and continue the allowlist without security requests.
 #[test]
 fn all_protected_att_codes_and_unavailable_reads_continue_without_security_requests() {

@@ -184,7 +184,7 @@ fn render(
     widget.display.graph = true;
     widget.display.average = true;
     widget.display.extrema = true;
-    widget.display.trend = true;
+    widget.display.trend = true.into();
     if channel == Channel::Boost {
         widget.advanced.readout = Readout::Bar;
         widget.advanced.secondary = Secondary::Psi;
@@ -297,7 +297,7 @@ fn write_case(
         fps_instant: 0.,
         fps_average: 0.,
         backgrounds: [colors::BLACK; 8],
-        overlay: popup.map(Overlay::Warnings),
+        overlay: popup.map(Overlay::warnings),
     };
     let mut frame = AlignedFrame::boxed();
     scene.draw_full(&mut St7789Renderer::with_geometry(&mut frame.0, geometry));

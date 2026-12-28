@@ -12,12 +12,9 @@
 #![doc(test(attr(deny(warnings))))]
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Actual cross-core event forwarding: lazy ownership, FIFO backpressure and cancellation.
-#[path = "../../firmware/ble-probe/src/bridge.rs"]
+#[path = "../../firmware/ble-probe/src/event_delivery.rs"]
 mod bridge;
-#[path = "../../firmware/ble-probe/src/status.rs"]
-mod status;
 
-use core::future::Future;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 
