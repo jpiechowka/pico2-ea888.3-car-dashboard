@@ -485,6 +485,21 @@ class StackBudget(unittest.TestCase):
                                 bench, frames | {entry & ~1: 0}, context=bench_context
                             )
                 if backend == "ble-obd":
+                    if placement == "prpp":
+                        # LLVM can retain the u8 adapter in pico2 instead.
+                        # The measurements-era owner still requires both radio
+                        # bodies at exactly the widths selected by the log table.
+                        ordinary = {
+                            (
+                                name.replace("11acquisitionINtB5_", "12measurementsINtB5_").replace(
+                                    "CsRadio_12trouble_host", "CsPanel_5pico2"
+                                )
+                                if name in names or "AcquisitionOwner" in name
+                                else name
+                            ): row
+                            for name, row in profile.items()
+                        }
+                        self.check_radio_layouts(ordinary, sizes, paired)
                     self.check_radio_layouts(profile, sizes, paired)
                     if placement in ("prpp", "prpc", "drdc"):
                         self.check_radio_layouts(bench, frames, bench_context)
@@ -672,6 +687,23 @@ class StackBudget(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     _radio_log_identity(image, frame_trace=not traced)
                 saved = image.symbol_entries
+                if traced:
+                    new_info, new_error = (
+                        ("10267460805293432434", "3796112816933013983")
+                        if bench
+                        else ("15178528850356888731", "13104433717108714981")
+                    )
+                    new_pair = [
+                        (extras[0][0].replace(info_id, new_info), info, 1, 17, 1),
+                        (extras[1][0].replace(error_id, new_error), error, 1, 17, 1),
+                    ]
+                    image.symbol_entries = reports + new_pair
+                    self.assertEqual(_radio_log_identity(image, frame_trace=True), actual)
+                    for mixed in ([new_pair[0], extras[1]], [extras[0], new_pair[1]]):
+                        image.symbol_entries = reports + mixed
+                        with self.assertRaisesRegex(AssertionError, "unreviewed frame"):
+                            _radio_log_identity(image, frame_trace=True)
+                    image.symbol_entries = saved
                 for mutation in (
                     reports + [(extras[0][0].replace(info_id, "123"), info, 1, 17, 1), extras[1]],
                     reports + extras[:1],

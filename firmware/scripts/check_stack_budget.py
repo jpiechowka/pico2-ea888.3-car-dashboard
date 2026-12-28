@@ -611,16 +611,19 @@ _RADIO_LOG = re.compile(r'^\{"package":"(?:cyw43|trouble-host)","tag":"defmt_(?:
 
 
 # These two symbols are emitted together by profiling/telemetry_export.rs.
-# defmt-macros hashes Span::call_site(), so the old and current disambiguator
-# pairs differ. Never accept an arbitrary ID or mix individual members.
+# defmt-macros hashes Span::call_site(), so even unchanged format strings
+# can move together. Each pair is ordered (info, error) for one reviewed
+# compilation. Never accept independent IDs or mix benchmark and ordinary logs.
 _TRACE_IDS = {
     False: (
         ("8139115598645973815", "1048209544380672036"),
         ("10217406919184954215", "17500172050105733982"),
+        ("15178528850356888731", "13104433717108714981"),
     ),
     True: (
         ("6744552359882309789", "7872802356533557141"),
         ("4168968253876649377", "4102104342082204075"),
+        ("10267460805293432434", "3796112816933013983"),
     ),
 }
 _TRACE_PREFIXES = (
@@ -847,12 +850,16 @@ def _december_configuration_frames(
     debug: set[str] = set()
     shared: set[str] = set()
     primitive_owners: dict[str, str] = {}
+    measurements_owner = False
     addresses: set[int] = set()
     for name, (entry, length, _) in functions.items():
         primitive = _PRIMITIVE_TAG.search(name)
         identity = re.sub(r"Cs[A-Za-z0-9]+_", "Cs_", name)
         if "AcquisitionOwner" in name and "8snapshot" in name:
-            require(_snapshot_owner(name) is not None, "unreviewed snapshot owner")
+            snapshot = _snapshot_owner(name)
+            if snapshot is None:
+                raise AssertionError("unreviewed snapshot owner")
+            measurements_owner = snapshot["module"] == "12measurements"
             identity = _SNAPSHOT_BASE + "B7_"
         shared_name = identity.split(".", 1)[0]
         if (
@@ -974,7 +981,10 @@ def _december_configuration_frames(
             "benchmark and snapshot publisher differ",
         )
         captured_bench = True
-    if paired and context is not None:
+    # An ordinary BLE build can also keep all four formatters in pico2.
+    # Require exact Join/RX widths and frames for that measurements-era
+    # placement, too. Legacy acquisition builds include a different Join body.
+    if context is not None and (paired or (captured_ordinary and measurements_owner)):
         _check_paired_emitters(functions, sizes, backend, owners, batch, radio_evidence)
     require(
         owners in _REVIEWED_OWNERS[profile]
