@@ -626,6 +626,10 @@ The Windows configuration crate now passes strict all-target Clippy with and
 without JSON. See [Rust API changes](docs/configurator/configuration-format.md#rust-construction-and-wire-compatibility)
 before updating external callers. The [December checks](docs/validation/strict-nightly-2026-12-27.md#native-windows-repair-pass)
 cover the image limits, saved data and remaining cross-workspace failures.
+The [HAL fingerprint review](docs/validation/strict-nightly-2026-12-27.md#hal-source-review-28-december-2026)
+records the archive and Arm comparisons. Studio build flags keep their JSON
+booleans. Rust consumers should use the typed variants in the migration table.
+Startup inputs must be regular files with single-line paths.
 
 Run `python host/scripts/verify_rust.py` from the repository root with Python
 3.11+, Git, rustup and the native build prerequisites. The complete local gate

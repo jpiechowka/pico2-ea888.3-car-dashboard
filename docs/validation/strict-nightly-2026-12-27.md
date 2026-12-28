@@ -230,7 +230,7 @@ The root graph resolves `miniz_oxide` 0.8.9 through `png` and 0.9.1 through
 `flate2`. In the host graph `cargo tree --locked --target all -i bitflags@1.3.2`
 shows `nix` through `serialport`, while `bitflags@2.13.2` comes directly
 through `serialport`. No forced incompatible dependency, exemption or lockfile
-change was made. Completion still requires a passing full matrix, independent
+change was made in that pass. Completion still requires a passing full matrix, independent
 review, matched timing comparisons and successful CI. Keep hardware qualification
 separate.
 
@@ -268,3 +268,86 @@ base `0x400D0000` locally and returns KGD directly in r0. Instruction and
 barrier order in the transfer loop matched after the register swap. This is
 a code generation comparison, separate from linked application admission
 and physical timing, flash or PSRAM validation.
+
+## Windows integration after the HAL review
+
+The local transition check against `060b4f9a` rejected the changed checker
+as required. [CI for the independently reviewed digest](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/actions/runs/52207391041)
+passed both OS-specific HAL jobs and rejected the same protected change.
+Subsequent checks use published `cf5e89b1` as their preceding policy.
+Two later return descriptions changed the patched flash file hash. It has
+no remaining finding and the independently recomputed fingerprint is unchanged.
+
+- The converter previously retained 614,400 bytes of compressed-frame capacity
+  for a 9,712-byte asset. The new bounded sample and encoding path passed
+  134 exact byte comparisons against `060b4f9a`, totaling 3,293,454 bytes.
+  Conversion buffers and allocator overhead still contribute to peak memory.
+- Only a syntactically valid probe digest or actual absence is accepted.
+  Both startup paths must be regular files and pass the same single-line
+  checks as tracked Cargo inputs. Both original and resolved paths are watched.
+  This does not exclude concurrent filesystem substitution.
+- Host I/O failures use the wrapped OS message. The four lockfiles gain only
+  the configuration tool's direct edge to already locked
+  [thiserror 2.0.21](https://docs.rs/thiserror/2.0.21/thiserror/).
+  The core firmware graph does not gain a runtime error dependency.
+- The [host policy types](../configurator/configuration-format.md#rust-construction-and-wire-compatibility)
+  preserve 306 captured serialization and validation results, 138,028 bytes
+  in total. Cold plans now reject second-peer results even with no assigned
+  steps. The setup test exercises both plans, all slot bytes, both roles,
+  missing step evidence and unchanged state on rejection.
+- BLE admission checks the service and parent value as one identity, keeps
+  descriptor boundaries distinct and rejects late ownership changes. UUID
+  tests mutate every Bluetooth base octet. The packet iterator stops permanently
+  after padding or one malformed-length error. No vehicle requests were added.
+
+### Focused verification
+
+| Selection | Observed |
+| --- | --- |
+| Helper protocol | 37 native tests and 186 executed examples in each profile. Strict all-target Clippy passed in debug and release, plus the Wasm library. |
+| Configuration tools | 50 native tests and 68 examples per profile, Windows all-target and Wasm library Clippy passed. |
+| Provenance | 22 native tests and six examples per profile. Archive, radio and tree checks passed. |
+| Host validation | 917 checks in each feature selection and 152 default Criterion smoke workloads. |
+| Studio and local helper | 439 Studio and 96 helper tests, Wasm browser build and 12 isolated Edge regression groups passed. |
+| Source contracts | 24,863 items across 773 files with no structural omissions at the integration check. This is separate from semantic example coverage. |
+
+The locked dashboard at `b4b996b0` with `ble-obd,cpu280-spi70-1v30,frame-trace,te-trace`
+passed practical image admission. ELF SHA-256
+`e5bf14a86dbeeada0be7f2fe83c1e72d4b51eecf8fbd4c0590aad27f4a7819bf`.
+Static usage stayed at 457,624 bytes and free main SRAM at 66,664 bytes.
+The conservative named-frame bounds are 6,104 bytes for boot, 18,840 for
+construction, 27,976 for dashboard, 21,008 for radio and 11,096 for runtime.
+The core reserves remain 8,192 and 4,096 bytes. None are physical high-water
+measurements. The checks include rejection of 98 modified artifacts.
+
+All seven utility ELF layouts passed with both 153,600-byte framebuffers
+and a 98,304-byte reservation. Stock and 280/70 free main SRAM measured
+112,920 bytes for BLE, 112,160 for identity and 111,272 for the collector.
+The mixed selection left 112,896 bytes. These ELF-only checks establish
+neither source-bound UF2 admission nor execution.
+
+A [source inventory regression](../../firmware/scripts/test_ble_probe_image.py)
+caught three parent-directory names that could omit files. The check now
+filters directories inside each watched root only. All 18 probe image tests
+passed under a `target` ancestor in normal and optimized Python. All 188 Python
+files passed lint, format and strict Mypy. The target capture suite skipped
+one Windows alias test because the temporary directory lacked a distinct
+8.3 alias. A fresh dashboard capture after the script change reproduced the
+same ELF bytes and passed the practical gate again.
+
+### Open verification issues
+
+Workspace Clippy and both rustdoc scopes still fail. The helper's 186
+executed snippets passed the individual strict checks. Its aggregate coverage
+report still treats four private glob-export source modules as public.
+Adding doctests on those private modules conflicts with
+`rustdoc::private_doc_tests`. The CLI and library documentation for the
+provenance package also have a Cargo filename collision. Some release checks
+return two possible library artifacts and require unambiguous attribution.
+
+The [upstream PNG change](https://github.com/image-rs/image-png/pull/710)
+removes the unused direct `miniz_oxide` dependency. The released 0.18.1
+manifest retains it. The merged revision also includes unrelated decoder
+changes since the release, including palette admission. No unreleased
+parser or older compression backend was substituted to silence Clippy.
+These gaps block release. No lint exception or threshold adjustment was made.
