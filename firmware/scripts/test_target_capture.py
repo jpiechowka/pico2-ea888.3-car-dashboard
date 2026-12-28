@@ -788,7 +788,13 @@ pub const LEGACY_ROUNDING: bool = false;
                 "dashboard-core",
                 (
                     "acquisition.rs",
-                    "presentation.rs",
+                    "lib.rs",
+                    "readouts.rs",
+                    "instrument_panel.rs",
+                    "cylinders.rs",
+                    "redraw.rs",
+                    "state/series.rs",
+                    "settings/save_queue.rs",
                     "peak_hold.rs",
                     "warning_state.rs",
                     "status_led.rs",
@@ -799,7 +805,9 @@ pub const LEGACY_ROUNDING: bool = false;
         ]:
             for name in names:
                 key = f"crates/{crate}/src/{name}"
-                self.assertEqual(data[key], (capture.REPO / key).read_bytes())
+                with self.subTest(source=key):
+                    self.assertIn(key, data)
+                    self.assertEqual(data[key], (capture.REPO / key).read_bytes())
 
     def test_only_cargo_emitted_firmware_executable_is_selected(self) -> None:
         executable = (capture.FIRMWARE / "target/alternative/pico2").resolve()
