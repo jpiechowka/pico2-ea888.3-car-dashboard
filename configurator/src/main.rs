@@ -21,7 +21,12 @@ mod ui;
 fn main() { ui::mount(); }
 
 #[cfg(not(target_arch = "wasm32"))]
-/// Print the native workflow hint; no editor, helper or hardware operation is started.
+/// Print the native workflow hint without starting the editor, helper or hardware.
+/// The launch instructions and clean exit are checked by
+/// [`native_launch_explains_browser_and_test_workflows`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/helper_client.rs).
+///
+/// # Panics
+/// Panics if the workflow hint cannot be written to standard output.
 fn main() {
     println!("Build the browser studio with Trunk; run cargo test for native contracts.");
 }

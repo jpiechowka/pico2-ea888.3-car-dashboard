@@ -44,6 +44,8 @@ class Comparison(unittest.TestCase):
     def test_all_workload_and_capture_helpers_are_part_of_identity(self) -> None:
         for name in [
             "host/benches/vehicle_port/mod.rs",
+            "host/benches/vehicle_port/cases.rs",
+            "host/benches/registration/batch.rs",
             "host/benches/data/fixture.bin",
             "host/scripts/source_inventory.py",
             "host/scripts/capture_benchmark.py",

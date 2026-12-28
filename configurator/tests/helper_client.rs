@@ -11,7 +11,7 @@
 #![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
 #![doc(test(attr(deny(warnings))))]
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
-//! Frozen build/upload identity and bounded helper event-feed admission regressions.
+//! Native launch instructions, frozen build/upload identity and bounded helper events.
 
 /// Shared integration-test failures include the actual observation and call site.
 #[cfg(test)]
@@ -66,6 +66,26 @@ mod tests {
     use serde_json::json;
 
     use super::fixture_checks::{Checked as _, check, check_eq};
+
+    /// Check the native entry point exits cleanly and directs users to both workflows.
+    ///
+    /// # Errors
+    /// Return launch, exit status, output decoding or instruction mismatches.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn native_launch_explains_browser_and_test_workflows() -> Result<(), String> {
+        use core::str;
+        use std::process::Command;
+
+        let output = Command::new(env!("CARGO_BIN_EXE_dashboard-configurator"))
+            .output()
+            .checked()?;
+        check!(output.status.success(), "{output:?}");
+        check!(output.stderr.is_empty(), "{output:?}");
+        let hint = str::from_utf8(&output.stdout).checked()?;
+        check!(hint.contains("Trunk") && hint.contains("cargo test"), "{hint:?}");
+        Ok(())
+    }
 
     /// Return a wire-checked upload receipt from the original frozen `prepared` container.
     ///
