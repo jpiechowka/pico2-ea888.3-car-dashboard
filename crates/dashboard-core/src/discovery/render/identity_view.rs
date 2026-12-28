@@ -2,10 +2,11 @@
 use super::{EvidenceLines, hex, reason_line};
 use crate::ble::canyonero::{CleanupOutcome, DecodeError, Reason, Stage, TransportDomain, parse_frame};
 use crate::discovery::ReadResult;
-use crate::discovery::identity::Evidence;
+use crate::discovery::identity::{Evidence, VENDOR_UUIDS};
 
-/// Appends optional bounded `evidence` to `emit`. Absent fields stay unavailable;
-/// strings are sanitized for display and exact raw bytes follow separately.
+/// Appends optional bounded `evidence` to `emit`. Absent fields stay unavailable.
+///
+/// Strings are sanitized for display and exact raw bytes follow separately.
 /// Returns unit. A decoded identity does not certify adapter access or ECU data.
 // Live/saved rendering and pagination share this traversal; keep one bounded
 // implementation instead of expanding it into each utility task/count path.
@@ -18,21 +19,21 @@ pub(super) fn details(
     emit.text("Candidate SPSM 129 / source configured");
     emit.text("Discovered SPSM: unavailable");
     emit.text("INFO stage: one adapter query, no ECU request");
-    let Some(e) = evidence else {
+    let Some(trial) = evidence else {
         emit.text("Identity attempt evidence unavailable");
         return;
     };
     emit.formatted(format_args!(
         "Stage {} / cleanup {}",
-        stage_label(e.stage),
-        cleanup_label(e.cleanup)
+        stage_label(trial.stage),
+        cleanup_label(trial.cleanup)
     ));
-    emit.formatted(format_args!("Started at: {} ms", e.started_at_ms));
-    emit.formatted(format_args!("Last stage at: {} ms", e.updated_at_ms));
-    if let Some(at) = e.ended_at_ms {
+    emit.formatted(format_args!("Started at: {} ms", trial.started_at_ms));
+    emit.formatted(format_args!("Last stage at: {} ms", trial.updated_at_ms));
+    if let Some(at) = trial.ended_at_ms {
         emit.formatted(format_args!("Ended at: {at} ms"));
     }
-    if let Some(fault) = e.fault.as_ref() {
+    if let Some(fault) = trial.fault.as_ref() {
         emit.formatted(format_args!("First failure: {}", stage_label(fault.stage)));
         emit.formatted(format_args!("Failure observed: {} ms", fault.at_ms));
         emit.formatted(format_args!("Failure: {}", reason_label(fault.reason)));
@@ -43,75 +44,58 @@ pub(super) fn details(
                     emit.formatted(format_args!("Reply type: 0x{kind:02X}"));
                 }
             }
-            Reason::Transport(f) => {
-                emit.formatted(format_args!("Transport domain: {}", domain_label(f.domain)));
-                if let Some(code) = f.code {
+            Reason::Transport(transport) => {
+                emit.formatted(format_args!("Transport domain: {}", domain_label(transport.domain)));
+                if let Some(code) = transport.code {
                     emit.formatted(format_args!("Transport code: 0x{code:04X}"));
                 } else {
                     emit.text("Transport code: unavailable");
                 }
-                emit.text(if f.partial_send {
+                emit.text(if transport.partial_send {
                     "Partial send possible: true"
                 } else {
                     "Partial send possible: false"
                 });
             }
-            _ => {}
+            Reason::TimedOut
+            | Reason::TimeReversed
+            | Reason::ClockOverflow
+            | Reason::Cancelled
+            | Reason::Parked
+            | Reason::UnexpectedEvent
+            | Reason::UnexpectedEmptySdu
+            | Reason::Eof
+            | Reason::CleanupTimedOut
+            | Reason::CleanupFailed => {}
         }
     }
-    for (index, uuid) in crate::discovery::identity::VENDOR_UUIDS.iter().enumerate() {
-        emit.formatted(format_args!("VENDOR READ {uuid:04X} / raw, uninterpreted"));
-        if let Some(v) = e.vendor_values[index].as_ref() {
-            emit.formatted(format_args!(
-                "Handle {:04X} / service {:04X}",
-                v.handle, v.service_start
-            ));
-            emit.formatted(format_args!("{} / {} ms", read_label(v.result), v.elapsed_ms));
-            if let Some(failure) = v.failure {
-                reason_line("Read error", failure, emit);
-            }
-            if v.value.truncated {
-                emit.text("Read prefix truncated");
-            }
-            hex(v.value.as_slice(), emit);
-        } else {
-            emit.text("Not observed");
-        }
-    }
-    if let Some(c) = e.channel.as_ref() {
-        emit.formatted(format_args!("Offered RX MTU/MPS: {}/{}", c.offered_mtu, c.offered_mps));
-        scalar("Offered credits", Some(c.offered_credits), emit);
-        scalar("Local RX MTU bytes", c.local_mtu, emit);
-        scalar("Local RX MPS bytes", c.local_mps, emit);
-        scalar("Peer RX MTU bytes", c.peer_mtu, emit);
-        scalar("Peer RX MPS bytes", c.peer_mps, emit);
-        scalar("Local CID", c.local_cid, emit);
-        scalar("Peer CID", c.peer_cid, emit);
-        scalar("Local credits", c.local_credits, emit);
-        scalar("Peer credits", c.peer_credits, emit);
-    }
-    if let Some(at) = e.request_submitted_at_ms {
+    vendor_rows(trial, emit);
+    channel_rows(trial, emit);
+    if let Some(at) = trial.request_submitted_at_ms {
         emit.formatted(format_args!("INFO submitted: {at} ms"));
         emit.text("TX: 1F 11 00 00 / not peer acknowledgment");
     } else {
         emit.text("INFO submission: unconfirmed");
     }
-    emit.formatted(format_args!("RX {} bytes / {} SDUs", e.observed_bytes, e.sdu_count));
-    if e.sdu_count == 0 {
+    emit.formatted(format_args!(
+        "RX {} bytes / {} SDUs",
+        trial.observed_bytes, trial.sdu_count
+    ));
+    if trial.sdu_count == 0 {
         emit.text("Largest SDU: unavailable");
     } else {
-        emit.formatted(format_args!("Largest SDU: {} bytes", e.max_sdu_bytes));
+        emit.formatted(format_args!("Largest SDU: {} bytes", trial.max_sdu_bytes));
     }
-    emit.text(if e.raw_incomplete() {
+    emit.text(if trial.raw_incomplete() {
         "RX HEX / retained prefix only"
     } else {
         "RX HEX / exact observed bytes"
     });
-    hex(e.raw(), emit);
+    hex(trial.raw(), emit);
     // A retained prefix can itself look complete despite omitted trailing bytes.
     // Derive fields only from the entire observed stream, matching PC exports.
-    if !e.raw_incomplete()
-        && let Ok(id) = parse_frame(e.raw())
+    if !trial.raw_incomplete()
+        && let Ok(id) = parse_frame(trial.raw())
     {
         field("Vendor", id.vendor, emit);
         field("Model", id.model, emit);
@@ -119,7 +103,7 @@ pub(super) fn details(
         field("Serial", id.serial, emit);
         field("Firmware", id.firmware, emit);
     }
-    emit.text(if e.successful() {
+    emit.text(if trial.successful() {
         "INFO + cleanup complete / identity only"
     } else {
         "Partial or failed identity trial"
@@ -129,6 +113,7 @@ pub(super) fn details(
 
 /// Appends `label` and borrowed `value` to `emit`, sanitizing each at-most50-byte
 /// chunk exactly like raw text rows. None emits the explicit empty-field label.
+///
 /// Returns unit without retaining the borrowed field or constructing a field array.
 fn field(
     label: &str,
@@ -137,8 +122,8 @@ fn field(
 ) {
     emit.text(label);
     match value {
-        Some(value) => {
-            for chunk in value.as_bytes().chunks(50) {
+        Some(field_text) => {
+            for chunk in field_text.as_bytes().chunks(50) {
                 emit.printable(chunk);
             }
         }
@@ -147,7 +132,7 @@ fn field(
 }
 
 /// Returns an exhaustive technical label for lifecycle `stage`, at most19 ASCII bytes.
-fn stage_label(stage: Stage) -> &'static str {
+const fn stage_label(stage: Stage) -> &'static str {
     match stage {
         Stage::Idle => "Idle",
         Stage::Connecting => "Connecting",
@@ -162,7 +147,7 @@ fn stage_label(stage: Stage) -> &'static str {
 }
 
 /// Returns the exact technical `cleanup` state without a nested formatter.
-fn cleanup_label(cleanup: CleanupOutcome) -> &'static str {
+const fn cleanup_label(cleanup: CleanupOutcome) -> &'static str {
     match cleanup {
         CleanupOutcome::Pending => "Pending",
         CleanupOutcome::Clean => "Clean",
@@ -172,7 +157,7 @@ fn cleanup_label(cleanup: CleanupOutcome) -> &'static str {
 }
 
 /// Returns the technical `reason` category; payloads receive separate exact rows.
-fn reason_label(reason: Reason) -> &'static str {
+const fn reason_label(reason: Reason) -> &'static str {
     match reason {
         Reason::Protocol(_) => "Protocol",
         Reason::TimedOut => "TimedOut",
@@ -190,7 +175,7 @@ fn reason_label(reason: Reason) -> &'static str {
 }
 
 /// Returns the exact protocol `error` category; message-type bytes are rendered separately.
-fn decode_label(error: DecodeError) -> &'static str {
+const fn decode_label(error: DecodeError) -> &'static str {
     match error {
         DecodeError::Marker => "Marker",
         DecodeError::UnsupportedSize => "UnsupportedSize",
@@ -206,7 +191,7 @@ fn decode_label(error: DecodeError) -> &'static str {
 }
 
 /// Returns the technical transport `domain` name; absent codes are never inferred as zero.
-fn domain_label(domain: TransportDomain) -> &'static str {
+const fn domain_label(domain: TransportDomain) -> &'static str {
     match domain {
         TransportDomain::Hci => "HCI",
         TransportDomain::Att => "ATT",
@@ -216,7 +201,7 @@ fn domain_label(domain: TransportDomain) -> &'static str {
 }
 
 /// Returns the bounded read `result` label; raw failure codes remain in their own row.
-fn read_label(result: ReadResult) -> &'static str {
+const fn read_label(result: ReadResult) -> &'static str {
     match result {
         ReadResult::Ok => "Ok",
         ReadResult::Protected => "Protected",
@@ -233,52 +218,121 @@ fn scalar(
     emit: &mut EvidenceLines<'_>,
 ) {
     match value {
-        Some(value) => emit.formatted(format_args!("{label}: {value}")),
+        Some(number) => emit.formatted(format_args!("{label}: {number}")),
         None => emit.formatted(format_args!("{label}: unavailable")),
     }
 }
 
+/// Write negotiated and offered parameters from `trial` into `emit` when a channel exists.
+///
+/// A missing peer MTU remains unavailable even when local credits are zero in
+/// [`channel_rows_distinguish_missing_peer_mtu_from_zero_credits`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/render/identity_view.rs).
+fn channel_rows(
+    trial: &Evidence,
+    emit: &mut EvidenceLines<'_>,
+) {
+    if let Some(channel) = trial.channel.as_ref() {
+        emit.formatted(format_args!(
+            "Offered RX MTU/MPS: {}/{}",
+            channel.offered_mtu, channel.offered_mps
+        ));
+        scalar("Offered credits", Some(channel.offered_credits), emit);
+        scalar("Local RX MTU bytes", channel.local_mtu, emit);
+        scalar("Local RX MPS bytes", channel.local_mps, emit);
+        scalar("Peer RX MTU bytes", channel.peer_mtu, emit);
+        scalar("Peer RX MPS bytes", channel.peer_mps, emit);
+        scalar("Local CID", channel.local_cid, emit);
+        scalar("Peer CID", channel.peer_cid, emit);
+        scalar("Local credits", channel.local_credits, emit);
+        scalar("Peer credits", channel.peer_credits, emit);
+    }
+}
+/// Append each configured vendor UUID to `emit` with the bytes or absence observed in `trial`.
+///
+/// A retained 64-byte read leaves the three absent UUIDs explicitly unobserved in
+/// [`vendor_status_and_maximum_scalars_remain_complete`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/render/identity_view.rs).
+fn vendor_rows(
+    trial: &Evidence,
+    emit: &mut EvidenceLines<'_>,
+) {
+    for (uuid, observed) in VENDOR_UUIDS.iter().zip(&trial.vendor_values) {
+        emit.formatted(format_args!("VENDOR READ {uuid:04X} / raw, uninterpreted"));
+        if let Some(reading) = observed.as_ref() {
+            emit.formatted(format_args!(
+                "Handle {:04X} / service {:04X}",
+                reading.handle, reading.service_start
+            ));
+            emit.formatted(format_args!(
+                "{} / {} ms",
+                read_label(reading.result),
+                reading.elapsed_ms
+            ));
+            if let Some(failure) = reading.failure {
+                reason_line("Read error", failure, emit);
+            }
+            if reading.value.truncated {
+                emit.text("Read prefix truncated");
+            }
+            hex(reading.value.as_slice(), emit);
+        } else {
+            emit.text("Not observed");
+        }
+    }
+}
 #[cfg(test)]
 /// Rendered identity values retain full bounded counters and do not promote omitted bytes.
 mod tests {
-    extern crate std;
+    extern crate alloc;
+    use self::alloc::format;
+    use self::alloc::string::String as Message;
+    use self::alloc::vec::Vec;
     use super::*;
     use crate::ble::canyonero::{Fault, TransportFault};
+    use crate::ble::session::fixture_checks::{Checked as _, check, check_eq};
 
     /// Fault payloads remain explicit and bounded, including exact remote bytes and unavailable transport codes.
+    ///
+    /// # Errors
+    ///
+    /// Return the first mismatch or failed fixture operation with its source location.
     #[test]
-    fn fault_payloads_use_separate_exact_technical_rows() {
-        let mut e = Evidence::new(0);
-        e.fault = Some(Fault {
+    fn fault_payloads_use_separate_exact_technical_rows() -> Result<(), Message> {
+        let mut evidence = Evidence::new(0);
+        evidence.fault = Some(Fault {
             stage: Stage::AwaitingInfo,
             at_ms: u64::MAX,
             reason: Reason::Protocol(DecodeError::Remote(0xEF)),
         });
-        let rendered = rows(&e);
-        assert!(rendered.iter().any(|row| row == "Failure: Protocol"));
-        assert!(rendered.iter().any(|row| row == "Protocol error: Remote"));
-        assert!(rendered.iter().any(|row| row == "Reply type: 0xEF"));
-        assert!(
+        let rendered = rows(&evidence);
+        check!(rendered.iter().any(|row| row == "Failure: Protocol"));
+        check!(rendered.iter().any(|row| row == "Protocol error: Remote"));
+        check!(rendered.iter().any(|row| row == "Reply type: 0xEF"));
+        check!(
             rendered
                 .iter()
                 .any(|row| row == "Failure observed: 18446744073709551615 ms")
         );
-        e.fault.as_mut().unwrap().reason = Reason::Transport(TransportFault {
+        evidence.fault.as_mut().checked()?.reason = Reason::Transport(TransportFault {
             domain: TransportDomain::L2cap,
             code: None,
             partial_send: true,
         });
-        let rendered = rows(&e);
-        assert!(rendered.iter().any(|row| row == "Failure: Transport"));
-        assert!(rendered.iter().any(|row| row == "Transport domain: L2CAP"));
-        assert!(rendered.iter().any(|row| row == "Transport code: unavailable"));
-        assert!(rendered.iter().any(|row| row == "Partial send possible: true"));
-        assert!(rendered.iter().all(|row| row.is_ascii() && row.len() <= 50));
+        let transport_rows = rows(&evidence);
+        check!(transport_rows.iter().any(|row| row == "Failure: Transport"));
+        check!(transport_rows.iter().any(|row| row == "Transport domain: L2CAP"));
+        check!(transport_rows.iter().any(|row| row == "Transport code: unavailable"));
+        check!(transport_rows.iter().any(|row| row == "Partial send possible: true"));
+        check!(transport_rows.iter().all(|row| row.is_ascii() && row.len() <= 50));
+        Ok(())
     }
 
     /// Every lifecycle combination retains its complete labels within one50-byte row.
+    ///
+    /// # Errors
+    ///
+    /// Return the first mismatch or failed fixture operation with its source location.
     #[test]
-    fn lifecycle_labels_are_exhaustive_and_unclipped() {
+    fn lifecycle_labels_are_exhaustive_and_unclipped() -> Result<(), Message> {
         for (stage, name) in [
             (Stage::Idle, "Idle"),
             (Stage::Connecting, "Connecting"),
@@ -296,30 +350,35 @@ mod tests {
                 (CleanupOutcome::Failed, "Failed"),
                 (CleanupOutcome::TimedOut, "TimedOut"),
             ] {
-                let mut e = Evidence::new(u64::MAX);
-                e.stage = stage;
-                e.cleanup = cleanup;
-                e.fault = Some(Fault {
+                let mut evidence = Evidence::new(u64::MAX);
+                evidence.stage = stage;
+                evidence.cleanup = cleanup;
+                evidence.fault = Some(Fault {
                     stage,
                     reason: Reason::TimedOut,
                     at_ms: u64::MAX,
                 });
-                let rendered = rows(&e);
-                assert!(
+                let rendered = rows(&evidence);
+                check!(
                     rendered
                         .iter()
-                        .any(|r| r == &std::format!("Stage {name} / cleanup {label}"))
+                        .any(|entry| entry == &format!("Stage {name} / cleanup {label}"))
                 );
-                assert!(rendered.iter().any(|r| r == &std::format!("First failure: {name}")));
-                assert!(rendered.iter().all(|r| r.is_ascii() && r.len() <= 50));
+                check!(rendered.iter().any(|entry| entry == &format!("First failure: {name}")));
+                check!(rendered.iter().all(|entry| entry.is_ascii() && entry.len() <= 50));
             }
         }
+        Ok(())
     }
 
     /// All simple reasons and protocol error classes remain distinguishable without Debug formatting.
+    ///
+    /// # Errors
+    ///
+    /// Return the first mismatch or failed fixture operation with its source location.
     #[test]
-    fn every_failure_category_has_an_exact_visible_label() {
-        let mut e = Evidence::new(0);
+    fn every_failure_category_has_an_exact_visible_label() -> Result<(), Message> {
+        let mut evidence = Evidence::new(0);
         for (reason, label) in [
             (Reason::TimedOut, "TimedOut"),
             (Reason::TimeReversed, "TimeReversed"),
@@ -332,14 +391,14 @@ mod tests {
             (Reason::CleanupTimedOut, "CleanupTimedOut"),
             (Reason::CleanupFailed, "CleanupFailed"),
         ] {
-            e.fault = Some(Fault {
+            evidence.fault = Some(Fault {
                 stage: Stage::Closing,
                 reason,
                 at_ms: 0,
             });
-            let rendered = rows(&e);
-            assert!(rendered.iter().any(|r| r == &std::format!("Failure: {label}")));
-            assert!(rendered.iter().all(|r| r.is_ascii() && r.len() <= 50));
+            let rendered = rows(&evidence);
+            check!(rendered.iter().any(|entry| entry == &format!("Failure: {label}")));
+            check!(rendered.iter().all(|entry| entry.is_ascii() && entry.len() <= 50));
         }
         for (error, label) in [
             (DecodeError::Marker, "Marker"),
@@ -353,31 +412,44 @@ mod tests {
             (DecodeError::InvalidUtf8, "InvalidUtf8"),
             (DecodeError::ControlCharacter, "ControlCharacter"),
         ] {
-            e.fault = Some(Fault {
+            evidence.fault = Some(Fault {
                 stage: Stage::AwaitingInfo,
                 reason: Reason::Protocol(error),
                 at_ms: 0,
             });
-            let rendered = rows(&e);
-            assert!(rendered.iter().any(|r| r == "Failure: Protocol"));
-            assert!(rendered.iter().any(|r| r == &std::format!("Protocol error: {label}")));
-            assert!(rendered.iter().all(|r| r.is_ascii() && r.len() <= 50));
+            let rendered = rows(&evidence);
+            check!(rendered.iter().any(|entry| entry == "Failure: Protocol"));
+            check!(
+                rendered
+                    .iter()
+                    .any(|entry| entry == &format!("Protocol error: {label}"))
+            );
+            check!(rendered.iter().all(|entry| entry.is_ascii() && entry.len() <= 50));
         }
+        Ok(())
     }
 
     /// Every reply byte and transport-domain/code boundary remains exact; unavailable never becomes zero.
+    ///
+    /// # Errors
+    ///
+    /// Return the first mismatch or failed fixture operation with its source location.
     #[test]
-    fn exact_error_codes_domains_and_partial_send_survive_rendering() {
-        let mut e = Evidence::new(0);
+    fn exact_error_codes_domains_and_partial_send_survive_rendering() -> Result<(), Message> {
+        let mut evidence = Evidence::new(0);
         for byte in 0..=u8::MAX {
             for error in [DecodeError::Remote(byte), DecodeError::UnexpectedType(byte)] {
-                e.fault = Some(Fault {
+                evidence.fault = Some(Fault {
                     stage: Stage::AwaitingInfo,
                     reason: Reason::Protocol(error),
                     at_ms: 0,
                 });
-                let rendered = rows(&e);
-                assert!(rendered.iter().any(|r| r == &std::format!("Reply type: 0x{byte:02X}")));
+                let rendered = rows(&evidence);
+                check!(
+                    rendered
+                        .iter()
+                        .any(|entry| entry == &format!("Reply type: 0x{byte:02X}"))
+                );
             }
         }
         for (domain, name) in [
@@ -388,7 +460,7 @@ mod tests {
         ] {
             for code in [None, Some(0), Some(1), Some(0xFF), Some(0x100), Some(u16::MAX)] {
                 for partial_send in [false, true] {
-                    e.fault = Some(Fault {
+                    evidence.fault = Some(Fault {
                         stage: Stage::SendingInfo,
                         at_ms: 0,
                         reason: Reason::Transport(TransportFault {
@@ -397,37 +469,107 @@ mod tests {
                             partial_send,
                         }),
                     });
-                    let rendered = rows(&e);
-                    assert!(rendered.iter().any(|r| r == "Failure: Transport"));
-                    assert!(rendered.iter().any(|r| r == &std::format!("Transport domain: {name}")));
-                    let expected = code.map_or_else(
-                        || std::string::String::from("Transport code: unavailable"),
-                        |code| std::format!("Transport code: 0x{code:04X}"),
-                    );
-                    assert!(rendered.iter().any(|r| r == &expected));
-                    assert!(
+                    let rendered = rows(&evidence);
+                    check!(rendered.iter().any(|entry| entry == "Failure: Transport"));
+                    check!(
                         rendered
                             .iter()
-                            .any(|r| r == &std::format!("Partial send possible: {partial_send}"))
+                            .any(|entry| entry == &format!("Transport domain: {name}"))
                     );
-                    assert!(rendered.iter().all(|r| r.is_ascii() && r.len() <= 50));
+                    let expected = code.map_or_else(
+                        || Message::from("Transport code: unavailable"),
+                        |number| format!("Transport code: 0x{number:04X}"),
+                    );
+                    check!(rendered.iter().any(|entry| entry == &expected));
+                    check!(
+                        rendered
+                            .iter()
+                            .any(|entry| entry == &format!("Partial send possible: {partial_send}"))
+                    );
+                    check!(rendered.iter().all(|entry| entry.is_ascii() && entry.len() <= 50));
                 }
             }
         }
+        Ok(())
     }
 
-    /// Borrowed vendor records retain full read status, duration, handles and all64 raw bytes.
+    /// Distinguish an absent channel, absent directional observations and measured zero credits.
+    ///
+    /// # Errors
+    ///
+    /// Return the first unexpected row, invalid fixture or count mismatch.
     #[test]
-    fn vendor_status_and_maximum_scalars_remain_complete() {
+    fn channel_rows_distinguish_missing_peer_mtu_from_zero_credits() -> Result<(), Message> {
+        use crate::discovery::identity::ChannelParameters;
+
+        let mut trial = Evidence::new(0);
+        let mut absent = EvidenceLines::new(None);
+        channel_rows(&trial, &mut absent);
+        check_eq!(absent.count, 0);
+        let offered = ChannelParameters {
+            offered_mtu: 245,
+            offered_mps: 247,
+            offered_credits: 1,
+            local_mtu: Some(245),
+            local_mps: Some(247),
+            peer_mtu: None,
+            peer_mps: None,
+            local_cid: Some(0x40),
+            peer_cid: None,
+            local_credits: Some(0),
+            peer_credits: None,
+        };
+        for (peer_mtu, expected) in [
+            (None, "Peer RX MTU bytes: unavailable"),
+            (Some(u16::MAX), "Peer RX MTU bytes: 65535"),
+        ] {
+            let channel = ChannelParameters { peer_mtu, ..offered };
+            check!(channel.valid());
+            trial.channel = Some(channel);
+            let mut observed = Vec::<Message>::new();
+            channel_rows(
+                &trial,
+                &mut EvidenceLines::new(Some(&mut |line| observed.push(line.into()))),
+            );
+            check_eq!(
+                observed,
+                [
+                    "Offered RX MTU/MPS: 245/247",
+                    "Offered credits: 1",
+                    "Local RX MTU bytes: 245",
+                    "Local RX MPS bytes: 247",
+                    expected,
+                    "Peer RX MPS bytes: unavailable",
+                    "Local CID: 64",
+                    "Peer CID: unavailable",
+                    "Local credits: 0",
+                    "Peer credits: unavailable",
+                ]
+            );
+            let mut count = EvidenceLines::new(None);
+            channel_rows(&trial, &mut count);
+            check_eq!(count.count, observed.len());
+            check!(rows(&trial).windows(observed.len()).any(|window| window == observed));
+        }
+        Ok(())
+    }
+
+    /// Borrowed vendor records retain full read status, duration, handles and all 64 raw bytes.
+    ///
+    /// # Errors
+    ///
+    /// Return the first mismatch or failed fixture operation with its source location.
+    #[test]
+    fn vendor_status_and_maximum_scalars_remain_complete() -> Result<(), Message> {
         use crate::discovery::{FailureReason, InfoValue, Payload};
-        let mut e = Evidence::new(u64::MAX);
+        let mut evidence = Evidence::new(u64::MAX);
         for (result, label) in [
             (ReadResult::Ok, "Ok"),
             (ReadResult::Protected, "Protected"),
             (ReadResult::Unavailable, "Unavailable"),
             (ReadResult::Error, "Error"),
         ] {
-            e.vendor_values[0] = Some(InfoValue {
+            evidence.vendor_values[0] = Some(InfoValue {
                 service_start: u16::MAX,
                 handle: u16::MAX,
                 uuid: 0x81,
@@ -440,23 +582,40 @@ mod tests {
                     Some(FailureReason::Att(0xFF))
                 },
             });
-            let rendered = rows(&e);
-            assert!(rendered.iter().any(|r| r == "Handle FFFF / service FFFF"));
-            assert!(rendered.iter().any(|r| r == &std::format!("{label} / 4294967295 ms")));
-            assert_eq!(
+            let rendered = rows(&evidence);
+            check!(rendered.iter().any(|entry| entry == "Handle FFFF / service FFFF"));
+            check_eq!(
+                rendered.iter().filter(|entry| entry.as_str() == "Not observed").count(),
+                3
+            );
+            for uuid in [0x0082_u16, 0xFFF2, 0xFFF3] {
+                let heading = format!("VENDOR READ {uuid:04X} / raw, uninterpreted");
+                check!(
+                    rendered.windows(2).any(
+                        |window| matches!(window, [title, status] if title == &heading && status == "Not observed")
+                    )
+                );
+            }
+            check!(
                 rendered
                     .iter()
-                    .filter(|r| r.as_str() == "FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF")
+                    .any(|entry| entry == &format!("{label} / 4294967295 ms"))
+            );
+            check_eq!(
+                rendered
+                    .iter()
+                    .filter(|entry| entry.as_str() == "FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF")
                     .count(),
                 4
             );
-            assert!(rendered.iter().all(|r| r.is_ascii() && r.len() <= 50));
+            check!(rendered.iter().all(|entry| entry.is_ascii() && entry.len() <= 50));
         }
+        Ok(())
     }
 
     /// Returns all displayed rows for synthetic `evidence`; never performs I/O.
-    fn rows(evidence: &Evidence) -> std::vec::Vec<std::string::String> {
-        let mut rows = std::vec::Vec::new();
+    fn rows(evidence: &Evidence) -> Vec<Message> {
+        let mut rows = Vec::new();
         details(
             Some(evidence),
             &mut EvidenceLines::new(Some(&mut |row| rows.push(row.into()))),
@@ -465,40 +624,55 @@ mod tests {
     }
 
     /// Full-width counters must remain inspectable rather than disappear at the 50-byte row bound.
+    ///
+    /// # Errors
+    ///
+    /// Return the first mismatch or failed fixture operation with its source location.
     #[test]
-    fn maximum_receive_counters_are_complete() {
-        let mut e = Evidence::new(u64::MAX);
-        e.observed_bytes = u64::MAX;
-        e.sdu_count = u32::MAX;
-        let rows = rows(&e);
-        assert!(
+    fn maximum_receive_counters_are_complete() -> Result<(), Message> {
+        let mut evidence = Evidence::new(u64::MAX);
+        evidence.observed_bytes = u64::MAX;
+        evidence.sdu_count = u32::MAX;
+        let rows = rows(&evidence);
+        check!(
             rows.iter()
-                .any(|r| r == "RX 18446744073709551615 bytes / 4294967295 SDUs")
+                .any(|entry| entry == "RX 18446744073709551615 bytes / 4294967295 SDUs")
         );
-        assert!(rows.iter().all(|r| r.is_ascii() && r.len() <= 50));
+        check!(rows.iter().all(|entry| entry.is_ascii() && entry.len() <= 50));
+        Ok(())
     }
 
     /// No delivered SDU has no maximum; one delivered empty SDU has an observed zero.
+    ///
+    /// # Errors
+    ///
+    /// Return the first mismatch or failed fixture operation with its source location.
     #[test]
-    fn absent_sdu_is_distinct_from_observed_empty_sdu() {
-        let mut e = Evidence::new(0);
-        assert!(rows(&e).iter().any(|r| r == "Largest SDU: unavailable"));
-        e.sdu_count = 1;
-        assert!(rows(&e).iter().any(|r| r == "Largest SDU: 0 bytes"));
+    fn absent_sdu_is_distinct_from_observed_empty_sdu() -> Result<(), Message> {
+        let mut evidence = Evidence::new(0);
+        check!(rows(&evidence).iter().any(|entry| entry == "Largest SDU: unavailable"));
+        evidence.sdu_count = 1;
+        check!(rows(&evidence).iter().any(|entry| entry == "Largest SDU: 0 bytes"));
+        Ok(())
     }
 
     /// A complete-looking retained prefix with omitted trailing bytes is not a complete reply.
+    ///
+    /// # Errors
+    ///
+    /// Return the first mismatch or failed fixture operation with its source location.
     #[test]
-    fn omitted_bytes_suppress_derived_identity() {
+    fn omitted_bytes_suppress_derived_identity() -> Result<(), Message> {
         let raw = b"\x1f\x91\x00\x09v\nm\nh\ns\nf";
-        let mut e = Evidence::new(0);
-        e.raw[..raw.len()].copy_from_slice(raw);
-        e.raw_len = raw.len() as u8;
-        e.observed_bytes = raw.len() as u64;
-        assert!(rows(&e).iter().any(|r| r == "Vendor"));
-        e.observed_bytes += 1;
-        let rows = rows(&e);
-        assert!(!rows.iter().any(|r| r == "Vendor"));
-        assert!(rows.iter().any(|r| r == "RX HEX / retained prefix only"));
+        let mut evidence = Evidence::new(0);
+        evidence.raw.get_mut(..raw.len()).checked()?.copy_from_slice(raw);
+        evidence.raw_len = u8::try_from(raw.len()).checked()?;
+        evidence.observed_bytes = u64::try_from(raw.len()).checked()?;
+        check!(rows(&evidence).iter().any(|entry| entry == "Vendor"));
+        evidence.observed_bytes += 1;
+        let rows = rows(&evidence);
+        check!(!rows.iter().any(|entry| entry == "Vendor"));
+        check!(rows.iter().any(|entry| entry == "RX HEX / retained prefix only"));
+        Ok(())
     }
 }
