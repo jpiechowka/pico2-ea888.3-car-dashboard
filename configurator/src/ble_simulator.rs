@@ -1,10 +1,50 @@
 //! Deterministic browser fixture driver for the same bounded protocol as firmware.
 //! No radio I/O, security negotiation or vehicle sample publication occurs here.
+//!
+//! # Examples
+//!
+//! ```
+//! use dashboard_config::{BleAddressKind, BlePeer, BleProfile, BleSettings};
+//! use dashboard_configurator::ble_simulator::BleSimulator;
+//! use dashboard_core::ble::link::LinkState;
+//!
+//! let mut sim = BleSimulator::new(BleSettings {
+//!     enabled: true,
+//!     profile: BleProfile::TestPeer,
+//!     peer: BlePeer {
+//!         address: [0xC1, 2, 3, 4, 5, 6],
+//!         kind: BleAddressKind::RandomStatic,
+//!     },
+//!     ..BleSettings::DEFAULT
+//! });
+//! assert_eq!(sim.connect(), Ok(()), "synthetic connection");
+//! assert_eq!(
+//!     sim.snapshot().state,
+//!     LinkState::SyntheticReady,
+//!     "fixture only"
+//! );
+//! ```
+use core::fmt;
+
 use dashboard_config::{BleProfile, BleSettings};
 use dashboard_core::ble::link::{LinkFault, LinkSnapshot, LinkState};
 use dashboard_core::ble::session::{Command, Error, INITIALIZATION, Mode, QualifiedRead, Response, Session};
 
 /// Explicit synthetic session driver with checked logical time and no vehicle sample output.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::BleSettings;
+/// use dashboard_configurator::ble_simulator::BleSimulator;
+///
+/// let sim = BleSimulator::new(BleSettings::DEFAULT);
+/// assert_eq!(
+///     sim.snapshot().completed_transactions,
+///     0_u64,
+///     "no initial traffic"
+/// );
+/// ```
 pub struct BleSimulator {
     /// Captured accepted BLE settings; timing/profile changes require a new simulator.
     settings: BleSettings,
@@ -18,28 +58,44 @@ pub struct BleSimulator {
     snapshot: LinkSnapshot,
 }
 
-impl std::fmt::Debug for BleSimulator {
-    /// Write bounded state metadata for `BleSimulator` to `formatter`.
+impl fmt::Debug for BleSimulator {
+    /// Write bounded state metadata for `BleSimulator` to `f`.
+    ///
+    /// The initial debug view omits peer and session data in
+    /// [`fixture_clock_never_wraps`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/ble_simulator.rs).
     ///
     /// # Errors
     ///
-    /// Return the first formatting error from `formatter`.
+    /// Return the first formatting error from `f`.
     #[inline]
     fn fmt(
         &self,
-        formatter: &mut std::fmt::Formatter<'_>,
-    ) -> std::fmt::Result {
-        formatter
-            .debug_struct("BleSimulator")
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        f.debug_struct("BleSimulator")
             .field("now_ms", &self.now_ms)
             .field("sequence", &self.sequence)
             .finish_non_exhaustive()
     }
 }
 impl BleSimulator {
-    /// Returns a disconnected fixture using `settings`; TestPeer permits synthetic reads, other profiles identity only.
+    /// Return a disconnected fixture using `settings`.
+    ///
+    /// `TestPeer` permits synthetic reads. Adapter profiles permit initialization and identity only.
     /// Does not validate settings or simulate radio pairing/encryption/reconnect; callers supply accepted
     /// configuration.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::BleSettings;
+    /// use dashboard_configurator::ble_simulator::BleSimulator;
+    ///
+    /// let sim = BleSimulator::new(BleSettings::DEFAULT);
+    /// assert!(!sim.connected(), "no implicit connection");
+    /// ```
+    #[inline]
+    #[must_use = "Keep the fixture to drive its session."]
     pub fn new(settings: BleSettings) -> Self {
         let mode = if settings.profile == BleProfile::TestPeer {
             Mode::SyntheticPeer
@@ -56,18 +112,119 @@ impl BleSimulator {
     }
 
     /// Returns the latest synthetic link evidence; never a hardware observation.
-    pub fn snapshot(&self) -> LinkSnapshot { self.snapshot }
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{BleAddressKind, BlePeer, BleProfile, BleSettings};
+    /// use dashboard_configurator::ble_simulator::BleSimulator;
+    ///
+    /// let mut sim = BleSimulator::new(BleSettings {
+    ///     enabled: true,
+    ///     profile: BleProfile::TestPeer,
+    ///     peer: BlePeer {
+    ///         address: [0xC1, 2, 3, 4, 5, 6],
+    ///         kind: BleAddressKind::RandomStatic,
+    ///     },
+    ///     ..BleSettings::DEFAULT
+    /// });
+    /// assert_eq!(sim.connect(), Ok(()), "synthetic connection");
+    /// assert_eq!(
+    ///     sim.snapshot().completed_transactions,
+    ///     13_u64,
+    ///     "initialization plus identity"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "Use the synthetic link evidence."]
+    pub const fn snapshot(&self) -> LinkSnapshot { self.snapshot }
 
     /// Returns fixture-relative elapsed milliseconds, unrelated to actual radio latency.
-    pub fn now_ms(&self) -> u64 { self.now_ms }
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{BleAddressKind, BlePeer, BleProfile, BleSettings};
+    /// use dashboard_configurator::ble_simulator::BleSimulator;
+    ///
+    /// let mut sim = BleSimulator::new(BleSettings {
+    ///     enabled: true,
+    ///     profile: BleProfile::TestPeer,
+    ///     peer: BlePeer {
+    ///         address: [0xC1, 2, 3, 4, 5, 6],
+    ///         kind: BleAddressKind::RandomStatic,
+    ///     },
+    ///     ..BleSettings::DEFAULT
+    /// });
+    /// assert_eq!(sim.connect(), Ok(()), "synthetic connection");
+    /// assert_eq!(
+    ///     sim.now_ms(),
+    ///     273_u64,
+    ///     "thirteen default gaps and notifications"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "Inspect the fixture clock."]
+    pub const fn now_ms(&self) -> u64 { self.now_ms }
 
     /// Returns whether the shared parser currently has a valid logical fixture connection.
-    pub fn connected(&self) -> bool { self.session.connected() }
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{BleAddressKind, BlePeer, BleProfile, BleSettings};
+    /// use dashboard_configurator::ble_simulator::BleSimulator;
+    ///
+    /// let mut sim = BleSimulator::new(BleSettings {
+    ///     enabled: true,
+    ///     profile: BleProfile::TestPeer,
+    ///     peer: BlePeer {
+    ///         address: [0xC1, 2, 3, 4, 5, 6],
+    ///         kind: BleAddressKind::RandomStatic,
+    ///     },
+    ///     ..BleSettings::DEFAULT
+    /// });
+    /// assert_eq!(sim.connect(), Ok(()), "synthetic connection");
+    /// assert!(sim.connected(), "active epoch");
+    /// sim.disconnect();
+    /// assert!(!sim.connected(), "epoch retired");
+    /// ```
+    #[inline]
+    #[must_use = "Inspect parser connectivity."]
+    pub const fn connected(&self) -> bool { self.session.connected() }
 
     /// Returns whether a fixture command is awaiting prompt completion.
-    pub fn busy(&self) -> bool { self.session.busy() }
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{BleAddressKind, BlePeer, BleProfile, BleSettings};
+    /// use dashboard_configurator::ble_simulator::BleSimulator;
+    ///
+    /// let mut sim = BleSimulator::new(BleSettings {
+    ///     enabled: true,
+    ///     profile: BleProfile::TestPeer,
+    ///     peer: BlePeer {
+    ///         address: [0xC1, 2, 3, 4, 5, 6],
+    ///         kind: BleAddressKind::RandomStatic,
+    ///     },
+    ///     ..BleSettings::DEFAULT
+    /// });
+    /// assert_eq!(sim.connect(), Ok(()), "synthetic connection");
+    /// assert_eq!(sim.begin_reply(), Ok(()), "single outstanding reply");
+    /// assert!(sim.busy(), "no prompt yet");
+    /// ```
+    #[inline]
+    #[must_use = "Check for an outstanding transaction."]
+    pub const fn busy(&self) -> bool { self.session.busy() }
 
-    /// Advances fixture time by `delta` milliseconds; returns Exhausted without changing time on overflow.
+    /// Advance by `delta` milliseconds and return success after updating fixture time.
+    ///
+    /// At the clock limit a response budget cannot advance the fixture in
+    /// [`fixture_clock_never_wraps`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/ble_simulator.rs).
+    ///
+    /// # Errors
+    /// Return `Error::Exhausted` without changing time on overflow.
     fn advance(
         &mut self,
         delta: u64,
@@ -77,7 +234,13 @@ impl BleSimulator {
     }
 
     /// Advances by configured command gap, admits `command` with configured whole-response deadline and acknowledges
-    /// TX. Returns clock/exhaustion/session admission errors; elapsed time remains advanced on later errors.
+    /// TX. Return success only after the send acknowledgment.
+    ///
+    /// The synthetic fixture begins a read while adapter profiles request identity in
+    /// [`simulator_uses_profile_gate_and_fragmented_shared_parser`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/ble.rs).
+    ///
+    /// # Errors
+    /// Report clock or session errors. Elapsed gap time remains advanced even after admission failure.
     fn start(
         &mut self,
         command: Command,
@@ -90,9 +253,15 @@ impl BleSimulator {
     }
 
     /// Delivers fixture `bytes` after advancing notification count and time by one millisecond.
-    /// Returns false while assembling, true for allowed prompt completion, or counter/session/reply error with prior
-    /// changes retained. Successful completion increments cumulative transactions and records fixture latency; no
-    /// payload becomes a vehicle sample.
+    ///
+    /// Return false during assembly and true on accepted prompt completion.
+    /// Update cumulative transactions and latency only on success. Never publish vehicle samples.
+    ///
+    /// Three notifications give a three-millisecond latency in
+    /// [`simulator_uses_profile_gate_and_fragmented_shared_parser`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/ble.rs).
+    ///
+    /// # Errors
+    /// Report exhaustion, invalid timing, parser or reply failures. Earlier counter and time changes persist.
     fn fragment(
         &mut self,
         bytes: &[u8],
@@ -111,17 +280,22 @@ impl BleSimulator {
         ) {
             return Err(Error::Reply);
         }
+        let elapsed = done.completed_ms.checked_sub(done.started_ms).ok_or(Error::Clock)?;
+        let latency = u32::try_from(elapsed).map_err(|_too_long| Error::Exhausted)?;
         self.snapshot.completed_transactions = self
             .snapshot
             .completed_transactions
             .checked_add(1)
             .ok_or(Error::Exhausted)?;
-        self.snapshot.last_latency_ms = Some((done.completed_ms - done.started_ms) as u32);
+        self.snapshot.last_latency_ms = Some(latency);
         Ok(true)
     }
 
     /// Invalidates current work, marks Fault and clears latency, returning the original `error` for propagation.
     /// Retains elapsed time, epoch and cumulative counters for inspection.
+    ///
+    /// Notification loss clears latency and retires the stream in
+    /// [`simulator_faults_retire_stream_and_old_epochs_cannot_complete_new_work`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/ble.rs).
     fn fail(
         &mut self,
         error: Error,
@@ -134,9 +308,25 @@ impl BleSimulator {
     }
 
     /// Returns success after a fresh checked epoch, twelve ordered synthetic OK replies and synthetic adapter identity.
-    /// Disabled settings return Disconnected unchanged; other failures invalidate current work and publish a protocol
-    /// fault. Resets notification sequence, retains cumulative counters/time, and never performs pairing or real
-    /// adapter/ECU I/O.
+    ///
+    /// Reset notification sequence, retain cumulative counters and time. No pairing or real adapter I/O occurs.
+    ///
+    /// # Errors
+    /// Disabled settings return `Error::Disconnected` unchanged. Epoch, clock or session failures invalidate work and
+    /// latch a protocol fault.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::BleSettings;
+    /// use dashboard_configurator::ble_simulator::BleSimulator;
+    /// use dashboard_core::ble::session::Error;
+    ///
+    /// let mut sim = BleSimulator::new(BleSettings::DEFAULT);
+    /// assert_eq!(sim.connect(), Err(Error::Disconnected), "disabled settings");
+    /// assert_eq!(sim.snapshot().epoch, 0_u64, "no epoch issued");
+    /// ```
+    #[inline]
     pub fn connect(&mut self) -> Result<(), Error> {
         if !self.settings.enabled {
             return Err(Error::Disconnected);
@@ -167,9 +357,37 @@ impl BleSimulator {
         result.map_err(|error| self.fail(error))
     }
 
-    /// Starts synthetic coolant PID05 for TestPeer or identity for adapter profiles; returns shared admission/deadline
-    /// errors. Advances command-gap time even if admission later fails; does not itself refresh the display fault
-    /// snapshot on error.
+    /// Return success after starting synthetic coolant PID 05 for `TestPeer` or identity for adapter profiles.
+    ///
+    /// # Errors
+    /// Clock, disconnection, busy or session errors propagate. Elapsed gap time persists. The display fault is
+    /// unchanged.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{BleAddressKind, BlePeer, BleProfile, BleSettings};
+    /// use dashboard_configurator::ble_simulator::BleSimulator;
+    /// use dashboard_core::ble::session::Error;
+    ///
+    /// let mut sim = BleSimulator::new(BleSettings {
+    ///     enabled: true,
+    ///     profile: BleProfile::TestPeer,
+    ///     peer: BlePeer {
+    ///         address: [0xC1, 2, 3, 4, 5, 6],
+    ///         kind: BleAddressKind::RandomStatic,
+    ///     },
+    ///     ..BleSettings::DEFAULT
+    /// });
+    /// assert_eq!(sim.connect(), Ok(()), "synthetic connection");
+    /// assert_eq!(sim.begin_reply(), Ok(()), "single outstanding reply");
+    /// assert_eq!(
+    ///     sim.begin_reply(),
+    ///     Err(Error::Busy),
+    ///     "do not overlap commands"
+    /// );
+    /// ```
+    #[inline]
     pub fn begin_reply(&mut self) -> Result<(), Error> {
         let command = if self.settings.profile == BleProfile::TestPeer {
             Command::Read(QualifiedRead::synthetic_obd(5)?)
@@ -179,9 +397,42 @@ impl BleSimulator {
         self.start(command)
     }
 
-    /// Delivers the profile's fixed three-fragment response; returns success after shared parsing or latches a fault on
-    /// error. Requires a matching outstanding fixture command for success; earlier fragments/time/counters are not
-    /// rolled back.
+    /// Deliver the three fixed fragments for an outstanding fixture reply. Return success after shared parsing.
+    ///
+    /// # Errors
+    /// Unexpected, lost or malformed replies and timing errors latch a fault. Earlier fragments and time are retained.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{BleAddressKind, BlePeer, BleProfile, BleSettings};
+    /// use dashboard_configurator::ble_simulator::BleSimulator;
+    /// use dashboard_core::ble::session::Error;
+    ///
+    /// let mut sim = BleSimulator::new(BleSettings {
+    ///     enabled: true,
+    ///     profile: BleProfile::TestPeer,
+    ///     peer: BlePeer {
+    ///         address: [0xC1, 2, 3, 4, 5, 6],
+    ///         kind: BleAddressKind::RandomStatic,
+    ///     },
+    ///     ..BleSettings::DEFAULT
+    /// });
+    /// assert_eq!(sim.connect(), Ok(()), "synthetic connection");
+    /// assert_eq!(sim.begin_reply(), Ok(()), "single outstanding reply");
+    /// assert_eq!(sim.complete_fragmented(), Ok(()), "three notifications");
+    /// assert_eq!(
+    ///     sim.snapshot().last_latency_ms,
+    ///     Some(3_u32),
+    ///     "fixture milliseconds"
+    /// );
+    /// assert_eq!(
+    ///     sim.complete_fragmented(),
+    ///     Err(Error::Unexpected),
+    ///     "no outstanding command"
+    /// );
+    /// ```
+    #[inline]
     pub fn complete_fragmented(&mut self) -> Result<(), Error> {
         let fragments: &[&[u8]] = if self.settings.profile == BleProfile::TestPeer {
             &[b"7E8 8 03 41", b" 05 82 00 00 00 00\r", b">"]
@@ -200,8 +451,38 @@ impl BleSimulator {
     }
 
     /// Increments saturating observed-loss count and injects a skipped notification sequence at current time.
-    /// Returns the shared result, normally NotificationLoss with invalidated work/fault; never repairs sequence
-    /// continuity.
+    /// Return the shared parser result without repairing sequence continuity.
+    ///
+    /// # Errors
+    /// A skipped sequence gives `Error::NotificationLoss` on a live session. Disconnection and other session failures
+    /// also latch a fault.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{BleAddressKind, BlePeer, BleProfile, BleSettings};
+    /// use dashboard_configurator::ble_simulator::BleSimulator;
+    /// use dashboard_core::ble::session::Error;
+    ///
+    /// let mut sim = BleSimulator::new(BleSettings {
+    ///     enabled: true,
+    ///     profile: BleProfile::TestPeer,
+    ///     peer: BlePeer {
+    ///         address: [0xC1, 2, 3, 4, 5, 6],
+    ///         kind: BleAddressKind::RandomStatic,
+    ///     },
+    ///     ..BleSettings::DEFAULT
+    /// });
+    /// assert_eq!(sim.connect(), Ok(()), "synthetic connection");
+    /// assert_eq!(sim.begin_reply(), Ok(()), "single outstanding reply");
+    /// assert_eq!(
+    ///     sim.lose_notification(),
+    ///     Err(Error::NotificationLoss),
+    ///     "sequence gap"
+    /// );
+    /// assert!(!sim.connected(), "discard partial reply");
+    /// ```
+    #[inline]
     pub fn lose_notification(&mut self) -> Result<(), Error> {
         self.snapshot.lost_notifications = self.snapshot.lost_notifications.saturating_add(1);
         let result = self
@@ -210,16 +491,71 @@ impl BleSimulator {
         result.map(|_| ()).map_err(|error| self.fail(error))
     }
 
-    /// Advances by one configured response budget and ticks the shared session; returns Timeout for an outstanding
-    /// reply. Session failures latch display Fault; local time overflow returns Exhausted before that fault update.
+    /// Advance by one response budget and tick the session. Return success when connected and idle.
+    ///
+    /// # Errors
+    /// Outstanding replies return `Error::Timeout`. Session failures latch a fault. Clock exhaustion leaves the display
+    /// unchanged.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{BleAddressKind, BlePeer, BleProfile, BleSettings};
+    /// use dashboard_configurator::ble_simulator::BleSimulator;
+    /// use dashboard_core::ble::session::Error;
+    ///
+    /// let mut sim = BleSimulator::new(BleSettings {
+    ///     enabled: true,
+    ///     profile: BleProfile::TestPeer,
+    ///     peer: BlePeer {
+    ///         address: [0xC1, 2, 3, 4, 5, 6],
+    ///         kind: BleAddressKind::RandomStatic,
+    ///     },
+    ///     ..BleSettings::DEFAULT
+    /// });
+    /// assert_eq!(sim.connect(), Ok(()), "synthetic connection");
+    /// assert_eq!(sim.begin_reply(), Ok(()), "single outstanding reply");
+    /// assert_eq!(
+    ///     sim.expire_reply(),
+    ///     Err(Error::Timeout),
+    ///     "inclusive deadline"
+    /// );
+    /// assert!(!sim.busy(), "expired work retired");
+    /// ```
+    #[inline]
     pub fn expire_reply(&mut self) -> Result<(), Error> {
         self.advance(u64::from(self.settings.response_timeout_ms))?;
         self.session.tick(self.now_ms).map_err(|error| self.fail(error))
     }
 
-    /// Injects previous-epoch prompt and returns the shared result, normally Epoch after at least one connection.
-    /// Does not advance fixture time/count or cancel current work; at initial epoch zero, saturation instead tests
-    /// disconnected state.
+    /// Inject a previous-epoch prompt and return the shared result.
+    /// The injection does not advance fixture time or cancel current work.
+    ///
+    /// # Errors
+    /// Return `Error::Epoch` after connection. At epoch zero the disconnected session returns `Error::Disconnected`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{BleAddressKind, BlePeer, BleProfile, BleSettings};
+    /// use dashboard_configurator::ble_simulator::BleSimulator;
+    /// use dashboard_core::ble::session::Error;
+    ///
+    /// let mut sim = BleSimulator::new(BleSettings {
+    ///     enabled: true,
+    ///     profile: BleProfile::TestPeer,
+    ///     peer: BlePeer {
+    ///         address: [0xC1, 2, 3, 4, 5, 6],
+    ///         kind: BleAddressKind::RandomStatic,
+    ///     },
+    ///     ..BleSettings::DEFAULT
+    /// });
+    /// assert_eq!(sim.connect(), Ok(()), "synthetic connection");
+    /// assert_eq!(sim.begin_reply(), Ok(()), "single outstanding reply");
+    /// assert_eq!(sim.stale_reply(), Err(Error::Epoch), "earlier epoch");
+    /// assert!(sim.busy(), "current transaction retained");
+    /// ```
+    #[inline]
     pub fn stale_reply(&mut self) -> Result<(), Error> {
         self.session
             .notify(
@@ -233,10 +569,74 @@ impl BleSimulator {
 
     /// Invalidates fixture work and clears displayed fault/latency, retaining elapsed time, epochs and cumulative
     /// counters.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{BleAddressKind, BlePeer, BleProfile, BleSettings};
+    /// use dashboard_configurator::ble_simulator::BleSimulator;
+    ///
+    /// let mut sim = BleSimulator::new(BleSettings {
+    ///     enabled: true,
+    ///     profile: BleProfile::TestPeer,
+    ///     peer: BlePeer {
+    ///         address: [0xC1, 2, 3, 4, 5, 6],
+    ///         kind: BleAddressKind::RandomStatic,
+    ///     },
+    ///     ..BleSettings::DEFAULT
+    /// });
+    /// assert_eq!(sim.connect(), Ok(()), "synthetic connection");
+    /// assert_eq!(sim.begin_reply(), Ok(()), "single outstanding reply");
+    /// sim.disconnect();
+    /// assert!(!sim.connected(), "disconnected fixture");
+    /// assert_eq!(sim.snapshot().last_latency_ms, None, "latency cleared");
+    /// ```
+    #[inline]
     pub fn disconnect(&mut self) {
         self.session.invalidate();
         self.snapshot.state = LinkState::Disabled;
         self.snapshot.last_latency_ms = None;
         self.snapshot.fault = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Probe the logical clock and counters without a device or system clock.
+    use dashboard_config::{BleAddressKind, BlePeer};
+
+    use super::{BleSettings, BleSimulator, Error, LinkFault, LinkState};
+    use crate::fixture_checks::{Checked as _, check, check_eq};
+
+    /// Clock overflow preserves the current observation until a new connection publishes the fault.
+    ///
+    /// # Errors
+    /// Return an unexpected clock, transaction or link state.
+    #[test]
+    fn fixture_clock_never_wraps() -> Result<(), String> {
+        let mut sim = BleSimulator::new(BleSettings {
+            enabled: true,
+            peer: BlePeer {
+                address: [0xC1, 2, 3, 4, 5, 6],
+                kind: BleAddressKind::RandomStatic,
+            },
+            ..BleSettings::DEFAULT
+        });
+        check_eq!(format!("{sim:?}"), "BleSimulator { now_ms: 0, sequence: 0, .. }");
+        sim.connect().checked()?;
+        sim.begin_reply().checked()?;
+        let before = sim.snapshot();
+        sim.now_ms = u64::MAX;
+        check_eq!(sim.expire_reply(), Err(Error::Exhausted));
+        check_eq!(sim.now_ms(), u64::MAX);
+        check_eq!(sim.snapshot(), before);
+        check!(sim.busy());
+        check_eq!(sim.connect(), Err(Error::Exhausted));
+        check_eq!(sim.snapshot().state, LinkState::Fault);
+        check_eq!(sim.snapshot().fault, Some(LinkFault::Protocol(Error::Exhausted)));
+        check_eq!(sim.snapshot().completed_transactions, before.completed_transactions);
+        check_eq!(sim.snapshot().last_latency_ms, None);
+        check!(!sim.connected());
+        Ok(())
     }
 }
