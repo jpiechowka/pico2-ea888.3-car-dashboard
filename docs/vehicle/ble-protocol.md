@@ -13,7 +13,9 @@ changes are recorded in the [radio source review](../dependencies/radio-review-2
 that exposes the firmware's unique test service. Selecting an MC+ or CX profile
 must never select this mode. It enables typed synthetic Mode01 fixtures for
 00/20/40/05/0F/42/5C and read-only Mode22 DID echo/width fixtures. Their completions
-remain labelled `SyntheticPeer`; DID bytes have no production measurement decoder.
+remain labelled `SyntheticPeer`. DID bytes have no production measurement decoder.
+The [Mode 01 decoder](diagnostic-transport.md) supplies the seven synthetic
+PID widths. A fixture checks all 256 PID choices at lengths zero through eight.
 The module exposes no arbitrary AT string, service byte, write, session change,
 unlock, actuator command, ECU discovery sweep or manufacturer batch request.
 
@@ -26,7 +28,8 @@ serials never reset across connections. Neither counter wraps.
 
 Use `next_initialization()` and `Command::Initialize`, or `Command::Identity`.
 `begin(command, now_ms, budget_ms)` returns at most 32 owned ASCII bytes and an opaque
-token. Retain partially written bytes until the whole command has completed, then
+token. Encoding must succeed within that capacity before the session commits
+a serial number. Retain partially written bytes until the whole command has completed, then
 call `sent(token, now_ms)`. A complete GATT write is not ECU receipt. Early notifications
 must remain in the owner's bounded queue until `sent`; feeding them early closes
 the session. A partial write, cancellation, disconnect or flash park calls

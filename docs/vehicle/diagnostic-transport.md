@@ -60,8 +60,9 @@ because this Longan firmware provides no CAN send result.
 
 The request type exposes only OBD Mode01 and UDS ReadDataByIdentifier. Replies
 must echo the requested service/PID/DID; negative responses retain their NRC,
-and NRC78 is identified as pending. The next owner/scheduler slice must bound
-pending extensions and correlate these events with one outstanding request.
+and NRC78 is identified as pending. The transaction client correlates replies
+with one outstanding request. Pending replies remain subject to the original
+hard deadline.
 No session change, security access, actuator control or write API is exposed.
 No manufacturer DID is enabled by these raw read/response facilities.
 
@@ -70,8 +71,12 @@ PID42 control-module voltage, and capability pages 00/20/40. Exact data widths a
 required. Temperature arithmetic widens before subtracting 40; voltage uses BE16
 millivolts without integer truncation. Capabilities belong to one ECU/epoch,
 require advertised continuation pages, reject contradictory page rewrites and
-map page-edge PIDs through the previous page. A missing response means unknown,
-not unsupported. An explicit clear continuation bit excludes later pages.
+map page-edge PIDs through the previous page. Missing evidence stays unknown
+unless a clear continuation bit explicitly excludes later pages. The [Mode 01
+layout](../../crates/dashboard-core/src/diagnostics/obd.rs) also supplies the
+[synthetic BLE reader](../../crates/dashboard-core/src/ble/session.rs) with its
+exact application widths. This shares decoding rules without granting any new
+transport permission.
 
 ## Three-check source record
 
@@ -177,8 +182,10 @@ valid until its exact decoded reply is accepted by the typed acquisition model.
 Timeout/malformed refreshes suppress the displayed value and preserve last-good
 history/extrema. Negative replies leave the channel unknown. Known wire loss,
 abandoned transmission or clock regression invalidates every current channel
-and blocks polling until a newer qualified transport epoch. Recovery discards
-capabilities, preserves request generations and rediscovers support. Service
+and blocks polling until a newer qualified transport epoch. Recovery rejects
+a stale generation before reading the clock. It validates empty replacement
+pages for the same responder before changing the client epoch, preserves
+request generations and rediscovers support. Service
 progress during ECU sleep is separate from receiving measurements.
 
 Timestamps record software receipt, not ECU measurement time or CAN bus arrival.

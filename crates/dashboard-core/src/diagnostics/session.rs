@@ -1,6 +1,7 @@
 //! One owner for capability discovery, fair bounded polling and sample history.
 //! The caller supplies known-DLC frames from a qualified transport epoch.
 use core::ops::ControlFlow::{Break, Continue};
+use core::{array, fmt};
 
 use dashboard_config::{SourceResolution, ValidatedConfig, resolve_source};
 
@@ -11,6 +12,7 @@ use super::request::Request;
 use crate::acquisition::{AcquisitionModel, DashboardSnapshot};
 use crate::metrics::{Distribution, Histogram};
 use crate::samples::{Quality, Sample, SensorId, Source};
+use crate::warning_state::{CommandResult, WarningCommand};
 
 /// Minimum milliseconds before the next request after successful completion.
 pub const QUERY_GAP_MS: u64 = 20;
@@ -29,6 +31,20 @@ const CHANNELS: [(u8, SensorId); 4] = [
 ];
 
 /// Transport/client admission failure requiring owner-level handling.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::diagnostics::client::TransactionError;
+/// use dashboard_core::diagnostics::session::{Session, SessionError};
+/// assert!(
+///     matches!(
+///         Session::new(0x7E8, 0),
+///         Err(SessionError::Client(TransactionError::Epoch))
+///     ),
+///     "generation zero is reserved"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionError {
     /// Client error, including invalid address, stale completion or invalidated transport.
@@ -38,6 +54,18 @@ pub enum SessionError {
     ),
 }
 /// Saturating lifetime counts; valid response timings include positive and negative replies only.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::diagnostics::session::Counters;
+/// let counts = Counters::default();
+/// assert_eq!(
+///     (counts.replies, counts.last_reply_ms),
+///     (0, None),
+///     "missing timing has no numeric value"
+/// );
+/// ```
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Counters {
     /// Requests admitted and assigned a UART ticket.
@@ -110,6 +138,17 @@ struct ActiveTiming {
     sent_ms: Option<u64>,
 }
 /// Lifetime request metrics for one scheduled PID, including capability pages.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::diagnostics::session::{ChannelTelemetry, Session};
+/// let first = Session::new(0x7E8, 1).map(|link| {
+///     let [discovery, ..]: [ChannelTelemetry; 7] = link.telemetry().channels;
+///     (discovery.pid, discovery.counters.requested)
+/// });
+/// assert_eq!(first, Ok((0, 0)), "discovery row before polling");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChannelTelemetry {
     /// Mode01 PID from PIDS.
@@ -120,6 +159,22 @@ pub struct ChannelTelemetry {
     pub reply_ms: Distribution,
 }
 /// Coherent copy of session identity and all seven PID metrics.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::diagnostics::session::{Session, Telemetry};
+/// let observed = Session::new(0x7E9, 4).and_then(|mut link| {
+///     link.tick(10)?;
+///     let report: Telemetry = link.telemetry();
+///     Ok((report.ecu, report.epoch, report.at_ms))
+/// });
+/// assert_eq!(
+///     observed,
+///     Ok((0x7E9, 4, 10)),
+///     "one clock and identity per report"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Telemetry {
     /// Fixed eleven-bit OBD responder identifier.
@@ -144,13 +199,21 @@ struct Slot {
 
 /// One responder's bounded poll scheduler, capability evidence and canonical acquisition model.
 /// Only advertised reviewed PIDs are polled; this type performs no physical I/O.
-pub struct Session<'a> {
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::diagnostics::session::Session;
+/// let action=Session::new(0x7E8,1).and_then(|mut link| link.poll(0));
+/// assert!(matches!(action,Ok(Some(tx)) if tx.frame.data()==[2,1,0,0,0,0,0,0]),"discovery precedes measurements");
+/// ```
+pub struct Session<'config> {
     /// Sole active request and ISO-TP transaction state.
     client: Client,
     /// Current-epoch capability bitmaps, never inferred from timeout.
     capabilities: Capabilities,
     /// Shared last-good values, quality, histories and warning state bound to configuration.
-    model: AcquisitionModel<&'a ValidatedConfig>,
+    model: AcquisitionModel<&'config ValidatedConfig>,
     /// Due time/backoff/discovery state in PIDS order.
     slots: [Slot; 7],
     /// First index for the next bounded round-robin scan.
@@ -177,16 +240,35 @@ pub(super) struct PreparedSession {
     /// Empty pages bound to the same responder and epoch.
     capabilities: Capabilities,
 }
+/// Return empty capability evidence for responder `ecu` in 0x7E8..=0x7EF and owner `epoch`.
+/// The client separately enforces a nonzero, strictly increasing generation.
+///
+/// # Errors
+///
+/// Return the same client address error at initial construction and recovery.
+fn empty_capabilities(
+    ecu: u16,
+    epoch: u64,
+) -> Result<Capabilities, SessionError> {
+    Capabilities::new(ecu, epoch).map_err(|_invalid_responder| SessionError::Client(TransactionError::Address))
+}
+
 impl PreparedSession {
     /// Returns validated small construction state for `ecu` in 0x7E8..=0x7EF and
     /// nonzero `epoch`, or a mapped address/epoch error. Request address is ecu-8.
+    ///
+    /// # Errors
+    ///
+    /// Reject an out-of-range responder or epoch zero before allocating session state.
     pub(super) fn new(
         ecu: u16,
         epoch: u64,
     ) -> Result<Self, SessionError> {
-        let capabilities =
-            Capabilities::new(ecu, epoch).map_err(|_| SessionError::Client(TransactionError::Address))?;
-        let client = Client::new(ecu - 8, ecu, epoch).map_err(SessionError::Client)?;
+        let capabilities = empty_capabilities(ecu, epoch)?;
+        let tx = ecu
+            .checked_sub(8)
+            .ok_or(SessionError::Client(TransactionError::Address))?;
+        let client = Client::new(tx, ecu, epoch).map_err(SessionError::Client)?;
         Ok(Self { client, capabilities })
     }
 
@@ -205,7 +287,7 @@ impl PreparedSession {
 
     /// Returns the fully initialized owner for optional `config`; CONFIGURED must
     /// equal config presence or construction panics. Used only after branch dispatch.
-    #[inline(always)]
+    #[inline]
     fn assemble_variant<const CONFIGURED: bool>(
         self,
         config: Option<&ValidatedConfig>,
@@ -217,8 +299,8 @@ impl PreparedSession {
 
     /// Returns the bound owner storage for optional `config`, before measurement
     /// initialization. CONFIGURED must equal config presence or construction panics.
-    /// The enclosing Session/Vehicle must call initialize_measurements before publication.
-    #[inline(always)]
+    /// The enclosing Session/Vehicle must call `initialize_measurements` before publication.
+    #[inline]
     pub(super) fn construction_base<const CONFIGURED: bool>(
         self,
         config: Option<&ValidatedConfig>,
@@ -238,12 +320,35 @@ impl PreparedSession {
         }
     }
 }
-impl<'a> Session<'a> {
+impl<'config> Session<'config> {
     /// Completes source/quality initialization for this bound responder; construction calls exactly once.
     pub(super) fn initialize_measurements(&mut self) { self.model.initialize_for_session(self.client.response_id()); }
 
     /// Returns an unconfigured session for `ecu` in 0x7E8..=0x7EF and nonzero `epoch`,
     /// or address/epoch error. Capability discovery precedes reviewed measurement requests.
+    ///
+    /// # Errors
+    ///
+    /// Reject an address outside 0x7E8..=0x7EF or a zero epoch.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::client::TransactionError;
+    /// use dashboard_core::diagnostics::session::{Session, SessionError};
+    /// let first = Session::new(0x7EF, 1)
+    ///     .and_then(|mut link| link.poll(0))
+    ///     .map(|action| action.map(|tx| tx.frame.id()));
+    /// assert_eq!(first, Ok(Some(0x7E7)), "highest permitted responder");
+    /// assert!(
+    ///     matches!(
+    ///         Session::new(0x7F0, 1),
+    ///         Err(SessionError::Client(TransactionError::Address))
+    ///     ),
+    ///     "out of range"
+    /// );
+    /// ```
+    #[inline]
     pub fn new(
         ecu: u16,
         epoch: u64,
@@ -254,33 +359,105 @@ impl<'a> Session<'a> {
     /// Returns a session bound for its lifetime to `config`, responder `ecu` and nonzero
     /// `epoch`; invalid responder/epoch returns an error. Only matching configured OBD
     /// sources are eligible; unsupported/unqualified sources remain unavailable.
+    ///
+    /// # Errors
+    ///
+    /// Reject a responder outside 0x7E8..=0x7EF or a zero epoch before binding the configuration.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{default_config, validate};
+    /// use dashboard_core::diagnostics::client::TransactionError;
+    /// use dashboard_core::diagnostics::session::{Session, SessionError};
+    /// let checked = validate(default_config()).map(|config| {
+    ///     let bound =
+    ///         Session::configured(0x7E8, 1, &config).map(|link| link.configuration().is_some());
+    ///     let invalid = Session::configured(0x7E8, 0, &config);
+    ///     (bound, invalid.map(|link| link.telemetry().epoch))
+    /// });
+    /// assert_eq!(
+    ///     checked,
+    ///     Ok((Ok(true), Err(SessionError::Client(TransactionError::Epoch)))),
+    ///     "valid binding and zero-epoch rejection"
+    /// );
+    /// ```
+    #[inline]
     pub fn configured(
         ecu: u16,
         epoch: u64,
-        config: &'a ValidatedConfig,
+        config: &'config ValidatedConfig,
     ) -> Result<Self, SessionError> {
         Self::new_inner(ecu, epoch, Some(config))
     }
 
     /// Returns the immutable bound configuration, or None for legacy periods/source policy.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::session::Session;
+    /// let legacy = Session::new(0x7E8, 1)
+    ///     .map(|session| Session::configuration(&session).map(|cfg| cfg.config().orientation));
+    /// assert_eq!(legacy, Ok(None), "no configured source overrides");
+    /// ```
+    #[must_use = "only the configured owner may resolve channel overrides"]
+    #[inline]
     pub fn configuration(&self) -> Option<&ValidatedConfig> { self.model.configuration() }
 
     /// Returns initialized state for responder `ecu`, nonzero `epoch` and optional
-    /// immutable `config`; invalid addressing/epoch returns SessionError before assembly.
+    /// immutable `config`; invalid addressing/epoch returns `SessionError` before assembly.
+    ///
+    /// # Errors
+    ///
+    /// Return the preparatory address or generation error without constructing the large model.
     fn new_inner(
         ecu: u16,
         epoch: u64,
-        config: Option<&'a ValidatedConfig>,
+        config: Option<&'config ValidatedConfig>,
     ) -> Result<Self, SessionError> {
         Ok(PreparedSession::new(ecu, epoch)?.assemble(config))
     }
 
     /// Returns a coherent copy of acquisition values, quality, statistics and warning state.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::session::Session;
+    /// use dashboard_core::samples::SensorId;
+    /// let water =
+    ///     Session::new(0x7E8, 1).map(|link| Session::snapshot(&link).value_at(SensorId::Water, 0));
+    /// assert_eq!(water, Ok(None), "no coolant measurement before discovery");
+    /// ```
+    #[must_use = "a copied snapshot carries the coherent publication state"]
+    #[inline]
     pub fn snapshot(&self) -> DashboardSnapshot { self.model.snapshot() }
 
     /// Presentation advances even when transport is offline or parked.
     /// `now` is monotonic milliseconds passed to shared expiry/history/warning logic;
     /// no request is scheduled and no synthetic measurement is inserted.
+    ///
+    /// # Panics
+    ///
+    /// Publishing a changed sample or fault with an exhausted measurement sequence panics before replacing that
+    /// observation.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::session::Session;
+    /// let elapsed = Session::new(0x7E8, 1).map(|mut link| {
+    ///     Session::tick_measurements(&mut link, 500);
+    ///     (link.counters().requested, link.telemetry().at_ms)
+    /// });
+    /// assert_eq!(
+    ///     elapsed,
+    ///     Ok((0, 0)),
+    ///     "measurement expiry cannot start work or advance the protocol clock"
+    /// );
+    /// ```
+    #[inline]
     pub fn tick_measurements(
         &mut self,
         now: u64,
@@ -289,27 +466,79 @@ impl<'a> Session<'a> {
     }
 
     /// Returns aggregate lifetime counters, including previous transport epochs.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::session::Session;
+    /// let counts = Session::new(0x7E8, 1).and_then(|mut link| {
+    ///     let tx = link.poll(0)?;
+    ///     let counters = Session::counters(&link);
+    ///     Ok((tx.is_some(), counters.requested, counters.transmitted))
+    /// });
+    /// assert_eq!(
+    ///     counts,
+    ///     Ok((true, 1, 0)),
+    ///     "admission is separate from UART completion"
+    /// );
+    /// ```
+    #[must_use = "reading counters has no reset effect"]
+    #[inline]
     pub const fn counters(&self) -> Counters { self.counters }
 
     /// Lifetime counters, including discovery pages, retained across epochs.
     /// Returns the counters for scheduled `pid`, or None for a PID outside PIDS.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::session::Session;
+    /// let observed = Session::new(0x7E8, 1).map(|link| {
+    ///     (
+    ///         Session::channel(&link, 5).map(|row| row.replies),
+    ///         Session::channel(&link, 0xFF),
+    ///     )
+    /// });
+    /// assert_eq!(observed, Ok((Some(0), None)), "idle versus absent channel");
+    /// ```
+    #[must_use = "an unknown PID has no counters"]
+    #[inline]
     pub fn channel(
         &self,
         pid: u8,
     ) -> Option<Counters> {
-        PIDS.iter()
-            .position(|&known| known == pid)
-            .map(|index| self.channels[index])
+        let index = PIDS.iter().position(|&known| known == pid)?;
+        self.channels.get(index).copied()
     }
 
     /// Call outside latency-sensitive receive work; percentile scans are bounded.
     /// Returns current identity/time and all seven lifetime histogram/counter summaries.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::session::{PIDS, Session};
+    /// let report = Session::new(0x7ED, 2).map(|link| Session::telemetry(&link));
+    /// assert_eq!(
+    ///     report.map(|info| {
+    ///         (
+    ///             info.ecu,
+    ///             info.epoch,
+    ///             info.channels.map(|channel| channel.pid),
+    ///         )
+    ///     }),
+    ///     Ok((0x7ED, 2, PIDS)),
+    ///     "all seven rows retain polling order"
+    /// );
+    /// ```
+    #[must_use = "the report copies the current session identity"]
+    #[inline]
     pub fn telemetry(&self) -> Telemetry {
         Telemetry {
             ecu: self.client.response_id(),
             epoch: self.client.epoch(),
             at_ms: self.last_ms,
-            channels: core::array::from_fn(|index| {
+            channels: array::from_fn(|index| {
                 ChannelTelemetry {
                     pid: PIDS[index],
                     counters: self.channels[index],
@@ -326,7 +555,11 @@ impl<'a> Session<'a> {
         fault: bool,
     ) {
         if let Some(active) = self.timing.take() {
-            let channel = &mut self.channels[active.index];
+            let Some(channel) = self.channels.get_mut(active.index) else {
+                // Refuse to reuse a transport if its timing ticket lost its owner.
+                self.client.invalidate_transport();
+                return;
+            };
             channel.abandoned = channel.abandoned.saturating_add(1);
             channel.transport_faults = channel.transport_faults.saturating_add(u32::from(fault));
             self.counters.abandoned = self.counters.abandoned.saturating_add(1);
@@ -334,20 +567,73 @@ impl<'a> Session<'a> {
     }
 
     /// Returns whether the client forbids requests until a newly qualified transport epoch.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::session::Session;
+    /// let fault = Session::new(0x7E8, 1).and_then(|mut link| {
+    ///     link.transport_fault(100)?;
+    ///     Ok(Session::requires_new_epoch(&link))
+    /// });
+    /// assert_eq!(fault, Ok(true), "a wire fault prevents polling");
+    /// ```
+    #[must_use = "a wire fault blocks new requests until the transport is requalified"]
+    #[inline]
     pub const fn requires_new_epoch(&self) -> bool { self.client.requires_new_epoch() }
 
     /// Applies producer-side `command` at monotonic `now` in milliseconds. Returns the
     /// shared warning engine's accepted/replayed/rejected result; does not schedule traffic.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::session::Session;
+    /// use dashboard_core::warning_state::{CommandResult, WarningCommand};
+    /// let request = WarningCommand {
+    ///     request_id: 4,
+    ///     run_id: 1,
+    ///     observed_event_serial: 1,
+    ///     rules: 5,
+    /// };
+    /// let receipt = Session::new(0x7E8, 1)
+    ///     .map(|mut link| Session::apply_warning_command(&mut link, request, 5));
+    /// assert_eq!(
+    ///     receipt,
+    ///     Ok(CommandResult {
+    ///         request_id: 4,
+    ///         accepted: 0,
+    ///         rejected: 5
+    ///     }),
+    ///     "legacy sessions lack configured warnings"
+    /// );
+    /// ```
+    #[inline]
     pub fn apply_warning_command(
         &mut self,
-        command: crate::warning_state::WarningCommand,
+        command: WarningCommand,
         now: u64,
-    ) -> crate::warning_state::CommandResult {
+    ) -> CommandResult {
         self.model.apply_warning_command(command, now)
     }
 
     /// Applies strictly newer nonzero reset `generation`. Returns whether statistics
     /// were reset; raw values/quality and transport/capability identity are preserved.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::session::Session;
+    /// let ack = Session::new(0x7E8, 1).map(|mut link| {
+    ///     (
+    ///         Session::reset_statistics(&mut link, 7),
+    ///         Session::reset_statistics(&mut link, 7),
+    ///         link.snapshot().reset_generation,
+    ///     )
+    /// });
+    /// assert_eq!(ack, Ok((true, false, 7)), "duplicate reset has no effect");
+    /// ```
+    #[inline]
     pub fn reset_statistics(
         &mut self,
         generation: u64,
@@ -391,8 +677,12 @@ impl<'a> Session<'a> {
     }
 
     /// Admits monotonic `now` in milliseconds. Returns success and advances protocol time;
-    /// reversal abandons active timing, invalidates transport and publishes TransportError
+    /// reversal abandons active timing, invalidates transport and publishes `TransportError`
     /// at the last accepted time before returning Clock.
+    ///
+    /// # Errors
+    ///
+    /// Clock reversal abandons pending timing and faults the transport at the last accepted time.
     fn clock(
         &mut self,
         now: u64,
@@ -408,8 +698,12 @@ impl<'a> Session<'a> {
     }
 
     /// Returns successful client `result` unchanged or maps its error. Clock/Exhausted/
-    /// WireFault additionally abandon work and invalidate all quality at max(last time,
+    /// `WireFault` additionally abandon work and invalidate all quality at max(last time,
     /// `now`), in milliseconds; stale tokens and ordinary admission errors do not.
+    ///
+    /// # Errors
+    ///
+    /// Preserve the client error and invalidate active measurements on terminal failures.
     fn client_result<T>(
         &mut self,
         result: Result<T, TransactionError>,
@@ -431,7 +725,42 @@ impl<'a> Session<'a> {
 
     /// Invalidates active work and all sample quality at monotonic `now` in milliseconds,
     /// incrementing the aggregate transport count. Returns success or a clock error;
-    /// recovery requires change_epoch after an externally qualified new boundary.
+    /// recovery requires `change_epoch` after an externally qualified new boundary.
+    ///
+    /// # Errors
+    ///
+    /// Reject clock reversal and fault the session at its last accepted time.
+    ///
+    /// # Panics
+    ///
+    /// Publishing a changed sample or fault with an exhausted measurement sequence panics before replacing that
+    /// observation.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::client::TransactionError;
+    /// use dashboard_core::diagnostics::session::{Session, SessionError};
+    /// let stopped = Session::new(0x7E8, 1).and_then(|mut link| {
+    ///     Session::transport_fault(&mut link, 20)?;
+    ///     Ok((
+    ///         link.counters().transport_faults,
+    ///         link.poll(21),
+    ///         Session::transport_fault(&mut link, 19),
+    ///     ))
+    /// });
+    /// assert_eq!(
+    ///     stopped,
+    ///     Ok((
+    ///         1,
+    ///         Err(SessionError::Client(TransactionError::WireFault)),
+    ///         Err(SessionError::Client(TransactionError::Clock))
+    ///     )),
+    ///     "a fault requires recovery"
+    /// );
+    /// ```
+    // Keep infrequent fault teardown out of the resident acquisition poll frame.
+    #[inline(never)]
     pub fn transport_fault(
         &mut self,
         now: u64,
@@ -449,6 +778,36 @@ impl<'a> Session<'a> {
     /// `epoch` must strictly increase and `now` is monotonic milliseconds. Returns
     /// success after clearing schedules/capabilities and marking quality Unknown;
     /// stale epoch rejects before any clock/state effect, reversal invalidates transport.
+    ///
+    /// # Errors
+    ///
+    /// Reject stale epochs before clock checks. An invalid responder fails before replacement. Regressed time
+    /// invalidates the wire.
+    ///
+    /// # Panics
+    ///
+    /// Publishing a changed sample or fault with an exhausted measurement sequence panics before replacing that
+    /// observation.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::client::TransactionError;
+    /// use dashboard_core::diagnostics::session::{Session, SessionError};
+    /// let result = Session::new(0x7E8, 3).and_then(|mut link| {
+    ///     let stale = Session::change_epoch(&mut link, 3, u64::MAX);
+    ///     Session::change_epoch(&mut link, 4, 5)?;
+    ///     let info = link.telemetry();
+    ///     Ok((stale, info.epoch, info.at_ms))
+    /// });
+    /// assert_eq!(
+    ///     result,
+    ///     Ok((Err(SessionError::Client(TransactionError::Epoch)), 4, 5)),
+    ///     "a rejected epoch cannot advance time"
+    /// );
+    /// ```
+    // Do not retain the replacement-page temporary in the normal polling loop.
+    #[inline(never)]
     pub fn change_epoch(
         &mut self,
         epoch: u64,
@@ -458,10 +817,13 @@ impl<'a> Session<'a> {
         if epoch <= self.client.epoch() {
             return Err(SessionError::Client(TransactionError::Epoch));
         }
+        // Construct the replacement before changing either owner. A failed
+        // validation must never pair a new client epoch with the old PID bits.
+        let capabilities = empty_capabilities(self.client.response_id(), epoch)?;
         self.clock(now)?;
         self.client.change_epoch(epoch, now).map_err(SessionError::Client)?;
         self.abandon(false);
-        self.capabilities = Capabilities::new(self.client.response_id(), epoch).unwrap();
+        self.capabilities = capabilities;
         self.slots = [Slot::default(); 7];
         self.cursor = 0;
         self.next_query = now;
@@ -470,15 +832,15 @@ impl<'a> Session<'a> {
     }
 
     /// Returns whether PIDS `index` is configured and advertised (or a needed,
-    /// undiscovered capability page). Panics for an index outside the seven slots.
+    /// undiscovered capability page). An index outside the seven slots is never eligible.
     fn eligible(
         &self,
         index: usize,
     ) -> bool {
-        let pid = PIDS[index];
+        let Some(&pid) = PIDS.get(index) else { return false };
         if index < 3 {
             (3..PIDS.len()).any(|i| self.period(i).is_some())
-                && !self.slots[index].discovered
+                && self.slots.get(index).is_some_and(|slot| !slot.discovered)
                 && (index == 0 || self.capabilities.supported(pid) == Support::Supported)
         } else {
             self.period(index).is_some() && self.capabilities.supported(pid) == Support::Supported
@@ -487,7 +849,7 @@ impl<'a> Session<'a> {
 
     /// Returns milliseconds for PIDS `index`: zero for discovery, legacy default
     /// without configuration, or the matching configured OBD period. None disables an
-    /// incompatible source. Panics for an index outside the seven-slot contract.
+    /// incompatible source or an index outside the seven-slot contract.
     fn period(
         &self,
         index: usize,
@@ -496,13 +858,13 @@ impl<'a> Session<'a> {
             return Some(0);
         }
         let Some(config) = self.configuration() else {
-            return Some(PERIODS_MS[index]);
+            return PERIODS_MS.get(index).copied();
         };
-        let (_, channel) = CHANNELS[index - 3];
+        let &(_, channel) = CHANNELS.get(index.checked_sub(3)?)?;
         match resolve_source(
             config,
             channel.channel(),
-            self.client.response_id() - 8,
+            self.client.response_id().checked_sub(8)?,
             self.client.response_id(),
         ) {
             SourceResolution::Obd {
@@ -522,6 +884,33 @@ impl<'a> Session<'a> {
     /// admitting a new request. This method never schedules a request.
     /// `now` is monotonic milliseconds. Returns protocol status after measurement
     /// expiry; terminal client faults invalidate quality and return an error.
+    ///
+    /// # Errors
+    ///
+    /// Return clock, wire or terminal client failures. An expired transaction with ambiguous transmission requires a
+    /// new epoch.
+    ///
+    /// # Panics
+    ///
+    /// Publishing a changed sample or fault with an exhausted measurement sequence panics before replacing that
+    /// observation.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::client::TransactionError;
+    /// use dashboard_core::diagnostics::session::{Session, SessionError};
+    /// let result = Session::new(0x7E8, 1).and_then(|mut link| {
+    ///     Session::tick(&mut link, 10)?;
+    ///     Ok((link.counters().requested, Session::tick(&mut link, 9)))
+    /// });
+    /// assert_eq!(
+    ///     result,
+    ///     Ok((0, Err(SessionError::Client(TransactionError::Clock)))),
+    ///     "idle ticks admit no requests"
+    /// );
+    /// ```
+    #[inline]
     pub fn tick(
         &mut self,
         now: u64,
@@ -533,6 +922,10 @@ impl<'a> Session<'a> {
     /// Advances protocol deadlines at monotonic `now` in milliseconds without ticking
     /// measurements or scheduling a request. Returns an owner-handled error for clock/
     /// terminal wire failures; ordinary transaction failures update counters/backoff.
+    ///
+    /// # Errors
+    ///
+    /// Reject clock reversal, terminal transport faults and any unowned follow-up transmission.
     pub(crate) fn tick_protocol(
         &mut self,
         now: u64,
@@ -554,6 +947,41 @@ impl<'a> Session<'a> {
     /// Ticks measurements/protocol at monotonic `now` in milliseconds, then returns
     /// at most one due eligible request, None while busy/backing off, or an owner-handled
     /// error. A bounded seven-slot round-robin scan prevents unbounded catch-up.
+    ///
+    /// # Errors
+    ///
+    /// Return clock or client failures, including transport invalidation and counter exhaustion.
+    ///
+    /// # Panics
+    ///
+    /// Publishing a changed sample or fault with an exhausted measurement sequence panics before replacing that
+    /// observation.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::client::TransactionError;
+    /// use dashboard_core::diagnostics::session::{Session, SessionError};
+    /// let result = Session::new(0x7E8, 1).and_then(|mut link| {
+    ///     let first = Session::poll(&mut link, 1)?;
+    ///     let busy = Session::poll(&mut link, 2)?;
+    ///     Ok((
+    ///         first.map(|tx| tx.frame.id()),
+    ///         busy,
+    ///         Session::poll(&mut link, 0),
+    ///     ))
+    /// });
+    /// assert_eq!(
+    ///     result,
+    ///     Ok((
+    ///         Some(0x7E0),
+    ///         None,
+    ///         Err(SessionError::Client(TransactionError::Clock))
+    ///     )),
+    ///     "at most one outstanding request"
+    /// );
+    /// ```
+    #[inline]
     pub fn poll(
         &mut self,
         now: u64,
@@ -565,6 +993,10 @@ impl<'a> Session<'a> {
     /// Returns at most one due eligible request at monotonic `now` in milliseconds
     /// after protocol checks, without measurement expiry. None means no admission;
     /// clock/terminal errors invalidate transport. Vehicle calls only with drained RX.
+    ///
+    /// # Errors
+    ///
+    /// Reject terminal client errors, ambiguous wire ownership or a non-monotonic clock.
     pub(crate) fn poll_protocol(
         &mut self,
         now: u64,
@@ -573,19 +1005,24 @@ impl<'a> Session<'a> {
         if self.client.active() || now < self.next_query {
             return Ok(None);
         }
-        for offset in 0..PIDS.len() {
-            let index = (self.cursor + offset) % PIDS.len();
-            if self.eligible(index) && self.slots[index].due <= now {
-                let result = self.client.start(Request::Obd(PIDS[index]), now);
-                let tx = self.client_result(result, now)?;
+        for index in (self.cursor..PIDS.len()).chain(0..self.cursor) {
+            if self.eligible(index) && self.slots.get(index).is_some_and(|slot| slot.due <= now) {
+                let Some((&pid, counters)) = PIDS.get(index).zip(self.channels.get_mut(index)) else {
+                    return self.client_result(Err(TransactionError::WireFault), now);
+                };
+                let tx = match self.client.start(Request::Obd(pid), now) {
+                    Ok(action) => action,
+                    Err(error) => return self.client_result(Err(error), now),
+                };
                 self.timing = Some(ActiveTiming {
                     index,
                     request_tx: tx.token,
                     sent_ms: None,
                 });
-                self.channels[index].requested = self.channels[index].requested.saturating_add(1);
+                counters.requested = counters.requested.saturating_add(1);
                 self.counters.requested = self.counters.requested.saturating_add(1);
-                self.cursor = (index + 1) % PIDS.len();
+                let next = index.strict_add(1);
+                self.cursor = if next == PIDS.len() { 0 } else { next };
                 return Ok(Some(tx));
             }
         }
@@ -595,6 +1032,43 @@ impl<'a> Session<'a> {
     /// Processes known-DLC `frame` from qualified `epoch` at monotonic `now` in
     /// milliseconds. Returns optional FC transmission or an owner-handled client error;
     /// valid positive outcomes update capabilities/samples, failures update quality/backoff.
+    ///
+    /// # Errors
+    ///
+    /// Return clock, client or follow-up admission failures. Unrelated frames leave the request pending unless its
+    /// deadline expires.
+    ///
+    /// # Panics
+    ///
+    /// Publishing a changed sample or fault with an exhausted measurement sequence panics before replacing that
+    /// observation.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::CanFrame;
+    /// use dashboard_core::diagnostics::client::TransactionError;
+    /// use dashboard_core::diagnostics::session::{Session, SessionError};
+    /// let ignored = CanFrame::new(0x7E8, &[3, 0x41, 5, 80]).map(|frame| {
+    ///     let mut link = Session::new(0x7E8, 1)?;
+    ///     let action = Session::receive(&mut link, &frame, 1, 1)?;
+    ///     Ok::<_, SessionError>((
+    ///         action,
+    ///         link.counters().completed,
+    ///         Session::receive(&mut link, &frame, 1, 0),
+    ///     ))
+    /// });
+    /// assert_eq!(
+    ///     ignored,
+    ///     Ok(Ok((
+    ///         None,
+    ///         0,
+    ///         Err(SessionError::Client(TransactionError::Clock))
+    ///     ))),
+    ///     "unsolicited replies cannot complete a request"
+    /// );
+    /// ```
+    #[inline]
     pub fn receive(
         &mut self,
         frame: &CanFrame,
@@ -605,7 +1079,7 @@ impl<'a> Session<'a> {
         let result = self.client.receive(frame, epoch, now);
         let event = self.client_result(result, now)?;
         match event {
-            Continue(event) => Ok(self.event(event, now)),
+            Continue(progress) => Ok(self.event(progress, now)),
             Break(response) => {
                 self.positive(&response, now);
                 Ok(None)
@@ -616,6 +1090,44 @@ impl<'a> Session<'a> {
     /// Accepts exact UART-idle `token` at monotonic `now` in milliseconds. Returns
     /// optional follow-up action or client/clock error; stale/duplicate tokens are rejected
     /// before clock effects. Only the original request's first completion starts reply timing.
+    ///
+    /// # Errors
+    ///
+    /// Reject stale tokens before time checks. Regressed clocks, wire faults or invalid transaction state may retire
+    /// the request.
+    ///
+    /// # Panics
+    ///
+    /// Publishing a changed sample or fault with an exhausted measurement sequence panics before replacing that
+    /// observation.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::client::TransactionError;
+    /// use dashboard_core::diagnostics::session::{Session, SessionError};
+    /// let result = Session::new(0x7E8, 1).and_then(|mut link| {
+    ///     let Some(tx) = link.poll(1)? else {
+    ///         return Ok(None);
+    ///     };
+    ///     let first = Session::tx_completed(&mut link, tx.token, 2)?;
+    ///     Ok(Some((
+    ///         first,
+    ///         Session::tx_completed(&mut link, tx.token, 0),
+    ///         link.counters().transmitted,
+    ///     )))
+    /// });
+    /// assert_eq!(
+    ///     result,
+    ///     Ok(Some((
+    ///         None,
+    ///         Err(SessionError::Client(TransactionError::StaleTx)),
+    ///         1
+    ///     ))),
+    ///     "only the original ticket can advance timing"
+    /// );
+    /// ```
+    #[inline]
     pub fn tx_completed(
         &mut self,
         token: TxToken,
@@ -628,13 +1140,16 @@ impl<'a> Session<'a> {
         self.clock(now)?;
         // Only an accepted completion for the original request starts RTT.
         // Flow-control, duplicate and stale tokens never reset this timestamp.
-        if let Some(active) = &mut self.timing
+        if let Some(active) = self.timing.as_mut()
             && active.request_tx == token
             && active.sent_ms.is_none()
-            && !matches!(event, Event::Failed { .. })
+            && !matches!(event, Event::Failed { request: _, reason: _ })
         {
+            let Some(channel) = self.channels.get_mut(active.index) else {
+                return self.client_result(Err(TransactionError::WireFault), now);
+            };
             active.sent_ms = Some(now);
-            self.channels[active.index].transmitted = self.channels[active.index].transmitted.saturating_add(1);
+            channel.transmitted = channel.transmitted.saturating_add(1);
             self.counters.transmitted = self.counters.transmitted.saturating_add(1);
         }
         Ok(self.event(event, now))
@@ -661,24 +1176,38 @@ impl<'a> Session<'a> {
             .filter(|active| active.index == index && matches!(outcome, Outcome::Positive | Outcome::Negative))
             .and_then(|active| active.sent_ms)
             .and_then(|sent| now.checked_sub(sent));
-        self.channels[index].finish(outcome, reply_ms);
+        let interval = self.period(index).or_else(|| PERIODS_MS.get(index).copied());
+        let configured = self.configuration().is_some();
+        let (Some(channel), Some(histogram), Some(slot), Some(period)) = (
+            self.channels.get_mut(index),
+            self.reply_ms.get_mut(index),
+            self.slots.get_mut(index),
+            interval,
+        ) else {
+            // PIDS and all four tables have the same compile-time length.
+            // Never schedule another ticket with inconsistent slot ownership.
+            self.client.invalidate_transport();
+            self.fault_all(Quality::TransportError, now);
+            return;
+        };
+        channel.finish(outcome, reply_ms);
         self.counters.finish(outcome, reply_ms);
         if let Some(ms) = reply_ms
-            && !self.reply_ms[index].record(ms)
+            && !histogram.record(ms)
         {
             // Timing saturation must not abort scheduling or discard a good sample.
-            debug_assert!(self.reply_ms[index].summary().rejected > 0);
+            debug_assert!(
+                histogram.summary().rejected > 0,
+                "a rejected timing must increment its loss counter"
+            );
         }
-        let period = self.period(index).unwrap_or(PERIODS_MS[index]);
-        let configured = self.configuration().is_some();
-        let slot = &mut self.slots[index];
         if let Some(quality) = failure {
             slot.failures = slot.failures.saturating_add(1);
-            let backoff = 250u64 << u32::from(slot.failures.saturating_sub(1).min(5));
+            let backoff = 250_u64 << u32::from(slot.failures.saturating_sub(1).min(5));
             slot.due = now.saturating_add(if configured { backoff.max(period) } else { backoff });
             self.next_query = now.saturating_add(FAILURE_QUIET_MS);
-            if let Some((_, id)) = CHANNELS.iter().find(|(known, _)| *known == pid) {
-                self.publish_fault(*id, quality, now);
+            if let Some(&(_, id)) = CHANNELS.iter().find(|&&(known, _)| known == pid) {
+                self.publish_fault(id, quality, now);
             }
         } else {
             slot.failures = 0;
@@ -778,19 +1307,18 @@ impl<'a> Session<'a> {
     }
 }
 
-impl core::fmt::Debug for Session<'_> {
+impl fmt::Debug for Session<'_> {
     /// Report session progress without exposing transport data or device identities.
     ///
     /// # Errors
     ///
-    /// Returns any error writing this summary to `formatter`.
+    /// Returns any error writing this summary to `f`.
     #[inline]
     fn fmt(
         &self,
-        formatter: &mut core::fmt::Formatter<'_>,
-    ) -> core::fmt::Result {
-        formatter
-            .debug_struct("Session")
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        f.debug_struct("Session")
             .field("cursor", &self.cursor)
             .field("next_query", &self.next_query)
             .field("last_ms", &self.last_ms)

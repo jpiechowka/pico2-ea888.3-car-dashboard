@@ -116,11 +116,8 @@ impl Capabilities {
     ///
     /// ```
     /// use dashboard_core::diagnostics::obd::Capabilities;
-    /// assert_eq!(
-    ///     Capabilities::new(0x7EF, 9).as_ref().map(Capabilities::ecu),
-    ///     Ok(0x7EF),
-    ///     "upper responder"
-    /// );
+    /// let caps = Capabilities::new(0x7EF, 9);
+    /// assert!(matches!(caps,Ok(page) if Capabilities::ecu(&page)==0x7EF), "upper responder");
     /// ```
     #[inline]
     #[must_use = "compare the responder before admitting a page"]
@@ -132,13 +129,8 @@ impl Capabilities {
     ///
     /// ```
     /// use dashboard_core::diagnostics::obd::Capabilities;
-    /// assert_eq!(
-    ///     Capabilities::new(0x7E8, u64::MAX)
-    ///         .as_ref()
-    ///         .map(Capabilities::epoch),
-    ///     Ok(u64::MAX),
-    ///     "no reserved epoch"
-    /// );
+    /// let caps = Capabilities::new(0x7E8, u64::MAX);
+    /// assert!(matches!(caps,Ok(page) if Capabilities::epoch(&page)==u64::MAX), "no reserved epoch");
     /// ```
     #[inline]
     #[must_use = "compare the captured generation before reusing evidence"]
@@ -161,7 +153,7 @@ impl Capabilities {
     /// let result = Capabilities::new(0x7E8, 2).and_then(|mut caps| {
     ///     caps.record_page(0x7E8, 2, 0, 1)?;
     ///     caps.record_page(0x7E8, 2, 0x20, 0)?;
-    ///     caps.record_page(0x7E8, 2, 0x20, 1)
+    ///     Capabilities::record_page(&mut caps, 0x7E8, 2, 0x20, 1)
     /// });
     /// assert_eq!(result, Err(CapabilityError::Changed), "page already sealed");
     /// ```
@@ -204,7 +196,10 @@ impl Capabilities {
     /// use dashboard_core::diagnostics::obd::{Capabilities, Support};
     /// let pair = Capabilities::new(0x7E8, 5).and_then(|mut caps| {
     ///     caps.record_page(0x7E8, 5, 0, 1)?;
-    ///     Ok((caps.supported(0x20), caps.supported(0x21)))
+    ///     Ok((
+    ///         Capabilities::supported(&caps, 0x20),
+    ///         Capabilities::supported(&caps, 0x21),
+    ///     ))
     /// });
     /// assert_eq!(
     ///     pair,

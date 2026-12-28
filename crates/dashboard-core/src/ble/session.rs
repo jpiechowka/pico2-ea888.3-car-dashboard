@@ -226,12 +226,8 @@ impl QualifiedRead {
     /// ```
     /// use dashboard_core::ble::session::QualifiedRead;
     /// use dashboard_core::diagnostics::request::Request;
-    /// let request = QualifiedRead::synthetic_did(0xABCD, 1).map(QualifiedRead::request);
-    /// assert_eq!(
-    ///     request,
-    ///     Ok(Request::ReadDid(0xABCD)),
-    ///     "retain both identifier bytes"
-    /// );
+    /// let source = QualifiedRead::synthetic_did(0xABCD, 1);
+    /// assert!(matches!(source,Ok(read) if QualifiedRead::request(read)==Request::ReadDid(0xABCD)), "retain both identifier bytes");
     /// ```
     #[inline]
     #[must_use = "inspect the underlying read request"]
@@ -999,7 +995,7 @@ impl Session {
     /// # Examples
     ///
     /// ```
-    /// use dashboard_core::ble::session::{Command, Init, Mode, Session};
+    /// use dashboard_core::ble::session::{Command, INITIALIZATION, Init, Mode, Session};
     /// let mut session = Session::new(Mode::AdapterOnly);
     /// assert_eq!(
     ///     session.next_initialization(),
@@ -1016,6 +1012,18 @@ impl Session {
     ///     session.next_initialization(),
     ///     Some(Init::LinefeedsOff),
     ///     "advance once"
+    /// );
+    /// for (sequence, step) in (2_u64..).zip(INITIALIZATION.into_iter().skip(1)) {
+    ///     let ok = session
+    ///         .begin(Command::Initialize(step), 4, 100)
+    ///         .and_then(|tx| session.sent(tx.token, 4))
+    ///         .and_then(|()| session.notify(1, sequence, b"OK\r>", 4));
+    ///     assert!(matches!(ok, Ok(Some(_))), "remaining initialization");
+    /// }
+    /// assert_eq!(
+    ///     session.next_initialization(),
+    ///     None,
+    ///     "all ordered commands have completed"
     /// );
     /// ```
     #[inline]
@@ -1997,6 +2005,11 @@ mod tests {
             ),
             Err(Error::Reply)
         );
+        check!(
+            !initialized_peer.connected(),
+            "fourth pending response retires the epoch"
+        );
+        check!(!initialized_peer.busy(), "no outstanding request survives retirement");
         Ok(())
     }
 
