@@ -928,3 +928,24 @@ capture-reservation checks. The standard probe has only 28 bytes under the
 12,288-byte nonradio sum ceiling. The collector has 316 bytes under both
 that ceiling and the 20,480-byte total. These are software checks of
 emitted frames. Physical stack use, timing and flash behavior were not measured.
+
+### Test and benchmark documentation
+
+The Windows verifier at `f685e25d` passed 31 prerequisites, 76 verifier
+tests, 111 control receipts and the ABI fixture. The complete matrix
+then exposed a second problem. Release checks emitted two candidate
+libraries, and reusing a metadata path across output directories caused
+a Serde crate identity collision. A matching filename could still hide
+different file contents. A separate typed fixture reproduced an incompatible
+trait implementation when tests and rustdoc used different panic strategies.
+
+The [selector check](rust-documentation.md#rendered-documentation-and-executable-examples)
+now binds each supplemental check to the rustdoc directory and profile.
+It preserves the all-target check and the original executable test commands.
+The matrix records the graph and metadata probes next to its raw logs in
+`extern-<index>.json`. A focused replay passed all 20 resolver jobs including
+the seven failed or blocked jobs. Another 16-job replay covered host and
+Studio benchmarks. Independent checks rejected 26 altered receipts and
+seven invalid generator or completion cases. Running the examples audit
+without a matching test receipt still cannot establish private scenarios.
+These replays do not establish full matrix acceptance.

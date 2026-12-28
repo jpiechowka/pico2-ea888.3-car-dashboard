@@ -117,6 +117,17 @@ With `longan-rx12` the direct import selects 0.7. This distinction leaves
 Clippy's duplicate-version checks in force. Matching an ARM snippet to an
 artifact proves neither execution nor private test coverage.
 
+For integration tests and benchmarks, keep the full all-target check.
+A separate metadata check in the same rustdoc output directory uses the
+exact test or bench selector. Even two files with the same basename from
+different directories can represent incompatible dependencies. Compare
+the documented and checked [unit graphs](https://doc.rust-lang.org/cargo/reference/unstable.html#unit-graph).
+Supply only missing direct imports. Match the library by manifest,
+target, features, profile and emitted metadata. A zero-byte test harness
+stub is never the library. If rustdoc uses the abort strategy, only that
+supplemental check and its graph use [Cargo's panic option](https://doc.rust-lang.org/cargo/reference/unstable.html#panic-abort-tests).
+Executable tests retain their existing panic strategy.
+
 Pair negative examples with a working example and name the expected Rust error.
 The pinned compiler emits no error number for a foreign `ConfigurationHandle`
 implementation. That case requires the exact rejection, primary implementation
