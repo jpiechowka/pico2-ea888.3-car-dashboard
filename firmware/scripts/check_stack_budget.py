@@ -295,9 +295,12 @@ _SHARED_DEBUG_FRAMES = {
     "_RNvXsR_NtCs_4core6optionINtB5_6OptiontENtNtB7_3fmt5Debug3fmtCs_5pico2": (82, 24),
 }
 _FORMAT_OWNERS = {"5pico2": "p", "14dashboard_core": "c", "16dashboard_config": "d"}
+# Separate archive paths and hosted LTO can select different copies even
+# for one backend. Each tuple still requires all four exact specializations
+# and all their body lengths and frame sizes. No missing entry is optional.
 _REVIEWED_OWNERS = {
-    "ble-obd": {"pcpp", "dddd"},
-    "longan-rx12": {"dcdc", "dddd"},
+    "ble-obd": {"pcpp", "dddd", "dcdd"},
+    "longan-rx12": {"dcdc", "dddd", "pppc", "pcpc"},
     "local": {"pppd", "pcpd"},
 }
 

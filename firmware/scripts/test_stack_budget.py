@@ -170,6 +170,9 @@ class StackBudget(unittest.TestCase):
         for backend, owners in (
             (radio, "pcpp"),
             (radio, "dddd"),
+            (radio, "dcdd"),
+            (longan, "pppc"),
+            (longan, "pcpc"),
             (longan, "dcdc"),
             (longan, "dddd"),
             ("", "pppd"),
@@ -199,6 +202,14 @@ class StackBudget(unittest.TestCase):
                 profile[radio] = (0x10000003, 2, 1)
                 with self.assertRaises(AssertionError):
                     configuration_frames(profile, metadata)
+
+    def test_unreviewed_complete_formatter_set_still_fails(self) -> None:
+        """Even equal total frame bytes cannot qualify a foreign formatter set."""
+        functions, sizes = self.december_fixture()
+        profile = {n: row for n, row in functions.items() if "CsTarget_" not in n}
+        self.add_primitive_formatters(profile, sizes, "pppc")
+        with self.assertRaisesRegex(AssertionError, "unreviewed or missing ble-obd"):
+            configuration_frames(profile, sizes)
 
     def test_captured_backend_selector_rejects_conflicts_and_malformed_features(self) -> None:
         """Capture the actual build feature selection, including the no-transport profile."""
