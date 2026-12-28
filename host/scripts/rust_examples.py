@@ -1031,10 +1031,16 @@ def rustdoc_flags(target: str, *, testing: bool = False) -> dict[str, str]:
     return env
 
 
+def require_completion(events: Sequence[Record]) -> None:
+    """Reject missing, contradictory or non-boolean Cargo completion receipts."""
+    finished = [e.get("success") for e in events if e.get("reason") == "build-finished"]
+    if len(finished) != 1 or finished[0] is not True:
+        raise ValueError("missing successful Cargo completion")
+
+
 def artifacts(events: Sequence[Record], package: Record, selected: Record) -> Record:
     """A fresh cargo rustdoc invocation must identify exactly the requested target."""
-    if sum(e.get("reason") == "build-finished" and e["success"] is True for e in events) != 1:
-        raise ValueError("missing successful Cargo completion")
+    require_completion(events)
     (result,) = [
         e
         for e in events
@@ -1073,17 +1079,71 @@ def lint_args(package: Record, workspace: Path) -> list[str]:
     return sorted(flags)
 
 
+def direct_units(
+    graph: Record, package: Record, crate: str, target: str, features: Sequence[str], mode: str
+) -> dict[str, Record]:
+    """Bind extern aliases to direct units of the selected Cargo build or host doctest."""
+    if integer_value(graph["version"], "invalid Cargo graph version") != 1:
+        raise ValueError("unsupported Cargo unit graph")
+    units = array_items(graph["units"], "missing Cargo units")
+
+    def unit(index: object) -> Record:
+        position = integer_value(index, "invalid Cargo unit index")
+        if not 0 <= position < len(units):
+            raise ValueError("Cargo unit index out of bounds")
+        return object_fields(units[position], "invalid Cargo unit")
+
+    (root_index,) = array_items(graph["roots"], "missing Cargo root")
+    root = unit(root_index)
+    selected = object_fields(root["target"], "missing Cargo root target")
+    if (
+        root["pkg_id"] != package["id"]
+        or root["mode"] != mode
+        or mode not in {"build", "doctest"}
+        or root["platform"] != target
+        or root["features"] != list(features)
+        or selected["kind"] != ["lib"]
+        or selected["name"] != crate
+    ):
+        raise ValueError(f"mismatched Cargo root for {crate}")
+
+    # Cargo test --doc names the tested library as an edge, whereas
+    # cargo build --lib makes the library itself the root.
+    direct = {crate: root} if mode == "build" else {}
+    for value in array_items(root["dependencies"], "missing Cargo dependency edges"):
+        edge = object_fields(value, "invalid Cargo dependency edge")
+        alias = string_value(edge["extern_crate_name"], "missing extern name")
+        item = unit(edge["index"])
+        dep = object_fields(item["target"], "missing Cargo dependency target")
+        kind = dep["kind"]
+        if kind == ["custom-build"] and item["mode"] == "run-custom-build":
+            continue
+        if (
+            item["mode"] != "build"
+            or kind not in (["lib"], ["rlib"], ["proc-macro"])
+            or item["platform"] != (None if kind == ["proc-macro"] else target)
+            or edge.get("noprelude") is not False
+            or not alias
+            or alias in direct
+        ):
+            raise ValueError(f"invalid or ambiguous Cargo edge for {alias}")
+        direct[alias] = item
+    own = direct.get(crate)
+    if (
+        own is None
+        or own["pkg_id"] != package["id"]
+        or own["target"] != selected
+        or own["features"] != list(features)
+    ):
+        raise ValueError(f"missing or mismatched tested library for {crate}")
+    return direct
+
+
 def dependencies(
-    events: Sequence[Record], package: Record, crate: str, target: str, features: Sequence[str]
+    events: Sequence[Record], direct: Mapping[str, Record], crate: str, target: str, build_dir: Path
 ) -> tuple[list[str], dict[str, str], Record]:
-    """Use only the selected build's real Rust artifacts and declared dependency names."""
-    names = {package["name"]: crate}
-    for item in array_items(package["dependencies"], "missing direct dependencies"):
-        dep = object_fields(item, "invalid dependency")
-        if dep["kind"] != "build":
-            names[dep["name"]] = string_value(
-                dep["rename"] or dep["name"], "missing dependency"
-            ).replace("-", "_")
+    """Match the pinned unit graph to emitted artifacts, retaining transitive search paths."""
+    require_completion(events)
     dirs: set[str] = set()
     externs: dict[str, str] = {}
     profile: Record | None = None
@@ -1092,28 +1152,46 @@ def dependencies(
             continue
         entry = object_fields(event["target"], "missing compiler target")
         proc_macro = entry["kind"] == ["proc-macro"]
-        if not proc_macro and entry["kind"] != ["lib"]:
+        if not proc_macro and entry["kind"] not in (["lib"], ["rlib"]):
             continue
         for name in array_items(event["filenames"], "missing artifacts"):
             path = Path(string_value(name, "invalid artifact"))
-            if not (proc_macro and path.suffix in {".dll", ".so", ".dylib"}) and (
-                path.suffix != ".rmeta" or target not in path.parts
-            ):
+            if path.suffix not in ({".dll", ".so", ".dylib"} if proc_macro else {".rmeta"}):
+                continue
+            # A build dependency can have the same ID, features and target name
+            # as a firmware dependency. Ignore target names in ancestor paths.
+            relative = path.resolve(strict=True).relative_to(build_dir.resolve(strict=True))
+            if (relative.parts[0] == target) == proc_macro:
                 continue
             dirs.add(str(path.parent))
-            label = string_value(entry["name"], "invalid crate name")
-            if event["package_id"] == package["id"]:
-                if label != crate or event["features"] != list(features) or profile is not None:
-                    raise ValueError(f"mismatched or ambiguous library selected for {crate}")
-                profile = object_fields(event["profile"], "missing build profile")
-                externs[crate] = str(path)
-            for package_name, alias in names.items():
-                if string_value(package_name, "invalid package").replace("-", "_") == label:
-                    if alias in externs and externs[alias] != str(path):
-                        raise ValueError(f"ambiguous dependency artifact for {alias}")
-                    externs[alias] = str(path)
-    if crate not in externs or profile is None:
-        raise ValueError(f"missing compiled library for {crate} on {target}")
+            for alias, unit in direct.items():
+                if (
+                    unit["pkg_id"] != event["package_id"]
+                    or unit["target"] != entry
+                    or unit["features"] != event["features"]
+                ):
+                    continue
+                actual = object_fields(event["profile"], "missing build profile")
+                planned = object_fields(unit["profile"], "missing planned profile")
+                if (
+                    actual["test"] is not False
+                    or actual["opt_level"] != planned["opt_level"]
+                    or type(actual["debuginfo"]) is not type(planned["debuginfo"])
+                    or actual["debuginfo"] != planned["debuginfo"]
+                    or any(
+                        type(actual[key]) is not bool or actual[key] is not planned[key]
+                        for key in ("debug_assertions", "overflow_checks")
+                    )
+                ):
+                    raise ValueError(f"mismatched build profile for {alias}")
+                if alias in externs:
+                    raise ValueError(f"ambiguous dependency artifact for {alias}")
+                externs[alias] = str(path)
+                if alias == crate:
+                    profile = actual
+    missing = direct.keys() - externs.keys()
+    if missing or profile is None:
+        raise ValueError(f"missing compiled artifacts for {crate} on {target}: {sorted(missing)}")
     return ["-Ldependency=" + path for path in sorted(dirs)], externs, profile
 
 
@@ -1127,9 +1205,11 @@ def strict_snippets(
     features: Sequence[str],
     cases: Sequence[Doctest],
     build: Sequence[Record],
+    direct: Mapping[str, Record],
+    build_dir: Path,
 ) -> set[str]:
     """Compile the real snippets without rustdoc's generated allowances or helper calls."""
-    dirs, externs, profile = dependencies(build, package, crate, target, features)
+    dirs, externs, profile = dependencies(build, direct, crate, target, build_dir)
     driver = tools.run(["rustup", "which", "--toolchain", PIN, "clippy-driver"]).strip()
     path = Path(string_value(package["manifest_path"], "invalid manifest")).parent
     flags = [
@@ -1321,7 +1401,8 @@ def audit_target(
     if target == host:
         # Cargo's configured ARM runner writes hardware. Never dispatch any
         # test command for a foreign triple, including a listing operation.
-        command = ["test", *common, "--doc", "--", "-Z", "unstable-options", "--format", "json"]
+        selection = ["test", *common, "--doc"]
+        command = [*selection, "--", "-Z", "unstable-options", "--format", "json"]
         tested = rustdoc_flags(target, testing=True)
         listing = tools.cargo([*command, "--list"], tested)
         results(names, (e for e in listing if "type" in e), discovery=True)
@@ -1334,10 +1415,16 @@ def audit_target(
                 "compile_fail" if case.negative else "compiled" if case.compile_only else "executed"
             )
     else:
-        build = tools.cargo(["build", *common, "--lib"], env)
+        selection = ["build", *common, "--lib"]
+        build = tools.cargo(selection, env)
+    (graph,) = tools.cargo([*selection, "-Zunstable-options", "--unit-graph"], env)
+    direct = direct_units(
+        graph, package, crate, target, features, "doctest" if target == host else "build"
+    )
+    build_dir = Path(string_value(metadata["build_directory"], "missing Cargo build directory"))
     workspace = Path(string_value(metadata["workspace_root"], "missing workspace"))
     checked = strict_snippets(
-        tools, package, workspace, crate, target, edition, features, cases, build
+        tools, package, workspace, crate, target, edition, features, cases, build, direct, build_dir
     )
     for case, row in zip(cases, tests, strict=True):
         row["clippy"] = case.name in checked

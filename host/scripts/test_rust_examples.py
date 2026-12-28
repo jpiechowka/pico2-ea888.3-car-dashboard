@@ -439,8 +439,114 @@ pub use internal::{Decode as FrameReader, Header};
 """
 
 
+def built_units(
+    tools: guard.Tools,
+    cwd: Path,
+    target: str,
+    env: dict[str, str],
+    package: guard.Record,
+    crate: str,
+) -> dict[str, guard.Record]:
+    """Use the same Cargo graph as the isolated direct compiler controls."""
+    graph = tools.run(
+        [
+            "cargo",
+            "build",
+            "--locked",
+            "--offline",
+            "--target",
+            target,
+            "-Zunstable-options",
+            "--unit-graph",
+        ],
+        cwd=cwd,
+        env=env,
+    )
+    return guard.direct_units(json.loads(graph), package, crate, target, [], "build")
+
+
 class PinnedRustdocTests(unittest.TestCase):
     """Run isolated controls without relying on any prebuilt project artifact."""
+
+    def test_direct_and_transitive_crates_keep_their_own_versions(self) -> None:
+        """Only the public spelling of an enabled direct dependency reaches examples."""
+        with tempfile.TemporaryDirectory(prefix="rustdoc-deps-") as directory:
+            root = Path(directory)
+            # Both versions are always present behind the bridge. Only the newer
+            # one can be a direct dependency, and only through the optional alias.
+            for name, version in (("old", 1), ("new", 2)):
+                dep = root / name
+                (dep / "src").mkdir(parents=True)
+                (dep / "Cargo.toml").write_text(
+                    f'[package]\nname = "wire"\nversion = "{version}.0.0"\nedition = "2024"\n'
+                    '[lib]\ncrate-type = ["rlib"]\n',
+                    encoding="utf-8",
+                )
+                (dep / "src/lib.rs").write_text(
+                    f"pub const VERSION: u8 = {version};\n", encoding="utf-8"
+                )
+            bridge = root / "bridge"
+            (bridge / "src").mkdir(parents=True)
+            (bridge / "Cargo.toml").write_text(
+                '[package]\nname = "bridge"\nversion = "1.0.0"\nedition = "2024"\n'
+                '[dependencies]\nold = {path = "../old", package = "wire"}\n'
+                'new = {path = "../new", package = "wire"}\n',
+                encoding="utf-8",
+            )
+            (bridge / "src/lib.rs").write_text(
+                "pub const SUM: u8 = old::VERSION + new::VERSION;\n", encoding="utf-8"
+            )
+            project = root / "probe"
+            (project / "src").mkdir(parents=True)
+            (project / "Cargo.toml").write_text(
+                MANIFEST
+                + '\n[dependencies]\nbridge = {path = "../bridge"}\n'
+                + 'direct = {path = "../new", package = "wire", optional = true}\n',
+                encoding="utf-8",
+            )
+            env = {**os.environ, "CARGO_TARGET_DIR": str(root / "target")}
+            tools = guard.Tools()
+            (project / "src/lib.rs").write_text(SOURCE, encoding="utf-8")
+            tools.run(["cargo", "generate-lockfile", "--offline"], env=env, cwd=project)
+            details = tools.run(["rustdoc", "-Vv"], cwd=project, env=env)
+            (target,) = [row[6:] for row in details.splitlines() if row.startswith("host: ")]
+            for enabled in (False, True):
+                with self.subTest(direct=enabled):
+                    example = (
+                        "/// assert_eq!(direct::VERSION, 2);\n"
+                        if enabled
+                        else "/// assert_eq!(bridge::SUM, 3);\n"
+                    )
+                    (project / "src/lib.rs").write_text(
+                        SOURCE.replace(
+                            "/// assert_eq!(docprobe::length",
+                            example + "/// assert_eq!(docprobe::length",
+                        ),
+                        encoding="utf-8",
+                    )
+                    result = run_bounded(
+                        [
+                            sys.executable,
+                            "-B",
+                            str(Path(guard.__file__).resolve()),
+                            "--package",
+                            "docprobe",
+                            "--target",
+                            target,
+                            "--lib",
+                            "--report",
+                            "result.json",
+                            *(["--features", "direct"] if enabled else []),
+                        ],
+                        cwd=project,
+                        env=env,
+                        timeout=180,
+                        on_stderr=lambda _: None,
+                    )
+                    report = json.loads((project / "result.json").read_text(encoding="utf-8"))
+                    self.assertEqual(result.returncode, 0, report["errors"])
+                    self.assertEqual(len(report["tests"]), 3)
+                    self.assertTrue(all(case["clippy"] for case in report["tests"]))
 
     def test_workspace_provider_note_and_package_relative_examples(self) -> None:
         """Recover the declaration span without relocating ordinary snippet inputs."""
@@ -482,6 +588,7 @@ class PinnedRustdocTests(unittest.TestCase):
                 "manifest_path": str(manifest),
                 "dependencies": [],
             }
+            direct = built_units(tools, root, target, env, package, "dashboard_core")
             provider = guard.Doctest(
                 "crates/dashboard-core/src/acquisition.rs - acquisition::AcquisitionOwner (line 1)",
                 "use dashboard_core::acquisition::ConfigurationHandle;\n"
@@ -521,6 +628,8 @@ class PinnedRustdocTests(unittest.TestCase):
                     [],
                     [provider, positive, numbered],
                     logs,
+                    direct,
+                    root / "target",
                 )
             self.assertEqual(checked, {provider.name, positive.name, numbered.name})
             runs = [call for call in run.call_args_list if "source" in call.kwargs]
@@ -633,6 +742,35 @@ pub use outer::fields as wire;
                 dependencies=[],
                 manifest_path=str(manifest),
             )
+            direct = built_units(tools, root, target, env, package, "docprobe")
+            # Replay actual emitted paths. Python considers True == 1, but a
+            # numeric Cargo receipt is malformed, not evidence of success.
+            extern_dir = root / "target"
+            guard.dependencies(logs, direct, "docprobe", target, extern_dir)
+            (finish,) = [r for r in logs if r["reason"] == "build-finished"]
+            for altered in (
+                [artifact, {**finish, "success": 1}],
+                [artifact, finish, finish],
+                [artifact, artifact, finish],
+                [finish],
+                [artifact],
+            ):
+                with self.assertRaises(ValueError):
+                    guard.dependencies(altered, direct, "docprobe", target, extern_dir)
+            for flag in ("overflow_checks", "debug_assertions", "debuginfo"):
+                profile = dict(artifact["profile"])
+                profile[flag] = int(bool(profile[flag])) if flag != "debuginfo" else "unexpected"
+                with (
+                    self.subTest(flag=flag),
+                    self.assertRaisesRegex(ValueError, "mismatched build profile"),
+                ):
+                    guard.dependencies(
+                        [{**artifact, "profile": profile}, finish],
+                        direct,
+                        "docprobe",
+                        target,
+                        extern_dir,
+                    )
             example = "let width = u8::try_from(docprobe::length([0, 9]))?;\nassert_eq!(width, 9);\nOk::<(), core::num::TryFromIntError>(())"
             # A generated trait import would wrongly make the unqualified bound compile.
             unbound = guard.Doctest(
@@ -651,7 +789,17 @@ pub use outer::fields as wire;
             )
             with self.assertRaisesRegex(ValueError, "E0405"):
                 guard.strict_snippets(
-                    tools, package, root, "docprobe", target, "2024", [], [unbound], logs
+                    tools,
+                    package,
+                    root,
+                    "docprobe",
+                    target,
+                    "2024",
+                    [],
+                    [unbound],
+                    logs,
+                    direct,
+                    root / "target",
                 )
             for change in (False, True):
                 code = (
@@ -663,12 +811,32 @@ pub use outer::fields as wire;
                 if change:
                     with self.assertRaisesRegex(ValueError, "clippy::absolute_paths"):
                         guard.strict_snippets(
-                            tools, package, root, "docprobe", target, "2024", [], [case], logs
+                            tools,
+                            package,
+                            root,
+                            "docprobe",
+                            target,
+                            "2024",
+                            [],
+                            [case],
+                            logs,
+                            direct,
+                            root / "target",
                         )
                 else:
                     self.assertEqual(
                         guard.strict_snippets(
-                            tools, package, root, "docprobe", target, "2024", [], [case], logs
+                            tools,
+                            package,
+                            root,
+                            "docprobe",
+                            target,
+                            "2024",
+                            [],
+                            [case],
+                            logs,
+                            direct,
+                            root / "target",
                         ),
                         {"length"},
                     )
