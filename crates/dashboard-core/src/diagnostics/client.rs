@@ -440,6 +440,9 @@ impl Client {
     }
 
     /// Clears active request, UART ticket and reassembly without changing clock, counters or wire fault.
+    ///
+    /// Missing transmit completion retires the outstanding transaction. See
+    /// [`unconfirmed_request_timeout_has_no_reply_time`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/session.rs).
     fn clear(&mut self) {
         self.active = None;
         self.pending_tx = None;
@@ -448,6 +451,9 @@ impl Client {
 
     /// Admits monotonic `now` in milliseconds. Returns success and updates last time;
     /// reversal clears the transaction, latches wire fault and returns Clock.
+    ///
+    /// The original request remains eligible at the 100 ms boundary. See
+    /// [`unconfirmed_request_timeout_has_no_reply_time`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/session.rs).
     ///
     /// # Errors
     ///
@@ -508,6 +514,9 @@ impl Client {
     /// Returns a new UART action for `frame`, owning request `generation`, and `kind`
     /// at checked monotonic `now` in milliseconds. Replaces the pending slot; callers
     /// enforce serialization. Serial exhaustion clears work and latches wire fault.
+    ///
+    /// A segmented reply receives a dedicated flow-control token. See
+    /// [`segmented_publication_survives_receiver_reuse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/client.rs).
     ///
     /// # Errors
     ///
@@ -592,6 +601,9 @@ impl Client {
     }
 
     /// Returns the failure event for active `request` with `reason`. Outstanding UART work latches a wire fault.
+    ///
+    /// A timed-out pending transmission latches a wire failure. See
+    /// [`unconfirmed_request_timeout_has_no_reply_time`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/session.rs).
     fn fail(
         &mut self,
         request: Request,
@@ -729,6 +741,9 @@ impl Client {
     /// Restarts first-response reassembly at checked `now` in milliseconds, retaining
     /// the absolute deadline in `active`. Returns transport admission status.
     ///
+    /// A pending NRC before a matching reply preserves the original send timestamp. See
+    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/session.rs).
+    ///
     /// # Errors
     ///
     /// A rejected responder or deadline leaves the receiver idle.
@@ -745,6 +760,9 @@ impl Client {
 
     /// Returns a queued control action containing `bytes` for the current transaction at
     /// `now` milliseconds. `kind` distinguishes CTS from overflow on TX completion.
+    ///
+    /// A ten-byte first frame produces block size 4 and separation 5. See
+    /// [`segmented_publication_survives_receiver_reuse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/client.rs).
     ///
     /// # Errors
     ///
@@ -926,6 +944,9 @@ mod tests {
 
     /// Drives a segmented DID followed by a negative OBD reply, keeping the DID
     /// alive until after the second transaction has reused and cleared the receiver.
+    ///
+    /// A later negative reply cannot alter the first owned payload. See
+    /// [`segmented_publication_survives_receiver_reuse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/client.rs).
     ///
     /// # Errors
     ///

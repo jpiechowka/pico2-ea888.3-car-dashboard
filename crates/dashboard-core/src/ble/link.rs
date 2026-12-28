@@ -1,7 +1,17 @@
 //! Shared bounded transport status. Ready never asserts vehicle qualification.
+use embassy_sync::blocking_mutex::raw::RawMutex;
+
 use super::session;
+use crate::logging::{Level, LogStore};
 
 /// Current BLE owner phase; ready states qualify only their respective adapter/test protocol.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::ble::link::LinkState;
+/// assert_eq!(LinkState::default(), LinkState::Disabled, "before startup");
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LinkState {
     /// BLE configuration is disabled; default before startup.
@@ -30,6 +40,18 @@ pub enum LinkState {
 }
 
 /// Bounded reason for an owner failure, separate from raw terminal-link evidence.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::ble::link::{LinkFault, closed_fault};
+/// let result = closed_fault(true, Some(LinkFault::Clock), Some(0x16), false);
+/// assert_eq!(
+///     result,
+///     Some(LinkFault::Clock),
+///     "specific failure survives maintenance"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinkFault {
     /// Configuration failed admission.
@@ -56,6 +78,15 @@ pub enum LinkFault {
 }
 
 /// Copyable diagnostic snapshot; not a qualification result for ECU measurement channels.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::ble::link::LinkSnapshot;
+/// let status = LinkSnapshot::default();
+/// assert_eq!(status.last_latency_ms, None, "no completed transaction");
+/// assert_eq!(status.epoch, 0, "no connected session");
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LinkSnapshot {
     /// Current owner lifecycle phase.
@@ -72,12 +103,32 @@ pub struct LinkSnapshot {
     pub fault: Option<LinkFault>,
 }
 
-/// Decide the outcome after controller-confirmed disconnection. Intentional
-/// maintenance cancellation may surface as Transport from admission; suppress it
+/// Decide the outcome after controller-confirmed disconnection.
+///
+/// Intentional maintenance cancellation may surface as Transport from admission; suppress it
 /// only with normal termination and no ingress fault. Specific errors survive.
+///
 /// Returns the final fault from `operation`, maintenance `parked`, optional HCI `reason`
 /// and `local_error` ingress flag. Only parked, normal, ingress-clean teardown suppresses
 /// a generic Transport fault; otherwise an absent operation fault becomes Transport.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::ble::link::{LinkFault, closed_fault};
+/// assert_eq!(
+///     closed_fault(true, Some(LinkFault::Transport), Some(0x16), false),
+///     None,
+///     "intentional park"
+/// );
+/// assert_eq!(
+///     closed_fault(true, None, None, false),
+///     Some(LinkFault::Transport),
+///     "unknown reason"
+/// );
+/// ```
+#[must_use = "Preserve teardown failures when reporting the final link state."]
+#[inline]
 pub fn closed_fault(
     parked: bool,
     operation: Option<LinkFault>,
@@ -93,17 +144,38 @@ pub fn closed_fault(
 
 /// One bounded terminal record per connection. RX1 means retained local ingress
 /// failure; ?? means the controller reason is unavailable, never success/zero.
+///
 /// Appends one bounded record to `store` at boot-relative `now_ms` milliseconds for
 /// `epoch`, optional HCI `reason` and `local_error`. Returns unit; level is Info only
 /// for a normal reason with no local error, otherwise Fault. Caller supplies locking context.
-pub fn log_disconnect<M: embassy_sync::blocking_mutex::raw::RawMutex>(
-    store: &crate::logging::LogStore<M>,
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::ble::link::log_disconnect;
+/// use dashboard_core::logging::LogStore;
+/// use embassy_sync::blocking_mutex::raw::NoopRawMutex;
+/// let store = LogStore::<NoopRawMutex>::new();
+/// let last = {
+///     log_disconnect(&store, 10, 3, None, false);
+///     store.fault()
+/// };
+/// assert_eq!(
+///     last.as_ref().map(|entry| entry.message.as_str()),
+///     Some("BLE 3 END ?? RX0"),
+///     "unknown reason"
+/// );
+/// ```
+#[inline]
+pub fn log_disconnect<M>(
+    store: &LogStore<M>,
     now_ms: u64,
     epoch: u64,
     reason: Option<u8>,
     local_error: bool,
-) {
-    use crate::logging::Level;
+) where
+    M: RawMutex,
+{
     let level = if super::termination::normal_reason(reason) && !local_error {
         Level::Info
     } else {
@@ -118,23 +190,44 @@ pub fn log_disconnect<M: embassy_sync::blocking_mutex::raw::RawMutex>(
 
 /// Record a changed BLE state outside the status lock. Codes retain every
 /// state/reason in at most 39 ASCII bytes, including a full u64 epoch.
+///
 /// Appends `state`, optional `fault` and `epoch` to `store` at boot-relative `now_ms`
 /// milliseconds, returning unit. Fault state or any fault uses Fault severity; other
 /// states use Info. Call only on transitions to avoid per-frame logging.
-pub fn log_transition<M: embassy_sync::blocking_mutex::raw::RawMutex>(
-    store: &crate::logging::LogStore<M>,
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::ble::link::{LinkFault, LinkState, log_transition};
+/// use dashboard_core::logging::LogStore;
+/// use embassy_sync::blocking_mutex::raw::NoopRawMutex;
+/// let store = LogStore::<NoopRawMutex>::new();
+/// let last = {
+///     log_transition(&store, 10, LinkState::Backoff, Some(LinkFault::Timeout), 4);
+///     store.fault()
+/// };
+/// assert_eq!(
+///     last.as_ref().map(|entry| entry.message.as_str()),
+///     Some("BLE 4 BACK TIMEOUT"),
+///     "retry cause"
+/// );
+/// ```
+#[inline]
+pub fn log_transition<M>(
+    store: &LogStore<M>,
     now_ms: u64,
     state: LinkState,
     fault: Option<LinkFault>,
     epoch: u64,
-) {
-    use crate::logging::Level;
+) where
+    M: RawMutex,
+{
     let level = if fault.is_some() || state == LinkState::Fault {
         Level::Fault
     } else {
         Level::Info
     };
-    let state = match state {
+    let phase = match state {
         LinkState::Disabled => "OFF",
         LinkState::Starting => "START",
         LinkState::Connecting => "CONN",
@@ -159,11 +252,14 @@ pub fn log_transition<M: embassy_sync::blocking_mutex::raw::RawMutex>(
         Some(LinkFault::Exhausted) => "EXHAUST",
         Some(LinkFault::Protocol(error)) => protocol_code(error),
     };
-    store.push(level, now_ms, format_args!("BLE {epoch} {state} {reason}"));
+    store.push(level, now_ms, format_args!("BLE {epoch} {phase} {reason}"));
 }
 
 /// Returns a bounded ASCII code preserving the exact session/parser category of `error`.
-fn protocol_code(error: session::Error) -> &'static str {
+///
+/// The sequence error remains distinguishable at the maximum epoch. See
+/// [`parser_sequence_retains_epoch_in_fault_slot`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/link.rs).
+const fn protocol_code(error: session::Error) -> &'static str {
     use session::Error;
 
     use super::elm;
@@ -182,8 +278,8 @@ fn protocol_code(error: session::Error) -> &'static str {
         Error::Exhausted => "P-EXHAUS",
         Error::Unexpected => "P-UNEXP",
         Error::Reply => "P-REPLY",
-        Error::Parse(error) => {
-            match error {
+        Error::Parse(parse) => {
+            match parse {
                 elm::Error::Overflow => "E-OVER",
                 elm::Error::Ascii => "E-ASCII",
                 elm::Error::Frame => "E-FRAME",
@@ -192,5 +288,35 @@ fn protocol_code(error: session::Error) -> &'static str {
                 elm::Error::Incomplete => "E-SHORT",
             }
         }
+    }
+}
+
+#[cfg(test)]
+/// Verify the terminal transition path with the actual retained log.
+mod tests {
+    use embassy_sync::blocking_mutex::raw::NoopRawMutex;
+
+    use super::*;
+
+    /// A parser sequence failure keeps its own category and complete epoch.
+    ///
+    /// # Panics
+    /// Fails if the event disappears or the message is truncated or misclassified.
+    #[test]
+    fn parser_sequence_retains_epoch_in_fault_slot() {
+        use crate::ble::elm;
+        let log = LogStore::<NoopRawMutex>::new();
+        log_transition(
+            &log,
+            1,
+            LinkState::Backoff,
+            Some(LinkFault::Protocol(session::Error::Parse(elm::Error::Sequence))),
+            u64::MAX,
+        );
+        let last = log.fault();
+        assert_eq!(
+            last.as_ref().map(|entry| entry.message.as_str()),
+            Some("BLE 18446744073709551615 BACK E-SEQ")
+        );
     }
 }

@@ -207,6 +207,9 @@ impl Request {
 /// Strips the one-byte PID or two-byte DID `identifier` from the reply `body`.
 /// A missing low DID byte fails length checking even if the high byte differs.
 ///
+/// A matching two-byte DID echo is removed before publication. See
+/// [`segmented_publication_survives_receiver_reuse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/client.rs).
+///
 /// # Errors
 ///
 /// Returns [`ReplyError::Length`] for incomplete echoes and [`ReplyError::Identifier`]

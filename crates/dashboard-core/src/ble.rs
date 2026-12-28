@@ -1,5 +1,6 @@
 //! Bounded BLE adapter protocol. Real ECU reads remain unqualified.
 /// CANyonero INFO framing and separately confirmed fixed diagnostic read collection.
+///
 pub mod canyonero;
 /// Bounded ELM ASCII reply parsing and profile-qualified command handling.
 pub mod elm;
@@ -12,4 +13,5 @@ pub mod runtime;
 /// Epoch-bound single-flight adapter/synthetic protocol sessions.
 pub mod session;
 /// HCI terminal reason classification without inventing missing success evidence.
+///
 pub mod termination;

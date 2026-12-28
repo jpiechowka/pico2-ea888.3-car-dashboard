@@ -1,4 +1,23 @@
 //! Bounded handshake for a preprovisioned, externally qualified Longan firmware.
+//!
+//! # Examples
+//!
+//! ```
+//! use dashboard_core::diagnostics::bootstrap::{Bootstrap, Error};
+//! let mut boot = Bootstrap::new(0);
+//! assert_eq!(boot.poll(49), Ok(None), "quiet guard");
+//! assert_eq!(
+//!     boot.poll(50)
+//!         .map(|pending| pending.map(|command| command.bytes)),
+//!     Ok(Some(b"+++".as_slice())),
+//!     "enter command"
+//! );
+//! assert_eq!(
+//!     boot.poll(151),
+//!     Err(Error::TxTimeout),
+//!     "no transmit completion"
+//! );
+//! ```
 //! Never writes EEPROM or discovers baud. Quiet time only guards host commands;
 //! only the complete requested data-mode banner establishes an RX12 boundary.
 
@@ -12,6 +31,18 @@ pub const TX_MS: u64 = 100;
 pub const REPLY_MS: u64 = 500;
 
 /// Handshake failure; Clock and Exhausted are permanently terminal for this instance.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::diagnostics::bootstrap::{Bootstrap, Error};
+/// let mut boot = Bootstrap::new(0);
+/// assert_eq!(
+///     boot.poll(1_001),
+///     Err(Error::QuietTimeout),
+///     "quiet acquisition expired"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     /// Monotonic time regressed.
@@ -20,11 +51,11 @@ pub enum Error {
     Exhausted,
     /// Completion token is wrong, duplicate or no longer awaited; state is preserved.
     StaleTx,
-    /// Quiet acquisition exceeded QUIET_TOTAL_MS.
+    /// Quiet acquisition exceeded `QUIET_TOTAL_MS`.
     QuietTimeout,
-    /// UART command completion exceeded TX_MS.
+    /// UART command completion exceeded `TX_MS`.
     TxTimeout,
-    /// Expected reply did not complete within REPLY_MS from command issue.
+    /// Expected reply did not complete within `REPLY_MS` from command issue.
     ReplyTimeout,
     /// Byte differs from the exact expected reply or arrived in an invalid phase.
     UnexpectedReply,
@@ -33,6 +64,14 @@ pub enum Error {
 }
 
 /// Coarse handshake state; Online proves only the externally qualified banner boundary.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::diagnostics::bootstrap::{Bootstrap, Status};
+/// let boot = Bootstrap::new(0);
+/// assert_eq!(boot.status(), Status::Quiet, "no boundary yet");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     /// Waiting for a bounded quiet interval before +++.
@@ -48,6 +87,18 @@ pub enum Status {
     ),
 }
 /// Incremental handshake result; only Boundary permits subsequent bytes to enter RX12.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::diagnostics::bootstrap::{Bootstrap, Event};
+/// let mut boot = Bootstrap::new(1);
+/// assert_eq!(
+///     boot.receive(0, 2),
+///     Ok(Event::None),
+///     "quiet-phase noise is not a boundary"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
     /// No completed data-mode boundary yet.
@@ -56,12 +107,52 @@ pub enum Event {
     Boundary,
 }
 /// Unforgeable, monotonically issued command completion identity.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::diagnostics::bootstrap::{Bootstrap, Error, Event, Token};
+/// let mut boot = Bootstrap::new(0);
+/// let pending = boot.poll(50);
+/// assert!(matches!(pending, Ok(Some(_))), "enter issued");
+/// if let Ok(Some(command)) = pending {
+///     let token: Token = command.token;
+///     assert_eq!(
+///         boot.tx_completed(token, 51),
+///         Ok(Event::None),
+///         "reply still needed"
+///     );
+///     assert_eq!(
+///         boot.tx_completed(token, 52),
+///         Err(Error::StaleTx),
+///         "single completion"
+///     );
+/// }
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Token(
     /// Nonzero serial, never reused across restart.
     u64,
 );
 /// One static handshake command and the identity required at UART completion.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::diagnostics::bootstrap::{Bootstrap, Command};
+/// let mut boot = Bootstrap::new(0);
+/// let pending = boot.poll(50);
+/// assert!(
+///     matches!(
+///         pending,
+///         Ok(Some(Command {
+///             bytes: b"+++",
+///             token: _
+///         }))
+///     ),
+///     "exact enter bytes"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Command {
     /// Unique completion ticket for this command.
@@ -81,6 +172,9 @@ enum Step {
 }
 impl Step {
     /// Returns the exact static command bytes for this step; no EEPROM-setting command is included.
+    ///
+    /// Exactly three command strings are queued in handshake order. See
+    /// [`offline_handshake_admits_only_raw_records_before_parking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/service.rs).
     const fn command(self) -> &'static [u8] {
         match self {
             Self::Enter => b"+++",
@@ -90,6 +184,9 @@ impl Step {
     }
 
     /// Returns the complete expected reply, including line endings and final data-mode banner.
+    ///
+    /// The final OK and data-mode lines establish the boundary. See
+    /// [`offline_handshake_admits_only_raw_records_before_parking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/service.rs).
     const fn reply(self) -> &'static [u8] {
         match self {
             Self::Enter => b"ENTER INTO SETTING MODE\r\n",
@@ -138,6 +235,18 @@ enum Phase {
 impl !Copy for Bootstrap {}
 
 /// Bounded banner matcher; the owner supplies clock, I/O completion and recovery guarantees.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::diagnostics::bootstrap::Bootstrap;
+/// let mut boot = Bootstrap::new(10);
+/// assert_eq!(
+///     boot.poll(59),
+///     Ok(None),
+///     "quiet period starts at construction"
+/// );
+/// ```
 #[derive(Debug)]
 pub struct Bootstrap {
     /// Current quiet/command/reply/terminal state.
@@ -149,6 +258,16 @@ pub struct Bootstrap {
 }
 impl Bootstrap {
     /// Returns a quiet-phase handshake starting at monotonic `now` in milliseconds.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::bootstrap::{Bootstrap, Status};
+    /// let boot = Bootstrap::new(20);
+    /// assert_eq!(boot.status(), Status::Quiet, "wait before transmitting");
+    /// ```
+    #[must_use = "Retain the handshake phase and command identities."]
+    #[inline]
     pub const fn new(now: u64) -> Self {
         Self {
             phase: Phase::Quiet {
@@ -161,17 +280,49 @@ impl Bootstrap {
     }
 
     /// Returns coarse phase and latched fault without advancing time or issuing commands.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::bootstrap::{Bootstrap, Status};
+    /// let mut boot = Bootstrap::new(0);
+    /// assert!(matches!(boot.poll(50), Ok(Some(_))), "pending transmit");
+    /// assert_eq!(boot.status(), Status::Handshake, "not yet online");
+    /// ```
+    #[must_use = "Check for a qualified boundary before accepting records."]
+    #[inline]
     pub const fn status(&self) -> Status {
         match self.phase {
-            Phase::Quiet { .. } => Status::Quiet,
-            Phase::Issue(_) | Phase::Wait { .. } => Status::Handshake,
+            Phase::Quiet { started: _, last_rx: _ } => Status::Quiet,
+            Phase::Issue(_)
+            | Phase::Wait {
+                step: _,
+                token: _,
+                started: _,
+                sent: _,
+                matched: _,
+            } => Status::Handshake,
             Phase::Online => Status::Online,
             Phase::Fault(error) => Status::Fault(error),
         }
     }
 
     /// Latches `error`, preserving an already terminal Clock/Exhausted cause.
-    pub fn fault(
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::bootstrap::{Bootstrap, Error};
+    /// let mut boot = Bootstrap::new(0);
+    /// boot.fault(Error::ReceiveLoss);
+    /// assert_eq!(
+    ///     boot.poll(1),
+    ///     Err(Error::ReceiveLoss),
+    ///     "loss closes the attempt"
+    /// );
+    /// ```
+    #[inline]
+    pub const fn fault(
         &mut self,
         error: Error,
     ) {
@@ -182,7 +333,13 @@ impl Bootstrap {
     }
 
     /// Latches `error` subject to terminal-cause protection and returns Err(error).
-    fn fail<T>(
+    ///
+    /// Exhausting the serial permanently closes the attempt. See
+    /// [`exhausted_command_identity_stays_closed_across_fault_and_restart`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/bootstrap.rs).
+    ///
+    /// # Errors
+    /// Returns the supplied failure after closing the current attempt.
+    const fn fail<T>(
         &mut self,
         error: Error,
     ) -> Result<T, Error> {
@@ -192,7 +349,13 @@ impl Bootstrap {
 
     /// Checks monotonic `now` in milliseconds and inclusive phase deadlines. Returns
     /// success while admissible or latches/reports a clock/deadline error; existing faults persist.
-    fn check(
+    ///
+    /// The initial 50 ms quiet period permits the enter command. See
+    /// [`offline_handshake_admits_only_raw_records_before_parking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/service.rs).
+    ///
+    /// # Errors
+    /// Rejects clock reversal, a latched failure or expiry of a quiet, transmit or reply budget.
+    const fn check(
         &mut self,
         now: u64,
     ) -> Result<(), Error> {
@@ -202,12 +365,33 @@ impl Bootstrap {
         self.last_ms = now;
         match self.phase {
             Phase::Fault(error) => Err(error),
-            Phase::Quiet { started, .. } if now - started > QUIET_TOTAL_MS => self.fail(Error::QuietTimeout),
+            Phase::Quiet { started, last_rx: _ } if now.saturating_sub(started) > QUIET_TOTAL_MS => {
+                self.fail(Error::QuietTimeout)
+            }
             Phase::Wait {
-                started, sent: false, ..
-            } if now - started > TX_MS => self.fail(Error::TxTimeout),
-            Phase::Wait { started, .. } if now - started > REPLY_MS => self.fail(Error::ReplyTimeout),
-            _ => Ok(()),
+                started,
+                sent: false,
+                step: _,
+                token: _,
+                matched: _,
+            } if now.saturating_sub(started) > TX_MS => self.fail(Error::TxTimeout),
+            Phase::Wait {
+                started,
+                step: _,
+                token: _,
+                sent: _,
+                matched: _,
+            } if now.saturating_sub(started) > REPLY_MS => self.fail(Error::ReplyTimeout),
+            Phase::Quiet { started: _, last_rx: _ }
+            | Phase::Issue(_)
+            | Phase::Wait {
+                step: _,
+                token: _,
+                started: _,
+                sent: _,
+                matched: _,
+            }
+            | Phase::Online => Ok(()),
         }
     }
 
@@ -215,7 +399,25 @@ impl Bootstrap {
     /// drained software TX and BUSY, and successfully discarded local RX.
     /// `now` is monotonic milliseconds. Returns success after restarting the quiet
     /// guard without resetting ticket serials; Clock/Exhausted remain closed, and reversal latches Clock.
-    pub fn restart_after_discard(
+    ///
+    /// # Errors
+    /// Clock regression and identity exhaustion remain terminal across restarts.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::bootstrap::{Bootstrap, Error};
+    /// let mut boot = Bootstrap::new(0);
+    /// boot.fault(Error::ReceiveLoss);
+    /// assert_eq!(boot.restart_after_discard(4), Ok(()), "discard complete");
+    /// assert_eq!(
+    ///     boot.restart_after_discard(3),
+    ///     Err(Error::Clock),
+    ///     "clock reversed"
+    /// );
+    /// ```
+    #[inline]
+    pub const fn restart_after_discard(
         &mut self,
         now: u64,
     ) -> Result<(), Error> {
@@ -236,12 +438,29 @@ impl Bootstrap {
     /// Advances quiet/issue work at monotonic `now` in milliseconds. Returns at most
     /// one new command, None while awaiting progress/online, or a latched deadline/
     /// clock/exhaustion error. Repeated polls never issue the same ticket twice.
+    ///
+    /// # Errors
+    /// Rejects exhausted tokens, reversed time, expired deadlines and existing faults.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::bootstrap::{Bootstrap, Error};
+    /// let mut boot = Bootstrap::new(0);
+    /// assert_eq!(boot.poll(49), Ok(None), "guard not elapsed");
+    /// assert_eq!(
+    ///     boot.poll(48),
+    ///     Err(Error::Clock),
+    ///     "reversal closes the handshake"
+    /// );
+    /// ```
+    #[inline]
     pub fn poll(
         &mut self,
         now: u64,
     ) -> Result<Option<Command>, Error> {
         self.check(now)?;
-        if matches!(self.phase, Phase::Quiet { last_rx, .. } if now - last_rx >= QUIET_MS) {
+        if matches!(self.phase, Phase::Quiet{ last_rx, started:_} if now.saturating_sub(last_rx) >= QUIET_MS) {
             self.phase = Phase::Issue(Step::Enter);
         }
         let Phase::Issue(step) = self.phase else {
@@ -267,12 +486,16 @@ impl Bootstrap {
 
     /// Advances only when both full reply and UART completion exist. Returns Boundary
     /// for final Quit completion, otherwise None; no command is issued here.
-    fn advance(&mut self) -> Event {
+    ///
+    /// The complete handshake ends in raw observation mode. See
+    /// [`offline_handshake_admits_only_raw_records_before_parking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/service.rs).
+    const fn advance(&mut self) -> Event {
         if let Phase::Wait {
             step,
             sent: true,
             matched,
-            ..
+            token: _,
+            started: _,
         } = self.phase
             && matched == step.reply().len()
         {
@@ -290,19 +513,58 @@ impl Bootstrap {
 
     /// Completion includes UARTFR.BUSY clearing, not just software-ring flush.
     /// `token` must be the exact uncompleted command ticket; `now` is monotonic
-    /// milliseconds. Returns the next event after deadline checks, or StaleTx before
+    /// milliseconds. Returns the next event after deadline checks, or `StaleTx` before
     /// changing time/state for duplicate/foreign completions.
+    ///
+    /// # Errors
+    /// Rejects stale completions before advancing time. Other failures follow the active deadline.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::bootstrap::{Bootstrap, Error, Event};
+    /// let mut boot = Bootstrap::new(0);
+    /// let pending = boot.poll(50);
+    /// assert!(matches!(pending, Ok(Some(_))), "enter issued");
+    /// if let Ok(Some(command)) = pending {
+    ///     assert_eq!(
+    ///         boot.tx_completed(command.token, 150),
+    ///         Ok(Event::None),
+    ///         "inclusive deadline"
+    ///     );
+    ///     assert_eq!(
+    ///         boot.tx_completed(command.token, 151),
+    ///         Err(Error::StaleTx),
+    ///         "duplicate"
+    ///     );
+    /// }
+    /// ```
+    #[inline]
     pub fn tx_completed(
         &mut self,
         token: Token,
         now: u64,
     ) -> Result<Event, Error> {
-        if !matches!(self.phase, Phase::Wait { token: expected, sent: false, .. } if token == expected) {
+        if !matches!(self.phase, Phase::Wait{ token: expected, sent: false, step:_,started:_,matched:_} if token == expected)
+        {
             return Err(Error::StaleTx);
         }
         self.check(now)?;
-        if let Phase::Wait { sent, .. } = &mut self.phase {
-            *sent = true;
+        if let Phase::Wait {
+            step,
+            token: current,
+            started,
+            matched,
+            sent: _,
+        } = self.phase
+        {
+            self.phase = Phase::Wait {
+                step,
+                token: current,
+                started,
+                matched,
+                sent: true,
+            };
         }
         Ok(self.advance())
     }
@@ -312,16 +574,56 @@ impl Bootstrap {
     /// `byte` is the next ordered UART byte and `now` monotonic milliseconds. Returns
     /// Boundary only after the complete final reply plus TX completion; quiet bytes
     /// restart the silence guard, while any unexpected handshake byte latches failure.
+    ///
+    /// # Errors
+    /// Rejects unexpected bytes, deadline violations, clock reversal or an existing fault.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::bootstrap::{Bootstrap, Error};
+    /// let mut boot = Bootstrap::new(0);
+    /// assert!(matches!(boot.poll(50), Ok(Some(_))), "enter issued");
+    /// assert_eq!(
+    ///     boot.receive(b'X', 51),
+    ///     Err(Error::UnexpectedReply),
+    ///     "first byte must be E"
+    /// );
+    /// ```
+    #[inline]
     pub fn receive(
         &mut self,
         byte: u8,
         now: u64,
     ) -> Result<Event, Error> {
         self.check(now)?;
-        match &mut self.phase {
-            Phase::Quiet { last_rx, .. } => *last_rx = now,
-            Phase::Wait { step, matched, .. } if step.reply().get(*matched) == Some(&byte) => *matched += 1,
-            _ => return self.fail(Error::UnexpectedReply),
+        match self.phase {
+            Phase::Quiet { started, last_rx: _ } => self.phase = Phase::Quiet { started, last_rx: now },
+            Phase::Wait {
+                step,
+                token,
+                started,
+                sent,
+                matched,
+            } if step.reply().get(matched) == Some(&byte) => {
+                self.phase = Phase::Wait {
+                    step,
+                    token,
+                    started,
+                    sent,
+                    matched: matched.strict_add(1),
+                }
+            }
+            Phase::Wait {
+                step: _,
+                token: _,
+                started: _,
+                sent: _,
+                matched: _,
+            }
+            | Phase::Issue(_)
+            | Phase::Online
+            | Phase::Fault(_) => return self.fail(Error::UnexpectedReply),
         }
         Ok(self.advance())
     }
@@ -332,8 +634,11 @@ impl Bootstrap {
 mod tests {
     use super::*;
 
-    #[test]
     /// Verifies exhausted ticket identity survives replacement faults and attempted restart.
+    ///
+    /// # Panics
+    /// Fails if the exhausted serial can be reset or replaced by receive loss.
+    #[test]
     fn exhausted_command_identity_stays_closed_across_fault_and_restart() {
         let mut boot = Bootstrap::new(0);
         boot.serial = u64::MAX;

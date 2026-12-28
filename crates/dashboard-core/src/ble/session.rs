@@ -206,7 +206,7 @@ impl QualifiedRead {
     /// );
     /// ```
     #[inline]
-    pub fn synthetic_did(
+    pub const fn synthetic_did(
         did: u16,
         width: u8,
     ) -> Result<Self, Error> {

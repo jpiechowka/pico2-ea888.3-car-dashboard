@@ -510,6 +510,9 @@ impl IsoTpRx {
     /// Admits `frame` against `epoch`/monotonic `now_ms`, returning shared parser progress.
     /// Timeout checks precede foreign/idle rejection; parse failures abort retained payload.
     ///
+    /// A completed transfer cannot accept a late frame. See
+    /// [`borrowed_and_owned_paths_match_all_payload_lengths`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/isotp.rs).
+    ///
     /// # Errors
     ///
     /// Expired deadlines or malformed matching frames abort this transaction.
@@ -533,6 +536,9 @@ impl IsoTpRx {
     /// Decodes admitted CAN `bytes` at checked `now_ms` in milliseconds. Returns the next
     /// reassembly/FC/completion event or a structural error for the caller to abort.
     /// Oversize first frames abort here and return an overflow event, not an error.
+    ///
+    /// Sequence wrap preserves payload order in both ownership modes. See
+    /// [`borrowed_and_owned_paths_match_all_payload_lengths`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/isotp.rs).
     ///
     /// # Errors
     ///
@@ -619,6 +625,9 @@ impl IsoTpRx {
     }
 
     /// Enters idle and returns Complete with payload retained for the selected public API.
+    ///
+    /// An admitted transfer ends with exactly its declared payload. See
+    /// [`borrowed_and_owned_paths_match_all_payload_lengths`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/isotp.rs).
     const fn complete(&mut self) -> Progress {
         self.phase = Phase::Idle;
         Progress::Complete
@@ -651,6 +660,9 @@ mod tests {
 
     /// Returns a synthetic fixed-responder frame for `bytes`.
     ///
+    /// An eight-byte first frame is admitted with the configured responder. See
+    /// [`borrowed_and_owned_paths_match_all_payload_lengths`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/isotp.rs).
+    ///
     /// # Errors
     ///
     /// Rejects test DLCs above eight.
@@ -659,6 +671,9 @@ mod tests {
     }
 
     /// Builds the initial frame and returns the remaining bytes from `expected`.
+    ///
+    /// Segmented input retains all bytes following the first six. See
+    /// [`borrowed_and_owned_paths_match_all_payload_lengths`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/isotp.rs).
     ///
     /// # Errors
     ///
@@ -687,6 +702,9 @@ mod tests {
     }
 
     /// Sends `bytes` through `borrowed` and `owned` receivers and returns their agreed owned event.
+    ///
+    /// The same frame sequence produces equal borrowed and owned outcomes. See
+    /// [`borrowed_and_owned_paths_match_all_payload_lengths`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/isotp.rs).
     ///
     /// # Errors
     ///
@@ -717,6 +735,9 @@ mod tests {
     }
 
     /// Returns success when every event and FC block agrees for `length` bytes (1 to 256).
+    ///
+    /// Padded consecutive frames never publish unused bytes. See
+    /// [`borrowed_and_owned_paths_match_all_payload_lengths`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/isotp.rs).
     ///
     /// # Errors
     ///
@@ -774,6 +795,9 @@ mod tests {
     }
 
     /// Feeds `bytes` from responder `id` at `epoch` and `now` milliseconds to `rx`.
+    ///
+    /// A late single frame cannot reopen an idle receiver. See
+    /// [`borrowed_and_owned_paths_match_all_payload_lengths`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/isotp.rs).
     ///
     /// # Errors
     ///

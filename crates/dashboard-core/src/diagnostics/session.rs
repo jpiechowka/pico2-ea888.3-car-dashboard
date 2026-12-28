@@ -1,7 +1,7 @@
 //! One owner for capability discovery, fair bounded polling and sample history.
 //! The caller supplies known-DLC frames from a qualified transport epoch.
+use core::fmt;
 use core::ops::ControlFlow::{Break, Continue};
-use core::{array, fmt};
 
 use dashboard_config::{SourceResolution, ValidatedConfig, resolve_source};
 
@@ -108,6 +108,9 @@ enum Outcome {
 impl Counters {
     /// Saturating-increments `outcome`; optional `reply_ms` records valid elapsed
     /// milliseconds and updates last/min/max. None leaves timing evidence unchanged.
+    ///
+    /// A response at 4 ms to a request sent at 1 ms contributes 3 ms. See
+    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/session.rs).
     fn finish(
         &mut self,
         outcome: Outcome,
@@ -243,6 +246,9 @@ pub(super) struct PreparedSession {
 /// Return empty capability evidence for responder `ecu` in 0x7E8..=0x7EF and owner `epoch`.
 /// The client separately enforces a nonzero, strictly increasing generation.
 ///
+/// A fresh 0x7E8 responder requires PID zero discovery first. See
+/// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/session.rs).
+///
 /// # Errors
 ///
 /// Return the same client address error at initial construction and recovery.
@@ -256,6 +262,9 @@ fn empty_capabilities(
 impl PreparedSession {
     /// Returns validated small construction state for `ecu` in 0x7E8..=0x7EF and
     /// nonzero `epoch`, or a mapped address/epoch error. Request address is ecu-8.
+    ///
+    /// Epoch 1 and response ID 0x7E8 allow a fresh capability query. See
+    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/session.rs).
     ///
     /// # Errors
     ///
@@ -274,6 +283,9 @@ impl PreparedSession {
 
     /// Consumes validated inputs and returns an initialized session bound to optional
     /// immutable `config`; None selects legacy generic polling periods.
+    ///
+    /// With no configuration the session discovers generic coolant support. See
+    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/session.rs).
     pub(super) fn assemble(
         self,
         config: Option<&ValidatedConfig>,
@@ -285,8 +297,13 @@ impl PreparedSession {
         }
     }
 
-    /// Returns the fully initialized owner for optional `config`; CONFIGURED must
-    /// equal config presence or construction panics. Used only after branch dispatch.
+    /// Returns the fully initialized owner for optional `config` after branch dispatch.
+    ///
+    /// # Panics
+    /// A mismatched `CONFIGURED` flag violates the storage initialization invariant.
+    ///
+    /// Legacy construction starts with no transmitted queries. See
+    /// [`unconfirmed_request_timeout_has_no_reply_time`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/session.rs).
     #[inline]
     fn assemble_variant<const CONFIGURED: bool>(
         self,
@@ -298,8 +315,13 @@ impl PreparedSession {
     }
 
     /// Returns the bound owner storage for optional `config`, before measurement
-    /// initialization. CONFIGURED must equal config presence or construction panics.
-    /// The enclosing Session/Vehicle must call `initialize_measurements` before publication.
+    /// initialization. Call `initialize_measurements` before publication.
+    ///
+    /// # Panics
+    /// The `CONFIGURED` storage variant must agree with the presence of `config`.
+    ///
+    /// An empty responder history gains its first sample on the capability reply. See
+    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/session.rs).
     #[inline]
     pub(super) fn construction_base<const CONFIGURED: bool>(
         self,
@@ -322,6 +344,9 @@ impl PreparedSession {
 }
 impl<'config> Session<'config> {
     /// Completes source/quality initialization for this bound responder; construction calls exactly once.
+    ///
+    /// A new session can publish transport errors before a first coolant value. See
+    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/session.rs).
     pub(super) fn initialize_measurements(&mut self) { self.model.initialize_for_session(self.client.response_id()); }
 
     /// Returns an unconfigured session for `ecu` in 0x7E8..=0x7EF and nonzero `epoch`,
@@ -407,6 +432,9 @@ impl<'config> Session<'config> {
 
     /// Returns initialized state for responder `ecu`, nonzero `epoch` and optional
     /// immutable `config`; invalid addressing/epoch returns `SessionError` before assembly.
+    ///
+    /// A fresh session starts without a measured latency. See
+    /// [`unconfirmed_request_timeout_has_no_reply_time`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/session.rs).
     ///
     /// # Errors
     ///
@@ -538,18 +566,32 @@ impl<'config> Session<'config> {
             ecu: self.client.response_id(),
             epoch: self.client.epoch(),
             at_ms: self.last_ms,
-            channels: array::from_fn(|index| {
-                ChannelTelemetry {
-                    pid: PIDS[index],
-                    counters: self.channels[index],
-                    reply_ms: self.reply_ms[index].summary(),
-                }
-            }),
+            channels: {
+                let row = |pid, counters, histogram: &Histogram<160>| {
+                    ChannelTelemetry {
+                        pid,
+                        counters,
+                        reply_ms: histogram.summary(),
+                    }
+                };
+                [
+                    row(PIDS[0], self.channels[0], &self.reply_ms[0]),
+                    row(PIDS[1], self.channels[1], &self.reply_ms[1]),
+                    row(PIDS[2], self.channels[2], &self.reply_ms[2]),
+                    row(PIDS[3], self.channels[3], &self.reply_ms[3]),
+                    row(PIDS[4], self.channels[4], &self.reply_ms[4]),
+                    row(PIDS[5], self.channels[5], &self.reply_ms[5]),
+                    row(PIDS[6], self.channels[6], &self.reply_ms[6]),
+                ]
+            },
         }
     }
 
     /// Discards current timing once and increments abandoned counts; `fault` also
     /// increments that PID's transport-fault count. Aggregate fault counting is separate.
+    ///
+    /// Loss before coolant transmit completion abandons that request exactly once. See
+    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/session.rs).
     fn abandon(
         &mut self,
         fault: bool,
@@ -643,6 +685,9 @@ impl<'config> Session<'config> {
 
     /// Publishes `quality` for every sensor at monotonic `now` in milliseconds using
     /// shared status admission; last-good numbers remain distinct from unavailable quality.
+    ///
+    /// Loss during the second request makes coolant quality unavailable. See
+    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/session.rs).
     fn fault_all(
         &mut self,
         quality: Quality,
@@ -661,6 +706,9 @@ impl<'config> Session<'config> {
     ///
     /// A changed sample requires an available acquisition sequence number.
     /// Exhaustion panics before replacing the previous quality.
+    ///
+    /// A lost session records transport failure without a fabricated water temperature. See
+    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/session.rs).
     fn publish_fault(
         &mut self,
         id: SensorId,
@@ -679,6 +727,9 @@ impl<'config> Session<'config> {
     /// Admits monotonic `now` in milliseconds. Returns success and advances protocol time;
     /// reversal abandons active timing, invalidates transport and publishes `TransportError`
     /// at the last accepted time before returning Clock.
+    ///
+    /// A monotonic transition from 100 to 101 ms can expire an unwritten request. See
+    /// [`unconfirmed_request_timeout_has_no_reply_time`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/session.rs).
     ///
     /// # Errors
     ///
@@ -700,6 +751,9 @@ impl<'config> Session<'config> {
     /// Returns successful client `result` unchanged or maps its error. Clock/Exhausted/
     /// `WireFault` additionally abandon work and invalidate all quality at max(last time,
     /// `now`), in milliseconds; stale tokens and ordinary admission errors do not.
+    ///
+    /// A matching reply from epoch 1 reaches the session at 4 ms. See
+    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/session.rs).
     ///
     /// # Errors
     ///
@@ -833,6 +887,9 @@ impl<'config> Session<'config> {
 
     /// Returns whether PIDS `index` is configured and advertised (or a needed,
     /// undiscovered capability page). An index outside the seven slots is never eligible.
+    ///
+    /// The first bitmap admits PID 5 without a continuation request. See
+    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/session.rs).
     fn eligible(
         &self,
         index: usize,
@@ -850,6 +907,9 @@ impl<'config> Session<'config> {
     /// Returns milliseconds for PIDS `index`: zero for discovery, legacy default
     /// without configuration, or the matching configured OBD period. None disables an
     /// incompatible source or an index outside the seven-slot contract.
+    ///
+    /// An unconfigured session uses the legacy coolant schedule. See
+    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/session.rs).
     fn period(
         &self,
         index: usize,
@@ -923,6 +983,9 @@ impl<'config> Session<'config> {
     /// measurements or scheduling a request. Returns an owner-handled error for clock/
     /// terminal wire failures; ordinary transaction failures update counters/backoff.
     ///
+    /// An unconfirmed action at 101 ms invalidates wire ownership. See
+    /// [`unconfirmed_request_timeout_has_no_reply_time`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/session.rs).
+    ///
     /// # Errors
     ///
     /// Reject clock reversal, terminal transport faults and any unowned follow-up transmission.
@@ -993,6 +1056,9 @@ impl<'config> Session<'config> {
     /// Returns at most one due eligible request at monotonic `now` in milliseconds
     /// after protocol checks, without measurement expiry. None means no admission;
     /// clock/terminal errors invalidate transport. Vehicle calls only with drained RX.
+    ///
+    /// A capability query precedes the fresh coolant request. See
+    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/session.rs).
     ///
     /// # Errors
     ///
@@ -1159,6 +1225,9 @@ impl<'config> Session<'config> {
     /// optional `failure` quality selects capped exponential retry/backoff and channel fault.
     /// Success resets failures and schedules its period; unknown/non-OBD requests are ignored.
     /// Reply timing is measured only for positive/negative outcomes with a valid send timestamp.
+    ///
+    /// A reply updates the first histogram before the interrupted second request. See
+    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/session.rs).
     fn finish(
         &mut self,
         request: Request,
@@ -1222,6 +1291,9 @@ impl<'config> Session<'config> {
 
     /// Decodes a correlated positive `response` at monotonic `now` milliseconds. Only
     /// scheduled OBD requests can update capabilities, samples and reply metrics.
+    ///
+    /// The first capability bitmap admits the coolant query. See
+    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/session.rs).
     fn positive(
         &mut self,
         response: &Response,
@@ -1271,6 +1343,9 @@ impl<'config> Session<'config> {
     /// Applies client `event` at monotonic `now` in milliseconds. Returns only required
     /// transmit work; negative and failed replies end the request,
     /// updating metrics, quality and schedules. No guessed PID/DID value is published.
+    ///
+    /// Transmit expiry adds a timeout without a measured response. See
+    /// [`unconfirmed_request_timeout_has_no_reply_time`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/session.rs).
     fn event(
         &mut self,
         event: Event,
@@ -1324,5 +1399,68 @@ impl fmt::Debug for Session<'_> {
             .field("last_ms", &self.last_ms)
             .field("counters", &self.counters)
             .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+/// In-memory transaction timing and per-PID telemetry checks without a UART.
+mod tests {
+    extern crate alloc;
+    use self::alloc::format;
+    use self::alloc::string::String as Message;
+    use super::*;
+    use crate::ble::session::fixture_checks::{Checked as _, check, check_eq};
+
+    /// Keep a discovery reply separate from a later interrupted coolant request.
+    ///
+    /// # Errors
+    /// Returns an error if channel order, completion latency or interrupted counters diverge.
+    #[test]
+    fn discovery_timing_survives_abandoned_coolant_request() -> Result<(), Message> {
+        let mut session = Session::new(0x7E8, 1).checked()?;
+        let first = session.poll(0).checked()?.checked()?;
+        check_eq!(first.frame.data(), &[2, 1, 0, 0, 0, 0, 0, 0]);
+        check_eq!(session.tx_completed(first.token, 1), Ok(None));
+        let unrelated = CanFrame::new(0x7E8, &[3, 0x41, 0x0F, 70]).checked()?;
+        check_eq!(session.receive(&unrelated, 1, 2), Ok(None));
+        let pending = CanFrame::new(0x7E8, &[3, 0x7F, 1, 0x78]).checked()?;
+        check_eq!(session.receive(&pending, 1, 3), Ok(None));
+        let reply = CanFrame::new(0x7E8, &[6, 0x41, 0, 8, 0, 0, 0]).checked()?;
+        check_eq!(session.receive(&reply, 1, 4), Ok(None));
+        let water = session.poll(24).checked()?.checked()?;
+        check_eq!(water.frame.data(), &[2, 1, 5, 0, 0, 0, 0, 0]);
+        session.transport_fault(25).checked()?;
+        check!(session.requires_new_epoch());
+        check_eq!(session.poll(26), Err(SessionError::Client(TransactionError::WireFault)));
+        let telemetry = session.telemetry();
+        let [page, _, _, coolant, _, _, _] = telemetry.channels;
+        check_eq!(page.pid, 0);
+        check_eq!(page.counters.last_reply_ms, Some(3));
+        check_eq!(page.reply_ms.samples, 1);
+        check_eq!(coolant.pid, 5);
+        check_eq!(coolant.counters.abandoned, 1);
+        check_eq!(coolant.counters.transport_faults, 1);
+        check_eq!(coolant.reply_ms.samples, 0);
+        check_eq!(session.snapshot().quality(SensorId::Water, 26), Quality::TransportError);
+        Ok(())
+    }
+
+    /// The original transmit budget expires after 100 ms. No UART acknowledgment means no RTT.
+    ///
+    /// # Errors
+    /// Returns an error if the withheld completion advances a sample or leaves the wire usable.
+    #[test]
+    fn unconfirmed_request_timeout_has_no_reply_time() -> Result<(), Message> {
+        let mut session = Session::new(0x7E8, 1).checked()?;
+        check!(session.poll(0).checked()?.is_some());
+        session.tick(100).checked()?;
+        check_eq!(
+            session.tick(101),
+            Err(SessionError::Client(TransactionError::WireFault))
+        );
+        let counts = session.channel(0).checked()?;
+        check_eq!(counts.timeouts, 1);
+        check_eq!(counts.last_reply_ms, None);
+        Ok(())
     }
 }
