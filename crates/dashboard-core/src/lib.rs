@@ -15,6 +15,8 @@
 #![no_std]
 // One-shot device permits and lifecycle owners must never acquire implicit copies.
 #![feature(negative_impls)]
+// Preserve the const freshness API while widening shared schema caps without casts.
+#![feature(const_convert, const_trait_impl)]
 // Restrict configuration providers to the acquisition module. The public
 // trait remains usable as a bound without exposing a private supertrait.
 #![feature(impl_restriction)]
