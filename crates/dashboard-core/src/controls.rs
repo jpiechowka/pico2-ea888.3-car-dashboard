@@ -19,7 +19,7 @@ pub fn navigation_hint(
     let mut selected = None;
     for hold in [false, true] {
         for button in ButtonId::ALL {
-            if hold && button == ButtonId::Y {
+            if hold && button == ButtonId::YGp15 {
                 continue;
             }
             let binding = screen.buttons[button.index()];
@@ -249,7 +249,7 @@ impl ControlGestures {
                 state.armed = true;
             }
             let binding = map.screens[page.index()].buttons[index];
-            let recovery = button == ButtonId::Y;
+            let recovery = button == ButtonId::YGp15;
             let threshold = if recovery {
                 2000
             } else {

@@ -58,15 +58,15 @@ fn strict_negative_default_and_capture_driven_shared_dwell() {
     let config = config(false);
     let mut owner = AcquisitionModel::demo_configured(&config);
     let index = RuleIndex::new(0).unwrap();
-    owner.ingest_ignition_demo([0.0, -0.0, 1.0, 0.0], 0);
+    assert!(owner.ingest_ignition_demo([0.0, -0.0, 1.0, 0.0], 0));
     assert_eq!(owner.snapshot().rule_status_at(index, 0), Status::Normal);
-    owner.ingest_ignition_demo([0.0, -2.0, 0.0, 0.0], 100);
+    assert!(owner.ingest_ignition_demo([0.0, -2.0, 0.0, 0.0], 100));
     assert_eq!(owner.snapshot().rule_status_at(index, 100), Status::Pending);
     owner.tick(200);
     assert_eq!(owner.snapshot().rule_status_at(index, 200), Status::Pending);
-    owner.ingest_batch([1.0, 90.0, 95.0, 80.0, 30.0, 700.0, 13.8, 1.0], 200);
+    assert!(owner.ingest_batch([1.0, 90.0, 95.0, 80.0, 30.0, 700.0, 13.8, 1.0], 200));
     assert_eq!(owner.snapshot().rule_status_at(index, 200), Status::Pending);
-    owner.ingest_ignition_demo([0.0, -2.0, 0.0, 0.0], 200);
+    assert!(owner.ingest_ignition_demo([0.0, -2.0, 0.0, 0.0], 200));
     let snapshot = owner.snapshot();
     assert_eq!(snapshot.rule_status_at(index, 200), Status::Active);
     assert_eq!(snapshot.ignition_warning_mask_at(index, 200), 0b0010);
@@ -84,22 +84,22 @@ fn independent_hysteresis_and_all_cylinders_required_for_clear() {
     let mut owner = AcquisitionModel::demo_configured(&config);
     let index = RuleIndex::new(0).unwrap();
     for at in [0, 100] {
-        owner.ingest_ignition_demo([-2.0, -3.0, -1.5, 0.0], at);
+        assert!(owner.ingest_ignition_demo([-2.0, -3.0, -1.5, 0.0], at));
     }
     assert_eq!(owner.snapshot().ignition_warning_mask_at(index, 100), 0b0010);
-    owner.ingest_ignition_demo([-3.0, -1.5, -1.5, 0.0], 200);
+    assert!(owner.ingest_ignition_demo([-3.0, -1.5, -1.5, 0.0], 200));
     assert_eq!(owner.snapshot().ignition_warning_mask_at(index, 200), 0b0011);
-    owner.mark_ignition_fault(Cylinder::One, Quality::TransportError, 201);
+    assert!(owner.mark_ignition_fault(Cylinder::One, Quality::TransportError, 201));
     assert_eq!(owner.snapshot().ignition_warning_mask_at(index, 201), 0b0010);
-    owner.ingest_ignition_demo([f32::NAN, 0.0, 0.0, 0.0], 300);
-    owner.ingest_ignition_demo([f32::NAN, 0.0, 0.0, 0.0], 400);
+    assert!(owner.ingest_ignition_demo([f32::NAN, 0.0, 0.0, 0.0], 300));
+    assert!(owner.ingest_ignition_demo([f32::NAN, 0.0, 0.0, 0.0], 400));
     let missing = owner.snapshot();
     assert_eq!(missing.rule_status_at(index, 400), Status::Unavailable);
     assert!(missing.warning_eligibility(index, 400).latched);
     assert!(!missing.warning_eligibility(index, 400).cleared);
     assert_eq!(missing.ignition_warning_latched_mask(index), 0b0011);
     for at in [500, 600] {
-        owner.ingest_ignition_demo([0.0; 4], at);
+        assert!(owner.ingest_ignition_demo([0.0; 4], at));
     }
     assert!(owner.snapshot().warning_eligibility(index, 600).cleared);
 }
@@ -111,7 +111,7 @@ fn new_member_changes_episode_identity_and_preserves_fresh_sibling() {
     let mut owner = AcquisitionModel::demo_configured(&config);
     let index = RuleIndex::new(0).unwrap();
     for at in [0, 100] {
-        owner.ingest_ignition_demo([-1.0, 0.0, 0.0, 0.0], at);
+        assert!(owner.ingest_ignition_demo([-1.0, 0.0, 0.0, 0.0], at));
     }
     let previous = owner.snapshot();
     let old_command = WarningCommand {
@@ -121,7 +121,7 @@ fn new_member_changes_episode_identity_and_preserves_fresh_sibling() {
         rules: 1,
     };
     assert_eq!(owner.apply_warning_command(old_command, 100).accepted, 1);
-    owner.ingest_ignition_demo([-1.0, -2.0, 0.0, 0.0], 200);
+    assert!(owner.ingest_ignition_demo([-1.0, -2.0, 0.0, 0.0], 200));
     let joined = owner.snapshot();
     assert!(joined.warning_event_serial() > previous.warning_event_serial());
     assert!(!joined.warning_eligibility(index, 200).acknowledged);
@@ -138,7 +138,7 @@ fn new_member_changes_episode_identity_and_preserves_fresh_sibling() {
             .rejected,
         1
     );
-    owner.ingest_ignition_demo([f32::NAN, -2.0, 0.0, 0.0], 700);
+    assert!(owner.ingest_ignition_demo([f32::NAN, -2.0, 0.0, 0.0], 700));
     let mixed = owner.snapshot();
     assert_eq!(mixed.rule_status_at(index, 701), Status::Active);
     assert_eq!(mixed.ignition_warning_mask_at(index, 701), 0b0010);
@@ -164,13 +164,13 @@ fn silent_gap_requires_new_activation_and_does_not_revive_an_old_warning() {
         let mut owner = AcquisitionModel::demo_configured(&config);
         let index = RuleIndex::new(0).unwrap();
         for at in [0, 100] {
-            owner.ingest_ignition_demo([-1.0, 0.0, 0.0, 0.0], at);
+            assert!(owner.ingest_ignition_demo([-1.0, 0.0, 0.0, 0.0], at));
         }
-        owner.ingest_ignition_demo([0.0; 4], 1_000);
+        assert!(owner.ingest_ignition_demo([0.0; 4], 1_000));
         assert_ne!(owner.snapshot().rule_status_at(index, 1_000), Status::Active);
         owner.tick(1_001);
         assert_ne!(owner.snapshot().rule_status_at(index, 1_001), Status::Active);
-        owner.ingest_ignition_demo([0.0; 4], 1_100);
+        assert!(owner.ingest_ignition_demo([0.0; 4], 1_100));
         if latch {
             assert!(owner.snapshot().warning_eligibility(index, 1_100).cleared);
         } else {
@@ -187,9 +187,9 @@ fn clear_siblings_cannot_bridge_a_gap_in_negative_support() {
     let config = validate(candidate).unwrap();
     let mut owner = AcquisitionModel::demo_configured(&config);
     let index = RuleIndex::new(0).unwrap();
-    owner.ingest_ignition_demo([-1.0, 0.0, 0.0, 0.0], 0);
-    owner.ingest_ignition_demo([f32::NAN, 0.0, 0.0, 0.0], 500);
-    owner.ingest_ignition_demo([f32::NAN, -1.0, 0.0, 0.0], 1000);
+    assert!(owner.ingest_ignition_demo([-1.0, 0.0, 0.0, 0.0], 0));
+    assert!(owner.ingest_ignition_demo([f32::NAN, 0.0, 0.0, 0.0], 500));
+    assert!(owner.ingest_ignition_demo([f32::NAN, -1.0, 0.0, 0.0], 1000));
     assert_eq!(owner.snapshot().rule_status_at(index, 1000), Status::Pending);
     assert_eq!(owner.snapshot().ignition_warning_mask_at(index, 1000), 0);
 }
@@ -205,10 +205,10 @@ fn stale_member_must_retrigger_even_with_a_fresh_negative_sibling() {
         let mut owner = AcquisitionModel::demo_configured(&config);
         let index = RuleIndex::new(0).unwrap();
         for at in [0, 100] {
-            owner.ingest_ignition_demo([-3.0, sibling, 0.0, 0.0], at);
+            assert!(owner.ingest_ignition_demo([-3.0, sibling, 0.0, 0.0], at));
         }
-        owner.ingest_ignition_demo([f32::NAN, sibling, 0.0, 0.0], 600);
-        owner.ingest_ignition_demo([-1.5, sibling, 0.0, 0.0], 700);
+        assert!(owner.ingest_ignition_demo([f32::NAN, sibling, 0.0, 0.0], 600));
+        assert!(owner.ingest_ignition_demo([-1.5, sibling, 0.0, 0.0], 700));
         assert_eq!(owner.snapshot().ignition_warning_mask_at(index, 700) & 1, 0);
         if sibling < 0.0 {
             assert_eq!(owner.snapshot().ignition_warning_mask_at(index, 700), 2);
@@ -230,10 +230,10 @@ fn clear_dwell_restarts_after_any_member_gap_in_batch_and_typed_recovery() {
         let mut owner = AcquisitionModel::demo_configured(&config);
         let index = RuleIndex::new(0).unwrap();
         for at in [0, 100] {
-            owner.ingest_ignition_demo([-1.0, 0.0, 0.0, 0.0], at);
+            assert!(owner.ingest_ignition_demo([-1.0, 0.0, 0.0, 0.0], at));
         }
-        owner.ingest_ignition_demo([0.0; 4], 200);
-        owner.ingest_ignition_demo([f32::NAN, 0.0, 0.0, 0.0], 700);
+        assert!(owner.ingest_ignition_demo([0.0; 4], 200));
+        assert!(owner.ingest_ignition_demo([f32::NAN, 0.0, 0.0, 0.0], 700));
         if typed {
             owner
                 .ingest_ignition(
@@ -247,13 +247,13 @@ fn clear_dwell_restarts_after_any_member_gap_in_batch_and_typed_recovery() {
                     1200,
                 )
                 .unwrap();
-            owner.ingest_ignition_demo([f32::NAN, 0.0, 0.0, 0.0], 1200);
+            assert!(owner.ingest_ignition_demo([f32::NAN, 0.0, 0.0, 0.0], 1200));
         } else {
-            owner.ingest_ignition_demo([0.0; 4], 1200);
+            assert!(owner.ingest_ignition_demo([0.0; 4], 1200));
         }
         assert!(!owner.snapshot().warning_eligibility(index, 1200).cleared);
         for at in (1300..=2200).step_by(100) {
-            owner.ingest_ignition_demo([0.0; 4], at);
+            assert!(owner.ingest_ignition_demo([0.0; 4], at));
         }
         assert!(owner.snapshot().warning_eligibility(index, 2200).cleared);
     }
@@ -272,7 +272,7 @@ fn delayed_typed_capture_preserves_contiguous_support_without_reviving_siblings(
     let index = RuleIndex::new(0).unwrap();
     for degrees in [-3.0, -1.5] {
         let mut owner = AcquisitionModel::demo_configured(&config);
-        owner.ingest_ignition_demo([-3.0, -3.0, 0.0, 0.0], 0);
+        assert!(owner.ingest_ignition_demo([-3.0, -3.0, 0.0, 0.0], 0));
         let sample = IgnitionSample {
             cylinder: Cylinder::One,
             degrees,
@@ -297,7 +297,7 @@ fn delayed_typed_capture_preserves_contiguous_support_without_reviving_siblings(
         assert_eq!(owner.snapshot().ignition_warning_mask_at(index, 1000), 1);
 
         let mut observed_gap = AcquisitionModel::demo_configured(&config);
-        observed_gap.ingest_ignition_demo([-3.0; 4], 0);
+        assert!(observed_gap.ingest_ignition_demo([-3.0; 4], 0));
         observed_gap.tick(501);
         observed_gap.ingest_ignition(sample, 1000).unwrap();
         assert_ne!(observed_gap.snapshot().rule_status_at(index, 1000), Status::Active);
@@ -313,7 +313,7 @@ fn cylinder_popup_keeps_one_message_and_four_explicit_members() {
     let config = validate(candidate).unwrap();
     let mut owner = AcquisitionModel::demo_configured(&config);
     for at in [0, 100] {
-        owner.ingest_ignition_demo([-1.0; 4], at);
+        assert!(owner.ingest_ignition_demo([-1.0; 4], at));
     }
     let page = dashboard_core::view_state::WarningPager::new()
         .select(&config, &owner.snapshot(), 1, 100, true)
@@ -322,7 +322,8 @@ fn cylinder_popup_keeps_one_message_and_four_explicit_members() {
     assert_eq!(page.lines().len(), 1);
     assert_eq!(page.lines()[0].as_str(), "ABCDEFGHIJKLMNOPQRST");
     assert_eq!(page.rules, 1);
-    assert_eq!(core::mem::size_of::<dashboard_core::view_state::WarningPage>(), 88);
+    assert_eq!(size_of::<dashboard_core::view_state::WarningPage>(), 88);
+    assert!(size_of::<Option<dashboard_core::dashboard::Overlay>>() <= 96);
 }
 
 /// Catches mixed ListThree pages swallowing a group or reducing ordinary capacity.
@@ -360,13 +361,32 @@ fn list_three_gives_cylinder_group_its_own_page_and_retains_ordinary_rows() {
     let mut pager = dashboard_core::view_state::WarningPager::new();
     let mut pages = Vec::new();
     for at in (0..=100 + 2 * period).step_by(100) {
-        owner.ingest_batch([2.0, 90.0, 95.0, 80.0, 30.0, 700.0, 13.8, 1.0], at);
-        owner.ingest_ignition_demo([-1.0; 4], at);
+        assert!(owner.ingest_batch([2.0, 90.0, 95.0, 80.0, 30.0, 700.0, 13.8, 1.0], at));
+        assert!(owner.ingest_ignition_demo([-1.0; 4], at));
         if at >= 100 && (at - 100) % period == 0 {
             pages.push(pager.select(&config, &owner.snapshot(), 1, at, true).unwrap());
         }
     }
     assert_eq!(pages.len(), 3);
+    for page in &pages {
+        let overlay = dashboard_core::dashboard::Overlay::warnings(*page);
+        assert_eq!(overlay.warning_phase(), Some(true));
+        assert_eq!(
+            matches!(overlay, dashboard_core::dashboard::Overlay::SingleWarning(_)),
+            page.number == 2
+        );
+        let snapshot = owner.snapshot();
+        let presented = dashboard_core::status_led::PresentedScene::capture(
+            &config,
+            &snapshot,
+            dashboard_core::pages::Page::Dashboard,
+            1,
+            Some(overlay),
+            100 + 2 * period,
+        );
+        assert_eq!(presented.warning.rules, page.rules);
+        assert_eq!(presented.warning.event_serial, snapshot.warning_event_serial());
+    }
     assert_eq!(
         (pages[0].number, pages[0].total, pages[0].rules, pages[0].lines().len()),
         (1, 3, 0b111, 3)
@@ -396,7 +416,7 @@ fn maximum_cylinder_popup_is_clipped_in_both_native_shapes() {
     let config = validate(candidate).unwrap();
     let mut owner = AcquisitionModel::demo_configured(&config);
     for at in [0, 100] {
-        owner.ingest_ignition_demo([-1.0; 4], at);
+        assert!(owner.ingest_ignition_demo([-1.0; 4], at));
     }
     let page = dashboard_core::view_state::WarningPager::new()
         .select(&config, &owner.snapshot(), 1, 100, true)
@@ -408,6 +428,11 @@ fn maximum_cylinder_popup_is_clipped_in_both_native_shapes() {
         let mut frame = Box::new(FrameBuffer::new());
         frame.fill(0xA5);
         dashboard_core::widgets::draw_warning_page(&mut St7789Renderer::with_geometry(&mut frame, geometry), page);
+        let mut captured = Box::new(FrameBuffer::new());
+        captured.fill(0xA5);
+        let overlay = dashboard_core::dashboard::Overlay::warnings(page);
+        overlay.draw(&mut St7789Renderer::with_geometry(&mut captured, geometry));
+        assert!(captured.iter().eq(frame.iter()));
         let width = usize::from(geometry.width());
         let height = usize::from(geometry.height());
         let mut painted = 0;

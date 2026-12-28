@@ -45,7 +45,7 @@ pub fn draw_boost_cell<D>(
     )
     .draw(display);
 
-    let text = crate::widgets::cell_text::boost(boost_bar, max_boost, show_psi);
+    let text = crate::widgets::cell_text::boost(boost_bar, max_boost, show_psi).0;
     let value_color = if show_easter_egg {
         if blink_on { PINK } else { WHITE }
     } else {

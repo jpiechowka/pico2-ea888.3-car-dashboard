@@ -12,6 +12,7 @@ use embedded_graphics::text::Text;
 use crate::config::{CENTER_X, CENTER_Y, SCREEN_HEIGHT, SCREEN_WIDTH};
 use crate::render::FpsMode;
 use crate::ui::{CENTERED, RED, TITLE_STYLE_WHITE, WHITE};
+use crate::view_state::WarningPage;
 
 /// Transparent red 10x20 warning text for the white-background blink phase.
 const TITLE_STYLE_RED: MonoTextStyle<'static, Rgb565> = MonoTextStyle::new(&FONT_10X20, RED);
@@ -203,14 +204,32 @@ pub fn draw_view_popup<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
 }
 
 /// Draws immutable warning `page` into `display`, clipping all text/status/page
-/// labels to a centered 216x136 outer panel. Uses its palette and captured blink
+/// labels to a centered 216x136 outer panel.
+///
+/// Uses its palette and captured blink
 /// phase; caller retains episode identity until matching transfer completion.
 /// Dedicated cylinder pages generate at most four 31-byte ASCII lines in 6x10
 /// font from one stored message; drawing does not create live measurement evidence.
-pub fn draw_warning_page<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::display::{FrameBuffer, St7789Renderer};
+/// use dashboard_core::view_state::WarningPage;
+/// use dashboard_core::widgets::draw_warning_page;
+///
+/// let page = WarningPage::palette_sample(dashboard_config::WarningColors::default(), true);
+/// let mut frame = FrameBuffer::new();
+/// draw_warning_page(&mut St7789Renderer::new(&mut frame), page);
+/// assert!(frame.iter().any(|byte| *byte != 0));
+/// ```
+#[inline]
+pub fn draw_warning_page<D, const ROWS: usize>(
     display: &mut D,
-    page: crate::view_state::WarningPage,
-) {
+    page: WarningPage<ROWS>,
+) where
+    D: DrawTarget<Color = Rgb565, Error = Infallible>,
+{
     let size = display.bounding_box().size;
     let offset = Point::new(size.width as i32 / 2 - CENTER_X, size.height as i32 / 2 - CENTER_Y);
     use core::fmt::Write;

@@ -47,7 +47,13 @@ fn probe() -> Probe {
         &[2, 1, 6],
         10,
     ));
-    p.input(Input::Click, 20).unwrap();
+    assert!(matches!(
+        p.input(Input::Click, 20),
+        Some(Request {
+            action: Action::Inspect(_),
+            ..
+        })
+    ));
     p.inspection.accept(InspectionItem::Service(Service {
         start: 1,
         end: 100,

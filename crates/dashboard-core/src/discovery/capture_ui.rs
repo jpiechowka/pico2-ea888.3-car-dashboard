@@ -55,16 +55,16 @@ fn readable_slot(
 /// selected readable capture. With no selected copy, unsupported takes precedence
 /// over all-empty, then corrupt. Performs no journal I/O.
 pub fn slot_from_journal(info: &super::capture_store::SlotInfo) -> Slot {
-    use super::capture_store::CopyState;
+    use super::capture_store::CopyIssue;
     let unsupported = info
         .copies()
         .iter()
-        .any(|v| matches!(v, CopyState::UnsupportedSchema(_)));
+        .any(|v| matches!(v, Err(CopyIssue::UnsupportedSchema(_))));
     if let Some(selected) = info.selected() {
         readable_slot(selected.generation, unsupported)
     } else if unsupported {
         Slot::Unsupported
-    } else if info.copies().iter().all(|v| *v == CopyState::Empty) {
+    } else if info.copies().iter().all(|v| *v == Err(CopyIssue::Empty)) {
         Slot::Empty
     } else {
         Slot::Corrupt
@@ -213,26 +213,24 @@ pub enum Action {
     /// Forward protected recovery to the outer probe owner.
     Recover,
 }
-/// Storage-owner outcome, checked against both request identity and expected operation.
+/// Storage operation result. A save uses one frozen identity and a refresh uses all four.
 #[derive(Clone, Copy, Debug)]
-pub enum Completion {
-    /// Directory read completed for all four slots.
-    Listed {
-        /// Both-copy admission state per zero-based slot.
-        slots: [Slot; 4],
-        /// Frozen peer/name identity per slot; discarded for nonreadable states.
-        identities: [Option<SavedIdentity>; 4],
-    },
+enum Outcome {
+    /// A refresh publishes slot zero here with three additional entries in the mailbox.
+    Listed(
+        /// Admission state and frozen identity of the first physical slot.
+        (Slot, Option<SavedIdentity>),
+    ),
     /// Capture loaded into owner-controlled immutable browse storage.
     Loaded {
-        /// Nonzero number of rendered pages; zero is rejected without releasing the fence.
+        /// Number of rendered pages; zero is rejected without releasing the fence.
         pages: usize,
     },
-    /// Journal save succeeded with a new nonzero generation.
+    /// Journal write and readback completed.
     Saved {
-        /// Published journal generation; maximum makes future replacement reset-only.
+        /// Published generation; zero is rejected, maximum makes replacement reset-only.
         generation: u64,
-        /// Peer/name identity of the actual saved capture.
+        /// Identity from the verified bytes, bound to the pending request's slot.
         identity: SavedIdentity,
     },
     /// Requested slot reset completed.
@@ -242,6 +240,158 @@ pub enum Completion {
         /// Failure to show only if the operation is still visible.
         UiError,
     ),
+}
+
+/// One storage-owner mailbox record, checked against both request identity and operation.
+/// The outcome holds at most one slot. Only a refresh fills the remaining three
+/// entries. A save binds its single identity to the pending request's destination.
+///
+/// ```
+/// use dashboard_core::discovery::capture_ui::{Completion, UiError};
+/// assert_eq!(
+///     Completion::failed(UiError::Busy).error(),
+///     Some(UiError::Busy)
+/// );
+/// assert_eq!(Completion::reset().error(), None);
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct Completion {
+    /// Owner-reported disposition, independent of the UI's pending operation.
+    outcome: Outcome,
+    /// Physical slots one through three, present only for a directory refresh.
+    remaining: Option<[(Slot, Option<SavedIdentity>); 3]>,
+}
+
+/// The mailbox must fit four entries without a second allocation for one-slot replies.
+const _: () = assert!(size_of::<Completion>() <= size_of::<[(Slot, Option<SavedIdentity>); 4]>());
+
+impl Completion {
+    /// Returns a non-listing reply carrying only the operation-specific `outcome`.
+    const fn single(outcome: Outcome) -> Self {
+        Self {
+            outcome,
+            remaining: None,
+        }
+    }
+
+    /// Returns a directory reply in physical slot order. The receiver discards
+    /// `identities` paired with unreadable `slots`.
+    ///
+    /// ```
+    /// use dashboard_core::discovery::capture_ui::{Completion, Slot};
+    /// let mut reply = Completion::listed([Slot::Empty; 4], [None; 4]);
+    /// assert_eq!(reply.listing_mut(3).as_deref(), Some(&(Slot::Empty, None)));
+    /// ```
+    #[must_use]
+    pub const fn listed(
+        slots: [Slot; 4],
+        identities: [Option<SavedIdentity>; 4],
+    ) -> Self {
+        let [first, second, third, fourth] = slots;
+        let [first_id, second_id, third_id, fourth_id] = identities;
+        Self {
+            outcome: Outcome::Listed((first, first_id)),
+            remaining: Some([(second, second_id), (third, third_id), (fourth, fourth_id)]),
+        }
+    }
+
+    /// Borrows the listing entry at zero-based `slot` for in-place population.
+    /// Returns `None` outside 0..4 or for any non-listing, protecting single saves.
+    ///
+    /// ```
+    /// use dashboard_core::discovery::capture_ui::{Completion, Slot};
+    /// let mut reply = Completion::listed([Slot::Unavailable; 4], [None; 4]);
+    /// if let Some(entry) = reply.listing_mut(0) {
+    ///     *entry = (Slot::Empty, None);
+    /// }
+    /// assert_eq!(reply.listing_mut(0).as_deref(), Some(&(Slot::Empty, None)));
+    /// assert!(reply.listing_mut(4).is_none());
+    /// ```
+    pub fn listing_mut(
+        &mut self,
+        slot: usize,
+    ) -> Option<&mut (Slot, Option<SavedIdentity>)> {
+        let Outcome::Listed(first) = &mut self.outcome else {
+            return None;
+        };
+        match slot.checked_sub(1) {
+            None => Some(first),
+            Some(index) => self.remaining.as_mut()?.get_mut(index),
+        }
+    }
+
+    /// Returns the owner failure, or `None` for an operation result still subject to admission.
+    ///
+    /// ```
+    /// use dashboard_core::discovery::capture_ui::{Completion, UiError};
+    /// assert_eq!(
+    ///     Completion::failed(UiError::Changed).error(),
+    ///     Some(UiError::Changed)
+    /// );
+    /// ```
+    #[must_use]
+    pub const fn error(&self) -> Option<UiError> {
+        if let Outcome::Failed(error) = self.outcome {
+            Some(error)
+        } else {
+            None
+        }
+    }
+
+    /// Returns a load reply for `pages` browse pages. Zero fails receiver admission.
+    ///
+    /// ```
+    /// use dashboard_core::discovery::capture_ui::Completion;
+    /// assert!(Completion::loaded(2).listing_mut(0).is_none());
+    /// ```
+    #[must_use]
+    pub const fn loaded(pages: usize) -> Self { Self::single(Outcome::Loaded { pages }) }
+
+    /// Returns a save reply with `identity` from the verified bytes and journal
+    /// `generation`. Zero fails admission and the maximum blocks ordinary replacement.
+    ///
+    /// ```
+    /// use dashboard_core::discovery::capture_ui::Completion;
+    /// use dashboard_core::discovery::names::SavedIdentity;
+    /// use dashboard_core::discovery::{Payload, Peer};
+    /// let peer = Peer {
+    ///     address: [1; 6],
+    ///     random: true,
+    /// };
+    /// let identity = SavedIdentity {
+    ///     peer,
+    ///     name: Payload::new(b"Peer"),
+    /// };
+    /// assert!(Completion::saved(1, identity).listing_mut(0).is_none());
+    /// ```
+    #[must_use]
+    pub const fn saved(
+        generation: u64,
+        identity: SavedIdentity,
+    ) -> Self {
+        Self::single(Outcome::Saved { generation, identity })
+    }
+
+    /// Returns a successful reset reply for the slot bound to the pending request.
+    ///
+    /// ```
+    /// use dashboard_core::discovery::capture_ui::Completion;
+    /// assert!(Completion::reset().listing_mut(0).is_none());
+    /// ```
+    #[must_use]
+    pub const fn reset() -> Self { Self::single(Outcome::Reset) }
+
+    /// Returns a failure reply carrying `error` after the owner released I/O.
+    ///
+    /// ```
+    /// use dashboard_core::discovery::capture_ui::{Completion, UiError};
+    /// assert_eq!(
+    ///     Completion::failed(UiError::Storage).error(),
+    ///     Some(UiError::Storage)
+    /// );
+    /// ```
+    #[must_use]
+    pub const fn failed(error: UiError) -> Self { Self::single(Outcome::Failed(error)) }
 }
 /// Affine UI operation fence retained until a matching valid owner completion.
 #[derive(Clone, Copy)]
@@ -664,32 +814,39 @@ impl CaptureUi {
         let Some(pending) = self.pending.filter(|p| p.id == id) else {
             return false;
         };
-        let screen = match (pending.operation, completion) {
-            (_, Completion::Failed(error)) => {
+        let screen = match (pending.operation, &completion.outcome) {
+            (_, Outcome::Failed(error)) => {
                 self.invalidate_identity(pending);
                 Screen::Error(*error)
             }
-            (Operation::Refresh, Completion::Listed { slots, identities }) => {
-                self.slots = *slots;
-                self.identities = *identities;
-                for (slot, identity) in self.slots.iter().zip(&mut self.identities) {
-                    if !matches!(slot, Slot::Saved { .. } | Slot::SavedBlocked { .. }) {
-                        *identity = None;
-                    }
+            (Operation::Refresh, Outcome::Listed(first)) => {
+                let Some(remaining) = completion.remaining.as_ref() else {
+                    return false;
+                };
+                let entries = core::iter::once(first).chain(remaining);
+                for ((slot, identity), &(admission, frozen)) in
+                    self.slots.iter_mut().zip(&mut self.identities).zip(entries)
+                {
+                    *slot = admission;
+                    *identity = if matches!(admission, Slot::Saved { .. } | Slot::SavedBlocked { .. }) {
+                        frozen
+                    } else {
+                        None
+                    };
                 }
                 Screen::Slots
             }
-            (Operation::Load, Completion::Loaded { pages }) if *pages > 0 => {
+            (Operation::Load, Outcome::Loaded { pages }) if *pages > 0 => {
                 self.pages = *pages;
                 self.page = 0;
                 Screen::Saved
             }
-            (Operation::Save, Completion::Saved { generation, identity }) if *generation > 0 => {
+            (Operation::Save, Outcome::Saved { generation, identity }) if *generation > 0 => {
                 self.slots[usize::from(pending.slot)] = readable_slot(*generation, false);
                 self.identities[usize::from(pending.slot)] = Some(*identity);
                 Screen::Slots
             }
-            (Operation::Reset, Completion::Reset) => {
+            (Operation::Reset, Outcome::Reset) => {
                 self.slots[usize::from(pending.slot)] = Slot::Empty;
                 self.identities[usize::from(pending.slot)] = None;
                 Screen::Slots

@@ -61,7 +61,7 @@ fn delayed_history_events_preserve_window_and_fault_gap_until_real_clock_reversa
     history.observe(1.0, 0);
     history.observe(2.0, 167);
     history.observe(3.0, 334);
-    history.advance(1000);
+    assert_eq!(history.advance(1000), 4);
     history.observe(4.0, 501);
     assert_eq!(
         history.view().iter().collect::<Vec<_>>(),
@@ -82,7 +82,7 @@ fn delayed_history_events_preserve_window_and_fault_gap_until_real_clock_reversa
     assert_eq!(history.view().newest_ordinal(), 6);
     assert_eq!(history.view().point(56), Some((500, Some(5.0))));
     assert_eq!(history.view().point(55), Some((334, None)));
-    history.advance(100);
+    assert_eq!(history.advance(100), 0);
     assert_eq!(history.view().count(), 0, "actual backwards clock clears history");
     history.observe(6.0, 100);
     assert_eq!(history.view().iter().collect::<Vec<_>>(), [(0, Some(6.0))]);
@@ -94,7 +94,7 @@ fn delayed_history_events_preserve_window_and_fault_gap_until_real_clock_reversa
 fn events_outside_history_window_cannot_alias_live_ring_slots() {
     let mut history = History::new(60);
     history.observe(1.0, 0);
-    history.advance(60_000);
+    assert_eq!(history.advance(60_000), 60);
     history.observe(99.0, 999);
     assert_eq!(history.view().count(), 0, "expired samples stay outside the window");
     history.observe(2.0, 1000);

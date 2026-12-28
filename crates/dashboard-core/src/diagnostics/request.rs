@@ -3,6 +3,17 @@ use super::{CanFrame, FrameError};
 
 /// Only non-mutating diagnostic services. No arbitrary service byte, session
 /// change, security access, actuator control or ECU write constructor.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::diagnostics::request::Request;
+/// assert_eq!(
+///     Request::ReadDid(0xF190).service(),
+///     0x22,
+///     "read service only"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Request {
     /// OBD current-data service 01; available constructor does not qualify a PID.
@@ -10,13 +21,24 @@ pub enum Request {
         /// Requested one-byte PID.
         u8,
     ),
-    /// UDS ReadDataByIdentifier service 22; no manufacturer DID enabled implicitly.
+    /// UDS `ReadDataByIdentifier` service 22; no manufacturer DID enabled implicitly.
     ReadDid(
         /// Requested 16-bit DID, serialized most significant byte first.
         u16,
     ),
 }
 /// Response framing mismatch before any service-specific data-width validation.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::diagnostics::request::{ReplyError, Request};
+/// assert_eq!(
+///     Request::Obd(5).reply(&[0x41, 6]),
+///     Err(ReplyError::Identifier),
+///     "foreign PID"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReplyError {
     /// Missing positive prefix or negative reply not exactly three bytes.
@@ -26,24 +48,49 @@ pub enum ReplyError {
     /// Positive PID/DID echo differs from the requested identifier.
     Identifier,
 }
-/// Matched response kind; only a separate exact-width decoder can produce a sample.
+/// Matched response kind. Only a separate exact-width decoder can produce a sample.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::diagnostics::request::{Reply, Request};
+/// let negative = [0x7F, 1, 0x31];
+/// assert_eq!(
+///     Request::Obd(5).reply(&negative),
+///     Ok(Reply::Negative(&negative)),
+///     "full NRC record"
+/// );
+/// ```
 #[derive(Debug, PartialEq, Eq)]
-pub enum Reply<'a> {
+pub enum Reply<'payload> {
     /// Matched positive service and PID/DID prefix.
     Positive(
         /// Borrowed remaining payload, possibly empty and still unvalidated.
-        &'a [u8],
+        &'payload [u8],
     ),
     /// Matched negative response other than response-pending.
     Negative(
-        /// Original negative-response code without reinterpretation.
-        u8,
+        /// Exact matched [0x7F, echoed service, negative response code] record.
+        &'payload [u8; 3],
     ),
     /// NRC 0x78; the owning client must bound retries and the absolute deadline.
     Pending,
 }
 impl Request {
-    /// Returns service byte 0x01 for OBD or 0x22 for ReadDataByIdentifier.
+    /// Returns service byte 0x01 for OBD or 0x22 for `ReadDataByIdentifier`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::request::Request;
+    /// assert_eq!(
+    ///     Request::Obd(0xFF).service(),
+    ///     1,
+    ///     "PID does not affect service"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "the service byte identifies matching positive and negative replies"]
     pub const fn service(self) -> u8 {
         match self {
             Self::Obd(_) => 1,
@@ -53,6 +100,32 @@ impl Request {
 
     /// Returns an eight-byte zero-padded ISO-TP single frame addressed to standard
     /// CAN `id`, or identifier error. Does not send the request or qualify its route.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FrameError::Identifier`] when `id` exceeds 0x7FF.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::FrameError;
+    /// use dashboard_core::diagnostics::request::Request;
+    /// let request = Request::ReadDid(0xF190);
+    /// assert_eq!(
+    ///     request
+    ///         .frame(0x7E0)
+    ///         .as_ref()
+    ///         .map(dashboard_core::diagnostics::CanFrame::data),
+    ///     Ok([3, 0x22, 0xF1, 0x90, 0, 0, 0, 0].as_slice()),
+    ///     "big-endian DID"
+    /// );
+    /// assert_eq!(
+    ///     request.frame(0x800),
+    ///     Err(FrameError::Identifier),
+    ///     "standard CAN only"
+    /// );
+    /// ```
+    #[inline]
     pub fn frame(
         self,
         id: u16,
@@ -68,44 +141,83 @@ impl Request {
     }
 
     /// Matches reassembled service payload `bytes` to this request and returns
-    /// positive borrowed data, a negative code or Pending. Returns prefix/echo
+    /// positive borrowed data, a borrowed negative record or Pending. Returns prefix/echo
     /// errors; positive data width remains the decoder's responsibility. Negative
     /// replies must be exactly three bytes; arbitrary positive trailing data is retained.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReplyError`] for truncated prefixes, wrong service or identifier,
+    /// and negative records shorter or longer than three bytes.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::request::{Reply, ReplyError, Request};
+    /// let request = Request::ReadDid(0xF190);
+    /// assert_eq!(
+    ///     request.reply(&[0x62, 0xF1, 0x90]),
+    ///     Ok(Reply::Positive(&[])),
+    ///     "empty data"
+    /// );
+    /// assert_eq!(
+    ///     request.reply(&[0x62, 0xF1]),
+    ///     Err(ReplyError::Length),
+    ///     "missing low byte"
+    /// );
+    /// assert_eq!(
+    ///     request.reply(&[0x7F, 0x22, 0x78]),
+    ///     Ok(Reply::Pending),
+    ///     "NRC 0x78"
+    /// );
+    /// ```
+    #[inline]
     pub fn reply(
         self,
         bytes: &[u8],
     ) -> Result<Reply<'_>, ReplyError> {
-        let Some(&service) = bytes.first() else {
+        let Some((&service, body)) = bytes.split_first() else {
             return Err(ReplyError::Length);
         };
         if service == 0x7F {
-            if bytes.len() != 3 {
+            let Ok(record) = <&[u8; 3]>::try_from(bytes) else {
                 return Err(ReplyError::Length);
-            }
-            if bytes[1] != self.service() {
+            };
+            if record[1] != self.service() {
                 return Err(ReplyError::Service);
             }
-            return Ok(if bytes[2] == 0x78 {
+            return Ok(if record[2] == 0x78 {
                 Reply::Pending
             } else {
-                Reply::Negative(bytes[2])
+                Reply::Negative(record)
             });
         }
-        if service != self.service() + 0x40 {
+        // Both admitted services have bit 6 clear. A positive reply sets it.
+        if service != self.service() | 0x40 {
             return Err(ReplyError::Service);
         }
-        let (prefix, len) = match self {
-            Self::Obd(pid) => ([pid, 0], 1),
-            Self::ReadDid(did) => (did.to_be_bytes(), 2),
-        };
-        if bytes.len() < 1 + len {
-            return Err(ReplyError::Length);
-        }
-        if bytes[1..=len] != prefix[..len] {
-            return Err(ReplyError::Identifier);
-        }
-        // Service-specific decoders, or the caller's exact DID schema, must
-        // validate this data width. Matching an echo alone is never a sample.
-        Ok(Reply::Positive(&bytes[1 + len..]))
+        let data = match self {
+            Self::Obd(pid) => confirmed_data(body, [pid]),
+            Self::ReadDid(did) => confirmed_data(body, did.to_be_bytes()),
+        }?;
+        Ok(Reply::Positive(data))
     }
+}
+
+/// Strips the one-byte PID or two-byte DID `identifier` from the reply `body`.
+/// A missing low DID byte fails length checking even if the high byte differs.
+///
+/// # Errors
+///
+/// Returns [`ReplyError::Length`] for incomplete echoes and [`ReplyError::Identifier`]
+/// for complete but different echoes.
+fn confirmed_data<const N: usize>(
+    body: &[u8],
+    identifier: [u8; N],
+) -> Result<&[u8], ReplyError> {
+    let (echo, data) = body.split_at_checked(N).ok_or(ReplyError::Length)?;
+    if echo != identifier {
+        return Err(ReplyError::Identifier);
+    }
+    Ok(data)
 }

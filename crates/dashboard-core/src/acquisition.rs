@@ -4,18 +4,7 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 use dashboard_config::{SourceResolution, ValidatedConfig, resolve_source};
 
-use crate::alarms::{
-    AlarmEngine,
-    Alerts,
-    Context,
-    Inputs,
-    RuleAlerts,
-    RuleEngineState,
-    RuleIndex,
-    Status,
-    demo_contexts_for,
-    demo_rules,
-};
+use crate::alarms::{Alerts, Context, Inputs, RuleAlerts, RuleEngineState, RuleIndex, Status, demo_contexts_for};
 use crate::cache_diagnostics::{CacheExhaustionCause, CacheExhaustionStatus};
 use crate::ignition::{Cylinder, IgnitionSample, IgnitionSnapshot, valid_degrees};
 use crate::peak_hold::{PeakHolds, PeakSnapshot};
@@ -356,39 +345,46 @@ impl PartialEq for DashboardSnapshot {
     }
 }
 
-// Alternatives share storage; boxing is unavailable on the MCU. Legacy is
-// retained solely for existing protocol/pixel replay fixtures.
-/// Exclusive policy variant; inline storage avoids allocation on firmware.
-enum Alarms {
-    /// Historical per-channel replay/demo policy.
-    Legacy(
-        /// Mutable engine with immutable built-in/source-scoped rules.
-        AlarmEngine,
-    ),
-    /// Per-widget policy bound to the enclosing owner's validated configuration.
-    Configured(
-        /// Mutable episode state; its configuration handle lives in the owner.
-        RuleEngineState,
-    ),
+/// Active interpretation of the common alarm bank. A fixed mode prevents
+/// channel-indexed replay data from escaping as widget-indexed episodes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Policy {
+    /// Historical per-channel replay or the unconfigured vehicle.
+    Legacy,
+    /// Per-widget rules bound to the owner's immutable configuration.
+    Configured,
 }
+
+// Keep the 64-lane bank inline. Boxing would require a firmware allocator,
+// and storing both engines would duplicate dwell state on the Pico.
+/// Single-owner policy storage. Its interpretation never changes after construction.
+struct Alarms {
+    /// Construction-time interpretation of activation state.
+    policy: Policy,
+    /// Shared raw states. Legacy uses eight lanes and has no command authority.
+    bank: RuleEngineState,
+}
+
 impl Alarms {
-    /// Returns whether any policy slot is enabled, independent of source availability.
-    fn enabled(&self) -> bool {
-        match self {
-            Self::Legacy(e) => e.enabled(),
-            Self::Configured(e) => e.enabled(),
+    /// Return the immutable widget bank only when channel replay is inactive.
+    const fn configured(&self) -> Option<&RuleEngineState> {
+        match self.policy {
+            Policy::Configured => Some(&self.bank),
+            Policy::Legacy => None,
         }
     }
 
-    /// Applies source/time-checked `inputs`, verified optional `contexts`, and
-    /// monotonic `now` milliseconds to the active variant. `config` must be the
-    /// immutable configured handle. Return whether this engine's published alerts
-    /// changed. `ignition` carries independent group observations and outer raw sequence.
-    /// Legacy policy ignores it, while configured group rules qualify it separately.
-    ///
-    /// # Panics
-    ///
-    /// A configured engine must have its immutable configuration handle.
+    /// Return exclusive widget state for ignition, expiration and commands.
+    const fn configured_mut(&mut self) -> Option<&mut RuleEngineState> {
+        match self.policy {
+            Policy::Configured => Some(&mut self.bank),
+            Policy::Legacy => None,
+        }
+    }
+
+    /// Evaluate qualified `inputs` and `contexts` at `now` ms. A bound `config`
+    /// also qualifies independent `ignition` evidence and sequence. Return
+    /// whether the active publication changed. Unconfigured vehicle is disabled.
     fn update_inputs(
         &mut self,
         config: Option<&ValidatedConfig>,
@@ -397,22 +393,12 @@ impl Alarms {
         now: u64,
         ignition: (&IgnitionSnapshot, u64),
     ) -> bool {
-        match self {
-            Self::Legacy(e) => {
-                let before = e.snapshot();
-                before != e.update_inputs(inputs, contexts, now)
-            }
-            Self::Configured(e) => {
-                let before = e.snapshot();
-                e.update_inputs(
-                    config.expect("configured policy has immutable handle"),
-                    inputs,
-                    contexts,
-                    now,
-                    ignition,
-                );
-                before != e.snapshot()
-            }
+        if let Some(config) = config {
+            let before = self.bank.snapshot();
+            self.bank.update_inputs(config, inputs, contexts, now, ignition);
+            before != self.bank.snapshot()
+        } else {
+            self.bank.update_demo(inputs, contexts, now)
         }
     }
 }
@@ -451,15 +437,13 @@ struct AcquisitionState {
 
 impl AcquisitionState {
     /// Flash-constructible configured storage before immutable policy initialization.
-    const CONFIGURED_BASE: Self = Self::base(Alarms::Configured(RuleEngineState::EMPTY));
+    const CONFIGURED_BASE: Self = Self::base(Policy::Configured);
     /// Flash-constructible legacy vehicle storage, with all alarms disabled.
-    const LEGACY_BASE: Self = Self::base(Alarms::Legacy(AlarmEngine::DISABLED));
+    const LEGACY_BASE: Self = Self::base(Policy::Legacy);
 
-    // Valid flash-backed construction storage. No origin or dynamic policy work
-    // occurs until the enclosing owner has installed its immutable handle.
-    /// Returns empty construction storage with selected `alarms` variant; no origin
-    /// is issued until the enclosing immutable configuration binding is installed.
-    const fn base(alarms: Alarms) -> Self {
+    /// Return empty construction storage with the fixed `policy`. The owner
+    /// installs its immutable configuration before issuing an origin.
+    const fn base(policy: Policy) -> Self {
         Self {
             ignition: IgnitionSnapshot::EMPTY,
             sensors: SENSOR_BASE,
@@ -467,7 +451,10 @@ impl AcquisitionState {
             mode: DataMode::Vehicle,
             sequence: 0,
             reset_generation: 0,
-            alarms,
+            alarms: Alarms {
+                policy,
+                bank: RuleEngineState::EMPTY,
+            },
             contexts: [None; SENSOR_COUNT],
             expected_sources: [None; SENSOR_COUNT],
             freshness: DEFAULT_FRESHNESS,
@@ -497,7 +484,7 @@ impl AcquisitionState {
         now: u64,
         replacement: Option<(Cylinder, u64)>,
     ) {
-        let Alarms::Configured(engine) = &mut self.alarms else {
+        let Some(engine) = self.alarms.configured_mut() else {
             return;
         };
         let mut unavailable = 0u8;
@@ -582,42 +569,12 @@ impl AcquisitionState {
             self.publish_change();
         }
         self.update_alarms(config, now);
-        if let Alarms::Configured(engine) = &mut self.alarms {
+        if let Some(engine) = self.alarms.configured_mut() {
             let before = engine.snapshot();
             engine.expire(now);
             if before != engine.snapshot() {
                 self.publish_change();
             }
-        }
-    }
-
-    // Build the final policy directly. Creating a legacy owner and replacing
-    // its alarms kept several complete sampling-ring copies live on ARM.
-    /// Returns fresh state in `mode` with exact `expected_sources`, millisecond
-    /// `freshness` caps and chosen `alarms`. Issues one origin; exhaustion leaves
-    /// identity absent while all numeric/state operations remain available.
-    fn with_policy(
-        mode: DataMode,
-        expected_sources: [Option<Source>; SENSOR_COUNT],
-        freshness: [u16; SENSOR_COUNT],
-        alarms: Alarms,
-    ) -> Self {
-        let origin = ORIGIN_ISSUER.issue().ok();
-        Self {
-            ignition: IgnitionSnapshot::for_mode(mode),
-            sensors: SENSOR_BASE,
-            metadata: [SampleMeta::UNKNOWN; SENSOR_COUNT],
-            mode,
-            sequence: 0,
-            reset_generation: 0,
-            alarms,
-            contexts: [None; SENSOR_COUNT],
-            expected_sources,
-            freshness,
-            origin,
-            publication: 1,
-            peaks: PeakHolds::EMPTY,
-            last_ms: 0,
         }
     }
 
@@ -840,7 +797,7 @@ impl AcquisitionState {
                 CacheExhaustionCause::AcquisitionIssuer,
             ));
         }
-        if let Alarms::Configured(engine) = &self.alarms {
+        if let Some(engine) = self.alarms.configured() {
             status = status.union(engine.exhaustion_status());
         }
         for (index, sensor) in self.sensors.iter().enumerate() {
@@ -871,14 +828,14 @@ impl AcquisitionState {
             mode: self.mode,
             sequence: self.sequence,
             reset_generation: self.reset_generation,
-            alerts: match &self.alarms {
-                Alarms::Legacy(e) => e.snapshot(),
-                _ => Alerts::DISABLED,
+            alerts: match self.alarms.policy {
+                Policy::Legacy => self.alarms.bank.legacy_snapshot(),
+                Policy::Configured => Alerts::DISABLED,
             },
-            rule_alerts: match &self.alarms {
-                Alarms::Configured(e) => e.snapshot(),
-                _ => RuleAlerts::DISABLED,
-            },
+            rule_alerts: self
+                .alarms
+                .configured()
+                .map_or(RuleAlerts::DISABLED, RuleEngineState::snapshot),
             freshness: self.freshness,
             cache_exhaustion: self.cache_exhaustion_status(config),
             origin: self.origin,
@@ -895,7 +852,7 @@ impl AcquisitionState {
         config: Option<&ValidatedConfig>,
         now_ms: u64,
     ) {
-        if !self.alarms.enabled() {
+        if !self.alarms.bank.enabled() {
             return;
         }
         let values = core::array::from_fn(|i| {
@@ -1061,17 +1018,15 @@ pub struct AcquisitionOwner<C: ConfigurationHandle> {
     /// Mutable sampling/quality/policy state that cannot be replaced independently.
     state: AcquisitionState,
 }
-/// Firmware-friendly owner borrowing an immutable validated configuration when configured.
-pub type AcquisitionModel<'cfg> = AcquisitionOwner<&'cfg ValidatedConfig>;
-#[cfg(feature = "alloc")]
-/// Allocating host/browser owner with the same state implementation and boxed configuration.
-pub type OwnedAcquisitionModel = AcquisitionOwner<alloc::boxed::Box<ValidatedConfig>>;
+/// Existing constructor path for the acquisition owner. Typed borrows specify
+/// `AcquisitionModel<&ValidatedConfig>`. Browser owners store a boxed handle.
+pub use self::AcquisitionOwner as AcquisitionModel;
 
-impl Default for AcquisitionModel<'_> {
+impl Default for AcquisitionOwner<&ValidatedConfig> {
     /// Returns an empty legacy Vehicle owner with alarms disabled.
     fn default() -> Self { Self::new() }
 }
-impl<'cfg> AcquisitionModel<'cfg> {
+impl<'cfg> AcquisitionOwner<&'cfg ValidatedConfig> {
     /// Returns an empty Vehicle owner with generic typed-source checks and no
     /// configured source policy or enabled alarms; does not issue ECU requests.
     pub fn new() -> Self {
@@ -1082,23 +1037,13 @@ impl<'cfg> AcquisitionModel<'cfg> {
 
     /// Returns an empty synthetic owner with legacy demo alarm fixtures; no data
     /// is generated until explicitly ingested.
-    pub fn demo() -> Self { Self::legacy(DataMode::Demo, demo_rules()) }
-
-    /// Returns unconfigured state in `mode` using per-channel `rules`; panics for
-    /// slot-mismatched rules. Issuer exhaustion disables proof, not data handling.
-    fn legacy(
-        mode: DataMode,
-        rules: [Option<crate::alarms::Rule>; 8],
-    ) -> Self {
-        Self {
-            configuration: None,
-            state: AcquisitionState::with_policy(
-                mode,
-                [None; SENSOR_COUNT],
-                DEFAULT_FRESHNESS,
-                Alarms::Legacy(AlarmEngine::new(rules).expect("valid legacy rules")),
-            ),
-        }
+    pub fn demo() -> Self {
+        let mut owner = Self::session_base::<false>(None);
+        owner.state.mode = DataMode::Demo;
+        owner.state.ignition = IgnitionSnapshot::for_mode(DataMode::Demo);
+        owner.state.alarms.bank.initialize_demo();
+        owner.state.origin = ORIGIN_ISSUER.issue().ok();
+        owner
     }
 
     /// Returns a Vehicle owner immutably bound to `config`, resolving allowed
@@ -1193,8 +1138,8 @@ impl<C: ConfigurationHandle> AcquisitionOwner<C> {
     }
 
     /// Initializes fresh configured storage for `mode` and exact `sources`, using
-    /// its already installed immutable handle. Panics for absent configuration or
-    /// wrong policy variant; must run only once during construction.
+    /// its already installed immutable handle. Panics for absent configuration.
+    /// Must run only once during configured construction.
     fn initialize_bound_policy(
         &mut self,
         mode: DataMode,
@@ -1209,10 +1154,7 @@ impl<C: ConfigurationHandle> AcquisitionOwner<C> {
         self.state.ignition = IgnitionSnapshot::for_mode(mode);
         self.state.expected_sources = sources;
         self.state.freshness = config.config().sources.map(|source| source.freshness_ms);
-        let Alarms::Configured(engine) = &mut self.state.alarms else {
-            unreachable!("configured construction base")
-        };
-        engine.initialize_bound_policy(config, mode, sources);
+        self.state.alarms.bank.initialize_bound_policy(config, mode, sources);
         self.state.origin = ORIGIN_ISSUER.issue().ok();
         for (sensor, seconds) in self.state.sensors.iter_mut().zip(config.config().history_seconds) {
             sensor.set_history_duration(seconds);
@@ -1449,8 +1391,8 @@ impl<C: ConfigurationHandle> AcquisitionOwner<C> {
         let config = self.configuration.as_ref().map(ConfigurationHandle::configuration);
         self.state.update_alarms(config, now_ms);
         let run = self.state.origin.map(|v| u64::from(v.get()));
-        let (result, changed) = match (&mut self.state.alarms, config) {
-            (Alarms::Configured(engine), Some(config)) => {
+        let (result, changed) = match (self.state.alarms.configured_mut(), config) {
+            (Some(engine), Some(config)) => {
                 let before = engine.snapshot();
                 let result = engine.apply_command(config, command, run, now_ms);
                 (result, before != engine.snapshot())
@@ -1510,6 +1452,64 @@ mod cache_tests {
     use crate::render::FpsMode;
     use crate::vehicle_status::VehicleStatus;
 
+    /// Compare the shared bank to the standalone policy through activation,
+    /// time reversal, replay, clear dwell and expiry. The two public alert
+    /// surfaces must remain disjoint even when all seven demo alarms fire.
+    /// Return any fixture admission error before running the comparisons.
+    #[test]
+    fn channel_replay_preserves_dwell_expiry_and_isolates_widget_commands() -> Result<(), crate::alarms::PolicyError> {
+        use crate::alarms::{AlarmEngine, demo_contexts, demo_rules};
+
+        assert!(size_of::<Alarms>() <= 4376, "inline alarm allocation grew");
+        let mut reference = AlarmEngine::new(demo_rules())?;
+        let mut owner = AcquisitionModel::demo();
+        assert_eq!(owner.snapshot().alerts, reference.snapshot());
+        assert_eq!(AcquisitionModel::new().snapshot().alerts, Alerts::DISABLED);
+        let hot = [1.0, 135.0, 115.0, 125.0, 65.0, 1100.0, 11.0, 1.25];
+        let cool = [1.0, 100.0, 90.0, 85.0, 30.0, 800.0, 13.0, 1.0];
+        for (at, values, oil_status) in [
+            (0, Some(hot), Status::Pending),
+            (500, Some(hot), Status::Pending),
+            (1000, Some(hot), Status::Active),
+            (1000, None, Status::Active),
+            (999, None, Status::Unavailable),
+            (1000, None, Status::Unavailable),
+            (1100, Some(hot), Status::Pending),
+            (1600, Some(hot), Status::Pending),
+            (2100, Some(hot), Status::Active),
+            (2200, Some(cool), Status::Active),
+            (2700, Some(cool), Status::Normal),
+            (100_000, None, Status::Unavailable),
+        ] {
+            if let Some(batch) = values {
+                assert!(owner.ingest_batch(batch, at), "admit demo batch at {at} ms");
+            } else {
+                owner.tick(at);
+            }
+            let snapshot = owner.snapshot();
+            let expected = reference.update(&snapshot, &demo_contexts(&snapshot), at);
+            assert_eq!(snapshot.alerts, expected, "channel publication at {at} ms");
+            assert_eq!(snapshot.alerts.status(SensorId::Oil), oil_status, "oil at {at} ms");
+            assert_eq!(snapshot.rule_alerts, RuleAlerts::DISABLED);
+            if at == 2100 {
+                for sensor in SensorId::ALL {
+                    assert_eq!(snapshot.alerts.active(sensor), sensor != SensorId::Boost, "{sensor:?}");
+                }
+            }
+        }
+        let command = WarningCommand {
+            request_id: 1,
+            run_id: 1,
+            observed_event_serial: 1,
+            rules: u64::MAX,
+        };
+        assert_eq!(
+            owner.apply_warning_command(command, 100_000),
+            CommandResult::rejected(command)
+        );
+        Ok(())
+    }
+
     /// Returns unit after checking construction variant/handle agreement and fresh
     /// initialization; panics if mismatched variants are accepted or bindings drift.
     #[test]
@@ -1528,8 +1528,8 @@ mod cache_tests {
         let mut legacy = AcquisitionModel::session_base::<false>(None);
         let mut configured = AcquisitionModel::session_base::<true>(Some(&config));
         assert!(legacy.state.origin.is_none() && configured.state.origin.is_none());
-        assert!(matches!(legacy.state.alarms, Alarms::Legacy(_)));
-        assert!(matches!(configured.state.alarms, Alarms::Configured(_)));
+        assert!(legacy.state.alarms.configured().is_none());
+        assert!(configured.state.alarms.configured().is_some());
         legacy.initialize_for_session(0x7E8);
         configured.initialize_for_session(0x7E8);
         assert!(legacy.state.origin.is_some() && configured.state.origin.is_some());
@@ -1593,10 +1593,10 @@ mod cache_tests {
             ]
         );
         let rule = RuleIndex::new(0).unwrap();
-        let Alarms::Configured(vehicle_rules) = &configured.state.alarms else {
+        let Some(vehicle_rules) = configured.state.alarms.configured() else {
             panic!("configured variant")
         };
-        let Alarms::Configured(demo_rules) = &demo.state.alarms else {
+        let Some(demo_rules) = demo.state.alarms.configured() else {
             panic!("configured variant")
         };
         assert!(!vehicle_rules.enabled());
@@ -1647,10 +1647,10 @@ mod cache_tests {
         raw.widgets[0].warning.on_ms = 500;
         let original = validate(raw.clone()).unwrap();
         let mut borrowed = AcquisitionModel::demo_configured(&original);
-        let mut owned = OwnedAcquisitionModel::demo_configured(Box::new(original.clone()));
+        let mut owned = AcquisitionOwner::demo_configured(Box::new(original.clone()));
         raw.widgets[0].warning.trigger = 3.0;
         raw.widgets[0].warning.clear = 2.5;
-        let mut replacement = OwnedAcquisitionModel::demo_configured(Box::new(validate(raw).unwrap()));
+        let mut replacement = AcquisitionOwner::demo_configured(Box::new(validate(raw).unwrap()));
         let exhausted = OriginIssuer::new(u32::MAX);
         borrowed.state.origin = exhausted.issue().ok();
         owned.state.origin = exhausted.issue().ok();
@@ -1821,7 +1821,7 @@ mod warning_tests {
     fn owned_alias_uses_the_same_command_and_episode_implementation() {
         let c = config();
         let mut borrowed = AcquisitionModel::demo_configured(&c);
-        let mut owned = OwnedAcquisitionModel::demo_configured(alloc::boxed::Box::new(config()));
+        let mut owned = AcquisitionOwner::demo_configured(alloc::boxed::Box::new(config()));
         for at in [0, 100] {
             let values = [3., 90., 95., 80., 30., 700., 13.8, 1.];
             assert!(borrowed.ingest_batch(values, at), "borrowed admission at {at}");

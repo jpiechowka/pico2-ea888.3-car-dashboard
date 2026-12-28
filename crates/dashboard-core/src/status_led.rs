@@ -85,9 +85,9 @@ impl PresentedScene {
             state.eligible |= e.visible();
             state.attention |= e.attention();
         }
-        if let Some(Overlay::Warnings(warning)) = overlay {
+        if let Some(rules) = overlay.and_then(Overlay::warning_rules) {
             state.warning = PresentedWarning {
-                rules: warning.rules,
+                rules,
                 event_serial: snapshot.warning_event_serial(),
                 run_id: snapshot.warning_run_id().unwrap_or(0),
             };
@@ -316,8 +316,8 @@ impl LedController {
         let phase = scene.overlay.and_then(Overlay::warning_phase);
         let permitted = match scene.page {
             crate::pages::Page::Dashboard => scene.overlay.is_none() || phase.is_some() || settings.during_feedback,
-            crate::pages::Page::Debug => settings.on_debug,
-            crate::pages::Page::Logs => settings.on_logs,
+            crate::pages::Page::Debug => settings.on_debug.enabled(),
+            crate::pages::Page::Logs => settings.on_logs.enabled(),
         };
         let warning = (scene.eligible || phase.is_some()) && permitted && (backlight_on || settings.backlight_off);
         if !self.initialized || warning != self.warning {

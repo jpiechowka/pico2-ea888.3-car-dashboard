@@ -137,8 +137,19 @@ fn complete_parser_matches_incremental_input_boundaries_and_mutations() {
         for split in 0..=bytes.len() {
             equivalent_complete_parse(&bytes[..split]);
             let mut decoder = FrameDecoder::new();
-            decoder.push(&bytes[..split]).unwrap();
-            decoder.push(&bytes[split..]).unwrap();
+            let first_status = if split == bytes.len() {
+                DecodeStatus::Complete
+            } else {
+                DecodeStatus::NeedMore
+            };
+            assert_eq!(decoder.push(&bytes[..split]), Ok(first_status), "split {split}");
+            assert_eq!(decoder.raw().len(), split, "retained prefix length");
+            assert_eq!(
+                decoder.push(&bytes[split..]),
+                Ok(DecodeStatus::Complete),
+                "split {split}"
+            );
+            assert_eq!(decoder.raw(), bytes, "full frame retained");
             assert_eq!(parse_frame(&bytes), Ok(decoder.identity().unwrap()));
         }
         for offset in 0..bytes.len() {
@@ -181,7 +192,13 @@ fn every_split_and_single_byte_chunks_preserve_identity() {
     let bytes = frame(0x91, "Synthetic\nModel\nH2\nTEST\nβ1".as_bytes());
     for split in 0..=bytes.len() {
         let mut decoder = FrameDecoder::new();
-        decoder.push(&bytes[..split]).unwrap();
+        let first_status = if split == bytes.len() {
+            DecodeStatus::Complete
+        } else {
+            DecodeStatus::NeedMore
+        };
+        assert_eq!(decoder.push(&bytes[..split]), Ok(first_status), "split {split}");
+        assert_eq!(decoder.raw().len(), split, "retained prefix length");
         assert_eq!(decoder.push(&bytes[split..]), Ok(DecodeStatus::Complete));
         let identity = decoder.identity().unwrap();
         assert_eq!(
@@ -198,9 +215,20 @@ fn every_split_and_single_byte_chunks_preserve_identity() {
         assert_eq!(decoder.raw(), bytes);
     }
     let mut decoder = FrameDecoder::new();
-    for byte in &bytes {
-        decoder.push(core::slice::from_ref(byte)).unwrap();
+    let mut remaining = bytes.iter().peekable();
+    while let Some(byte) = remaining.next() {
+        let expected = if remaining.peek().is_none() {
+            DecodeStatus::Complete
+        } else {
+            DecodeStatus::NeedMore
+        };
+        assert_eq!(
+            decoder.push(core::slice::from_ref(byte)),
+            Ok(expected),
+            "single byte progress"
+        );
     }
+    assert_eq!(decoder.raw(), bytes, "single byte assembly");
     assert!(decoder.identity().is_some());
 }
 
@@ -310,7 +338,12 @@ fn duplicate_or_suffix_revokes_identity_at_every_split() {
         combined.extend_from_slice(suffix);
         for split in 0..=combined.len() {
             let mut decoder = FrameDecoder::new();
-            let _ = decoder.push(&combined[..split]);
+            let expected = match split.cmp(&bytes.len()) {
+                std::cmp::Ordering::Less => Ok(DecodeStatus::NeedMore),
+                std::cmp::Ordering::Equal => Ok(DecodeStatus::Complete),
+                std::cmp::Ordering::Greater => Err(DecodeError::TrailingData),
+            };
+            assert_eq!(decoder.push(&combined[..split]), expected, "suffix split {split}");
             assert_eq!(decoder.push(&combined[split..]), Err(DecodeError::TrailingData));
             assert!(decoder.identity().is_none());
         }
@@ -330,17 +363,38 @@ fn eof_preserves_partial_evidence() {
     }
 }
 
+/// Requires the unique INFO permit for `session` at monotonic `now_ms` milliseconds.
+///
+/// # Panics
+///
+/// Rejects a missing permit, wrong epoch, or deviation from the four-byte INFO command.
+fn check_info_request(
+    session: &mut Session,
+    now_ms: u64,
+) {
+    let permit = session.take_request(EPOCH, now_ms);
+    assert_eq!(
+        permit.map(|request| (request.epoch(), *request.bytes())),
+        Ok((EPOCH, [0x1F, 0x11, 0, 0])),
+        "one scoped INFO command"
+    );
+}
+
 /// Returns a synthetic session at SendingInfo at 104 ms without taking its request.
 fn sending() -> Session {
     let mut session = Session::new();
-    session.start(EPOCH, 100).unwrap();
-    for (time, event) in [
-        (101, Event::Connected),
-        (102, Event::Discovered),
-        (103, Event::ParametersReady),
-        (104, Event::ChannelOpened),
+    assert_eq!(
+        session.start(EPOCH, 100),
+        Ok(Stage::Connecting),
+        "start identity attempt"
+    );
+    for (time, event, stage) in [
+        (101, Event::Connected, Stage::Discovering),
+        (102, Event::Discovered, Stage::TransportParameters),
+        (103, Event::ParametersReady, Stage::OpeningCoc),
+        (104, Event::ChannelOpened, Stage::SendingInfo),
     ] {
-        session.event(EPOCH, time, event).unwrap();
+        assert_eq!(session.event(EPOCH, time, event), Ok(stage), "setup at {time} ms");
     }
     session
 }
@@ -348,10 +402,12 @@ fn sending() -> Session {
 /// Returns a synthetic session at AwaitingInfo at 106 ms after taking/submitting one request.
 fn awaiting() -> Session {
     let mut session = sending();
-    let request = session.take_request(EPOCH, 105).unwrap();
-    assert_eq!(request.epoch(), EPOCH);
-    assert_eq!(request.bytes(), &[0x1F, 0x11, 0, 0]);
-    session.event(EPOCH, 106, Event::InfoSent).unwrap();
+    check_info_request(&mut session, 105);
+    assert_eq!(
+        session.event(EPOCH, 106, Event::InfoSent),
+        Ok(Stage::AwaitingInfo),
+        "identity transition"
+    );
     session
 }
 
@@ -387,8 +443,12 @@ fn identity_success_requires_whole_send_and_normal_cleanup() {
 fn early_reply_waits_for_send_completion_and_send_failure_wins() {
     for fail in [false, true] {
         let mut session = sending();
-        session.take_request(EPOCH, 105).unwrap();
-        session.receive(EPOCH, 106, &frame(0x91, b"A\nB\nC\nD\nE")).unwrap();
+        check_info_request(&mut session, 105);
+        assert_eq!(
+            session.receive(EPOCH, 106, &frame(0x91, b"A\nB\nC\nD\nE")),
+            Ok(DecodeStatus::Complete),
+            "INFO receive progress"
+        );
         assert_eq!(session.stage(), Stage::SendingInfo);
         assert_eq!(session.outcome(), None);
         let event = if fail {
@@ -400,11 +460,17 @@ fn early_reply_waits_for_send_completion_and_send_failure_wins() {
         } else {
             Event::InfoSent
         };
-        session.event(EPOCH, 107, event).unwrap();
+        assert_eq!(
+            session.event(EPOCH, 107, event),
+            Ok(Stage::Closing),
+            "identity transition"
+        );
         assert_eq!(session.stage(), Stage::Closing);
-        session
-            .event(EPOCH, 108, Event::CleanupComplete(CleanupResult::Clean))
-            .unwrap();
+        assert_eq!(
+            session.event(EPOCH, 108, Event::CleanupComplete(CleanupResult::Clean)),
+            Ok(Stage::Finished),
+            "identity transition"
+        );
         if fail {
             assert!(matches!(session.outcome(), Some(Outcome::Failed(_))));
         } else {
@@ -433,15 +499,37 @@ fn cached_session_completion_preserves_protocol_faults_and_cleanup() {
             for clean in [false, true] {
                 let mut session = if early { sending() } else { awaiting() };
                 if early {
-                    session.take_request(EPOCH, 105).unwrap();
+                    check_info_request(&mut session, 105);
                 }
-                let _ = session.receive(EPOCH, 107, &bytes);
+                let expected = match parsed {
+                    Ok(_) => Ok(DecodeStatus::Complete),
+                    Err(DecodeError::Truncated) => Ok(DecodeStatus::NeedMore),
+                    Err(_) => Err(Rejected::Faulted),
+                };
+                assert_eq!(session.receive(EPOCH, 107, &bytes), expected, "admit cached bytes");
                 assert_eq!(session.decoder().identity().is_some(), parsed.is_ok());
                 if early && session.fault().is_none() {
-                    session.event(EPOCH, 108, Event::InfoSent).unwrap();
+                    let expected_stage = if parsed.is_ok() {
+                        Stage::Closing
+                    } else {
+                        Stage::AwaitingInfo
+                    };
+                    assert_eq!(
+                        session.event(EPOCH, 108, Event::InfoSent),
+                        Ok(expected_stage),
+                        "early reply handoff"
+                    );
                 }
                 let eof = session.event(EPOCH, 109, Event::Eof);
-                assert_eq!(eof.is_ok(), parsed.is_ok());
+                assert_eq!(
+                    eof,
+                    if parsed.is_ok() {
+                        Ok(Stage::Closing)
+                    } else {
+                        Err(Rejected::Faulted)
+                    },
+                    "EOF disposition"
+                );
                 if let Err(error) = parsed {
                     assert_eq!(session.fault().unwrap().reason, Reason::Protocol(error));
                 }
@@ -451,7 +539,11 @@ fn cached_session_completion_preserves_protocol_faults_and_cleanup() {
                 } else {
                     CleanupResult::Failed
                 };
-                session.event(EPOCH, 110, Event::CleanupComplete(cleanup)).unwrap();
+                assert_eq!(
+                    session.event(EPOCH, 110, Event::CleanupComplete(cleanup)),
+                    Ok(Stage::Finished),
+                    "identity transition"
+                );
                 assert_eq!(session.outcome() == Some(Outcome::Success), parsed.is_ok() && clean);
                 if let Err(error) = parsed {
                     assert_eq!(session.fault().unwrap().reason, Reason::Protocol(error));
@@ -466,7 +558,11 @@ fn cached_session_completion_preserves_protocol_faults_and_cleanup() {
 fn late_duplicate_before_cleanup_is_a_failure() {
     let mut session = awaiting();
     let bytes = frame(0x91, b"A\nB\nC\nD\nE");
-    session.receive(EPOCH, 107, &bytes).unwrap();
+    assert_eq!(
+        session.receive(EPOCH, 107, &bytes),
+        Ok(DecodeStatus::Complete),
+        "INFO receive progress"
+    );
     assert_eq!(session.receive(EPOCH, 108, &bytes), Err(Rejected::Faulted));
     assert_eq!(
         session.fault().unwrap().reason,
@@ -474,9 +570,11 @@ fn late_duplicate_before_cleanup_is_a_failure() {
     );
     assert!(session.decoder().identity().is_none());
     assert_eq!(session.decoder().raw().len(), bytes.len() * 2);
-    session
-        .event(EPOCH, 109, Event::CleanupComplete(CleanupResult::Clean))
-        .unwrap();
+    assert_eq!(
+        session.event(EPOCH, 109, Event::CleanupComplete(CleanupResult::Clean)),
+        Ok(Stage::Finished),
+        "identity transition"
+    );
     assert!(matches!(session.outcome(), Some(Outcome::Failed(_))));
 }
 
@@ -484,22 +582,54 @@ fn late_duplicate_before_cleanup_is_a_failure() {
 #[test]
 fn stage_deadlines_include_boundary_and_do_not_slide() {
     let mut session = Session::new();
-    session.start(EPOCH, 100).unwrap();
+    assert_eq!(
+        session.start(EPOCH, 100),
+        Ok(Stage::Connecting),
+        "start identity attempt"
+    );
     assert_eq!(session.event(EPOCH, 8_100, Event::Connected), Err(Rejected::Faulted));
     assert_eq!(session.fault().unwrap().stage, Stage::Connecting);
     let mut session = Session::new();
-    session.start(EPOCH, 100).unwrap();
-    session.event(EPOCH, 7_000, Event::Connected).unwrap();
+    assert_eq!(
+        session.start(EPOCH, 100),
+        Ok(Stage::Connecting),
+        "start identity attempt"
+    );
+    assert_eq!(
+        session.event(EPOCH, 7_000, Event::Connected),
+        Ok(Stage::Discovering),
+        "identity transition"
+    );
     assert_eq!(session.deadline_ms(), Some(37_000));
-    session.event(EPOCH, 36_999, Event::Tick).unwrap();
+    assert_eq!(
+        session.event(EPOCH, 36_999, Event::Tick),
+        Ok(Stage::Discovering),
+        "identity transition"
+    );
     assert_eq!(session.event(EPOCH, 37_000, Event::Discovered), Err(Rejected::Faulted));
     assert_eq!(session.fault().unwrap().stage, Stage::Discovering);
     let mut session = Session::new();
-    session.start(EPOCH, 100).unwrap();
-    session.event(EPOCH, 7_000, Event::Connected).unwrap();
-    session.event(EPOCH, 36_999, Event::Discovered).unwrap();
+    assert_eq!(
+        session.start(EPOCH, 100),
+        Ok(Stage::Connecting),
+        "start identity attempt"
+    );
+    assert_eq!(
+        session.event(EPOCH, 7_000, Event::Connected),
+        Ok(Stage::Discovering),
+        "identity transition"
+    );
+    assert_eq!(
+        session.event(EPOCH, 36_999, Event::Discovered),
+        Ok(Stage::TransportParameters),
+        "identity transition"
+    );
     assert_eq!(session.deadline_ms(), Some(51_999));
-    session.event(EPOCH, 51_998, Event::Tick).unwrap();
+    assert_eq!(
+        session.event(EPOCH, 51_998, Event::Tick),
+        Ok(Stage::TransportParameters),
+        "identity transition"
+    );
     assert_eq!(
         session.event(EPOCH, 51_999, Event::ParametersReady),
         Err(Rejected::Faulted)
@@ -508,10 +638,26 @@ fn stage_deadlines_include_boundary_and_do_not_slide() {
     assert_eq!(session.fault().unwrap().reason, Reason::TimedOut);
 
     let mut session = Session::new();
-    session.start(EPOCH, 100).unwrap();
-    session.event(EPOCH, 101, Event::Connected).unwrap();
-    session.event(EPOCH, 102, Event::Discovered).unwrap();
-    session.event(EPOCH, 103, Event::ParametersReady).unwrap();
+    assert_eq!(
+        session.start(EPOCH, 100),
+        Ok(Stage::Connecting),
+        "start identity attempt"
+    );
+    assert_eq!(
+        session.event(EPOCH, 101, Event::Connected),
+        Ok(Stage::Discovering),
+        "identity transition"
+    );
+    assert_eq!(
+        session.event(EPOCH, 102, Event::Discovered),
+        Ok(Stage::TransportParameters),
+        "identity transition"
+    );
+    assert_eq!(
+        session.event(EPOCH, 103, Event::ParametersReady),
+        Ok(Stage::OpeningCoc),
+        "identity transition"
+    );
     assert_eq!(
         session.event(EPOCH, 5_103, Event::ChannelOpened),
         Err(Rejected::Faulted)
@@ -519,7 +665,7 @@ fn stage_deadlines_include_boundary_and_do_not_slide() {
     assert_eq!(session.fault().unwrap().stage, Stage::OpeningCoc);
 
     let mut session = sending();
-    session.take_request(EPOCH, 2_103).unwrap();
+    check_info_request(&mut session, 2_103);
     assert_eq!(session.event(EPOCH, 2_104, Event::InfoSent), Err(Rejected::Faulted));
     assert_eq!(session.fault().unwrap().stage, Stage::SendingInfo);
 
@@ -537,27 +683,43 @@ fn cancellation_and_parking_at_every_stage_never_turn_green() {
     for stop in [Event::Cancel, Event::Park] {
         for stage_index in 0..7 {
             let mut session = Session::new();
-            session.start(EPOCH, 100).unwrap();
-            for event in [
-                Event::Connected,
-                Event::Discovered,
-                Event::ParametersReady,
-                Event::ChannelOpened,
+            assert_eq!(
+                session.start(EPOCH, 100),
+                Ok(Stage::Connecting),
+                "start identity attempt"
+            );
+            for &(event, stage) in [
+                (Event::Connected, Stage::Discovering),
+                (Event::Discovered, Stage::TransportParameters),
+                (Event::ParametersReady, Stage::OpeningCoc),
+                (Event::ChannelOpened, Stage::SendingInfo),
             ]
             .iter()
             .take(stage_index.min(4))
             {
-                session.event(EPOCH, 101, *event).unwrap();
+                assert_eq!(session.event(EPOCH, 101, event), Ok(stage), "setup stage");
             }
             if stage_index >= 5 {
-                session.take_request(EPOCH, 102).unwrap();
-                session.event(EPOCH, 103, Event::InfoSent).unwrap();
+                check_info_request(&mut session, 102);
+                assert_eq!(
+                    session.event(EPOCH, 103, Event::InfoSent),
+                    Ok(Stage::AwaitingInfo),
+                    "identity transition"
+                );
             }
             if stage_index >= 6 {
-                session.receive(EPOCH, 104, &frame(0x91, b"A\nB\nC\nD\nE")).unwrap();
+                assert_eq!(
+                    session.receive(EPOCH, 104, &frame(0x91, b"A\nB\nC\nD\nE")),
+                    Ok(DecodeStatus::Complete),
+                    "INFO receive progress"
+                );
             }
             let original_stage = session.stage();
-            session.event(EPOCH, 105, stop).unwrap();
+            assert_eq!(
+                session.event(EPOCH, 105, stop),
+                Ok(Stage::Closing),
+                "identity transition"
+            );
             let fault = session.fault().unwrap();
             assert_eq!(fault.stage, original_stage);
             assert_eq!(
@@ -574,9 +736,11 @@ fn cancellation_and_parking_at_every_stage_never_turn_green() {
                 Err(Rejected::Faulted)
             );
             assert_eq!(session.take_request(EPOCH, 106).unwrap_err(), Rejected::Faulted);
-            session
-                .event(EPOCH, 107, Event::CleanupComplete(CleanupResult::Clean))
-                .unwrap();
+            assert_eq!(
+                session.event(EPOCH, 107, Event::CleanupComplete(CleanupResult::Clean)),
+                Ok(Stage::Finished),
+                "identity transition"
+            );
             assert_eq!(session.outcome(), Some(Outcome::Failed(fault)));
         }
     }
@@ -586,18 +750,28 @@ fn cancellation_and_parking_at_every_stage_never_turn_green() {
 #[test]
 fn transport_failure_and_cleanup_failure_remain_separate() {
     let mut session = awaiting();
-    session.receive(EPOCH, 107, b"\x1f\x91\0\x09A").unwrap();
+    assert_eq!(
+        session.receive(EPOCH, 107, b"\x1f\x91\0\x09A"),
+        Ok(DecodeStatus::NeedMore),
+        "INFO receive progress"
+    );
     let error = TransportFault {
         domain: TransportDomain::Hci,
         code: Some(0x08),
         partial_send: false,
     };
-    session.event(EPOCH, 108, Event::TransportFailed(error)).unwrap();
+    assert_eq!(
+        session.event(EPOCH, 108, Event::TransportFailed(error)),
+        Ok(Stage::Closing),
+        "identity transition"
+    );
     let fault = session.fault().unwrap();
     assert_eq!(fault.reason, Reason::Transport(error));
-    session
-        .event(EPOCH, 109, Event::CleanupComplete(CleanupResult::Failed))
-        .unwrap();
+    assert_eq!(
+        session.event(EPOCH, 109, Event::CleanupComplete(CleanupResult::Failed)),
+        Ok(Stage::Finished),
+        "identity transition"
+    );
     assert_eq!(session.cleanup(), CleanupOutcome::Failed);
     assert_eq!(session.outcome(), Some(Outcome::Failed(fault)));
     assert_eq!(session.decoder().raw(), b"\x1f\x91\0\x09A");
@@ -607,9 +781,11 @@ fn transport_failure_and_cleanup_failure_remain_separate() {
         maintenance: 0,
     };
     assert_eq!(session.start(next, 110), Err(Rejected::CleanupUnconfirmed));
-    session
-        .event(EPOCH, 111, Event::CleanupComplete(CleanupResult::Clean))
-        .unwrap();
+    assert_eq!(
+        session.event(EPOCH, 111, Event::CleanupComplete(CleanupResult::Clean)),
+        Ok(Stage::Finished),
+        "identity transition"
+    );
     assert_eq!(session.cleanup(), CleanupOutcome::Clean);
     assert_eq!(session.outcome(), Some(Outcome::Failed(fault)));
     assert_eq!(session.start(next, 112), Ok(Stage::Connecting));
@@ -620,24 +796,40 @@ fn transport_failure_and_cleanup_failure_remain_separate() {
 #[test]
 fn cleanup_timeout_is_terminal_but_late_cleanup_is_recorded() {
     let mut session = awaiting();
-    session.receive(EPOCH, 107, &frame(0x91, b"A\nB\nC\nD\nE")).unwrap();
+    assert_eq!(
+        session.receive(EPOCH, 107, &frame(0x91, b"A\nB\nC\nD\nE")),
+        Ok(DecodeStatus::Complete),
+        "INFO receive progress"
+    );
     assert_eq!(session.event(EPOCH, 5_107, Event::Tick), Err(Rejected::Faulted));
     assert_eq!(session.stage(), Stage::Finished);
     assert_eq!(session.cleanup(), CleanupOutcome::TimedOut);
     let fault = session.fault().unwrap();
     assert_eq!(fault.reason, Reason::CleanupTimedOut);
-    session
-        .event(EPOCH, 5_108, Event::CleanupComplete(CleanupResult::Clean))
-        .unwrap();
+    assert_eq!(
+        session.event(EPOCH, 5_108, Event::CleanupComplete(CleanupResult::Clean)),
+        Ok(Stage::Finished),
+        "identity transition"
+    );
     assert_eq!(session.outcome(), Some(Outcome::Failed(fault)));
 
     let mut session = awaiting();
-    session.event(EPOCH, 107, Event::Cancel).unwrap();
-    session.event(EPOCH, 4_000, Event::Park).unwrap();
+    assert_eq!(
+        session.event(EPOCH, 107, Event::Cancel),
+        Ok(Stage::Closing),
+        "identity transition"
+    );
+    assert_eq!(
+        session.event(EPOCH, 4_000, Event::Park),
+        Ok(Stage::Closing),
+        "identity transition"
+    );
     assert_eq!(session.deadline_ms(), Some(5_107));
-    session
-        .event(EPOCH, 5_107, Event::CleanupComplete(CleanupResult::Clean))
-        .unwrap();
+    assert_eq!(
+        session.event(EPOCH, 5_107, Event::CleanupComplete(CleanupResult::Clean)),
+        Ok(Stage::Finished),
+        "identity transition"
+    );
     assert_eq!(session.fault().unwrap().reason, Reason::Cancelled);
     assert_eq!(session.cleanup(), CleanupOutcome::Clean);
 }
@@ -649,9 +841,11 @@ fn backwards_time_and_overflow_prevent_success() {
     assert_eq!(session.event(EPOCH, 105, Event::Tick), Err(Rejected::Faulted));
     assert_eq!(session.fault().unwrap().reason, Reason::TimeReversed);
     assert_eq!(session.deadline_ms(), Some(5_106));
-    session
-        .event(EPOCH, 107, Event::CleanupComplete(CleanupResult::Clean))
-        .unwrap();
+    assert_eq!(
+        session.event(EPOCH, 107, Event::CleanupComplete(CleanupResult::Clean)),
+        Ok(Stage::Finished),
+        "identity transition"
+    );
     assert!(matches!(session.outcome(), Some(Outcome::Failed(_))));
     let mut session = Session::new();
     assert_eq!(session.start(EPOCH, u64::MAX), Err(Rejected::Faulted));
@@ -679,17 +873,27 @@ fn stale_events_and_epoch_reuse_are_rejected_without_mutation() {
     assert_eq!(session.deadline_ms(), Some(2_106));
     assert_eq!(session.fault(), None);
     assert!(session.decoder().raw().is_empty());
-    session.event(EPOCH, 107, Event::Cancel).unwrap();
-    session
-        .event(EPOCH, 108, Event::CleanupComplete(CleanupResult::Clean))
-        .unwrap();
+    assert_eq!(
+        session.event(EPOCH, 107, Event::Cancel),
+        Ok(Stage::Closing),
+        "identity transition"
+    );
+    assert_eq!(
+        session.event(EPOCH, 108, Event::CleanupComplete(CleanupResult::Clean)),
+        Ok(Stage::Finished),
+        "identity transition"
+    );
     assert_eq!(session.start(EPOCH, 109), Err(Rejected::InvalidEpoch));
     let next = Epoch {
         connection: 2,
         operation: 2,
         maintenance: 1,
     };
-    session.start(next, 110).unwrap();
+    assert_eq!(
+        session.start(next, 110),
+        Ok(Stage::Connecting),
+        "start identity attempt"
+    );
     assert_eq!(session.event(EPOCH, 111, Event::Connected), Err(Rejected::StaleEpoch));
     assert_eq!(session.epoch(), Some(next));
     assert_eq!(session.stage(), Stage::Connecting);
@@ -705,7 +909,11 @@ fn invalid_events_empty_sdu_and_eof_have_explicit_failures() {
     assert_eq!(session.receive(EPOCH, 107, b""), Err(Rejected::Faulted));
     assert_eq!(session.fault().unwrap().reason, Reason::UnexpectedEmptySdu);
     let mut session = awaiting();
-    session.receive(EPOCH, 107, b"\x1f\x91").unwrap();
+    assert_eq!(
+        session.receive(EPOCH, 107, b"\x1f\x91"),
+        Ok(DecodeStatus::NeedMore),
+        "INFO receive progress"
+    );
     assert_eq!(session.event(EPOCH, 108, Event::Eof), Err(Rejected::Faulted));
     assert_eq!(
         session.fault().unwrap().reason,
@@ -714,17 +922,27 @@ fn invalid_events_empty_sdu_and_eof_have_explicit_failures() {
     assert_eq!(session.decoder().raw(), b"\x1f\x91");
 }
 
-/// Reports actual native layouts for linked-image reviewers without asserting a host ABI on ARM.
+/// Retain the native ceilings measured with the pinned compiler on x86-64 Windows.
+/// Smaller pointer widths may use less storage. These are not ARM image budgets.
+///
+/// # Panics
+///
+/// A larger decoder, identity view, owner, epoch, fault or INFO permit fails with
+/// the actual six byte counts so reviewers can identify the changed layout.
 #[test]
 fn report_fixed_storage_sizes() {
-    println!(
-        "FrameDecoder={} BorrowedIdentity={} Session={} Epoch={} Fault={} InfoRequest={}",
-        core::mem::size_of::<FrameDecoder>(),
-        core::mem::size_of::<dashboard_core::ble::canyonero::Identity<'_>>(),
-        core::mem::size_of::<Session>(),
-        core::mem::size_of::<Epoch>(),
-        core::mem::size_of::<dashboard_core::ble::canyonero::Fault>(),
-        core::mem::size_of::<dashboard_core::ble::canyonero::InfoRequest>()
+    let measured = [
+        size_of::<FrameDecoder>(),
+        size_of::<dashboard_core::ble::canyonero::Identity<'_>>(),
+        size_of::<Session>(),
+        size_of::<Epoch>(),
+        size_of::<dashboard_core::ble::canyonero::Fault>(),
+        size_of::<dashboard_core::ble::canyonero::InfoRequest>(),
+    ];
+    let limits = [272, 88, 344, 24, 16, 24];
+    assert!(
+        measured.into_iter().zip(limits).all(|(size, limit)| size <= limit),
+        "FrameDecoder, BorrowedIdentity, Session, Epoch, Fault, InfoRequest bytes {measured:?} exceed {limits:?}"
     );
 }
 
@@ -733,13 +951,37 @@ fn report_fixed_storage_sizes() {
 fn cleanup_deadline_overflow_finishes_without_confirmed_cleanup() {
     let mut session = Session::new();
     let start = u64::MAX - 45_000;
-    session.start(EPOCH, start).unwrap();
-    session.event(EPOCH, u64::MAX - 40_000, Event::Connected).unwrap();
-    session.event(EPOCH, u64::MAX - 15_000, Event::Discovered).unwrap();
-    session.event(EPOCH, u64::MAX - 6_000, Event::ParametersReady).unwrap();
-    session.event(EPOCH, u64::MAX - 4_000, Event::ChannelOpened).unwrap();
-    session.take_request(EPOCH, u64::MAX - 4_000).unwrap();
-    session.event(EPOCH, u64::MAX - 4_000, Event::InfoSent).unwrap();
+    assert_eq!(
+        session.start(EPOCH, start),
+        Ok(Stage::Connecting),
+        "start identity attempt"
+    );
+    assert_eq!(
+        session.event(EPOCH, u64::MAX - 40_000, Event::Connected),
+        Ok(Stage::Discovering),
+        "identity transition"
+    );
+    assert_eq!(
+        session.event(EPOCH, u64::MAX - 15_000, Event::Discovered),
+        Ok(Stage::TransportParameters),
+        "identity transition"
+    );
+    assert_eq!(
+        session.event(EPOCH, u64::MAX - 6_000, Event::ParametersReady),
+        Ok(Stage::OpeningCoc),
+        "identity transition"
+    );
+    assert_eq!(
+        session.event(EPOCH, u64::MAX - 4_000, Event::ChannelOpened),
+        Ok(Stage::SendingInfo),
+        "identity transition"
+    );
+    check_info_request(&mut session, u64::MAX - 4_000);
+    assert_eq!(
+        session.event(EPOCH, u64::MAX - 4_000, Event::InfoSent),
+        Ok(Stage::AwaitingInfo),
+        "identity transition"
+    );
     assert_eq!(
         session.receive(EPOCH, u64::MAX - 3_999, &frame(0x91, b"A\nB\nC\nD\nE")),
         Err(Rejected::Faulted)

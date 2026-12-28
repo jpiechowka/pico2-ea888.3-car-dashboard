@@ -109,8 +109,15 @@ fn warnings_faults_and_recovery() {
     let mut s = Startup::new(p, 0);
     s.advance(p, 1, true, false);
     assert_eq!(s.exit(), Some(Exit::Fault));
-    assert!(core::mem::size_of::<Startup>() <= 96);
+    assert!(size_of::<Startup>() <= 96);
 }
+/// Require `batch` to contain no navigation, recovery or startup skip during debounce or release.
+fn assert_quiet(batch: &dashboard_core::controls::ControlBatch) {
+    assert!(batch.actions.is_empty());
+    assert!(batch.recovery.is_none());
+    assert!(!batch.startup_skip);
+}
+
 #[test]
 /// Checks every procedural theme round-trip and rejection of short/reserved/out-of-range profile data.
 fn profiles_are_exact_and_bounded() {
@@ -186,18 +193,18 @@ fn startup_taps_include_unmapped_buttons_and_cancel_held_release() {
     let mut map = ControlMap::default();
     map.screens[0].buttons[0].tap = ControlAction::None;
     let mut g = ControlGestures::new();
-    g.update_startup(&map, ControlPage::Dashboard, [false; 4], 0);
-    g.update_startup(&map, ControlPage::Dashboard, [true, false, false, false], 10);
-    g.update_startup(&map, ControlPage::Dashboard, [true, false, false, false], 60);
-    g.update_startup(&map, ControlPage::Dashboard, [false; 4], 80);
+    assert_quiet(&g.update_startup(&map, ControlPage::Dashboard, [false; 4], 0));
+    assert_quiet(&g.update_startup(&map, ControlPage::Dashboard, [true, false, false, false], 10));
+    assert_quiet(&g.update_startup(&map, ControlPage::Dashboard, [true, false, false, false], 60));
+    assert_quiet(&g.update_startup(&map, ControlPage::Dashboard, [false; 4], 80));
     assert!(
         g.update_startup(&map, ControlPage::Dashboard, [false; 4], 130)
             .startup_skip
     );
-    g.update_startup(&map, ControlPage::Dashboard, [true, false, false, false], 200);
+    assert_quiet(&g.update_startup(&map, ControlPage::Dashboard, [true, false, false, false], 200));
     g.suppress_held();
-    g.update(&map, ControlPage::Dashboard, [true, false, false, false], 250);
-    g.update(&map, ControlPage::Dashboard, [false; 4], 280);
+    assert_quiet(&g.update(&map, ControlPage::Dashboard, [true, false, false, false], 250));
+    assert_quiet(&g.update(&map, ControlPage::Dashboard, [false; 4], 280));
     assert!(
         g.update(&map, ControlPage::Dashboard, [false; 4], 330)
             .actions
@@ -213,16 +220,16 @@ fn boot_held_y_never_recovers_until_a_fresh_press() {
     let map = ControlMap::default();
     let mut g = ControlGestures::new();
     let y = [false, false, false, true];
-    g.update_startup(&map, ControlPage::Dashboard, y, 0);
+    assert_quiet(&g.update_startup(&map, ControlPage::Dashboard, y, 0));
     let held = g.update_startup(&map, ControlPage::Dashboard, y, 5000);
     assert!(held.recovery.is_none() && !held.startup_skip);
-    g.update_startup(&map, ControlPage::Dashboard, [false; 4], 5100);
+    assert_quiet(&g.update_startup(&map, ControlPage::Dashboard, [false; 4], 5100));
     assert!(
         !g.update_startup(&map, ControlPage::Dashboard, [false; 4], 5150)
             .startup_skip
     );
-    g.update_startup(&map, ControlPage::Dashboard, y, 5200);
-    g.update_startup(&map, ControlPage::Dashboard, y, 5250);
+    assert_quiet(&g.update_startup(&map, ControlPage::Dashboard, y, 5200));
+    assert_quiet(&g.update_startup(&map, ControlPage::Dashboard, y, 5250));
     assert!(
         g.update_startup(&map, ControlPage::Dashboard, y, 7199)
             .recovery
@@ -238,7 +245,7 @@ fn boot_held_y_never_recovers_until_a_fresh_press() {
             .recovery
             .is_none()
     );
-    g.update(&map, ControlPage::Dashboard, [false; 4], 7400);
+    assert_quiet(&g.update(&map, ControlPage::Dashboard, [false; 4], 7400));
     assert!(
         g.update(&map, ControlPage::Dashboard, [false; 4], 7450)
             .actions

@@ -730,7 +730,7 @@ impl Session {
                         }
                         return Ok(Event::Pending);
                     }
-                    Ok(Reply::Negative(code)) => ReadStatus::Negative(code),
+                    Ok(Reply::Negative(&code)) => ReadStatus::Negative(code),
                     Ok(Reply::Positive { .. }) if id == ReadId::ActiveSession && payload != [0x62, 0xF1, 0x86, 1] => {
                         ReadStatus::SessionNotDefault
                     }

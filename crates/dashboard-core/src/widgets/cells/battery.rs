@@ -31,7 +31,7 @@ pub fn draw_batt_cell<D>(
 ) where
     D: DrawTarget<Color = Rgb565, Error = Infallible>,
 {
-    let text = crate::widgets::cell_text::battery(voltage, min_voltage, max_voltage);
+    let text = crate::widgets::cell_text::battery(voltage, min_voltage, max_voltage).0;
     draw_cell_background(display, x, y, w, h, bg_color);
 
     let base_text = label_color_for_bg(bg_color);

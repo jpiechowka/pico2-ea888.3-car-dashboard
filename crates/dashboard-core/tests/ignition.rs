@@ -83,7 +83,7 @@ fn cylinders_expire_independently_and_reset_does_not_refresh() {
             .to_bits(),
         (-0.0_f32).to_bits()
     );
-    owner.reset_statistics(1);
+    assert!(owner.reset_statistics(1));
     assert_eq!(owner.snapshot().ignition, before.ignition);
     owner
         .ingest_ignition(sample(Cylinder::Four, -7.0, 502, 2), 502)
@@ -199,7 +199,7 @@ fn rejection_is_atomic_and_status_time_blocks_old_recovery() {
 #[test]
 fn clock_reversal_is_sticky_until_new_sample() {
     let mut owner = AcquisitionModel::demo();
-    owner.ingest_ignition_demo([-1.0; 4], 100);
+    assert!(owner.ingest_ignition_demo([-1.0; 4], 100));
     owner.tick(200);
     owner.tick(99);
     let invalid = owner.snapshot();
@@ -240,14 +240,14 @@ fn full_timestamp_range_and_memory_caps_are_preserved() {
         owner.snapshot().ignition.quality_at(Cylinder::Four, u64::MAX - 1),
         Quality::InvalidPayload
     );
-    assert!(core::mem::size_of::<IgnitionSnapshot>() <= 128);
-    assert!(core::mem::size_of::<DashboardSnapshot>() <= 4160);
-    assert!(core::mem::size_of::<AcquisitionModel<'_>>() <= 16384);
+    assert!(size_of::<IgnitionSnapshot>() <= 128);
+    assert!(size_of::<DashboardSnapshot>() <= 4160);
+    assert!(size_of::<AcquisitionModel<&dashboard_config::ValidatedConfig>>() <= 16384);
     println!(
         "IgnitionSnapshot={} DashboardSnapshot={} AcquisitionModel={}",
-        core::mem::size_of::<IgnitionSnapshot>(),
-        core::mem::size_of::<DashboardSnapshot>(),
-        core::mem::size_of::<AcquisitionModel<'_>>()
+        size_of::<IgnitionSnapshot>(),
+        size_of::<DashboardSnapshot>(),
+        size_of::<AcquisitionModel<&dashboard_config::ValidatedConfig>>()
     );
 }
 
@@ -280,7 +280,7 @@ fn batch_preflights_all_required_cylinder_sequences() {
 #[test]
 fn vehicle_replacement_clears_group_and_rejects_old_owner_publications() {
     let mut demo = AcquisitionModel::demo();
-    demo.ingest_ignition_demo([0.0, -2.5, 1.0, -0.1], 10);
+    assert!(demo.ingest_ignition_demo([0.0, -2.5, 1.0, -0.1], 10));
     let old = demo.snapshot();
     let mut displayed = old;
     let vehicle = AcquisitionModel::new().snapshot();
@@ -341,8 +341,8 @@ fn mixed_config_keeps_disabled_group_slots_and_scalar_peaks() {
     let config = validate(config).unwrap();
     let mut owner = AcquisitionModel::demo_configured(&config);
     for at in [0, 100] {
-        owner.ingest_batch([2.0, 90.0, 95.0, 80.0, 30.0, 700.0, 13.8, 1.0], at);
-        owner.ingest_ignition_demo([-6.0; 4], at);
+        assert!(owner.ingest_batch([2.0, 90.0, 95.0, 80.0, 30.0, 700.0, 13.8, 1.0], at));
+        assert!(owner.ingest_ignition_demo([-6.0; 4], at));
         owner.tick(at);
     }
     let snapshot = owner.snapshot();
@@ -356,7 +356,7 @@ fn mixed_config_keeps_disabled_group_slots_and_scalar_peaks() {
             assert_eq!(snapshot.peak_at(rule, 100), Some(2.0));
         }
     }
-    owner.mark_ignition_fault(Cylinder::One, Quality::InvalidPayload, 101);
+    assert!(owner.mark_ignition_fault(Cylinder::One, Quality::InvalidPayload, 101));
     assert_eq!(owner.snapshot().peaks(), snapshot.peaks());
 }
 
@@ -368,14 +368,14 @@ fn concurrent_group_publications_are_coherent_and_eventually_latest() {
     let watch = Watch::<CriticalSectionRawMutex, DashboardSnapshot, 1>::new();
     let mut receiver = watch.receiver().unwrap();
     std::thread::scope(|scope| {
-        scope.spawn(|| {
+        let producer = scope.spawn(|| {
             let mut owner = AcquisitionModel::demo();
             for sequence in 1..=1_000u64 {
                 let magnitude = (sequence % 100) as f32;
-                owner.ingest_ignition_demo(
+                assert!(owner.ingest_ignition_demo(
                     [magnitude, -magnitude, magnitude + 1.0, -magnitude - 1.0],
                     sequence * 10,
-                );
+                ));
                 watch.sender().send(owner.snapshot());
             }
         });
@@ -405,6 +405,7 @@ fn concurrent_group_publications_are_coherent_and_eventually_latest() {
                 std::thread::yield_now();
             }
         }
+        assert!(producer.join().is_ok(), "publisher panicked");
     });
 }
 

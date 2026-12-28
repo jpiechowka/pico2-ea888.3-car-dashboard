@@ -232,12 +232,12 @@ pub fn widget_text_with_value(
     let Some(channel) = widget.channel.scalar() else {
         return crate::widgets::ignition::text(widget, snapshot, now);
     };
-    let mut text = core::array::from_fn(|_| heapless::String::new());
+    let CellText(mut text) = CellText::default();
     let id = SensorId::from_channel(channel);
     let Some(value) = current else {
         text[0] = crate::widgets::cell_text::label("--");
         text[5] = crate::widgets::cell_text::label(snapshot.quality(id, now).label());
-        return text;
+        return CellText(text);
     };
     let state = snapshot.sensor(id);
     let unit = Unit::resolve(widget.advanced.readout, psi);
@@ -286,7 +286,7 @@ pub fn widget_text_with_value(
             format_value(&mut text[4], value, unit, stoich, decimals, "MAX ", suffix);
         }
     }
-    text
+    CellText(text)
 }
 
 /// Returns an unscaled font fitting ASCII `text` within pixel `width` and
@@ -514,7 +514,7 @@ fn draw_widget_palette<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
         }
         y += 10;
     }
-    let mut text = scene.configured_text(slot).expect("validated visible widget");
+    let CellText(mut text) = scene.configured_text(slot).expect("validated visible widget");
     if !valid {
         text[5].clear();
         text[5] = crate::widgets::cell_text::label(quality.label());
@@ -522,13 +522,13 @@ fn draw_widget_palette<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
     let rows = text[1..].iter().filter(|s| !s.is_empty()).count() as i32;
     let bottom = i32::from(rect.y + rect.height) - 3;
     let graph = valid && widget.shows_graph();
-    let band_rows = if widget.capabilities().band_labels {
+    let band_rows = if widget.capabilities().band_labels() {
         widget.advanced.bands().len() as i32
     } else {
         0
     };
     let reference_row = i32::from(
-        widget.capabilities().markers && widget.advanced.reference_mode != dashboard_config::ReferenceMode::Off,
+        widget.capabilities().markers() && widget.advanced.reference_mode != dashboard_config::ReferenceMode::Off,
     );
     let legend_height = (band_rows + reference_row) * 8;
     let available = (bottom - y - rows * 10 - legend_height - if graph { 17 } else { 0 }).max(0) as u32;
@@ -921,7 +921,7 @@ fn draw_portrait_widget<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
             color
         })
     };
-    let mut text = scene.configured_text(slot).expect("validated visible widget");
+    let CellText(mut text) = scene.configured_text(slot).expect("validated visible widget");
     if !valid {
         text[5].clear();
         text[5] = crate::widgets::cell_text::label(scene.quality(slot).label());
@@ -931,9 +931,10 @@ fn draw_portrait_widget<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
     } else {
         1 + u32::from(indication.unavailable)
     };
-    let references =
-        u32::from(widget.capabilities().markers && decorations.reference_mode != dashboard_config::ReferenceMode::Off);
-    let bands = if widget.capabilities().band_labels {
+    let references = u32::from(
+        widget.capabilities().markers() && decorations.reference_mode != dashboard_config::ReferenceMode::Off,
+    );
+    let bands = if widget.capabilities().band_labels() {
         decorations.bands().len() as u32
     } else {
         0

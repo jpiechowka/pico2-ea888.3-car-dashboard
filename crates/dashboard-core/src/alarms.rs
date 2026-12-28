@@ -565,18 +565,15 @@ pub struct AlarmEngine {
     states: [State; 8],
     /// Last published raw statuses and expiry deadlines.
     alerts: Alerts,
-    /// Greatest admitted evaluation clock in milliseconds.
-    last_ms: u64,
     /// Whether at least one rule exists; permits cheap no-policy acquisition path.
     enabled: bool,
 }
 impl AlarmEngine {
-    /// Empty constant state used by the construction-only legacy Vehicle base.
-    pub(crate) const DISABLED: Self = Self {
+    /// Empty legacy engine with no active policy.
+    const DISABLED: Self = Self {
         rules: [None; 8],
         states: [State::EMPTY; 8],
         alerts: Alerts::DISABLED,
-        last_ms: 0,
         enabled: false,
     };
 
@@ -590,27 +587,17 @@ impl AlarmEngine {
         }
         Ok(Self {
             rules,
-            states: [State::default(); 8],
             alerts: Alerts {
-                states: rules.map(|rule| {
-                    if rule.is_some() {
-                        Status::Unavailable
-                    } else {
-                        Status::Disabled
-                    }
-                }),
+                states: rules.map(initial_status),
                 ..Alerts::DISABLED
             },
-            last_ms: 0,
             enabled: rules.iter().any(Option::is_some),
+            ..Self::DISABLED
         })
     }
 
     /// Returns raw published alerts; readers must qualify their expiry at display time.
     pub const fn snapshot(&self) -> Alerts { self.alerts }
-
-    /// Returns whether any rule exists, not whether current measurements qualify it.
-    pub(crate) const fn enabled(&self) -> bool { self.enabled }
 
     /// Returns the canonical policy value for `rule` from qualified `samples` at
     /// `now` milliseconds and optional `context`, or `None` on admission failure.
@@ -683,81 +670,125 @@ impl AlarmEngine {
         self.update_inputs(&input, contexts, now)
     }
 
-    /// Evaluates already-qualified `samples` and verified `contexts` at monotonic
-    /// `now` milliseconds, returning alerts. Clock reversal consumes qualifying
-    /// identities and invalidates raw states while retaining the greatest clock;
-    /// otherwise distinct measurements drive hysteresis/dwell and expiry.
-    pub(crate) fn update_inputs(
+    /// Return the alerts after evaluating qualified `samples` and matching `contexts` at `now` ms.
+    /// Reversals invalidate dwell without rolling the publication clock backwards.
+    fn update_inputs(
         &mut self,
         samples: &Inputs<'_>,
         contexts: &[Option<Context>; 8],
         now: u64,
     ) -> Alerts {
-        if now < self.last_ms {
-            for (i, state) in self.states.iter_mut().enumerate() {
-                if let Some(rule) = self.rules[i] {
-                    state.consume(rule, samples, now);
-                }
-                state.invalidate();
-                self.alerts.states[i] = if self.rules[i].is_some() {
-                    Status::Unavailable
-                } else {
-                    Status::Disabled
-                };
-            }
-            return self.alerts;
-        }
-        self.last_ms = now;
-        self.alerts.evaluated_at = now;
-        for (i, rule) in self.rules.iter().enumerate() {
-            if let Some(rule) = rule {
-                self.alerts.states[i] = self.states[i].advance(
-                    *rule,
-                    samples,
-                    contexts[rule.sensor as usize],
-                    now,
-                    &mut self.alerts.expires[i],
-                );
-            }
-        }
+        evaluate_channels(
+            &self.rules,
+            self.states.iter_mut(),
+            &mut self.alerts,
+            samples,
+            contexts,
+            now,
+        );
         self.alerts
     }
 }
 
-/// Synthetic UI exercise only. These values are not vehicle recommendations.
-/// Engine oil and transmission oil deliberately have separate policy entries.
-/// Returns source-Demo rules with 1000 ms on/500 ms off dwell; boost is disabled.
-/// Panics if these fixed fixtures cease satisfying rule construction invariants.
-pub fn demo_rules() -> [Option<Rule>; 8] {
-    use SensorId::*;
-    let mut rules = [None; 8];
-    for (id, limit) in [
-        (Water, Limit::High { on: 110.0, off: 105.0 }),
-        (Oil, Limit::High { on: 130.0, off: 125.0 }),
-        (Dsg, Limit::High { on: 120.0, off: 115.0 }),
-        (Iat, Limit::High { on: 60.0, off: 55.0 }),
-        (
-            Egt,
-            Limit::High {
-                on: 1050.0,
-                off: 1000.0,
-            },
-        ),
-        (Battery, Limit::Low { on: 11.5, off: 12.0 }),
-        (
-            Lambda,
-            Limit::LambdaDeviation {
-                on: 0.15,
-                off: 0.05,
-                min_load: 60.0,
-            },
-        ),
-    ] {
-        rules[id as usize] =
-            Some(Rule::new(id, Source::Demo, limit, 1000, 500, "synthetic UI fixture").expect("invalid demo rule"));
+/// Return unavailable until the first sample if `rule` is present, otherwise disabled.
+const fn initial_status(rule: Option<Rule>) -> Status {
+    if rule.is_some() {
+        Status::Unavailable
+    } else {
+        Status::Disabled
     }
-    rules
 }
+
+/// Advance the eight canonical `states` with their slot-validated `rules`, qualified
+/// `samples` and matching `contexts`. At a reversed `now` (ms), consume new sample
+/// identities but retain prior deadlines and the highest clock in `alerts`.
+/// The standalone engine and the acquisition bank use exactly the same transition.
+fn evaluate_channels<'a>(
+    rules: &[Option<Rule>; 8],
+    states: impl Iterator<Item = &'a mut State>,
+    alerts: &mut Alerts,
+    samples: &Inputs<'_>,
+    contexts: &[Option<Context>; 8],
+    now: u64,
+) {
+    let reversed = now < alerts.evaluated_at;
+    alerts.evaluated_at = alerts.evaluated_at.max(now);
+    let inputs = rules.iter().zip(states).zip(contexts);
+    let outputs = alerts.states.iter_mut().zip(&mut alerts.expires);
+    for (((&rule, state), &context), (status, expires)) in inputs.zip(outputs) {
+        if reversed {
+            if let Some(active) = rule {
+                state.consume(active, samples, now);
+            }
+            state.invalidate();
+            *status = initial_status(rule);
+        } else if let Some(active) = rule {
+            *status = state.advance(active, samples, context, now, expires);
+        }
+    }
+}
+
+/// Return a synthetic rule for `sensor` with the supplied `limit`. The fixture test
+/// revalidates every entry using the external rule admission path.
+const fn synthetic(
+    sensor: SensorId,
+    limit: Limit,
+) -> Rule {
+    Rule {
+        sensor,
+        source: Source::Demo,
+        limit,
+        on_ms: 1000,
+        off_ms: 500,
+        reference: "synthetic UI fixture",
+    }
+}
+
+// Immutable rules live once in flash. Only the raw dwell state is needed in RAM.
+/// Synthetic fixtures in canonical channel order, with boost disabled.
+static DEMO_RULES: [Option<Rule>; 8] = [
+    None,
+    Some(synthetic(SensorId::Oil, Limit::High { on: 130.0, off: 125.0 })),
+    Some(synthetic(SensorId::Water, Limit::High { on: 110.0, off: 105.0 })),
+    Some(synthetic(SensorId::Dsg, Limit::High { on: 120.0, off: 115.0 })),
+    Some(synthetic(SensorId::Iat, Limit::High { on: 60.0, off: 55.0 })),
+    Some(synthetic(
+        SensorId::Egt,
+        Limit::High {
+            on: 1050.0,
+            off: 1000.0,
+        },
+    )),
+    Some(synthetic(SensorId::Battery, Limit::Low { on: 11.5, off: 12.0 })),
+    Some(synthetic(
+        SensorId::Lambda,
+        Limit::LambdaDeviation {
+            on: 0.15,
+            off: 0.05,
+            min_load: 60.0,
+        },
+    )),
+];
+
+/// Returns independent synthetic channels with 1,000 ms on and 500 ms off
+/// dwell. These fixtures exercise the UI and have no vehicle authority.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::alarms::{AlarmEngine, Status, demo_rules};
+/// use dashboard_core::samples::SensorId;
+///
+/// let pending = AlarmEngine::new(demo_rules()).map(|engine| {
+///     let alerts = engine.snapshot();
+///     (
+///         alerts.status(SensorId::Boost),
+///         alerts.status(SensorId::Water),
+///     )
+/// });
+/// assert_eq!(pending, Ok((Status::Disabled, Status::Unavailable)));
+/// ```
+pub fn demo_rules() -> [Option<Rule>; 8] { DEMO_RULES }
 
 /// Returns synthetic running/warm/load80/target1 context bound to `samples` only
 /// for Demo source/mode entries with receive times; other channels return `None`.
@@ -794,6 +825,23 @@ pub(crate) fn demo_contexts_for(
 /// Regression for constant construction state matching the original constructors.
 mod construction_tests {
     use super::*;
+
+    /// Require every fixed fixture to pass normal admission in its canonical
+    /// slot. Boost alone is disabled and no rule accepts vehicle data.
+    #[test]
+    fn synthetic_bank_is_valid_in_channel_order() {
+        for (sensor, rule) in SensorId::ALL.into_iter().zip(&DEMO_RULES) {
+            let Some(rule) = rule else {
+                assert_eq!(sensor, SensorId::Boost);
+                continue;
+            };
+            assert_ne!(sensor, SensorId::Boost);
+            assert_eq!(rule.sensor, sensor);
+            assert_eq!(rule.source, Source::Demo);
+            assert_eq!((rule.on_ms, rule.off_ms), (1000, 500));
+            assert!(Rule::new(sensor, rule.source, rule.limit, rule.on_ms, rule.off_ms, rule.reference).is_ok());
+        }
+    }
     /// Returns unit after comparing constant/default empty state and disabled
     /// engine fields; panics if construction optimization changes runtime initialization.
     #[test]
@@ -809,7 +857,7 @@ mod construction_tests {
         for engine in [original, AlarmEngine::DISABLED] {
             assert!(engine.rules.iter().all(Option::is_none));
             assert_eq!(engine.alerts, Alerts::DISABLED);
-            assert_eq!(engine.last_ms, 0);
+            assert_eq!(engine.alerts.evaluated_at, 0);
             assert!(!engine.enabled);
             for state in engine.states {
                 assert_eq!(
@@ -835,7 +883,7 @@ impl core::fmt::Debug for AlarmEngine {
         formatter
             .debug_struct("AlarmEngine")
             .field("enabled", &self.enabled)
-            .field("last_ms", &self.last_ms)
+            .field("last_ms", &self.alerts.evaluated_at)
             .finish_non_exhaustive()
     }
 }

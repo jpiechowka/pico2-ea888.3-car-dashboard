@@ -45,55 +45,116 @@ impl FpsMode {
         match self {
             Self::Off => "",
             Self::Instant => " FPS",
-            Self::Average => " AVG",
-            Self::Combined => " AVG",
+            Self::Average | Self::Combined => " AVG",
         }
     }
 }
 
-use core::fmt::Write;
+use core::fmt::{self, Write};
+use core::ops::Deref;
 
 use heapless::String;
 
-/// Bounded visible header text; longest valid two-number representation fits16bytes.
-pub type FpsText = String<16>;
+use crate::widgets::cell_text::label;
 
-/// The cache and renderer use identical visible text, including tie rounding.
-/// Returns text for `mode` from software-rate `instant`/`average` in frames/second.
-/// Finite0..=9999 inputs round to zero decimals (negative zero normalized); invalid
-/// values independently become `--`. Off returns empty text; no physical scanout is implied.
+/// Visible software completion-rate label, at most 16 UTF-8 bytes.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::render::{FpsMode, FpsText, format_fps};
+///
+/// let label: FpsText = format_fps(FpsMode::Average, 0.0, 60.0);
+/// assert_eq!(label.as_str(), "60 AVG");
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[repr(transparent)]
+pub struct FpsText(
+    /// Complete text shared by the cache and painter.
+    String<16>,
+);
+
+impl Deref for FpsText {
+    /// Keep the bounded string available for read-only inspection.
+    type Target = String<16>;
+
+    /// Return a shared borrow of the formatted label without copying.
+    #[inline]
+    fn deref(&self) -> &Self::Target { &self.0 }
+}
+
+/// Format software completion rates `instant` and `average` in frames per second
+/// for `mode`.
+///
+/// Round finite rates in `0..=9999` to whole numbers and normalize
+/// negative zero. Invalid rates independently show `--`. Off returns empty text.
+/// The renderer and cache use identical labels. No physical scanout is implied.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::render::{FpsMode, format_fps};
+///
+/// let label = format_fps(FpsMode::Combined, f32::NAN, 59.9);
+/// assert_eq!(label.as_str(), "--/60 AVG");
+/// assert!(format_fps(FpsMode::Off, 60.0, 30.0).is_empty());
+/// ```
+#[must_use = "the returned label drives both header drawing and invalidation"]
+#[inline]
 pub fn format_fps(
     mode: FpsMode,
     instant: f32,
     average: f32,
 ) -> FpsText {
-    /// Appends rounded `fps` or `--` to `output`; caller's bounded two-value layout
-    /// guarantees capacity. Values outside finite0..=9999 are unavailable, not clipped.
-    fn value(
-        output: &mut FpsText,
-        fps: f32,
-    ) {
-        if fps.is_finite() && (0.0..=9_999.0).contains(&fps) {
-            let fps = if fps == 0.0 { 0.0 } else { fps };
-            let _ = write!(output, "{fps:.0}");
-        } else {
-            let _ = output.push_str("--");
-        }
+    let mut text = String::new();
+    if write_fps(&mut text, mode, instant, average).is_err() {
+        return FpsText(label("--"));
     }
-    let mut text = FpsText::new();
+    FpsText(text)
+}
+
+/// Append the selected `mode` label for `instant` and `average` frames per second
+/// to `output`. The longest supported label is 13 bytes (`9999/9999 AVG`).
+///
+/// # Errors
+///
+/// Return the first formatting or capacity error, leaving a potentially incomplete
+/// prefix. The caller must replace the entire label on failure.
+fn write_fps(
+    output: &mut impl Write,
+    mode: FpsMode,
+    instant: f32,
+    average: f32,
+) -> fmt::Result {
     match mode {
-        FpsMode::Off => {}
-        FpsMode::Instant => value(&mut text, instant),
-        FpsMode::Average => value(&mut text, average),
+        FpsMode::Off => return Ok(()),
+        FpsMode::Instant => write_rate(output, instant)?,
+        FpsMode::Average => write_rate(output, average)?,
         FpsMode::Combined => {
-            value(&mut text, instant);
-            let _ = text.push('/');
-            value(&mut text, average);
+            write_rate(output, instant)?;
+            output.write_char('/')?;
+            write_rate(output, average)?;
         }
     }
-    // Longest valid text: "9999/9999 AVG" (13 bytes).
-    let _ = text.push_str(mode.suffix());
-    text
+    output.write_str(mode.suffix())
+}
+
+/// Append a rounded completion rate in frames per second to `output`, using
+/// `--` when `fps` is outside the finite display range.
+///
+/// # Errors
+///
+/// Return writer failure, which may leave a partial number in the output.
+fn write_rate(
+    output: &mut impl Write,
+    fps: f32,
+) -> fmt::Result {
+    if (0.0..=9_999.0).contains(&fps) {
+        let normalized = if fps == 0.0 { 0.0 } else { fps };
+        write!(output, "{normalized:.0}")
+    } else {
+        output.write_str("--")
+    }
 }
 
 /// Logical cell count shared by landscape4x2 and portrait2x4 layouts.
@@ -222,7 +283,7 @@ impl Default for RenderState {
     fn default() -> Self { Self::new() }
 }
 
-impl core::fmt::Debug for RenderState {
+impl fmt::Debug for RenderState {
     /// Show initial repaint and clear state without walking widget caches.
     ///
     /// # Errors
@@ -231,13 +292,34 @@ impl core::fmt::Debug for RenderState {
     #[inline]
     fn fmt(
         &self,
-        formatter: &mut core::fmt::Formatter<'_>,
-    ) -> core::fmt::Result {
+        formatter: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
         formatter
             .debug_struct("RenderState")
             .field("first_frame", &self.first_frame)
             .field("display_cleared", &self.display_cleared)
             .field("prev_popup_kind", &self.prev_popup_kind)
             .finish_non_exhaustive()
+    }
+}
+
+/// Header text boundaries and the failure contract for bounded writers.
+#[cfg(test)]
+mod tests {
+    use heapless::String;
+
+    use super::{FpsMode, format_fps, write_fps};
+
+    /// Keep a full-width pair intact and reject a writer one byte too small.
+    #[test]
+    fn combined_label_keeps_each_rate_independent() {
+        let full = format_fps(FpsMode::Combined, 9_999.0, 9_999.0);
+        assert_eq!(full.as_str(), "9999/9999 AVG");
+        assert_eq!(format_fps(FpsMode::Combined, -0.0, f32::NAN).as_str(), "0/-- AVG");
+        let mut short = String::<12>::new();
+        assert_eq!(
+            write_fps(&mut short, FpsMode::Combined, 9_999.0, 9_999.0),
+            Err(core::fmt::Error)
+        );
     }
 }

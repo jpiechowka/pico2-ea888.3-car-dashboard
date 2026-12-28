@@ -13,7 +13,6 @@
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Poll-work and completion-rate regressions with deterministic synthetic clocks.
 use std::cell::Cell;
-use std::future::Future;
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
 
@@ -44,7 +43,7 @@ fn measuring_large_pinned_futures_does_not_duplicate_their_storage() {
             _: &mut Context<'_>,
         ) -> Poll<u8> {
             let this = self.as_ref().get_ref();
-            let address = this as *const Self as usize;
+            let address = core::ptr::from_ref(this).addr();
             let previous = this.address.replace(address);
             if previous == 0 {
                 Poll::Pending
@@ -63,7 +62,7 @@ fn measuring_large_pinned_futures_does_not_duplicate_their_storage() {
         || 0,
         |_, _| {},
     );
-    assert!(core::mem::size_of_val(&measured) <= core::mem::size_of::<LargeFuture>() + 32);
+    assert!(size_of_val(&measured) <= size_of::<LargeFuture>() + 32);
     let mut measured = pin!(measured);
     let mut cx = Context::from_waker(Waker::noop());
     assert_eq!(measured.as_mut().poll(&mut cx), Poll::Pending);

@@ -25,7 +25,7 @@ pub fn text(
     snapshot: &DashboardSnapshot,
     now_ms: u64,
 ) -> CellText {
-    let mut result: CellText = core::array::from_fn(|_| heapless::String::new());
+    let CellText(mut result) = CellText::default();
     let decimals = usize::from(widget.display.decimals.min(3));
     for cylinder in Cylinder::ALL {
         let value = snapshot.ignition.value_at(cylinder, snapshot.mode, now_ms);
@@ -75,7 +75,7 @@ pub fn text(
             DataMode::Vehicle => 'V',
         },
     );
-    result
+    CellText(result)
 }
 
 /// Append one ASCII `tag` to the retained comparison `key`. Current source and
@@ -397,7 +397,10 @@ mod tests {
 
     /// Returns worst-width values/quality labels plus empty metadata lanes.
     fn lanes() -> CellText {
-        ["RET −327.680°", "OK 327.670°", "LINK ERR", "INVALID", "", ""].map(|value| value.try_into().unwrap())
+        let values = ["RET −327.680°", "OK 327.670°", "LINK ERR", "INVALID", "", ""];
+        let text = CellText(values.map(crate::widgets::cell_text::label));
+        assert_eq!(text.each_ref().map(heapless::String::as_str), values);
+        text
     }
 
     /// Records visible heading/value row extents in each quadrant; rejects escapes.
@@ -558,7 +561,9 @@ mod tests {
             unavailable: true,
             blink: false,
         };
-        let lanes = ["LINK ERR", "LINK ERR", "LINK ERR", "LINK ERR", "", ""].map(|text| text.try_into().unwrap());
+        let values = ["LINK ERR", "LINK ERR", "LINK ERR", "LINK ERR", "", ""];
+        let lanes = CellText(values.map(crate::widgets::cell_text::label));
+        assert_eq!(lanes.each_ref().map(heapless::String::as_str), values);
         draw(&mut target, bounds, "IGN RETARD", colors, &lanes, &warning).unwrap();
         for rows in target.rows {
             let (first, last) = rows[1].unwrap();

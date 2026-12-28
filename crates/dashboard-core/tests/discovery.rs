@@ -155,7 +155,7 @@ fn click_freezes_selected_peer_and_back_invalidates_late_results() {
         revision: 1,
         report: report(2, ReportKind::Connectable, &[], 100),
     });
-    probe.input(Input::Rotate(1), 100);
+    assert!(probe.input(Input::Rotate(1), 100).is_none());
     let request = probe.input(Input::Click, 101).expect("click inspects");
     assert_eq!(
         request.action,
@@ -232,7 +232,10 @@ fn x_opens_a_fresh_advertisement_view_and_only_a_second_press_requests_gatt() {
         limited: false,
     });
     assert!(p.inspection.complete);
-    p.input(Input::Back, 13).unwrap();
+    assert_eq!(
+        p.input(Input::Back, 13).map(|request| request.action),
+        Some(Action::Scan(true))
+    );
     let fresh_view = p.input(Input::Details, 14).unwrap();
     assert_eq!(fresh_view.action, Action::Scan(false));
     assert_eq!(p.selected_device().unwrap().peer, peer);
@@ -253,9 +256,9 @@ fn huge_encoder_steps_are_bounded_and_pause_does_not_clear_evidence() {
     for id in 0..5 {
         probe.catalog.observe(report(id, ReportKind::Connectable, &[], 0));
     }
-    probe.input(Input::Rotate(i32::MAX), 1);
+    assert!(probe.input(Input::Rotate(i32::MAX), 1).is_none());
     assert_eq!(probe.selected, 4);
-    probe.input(Input::Rotate(i32::MIN), 1);
+    assert!(probe.input(Input::Rotate(i32::MIN), 1).is_none());
     assert_eq!(probe.selected, 0);
     assert_eq!(probe.input(Input::Back, 1).unwrap().action, Action::Scan(false));
     assert_eq!(probe.catalog.devices().len(), 5);
@@ -346,7 +349,10 @@ fn cancelled_inspection_cannot_publish_values_or_completion_after_recovery() {
     let mut probe = Probe::new();
     probe.catalog.observe(report(1, ReportKind::Connectable, &[], 10));
     let revision = probe.input(Input::Click, 10).unwrap().revision;
-    probe.input(Input::Recover, 11);
+    assert_eq!(
+        probe.input(Input::Recover, 11).map(|request| request.action),
+        Some(Action::Scan(true))
+    );
     for event in [
         Event::Item {
             revision,
@@ -449,16 +455,28 @@ fn deterministic_control_and_report_interleavings_keep_bounded_identity() {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
         match seed % 8 {
             0 => {
-                probe.input(Input::Rotate(seed as i32), now);
+                assert!(probe.input(Input::Rotate(seed as i32), now).is_none());
             }
             1 => {
-                probe.input(Input::Back, now);
+                assert!(matches!(
+                    probe.input(Input::Back, now),
+                    Some(Request {
+                        action: Action::Scan(_),
+                        ..
+                    })
+                ));
             }
             2 => {
-                probe.input(Input::Details, now);
+                if let Some(request) = probe.input(Input::Details, now) {
+                    assert!(matches!(request.action, Action::Inspect(_) | Action::Scan(false)));
+                    assert_eq!(request, probe.request);
+                }
             }
             3 => {
-                probe.input(Input::Recover, now);
+                assert_eq!(
+                    probe.input(Input::Recover, now).map(|request| request.action),
+                    Some(Action::Scan(true))
+                );
             }
             4 => {
                 let selected = probe.selected_device().map(|d| d.peer);

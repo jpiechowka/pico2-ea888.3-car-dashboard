@@ -1,9 +1,11 @@
 //! One owner for capability discovery, fair bounded polling and sample history.
 //! The caller supplies known-DLC frames from a qualified transport epoch.
+use core::ops::ControlFlow::{Break, Continue};
+
 use dashboard_config::{SourceResolution, ValidatedConfig, resolve_source};
 
 use super::CanFrame;
-use super::client::{Client, ClientError, Event, Failure, TxAction, TxToken};
+use super::client::{Client, Event, Failure, Response, TransactionError, TxAction, TxToken};
 use super::obd::{self, Capabilities, Decoded, Support};
 use super::request::Request;
 use crate::acquisition::{AcquisitionModel, DashboardSnapshot};
@@ -32,7 +34,7 @@ pub enum SessionError {
     /// Client error, including invalid address, stale completion or invalidated transport.
     Client(
         /// Original client classification.
-        ClientError,
+        TransactionError,
     ),
 }
 /// Saturating lifetime counts; valid response timings include positive and negative replies only.
@@ -148,7 +150,7 @@ pub struct Session<'a> {
     /// Current-epoch capability bitmaps, never inferred from timeout.
     capabilities: Capabilities,
     /// Shared last-good values, quality, histories and warning state bound to configuration.
-    model: AcquisitionModel<'a>,
+    model: AcquisitionModel<&'a ValidatedConfig>,
     /// Due time/backoff/discovery state in PIDS order.
     slots: [Slot; 7],
     /// First index for the next bounded round-robin scan.
@@ -182,7 +184,8 @@ impl PreparedSession {
         ecu: u16,
         epoch: u64,
     ) -> Result<Self, SessionError> {
-        let capabilities = Capabilities::new(ecu, epoch).map_err(|_| SessionError::Client(ClientError::Address))?;
+        let capabilities =
+            Capabilities::new(ecu, epoch).map_err(|_| SessionError::Client(TransactionError::Address))?;
         let client = Client::new(ecu - 8, ecu, epoch).map_err(SessionError::Client)?;
         Ok(Self { client, capabilities })
     }
@@ -398,7 +401,7 @@ impl<'a> Session<'a> {
             self.abandon(true);
             self.client.invalidate_transport();
             self.fault_all(Quality::TransportError, self.last_ms);
-            return Err(SessionError::Client(ClientError::Clock));
+            return Err(SessionError::Client(TransactionError::Clock));
         }
         self.last_ms = now;
         Ok(())
@@ -409,13 +412,13 @@ impl<'a> Session<'a> {
     /// `now`), in milliseconds; stale tokens and ordinary admission errors do not.
     fn client_result<T>(
         &mut self,
-        result: Result<T, ClientError>,
+        result: Result<T, TransactionError>,
         now: u64,
     ) -> Result<T, SessionError> {
         result.map_err(|error| {
             if matches!(
                 error,
-                ClientError::Clock | ClientError::Exhausted | ClientError::WireFault
+                TransactionError::Clock | TransactionError::Exhausted | TransactionError::WireFault
             ) {
                 self.last_ms = self.last_ms.max(now);
                 self.abandon(true);
@@ -453,7 +456,7 @@ impl<'a> Session<'a> {
     ) -> Result<(), SessionError> {
         // Reject an old boundary without advancing the current time or state.
         if epoch <= self.client.epoch() {
-            return Err(SessionError::Client(ClientError::Epoch));
+            return Err(SessionError::Client(TransactionError::Epoch));
         }
         self.clock(now)?;
         self.client.change_epoch(epoch, now).map_err(SessionError::Client)?;
@@ -540,10 +543,10 @@ impl<'a> Session<'a> {
         // Deadlines may retire a transaction, but tick has no TX owner.
         // Reject a future client change that would otherwise drop an unsent permit.
         if self.event(event, now).is_some() {
-            return self.client_result(Err(ClientError::WireFault), now);
+            return self.client_result(Err(TransactionError::WireFault), now);
         }
         if self.client.requires_new_epoch() {
-            return Err(SessionError::Client(ClientError::WireFault));
+            return Err(SessionError::Client(TransactionError::WireFault));
         }
         Ok(())
     }
@@ -601,7 +604,13 @@ impl<'a> Session<'a> {
         self.clock(now)?;
         let result = self.client.receive(frame, epoch, now);
         let event = self.client_result(result, now)?;
-        Ok(self.event(event, now))
+        match event {
+            Continue(event) => Ok(self.event(event, now)),
+            Break(response) => {
+                self.positive(&response, now);
+                Ok(None)
+            }
+        }
     }
 
     /// Accepts exact UART-idle `token` at monotonic `now` in milliseconds. Returns
@@ -682,8 +691,56 @@ impl<'a> Session<'a> {
         }
     }
 
+    /// Decodes a correlated positive `response` at monotonic `now` milliseconds. Only
+    /// scheduled OBD requests can update capabilities, samples and reply metrics.
+    fn positive(
+        &mut self,
+        response: &Response,
+        now: u64,
+    ) {
+        let Request::Obd(pid) = response.request else {
+            return;
+        };
+        let valid = match obd::decode(pid, response.bytes.as_slice()) {
+            Ok(Decoded::Quantity(value)) => {
+                self.model
+                    .ingest_sample(
+                        Sample {
+                            value,
+                            received_at_ms: response.received_at_ms,
+                            sequence: response.generation,
+                            source: Source::Obd { ecu: response.ecu, pid },
+                        },
+                        now,
+                    )
+                    .is_ok()
+            }
+            Ok(Decoded::Supported { base, bits }) => {
+                let valid = self
+                    .capabilities
+                    .record_page(response.ecu, response.epoch, base, bits)
+                    .is_ok();
+                if valid {
+                    for (channel_pid, id) in CHANNELS {
+                        if self.capabilities.supported(channel_pid) == Support::Unsupported {
+                            self.publish_fault(id, Quality::Unsupported, now);
+                        }
+                    }
+                }
+                valid
+            }
+            Err(_) => false,
+        };
+        self.finish(
+            response.request,
+            now,
+            (!valid).then_some(Quality::InvalidPayload),
+            if valid { Outcome::Positive } else { Outcome::Malformed },
+        );
+    }
+
     /// Applies client `event` at monotonic `now` in milliseconds. Returns only required
-    /// transmit work; terminal replies decode/admit canonical samples or bitmaps before
+    /// transmit work; negative and failed replies end the request,
     /// updating metrics, quality and schedules. No guessed PID/DID value is published.
     fn event(
         &mut self,
@@ -691,50 +748,9 @@ impl<'a> Session<'a> {
         now: u64,
     ) -> Option<TxAction> {
         match event {
-            Event::Transmit(tx) => return Some(tx),
+            Event::FlowControl(tx) | Event::Overflow(tx) => return Some(tx),
             Event::Ignored | Event::Pending => {}
-            Event::Positive(response) => {
-                let Request::Obd(pid) = response.request else {
-                    return None;
-                };
-                let valid = match obd::decode(pid, response.bytes.as_slice()) {
-                    Ok(Decoded::Quantity(value)) => {
-                        self.model
-                            .ingest_sample(
-                                Sample {
-                                    value,
-                                    received_at_ms: response.received_at_ms,
-                                    sequence: response.generation,
-                                    source: Source::Obd { ecu: response.ecu, pid },
-                                },
-                                now,
-                            )
-                            .is_ok()
-                    }
-                    Ok(Decoded::Supported { base, bits }) => {
-                        let valid = self
-                            .capabilities
-                            .record_page(response.ecu, response.epoch, base, bits)
-                            .is_ok();
-                        if valid {
-                            for (pid, id) in CHANNELS {
-                                if self.capabilities.supported(pid) == Support::Unsupported {
-                                    self.publish_fault(id, Quality::Unsupported, now);
-                                }
-                            }
-                        }
-                        valid
-                    }
-                    Err(_) => false,
-                };
-                self.finish(
-                    response.request,
-                    now,
-                    (!valid).then_some(Quality::InvalidPayload),
-                    if valid { Outcome::Positive } else { Outcome::Malformed },
-                );
-            }
-            Event::Negative { request, .. } => {
+            Event::Negative { request, nrc: _ } => {
                 self.finish(request, now, Some(Quality::Unknown), Outcome::Negative);
             }
             Event::Failed { request, reason } => {

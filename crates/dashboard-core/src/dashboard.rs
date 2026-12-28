@@ -5,6 +5,7 @@ use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 
 use crate::acquisition::DashboardSnapshot;
+use crate::alarms::Alerts;
 use crate::backlight::Brightness;
 use crate::config::{COL_WIDTH, HEADER_HEIGHT, ROW_HEIGHT};
 use crate::configured_scene::{self, Layout};
@@ -15,14 +16,46 @@ use crate::sensor_state::SensorSnapshot;
 use crate::thresholds::BOOST_EASTER_EGG_BAR;
 use crate::ui::BLACK;
 use crate::vehicle_status::VehicleStatus;
+use crate::view_state::{PopupText, WarningPage};
 use crate::widgets::cell_text::{self, CellText};
-use crate::widgets::*;
+use crate::widgets::{
+    SensorDisplayData,
+    draw_batt_cell,
+    draw_boost_cell,
+    draw_boost_unit_popup,
+    draw_brightness_popup,
+    draw_critical_popup,
+    draw_dividers,
+    draw_fps_toggle_popup,
+    draw_lambda_cell,
+    draw_reset_popup,
+    draw_status_header,
+    draw_temp_cell,
+    draw_view_popup,
+    draw_warning_page,
+    gauge,
+    ignition,
+    primitives,
+    temp_uses_medium_font,
+    value_text,
+};
 
 /// Legacy cell-to-SensorId index map: boost, lambda, battery, coolant, oil, DSG, IAT, EGT.
 pub const CELL_SENSORS: [usize; 8] = [0, 7, 6, 2, 1, 3, 4, 5];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-/// Immutable opaque popup content, captured together with the frame's presentation identity.
+/// Immutable popup content, captured together with the frame's presentation identity.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::dashboard::Overlay;
+/// use dashboard_core::samples::SensorId;
+///
+/// let warning = Overlay::Critical(SensorId::Water, false);
+/// assert_eq!(warning.warning_phase(), Some(false));
+/// assert_eq!(Overlay::Reset.warning_phase(), None);
+/// ```
 pub enum Overlay {
     /// Producer-confirmed statistics reset feedback.
     Reset,
@@ -48,48 +81,132 @@ pub enum Overlay {
         /// Captured blink phase, not evaluated by the renderer.
         bool,
     ),
-    /// Configured warning page with rule mask and status rows.
+    /// A single warning message, possibly shared by multiple cylinders.
+    SingleWarning(
+        /// Captured text, status, palette, page number and acknowledgment mask.
+        WarningPage<1>,
+    ),
+    /// Configured warning list with rule mask and status rows.
     Warnings(
         /// Immutable page content selected by the warning pager.
-        crate::view_state::WarningPage,
+        WarningPage,
     ),
     /// Named-view selection feedback.
     View(
         /// Bounded validated view name.
-        crate::view_state::PopupText,
+        PopupText,
     ),
 }
 
 impl Overlay {
+    /// Return `page` with only the rows needed for rendering. Preserve every
+    /// rule bit and the original blink phase, including for cylinder groups.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::dashboard::Overlay;
+    /// use dashboard_core::view_state::WarningPage;
+    ///
+    /// let page = WarningPage::palette_sample(dashboard_config::WarningColors::default(), false);
+    /// let overlay = Overlay::warnings(page);
+    /// assert!(matches!(overlay, Overlay::SingleWarning(_)));
+    /// assert_eq!(overlay.warning_phase(), Some(false));
+    /// ```
+    #[must_use = "capture alone does not display or acknowledge the warning"]
+    #[inline]
+    pub const fn warnings(page: WarningPage) -> Self {
+        match page.single() {
+            Some(single) => Self::SingleWarning(single),
+            None => Self::Warnings(page),
+        }
+    }
+
+    /// Return the acknowledgment mask of the captured configured page. Legacy
+    /// warnings and user feedback have no configured rule identity.
+    pub(crate) const fn warning_rules(self) -> Option<u64> {
+        match self {
+            Self::SingleWarning(page) => Some(page.rules),
+            Self::Warnings(page) => Some(page.rules),
+            Self::Reset
+            | Self::Fps(_)
+            | Self::BoostUnit(_)
+            | Self::Brightness(_)
+            | Self::Critical(..)
+            | Self::View(_) => None,
+        }
+    }
+
     /// Returns the permitted overlay for screen `page`: Dashboard prefers `user`
     /// over configured `warning`, Debug permits only percentage brightness feedback,
     /// and Logs permits none. Does not select another warning or mutate timing.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::dashboard::Overlay;
+    /// use dashboard_core::pages::Page;
+    ///
+    /// assert_eq!(
+    ///     Overlay::configured_for_page(Page::Logs, Some(Overlay::Reset), None),
+    ///     None
+    /// );
+    /// ```
+    #[must_use = "apply the selected overlay to the requested screen"]
+    #[inline]
     pub fn configured_for_page(
         page: Page,
         user: Option<Self>,
-        warning: Option<crate::view_state::WarningPage>,
+        warning: Option<WarningPage>,
     ) -> Option<Self> {
         match page {
-            Page::Dashboard => user.or_else(|| warning.map(Self::Warnings)),
+            Page::Dashboard => user.or_else(|| warning.map(Self::warnings)),
             Page::Debug => user.filter(|overlay| matches!(overlay, Self::Brightness(Brightness::Percent(_)))),
             Page::Logs => None,
         }
     }
 
     /// Returns the captured blink phase for warning overlays, otherwise `None`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::dashboard::Overlay;
+    /// use dashboard_core::samples::SensorId;
+    ///
+    /// let popup = Overlay::Critical(SensorId::Egt, true);
+    /// assert_eq!(popup.warning_phase(), Some(true));
+    /// assert_eq!(Overlay::Reset.warning_phase(), None);
+    /// ```
+    #[must_use = "use the captured phase to synchronize the warning indicator"]
+    #[inline]
     pub const fn warning_phase(self) -> Option<bool> {
         match self {
             Self::Critical(_, phase) => Some(phase),
+            Self::SingleWarning(page) => Some(page.blink),
             Self::Warnings(page) => Some(page.blink),
-            _ => None,
+            Self::Reset | Self::Fps(_) | Self::BoostUnit(_) | Self::Brightness(_) | Self::View(_) => None,
         }
     }
 
     /// Returns `user` feedback if present, otherwise the highest-priority legacy
     /// sensor in `alerts` with captured phase `blink`, or `None` without alerts.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::alarms::Alerts;
+    /// use dashboard_core::dashboard::Overlay;
+    ///
+    /// let popup = Overlay::prioritize(Some(Overlay::Reset), Alerts::DISABLED, true);
+    /// assert_eq!(popup, Some(Overlay::Reset));
+    /// assert_eq!(Overlay::prioritize(None, Alerts::DISABLED, true), None);
+    /// ```
+    #[must_use = "prioritizing alerts does not display the resulting overlay"]
+    #[inline]
     pub fn prioritize(
         user: Option<Self>,
-        alerts: crate::alarms::Alerts,
+        alerts: Alerts,
         blink: bool,
     ) -> Option<Self> {
         user.or_else(|| alerts.priority().map(|id| Self::Critical(id, blink)))
@@ -99,10 +216,23 @@ impl Overlay {
     /// Returns policy for screen `page`, prioritizing `user` over `alerts` on
     /// Dashboard with warning phase `blink`; Debug allows only percentage brightness,
     /// and Logs suppresses every overlay.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::alarms::Alerts;
+    /// use dashboard_core::dashboard::Overlay;
+    /// use dashboard_core::pages::Page;
+    ///
+    /// let popup = Overlay::for_page(Page::Debug, Some(Overlay::Reset), Alerts::DISABLED, false);
+    /// assert_eq!(popup, None);
+    /// ```
+    #[must_use = "apply the selected feedback to the requested screen"]
+    #[inline]
     pub fn for_page(
         page: Page,
         user: Option<Self>,
-        alerts: crate::alarms::Alerts,
+        alerts: Alerts,
         blink: bool,
     ) -> Option<Self> {
         match page {
@@ -114,16 +244,31 @@ impl Overlay {
 
     /// Draws this captured popup into an infallible software surface `display`.
     /// Does not acknowledge warning visibility, start timers or alter hardware state.
-    pub fn draw<D: DrawTarget<Color = Rgb565, Error = Infallible>>(
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::dashboard::Overlay;
+    /// use dashboard_core::display::{FrameBuffer, St7789Renderer};
+    ///
+    /// let mut frame = FrameBuffer::new();
+    /// Overlay::Reset.draw(&mut St7789Renderer::new(&mut frame));
+    /// assert!(frame.iter().any(|byte| *byte != 0));
+    /// ```
+    #[inline]
+    pub fn draw<D>(
         self,
         display: &mut D,
-    ) {
+    ) where
+        D: DrawTarget<Color = Rgb565, Error = Infallible>,
+    {
         match self {
             Self::Reset => draw_reset_popup(display),
             Self::Fps(mode) => draw_fps_toggle_popup(display, mode),
             Self::BoostUnit(psi) => draw_boost_unit_popup(display, psi),
             Self::Brightness(value) => draw_brightness_popup(display, value),
             Self::Critical(sensor, blink) => draw_critical_popup(display, sensor, blink),
+            Self::SingleWarning(page) => draw_warning_page(display, page),
             Self::Warnings(page) => draw_warning_page(display, page),
             Self::View(name) => draw_view_popup(display, name.as_str()),
         }
@@ -328,7 +473,7 @@ impl DashboardScene<'_> {
             let mut target = display.clipped(&bounds);
             let key = self.cell_key(cell).expect("visible fallback cell");
             let Ok(()) = target.clear(key.background);
-            let mut text = key.text;
+            let CellText(mut text) = key.text;
             if key.quality != Quality::Valid {
                 text[0] = cell_text::label("--");
                 text[5] = cell_text::label(key.quality.label());
@@ -658,7 +803,7 @@ impl DashboardScene<'_> {
                 .and_then(|l| Some((l.configuration().cache_identity()?, l.rule_index(cell)? as u8))),
             quality: self.quality(cell),
             source: self.measurements.metadata[sensor].source,
-            text: core::array::from_fn(|_| heapless::String::new()),
+            text: CellText::default(),
             background: self.backgrounds[cell],
             flags: [false; 3],
             warning_marker: configured_scene::WarningMarker::None,
@@ -710,7 +855,7 @@ impl DashboardScene<'_> {
                 let animated = demo && value >= BOOST_EASTER_EGG_BAR;
                 key.text = cell_text::boost(value, maximum, self.boost_psi);
                 if animated {
-                    key.text[2].clear();
+                    key.text.0[2].clear();
                 }
                 key.background = BLACK;
                 key.flags = [self.boost_psi, animated, animated && self.blink_on];

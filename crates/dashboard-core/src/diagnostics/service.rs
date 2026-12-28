@@ -657,13 +657,13 @@ impl<'a, P: Port> Vehicle<'a, P> {
             self.fail(
                 Fault::Session(error),
                 now,
-                error != SessionError::Client(client::ClientError::WireFault),
+                error != SessionError::Client(client::TransactionError::WireFault),
             );
             return;
         }
         if self.session.requires_new_epoch() {
             self.fail(
-                Fault::Session(SessionError::Client(client::ClientError::WireFault)),
+                Fault::Session(SessionError::Client(client::TransactionError::WireFault)),
                 now,
                 false,
             );
@@ -1025,7 +1025,7 @@ mod tests {
     #[test]
     /// Verifies preexisting wire-fault recovery cannot downgrade terminal clock/identity failures.
     fn a_wire_fault_latch_cannot_hide_terminal_session_failures() {
-        for error in [client::ClientError::Clock, client::ClientError::Exhausted] {
+        for error in [client::TransactionError::Clock, client::TransactionError::Exhausted] {
             let mut owner = Vehicle::new(UnusedPort, Profile::UNQUALIFIED, 0).unwrap();
             owner.session.transport_fault(0).unwrap();
             owner.session_event(Err(SessionError::Client(error)), 0);

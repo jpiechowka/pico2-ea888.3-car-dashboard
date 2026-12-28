@@ -28,7 +28,13 @@ fn inspecting() -> Probe {
         &[],
         100,
     ));
-    probe.input(Input::Click, 100).unwrap();
+    assert!(matches!(
+        probe.input(Input::Click, 100),
+        Some(Request {
+            action: Action::Inspect(_),
+            ..
+        })
+    ));
     probe
 }
 
@@ -98,7 +104,13 @@ fn terminal_context_enriches_first_failure_without_replacing_its_cause() {
         phase: RadioPhase::Paused,
         error: ProbeError::None,
     });
-    probe.input(Input::Click, 101).unwrap();
+    assert!(matches!(
+        probe.input(Input::Click, 101),
+        Some(Request {
+            action: Action::Inspect(_),
+            ..
+        })
+    ));
     assert_eq!(probe.failure_context, ConnectionFailureContext::default());
     probe.event(Event::FailureContext { revision, context });
     assert_eq!(
@@ -192,7 +204,10 @@ fn delayed_terminal_code_merges_with_local_error_and_cannot_cross_cancel_or_reco
         });
         assert_eq!(probe.failure_context.local_error, Some(FailureReason::Codec));
         assert_eq!(probe.failure_context.disconnect_reason, Some(0x16));
-        probe.input(input, 101).unwrap();
+        assert_eq!(
+            probe.input(input, 101).map(|request| request.action),
+            Some(Action::Scan(true))
+        );
         for late in [revision, probe.request.revision] {
             probe.event(Event::FailureContext {
                 revision: late,
@@ -251,7 +266,10 @@ fn cancellation_recovery_and_scan_cannot_receive_old_failure_evidence() {
     for input in [Input::Back, Input::Recover] {
         let mut probe = inspecting();
         let old = probe.request.revision;
-        probe.input(input, 101).unwrap();
+        assert_eq!(
+            probe.input(input, 101).map(|request| request.action),
+            Some(Action::Scan(true))
+        );
         let failure = InspectionFailure::new(FailureStage::Mtu, FailureReason::Timeout);
         for revision in [old, probe.request.revision] {
             probe.event(Event::Failure { revision, failure });
@@ -398,8 +416,14 @@ fn global_scan_diagnostics_survive_pause_and_clear_and_keep_the_original_revisio
         at_ms: 90,
     };
     probe.scan_diagnostics.record(failure);
-    probe.input(Input::Back, 101);
-    probe.input(Input::Recover, 102);
+    assert_eq!(
+        probe.input(Input::Back, 101).map(|request| request.action),
+        Some(Action::Scan(true))
+    );
+    assert_eq!(
+        probe.input(Input::Recover, 102).map(|request| request.action),
+        Some(Action::Scan(true))
+    );
     assert_eq!(probe.scan_diagnostics.last, Some(failure));
     assert_eq!(probe.scan_diagnostics.total, 1);
     assert!(probe.catalog.devices().is_empty());

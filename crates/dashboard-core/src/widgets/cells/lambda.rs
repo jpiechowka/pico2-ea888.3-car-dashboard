@@ -29,7 +29,7 @@ pub fn draw_lambda_cell<D>(
     D: DrawTarget<Color = Rgb565, Error = Infallible>,
 {
     let bg_color = bg_override.unwrap_or(BLACK);
-    let text = crate::widgets::cell_text::lambda(lambda);
+    let text = crate::widgets::cell_text::lambda(lambda).0;
 
     let text_color = label_color_for_bg(bg_color);
     let label_style = label_style_for_text(text_color);

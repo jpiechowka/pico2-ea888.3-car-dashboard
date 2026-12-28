@@ -364,7 +364,12 @@ impl State {
     }
 }
 
-/// Mutable policy state inseparable from its enclosing immutable configuration.
+/// The legacy scalar view needs one status and deadline per sensor.
+const _: () = assert!(MAX_WIDGETS >= SensorId::ALL.len());
+
+/// Storage for one immutable policy. Configured owners use all widget lanes.
+/// Legacy demo uses only the first eight raw lanes, in sensor order.
+/// Its channel publication never escapes as a configured warning.
 pub(crate) struct RuleEngineState {
     /// Per-widget raw decisions and remembered episodes.
     states: [EpisodeState; MAX_WIDGETS],
@@ -397,6 +402,63 @@ impl RuleEngineState {
         },
         last_result: CommandResult::EMPTY,
     };
+
+    /// Seed the legacy demo in an empty bank. Enabled channels start unavailable.
+    /// No configured episode, command authority or vehicle source is installed.
+    pub(crate) fn initialize_demo(&mut self) {
+        for (index, (rule, status)) in DEMO_RULES.iter().zip(&mut self.alerts.states).enumerate() {
+            if rule.is_some() {
+                self.enabled |= 1 << index;
+            }
+            *status = PublishedStatus::new(initial_status(*rule), false, 0);
+        }
+    }
+
+    /// Return the legacy publication, retaining absolute millisecond deadlines.
+    /// The widget budget covers every channel, checked at compile time.
+    pub(crate) fn legacy_snapshot(&self) -> Alerts {
+        let mut result = Alerts::DISABLED;
+        for (raw, published) in result.states.iter_mut().zip(&self.alerts.states) {
+            *raw = published.status();
+        }
+        for (raw, published) in result.expires.iter_mut().zip(&self.alerts.expires) {
+            *raw = *published;
+        }
+        result.evaluated_at = self.alerts.evaluated_at;
+        result
+    }
+
+    /// Evaluate the fixed synthetic channels at `now` ms from qualified `inputs`
+    /// and matching `contexts`. Return whether any raw status, expiry or clock
+    /// changed, including a reversal that clears a pending dwell.
+    pub(crate) fn update_demo(
+        &mut self,
+        inputs: &Inputs<'_>,
+        contexts: &[Option<Context>; 8],
+        now: u64,
+    ) -> bool {
+        let before = self.legacy_snapshot();
+        let mut after = before;
+        evaluate_channels(
+            &DEMO_RULES,
+            self.states.iter_mut().map(|episode| &mut episode.raw),
+            &mut after,
+            inputs,
+            contexts,
+            now,
+        );
+        if before == after {
+            return false;
+        }
+        for (published, raw) in self.alerts.states.iter_mut().zip(after.states) {
+            *published = PublishedStatus::new(raw, false, 0);
+        }
+        for (published, raw) in self.alerts.expires.iter_mut().zip(after.expires) {
+            *published = raw;
+        }
+        self.alerts.evaluated_at = after.evaluated_at;
+        true
+    }
 
     /// Returns empty configured state bound to `config` rules applicable in `mode`
     /// with exact channel `sources`; caller preserves that configuration binding.

@@ -63,9 +63,16 @@ pub struct StoredCapture {
     pub payload_crc: u32,
 }
 
-/// Physical copy classification, including unsupported journal formats that block replacement.
+/// Reason a physical copy cannot provide an admitted capture. An unsupported
+/// journal format blocks replacement even when the other copy remains readable.
+///
+/// ```
+/// use dashboard_core::discovery::capture_store::{CopyIssue, StoredCapture};
+/// let copy: Result<StoredCapture, CopyIssue> = Err(CopyIssue::UnsupportedSchema(2));
+/// assert_ne!(copy, Err(CopyIssue::Empty));
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CopyState {
+pub enum CopyIssue {
     /// Every byte of the whole physical copy reads as erased 0xFF.
     Empty,
     /// Header, payload, commit or erased-state consistency failed.
@@ -75,18 +82,14 @@ pub enum CopyState {
         /// Unrecognized little-endian journal version.
         u16,
     ),
-    /// Header, commit and payload CRC agree with physical slot/copy identity.
-    Valid(
-        /// Verified envelope, without application-schema admission.
-        StoredCapture,
-    ),
 }
 
 /// Admission of both copies, preserving inactive unknown formats even when one copy is readable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SlotInfo {
-    /// Physical-copy states in index order; immutable outside journal admission.
-    copies: [CopyState; 2],
+    /// Physical copies in index order. Success requires matching header, commit,
+    /// slot, copy and payload CRC. Errors retain the exact admission issue.
+    copies: [Result<StoredCapture, CopyIssue>; 2],
     /// Index of the valid highest-generation copy, absent if neither is valid.
     /// Metadata remains in `copies` rather than a duplicated envelope.
     selected: Option<u8>,
@@ -95,7 +98,7 @@ pub struct SlotInfo {
 impl SlotInfo {
     /// Returns borrowed admitted copy states in physical index order, including inactive
     /// unknown formats. The immutable view preserves selection coherence; no I/O occurs.
-    pub fn copies(&self) -> &[CopyState; 2] { &self.copies }
+    pub fn copies(&self) -> &[Result<StoredCapture, CopyIssue>; 2] { &self.copies }
 
     /// Returns the admitted highest-generation envelope, or None without a valid
     /// selected index/state. Bounds and physical copy identity are checked before access;
@@ -104,7 +107,7 @@ impl SlotInfo {
     pub fn selected(&self) -> Option<StoredCapture> {
         let index = self.selected?;
         match self.copies.get(usize::from(index))? {
-            CopyState::Valid(capture) if capture.copy == index => Some(*capture),
+            Ok(capture) if capture.copy == index => Some(*capture),
             _ => None,
         }
     }
@@ -237,17 +240,21 @@ fn header(
 /// lengths, nonzero generation, reserved bytes and CRC for version one.
 /// Unknown versions are protected before other semantic checks; erased pages require
 /// the separate whole-copy empty check and classify corrupt here.
+///
+/// # Errors
+/// Returns an unsupported version for recognized foreign headers, otherwise
+/// corruption for any invalid header. A valid header still requires payload and commit checks.
 fn parse_header(
     page: &[u8; PAGE_BYTES],
     slot: u8,
     copy: u8,
-) -> CopyState {
+) -> Result<StoredCapture, CopyIssue> {
     if &page[..8] != HEADER_MAGIC {
-        return CopyState::Corrupt;
+        return Err(CopyIssue::Corrupt);
     }
     let version = u16_at(page, 8);
     if version != VERSION {
-        return CopyState::UnsupportedSchema(version);
+        return Err(CopyIssue::UnsupportedSchema(version));
     }
     let generation = u64_at(page, 16);
     let length = u32_at(page, 24);
@@ -261,9 +268,9 @@ fn parse_header(
         || length > PAYLOAD_MAX as u32
         || page_crc(page) != u32_at(page, 32)
     {
-        return CopyState::Corrupt;
+        return Err(CopyIssue::Corrupt);
     }
-    CopyState::Valid(StoredCapture {
+    Ok(StoredCapture {
         slot,
         copy,
         generation,
@@ -362,19 +369,19 @@ async fn inspect_copy<S: Storage>(
     storage: &mut S,
     slot: u8,
     copy: u8,
-) -> Result<CopyState, Error<S::Error>> {
+) -> Result<Result<StoredCapture, CopyIssue>, Error<S::Error>> {
     let mut page = [0; PAGE_BYTES];
     let address = base(slot, copy);
     storage.read(address, &mut page).await.map_err(Error::Storage)?;
     if page.iter().all(|&b| b == 255) {
         return Ok(if erased(storage, address, &mut page).await? {
-            CopyState::Empty
+            Err(CopyIssue::Empty)
         } else {
-            CopyState::Corrupt
+            Err(CopyIssue::Corrupt)
         });
     }
     let state = parse_header(&page, slot, copy);
-    let CopyState::Valid(capture) = state else {
+    let Ok(capture) = state else {
         return Ok(state);
     };
     let header_crc = u32_at(&page, 32);
@@ -383,7 +390,7 @@ async fn inspect_copy<S: Storage>(
         .await
         .map_err(Error::Storage)?;
     if !valid_commit(&page, capture, header_crc) || !payload_valid(storage, capture, &mut page).await? {
-        return Ok(CopyState::Corrupt);
+        return Ok(Err(CopyIssue::Corrupt));
     }
     Ok(state)
 }
@@ -400,12 +407,12 @@ pub async fn inspect_slot<S: Storage>(
         return Err(Error::InvalidSlot);
     }
     let mut info = SlotInfo {
-        copies: [CopyState::Empty; 2],
+        copies: [Err(CopyIssue::Empty); 2],
         selected: None,
     };
     for copy in 0..2 {
         let state = inspect_copy(storage, slot, copy).await?;
-        if let CopyState::Valid(candidate) = state {
+        if let Ok(candidate) = state {
             if let Some(previous) = info.selected() {
                 if candidate.generation == previous.generation {
                     return Err(Error::AmbiguousGeneration);
@@ -426,11 +433,11 @@ pub async fn inspect_slot<S: Storage>(
 /// otherwise corrupt. Caller must already establish that `selected` is absent.
 fn unavailable<E>(info: SlotInfo) -> Error<E> {
     for state in info.copies {
-        if let CopyState::UnsupportedSchema(version) = state {
+        if let Err(CopyIssue::UnsupportedSchema(version)) = state {
             return Error::UnsupportedSchema(version);
         }
     }
-    if info.copies == [CopyState::Empty; 2] {
+    if info.copies == [Err(CopyIssue::Empty); 2] {
         Error::Empty
     } else {
         Error::Corrupt
@@ -462,7 +469,7 @@ async fn checked_copy<S: Storage>(
     if capture.slot >= SLOT_COUNT || capture.copy >= 2 {
         return Err(Error::InvalidSlot);
     }
-    if inspect_copy(storage, capture.slot, capture.copy).await? != CopyState::Valid(capture) {
+    if inspect_copy(storage, capture.slot, capture.copy).await? != Ok(capture) {
         return Err(Error::VerifyFailed);
     }
     Ok(())
@@ -551,7 +558,7 @@ pub async fn save_slot<S: Storage>(
     }
     let info = inspect_slot(storage, slot).await?;
     for state in info.copies {
-        if let CopyState::UnsupportedSchema(version) = state {
+        if let Err(CopyIssue::UnsupportedSchema(version)) = state {
             return Err(Error::UnsupportedSchema(version));
         }
     }
@@ -562,7 +569,7 @@ pub async fn save_slot<S: Storage>(
                 previous.generation.checked_add(1).ok_or(Error::GenerationExhausted)?,
             )
         }
-        None if info.copies == [CopyState::Empty; 2] => (0, 1),
+        None if info.copies == [Err(CopyIssue::Empty); 2] => (0, 1),
         None => return Err(Error::Corrupt),
     };
     let capture = StoredCapture {
@@ -594,7 +601,7 @@ pub async fn save_slot<S: Storage>(
             .map_err(Error::Storage)?;
     }
     storage.read(address, &mut page).await.map_err(Error::Storage)?;
-    if parse_header(&page, slot, copy) != CopyState::Valid(capture)
+    if parse_header(&page, slot, copy) != Ok(capture)
         || u32_at(&page, 32) != header_crc
         || !payload_valid(storage, capture, &mut page).await?
     {
@@ -605,7 +612,7 @@ pub async fn save_slot<S: Storage>(
         .program_page(address + COMMIT_OFFSET as u32, &page)
         .await
         .map_err(Error::Storage)?;
-    if inspect_copy(storage, slot, copy).await? != CopyState::Valid(capture) {
+    if inspect_copy(storage, slot, copy).await? != Ok(capture) {
         return Err(Error::VerifyFailed);
     }
     Ok(capture)

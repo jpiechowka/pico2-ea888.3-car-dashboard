@@ -1,6 +1,10 @@
 //! Normal-addressed classical CAN ISO-TP receive path. One responder and epoch
 //! per bounded transaction. Unsupported CAN FD/extended-length forms fail closed.
 //! Framing terminology follows the [Linux ISO-TP documentation](https://docs.kernel.org/networking/iso15765-2.html).
+use core::fmt::{self, Debug, Formatter};
+use core::mem;
+use core::ops::ControlFlow::{self, Break, Continue};
+
 use heapless::Vec;
 
 use super::CanFrame;
@@ -15,10 +19,20 @@ const BLOCK_SIZE: u8 = 4;
 const CTS: [u8; 8] = [0x30, BLOCK_SIZE, 5, 0, 0, 0, 0, 0];
 /// Padded overflow FC for a first frame exceeding local storage.
 const OVERFLOW: [u8; 8] = [0x32, 0, 0, 0, 0, 0, 0, 0];
-/// Owned, allocation-free reassembled application bytes, excluding ISO-TP PCI/padding.
-pub type Payload = Vec<u8, MAX_PAYLOAD>;
 
 /// Transaction admission or reassembly failure; receive failures abort buffered state.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::diagnostics::isotp::{IsoError, IsoTpRx};
+/// let mut rx = IsoTpRx::new();
+/// assert_eq!(
+///     rx.begin(1, 1, 2, 1),
+///     Err(IsoError::Clock),
+///     "deadline precedes start"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IsoError {
     /// A transaction is already active; begin leaves it unchanged.
@@ -41,10 +55,25 @@ pub enum IsoError {
     Inactive,
 }
 
-/// Receive outcome; FC bytes must be transmitted and acknowledged through `flow_control_sent`.
-#[derive(Debug, PartialEq, Eq)]
-// A response owns its bounded 256-byte storage; no allocator or live receiver
-// borrow crosses publication. Host layout and target RAM checks cover the cost.
+/// Non-payload work from [`IsoTpRx::on_frame`]. Handle FC even when the receiver has aborted.
+/// Only [`ControlFlow::Break`] publishes a complete owned payload.
+///
+/// # Examples
+///
+/// ```
+/// use core::ops::ControlFlow::Continue;
+///
+/// use dashboard_core::diagnostics::CanFrame;
+/// use dashboard_core::diagnostics::isotp::{IsoTpRx, RxEvent};
+/// let mut rx = IsoTpRx::new();
+/// let frame = CanFrame::new(0x7E8, &[1, 42]);
+/// assert_eq!(
+///     frame.map(|input| rx.on_frame(&input, 1, 0)),
+///     Ok(Ok(Continue(RxEvent::Ignored))),
+///     "idle receiver"
+/// );
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RxEvent {
     /// Receiver idle, different responder, or different epoch; no payload accepted.
     Ignored,
@@ -60,17 +89,26 @@ pub enum RxEvent {
         /// Eight CAN data bytes for overflow FC.
         [u8; 8],
     ),
-    /// Receiver is idle and ownership of the complete response moves to the caller.
-    Complete(
-        /// Reassembled application bytes without padding.
-        Payload,
-    ),
 }
 
-/// Receive outcome borrowing completed bytes from the receiver instead of moving its256-byte buffer.
+/// Receive outcome borrowing completed bytes from the receiver instead of moving its 256-byte buffer.
 /// A live completion borrow prevents resetting/reusing that receiver; other events carry no payload.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::diagnostics::CanFrame;
+/// use dashboard_core::diagnostics::isotp::{IsoTpRx, RxEventRef};
+/// let mut rx = IsoTpRx::new();
+/// let received = CanFrame::new(1, &[1, 42, 0xAA]).map(|frame| rx.on_frame_ref(&frame, 1, 1));
+/// assert_eq!(
+///     received,
+///     Ok(Ok(RxEventRef::Ignored)),
+///     "idle state exposes no bytes"
+/// );
+/// ```
 #[derive(Debug, PartialEq, Eq)]
-pub enum RxEventRef<'a> {
+pub enum RxEventRef<'receiver> {
     /// Receiver idle, different responder or different epoch; no completed bytes are exposed.
     Ignored,
     /// Accepted data requires more frames within the current block.
@@ -87,8 +125,8 @@ pub enum RxEventRef<'a> {
     ),
     /// Receiver is idle; completed bytes remain borrowed until the caller releases this event.
     Complete(
-        /// One through256 reassembled application bytes, excluding PCI and padding.
-        &'a [u8],
+        /// One through 256 reassembled application bytes, excluding PCI and padding.
+        &'receiver [u8],
     ),
 }
 
@@ -120,6 +158,24 @@ enum Phase {
 
 /// One bounded classical-CAN response, with caller-supplied responder/epoch and monotonic time.
 /// No I/O occurs here. Abandoning the receiver does not cancel outstanding adapter traffic.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::diagnostics::isotp::{IsoError, IsoTpRx};
+/// let mut rx = IsoTpRx::new();
+/// assert_eq!(
+///     rx.begin(0x7E8, 1, 0, 100),
+///     Ok(()),
+///     "admit selected responder"
+/// );
+/// assert_eq!(
+///     rx.poll_timeout(101),
+///     Err(IsoError::Timeout),
+///     "deadline exceeded"
+/// );
+/// assert!(!rx.active(), "timeout releases the receiver");
+/// ```
 pub struct IsoTpRx {
     /// Current reassembly and FC authorization state.
     phase: Phase,
@@ -133,21 +189,31 @@ pub struct IsoTpRx {
     deadline_ms: u64,
     /// Inclusive deadline for initial response, FC completion or next consecutive frame.
     frame_deadline_ms: u64,
-    /// First-frame application length, at most MAX_PAYLOAD after admission.
+    /// First-frame application length, at most `MAX_PAYLOAD` after admission.
     total: usize,
     /// Expected consecutive-frame sequence, wrapping modulo sixteen from one.
     next_sequence: u8,
     /// Frames still permitted by the last completed CTS, zero while awaiting CTS.
     block_remaining: u8,
     /// Accepted prefix, discarded on abort/begin; completion is borrowed or moved by the chosen API.
-    payload: Payload,
+    payload: Vec<u8, MAX_PAYLOAD>,
 }
 impl Default for IsoTpRx {
     /// Returns an idle receiver with empty storage, as `new`.
+    #[inline]
     fn default() -> Self { Self::new() }
 }
 impl IsoTpRx {
     /// Returns an idle receiver; no responder or clock is admitted until `begin`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::isotp::IsoTpRx;
+    /// assert!(!IsoTpRx::new().active(), "new receiver starts idle");
+    /// ```
+    #[must_use = "retain the receiver to track a transaction"]
+    #[inline]
     pub const fn new() -> Self {
         Self {
             phase: Phase::Idle,
@@ -164,9 +230,35 @@ impl IsoTpRx {
     }
 
     /// Returns whether a transaction is waiting for response data or FC completion.
-    pub fn active(&self) -> bool { self.phase != Phase::Idle }
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::isotp::IsoTpRx;
+    /// let mut rx = IsoTpRx::new();
+    /// assert_eq!(
+    ///     rx.begin(0x7E8, 1, 0, 0),
+    ///     Ok(()),
+    ///     "zero-length response window"
+    /// );
+    /// assert!(rx.active(), "the start instant remains legal");
+    /// ```
+    #[must_use = "an active receiver cannot admit another transaction"]
+    #[inline]
+    pub const fn active(&self) -> bool { !matches!(self.phase, Phase::Idle) }
 
     /// Discards buffered payload and enters idle; does not transmit cancellation traffic.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::isotp::IsoTpRx;
+    /// let mut rx = IsoTpRx::new();
+    /// assert_eq!(rx.begin(1, 1, 0, 100), Ok(()), "begin a request");
+    /// rx.abort();
+    /// assert!(!rx.active(), "aborting returns to idle");
+    /// ```
+    #[inline]
     pub fn abort(&mut self) {
         self.phase = Phase::Idle;
         self.payload.clear();
@@ -175,6 +267,29 @@ impl IsoTpRx {
     /// Admits eleven-bit `id` and opaque `epoch` at monotonic `now_ms`, with inclusive
     /// absolute `deadline_ms` (milliseconds). Returns success after resetting reassembly,
     /// or Busy/Identifier/Clock without changing state. Equal start/deadline is allowed.
+    ///
+    /// # Errors
+    ///
+    /// An active receiver, an extended identifier or a deadline before the start rejects admission.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::isotp::{IsoError, IsoTpRx};
+    /// let mut rx = IsoTpRx::new();
+    /// assert_eq!(
+    ///     rx.begin(0x800, 1, 0, 5),
+    ///     Err(IsoError::Identifier),
+    ///     "extended address"
+    /// );
+    /// assert_eq!(rx.begin(0x7FF, 1, 0, 5), Ok(()), "largest standard address");
+    /// assert_eq!(
+    ///     rx.begin(1, 2, 1, 2),
+    ///     Err(IsoError::Busy),
+    ///     "one transaction at a time"
+    /// );
+    /// ```
+    #[inline]
     pub fn begin(
         &mut self,
         id: u16,
@@ -207,6 +322,25 @@ impl IsoTpRx {
     /// Checks active deadlines against monotonic `now_ms` in milliseconds. Returns success
     /// while time is within both inclusive limits (or idle); backwards/late time aborts
     /// and returns Clock/Timeout. Successful active checks update the clock even for foreign frames.
+    ///
+    /// # Errors
+    ///
+    /// A backwards clock or exceeded deadline aborts reassembly.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::isotp::{IsoError, IsoTpRx};
+    /// let mut rx = IsoTpRx::new();
+    /// assert_eq!(rx.begin(1, 1, 0, 10), Ok(()), "start transaction");
+    /// assert_eq!(rx.poll_timeout(10), Ok(()), "inclusive deadline");
+    /// assert_eq!(
+    ///     rx.poll_timeout(9),
+    ///     Err(IsoError::Clock),
+    ///     "clock went backwards"
+    /// );
+    /// ```
+    #[inline]
     pub fn poll_timeout(
         &mut self,
         now_ms: u64,
@@ -214,14 +348,14 @@ impl IsoTpRx {
         if !self.active() {
             return Ok(());
         }
-        let error = if now_ms < self.last_ms {
+        let failure = if now_ms < self.last_ms {
             Some(IsoError::Clock)
         } else if now_ms > self.deadline_ms || now_ms > self.frame_deadline_ms {
             Some(IsoError::Timeout)
         } else {
             None
         };
-        if let Some(error) = error {
+        if let Some(error) = failure {
             self.abort();
             return Err(error);
         }
@@ -236,6 +370,28 @@ impl IsoTpRx {
     /// `now_ms` is monotonic completion time in milliseconds. Returns success after
     /// opening a four-frame block and renewing its deadline, capped by the total deadline;
     /// timeout, reversal or an unexpected phase aborts and returns the corresponding error.
+    ///
+    /// # Errors
+    ///
+    /// An invalid phase, time reversal or missed deadline aborts reassembly.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::isotp::{IsoError, IsoTpRx};
+    /// let mut rx = IsoTpRx::new();
+    /// assert_eq!(rx.begin(1, 1, 0, 10), Ok(()), "start transaction");
+    /// assert_eq!(
+    ///     rx.flow_control_sent(1),
+    ///     Err(IsoError::FlowControl),
+    ///     "no CTS outstanding"
+    /// );
+    /// assert!(
+    ///     !rx.active(),
+    ///     "invalid acknowledgment aborts the transaction"
+    /// );
+    /// ```
+    #[inline]
     pub fn flow_control_sent(
         &mut self,
         now_ms: u64,
@@ -255,18 +411,40 @@ impl IsoTpRx {
     /// in milliseconds. Returns an event or aborting parse/deadline error. Foreign/idle
     /// frames are ignored only after timeout checking; they never extend a deadline.
     /// Accepted PCI lengths determine payload bytes; extra CAN padding is ignored.
+    /// `Continue` reports work without a payload, including overflow after abort.
+    /// `Break` transfers all 1 to 256 application bytes, independent of receiver reuse.
+    ///
+    /// # Errors
+    ///
+    /// Time regression, expired deadlines, malformed PCI or invalid sequence and
+    /// flow-control transitions abort the transaction and discard buffered bytes.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::diagnostics::{CanFrame, isotp::{IsoError, IsoTpRx}};
+    /// let mut rx = IsoTpRx::new();
+    /// let frame = CanFrame::new(0x7E8, &[1, 42, 0xAA]);
+    /// assert_eq!(rx.begin(0x7E8, 1, 0, 1), Ok(()), "admit first request");
+    /// let completed = frame.map(|input| rx.on_frame(&input, 1, 1));
+    /// assert_eq!(rx.begin(0x7E8, 2, 2, 3), Ok(()), "reuse storage");
+    /// assert_eq!(frame.map(|input| rx.on_frame(&input, 2, 4)), Ok(Err(IsoError::Timeout)), "late frame");
+    /// assert!(matches!(completed, Ok(Ok(core::ops::ControlFlow::Break(bytes))) if bytes.as_slice() == [42]),
+    ///         "first payload survives reuse without padding");
+    /// ```
+    #[inline]
     pub fn on_frame(
         &mut self,
         frame: &CanFrame,
         epoch: u64,
         now_ms: u64,
-    ) -> Result<RxEvent, IsoError> {
+    ) -> Result<ControlFlow<Vec<u8, MAX_PAYLOAD>, RxEvent>, IsoError> {
         Ok(match self.advance(frame, epoch, now_ms)? {
-            Progress::Ignored => RxEvent::Ignored,
-            Progress::Pending => RxEvent::Pending,
-            Progress::FlowControl => RxEvent::FlowControl(CTS),
-            Progress::Overflow => RxEvent::Overflow(OVERFLOW),
-            Progress::Complete => RxEvent::Complete(core::mem::take(&mut self.payload)),
+            Progress::Ignored => Continue(RxEvent::Ignored),
+            Progress::Pending => Continue(RxEvent::Pending),
+            Progress::FlowControl => Continue(RxEvent::FlowControl(CTS)),
+            Progress::Overflow => Continue(RxEvent::Overflow(OVERFLOW)),
+            Progress::Complete => Break(mem::take(&mut self.payload)),
         })
     }
 
@@ -287,20 +465,19 @@ impl IsoTpRx {
     /// use dashboard_core::diagnostics::isotp::{IsoError, IsoTpRx, RxEventRef};
     ///
     /// let mut receiver = IsoTpRx::new();
-    /// let frame = CanFrame::new(0x7E8, &[1, 42])?;
+    /// let frame = CanFrame::new(0x7E8, &[1, 42]);
     /// assert_eq!(receiver.begin(0x7E8, 1, 0, 100), Ok(()), "admit epoch 1");
     /// assert_eq!(
-    ///     receiver.on_frame_ref(&frame, 1, 100),
-    ///     Ok(RxEventRef::Complete(&[42])),
+    ///     frame.map(|input| receiver.on_frame_ref(&input, 1, 100)),
+    ///     Ok(Ok(RxEventRef::Complete(&[42]))),
     ///     "the deadline is inclusive and the PCI is removed"
     /// );
     /// assert_eq!(receiver.begin(0x7E8, 2, 101, 200), Ok(()), "admit epoch 2");
     /// assert_eq!(
-    ///     receiver.on_frame_ref(&frame, 2, 201),
-    ///     Err(IsoError::Timeout),
+    ///     frame.map(|input| receiver.on_frame_ref(&input, 2, 201)),
+    ///     Ok(Err(IsoError::Timeout)),
     ///     "a late frame cannot complete a transaction"
     /// );
-    /// # Ok::<(), dashboard_core::diagnostics::FrameError>(())
     /// ```
     ///
     /// The receiver cannot be mutated while a returned completion is still used:
@@ -314,6 +491,7 @@ impl IsoTpRx {
     /// receiver.abort();
     /// assert_eq!(bytes, &[42]);
     /// ```
+    #[inline]
     pub fn on_frame_ref(
         &mut self,
         frame: &CanFrame,
@@ -331,6 +509,10 @@ impl IsoTpRx {
 
     /// Admits `frame` against `epoch`/monotonic `now_ms`, returning shared parser progress.
     /// Timeout checks precede foreign/idle rejection; parse failures abort retained payload.
+    ///
+    /// # Errors
+    ///
+    /// Expired deadlines or malformed matching frames abort this transaction.
     fn advance(
         &mut self,
         frame: &CanFrame,
@@ -351,12 +533,16 @@ impl IsoTpRx {
     /// Decodes admitted CAN `bytes` at checked `now_ms` in milliseconds. Returns the next
     /// reassembly/FC/completion event or a structural error for the caller to abort.
     /// Oversize first frames abort here and return an overflow event, not an error.
+    ///
+    /// # Errors
+    ///
+    /// Returns an ISO-TP framing, sequence, flow-control or capacity error on invalid data.
     fn receive(
         &mut self,
         bytes: &[u8],
         now_ms: u64,
     ) -> Result<Progress, IsoError> {
-        let Some(&pci) = bytes.first() else {
+        let Some((&pci, data)) = bytes.split_first() else {
             return Err(IsoError::Length);
         };
         match pci >> 4 {
@@ -365,22 +551,25 @@ impl IsoTpRx {
                     return Err(IsoError::FrameType);
                 }
                 let len = usize::from(pci & 15);
-                if !(1..=7).contains(&len) || bytes.len() < len + 1 {
+                if !(1..=7).contains(&len) {
                     return Err(IsoError::Length);
                 }
                 self.payload
-                    .extend_from_slice(&bytes[1..=len])
-                    .map_err(|_| IsoError::Length)?;
-                self.complete()
+                    .extend_from_slice(data.get(..len).ok_or(IsoError::Length)?)
+                    .map_err(|_capacity| IsoError::Length)?;
+                Ok(self.complete())
             }
             1 => {
                 if self.phase != Phase::First {
                     return Err(IsoError::FrameType);
                 }
-                if bytes.len() != 8 {
+                let Some((&low, prefix)) = data.split_first() else {
+                    return Err(IsoError::Length);
+                };
+                if prefix.len() != 6 {
                     return Err(IsoError::Length);
                 }
-                self.total = (usize::from(pci & 15) << 8) | usize::from(bytes[1]);
+                self.total = usize::from(u16::from_be_bytes([pci & 15, low]));
                 if self.total <= 7 {
                     return Err(IsoError::Length);
                 }
@@ -389,8 +578,8 @@ impl IsoTpRx {
                     return Ok(Progress::Overflow);
                 }
                 self.payload
-                    .extend_from_slice(&bytes[2..])
-                    .map_err(|_| IsoError::Length)?;
+                    .extend_from_slice(prefix)
+                    .map_err(|_capacity| IsoError::Length)?;
                 self.phase = Phase::AwaitFlowControl;
                 self.frame_deadline_ms = now_ms.saturating_add(INTER_FRAME_MS).min(self.deadline_ms);
                 Ok(Progress::FlowControl)
@@ -405,18 +594,19 @@ impl IsoTpRx {
                 if pci & 15 != self.next_sequence {
                     return Err(IsoError::Sequence);
                 }
-                let len = (self.total - self.payload.len()).min(7);
-                if bytes.len() < len + 1 {
-                    return Err(IsoError::Length);
-                }
+                let len = self
+                    .total
+                    .checked_sub(self.payload.len())
+                    .ok_or(IsoError::Length)?
+                    .min(7);
                 self.payload
-                    .extend_from_slice(&bytes[1..=len])
-                    .map_err(|_| IsoError::Length)?;
-                self.next_sequence = (self.next_sequence + 1) & 15;
-                self.block_remaining -= 1;
+                    .extend_from_slice(data.get(..len).ok_or(IsoError::Length)?)
+                    .map_err(|_capacity| IsoError::Length)?;
+                self.next_sequence = self.next_sequence.wrapping_add(1) & 15;
+                self.block_remaining = self.block_remaining.checked_sub(1).ok_or(IsoError::FlowControl)?;
                 self.frame_deadline_ms = now_ms.saturating_add(INTER_FRAME_MS).min(self.deadline_ms);
                 if self.payload.len() == self.total {
-                    self.complete()
+                    Ok(self.complete())
                 } else if self.block_remaining == 0 {
                     self.phase = Phase::AwaitFlowControl;
                     Ok(Progress::FlowControl)
@@ -429,10 +619,28 @@ impl IsoTpRx {
     }
 
     /// Enters idle and returns Complete with payload retained for the selected public API.
-    /// This helper never returns Err and never moves the payload array.
-    fn complete(&mut self) -> Result<Progress, IsoError> {
+    const fn complete(&mut self) -> Progress {
         self.phase = Phase::Idle;
-        Ok(Progress::Complete)
+        Progress::Complete
+    }
+}
+
+impl Debug for IsoTpRx {
+    /// Report reassembly timing, length and sequence without exposing data bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `f`.
+    #[inline]
+    fn fmt(
+        &self,
+        f: &mut Formatter<'_>,
+    ) -> fmt::Result {
+        f.debug_struct("IsoTpRx")
+            .field("last_ms", &self.last_ms)
+            .field("total", &self.total)
+            .field("next_sequence", &self.next_sequence)
+            .finish_non_exhaustive()
     }
 }
 
@@ -441,113 +649,177 @@ impl IsoTpRx {
 mod tests {
     use super::*;
 
-    /// Returns a synthetic fixed-responder frame for `bytes`; invalid test DLC panics.
-    fn frame(bytes: &[u8]) -> CanFrame { CanFrame::new(0x7E8, bytes).unwrap() }
-
-    /// Converts borrowed `event` to an owned test observation for exact legacy API comparison.
-    /// Returns identical tags/bytes; no production collector uses this copying helper.
-    fn owned(event: RxEventRef<'_>) -> RxEvent {
-        match event {
-            RxEventRef::Ignored => RxEvent::Ignored,
-            RxEventRef::Pending => RxEvent::Pending,
-            RxEventRef::FlowControl(bytes) => RxEvent::FlowControl(bytes),
-            RxEventRef::Overflow(bytes) => RxEvent::Overflow(bytes),
-            RxEventRef::Complete(bytes) => RxEvent::Complete(Payload::from_slice(bytes).unwrap()),
-        }
+    /// Returns a synthetic fixed-responder frame for `bytes`.
+    ///
+    /// # Errors
+    ///
+    /// Rejects test DLCs above eight.
+    fn frame(bytes: &[u8]) -> Result<CanFrame, IsoError> {
+        CanFrame::new(0x7E8, bytes).map_err(|_frame| IsoError::Length)
     }
 
-    /// Every legal application length keeps exact owned events, FC blocks and full256-byte support.
+    /// Builds the initial frame and returns the remaining bytes from `expected`.
+    ///
+    /// # Errors
+    ///
+    /// Rejects lengths outside the 1 to 256 byte fixture range.
+    fn initial_frame(expected: &[u8]) -> Result<([u8; 8], &[u8]), IsoError> {
+        let length = expected.len();
+        if !(1..=MAX_PAYLOAD).contains(&length) {
+            return Err(IsoError::Length);
+        }
+        let [high, low] = u16::try_from(length).map_err(|_size| IsoError::Length)?.to_be_bytes();
+        let mut first = [0; 8];
+        let (initial, remaining) = expected
+            .split_at_checked(if length <= 7 { length } else { 6 })
+            .ok_or(IsoError::Length)?;
+        if length <= 7 {
+            first[0] = low;
+            first
+                .get_mut(1..=length)
+                .ok_or(IsoError::Length)?
+                .copy_from_slice(initial);
+        } else {
+            first[..2].copy_from_slice(&[0x10 | high, low]);
+            first[2..].copy_from_slice(initial);
+        }
+        Ok((first, remaining))
+    }
+
+    /// Sends `bytes` through `borrowed` and `owned` receivers and returns their agreed owned event.
+    ///
+    /// # Errors
+    ///
+    /// Reports each parser failure separately from disagreement on tags, FC bytes or payload.
+    fn pair(
+        borrowed: &mut IsoTpRx,
+        owned: &mut IsoTpRx,
+        bytes: &[u8],
+    ) -> Result<ControlFlow<Vec<u8, MAX_PAYLOAD>, RxEvent>, &'static str> {
+        let input = frame(bytes).map_err(|_error| "invalid fixture")?;
+        let actual = borrowed
+            .on_frame_ref(&input, 1, 0)
+            .map_err(|_error| "borrowed receiver rejected a legal frame")?;
+        let event = owned
+            .on_frame(&input, 1, 0)
+            .map_err(|_error| "owned receiver rejected a legal frame")?;
+        let agrees = match actual {
+            RxEventRef::Ignored => event == Continue(RxEvent::Ignored),
+            RxEventRef::Pending => event == Continue(RxEvent::Pending),
+            RxEventRef::FlowControl(data) => event == Continue(RxEvent::FlowControl(data)),
+            RxEventRef::Overflow(data) => event == Continue(RxEvent::Overflow(data)),
+            RxEventRef::Complete(data) => matches!(&event, Break(payload) if payload.as_slice() == data),
+        };
+        if !agrees {
+            return Err("borrowed and owned events differ");
+        }
+        Ok(event)
+    }
+
+    /// Returns success when every event and FC block agrees for `length` bytes (1 to 256).
+    ///
+    /// # Errors
+    ///
+    /// Rejects malformed fixtures, failed reassembly or unrepresentable payload lengths.
+    fn compare_length(length: usize) -> Result<(), &'static str> {
+        let expected: Vec<u8, MAX_PAYLOAD> = (0..=u8::MAX).take(length).collect();
+        let mut borrowed = IsoTpRx::new();
+        let mut owned = IsoTpRx::new();
+        borrowed
+            .begin(0x7E8, 1, 0, 5000)
+            .map_err(|_error| "borrowed receiver admission")?;
+        owned
+            .begin(0x7E8, 1, 0, 5000)
+            .map_err(|_error| "owned receiver admission")?;
+        let (first, remaining) = initial_frame(&expected).map_err(|_error| "initial frame")?;
+        let mut event = pair(&mut borrowed, &mut owned, &first)?;
+        let mut sequence = 1_u8;
+        for chunk in remaining.chunks(7) {
+            if matches!(event, Continue(RxEvent::FlowControl(_))) {
+                borrowed
+                    .flow_control_sent(0)
+                    .map_err(|_error| "borrowed CTS rejected")?;
+                owned.flow_control_sent(0).map_err(|_error| "owned CTS rejected")?;
+            }
+            let mut next = [0; 8];
+            next[0] = 0x20 | sequence;
+            next.get_mut(1..=chunk.len())
+                .ok_or("CF larger than seven bytes")?
+                .copy_from_slice(chunk);
+            event = pair(&mut borrowed, &mut owned, &next)?;
+            sequence = sequence.wrapping_add(1) & 15;
+        }
+        if event != Break(expected) {
+            return Err("owned payload did not round-trip");
+        }
+        if borrowed.active() || owned.active() {
+            return Err("receiver still active after completion");
+        }
+        if observe(&mut borrowed, 0x7E8, &[1, 99], 1, 0) != Ok(RxEventRef::Ignored) {
+            return Err("late frame accepted or failed");
+        }
+        Ok(())
+    }
+
+    /// Verify both ownership APIs at every admitted length, including sequence wrap.
+    ///
+    /// # Panics
+    ///
+    /// A rejected fixture, mismatched event or incorrect completion fails at the offending length.
     #[test]
     fn borrowed_and_owned_paths_match_all_payload_lengths() {
         for length in 1..=MAX_PAYLOAD {
-            let expected: Payload = (0..length).map(|n| n as u8).collect();
-            let mut borrowed = IsoTpRx::new();
-            let mut legacy = IsoTpRx::new();
-            borrowed.begin(0x7E8, 1, 0, 5000).unwrap();
-            legacy.begin(0x7E8, 1, 0, 5000).unwrap();
-            let mut first = [0; 8];
-            let mut consumed = if length <= 7 {
-                first[0] = length as u8;
-                first[1..=length].copy_from_slice(&expected);
-                length
-            } else {
-                first[..2].copy_from_slice(&[0x10 | (length >> 8) as u8, length as u8]);
-                first[2..].copy_from_slice(&expected[..6]);
-                6
-            };
-            let first = frame(&first);
-            let mut event = owned(borrowed.on_frame_ref(&first, 1, 0).unwrap());
-            assert_eq!(event, legacy.on_frame(&first, 1, 0).unwrap());
-            let mut sequence = 1u8;
-            while consumed < length {
-                if matches!(event, RxEvent::FlowControl(_)) {
-                    borrowed.flow_control_sent(0).unwrap();
-                    legacy.flow_control_sent(0).unwrap();
-                }
-                let count = (length - consumed).min(7);
-                let mut next = [0; 8];
-                next[0] = 0x20 | sequence;
-                next[1..=count].copy_from_slice(&expected[consumed..consumed + count]);
-                let next = frame(&next);
-                event = owned(borrowed.on_frame_ref(&next, 1, 0).unwrap());
-                assert_eq!(event, legacy.on_frame(&next, 1, 0).unwrap());
-                consumed += count;
-                sequence = (sequence + 1) & 15;
-            }
-            assert_eq!(event, RxEvent::Complete(expected));
-            assert!(!borrowed.active() && !legacy.active());
-            assert_eq!(borrowed.on_frame_ref(&frame(&[1, 99]), 1, 0), Ok(RxEventRef::Ignored));
+            assert_eq!(compare_length(length), Ok(()), "payload length {length}");
         }
     }
 
+    /// Feeds `bytes` from responder `id` at `epoch` and `now` milliseconds to `rx`.
+    ///
+    /// # Errors
+    ///
+    /// Invalid fixtures return length errors. Other errors come from the receiver.
+    fn observe<'receiver>(
+        rx: &'receiver mut IsoTpRx,
+        id: u16,
+        bytes: &[u8],
+        epoch: u64,
+        now: u64,
+    ) -> Result<RxEventRef<'receiver>, IsoError> {
+        let fixture = CanFrame::new(id, bytes).map_err(|_frame| IsoError::Length)?;
+        rx.on_frame_ref(&fixture, epoch, now)
+    }
+
     /// Foreign data, overflow and timeout never expose retained completion; restart clears old bytes.
+    ///
+    /// # Panics
+    ///
+    /// Any leaked or misclassified payload fails the regression.
     #[test]
     fn borrowed_rejection_abort_and_restart_never_republish_old_completion() {
         let mut rx = IsoTpRx::new();
-        rx.begin(0x7E8, 1, 10, 20).unwrap();
-        assert_eq!(rx.on_frame_ref(&frame(&[1, 9]), 2, 11), Ok(RxEventRef::Ignored));
-        let foreign = CanFrame::new(0x7E9, &[1, 9]).unwrap();
-        assert_eq!(rx.on_frame_ref(&foreign, 1, 12), Ok(RxEventRef::Ignored));
+        assert_eq!(rx.begin(0x7E8, 1, 10, 20), Ok(()), "admit next transaction");
+        assert_eq!(observe(&mut rx, 0x7E8, &[1, 9], 2, 11), Ok(RxEventRef::Ignored));
+        assert_eq!(observe(&mut rx, 0x7E9, &[1, 9], 1, 12), Ok(RxEventRef::Ignored));
         assert_eq!(
-            rx.on_frame_ref(&frame(&[2, 8, 9]), 1, 20),
+            observe(&mut rx, 0x7E8, &[2, 8, 9], 1, 20),
             Ok(RxEventRef::Complete(&[8, 9]))
         );
         rx.abort();
         assert!(rx.payload.is_empty());
-        assert_eq!(rx.on_frame_ref(&frame(&[1, 7]), 1, 21), Ok(RxEventRef::Ignored));
-        rx.begin(0x7E8, 2, 30, 40).unwrap();
-        assert_eq!(rx.on_frame_ref(&frame(&[1, 7]), 2, 41), Err(IsoError::Timeout));
+        assert_eq!(observe(&mut rx, 0x7E8, &[1, 7], 1, 21), Ok(RxEventRef::Ignored));
+        assert_eq!(rx.begin(0x7E8, 2, 30, 40), Ok(()), "admit next transaction");
+        assert_eq!(observe(&mut rx, 0x7E8, &[1, 7], 2, 41), Err(IsoError::Timeout));
         assert!(rx.payload.is_empty());
-        rx.begin(0x7E8, 3, 50, 60).unwrap();
+        assert_eq!(rx.begin(0x7E8, 3, 50, 60), Ok(()), "admit next transaction");
         assert_eq!(
-            rx.on_frame_ref(&frame(&[0x11, 1, 0, 0, 0, 0, 0, 0]), 3, 50),
+            observe(&mut rx, 0x7E8, &[0x11, 1, 0, 0, 0, 0, 0, 0], 3, 50),
             Ok(RxEventRef::Overflow(OVERFLOW))
         );
         assert!(rx.payload.is_empty());
-        rx.begin(0x7E8, 4, 70, 80).unwrap();
-        assert_eq!(rx.on_frame_ref(&frame(&[1, 6]), 4, 70), Ok(RxEventRef::Complete(&[6])));
-        rx.begin(0x7E8, 5, 90, 100).unwrap();
+        assert_eq!(rx.begin(0x7E8, 4, 70, 80), Ok(()), "admit next transaction");
+        assert_eq!(observe(&mut rx, 0x7E8, &[1, 6], 4, 70), Ok(RxEventRef::Complete(&[6])));
+        assert_eq!(rx.begin(0x7E8, 5, 90, 100), Ok(()), "admit next transaction");
         assert!(rx.payload.is_empty());
-        assert_eq!(rx.on_frame_ref(&frame(&[1, 5]), 5, 90), Ok(RxEventRef::Complete(&[5])));
-    }
-}
-
-impl core::fmt::Debug for IsoTpRx {
-    /// Report reassembly timing, length and sequence without exposing data bytes.
-    ///
-    /// # Errors
-    ///
-    /// Returns any error writing this summary to `formatter`.
-    #[inline]
-    fn fmt(
-        &self,
-        formatter: &mut core::fmt::Formatter<'_>,
-    ) -> core::fmt::Result {
-        formatter
-            .debug_struct("IsoTpRx")
-            .field("last_ms", &self.last_ms)
-            .field("total", &self.total)
-            .field("next_sequence", &self.next_sequence)
-            .finish_non_exhaustive()
+        assert_eq!(observe(&mut rx, 0x7E8, &[1, 5], 5, 90), Ok(RxEventRef::Complete(&[5])));
     }
 }

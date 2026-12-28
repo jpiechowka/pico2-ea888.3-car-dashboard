@@ -88,9 +88,9 @@ pub enum SchemaMatch {
     /// Raw bytes are retained, but candidate interpretation is forbidden.
     Mismatch {
         /// Candidate data width in bytes, excluding the three-byte echo.
-        expected: usize,
+        expected: u8,
         /// Actual admitted data width in bytes, from one through 64.
-        actual: usize,
+        actual: u8,
     },
 }
 
@@ -106,8 +106,8 @@ pub enum Reply<'a> {
     },
     /// Exact three-byte negative response other than pending.
     Negative(
-        /// Original NRC, including unknown values.
-        u8,
+        /// Original NRC borrowed from the complete three-byte response, including unknown values.
+        &'a u8,
     ),
     /// NRC78; the caller must bound waiting without automatically resending.
     Pending,
@@ -204,7 +204,14 @@ impl ReadId {
         [0x22, hi, lo]
     }
 
-    /// Returns the reviewed family data width, or None for unknown schemas including identities.
+    /// Returns the reviewed family width in bytes, or `None` for unknown schemas including identities.
+    ///
+    /// ```
+    /// use dashboard_core::ble::canyonero::reads::ReadId;
+    /// assert_eq!(ReadId::OilLevel.expected_data_len(), None);
+    /// assert_eq!(ReadId::CoolantTemperature.expected_data_len(), Some(1));
+    /// ```
+    #[must_use]
     pub const fn expected_data_len(self) -> Option<usize> { self.metadata().2 }
 
     /// Returns this operation's fixed DID, label and optional candidate width in data bytes.
@@ -245,7 +252,19 @@ impl ReadId {
     /// Classifies complete reassembled application `bytes`, borrowing positive data without changes.
     /// Rejects bad echoes/lengths/overflow; width mismatch remains raw evidence, never a numeric value.
     /// Returns a positive borrowed payload with schema status, a negative code or pending reply;
-    /// malformed service, DID or payload bounds return the corresponding ReplyError.
+    /// transport source and timing remain the caller's responsibility.
+    ///
+    /// # Errors
+    /// Malformed service, DID or payload bounds return the corresponding [`ReplyError`].
+    ///
+    /// ```
+    /// use dashboard_core::ble::canyonero::reads::{ReadId, Reply};
+    /// let bytes = [0x7F, 0x22, 0x31];
+    /// assert_eq!(
+    ///     ReadId::OilLevel.classify(&bytes),
+    ///     Ok(Reply::Negative(&bytes[2]))
+    /// );
+    /// ```
     pub fn classify(
         self,
         bytes: &[u8],
@@ -263,7 +282,7 @@ impl ReadId {
             return Ok(if *nrc == 0x78 {
                 Reply::Pending
             } else {
-                Reply::Negative(*nrc)
+                Reply::Negative(nrc)
             });
         }
         if service != 0x62 {
@@ -286,8 +305,8 @@ impl ReadId {
             Some(expected) if expected == data.len() => SchemaMatch::Exact,
             Some(expected) => {
                 SchemaMatch::Mismatch {
-                    expected,
-                    actual: data.len(),
+                    expected: u8::try_from(expected).map_err(|_| ReplyError::Oversized)?,
+                    actual: u8::try_from(data.len()).map_err(|_| ReplyError::Oversized)?,
                 }
             }
         };
@@ -389,6 +408,18 @@ mod tests {
         }
     }
 
+    /// Verifies both admitted response forms borrow their evidence without copying raw bytes.
+    #[test]
+    fn replies_borrow_the_original_payload() {
+        let id = ReadId::OilLevel;
+        let refusal = [0x7F, 0x22, 0x31];
+        assert!(matches!(id.classify(&refusal), Ok(Reply::Negative(nrc)) if core::ptr::eq(nrc, &refusal[2])));
+        let payload = [0x62, 0x20, 0x06, 0xAA, 0x00];
+        assert!(
+            matches!(id.classify(&payload), Ok(Reply::Positive { data, .. }) if core::ptr::eq(data, &payload[3..]))
+        );
+    }
+
     #[test]
     /// Catches loss/reinterpretation of any NRC and accidental pending-as-success admission.
     fn every_negative_code_is_retained_and_pending_is_distinct() {
@@ -398,7 +429,7 @@ mod tests {
                 let expected = if nrc == 0x78 {
                     Reply::Pending
                 } else {
-                    Reply::Negative(nrc)
+                    Reply::Negative(&nrc)
                 };
                 assert_eq!(id.classify(&bytes), Ok(expected));
                 assert_eq!(id.candidate(&bytes), None);
@@ -469,7 +500,7 @@ mod tests {
             let [_, hi, lo] = id.request();
             let mut bytes = [0; 67];
             bytes[..3].copy_from_slice(&[0x62, hi, lo]);
-            for len in 1..=64 {
+            for len in 1_u8..=64 {
                 let schema = if len == width {
                     SchemaMatch::Exact
                 } else {
@@ -479,13 +510,13 @@ mod tests {
                     }
                 };
                 assert_eq!(
-                    id.classify(&bytes[..3 + len]),
+                    id.classify(&bytes[..3 + usize::from(len)]),
                     Ok(Reply::Positive {
-                        data: &bytes[3..3 + len],
+                        data: &bytes[3..3 + usize::from(len)],
                         schema,
                     })
                 );
-                assert_eq!(id.candidate(&bytes[..3 + len]).is_some(), len == width);
+                assert_eq!(id.candidate(&bytes[..3 + usize::from(len)]).is_some(), len == width);
             }
         }
     }

@@ -1,7 +1,7 @@
 //! One outstanding command, checked epochs and immutable transaction deadlines.
 use heapless::Vec;
 
-use super::elm::{self, Line, Payload};
+use super::elm;
 use crate::diagnostics::request::{Reply, Request};
 
 /// Maximum accepted bytes in one ingress notification.
@@ -165,12 +165,12 @@ pub enum Response {
     /// Identity line matched an allowed adapter prefix; does not prove genuine hardware.
     Identity(
         /// Original bounded printable identity line.
-        Line,
+        Vec<u8, { elm::LINE_CAPACITY }>,
     ),
     /// Synthetic read echoed exact service/identifier and expected data width.
     Diagnostic(
         /// Full diagnostic response including service/identifier prefix.
-        Payload,
+        Vec<u8, { elm::PAYLOAD_CAPACITY }>,
     ),
     /// Diagnostic negative response with service echo and exact framing.
     Negative(
@@ -286,7 +286,7 @@ pub struct Session {
     /// Parsed response awaiting prompt; Pending may be replaced by a later final response.
     response: Option<Response>,
     /// Current raw ISO-TP payload assembly, bounded to 64 bytes.
-    payload: Payload,
+    payload: Vec<u8, { elm::PAYLOAD_CAPACITY }>,
     /// Expected ISO-TP payload length from SF/FF, reset on new/pending reply.
     total: usize,
     /// Next expected consecutive-frame sequence nibble, wrapping modulo 16.
@@ -308,7 +308,7 @@ impl Session {
             active: None,
             parser: elm::Parser::new(),
             response: None,
-            payload: Payload::new(),
+            payload: Vec::new(),
             total: 0,
             next_frame: 1,
         }
@@ -622,7 +622,7 @@ impl Session {
                     || line.starts_with(b"OBDLink ")
                     || line.starts_with(b"vLinker ") =>
             {
-                self.response = Some(Response::Identity(Line::from_slice(line).map_err(|_| Error::Length)?));
+                self.response = Some(Response::Identity(Vec::from_slice(line).map_err(|_| Error::Length)?));
             }
             Command::Read(read) => self.receive_frame(read, line)?,
             _ => return Err(Error::Unexpected),
@@ -694,7 +694,7 @@ impl Session {
                     }
                     Response::Diagnostic(core::mem::take(&mut self.payload))
                 }
-                Reply::Negative(code) => Response::Negative(code),
+                Reply::Negative(&[_, _, code]) => Response::Negative(code),
                 Reply::Pending => {
                     let active = self.active.as_mut().unwrap();
                     active.pending_count += 1;

@@ -62,7 +62,7 @@ pub fn draw_temp_cell<D>(
         draw_trend_arrow(display, arrow_x, y as i32 + 10, rising, base_text);
     }
 
-    let text = crate::widgets::cell_text::temperature(temp, max_temp, state.average);
+    let text = crate::widgets::cell_text::temperature(temp, max_temp, state.average).0;
     let value_color = if state.is_new_peak { peak_color } else { base_text };
 
     let (value_font, value_y_offset) = if temp_uses_medium_font(temp) {

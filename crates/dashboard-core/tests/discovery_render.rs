@@ -42,7 +42,7 @@ impl DrawTarget for ScreenTarget {
                 (0..320).contains(&p.x) && (0..240).contains(&p.y),
                 "out of bounds {p:?}"
             );
-            self.pixels.insert((p.x, p.y), c);
+            *self.pixels.entry((p.x, p.y)).or_insert(c) = c;
         }
         Ok(())
     }
@@ -92,7 +92,13 @@ fn every_phase_and_extreme_selection_stays_on_display() {
 /// Renders a maximum characteristic/value inventory across all pages and proves oversized page indices clamp.
 fn detail_pages_cover_large_inspection_and_clamp() {
     let mut p = populated();
-    p.input(Input::Click, 0).unwrap();
+    assert!(matches!(
+        p.input(Input::Click, 0),
+        Some(Request {
+            action: Action::Inspect(_),
+            ..
+        })
+    ));
     for i in 0..64 {
         p.inspection
             .characteristics
@@ -203,7 +209,13 @@ fn telemetry_is_always_visible_and_does_not_overpaint_other_regions() {
 /// Exercises maximum-width failure/scan evidence while preserving header diagnostics and footer pixels on every page.
 fn failure_and_scan_pages_preserve_telemetry_and_footer_pixels() {
     let mut p = populated();
-    p.input(Input::Click, 0).unwrap();
+    assert!(matches!(
+        p.input(Input::Click, 0),
+        Some(Request {
+            action: Action::Inspect(_),
+            ..
+        })
+    ));
     p.phase = RadioPhase::Paused;
     let mut before = ScreenTarget::default();
     render(&mut before, &p, 0).unwrap();
@@ -300,7 +312,13 @@ fn saved_pages_and_slot_prompts_fit_and_preserve_the_same_diagnostics_band() {
         Slot,
     };
     let mut probe = populated();
-    probe.input(Input::Click, 0).unwrap();
+    assert!(matches!(
+        probe.input(Input::Click, 0),
+        Some(Request {
+            action: Action::Inspect(_),
+            ..
+        })
+    ));
     probe
         .inspection
         .services
@@ -382,34 +400,46 @@ fn saved_pages_and_slot_prompts_fit_and_preserve_the_same_diagnostics_band() {
         save: SaveAvailability::Ready,
         revision: 1,
     };
-    ui.input(CaptureInput::XDown, 0, context);
+    assert_eq!(ui.input(CaptureInput::XDown, 0, context), None);
     let CaptureAction::Refresh { id } = ui.tick(2000).unwrap() else {
         panic!()
     };
     render_slots(&mut ScreenTarget::default(), &ui, diagnostic).unwrap();
-    ui.complete(
+    assert!(ui.complete(
         id,
-        Completion::Listed {
-            slots: [
+        Completion::listed(
+            [
                 Slot::SavedBlocked { generation: u64::MAX },
                 Slot::Empty,
                 Slot::Unsupported,
                 Slot::Corrupt,
             ],
-            identities: [None; 4],
-        },
-    );
-    ui.input(CaptureInput::XUp, 2001, context);
+            [None; 4],
+        ),
+    ));
+    assert_eq!(ui.input(CaptureInput::XUp, 2001, context), None);
     for selected in 0..4 {
         render_slots(&mut ScreenTarget::default(), &ui, diagnostic).unwrap();
-        ui.input(CaptureInput::XDown, 2100 + selected * 10, context);
-        ui.input(CaptureInput::XUp, 2101 + selected * 10, context);
+        assert_eq!(ui.input(CaptureInput::XDown, 2100 + selected * 10, context), None);
+        let effect = ui.input(CaptureInput::XUp, 2101 + selected * 10, context);
+        if selected == 1 {
+            assert!(matches!(
+                effect,
+                Some(CaptureAction::Save {
+                    slot: 1,
+                    overwrite: false,
+                    ..
+                })
+            ));
+        } else {
+            assert_eq!(effect, None);
+        }
         render_slots(&mut ScreenTarget::default(), &ui, diagnostic).unwrap();
         if let Some(id) = ui.pending() {
-            ui.complete(id, Completion::Failed(capture_ui::UiError::Storage));
+            assert!(ui.complete(id, Completion::failed(capture_ui::UiError::Storage)));
         }
-        ui.input(CaptureInput::Back, 2102 + selected * 10, context);
-        ui.input(CaptureInput::Turn(1), 2103 + selected * 10, context);
+        assert_eq!(ui.input(CaptureInput::Back, 2102 + selected * 10, context), None);
+        assert_eq!(ui.input(CaptureInput::Turn(1), 2103 + selected * 10, context), None);
     }
 }
 
@@ -426,16 +456,13 @@ fn timeout_status_tracks_actual_owner_completion() {
         let Some(Action::Refresh { id }) = ui.input(Input::XHold, 0, context) else {
             panic!()
         };
-        ui.tick(30_000);
+        assert_eq!(ui.tick(30_000), None);
         let mut pending = ScreenTarget::default();
         render_slots(&mut pending, &ui, ProbeDiagnostics::default()).unwrap();
         let completion = if failed {
-            Completion::Failed(capture_ui::UiError::Storage)
+            Completion::failed(capture_ui::UiError::Storage)
         } else {
-            Completion::Listed {
-                slots: [Slot::Empty; 4],
-                identities: [None; 4],
-            }
+            Completion::listed([Slot::Empty; 4], [None; 4])
         };
         assert!(!ui.complete(id + 1, completion));
         let mut stale = ScreenTarget::default();
@@ -451,7 +478,7 @@ fn timeout_status_tracks_actual_owner_completion() {
                 .any(|(&(x, y), pixel)| { (61..71).contains(&y) && finished.pixels[&(x, y)] != *pixel }),
             "status must no longer claim an owner is still running"
         );
-        ui.input(Input::Back, 30_001, context);
+        assert_eq!(ui.input(Input::Back, 30_001, context), None);
         let mut directory = ScreenTarget::default();
         render_slots(&mut directory, &ui, ProbeDiagnostics::default()).unwrap();
         assert!(

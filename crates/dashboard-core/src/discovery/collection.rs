@@ -752,7 +752,7 @@ impl<'a> RowRef<'a> {
         }
         match (self.status, self.id.classify(self.raw)) {
             (Some(ReadStatus::Positive), Ok(Reply::Positive { .. })) => true,
-            (Some(ReadStatus::Negative(nrc)), Ok(Reply::Negative(actual))) => nrc == actual,
+            (Some(ReadStatus::Negative(nrc)), Ok(Reply::Negative(&actual))) => nrc == actual,
             (Some(ReadStatus::SessionNotDefault), Ok(Reply::Positive { data, .. })) => {
                 self.id == ReadId::ActiveSession && data != [1]
             }

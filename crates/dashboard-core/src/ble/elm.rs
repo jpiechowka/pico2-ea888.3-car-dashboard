@@ -7,10 +7,6 @@ use crate::diagnostics::CanFrame;
 pub const LINE_CAPACITY: usize = 64;
 /// Maximum reassembled diagnostic payload bytes, including positive/negative reply prefix.
 pub const PAYLOAD_CAPACITY: usize = 64;
-/// Owned bounded printable line without its terminator.
-pub type Line = Vec<u8, LINE_CAPACITY>;
-/// Owned bounded ISO-TP diagnostic payload, without CAN/PCI framing.
-pub type Payload = Vec<u8, PAYLOAD_CAPACITY>;
 
 /// Bounded framing/reassembly classification shared by the parser and session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +26,13 @@ pub enum Error {
 }
 
 /// Result of consuming one ASCII stream byte.
+///
+/// ```
+/// use dashboard_core::ble::elm::{Event, Parser};
+/// let mut parser = Parser::new();
+/// assert_eq!(parser.push(b'A'), Ok(Event::None));
+/// assert!(matches!(parser.push(b'\r'), Ok(Event::Line(line)) if line.as_slice() == b"A"));
+/// ```
 #[derive(Debug, PartialEq, Eq)]
 pub enum Event {
     /// No complete line or prompt yet, including empty CR/LF separators.
@@ -37,7 +40,7 @@ pub enum Event {
     /// Nonempty line completed by CR or LF.
     Line(
         /// Owned line bytes with no terminator.
-        Line,
+        Vec<u8, LINE_CAPACITY>,
     ),
     /// Prompt at an empty line boundary; session still validates reply completeness.
     Prompt,
@@ -47,7 +50,7 @@ pub enum Event {
 #[derive(Default)]
 pub struct Parser {
     /// Current printable line prefix, at most 64 bytes.
-    line: Line,
+    line: Vec<u8, LINE_CAPACITY>,
     /// Any previous parse/capacity error; only replacing the parser clears it.
     failed: bool,
 }
@@ -55,7 +58,7 @@ impl Parser {
     /// Returns an empty unfailed parser without stream state from an earlier transaction.
     pub const fn new() -> Self {
         Self {
-            line: Line::new(),
+            line: Vec::new(),
             failed: false,
         }
     }
@@ -154,6 +157,19 @@ mod tests {
         assert_eq!(frame(&line).unwrap().data(), &[3, 0x41, 5, 130, 0, 0, 0, 0]);
         assert_eq!(parser.push(b'\n'), Ok(Event::None));
         assert_eq!(parser.push(b'>'), Ok(Event::Prompt));
+    }
+
+    /// Checks that a full 64-byte line survives parser reuse without including its terminator.
+    #[test]
+    fn full_line_keeps_its_bytes_after_the_next_line_starts() {
+        let mut parser = Parser::new();
+        for byte in [b'A'; 64] {
+            assert_eq!(parser.push(byte), Ok(Event::None));
+        }
+        let completed = parser.push(b'\r');
+        assert_eq!(parser.push(b'B'), Ok(Event::None));
+        assert!(matches!(completed, Ok(Event::Line(line)) if line.as_slice() == [b'A'; 64]));
+        assert!(matches!(parser.push(b'\n'), Ok(Event::Line(line)) if line.as_slice() == b"B"));
     }
 
     #[test]

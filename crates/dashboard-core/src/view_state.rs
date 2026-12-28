@@ -102,12 +102,28 @@ impl ViewSelection {
     }
 }
 
-/// One resolved warning page with exact rule identity, palette and state labels.
+/// Resolved warning page with exact rule identity, palette and status labels.
+///
+/// The pager owns space for three rows. The renderer can retain one row for
+/// a single message, including a shared message for multiple cylinders.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::view_state::WarningPage;
+///
+/// let sample = WarningPage::palette_sample(dashboard_config::WarningColors::default(), true);
+/// assert_eq!(
+///     sample.lines().first().map(|line| line.as_str()),
+///     Some("COLOUR PREVIEW")
+/// );
+/// assert_eq!(sample.rules, 0);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct WarningPage {
+pub struct WarningPage<const ROWS: usize = 3> {
     /// Up to three bounded warning messages; unused trailing rows are empty.
-    lines: [PopupText; 3],
-    /// Initialized row count in1..=3 for selected/sample pages.
+    lines: [PopupText; ROWS],
+    /// Initialized row count in `1..=ROWS` for selected and sample pages.
     count: u8,
     /// One-based visible page number in the current eligible set.
     pub number: u8,
@@ -115,12 +131,12 @@ pub struct WarningPage {
     pub total: u8,
     /// Caller-resolved blink phase, independent of rendered frame count.
     pub blink: bool,
-    /// Per-rule palette in CycleOne/dedicated group pages, shared ListThree palette otherwise.
+    /// Per-rule palette for `CycleOne` and cylinder pages, shared `ListThree` palette otherwise.
     pub colors: dashboard_config::WarningColors,
     /// Widget-index rule mask for acknowledgment; duplicate messages retain distinct bits.
     pub rules: u64,
     /// Status label identity for each rendered row; included in retained equality keys.
-    statuses: [WarningLabel; 3],
+    statuses: [WarningLabel; ROWS],
     /// Dedicated cylinder-page membership; zero selects ordinary stored rows.
     cylinders: u8,
 }
@@ -128,6 +144,18 @@ impl WarningPage {
     /// Explicit preview sample; no alarm identity and never an acquisition result.
     /// Returns a single COLOUR PREVIEW row using `colors` and caller `blink` phase,
     /// with rule mask zero so it cannot acknowledge a live alarm.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::view_state::WarningPage;
+    ///
+    /// let page = WarningPage::palette_sample(dashboard_config::WarningColors::default(), false);
+    /// assert_eq!(page.rules, 0);
+    /// assert!(!page.blink);
+    /// ```
+    #[must_use = "the sample does not affect the live alarm engine"]
+    #[inline]
     pub fn palette_sample(
         colors: dashboard_config::WarningColors,
         blink: bool,
@@ -149,9 +177,45 @@ impl WarningPage {
         }
     }
 
-    /// Returns the fixed ASCII status label for `row`. Panics for row>=3; callers
-    /// should restrict rows to lines().len(), since unused rows have empty labels.
-    pub fn status(
+    /// Retain the single initialized message and all page evidence. Multi-row
+    /// lists return `None` so their caller keeps the original page intact.
+    pub(crate) const fn single(&self) -> Option<WarningPage<1>> {
+        if self.count != 1 {
+            return None;
+        }
+        Some(WarningPage {
+            lines: [self.lines[0]],
+            count: self.count,
+            number: self.number,
+            total: self.total,
+            blink: self.blink,
+            colors: self.colors,
+            rules: self.rules,
+            statuses: [self.statuses[0]],
+            cylinders: self.cylinders,
+        })
+    }
+}
+
+impl<const ROWS: usize> WarningPage<ROWS> {
+    /// Return the fixed ASCII status for zero-based `row`. Unused rows have
+    /// empty labels. Iterate over [`Self::lines`] to select initialized rows.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `row` is at least the storage capacity `ROWS`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::view_state::WarningPage;
+    ///
+    /// let page = WarningPage::palette_sample(dashboard_config::WarningColors::default(), false);
+    /// assert_eq!(page.status(0), "");
+    /// ```
+    #[must_use = "the status belongs beside its own warning message"]
+    #[inline]
+    pub const fn status(
         &self,
         row: usize,
     ) -> &'static str {
@@ -159,11 +223,37 @@ impl WarningPage {
     }
 
     /// Returns stored warning-message rows, at most three. A dedicated cylinder
-    /// page stores one shared message and uses cylinder_mask() to generate its lines.
+    /// page stores one shared message and uses [`Self::cylinder_mask`] to generate its lines.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::view_state::WarningPage;
+    ///
+    /// let page = WarningPage::palette_sample(dashboard_config::WarningColors::default(), false);
+    /// assert_eq!(page.lines().len(), 1);
+    /// assert_eq!(
+    ///     page.lines().first().map(|line| line.as_str()),
+    ///     Some("COLOUR PREVIEW")
+    /// );
+    /// ```
+    #[must_use = "each stored row has its own status label"]
+    #[inline]
     pub fn lines(&self) -> &[PopupText] { &self.lines[..usize::from(self.count)] }
 
     /// Returns low-four cylinder bits for a dedicated group page, or zero for
-    /// ordinary pages. Group pages store the shared message exactly once in lines().
+    /// ordinary pages. Group pages store the shared message exactly once in [`Self::lines`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::view_state::WarningPage;
+    ///
+    /// let page = WarningPage::palette_sample(dashboard_config::WarningColors::default(), false);
+    /// assert_eq!(page.cylinder_mask(), 0);
+    /// ```
+    #[must_use = "the mask controls whether to expand the shared warning into cylinder lines"]
+    #[inline]
     pub const fn cylinder_mask(&self) -> u8 { self.cylinders }
 }
 
