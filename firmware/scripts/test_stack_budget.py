@@ -182,6 +182,7 @@ class StackBudget(unittest.TestCase):
             (longan, "pcpc"),
             (longan, "pcpd"),
             (longan, "dcdc"),
+            (longan, "dcdd"),
             (longan, "dddd"),
             ("", "pppd"),
             ("", "pcpd"),
@@ -226,6 +227,8 @@ class StackBudget(unittest.TestCase):
         shared = {n: row for n, row in functions.items() if "CsTarget_" not in n and n != radio}
         for owners, transport, benchmark in (
             ("pcpd", radio, False),
+            ("dcdd", radio, True),
+            ("dcpd", longan, False),
             ("drdd", longan, False),
             ("drdd", radio, True),
             ("drdd", "", False),

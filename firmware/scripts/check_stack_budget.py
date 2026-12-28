@@ -356,7 +356,9 @@ _REVIEWED_OWNERS = {
     "ble-obd": {"pcpp", "dddd", "dcdd", "drdd"},
     # The benchmark additionally requires the corresponding batch function.
     "ble-bench": {"pcpp", "pppp", "prpp"},
-    "longan-rx12": {"dcdc", "dddd", "pppc", "pcpc", "pppd", "pcpd"},
+    # Traced Longan also selects the core u8 adapter beside three config
+    # adapters. All four keep the reviewed byte and stack sizes above.
+    "longan-rx12": {"dcdc", "dddd", "pppc", "pcpc", "pppd", "pcpd", "dcdd"},
     "local": {"pppd", "pcpd", "dcdd", "dddd"},
 }
 
