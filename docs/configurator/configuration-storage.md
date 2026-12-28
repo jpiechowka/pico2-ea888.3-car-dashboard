@@ -55,6 +55,14 @@ validated matrix command. The linked batch and unique snapshot publisher
 must use the same Pico crate identity. See the [reproduction and negative
 checks](../validation/strict-nightly-2026-12-27.md#linux-benchmark-identity).
 
+The Linux `drdc` placement is shared by ordinary BLE and target benchmarks.
+The [paired radio checks](../validation/strict-nightly-2026-12-27.md#paired-radio-evidence)
+bind the logging profile, report slots, poll and RX frames. All six benchmark
+reports must be present in a nonloaded `.defmt` section for a benchmark,
+and absent for an ordinary link. Report slots must be distinct and cannot
+overlap any other data-bearing symbol. A missing batch cannot turn a
+benchmark with retained reports into an ordinary image.
+
 The December checker verifies that configuration helpers, shared formatters
 and transport/benchmark markers have disjoint Thumb bodies in file-backed,
 executable flash. Missing sizes, conflicting aliases and unreviewed shapes

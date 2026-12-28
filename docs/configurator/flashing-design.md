@@ -24,7 +24,20 @@ older success. Pending contents may be incomplete and never advance the observed
 result. An empty or pending-only attempt remains unpublished. Explicit cleanup
 uses the same filename and byte bounds, preflights all members and never removes
 unknown files recursively.
-That identity-only correction preceded the separate [BLE prototype](ble-prototype.md).
+Read and cleanup check every visible generation in filename order, independent
+of directory enumeration order. Sparse history is valid. A later row cannot
+undo a completed transfer or verification, or follow a terminal row.
+Interrupted records cannot be in progress. Transferred or verified results
+need the preceding exit evidence, including a nonzero exit if reboot failed.
+The unsigned and signed exit fields must agree bit for bit or both be null.
+A malformed generation blocks that attempt's cleanup. A partially completed
+cleanup can leave earlier attempts already removed.
+
+The serial selector must be nonempty printable ASCII without a leading hyphen.
+Descriptors that cannot be used remain evidence only. A complete inspection
+with a flash estimate above 4 MiB cannot be confirmed. A missing or smaller
+estimate never establishes capacity. Both Studio and the helper check the
+relevant selection and consent boundaries independently.
 
 ## Workflow
 
@@ -74,6 +87,25 @@ Compare profiles using the same firmware source, configuration, sample sequence 
 
 ## Job and device boundaries
 
+The helper accepts one Host authority, `127.0.0.1:8765`, and the two
+Studio origins `http://127.0.0.1:8080` and `http://localhost:8080`.
+Connect requires its explicit marker. Other actions require the current
+64-character lowercase hexadecimal capability. Repeated or conflicting
+framing, trailers and a mismatch between declared and collected bytes fail
+before dispatch. The HTTP boundary uses a ten-second body deadline and a
+30-second connection deadline. See [HTTP message framing](https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3)
+and [CORS](https://fetch.spec.whatwg.org/#http-cors-protocol).
+
+Started [blocking workers](https://docs.rs/tokio/latest/tokio/task/fn.spawn_blocking.html)
+keep their activity permit through cleanup or fault reporting even after
+the browser disconnects. Cancellation records the job and signals its worker
+under one lock. A request between stages leaves unstarted stages skipped and
+retains completed transfer evidence. It cannot convert a genuine command
+failure or timeout into a successful verification. An unjoined or poisoned
+owner disables operations. A sealed summary is immutable across event pages,
+including timestamps, loss counts and write evidence. A contradictory page
+cannot advance the cursor.
+
 ### Visible status and stage logs
 
 Always show the current operation, a textual status, elapsed time, and a stage timeline. The stages are prerequisite checks, configuration snapshot, compilation, artifact validation, device detection and selection, transfer, verification, and reboot request. Setup/toolchain installation runs through the explicit PowerShell bootstrap with terminal progress; no browser Setup endpoint is exposed. Each job stage is Pending, Running, Succeeded, Failed, Cancelled, or Skipped with a reason. Do not rely on colour alone. Flash success requires successful verification; reboot requested and observed running firmware are separate facts.
@@ -96,7 +128,7 @@ Each build snapshots the configuration bytes, compiler identity, profile resolut
 
 Use the existing ELF, flash-helper, static RAM and stack gates. No failed, incomplete or mismatched artifact becomes flashable. Reject wrong chip/family, unexpected flash ranges, reserved settings/partition/OTP writes, ambiguous devices and changed device identity. Firmware selection and configuration data cannot supply paths or shell arguments. Do not expose erase-all, OTP, boot security changes or a generic memory-writing interface.
 
-Only one write job owns a device. Disconnects, permission failures, timeouts, cancellation and application restart lead to explicit states. Cancellation before writing is immediate; do not kill an active flash write and report success. A completed transport is distinct from verified bytes, requested reboot and observed firmware operation. Never infer running firmware merely from the BOOTSEL device disappearing.
+Only one write job owns a device. Disconnects, permission failures, timeouts, cancellation and application restart lead to explicit states. Cancellation is cooperative at command and stage boundaries. A dispatched write defers ordinary cancellation until its owned command ends. A completed transport is distinct from verified bytes, requested reboot and observed firmware operation. Never infer running firmware merely from the BOOTSEL device disappearing.
 
 During transfer, Cancel becomes Cancel requested and explains that the current device write must finish before the job can stop. Keep the child process owned by the helper even if the browser disconnects. A forced termination, timeout or lost device leaves the write outcome unverified; it cannot enable reboot or show success. Graceful helper shutdown waits for a critical transfer boundary and records any skipped verification/reboot. A retry always receives a new job ID and repeats the applicable prerequisites and identity checks.
 

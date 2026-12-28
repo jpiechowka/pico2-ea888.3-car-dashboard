@@ -623,3 +623,127 @@ executed checks reported 3,516 distinct Clippy diagnostics and 502
 missing example locations. The remaining 49,485 jobs were unverified.
 The source inventory found no structural gaps among 25,077 items in 773
 files. This inventory does not establish example coverage or correctness.
+
+## Paired radio evidence
+
+The [Linux benchmark failure](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/actions/runs/52266630258/job/161633139575)
+at `f1befa9f` exposed a mismatch in the local reproduction. The earlier
+cross-build used the BLE utility's filtered logging. The dashboard inherits
+`DEFMT_LOG=debug` from [its Cargo configuration](../../firmware/.cargo/config.toml).
+Both revisions reproduced the rejection with dashboard settings. Replaying
+`e9c4d21d` and `f1befa9f` under matching settings preserved the normalized
+radio task and RX instruction sequences. Windows and Linux debug links
+also matched after resolving relocated constants, including 282 and 245
+calls and tail transfers. The hosted ELF itself was unavailable.
+
+The paired `drdc` placement can occur in an ordinary BLE image or a
+benchmark. The checker validates the actual batch and workload, linked
+publisher, four primitive formatter owners, transport, metadata and source
+recipe together. Each length/frame pair below is in bytes. Section sizes
+are ordinary then benchmark.
+
+| Logging | Join poll | RX | Radio bound | `.defmt` sizes | Selected log records |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Filtered reproduction | 15,428 / 3,488 | 14,452 / 880 | 21,024 | 262 / 269 | 70 |
+| Dashboard debug | 15,812 / 3,480 | 14,796 / 928 | 21,008 | 349 / 355 | 140 |
+
+For these paired radio layouts, the [gate](../../firmware/scripts/check_stack_budget.py)
+requires the exact SHA-256 of the radio debug, info and warning symbol names
+**and their numeric slots**. It sorts by numeric slot, hashes ASCII
+`slot:name` lines joined by LF with no trailing newline, and checks the
+section base, size and benchmark identity. Hashing names alone missed 16
+altered layouts. The revised check rejected them and kept all 55 historical
+control outcomes. Four real cross-links rejected all 60 mismatched frame
+combinations. The independent replays also rejected 158 alterations each
+in the ordinary and benchmark sets, plus 468 individual report and profile
+mutations. These suites overlap. The original boot, core and interrupt
+reserves apply to both profiles. All 14 dashboard jobs passed in the
+[hosted recheck at eb7f5ef8](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/actions/runs/52270361925).
+The whole workflow failed, including the Studio fixture described below.
+
+## Studio and helper integration
+
+The [Windows and Linux helper checks](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/actions/runs/52270361925)
+exercised the portable paths separately. Additional local checks covered
+the following boundaries.
+
+1. Helper job admission retains the activity permit through worker failure
+   publication. The owner protects cancellation and the process signal in
+   one critical section. Cancelling before the next stage starts now skips
+   pending stages. Tests cover three Build and five Flash gaps, including
+   previously transferred and verified bytes. A missed join cannot manufacture
+   closure. A genuine command error retains its failure category.
+2. Malformed project uploads, reserved-source changes, repeated reservation
+   close, conflicting phase histories, poisoned state, unsupported descriptor
+   selectors and incompatible board estimates fail closed. Pending files
+   convey no success. The [helper contract](../configurator/flashing-design.md)
+   describes the journal and HTTP limits. A local Windows loopback check
+   exercised authentication, overlapping jobs, version checks, cancellation,
+   final event drainage and unsupported content types without scanning devices.
+3. Two event pages from a sealed job must carry the same complete summary.
+   The original paging fixture changed a stage time with the page cursor.
+   The corrected [test](../../configurator/tests/helper_client.rs) splits
+   one producer snapshot, rejects an altered page and then drains the valid
+   remainder. A changed output-loss counter is independently rejected.
+4. Typed JSON comparison rejects nonfinite floats before serialization.
+   All 424 finite comparison observations matched, including invalid drafts.
+   The repair avoids a second full typed decode. The measured Windows
+   medians changed by +3.36% for default and +0.42% for stressed inputs,
+   with concurrent load and a moving control. No browser timing claim follows.
+   A reordered widget retains the accepted index for a removed band.
+5. The shared clock lookup returns all eight original profiles. Existing
+   Rust imports remain available for the reorganized display, BLE, capture,
+   timing and Studio modules. Inline re-exports retain their documentation.
+   Canonical paths and debug symbol spellings can change. Explicit imports
+   avoid ambiguity from additional module names. The acquisition owner keeps
+   its original linked identity. Existing captures and historical benchmark
+   records retain their original source paths.
+
+### Recheck at 4a3e995d
+
+The selected Windows checks below are separate from the mandatory full
+verifier. The core library and its unchanged callers were tested with
+`--locked --target x86_64-pc-windows-msvc`. Native counts include doctest
+harness results where applicable.
+
+| Scope | Result |
+| --- | --- |
+| Core, all features | 1,854 each in debug and release, including 12 compile-fail cases |
+| Core, default features off | 1,849 including 12 compile-fail cases |
+| Host validation | 925 per outline, plus 152 successful benchmark smoke observations |
+| Studio | 1,192 each in debug and release, Wasm check and 12 offline Edge groups passed |
+| Native helper | 147 native Windows and 117 portable Linux tests, plus 64 executed doctests and one compile-only USB example per platform |
+| Structural documentation inventory | 25,565 items in 779 files, no missing structural contracts |
+
+Three fresh Windows Cortex-M33 release captures passed their named-frame
+and image checks and rejected 98 altered artifacts each. Static/free bytes
+are 457,624/66,664 for BLE 280/70 and stock BLE benchmark, 451,792/72,496
+for stock Longan. Constructor bounds are 18,960/18,960/28,256 B. Longan
+retains 416 bytes above the required core 1 reserve. These are software
+checks. Physical stack use, timing, power and radio behavior remain unmeasured.
+
+The separate BLE probe, NGM identity and NGM collector builds passed
+source, ELF, UF2, lockout and stack checks at stock and 280/70. The three
+respective static/free byte counts were 411,368/112,920, 412,128/112,160
+and 413,016/111,272. Replaying all six checks matched the emitted reports
+and confirmed the 98,304-byte capture reservation in each image.
+
+**Acceptance remains blocked.** Direct Clippy runs on these sources still
+reported 33 core locations, 20 Studio diagnostics on each of MSVC and Wasm,
+and one helper mixed-visibility diagnostic. They cover separate graphs and
+cannot be added to the main verifier's counts. Exposing private ownership
+evidence, removing caller fields or silently changing the arity of public
+generics would break existing contracts. The editor's infallible default
+still has a fallible owner issuer. No lint exception was added.
+
+Other blockers include the independently reproduced Cargo binary/library
+[documentation collision](rust-documentation.md#rendered-documentation-and-executable-examples),
+generated hidden pin projections in the strict expanded examples, and
+incompatible dependency versions. The owning task wrapper occupies 4,104
+bytes in the Windows immovable-future fixture. A direct async alternative
+used 8,248 bytes against a 4,136-byte cap. The published
+[PNG crate](https://docs.rs/crate/png/0.18.1) still brings an older
+`miniz_oxide` than the locked `flate2` backend. The
+[upstream dependency removal](https://github.com/image-rs/image-png/pull/710)
+does not by itself qualify a different decoder. Preserve all original
+targets and limits until the unresolved checks have passing receipts.

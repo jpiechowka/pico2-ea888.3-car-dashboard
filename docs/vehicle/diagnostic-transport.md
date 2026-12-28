@@ -241,6 +241,14 @@ profile uses preprovisioned 115200. No automatic baud scan is implied.
 
 ## Shared vehicle service
 
+The [offline port](../../crates/dashboard-core/src/diagnostics/offline.rs) uses
+a caller-owned finite RX transcript and TX buffer. Reads and writes return
+immediately. A short write accepts just the available prefix. EOF is a sticky
+receive error until discard, which consumes the entire remaining transcript.
+The disconnected fixture also refuses flush and discard. These tests cover
+the shared service state machine. They do not model UART latency, wakeups or
+physical link qualification.
+
 `Vehicle<Port>` owns bootstrap, RX12 phase, the write pump, transaction scheduling
 and acquisition history. One pass reads at most 32 bytes and performs at most
 four TX phase transitions. The reviewed hardware wrapper provides bounded,

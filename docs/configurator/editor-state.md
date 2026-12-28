@@ -13,6 +13,16 @@ until corrected or explicitly discarded. Related raw fields commit together
 when the complete candidate becomes valid. JSON, device binary and saved-draft
 round trips use the same bounded configuration codec as firmware.
 
+JSON differences track accepted and candidate array positions independently.
+If a widget moves and loses a band, the removal pointer uses its old widget
+index. Added and changed values use the candidate index. A summary retains
+at most 256 bytes and ends on a UTF-8 boundary. The comparison retains 512
+entries and counts the rest. The typed comparison checks both sides for
+nonfinite numbers before serialization because JSON null would lose their
+distinction. Finite, semantically invalid values remain available for repair.
+When adding a serialized floating-point field, update the projection check
+and the malformed-value tests in [json_diff.rs](../../configurator/src/json_diff.rs).
+
 Rejected typed changes now retire callbacks and block exports/saves too, while
 leaving the accepted document/history intact. The browser automatically renders
 an explicitly marked diagnostic draft. Raw fields can be corrected together.

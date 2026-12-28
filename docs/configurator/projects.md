@@ -24,6 +24,13 @@ Origin-wide Web Locks serialize original admission, garbage collection and saved
 
 Full export and retained-source reconversion materialize one bounded original at a time per tab and verify its identity. Converted-only export needs no original read. A missing/corrupt source fails full export explicitly; it is never silently omitted. Browser quota, crash and cross-tab interleavings remain integration checks.
 
+The helper accepts canonical converted-only bytes and binds them to the
+session and the original upload receipt. The project token and all four
+digests must still match at Build. Editing the Rust receipt cannot rebind the
+stored bytes. Failed, busy or interrupted uploads preserve the last accepted
+project. A successful replacement receives a new token even for identical
+bytes. Host storage and cancellation follow the [helper contract](flashing-design.md#job-and-device-boundaries).
+
 ## EAVP v2 format
 
 The container is binary and uncompressed, with no file paths, links or archive extraction. All integers are little-endian. Integrity checks are not authentication or signatures.

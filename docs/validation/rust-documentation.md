@@ -121,9 +121,18 @@ cargo doc --locked --workspace --bins --all-features --no-deps --document-privat
 cargo test --locked --workspace --all-features --doc
 ```
 
-The separate binary output directory prevents Cargo's `dashboard-config` binary
-from overwriting the `dashboard_config` library's documentation. Existing CLI
-names remain compatible. Open `target/doc/index.html` when available, or the
+Separate output directories protect the first invocation from subsequent
+commands. They cannot separate a same-named library and binary scheduled
+within one invocation. On the pinned Cargo, running
+`cargo doc --no-deps --bin studio-helper` also schedules library docs
+and warns about a collision. Keep
+that warning visible. See the [integration evidence](strict-nightly-2026-12-27.md#studio-and-helper-integration).
+Use the library-only result to inspect the public API. The old module paths
+remain available through [inline re-exports](https://doc.rust-lang.org/rustdoc/write-documentation/re-exports.html).
+Prefer a single module description at its definition so example source
+coordinates resolve to the file containing the tested code.
+
+Open `target/doc/index.html` when available, or the
 individual crate's `index.html`; binary pages are under `target/rustdoc-bins/doc/`.
 Inspect representative pages, signatures, fields, safety sections and navigation
 in a browser in addition to compilation. A warning-free build does not establish
