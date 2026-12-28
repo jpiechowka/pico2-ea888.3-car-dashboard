@@ -17,6 +17,8 @@
 
 use core::fmt::{self, Debug, Formatter};
 
+use num_traits::ToPrimitive as _;
+
 use super::framebuffer::FRAME_BYTES;
 use super::pipeline::FrameToken;
 use crate::diagnostic_values::fresh;
@@ -39,9 +41,9 @@ use crate::input_trace::InputTrace;
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TelemetryError {
-    /// Timestamp order violates the required causal/monotonic ordering.
+    /// Invalid time order or incoherent input evidence, including impossible ID spans.
     Clock,
-    /// Identity, payload width, replayed input or blocked-time metadata is invalid.
+    /// Invalid frame identity, pixel payload width, replay or blocking metadata.
     Metadata,
     /// A checked counter/sum would overflow or completion count appears reset.
     Counter,
@@ -104,8 +106,8 @@ impl RenderTrace {
         }
     }
 
-    /// Returns success for ordered render/sample/input times and a blocked
-    /// interval fitting queue delay.
+    /// Requires ordered times, a feasible input event count for its ID span
+    /// and a blocked interval fitting the queue delay.
     ///
     /// # Errors
     /// Returns `Clock` for invalid ordering or input evidence, and `Metadata`
@@ -982,9 +984,9 @@ impl CompletionRate {
     /// to binary32 before scaling to completions per second.
     ///
     /// # Errors
-    /// Reversed time returns `Clock`. A delta of at least `2^31` or cumulative
-    /// overflow returns `Counter`. Both clear the cached rate while retaining
-    /// the last accepted baselines for a retry.
+    /// Reversed time returns `Clock`. A delta of at least `2^31`, cumulative overflow
+    /// or an unrepresentable rate operand returns `Counter`. Errors clear the cached
+    /// rate while retaining the last accepted baselines for a retry.
     ///
     /// # Examples
     ///
@@ -1019,22 +1021,45 @@ impl CompletionRate {
             self.latest = None;
             return Err(TelemetryError::Counter);
         };
+        let window_elapsed = now_us.abs_diff(self.window_us);
+        let reading = if window_elapsed >= 1_000_000 {
+            // Both intervals are positive. Round each operand directly to binary32
+            // once, including counts beyond its exact 24-bit integer range.
+            let interval_rate = per_second(total_count.abs_diff(self.window_count), window_elapsed);
+            let lifetime_rate = per_second(total_count, now_us.abs_diff(self.origin_us));
+            let (Some(current), Some(average)) = (interval_rate, lifetime_rate) else {
+                self.latest = None;
+                return Err(TelemetryError::Counter);
+            };
+            Some(FrameRate { current, average })
+        } else {
+            None
+        };
         self.total_count = total_count;
         self.last_us = now_us;
         self.last_count = completed;
-        let window_elapsed = now_us.abs_diff(self.window_us);
-        if window_elapsed < 1_000_000 {
+        let Some(rate) = reading else {
             return Ok(None);
-        }
-        let rate = FrameRate {
-            current: total_count.abs_diff(self.window_count) as f32 * 1_000_000.0 / window_elapsed as f32,
-            average: total_count as f32 * 1_000_000.0 / now_us.abs_diff(self.origin_us) as f32,
         };
         self.window_us = now_us;
         self.window_count = total_count;
         self.latest = Some((now_us, rate));
         Ok(Some(rate))
     }
+}
+
+/// Returns the software rate for `frames` in positive `elapsed_us` microseconds, or
+/// `None` for a zero interval or unavailable conversion.
+///
+/// Two over one second yields 2.0 in [`binary32_rates_preserve_rounding_order`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/display/telemetry.rs).
+fn per_second(
+    frames: u64,
+    elapsed_us: u64,
+) -> Option<f32> {
+    if elapsed_us == 0 {
+        return None;
+    }
+    Some(frames.to_f32()? * 1_000_000.0 / elapsed_us.to_f32()?)
 }
 
 impl<const N: usize> Debug for TraceRing<N> {
@@ -1064,8 +1089,39 @@ impl !Copy for CompletionRate {}
 #[cfg(test)]
 mod tests {
     //! Extreme observations and nonwrapping evidence around private state boundaries.
-    use super::{CompletionRate, FrameRate, FrameToken, FrameTrace, RenderTrace, TelemetryError, TraceRing};
+    use super::{
+        CompletionRate,
+        FrameRate,
+        FrameToken,
+        FrameTrace,
+        RenderTrace,
+        TelemetryError,
+        TraceRing,
+        per_second,
+    };
     use crate::display::pipeline::BufferId;
+
+    /// The first odd integer above `2^24` rounds down to the even significand.
+    ///
+    /// # Panics
+    /// Fails on truncation or changed conversion order at the first and last boundaries.
+    #[test]
+    fn binary32_rates_preserve_rounding_order() {
+        assert_eq!(per_second(1, 0), None);
+        for (count, micros, expected) in [
+            (2, 1_000_000, 2.0_f32),
+            (0x0100_0001, 0x0100_0000, 1_000_000.0),
+            // Going via binary64 would round down to the midpoint and lose two ULPs.
+            (
+                0x0040_0000_4000_0001,
+                0x0040_0000_0000_0000,
+                f32::from_bits(0x4974_2402),
+            ),
+            (u64::MAX, u64::MAX, 1_000_000.0),
+        ] {
+            assert_eq!(per_second(count, micros).map(f32::to_bits), Some(expected.to_bits()));
+        }
+    }
 
     /// A one-slot ring retains the last valid generation, including a real cycle count of zero.
     ///

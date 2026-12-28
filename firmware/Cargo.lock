@@ -530,6 +530,7 @@ dependencies = [
  "embedded-graphics",
  "heapless",
  "micromath",
+ "num-traits",
  "pin-project-lite",
  "profont",
 ]

@@ -19,6 +19,8 @@ dashboard-config = { path = "../dashboard-config" }
 embedded-graphics = "=0.8.2"
 heapless = "=0.9.3"
 micromath = "=2.1.0"
+# Already in embedded-graphics via float-cmp. Use conversion checks without enabling std.
+num-traits = { version = "=0.2.19", default-features = false }
 profont = "=0.7.0"
 embassy-sync = "=0.8.0"
 pin-project-lite = "=0.2.17"
