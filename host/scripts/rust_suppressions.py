@@ -738,7 +738,7 @@ def inherited(root: Path, files: set[Path]) -> set[Path]:
 VENDOR_DIGESTS = {
     "bt-hci": "d3b2efd43d81ba6513f7a3be789448082054ffc1dff65ddf5f3c44d0c4562982",
     "cyw43": "f553decefc6ed5300c2d8bc26f7cc557684fd220eb4d02121eede16439cff573",
-    "embassy-rp": "4364f7d3e2dedfef85ee17643998756b96a079a815a4e878e996e4bbdba17851",
+    "embassy-rp": "d53f31012c3ffd5c86ed2e2e34ae3f2f7dd7bb3ffdc71a02ab009918dabdd769",
     "trouble-host": "c19594f6465cc6237932ab0a4b80aee8922ba3d78a764c1ab6e7745d885a5a1f",
 }
 

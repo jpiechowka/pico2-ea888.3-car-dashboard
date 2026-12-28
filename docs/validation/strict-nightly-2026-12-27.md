@@ -223,11 +223,8 @@ example checks and complete documentation remain under review.
 
 The HCI library passed all 137 native tests, all-target Clippy and private
 documentation after [the BIG command change](../../firmware/vendor/bt-hci/LOCAL_PATCHES.md#big-create-sync-lint-review).
-The retained RP235x HAL host-test build still diagnoses seven unused items
-in the PSRAM assembly path. The earlier RP2040 host comparison reports six
-unused arguments to Arm flash routines. Both files contribute to the protected
-upstream attribute fingerprint. Do not mask the warnings or change the guard
-without reviewing the archive, overlays and policy change together.
+The HAL comparison below resolves the seven RP235x and six RP2040
+native diagnostics from this checkpoint.
 
 The root graph resolves `miniz_oxide` 0.8.9 through `png` and 0.9.1 through
 `flate2`. In the host graph `cargo tree --locked --target all -i bitflags@1.3.2`
@@ -236,3 +233,38 @@ through `serialport`. No forced incompatible dependency, exemption or lockfile
 change was made. Completion still requires a passing full matrix, independent
 review, matched timing comparisons and successful CI. Keep hardware qualification
 separate.
+
+## HAL source review, 28 December 2026
+
+The [0.10.0 archive](https://static.crates.io/crates/embassy-rp/embassy-rp-0.10.0.crate)
+matches SHA-256 `5d98f472894c1ecffac5596c657af5305c57282d29e8746d7fec033951931bc8`.
+All 73 original inputs, 66 modified files and 10 added helpers matched the
+[provenance map](../../firmware/vendor/embassy-rp-provenance.json).
+A second inventory independent of the suppression checker reproduced both
+fingerprints from sorted paths and normalized source bytes.
+
+| Reviewed input | Files with findings | Findings | SHA-256 |
+| --- | ---: | ---: | --- |
+| `060b4f9a` | 22 | 52 | `4364f7d3e2dedfef85ee17643998756b96a079a815a4e878e996e4bbdba17851` |
+| [Updated HAL](../../firmware/vendor/embassy-rp/LOCAL_PATCHES.md#native-flash-and-psram-checks) | 20 | 44 | `d53f31012c3ffd5c86ed2e2e34ae3f2f7dd7bb3ffdc71a02ab009918dabdd769` |
+
+All eight removed attributes were inherited by `flash.rs` and `psram.rs`.
+The other 20 input files were byte-identical. The old digest rejected the
+candidate. Only the Embassy RP entry changed in the checker. A comparison
+with the preceding trusted policy still rejects this change by design.
+Record this transition independently of later source checks. No change to
+CI, the trusted-base check, the archive identity or any other fingerprint.
+
+Windows MSVC debug and release each passed 108 RP235x and 98 RP2040 tests.
+Private rustdoc passed on both. A new host test caught a 256-byte combined
+operation being accepted as an ordinary page write during review. A requested
+erase now requires sector alignment even with data. All five HAL program
+call sites still disable erase. The non-Arm checks validate arguments only.
+
+At matching release settings, the emitted Arm assembly of both RP2040 inner
+routines, RP235x dispatch, write, JEDEC and direct initialization matched
+after symbol normalization. The RP235x identity routine now loads the PAC
+base `0x400D0000` locally and returns KGD directly in r0. Instruction and
+barrier order in the transfer loop matched after the register swap. This is
+a code generation comparison, separate from linked application admission
+and physical timing, flash or PSRAM validation.

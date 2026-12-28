@@ -214,10 +214,15 @@ impl Config {
 /// PSRAM driver.
 pub struct Psram<'d> {
     /// Keeps exclusive CS1 ownership for the mapping lifetime.
-    #[allow(dead_code)]
     qmi_cs1: QmiCs1<'d>,
     /// Configured byte size, identity-checked only when verification is enabled.
     size: usize,
+}
+
+impl QmiCs1<'_> {
+    /// Returns the start of the CS1 memory window while the selector is owned.
+    /// Mapping and write permission must be established separately by [`Psram::new`].
+    fn xip_base(&self) -> *mut u8 { core::ptr::with_exposed_provenance_mut(0x1100_0000) }
 }
 
 impl<'d> Psram<'d> {
@@ -239,7 +244,7 @@ impl<'d> Psram<'d> {
         // Verify PSRAM device if requested
         match config.verification_type {
             VerificationType::Aps6404l => {
-                Self::verify_aps6404l(&qmi, config.mem_size)?;
+                Self::verify_aps6404l(config.mem_size)?;
                 debug!("APS6404L PSRAM verified, size: {:#x}", config.mem_size);
             }
             VerificationType::None => {
@@ -262,159 +267,159 @@ impl<'d> Psram<'d> {
     /// Returns the CS1 XIP base pointer, 0x11000000. Dereferencing requires valid
     /// bounds, alignment, lifetime and exclusive mutable-access discipline; this
     /// pointer alone does not guarantee writable configuration or device presence.
-    pub fn base_address(&self) -> *mut u8 { 0x1100_0000 as *mut u8 }
+    pub fn base_address(&self) -> *mut u8 { self.qmi_cs1.xip_base() }
 
-    /// Uses `qmi` to read identity and returns success only for a recognized size
+    /// Reads QMI CS1 identity and returns success only for a recognized size
     /// equal to `expected_size` bytes. Pauses core1/masks IRQs; unknown identity and
     /// mismatched capacity return distinct errors. Busy waits have no timeout.
     #[unsafe(link_section = ".data.ram_func")]
     #[inline(never)]
-    fn verify_aps6404l(
-        qmi: &pac::qmi::Qmi,
-        expected_size: usize,
-    ) -> Result<(), Error> {
+    fn verify_aps6404l(expected_size: usize) -> Result<(), Error> {
         crate::multicore::pause_core1();
         let _resume = OnDrop::new(crate::multicore::resume_core1);
         core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
         critical_section::with(|_| {
-            let (kgd, eid) = unsafe { Self::read_aps6404l_kgd_eid(qmi) };
+            // SAFETY: core1 is paused and local interrupts masked. The caller
+            // excludes other XIP consumers until the RAM function restores QMI.
+            let (kgd, eid) = unsafe { Self::read_aps6404l_kgd_eid() };
             verify_identity(kgd, eid, expected_size)
         })
     }
 
     #[unsafe(link_section = ".data.ram_func")]
     #[inline(never)]
-    /// Returns the KGD/EID words read through `qmi`, after issuing exit-quad 0xF5.
-    /// Busy waits have no timeout; RISC-V panics, native compilation returns zeros.
+    /// Reads KGD/EID through QMI after issuing exit-quad 0xF5.
+    /// Busy waits have no timeout. RISC-V panics. The native harness has no QMI
+    /// and returns the original absent-device sentinel, rejected by `verify_identity`.
+    ///
     /// # Safety
-    /// Execute from RAM with both cores/IRQs and all other XIP users quiescent;
-    /// `qmi` must address RP235x QMI with exclusive direct-mode ownership.
-    unsafe fn read_aps6404l_kgd_eid(qmi: &pac::qmi::Qmi) -> (u32, u32) {
-        /// Exit quad mode opcode (the retained identifier predates this clarification).
-        const RESET_ENABLE_CMD: u8 = 0xF5;
-        /// Single-lane manufacturer/device identification opcode.
-        const READ_ID_CMD: u8 = 0x9F;
-
-        #[allow(unused_assignments)]
-        let mut kgd: u32 = 0;
-        #[allow(unused_assignments)]
-        let mut eid: u32 = 0;
-
-        let qmi_base = qmi.as_ptr() as usize;
-
+    /// On Arm execute from RAM with exclusive direct-mode ownership, core1
+    /// paused, IRQs masked and all other XIP users quiescent.
+    unsafe fn read_aps6404l_kgd_eid() -> (u32, u32) {
         #[cfg(target_arch = "arm")]
-        core::arch::asm!(
-        // Configure DIRECT_CSR: shift clkdiv (30) to bits 29:22 and set EN (bit 0)
-        "movs {temp}, #30",
-        "lsls {temp}, {temp}, #22",
-        "orr {temp}, {temp}, #1",        // Set EN bit
-        "str {temp}, [{qmi_base}]",
+        {
+            /// Exit quad mode before issuing the single-lane identification command.
+            const EXIT_QUAD_CMD: u8 = 0xF5;
+            /// Single-lane manufacturer/device identification opcode.
+            const READ_ID_CMD: u8 = 0x9F;
+            let (kgd, eid): (u32, u32);
+            let qmi_base = pac::QMI.as_ptr() as usize;
 
-        // Poll for BUSY to clear before first operation
-        "1:",
-        "ldr {temp}, [{qmi_base}]",
-        "lsls {temp}, {temp}, #30",      // Shift BUSY bit to sign position
-        "bmi 1b",                        // Branch if negative (BUSY = 1)
+            // Both output registers are assigned on every returning path, on
+            // iterations 5 and 6. Neither carries an input value into the loop.
+            core::arch::asm!(
+            // Configure DIRECT_CSR: shift clkdiv (30) to bits 29:22 and set EN (bit 0)
+            "movs {temp}, #30",
+            "lsls {temp}, {temp}, #22",
+            "orr {temp}, {temp}, #1",        // Set EN bit
+            "str {temp}, [{qmi_base}]",
 
-        // Assert CS1N (bit 3)
-        "ldr {temp}, [{qmi_base}]",
-        "orr {temp}, {temp}, #8",        // Set ASSERT_CS1N bit (bit 3)
-        "str {temp}, [{qmi_base}]",
+            // Poll for BUSY to clear before first operation
+            "1:",
+            "ldr {temp}, [{qmi_base}]",
+            "lsls {temp}, {temp}, #30",      // Shift BUSY bit to sign position
+            "bmi 1b",                        // Branch if negative (BUSY = 1)
 
-        // Transmit RESET_ENABLE_CMD as quad
-        // DIRECT_TX: OE=1 (bit 19), IWIDTH=2 (bits 17:16), DATA=RESET_ENABLE_CMD
-        "movs {temp}, {reset_enable_cmd}",
-        "orr {temp}, {temp}, #0x80000",  // Set OE (bit 19)
-        "orr {temp}, {temp}, #0x20000",  // Set IWIDTH=2 (quad, bits 17:16)
-        "str {temp}, [{qmi_base}, #4]",  // Store to DIRECT_TX
+            // Assert CS1N (bit 3)
+            "ldr {temp}, [{qmi_base}]",
+            "orr {temp}, {temp}, #8",        // Set ASSERT_CS1N bit (bit 3)
+            "str {temp}, [{qmi_base}]",
 
-        // Wait for BUSY to clear
-        "2:",
-        "ldr {temp}, [{qmi_base}]",
-        "lsls {temp}, {temp}, #30",
-        "bmi 2b",
+            // Transmit EXIT_QUAD_CMD as quad
+            // DIRECT_TX: OE=1 (bit 19), IWIDTH=2 (bits 17:16), DATA=EXIT_QUAD_CMD
+            "movs {temp}, {exit_quad_cmd}",
+            "orr {temp}, {temp}, #0x80000",  // Set OE (bit 19)
+            "orr {temp}, {temp}, #0x20000",  // Set IWIDTH=2 (quad, bits 17:16)
+            "str {temp}, [{qmi_base}, #4]",  // Store to DIRECT_TX
 
-        // Read and discard RX data
-        "ldr {temp}, [{qmi_base}, #8]",
+            // Wait for BUSY to clear
+            "2:",
+            "ldr {temp}, [{qmi_base}]",
+            "lsls {temp}, {temp}, #30",
+            "bmi 2b",
 
-        // Deassert CS1N
-        "ldr {temp}, [{qmi_base}]",
-        "bic {temp}, {temp}, #8",        // Clear ASSERT_CS1N bit
-        "str {temp}, [{qmi_base}]",
+            // Read and discard RX data
+            "ldr {temp}, [{qmi_base}, #8]",
 
-        // Assert CS1N again
-        "ldr {temp}, [{qmi_base}]",
-        "orr {temp}, {temp}, #8",        // Set ASSERT_CS1N bit
-        "str {temp}, [{qmi_base}]",
+            // Deassert CS1N
+            "ldr {temp}, [{qmi_base}]",
+            "bic {temp}, {temp}, #8",        // Clear ASSERT_CS1N bit
+            "str {temp}, [{qmi_base}]",
 
-        // Read ID loop (7 iterations)
-        "movs {counter}, #0",            // Initialize counter
+            // Assert CS1N again
+            "ldr {temp}, [{qmi_base}]",
+            "orr {temp}, {temp}, #8",        // Set ASSERT_CS1N bit
+            "str {temp}, [{qmi_base}]",
 
-        "3:",                            // Loop start
-        "cmp {counter}, #0",
-        "bne 4f",                        // If not first iteration, send 0xFF
+            // Read ID loop (7 iterations)
+            "movs {counter}, #0",            // Initialize counter
 
-        // First iteration: send READ_ID_CMD
-        "movs {temp}, {read_id_cmd}",
-        "b 5f",
-        "4:",                            // Other iterations: send 0xFF
-        "movs {temp}, #0xFF",
-        "5:",
-        "str {temp}, [{qmi_base}, #4]",  // Store to DIRECT_TX
+            "3:",                            // Loop start
+            "cmp {counter}, #0",
+            "bne 4f",                        // If not first iteration, send 0xFF
 
-        // Wait for TXEMPTY
-        "6:",
-        "ldr {temp}, [{qmi_base}]",
-        "lsls {temp}, {temp}, #20",      // Shift TXEMPTY (bit 11) to bit 31
-        "bpl 6b",                        // Branch if positive (TXEMPTY = 0)
+            // First iteration: send READ_ID_CMD
+            "movs {temp}, {read_id_cmd}",
+            "b 5f",
+            "4:",                            // Other iterations: send 0xFF
+            "movs {temp}, #0xFF",
+            "5:",
+            "str {temp}, [{qmi_base}, #4]",  // Store to DIRECT_TX
 
-        // Wait for BUSY to clear
-        "7:",
-        "ldr {temp}, [{qmi_base}]",
-        "lsls {temp}, {temp}, #30",      // Shift BUSY bit to sign position
-        "bmi 7b",                        // Branch if negative (BUSY = 1)
+            // Wait for TXEMPTY
+            "6:",
+            "ldr {temp}, [{qmi_base}]",
+            "lsls {temp}, {temp}, #20",      // Shift TXEMPTY (bit 11) to bit 31
+            "bpl 6b",                        // Branch if positive (TXEMPTY = 0)
 
-        // Read RX data
-        "ldr {temp}, [{qmi_base}, #8]",
-        "uxth {temp}, {temp}",           // Extract lower 16 bits
+            // Wait for BUSY to clear
+            "7:",
+            "ldr {temp}, [{qmi_base}]",
+            "lsls {temp}, {temp}, #30",      // Shift BUSY bit to sign position
+            "bmi 7b",                        // Branch if negative (BUSY = 1)
 
-        // Store KGD or EID based on iteration
-        "cmp {counter}, #5",
-        "bne 8f",
-        "mov {kgd}, {temp}",             // Store KGD
-        "b 9f",
-        "8:",
-        "cmp {counter}, #6",
-        "bne 9f",
-        "mov {eid}, {temp}",             // Store EID
+            // Read RX data
+            "ldr {temp}, [{qmi_base}, #8]",
+            "uxth {temp}, {temp}",           // Extract lower 16 bits
 
-        "9:",
-        "adds {counter}, #1",
-        "cmp {counter}, #7",
-        "blt 3b",                        // Continue loop if counter < 7
+            // Store KGD or EID based on iteration
+            "cmp {counter}, #5",
+            "bne 8f",
+            "mov {kgd}, {temp}",             // Store KGD
+            "b 9f",
+            "8:",
+            "cmp {counter}, #6",
+            "bne 9f",
+            "mov {eid}, {temp}",             // Store EID
 
-        // Disable direct mode: clear EN and ASSERT_CS1N
-        "movs {temp}, #0",
-        "str {temp}, [{qmi_base}]",
+            "9:",
+            "adds {counter}, #1",
+            "cmp {counter}, #7",
+            "blt 3b",                        // Continue loop if counter < 7
 
-        // Memory barriers
-        "dmb",
-        "dsb",
-        "isb",
-        qmi_base = in(reg) qmi_base,
-        temp = out(reg) _,
-        counter = out(reg) _,
-        kgd = out(reg) kgd,
-        eid = out(reg) eid,
-        reset_enable_cmd = const RESET_ENABLE_CMD as u32,
-        read_id_cmd = const READ_ID_CMD as u32,
-        options(nostack),
-        );
+            // Disable direct mode: clear EN and ASSERT_CS1N
+            "movs {temp}, #0",
+            "str {temp}, [{qmi_base}]",
 
+            // Memory barriers
+            "dmb",
+            "dsb",
+            "isb",
+            qmi_base = in(reg) qmi_base,
+            temp = out(reg) _,
+            counter = out(reg) _,
+            kgd = out(reg) kgd,
+            eid = out(reg) eid,
+            exit_quad_cmd = const EXIT_QUAD_CMD as u32,
+            read_id_cmd = const READ_ID_CMD as u32,
+            options(nostack),
+            );
+            (kgd, eid)
+        }
         #[cfg(target_arch = "riscv32")]
         unimplemented!("APS6404L PSRAM verification not implemented for RISC-V");
-
-        (kgd, eid)
+        #[cfg(not(any(target_arch = "arm", target_arch = "riscv32")))]
+        (0, 0)
     }
 
     /// Validates `config`, then configures `qmi` CS1 and `xip_ctrl` write permission.
@@ -434,8 +439,16 @@ impl<'d> Psram<'d> {
 
         let _resume = OnDrop::new(crate::multicore::resume_core1);
         critical_section::with(|_| {
+            #[cfg(target_arch = "arm")]
             if let Some(command) = config.enter_quad_cmd {
+                // SAFETY: validated clock divider and command, paused peer, IRQ
+                // exclusion and the caller's XIP exclusion cover the entire call.
                 unsafe { Self::direct_csr_send_init_command(config, command) };
+            }
+
+            #[cfg(target_arch = "riscv32")]
+            if config.enter_quad_cmd.is_some() {
+                unimplemented!("Direct CSR command sending is not implemented for RISC-V yet");
             }
 
             write_mapping(qmi, xip_ctrl, config, &timing);
@@ -446,8 +459,9 @@ impl<'d> Psram<'d> {
 
     #[unsafe(link_section = ".data.ram_func")]
     #[inline(never)]
+    #[cfg(target_arch = "arm")]
     /// Sends `init_cmd` using the initialization divider from `config`, then disables direct mode.
-    /// Busy waits have no timeout; RISC-V panics and native compilation does nothing.
+    /// Busy waits have no timeout.
     /// # Safety
     /// Execute from RAM with QMI/XIP exclusive, both cores and IRQs quiescent,
     /// and DMA or other bus masters prevented from accessing XIP.
@@ -455,7 +469,6 @@ impl<'d> Psram<'d> {
         config: &Config,
         init_cmd: u8,
     ) {
-        #[cfg(target_arch = "arm")]
         core::arch::asm!(
         // Full memory barrier
         "dmb",
@@ -517,9 +530,6 @@ impl<'d> Psram<'d> {
         enter_quad_cmd = in(reg) u32::from(init_cmd),
         options(nostack),
         );
-
-        #[cfg(target_arch = "riscv32")]
-        unimplemented!("Direct CSR command sending is not implemented for RISC-V yet");
     }
 }
 
@@ -870,6 +880,16 @@ mod tests {
         for config in invalid {
             assert_eq!(timing(&config), Err(Error::InvalidConfig));
         }
+    }
+
+    /// Native builds cannot identify a device from a missing register transcript.
+    #[cfg(not(any(target_arch = "arm", target_arch = "riscv32")))]
+    #[test]
+    fn native_identity_cannot_authorize_a_mapping() {
+        // SAFETY: this test is compiled only for the branch without QMI or XIP access.
+        let (kgd, eid) = unsafe { Psram::read_aps6404l_kgd_eid() };
+        assert_eq!((kgd, eid), (0, 0));
+        assert_eq!(verify_identity(kgd, eid, 2 << 20), Err(Error::DeviceNotFound));
     }
 
     /// Separates recognized byte capacities, mismatches and unknown identity encodings.

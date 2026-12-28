@@ -244,3 +244,21 @@ symbols, so both redundant hints have been removed.
   tests do not compile that sleep path.
 - The RP2040 comparison now checks the nearest 16 MHz crystal result of
   124.8 MHz as well as the earlier 15 MHz case. PLL selection is unchanged.
+
+## Native flash and PSRAM checks
+
+- RP235x verification keeps the CS1 token for the XIP mapping lifetime. Arm
+  reads the PAC's QMI base and assigns both ID registers on loop passes 5 and 6.
+  Native verification still rejects the absent-device sentinel. RISC-V direct
+  operations remain unsupported. See the [Rust assembly operand contract](https://doc.rust-lang.org/reference/inline-assembly.html#operand-type)
+  and [RP2350 QMI registers](https://github.com/raspberrypi/pico-sdk/blob/master/src/rp2350/hardware_regs/include/hardware/regs/qmi.h).
+- The internal program helper now shares the existing combined-operation
+  implementation. Every HAL program caller selects program-only, including
+  partial pages and checked SRAM writes. The public erase path remains separate.
+  Neither assembly body gains code on Arm. Non-Arm tests check argument shapes
+  and [SSI receive counts](https://datasheets.raspberrypi.com/rp2040/rp2040-datasheet.pdf)
+  without invoking ROM or MMIO. The RP2040 SSI descriptor and fallback XIP
+  table are specific to that chip. Both public traits remain sealed.
+- Eight inherited suppression attributes were removed from the two reviewed
+  files. Recompute the checked source inventory and the separate attribute
+  fingerprint from the published archive plus this overlay on future edits.

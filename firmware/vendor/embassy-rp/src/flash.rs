@@ -236,7 +236,7 @@ impl<'d, T: Instance, M: Mode, const FLASH_SIZE: usize> Flash<'d, T, M, FLASH_SI
 
             let unaligned_offset = offset as usize - start;
 
-            unsafe { in_ram(|| ram_helpers::flash_range_program(unaligned_offset as u32, &pad_buf))? }
+            unsafe { in_ram(|| ram_helpers::flash_range_program(unaligned_offset as u32, &pad_buf, false))? }
         }
 
         let remaining_len = bytes.len() - start_padding;
@@ -254,12 +254,12 @@ impl<'d, T: Instance, M: Mode, const FLASH_SIZE: usize> Flash<'d, T, M, FLASH_SI
             if bytes.as_ptr() as usize >= 0x2000_0000 {
                 let aligned_data = &bytes[start_padding..end_padding];
 
-                unsafe { in_ram(|| ram_helpers::flash_range_program(aligned_offset as u32, aligned_data))? }
+                unsafe { in_ram(|| ram_helpers::flash_range_program(aligned_offset as u32, aligned_data, false))? }
             } else {
                 for chunk in bytes[start_padding..end_padding].chunks_exact(PAGE_SIZE) {
                     let mut ram_buf = [0xFF_u8; PAGE_SIZE];
                     ram_buf.copy_from_slice(chunk);
-                    unsafe { in_ram(|| ram_helpers::flash_range_program(aligned_offset as u32, &ram_buf))? }
+                    unsafe { in_ram(|| ram_helpers::flash_range_program(aligned_offset as u32, &ram_buf, false))? }
                     aligned_offset += PAGE_SIZE;
                 }
             }
@@ -274,7 +274,7 @@ impl<'d, T: Instance, M: Mode, const FLASH_SIZE: usize> Flash<'d, T, M, FLASH_SI
 
             let unaligned_offset = end_offset - (PAGE_SIZE - rem_offset);
 
-            unsafe { in_ram(|| ram_helpers::flash_range_program(unaligned_offset as u32, &pad_buf))? }
+            unsafe { in_ram(|| ram_helpers::flash_range_program(unaligned_offset as u32, &pad_buf, false))? }
         }
 
         Ok(())
@@ -307,13 +307,13 @@ impl<'d, T: Instance, M: Mode, const FLASH_SIZE: usize> Flash<'d, T, M, FLASH_SI
             bytes.len(),
             FLASH_BASE as u32 + offset
         );
-        unsafe { in_ram(|| ram_helpers::flash_range_program(offset, bytes))? }
+        unsafe { in_ram(|| ram_helpers::flash_range_program(offset, bytes, false))? }
         Ok(())
     }
 
     /// Fills `uid` with bytes from optional chip command 0x4B. Returns admission/length errors.
     /// Command support and requested identifier length must match the physical flash part.
-    /// Empty buffers succeed without hardware access or core admission checks; lengths above65532 return OutOfBounds
+    /// Empty buffers succeed without hardware access or core admission checks. Lengths above 65532 return OutOfBounds
     /// because the SSI counter must also receive four dummy bytes.
     #[cfg(feature = "rp2040")]
     pub fn blocking_unique_id(
@@ -571,7 +571,6 @@ impl<'d, T: Instance, const FLASH_SIZE: usize> embedded_storage_async::nor_flash
     }
 }
 
-#[allow(dead_code)]
 /// ROM call tables, RAM-only XIP-off bodies and checked QMI restoration.
 mod ram_helpers {
     use super::*;
@@ -596,7 +595,7 @@ mod ram_helpers {
         phantom: PhantomData<&'a ()>,
     }
 
-    #[allow(unused)]
+    #[cfg(feature = "rp2040")]
     /// Returns ROM entries, enabling erase/program only when `erase`/`write` is true.
     fn flash_function_pointers(
         erase: bool,
@@ -621,7 +620,6 @@ mod ram_helpers {
         }
     }
 
-    #[allow(unused)]
     /// # Safety
     ///
     /// `boot2` must contain a valid 2nd stage boot loader which can be called to re-initialize XIP mode
@@ -753,59 +751,16 @@ mod ram_helpers {
 
             core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
 
-            write_flash_inner(addr, len, None, &ptrs as *const FlashFunctionPointers);
-        }
-    }
-
-    /// Erase and rewrite a flash range starting at `addr` with data `data`.
-    ///
-    /// `addr` and `data.len()` must be multiples of 4096
-    ///
-    /// If `USE_BOOT2` is `true`, a copy of the 2nd stage boot loader
-    /// is used to re-initialize the XIP engine after flashing.
-    ///
-    /// # Safety
-    ///
-    /// Nothing must access flash while this is running.
-    /// Usually this means:
-    ///   - interrupts must be disabled
-    ///   - 2nd core must be running code from RAM or ROM with interrupts disabled
-    ///   - DMA must not access flash memory
-    ///
-    /// `addr` and SRAM `data` must cover valid ranges; neither is checked.
-    pub unsafe fn flash_range_erase_and_program(
-        addr: u32,
-        data: &[u8],
-    ) {
-        #[cfg(feature = "_rp235x")]
-        {
-            run_flash_operation(FlashOperation::EraseAndProgram { addr, data });
-        }
-        #[cfg(feature = "rp2040")]
-        {
-            let mut boot2 = [0u32; 256 / 4];
-            let ptrs = if USE_BOOT2 {
-                #[cfg(feature = "rp2040")]
-                rom_data::memcpy44(&mut boot2 as *mut _, FLASH_BASE, 256);
-                flash_function_pointers_with_boot2(true, true, &boot2)
-            } else {
-                flash_function_pointers(true, true)
-            };
-
-            core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
-
-            write_flash_inner(
-                addr,
-                data.len() as u32,
-                Some(data),
-                &ptrs as *const FlashFunctionPointers,
-            );
+            write_flash_inner(addr, len, None, &ptrs);
         }
     }
 
     /// Write a flash range starting at `addr` with data `data`.
     ///
-    /// `addr` and `data.len()` must be multiples of 256
+    /// With `erase_first`, erase the same range in the same XIP-off interval.
+    /// Both `addr` and `data.len()` must be multiples of 4096 in that case.
+    /// Normal writes must pass false and use multiples of 256. No public
+    /// program path implicitly erases flash.
     ///
     /// If `USE_BOOT2` is `true`, a copy of the 2nd stage boot loader
     /// is used to re-initialize the XIP engine after flashing.
@@ -822,10 +777,16 @@ mod ram_helpers {
     pub unsafe fn flash_range_program(
         addr: u32,
         data: &[u8],
+        erase_first: bool,
     ) {
         #[cfg(feature = "_rp235x")]
         {
-            run_flash_operation(FlashOperation::Program { addr, data });
+            let operation = if erase_first {
+                FlashOperation::EraseAndProgram { addr, data }
+            } else {
+                FlashOperation::Program { addr, data }
+            };
+            run_flash_operation(operation);
         }
         #[cfg(feature = "rp2040")]
         {
@@ -833,19 +794,14 @@ mod ram_helpers {
             let ptrs = if USE_BOOT2 {
                 #[cfg(feature = "rp2040")]
                 rom_data::memcpy44(&mut boot2 as *mut _, FLASH_BASE, 256);
-                flash_function_pointers_with_boot2(false, true, &boot2)
+                flash_function_pointers_with_boot2(erase_first, true, &boot2)
             } else {
-                flash_function_pointers(false, true)
+                flash_function_pointers(erase_first, true)
             };
 
             core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
 
-            write_flash_inner(
-                addr,
-                data.len() as u32,
-                Some(data),
-                &ptrs as *const FlashFunctionPointers,
-            );
+            write_flash_inner(addr, data.len() as u32, Some(data), &ptrs);
         }
     }
 
@@ -857,8 +813,9 @@ mod ram_helpers {
     ///   - 2nd core must be running code from RAM or ROM with interrupts disabled
     ///   - DMA must not access flash memory
     /// `addr` is flash-relative bytes, `len` is the count, `data` is optional SRAM input and `ptrs`
-    /// an SRAM call table. Erase requires 4096-byte alignment; program requires 256-byte alignment.
-    /// Enabled program calls require `data` covering `len`; all addresses/callees must remain valid.
+    /// an SRAM call table. Erase requires 4096-byte alignment and program requires 256-byte alignment.
+    /// Enabled program calls require `data` covering `len`. All addresses/callees must remain valid.
+    /// Non-Arm contract checks panic on invalid units, range wrap or short sources.
     #[inline(never)]
     #[unsafe(link_section = ".data.ram_func")]
     #[cfg(feature = "rp2040")]
@@ -866,8 +823,15 @@ mod ram_helpers {
         addr: u32,
         len: u32,
         data: Option<&[u8]>,
-        ptrs: *const FlashFunctionPointers,
+        ptrs: &FlashFunctionPointers,
     ) {
+        // A non-Arm host can check the ROM arguments without dereferencing
+        // physical addresses or executing a ROM call. Do not touch the Arm body.
+        #[cfg(not(target_arch = "arm"))]
+        {
+            assert_eq!(ptrs.flash_range_program.is_some(), data.is_some());
+            assert!(valid_write_range(addr, len, data, ptrs.flash_range_erase.is_some()));
+        }
         #[cfg(target_arch = "arm")]
         core::arch::asm!(
             "mov r8, r0",
@@ -1111,6 +1075,7 @@ mod ram_helpers {
         id
     }
 
+    #[cfg(feature = "rp2040")]
     #[repr(C)]
     /// RP2040 SSI descriptor whose C field layout is consumed by inline assembly.
     struct FlashCommand {
@@ -1143,7 +1108,7 @@ mod ram_helpers {
     ///
     /// # Safety
     /// `out` must contain 1..=65532 bytes; assembly RX stores before decrementing its counter,
-    /// and the16-bit SSI receive count also includes four dummy bytes.
+    /// and the 16-bit SSI receive count also includes four dummy bytes.
     ///
     /// Nothing must access flash while this is running.
     /// Usually this means:
@@ -1222,6 +1187,100 @@ mod ram_helpers {
         );
     }
 
+    /// Checks non-Arm ROM arguments without accessing the bus. If `erase` is
+    /// enabled, both flash-relative `addr` and byte count `len` must be sector
+    /// aligned even with program `data`. Otherwise require whole pages and a
+    /// source. The caller still owns capacity and SRAM checks.
+    #[cfg(all(feature = "rp2040", not(target_arch = "arm")))]
+    fn valid_write_range(
+        addr: u32,
+        len: u32,
+        data: Option<&[u8]>,
+        erase: bool,
+    ) -> bool {
+        let alignment = if erase { ERASE_SIZE } else { PAGE_SIZE };
+        (erase || data.is_some())
+            && (addr as usize).is_multiple_of(alignment)
+            && (len as usize).is_multiple_of(alignment)
+            && addr.checked_add(len).is_some()
+            && data.is_none_or(|bytes| bytes.len() >= len as usize)
+    }
+
+    /// Checks non-Arm SSI loop preconditions on `cmd`, without reading either
+    /// buffer. CTRLR1 holds the receive count minus one, including dummy bytes.
+    #[cfg(all(feature = "rp2040", not(target_arch = "arm")))]
+    fn valid_read_command(cmd: &FlashCommand) -> bool {
+        !cmd.cmd_addr.is_null()
+            && !cmd.data.is_null()
+            && cmd.cmd_addr_len != 0
+            && cmd.data_len != 0
+            && cmd
+                .dummy_len
+                .checked_add(cmd.data_len)
+                .is_some_and(|total| total <= 65536)
+    }
+
+    /// Exercises counts without making any ROM calls or issuing flash commands.
+    #[cfg(all(test, feature = "rp2040", not(target_arch = "arm")))]
+    mod tests {
+        use super::{FlashCommand, valid_read_command, valid_write_range};
+
+        /// Sector erases and page writes reject partial units, wrap and short sources.
+        #[test]
+        fn reject_misaligned_or_incomplete_rom_ranges() {
+            let page = [0; 256];
+            assert!(valid_write_range(4096, 4096, None, true));
+            assert!(valid_write_range(256, 256, Some(&page), false));
+            assert!(!valid_write_range(256, 4096, None, true));
+            assert!(!valid_write_range(4096, 256, None, true));
+            assert!(!valid_write_range(1, 256, Some(&page), false));
+            assert!(!valid_write_range(0, 255, Some(&page), false));
+            assert!(!valid_write_range(0, 512, Some(&page), false));
+            assert!(!valid_write_range(0xFFFF_F000, 4096, None, true));
+        }
+
+        /// Combined erase and program needs a full sector even with a page buffer.
+        #[test]
+        fn reject_page_only_combined_operations() {
+            let page = [0; 256];
+            assert!(!valid_write_range(256, 256, Some(&page), true));
+            let sector = [0; 4096];
+            assert!(valid_write_range(4096, 4096, Some(&sector), true));
+            assert!(!valid_write_range(256, 4096, Some(&sector), true));
+            assert!(!valid_write_range(4096, 256, Some(&page), true));
+            assert!(!valid_write_range(4096, 4096, None, false));
+        }
+
+        /// One frame and 65536 frames fit. Do-while loops reject either empty side.
+        #[test]
+        fn reject_empty_and_overflowing_ssi_transfers() {
+            let mut out = [0; 65532];
+            let command = [0x4B];
+            let mut cmd = FlashCommand {
+                cmd_addr: command.as_ptr(),
+                cmd_addr_len: 1,
+                dummy_len: 4,
+                data: out.as_mut_ptr(),
+                data_len: 65532,
+            };
+            assert!(valid_read_command(&cmd));
+            cmd.data_len = 65533;
+            assert!(!valid_read_command(&cmd));
+            cmd.data_len = u32::MAX;
+            assert!(!valid_read_command(&cmd));
+            cmd.data_len = 0;
+            assert!(!valid_read_command(&cmd));
+            cmd.dummy_len = 0;
+            cmd.data_len = 1;
+            assert!(valid_read_command(&cmd));
+            cmd.cmd_addr_len = 0;
+            assert!(!valid_read_command(&cmd));
+            cmd.cmd_addr_len = 1;
+            cmd.data = core::ptr::null_mut();
+            assert!(!valid_read_command(&cmd));
+        }
+    }
+
     /// Issue a generic SPI flash read command
     ///
     /// # Arguments
@@ -1232,6 +1291,7 @@ mod ram_helpers {
     /// # Safety
     /// All pointers/callees must remain SRAM/ROM accessible with other XIP users quiescent.
     /// `cmd` requires nonzero command/data lengths and a receive count fitting SSI CTRLR1.
+    /// Non-Arm contract checks panic on invalid counts or null pointers.
     ///
     /// Credit: taken from `rp2040-flash` (also licensed Apache+MIT)
     #[inline(never)]
@@ -1241,6 +1301,11 @@ mod ram_helpers {
         cmd: FlashCommand,
         ptrs: *const FlashFunctionPointers,
     ) {
+        #[cfg(not(target_arch = "arm"))]
+        {
+            assert!(!ptrs.is_null());
+            assert!(valid_read_command(&cmd));
+        }
         #[cfg(target_arch = "arm")]
         core::arch::asm!(
             "mov r10, r0", // cmd
@@ -1396,25 +1461,27 @@ pub(crate) unsafe fn in_ram(operation: impl FnOnce()) -> Result<(), Error> {
     Ok(())
 }
 
-/// Restricts flash ownership to the HAL flash singleton.
-trait SealedInstance {}
-/// Restricts mode markers to the two implemented driver modes.
-trait SealedMode {}
+/// Keep the public bounds nameable inside the HAL without opening the
+/// singleton and driver mode sets to downstream implementations.
+mod sealed {
+    /// Implemented only for the hardware flash singleton.
+    pub trait Instance {}
+    /// Implemented only for the blocking and asynchronous modes.
+    pub trait Mode {}
+}
 
 /// Flash instance.
-#[allow(private_bounds)]
-pub trait Instance: SealedInstance + PeripheralType {}
+pub trait Instance: sealed::Instance + PeripheralType {}
 /// Flash mode.
-#[allow(private_bounds)]
-pub trait Mode: SealedMode {}
+pub trait Mode: sealed::Mode {}
 
-impl SealedInstance for FLASH {}
+impl sealed::Instance for FLASH {}
 impl Instance for FLASH {}
 
 /// Implements sealed mode traits for an existing marker type.
 macro_rules! impl_mode {
     ($name:ident) => {
-        impl SealedMode for $name {}
+        impl sealed::Mode for $name {}
         impl Mode for $name {}
     };
 }
