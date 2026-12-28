@@ -66,8 +66,10 @@ All work remains outside locks, with no allocation or temporary histogram.
 Count exhaustion, rejection saturation, exact extrema, inclusive bounds and
 the versioned export remain unchanged, including idle gaps spanning `u64`.
 
-Host regression checks bound `FrameWindow` to 29000 bytes; the current Windows
-layout is 28440 bytes. Linked ARM images, stack allowances and the two fixed
+Host regression checks bound `FrameWindow` to 29,000 bytes. Windows x64 on
+nightly-2026-12-27 uses 28,448 bytes both before and after splitting the nine
+histogram fields. The exported metric order stays fixed. Linked ARM images,
+stack allowances and the two fixed
 framebuffers require their separate image checks. The seeded differential
 tests retain the dense implementation from `168cb0d7` and cover every bin's
 carry positions, full high capacity, counter exhaustion, compact overflow,
