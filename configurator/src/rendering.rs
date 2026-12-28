@@ -50,9 +50,9 @@ use dashboard_core::widgets::draw_warning_page;
 use dashboard_core::{animations, demo};
 use embedded_graphics::pixelcolor::raw::RawU16;
 
-use crate::diagnostic::{Draft, isolated_widget_in};
-use crate::json_draft::{JsonPreviewProof, inspection_view};
-use crate::simulator::{ControlSimulator, SourceSessionKey};
+use crate::json_input::{JsonPreviewProof, inspection_view};
+use crate::playback::{ControlSimulator, SourceSessionKey};
+use crate::rejections::{Draft, isolated_widget_in};
 
 /// Illustrative canonical values, never recommended vehicle operating limits.
 pub const WARNING_VALUES: [f32; 8] = [3.0, 150.0, 120.0, 130.0, 80.0, 1100.0, 10.0, 1.3];
@@ -73,7 +73,7 @@ fn history_window_ms() -> Result<u64, PreviewError> {
 
 /// Explicit synthetic inspection modes. Firmware demo always uses the shared
 /// elapsed-time generator; these deliberate stress inputs are preview-only.
-#[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-samples.md"))]
+#[cfg_attr(doc, doc = include_str!("playback/examples/appearance-samples.md"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SampleSet {
     #[default]
@@ -92,7 +92,7 @@ pub enum SampleSet {
 impl SampleSet {
     /// Returns signed-degree cylinder fixtures in display order, or `None` for shared elapsed-time Demo values.
     /// Stress extremes stay inside the group representation bounds; zero is a valid reading, not absence.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-samples.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/appearance-samples.md"))]
     #[must_use = "Use the fixture in cylinder order."]
     #[inline]
     pub const fn ignition_values(self) -> Option<[f32; 4]> {
@@ -107,7 +107,7 @@ impl SampleSet {
     }
 
     /// Returns canonical values in `Channel::ALL` order, or None to select the shared elapsed-time demo generator.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/appearance-samples.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/appearance-samples.md"))]
     #[must_use = "Use the fixture in canonical channel order."]
     #[inline]
     pub fn values(self) -> Option<[f32; 8]> {
@@ -134,7 +134,7 @@ impl SampleSet {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 /// Synthetic appearance rendering options, separate from live simulation state and accepted configuration.
-#[cfg_attr(doc, doc = include_str!("simulator/examples/preview-appearance.md"))]
+#[cfg_attr(doc, doc = include_str!("playback/examples/preview-appearance.md"))]
 pub struct PreviewOptions {
     /// Advances the synthetic history and warning-page clock. The generated
     /// timeline includes a fixed history window before the final rendered time.
@@ -153,7 +153,7 @@ pub struct PreviewOptions {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Preview admission/rendering failure; none implies device or scanout evidence.
-#[cfg_attr(doc, doc = include_str!("simulator/examples/rgb.md"))]
+#[cfg_attr(doc, doc = include_str!("playback/examples/rgb.md"))]
 pub enum PreviewError {
     /// Required custom splash asset is absent, malformed, incompatible with geometry or undecodable.
     StartupAsset,
@@ -188,7 +188,7 @@ pub enum PreviewError {
 }
 
 /// Appearance reconstructs synthetic history; Simulation borrows the live owner.
-#[cfg_attr(doc, doc = include_str!("simulator/examples/preview-storage.md"))]
+#[cfg_attr(doc, doc = include_str!("playback/examples/preview-storage.md"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PreviewMode {
     #[default]
@@ -200,7 +200,7 @@ pub enum PreviewMode {
 
 /// Reused RGB565/RGBA scratch and presentation caches; pending submission retains exact bytes until ownership is
 /// released.
-#[cfg_attr(doc, doc = include_str!("simulator/examples/preview-storage.md"))]
+#[cfg_attr(doc, doc = include_str!("playback/examples/preview-storage.md"))]
 pub struct Preview {
     /// Last appearance or simulation rendering family.
     mode: PreviewMode,
@@ -261,7 +261,7 @@ impl Default for Preview {
 
 impl Preview {
     /// Returns empty landscape scratch with fixed RGB565/RGBA allocation, no snapshot and no pending frame authority.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/preview-storage.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/preview-storage.md"))]
     #[must_use = "Keep the independent preview scratch and presentation state."]
     #[inline]
     pub fn new() -> Self {
@@ -286,20 +286,20 @@ impl Preview {
 
     /// Returns the most recently selected rendering family; startup/debug draw-only routes do not necessarily change
     /// it.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/preview-storage.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/preview-storage.md"))]
     #[must_use = "Check which presentation path prepared the image."]
     #[inline]
     pub const fn mode(&self) -> PreviewMode { self.mode }
 
     /// Returns logical dimensions of current pixels, including submitted frames not yet consumed.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/preview-storage.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/preview-storage.md"))]
     #[must_use = "Match canvas dimensions to the current panel."]
     #[inline]
     pub const fn geometry(&self) -> Geometry { self.geometry }
 
     /// Returns current scalar portrait fit advisories using sampled strings and reserved warning space; future widths
     /// may differ.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/preview-storage.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/preview-storage.md"))]
     #[must_use = "Show the affected widget IDs to the editor."]
     #[inline]
     pub fn fit_issues(&self) -> &[u16] { &self.fit_issues }
@@ -310,7 +310,7 @@ impl Preview {
     ///
     /// # Errors
     /// Rejects occupied scratch, missing custom artwork and failed dashboard preparation.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/preview-startup.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/preview-startup.md"))]
     #[inline]
     pub fn render_startup(
         &mut self,
@@ -330,7 +330,7 @@ impl Preview {
     ///
     /// # Errors
     /// Rejects occupied scratch, unusable custom artwork and failed dashboard preparation.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/preview-startup.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/preview-startup.md"))]
     #[inline]
     pub fn render_startup_asset(
         &mut self,
@@ -363,7 +363,7 @@ impl Preview {
     ///
     /// # Errors
     /// Rejects occupied scratch, mismatched artwork and failed dashboard preparation.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/preview-startup.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/preview-startup.md"))]
     #[inline]
     pub fn render_startup_validated(
         &mut self,
@@ -472,7 +472,7 @@ impl Preview {
     /// Returns landscape Debug RGBA drawn from borrowed `data` and actual control `map`, without advancing/submitting
     /// simulation. If a frame is pending, returns its unchanged bytes instead; snapshot/timing metadata is not
     /// refreshed by this adapter.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/preview-debug.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/preview-debug.md"))]
     #[inline]
     pub fn render_debug(
         &mut self,
@@ -494,7 +494,7 @@ impl Preview {
     ///
     /// # Errors
     /// Propagates appearance admission, sample, view, time and scratch errors.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/preview-appearance.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/preview-appearance.md"))]
     #[inline]
     pub fn render(
         &mut self,
@@ -513,7 +513,7 @@ impl Preview {
     ///
     /// # Errors
     /// Rejects invalid inspection, expired sources, overlapping submissions and rendering errors.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/preview-frame.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/preview-frame.md"))]
     #[inline]
     pub fn render_simulation_submitted(
         &mut self,
@@ -545,7 +545,7 @@ impl Preview {
     ///
     /// # Errors
     /// Rejects occupied scratch, unknown views or unusable startup artwork.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/preview-frame.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/preview-frame.md"))]
     #[inline]
     pub fn render_simulation(
         &mut self,
@@ -592,7 +592,7 @@ impl Preview {
     }
 
     /// Returns retained submission token, or None; source compatibility must still be checked with `pending_pixels`.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/preview-frame.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/preview-frame.md"))]
     #[must_use = "Do not reuse scratch before the pending token retires."]
     #[inline]
     pub fn pending_frame(&self) -> Option<FrameToken> { self.pending.map(|(token, _)| token) }
@@ -604,7 +604,7 @@ impl Preview {
     ///
     /// # Errors
     /// Rejects pending work, absent or mismatched proof and unrenderable views.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/preview-proof.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/preview-proof.md"))]
     #[inline]
     pub fn render_candidate_simulation(
         &mut self,
@@ -624,7 +624,7 @@ impl Preview {
     /// Returns retained RGBA only for exact pending `token` and live `simulation` source; None covers
     /// missing/exhausted/replaced authority. An absent pending frame never authorizes scratch, even when the
     /// simulator source identity is also absent.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/preview-frame.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/preview-frame.md"))]
     #[inline]
     pub fn pending_pixels(
         &self,
@@ -638,7 +638,7 @@ impl Preview {
     /// Releases matching pending `token` and returns true; false leaves other/no submission unchanged.
     /// Caller must already have confirmed consumer acceptance and simulator completion; this method checks only local
     /// token identity.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/preview-frame.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/preview-frame.md"))]
     #[inline]
     pub fn finish_pending(
         &mut self,
@@ -794,7 +794,7 @@ impl Preview {
     /// # Errors
     /// Rejects occupied scratch, invalid samples, absent views, clock overflow and any unvalidated demonstration
     /// policy.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/preview-appearance.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/preview-appearance.md"))]
     #[inline]
     pub fn render_appearance(
         &mut self,
@@ -894,39 +894,39 @@ impl Preview {
 
     /// Returns current big-endian RGB565 scratch bytes; use `pending_pixels` for token-authorized transport
     /// consumption.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/preview-storage.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/preview-storage.md"))]
     #[must_use = "Read panel-order pixels before the next render."]
     #[inline]
     pub fn rgb565(&self) -> &[u8] { &self.framebuffer[..] }
 
     /// Returns current opaque RGBA scratch bytes without granting submission/completion authority.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/preview-storage.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/preview-storage.md"))]
     #[must_use = "Read canvas bytes before the next render."]
     #[inline]
     pub fn rgba(&self) -> &[u8] { &self.rgba }
 
     /// Returns cache-identity exhaustion observed by the last preparation; draw-only startup/debug can retain prior
     /// status.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/preview-storage.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/preview-storage.md"))]
     #[must_use = "Check whether cache identity was exhausted."]
     #[inline]
     pub const fn cache_exhaustion_status(&self) -> CacheExhaustionStatus { self.prepared_status }
 
     /// Returns last prepared acquisition snapshot, or None before preparation; draw-only startup/debug may retain older
     /// data.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/preview-storage.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/preview-storage.md"))]
     #[must_use = "Inspect the latest acquisition-backed preview."]
     #[inline]
     pub const fn snapshot(&self) -> Option<&DashboardSnapshot> { self.snapshot.as_ref() }
 
     /// Returns last prepared warning page, or None; this is not necessarily the last consumed scene.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/preview-storage.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/preview-storage.md"))]
     #[must_use = "Distinguish prepared warnings from completed presentation."]
     #[inline]
     pub const fn warning_page(&self) -> Option<WarningPage> { self.warning }
 
     /// Returns last acquisition-backed preparation time in synthetic milliseconds, or None; not browser draw duration.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/preview-storage.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/preview-storage.md"))]
     #[must_use = "Check the synthetic sample time."]
     #[inline]
     pub const fn rendered_at_ms(&self) -> Option<u64> { self.rendered_at }
@@ -938,7 +938,7 @@ impl Preview {
     ///
     /// # Errors
     /// Propagates seed preparation and diagnostic drawing failures. Scratch may contain a partial image.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/preview-draft.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/preview-draft.md"))]
     #[inline]
     pub fn render_diagnostic(
         &mut self,
@@ -957,7 +957,7 @@ impl Preview {
     ///
     /// # Errors
     /// Rejects pending work or a failed inspection projection, seed or draw.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/preview-draft.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/preview-draft.md"))]
     #[inline]
     pub fn render_inspection(
         &mut self,
@@ -996,7 +996,7 @@ impl Preview {
     /// delegates seed/buffer errors.
     ///
     /// Each diagnostic preparation sees its isolated publication. See
-    /// [`diagnostic_preparation_observes_each_isolated_publication`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/preview.rs).
+    /// [`diagnostic_preparation_observes_each_isolated_publication`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/rendering.rs).
     ///
     /// # Errors
     /// Reports failed seed or diagnostic rendering. Preparation can update cache diagnostics.
@@ -1445,7 +1445,7 @@ fn portrait_fit_issues(
 ///
 /// # Errors
 /// Rejects partial words and mismatched output sizes before touching the destination.
-#[cfg_attr(doc, doc = include_str!("simulator/examples/rgb.md"))]
+#[cfg_attr(doc, doc = include_str!("playback/examples/rgb.md"))]
 #[inline]
 pub fn rgb565_to_rgba(
     rgb565: &[u8],
@@ -1489,8 +1489,8 @@ mod cache_tests {
     use dashboard_core::cache_diagnostics::CacheExhaustionCause;
 
     use super::*;
-    use crate::editor::EditorError;
     use crate::fixture_checks::{Checked as _, check, check_eq};
+    use crate::transactions::EditorError;
 
     /// Every isolated widget is observed, exhaustion remains visible, and invalid geometry is bounded before renderer
     /// admission.

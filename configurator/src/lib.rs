@@ -57,26 +57,50 @@ pub mod ble;
 pub mod ble_simulator;
 pub mod build_flash;
 pub mod cache_reporting;
-pub mod diagnostic;
+pub mod rejections;
+/// Draft validation reports and their rejected raw fields. Retain the original path for Studio consumers.
+#[doc(inline)]
+pub use self::rejections as diagnostic;
 pub mod ecu_reference;
-pub mod editor;
+pub mod transactions;
+/// Accepted state, drafts, selection and undo history. Retain the original path for Studio consumers.
+#[doc(inline)]
+pub use self::transactions as editor;
 pub mod event_adapters;
 pub mod events;
 pub mod field_registry;
 pub mod frame_callbacks;
-pub mod geometry;
+pub mod hit_testing;
+/// Panel coordinates and bounded drag placement. Retain the original path for Studio consumers.
+#[doc(inline)]
+pub use self::hit_testing as geometry;
 pub mod helper_client;
 pub mod json_diff;
-pub mod json_draft;
+pub mod json_input;
+/// Bounded JSON drafts and parse ownership. Retain the original path for Studio consumers.
+#[doc(inline)]
+pub use self::json_input as json_draft;
 pub mod orientation;
-pub mod preview;
-pub mod resources;
-pub mod simulator;
+pub mod rendering;
+/// Frame production for previews and invalid drafts. Retain the original path for Studio consumers.
+#[doc(inline)]
+pub use self::rendering as preview;
+pub mod budgets;
+/// Configuration limits and linked image measurements. Retain the original path for Studio consumers.
+#[doc(inline)]
+pub use self::budgets as resources;
+pub mod playback;
+/// Synthetic control, timing and signal playback. Retain the original path for Studio consumers.
+#[doc(inline)]
+pub use self::playback as simulator;
+pub mod navigation;
 pub mod timing;
 pub mod widget_actions;
-pub mod workspace;
-
 pub use dashboard_config as config;
+
+/// Commands, workspace preferences and focus requests. Retain the original path for Studio consumers.
+#[doc(inline)]
+pub use self::navigation as workspace;
 
 pub mod canvas_frame;
 pub mod diagnostic_relay;

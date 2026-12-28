@@ -13,12 +13,12 @@ use dashboard_config::{
 };
 use dashboard_core::config::HEADER_HEIGHT;
 
-use crate::editor::PointerTarget;
+use crate::transactions::PointerTarget;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 /// The displayed canvas content, excluding borders and letterboxing. Values are
 /// CSS pixels from the same coordinate space as PointerEvent.clientX/clientY.
-#[cfg_attr(doc, doc = include_str!("simulator/examples/point.md"))]
+#[cfg_attr(doc, doc = include_str!("playback/examples/point.md"))]
 pub struct ContentRect {
     /// Left content edge in client CSS pixels, excluding borders/letterboxing.
     pub left: f64,
@@ -32,7 +32,7 @@ pub struct ContentRect {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 /// Two-dimensional point; mapping results use panel pixels, drag origins use CSS pixels.
-#[cfg_attr(doc, doc = include_str!("simulator/examples/point.md"))]
+#[cfg_attr(doc, doc = include_str!("playback/examples/point.md"))]
 pub struct PanelPoint {
     /// Horizontal coordinate in the producing operation's coordinate space.
     pub x: f64,
@@ -42,7 +42,7 @@ pub struct PanelPoint {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Zero-based dashboard grid location below the header.
-#[cfg_attr(doc, doc = include_str!("simulator/examples/cell.md"))]
+#[cfg_attr(doc, doc = include_str!("playback/examples/cell.md"))]
 pub struct Cell {
     /// Horizontal cell index within the effective geometry.
     pub column: u8,
@@ -52,7 +52,7 @@ pub struct Cell {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 /// Pointer distance from the grabbed widget's top-left corner in native panel pixels.
-#[cfg_attr(doc, doc = include_str!("simulator/examples/anchor.md"))]
+#[cfg_attr(doc, doc = include_str!("playback/examples/anchor.md"))]
 pub struct GrabOffset {
     /// Horizontal distance; must remain inside the widget width.
     x: f64,
@@ -65,7 +65,7 @@ impl GrabOffset {
     pub const TOP_LEFT: Self = Self { x: 0.0, y: 0.0 };
 
     /// Returns the center of `span` placed in the first landscape row.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/anchor.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/anchor.md"))]
     #[must_use = "Use the offset when positioning a landscape widget."]
     #[inline]
     pub fn center(span: Span) -> Self { Self::center_in(Geometry::Landscape, span) }
@@ -73,7 +73,7 @@ impl GrabOffset {
     /// Returns the center of `span` at row/column zero in `geometry`, in panel pixels.
     /// All supported spans fit at this origin. An unsupported future span would
     /// produce a nonfinite offset so a drop cannot silently move the anchor.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/anchor_in.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/anchor_in.md"))]
     #[must_use = "Preserve the panel-space anchor while dragging."]
     #[inline]
     pub fn center_in(
@@ -100,7 +100,7 @@ impl GrabOffset {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Mapping/admission rejection; callers retain the last accepted placement.
-#[cfg_attr(doc, doc = include_str!("simulator/examples/point.md"))]
+#[cfg_attr(doc, doc = include_str!("playback/examples/point.md"))]
 pub enum GeometryError {
     /// Nonfinite, nonpositive or unrepresentable CSS content bounds.
     InvalidRect,
@@ -135,7 +135,7 @@ pub const DRAG_THRESHOLD_CSS_PX: f64 = 4.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 /// Pointer-down origin and sticky movement threshold for one drag gesture.
-#[cfg_attr(doc, doc = include_str!("simulator/examples/gesture.md"))]
+#[cfg_attr(doc, doc = include_str!("playback/examples/gesture.md"))]
 pub struct DragGesture {
     /// Original pointer location in client CSS pixels, independent of canvas reflow.
     origin: PanelPoint,
@@ -148,7 +148,7 @@ impl DragGesture {
     ///
     /// # Errors
     /// Rejects either nonfinite coordinate.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/gesture.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/gesture.md"))]
     #[inline]
     pub const fn new(
         client_x: f64,
@@ -167,7 +167,7 @@ impl DragGesture {
     }
 
     /// Returns whether this gesture has ever crossed the CSS movement threshold.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/gesture.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/gesture.md"))]
     #[must_use = "Check whether the gesture crossed its CSS threshold."]
     #[inline]
     pub const fn is_dragging(self) -> bool { self.dragging }
@@ -180,7 +180,7 @@ impl DragGesture {
     ///
     /// # Errors
     /// Rejects nonfinite pointers or an invalid landscape drop after dragging starts.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/gesture.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/gesture.md"))]
     #[inline]
     pub fn placement(
         &mut self,
@@ -201,7 +201,7 @@ impl DragGesture {
     ///
     /// # Errors
     /// Rejects nonfinite pointers immediately. After crossing the threshold, rejects invalid mapping or placement.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/gesture.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/gesture.md"))]
     #[inline]
     pub fn placement_in(
         &mut self,
@@ -241,7 +241,7 @@ impl DragGesture {
 ///
 /// # Errors
 /// Rejects malformed rectangles, nonfinite pointers and exterior points.
-#[cfg_attr(doc, doc = include_str!("simulator/examples/point.md"))]
+#[cfg_attr(doc, doc = include_str!("playback/examples/point.md"))]
 #[inline]
 pub fn panel_point(
     rect: ContentRect,
@@ -260,7 +260,7 @@ pub fn panel_point(
 ///
 /// # Errors
 /// Returns a rectangle, pointer or canvas error for invalid input or an excluded edge.
-#[cfg_attr(doc, doc = include_str!("simulator/examples/point_in.md"))]
+#[cfg_attr(doc, doc = include_str!("playback/examples/point_in.md"))]
 #[inline]
 pub fn panel_point_in(
     geometry: Geometry,
@@ -305,7 +305,7 @@ pub fn panel_point_in(
 ///
 /// # Errors
 /// Propagates mapping failures and rejects the header or points outside the grid.
-#[cfg_attr(doc, doc = include_str!("simulator/examples/cell.md"))]
+#[cfg_attr(doc, doc = include_str!("playback/examples/cell.md"))]
 #[inline]
 pub fn cell_at(
     rect: ContentRect,
@@ -322,7 +322,7 @@ pub fn cell_at(
 ///
 /// # Errors
 /// Rejects invalid coordinates, the header and points without a cell.
-#[cfg_attr(doc, doc = include_str!("simulator/examples/cell_in.md"))]
+#[cfg_attr(doc, doc = include_str!("playback/examples/cell_in.md"))]
 #[inline]
 pub fn cell_at_in(
     geometry: Geometry,
@@ -361,7 +361,7 @@ pub fn cell_at_in(
 ///
 /// # Errors
 /// Rejects a failed mapping, an invalid placement or a grab outside its rectangle.
-#[cfg_attr(doc, doc = include_str!("simulator/examples/anchor.md"))]
+#[cfg_attr(doc, doc = include_str!("playback/examples/anchor.md"))]
 #[inline]
 pub fn grab_offset(
     rect: ContentRect,
@@ -380,7 +380,7 @@ pub fn grab_offset(
 ///
 /// # Errors
 /// Rejects mapping errors, a nonfitting widget or a pointer outside its half-open bounds.
-#[cfg_attr(doc, doc = include_str!("simulator/examples/anchor_in.md"))]
+#[cfg_attr(doc, doc = include_str!("playback/examples/anchor_in.md"))]
 #[inline]
 pub fn grab_offset_in(
     geometry: Geometry,
@@ -409,7 +409,7 @@ pub fn grab_offset_in(
 ///
 /// # Errors
 /// Propagates mapping errors and rejects invalid anchors and nonfitting results.
-#[cfg_attr(doc, doc = include_str!("simulator/examples/anchor.md"))]
+#[cfg_attr(doc, doc = include_str!("playback/examples/anchor.md"))]
 #[inline]
 pub fn drop_placement(
     rect: ContentRect,
@@ -430,7 +430,7 @@ pub fn drop_placement(
 ///
 /// # Errors
 /// Rejects invalid mapping, header touches, unusable anchors and out-of-grid spans.
-#[cfg_attr(doc, doc = include_str!("simulator/examples/anchor_in.md"))]
+#[cfg_attr(doc, doc = include_str!("playback/examples/anchor_in.md"))]
 #[inline]
 pub fn drop_placement_in(
     geometry: Geometry,
@@ -489,7 +489,7 @@ pub fn drop_placement_in(
 ///
 /// # Errors
 /// Reports a missing view or widget, full capacity or the shared validator rejection.
-#[cfg_attr(doc, doc = include_str!("simulator/examples/placement.md"))]
+#[cfg_attr(doc, doc = include_str!("playback/examples/placement.md"))]
 #[inline]
 pub fn validate_drop(
     config: &ValidatedConfig,
@@ -509,7 +509,7 @@ pub fn validate_drop(
 ///
 /// # Errors
 /// Reports missing IDs, exhausted capacity or the candidate validation failure without mutation.
-#[cfg_attr(doc, doc = include_str!("simulator/examples/placement.md"))]
+#[cfg_attr(doc, doc = include_str!("playback/examples/placement.md"))]
 #[inline]
 pub fn validate_draft_drop(
     config: &Config,
@@ -555,7 +555,7 @@ pub fn validate_draft_drop(
 /// Returns the first free location for `span` in view ID `view` of `config`, ignoring
 /// widget ID `except` when present. Returns `None` for a missing view, no fit or an
 /// invalid occupied rectangle; this placement search does not run full validation.
-#[cfg_attr(doc, doc = include_str!("simulator/examples/placement.md"))]
+#[cfg_attr(doc, doc = include_str!("playback/examples/placement.md"))]
 #[must_use = "Check that a free slot exists before adding a widget."]
 #[inline]
 pub fn first_free_placement(

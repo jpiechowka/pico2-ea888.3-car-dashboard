@@ -37,7 +37,7 @@ use dashboard_core::warning_state::{WarningCommand, WarningRequests};
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_sync::channel::Channel as CommandQueue;
 
-use crate::json_draft::JsonPreviewProof;
+use crate::json_input::JsonPreviewProof;
 
 /// Advances the private acquisition and warning state of this control owner.
 #[path = "simulation.rs"]
@@ -102,7 +102,7 @@ fn issue_source_owner() -> Option<NonZeroUsize> {
 }
 
 /// Opaque semantic source identity. Content, counters and cache IDs cannot construct it.
-#[cfg_attr(doc, doc = include_str!("simulator/examples/origin.md"))]
+#[cfg_attr(doc, doc = include_str!("playback/examples/origin.md"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SourceSessionKey {
     /// Process-unique issued source owner, not a configuration content hash.
@@ -136,7 +136,7 @@ pub const SAMPLE_START_MS: u64 = 118_000;
 
 /// Persistent synthetic acquisition/control session with explicit frame completion and isolated invalid/candidate
 /// inspection.
-#[cfg_attr(doc, doc = include_str!("simulator/examples/origin.md"))]
+#[cfg_attr(doc, doc = include_str!("playback/examples/origin.md"))]
 pub struct ControlSimulator {
     /// Accepted shared acquisition, controls, warning handoff and presented LED owner.
     simulation: Simulation,
@@ -220,13 +220,13 @@ const fn quantity(
 
 impl ControlSimulator {
     /// Returns cache-exhaustion facts from the persistent accepted acquisition owner.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/producer.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/producer.md"))]
     #[inline]
     pub fn cache_exhaustion_status(&self) -> CacheExhaustionStatus { self.simulation.model.cache_exhaustion_status() }
 
     /// Returns a new synthetic owner for `config`, attempting a fresh source identity and seeding bounded sample logs.
     /// Identity exhaustion leaves `source_key` unavailable; it never aliases another owner's pending pixels.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/origin.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/origin.md"))]
     #[must_use = "Retain the simulator across input, rendering and completion."]
     #[inline]
     pub fn new(config: ValidatedConfig) -> Self { Self::with_source(config, issue_source_owner()) }
@@ -236,7 +236,7 @@ impl ControlSimulator {
     /// samples.
     ///
     /// An unissued identity cannot consume pending pixels. See
-    /// [`exhausted_source_cannot_consume_unsubmitted_pixels`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/simulator.rs).
+    /// [`exhausted_source_cannot_consume_unsubmitted_pixels`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/playback.rs).
     fn with_source(
         config: ValidatedConfig,
         source_owner: Option<NonZeroUsize>,
@@ -277,7 +277,7 @@ impl ControlSimulator {
     /// Replaces acquisition/control state with `config` under fresh checked source identity, retaining scenario,
     /// render-transport mode and reset issuer history. If generation/owner issuance exhausts, retires source
     /// authority and leaves old config/state.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/origin.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/origin.md"))]
     #[inline]
     pub fn restart(
         &mut self,
@@ -311,7 +311,7 @@ impl ControlSimulator {
     ///
     /// # Errors
     /// Rejects inspection, invalid or mismatched projects and exhausted delivery identities.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/restart-project.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/restart-project.md"))]
     #[inline]
     pub fn restart_project(
         &mut self,
@@ -363,7 +363,7 @@ impl ControlSimulator {
     /// Cancel a captured startup after a project edit, retaining acquisition and visible metadata.
     /// Retires delivery identity (or disables it on exhaustion), clears startup and suppresses held inputs before
     /// preparing controls.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/restart-project.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/restart-project.md"))]
     #[inline]
     pub fn cancel_startup_replay(&mut self) {
         if self.retire_startup_delivery().is_err() {
@@ -375,7 +375,7 @@ impl ControlSimulator {
     }
 
     /// Returns current captured startup phase, or Dashboard when no replay is installed.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/restart-project.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/restart-project.md"))]
     #[inline]
     pub fn startup_phase(&self) -> Phase {
         self.simulation
@@ -385,7 +385,7 @@ impl ControlSimulator {
     }
 
     /// Returns retained replay exit reason, or None while active/no replay; no physical boot evidence is implied.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/restart-project.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/restart-project.md"))]
     #[inline]
     pub fn startup_exit(&self) -> Option<Exit> { self.simulation.startup.as_ref()?.state.exit() }
 
@@ -410,7 +410,7 @@ impl ControlSimulator {
 
     /// Ends any startup replay with a synthetic global fault, suppresses held inputs and retires presentation
     /// continuity. Does not inject a sensor fault or alter accepted configuration.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/restart-project.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/restart-project.md"))]
     #[inline]
     pub fn startup_fault(&mut self) {
         if let Some(startup) = self.simulation.startup.as_mut() {
@@ -423,7 +423,7 @@ impl ControlSimulator {
     /// Installs read-only candidate `map` controls against accepted layout/acquisition, cancelling input edges.
     /// Repeating the same invalid map preserves inspection time/session; it never grants sample/reset/warning
     /// authority.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/inspection.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/inspection.md"))]
     #[inline]
     pub fn inspect_invalid(
         &mut self,
@@ -442,7 +442,7 @@ impl ControlSimulator {
     /// Installs valid unapplied `proof` as a separate inspection session sharing its exact sealed projection with
     /// candidate pixels. Repeating the same projection preserves session state; replacement cancels input edges
     /// without replacing acquisition.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/preview-proof.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/preview-proof.md"))]
     #[inline]
     pub fn inspect_candidate(
         &mut self,
@@ -460,7 +460,7 @@ impl ControlSimulator {
     }
 
     /// Returns installed valid candidate proof, or None for accepted operation/invalid-map inspection.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/preview-proof.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/preview-proof.md"))]
     #[inline]
     pub fn inspection_candidate(&self) -> Option<&JsonPreviewProof> { self.inspection.as_ref()?.candidate.as_ref() }
 
@@ -504,7 +504,7 @@ impl ControlSimulator {
 
     /// End unchanged-config inspection without sampling candidate side effects
     /// or replacing acquisition, pending presentation, history or warning state.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/inspection.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/inspection.md"))]
     #[inline]
     pub fn resume_accepted_bindings(&mut self) {
         self.cancel_inputs();
@@ -513,29 +513,29 @@ impl ControlSimulator {
     }
 
     /// Returns accepted control session even while a separate inspection session is displayed.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/input.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/input.md"))]
     #[inline]
     pub const fn session(&self) -> &ControlSession { &self.simulation.session }
 
     /// The live browser must never treat summary updates as pixel completion.
     /// Compatibility summary-only host probes may still use `new`() directly.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/preview-frame.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/preview-frame.md"))]
     #[inline]
     pub const fn require_frame_completion(&mut self) { self.simulation.render_transport = true; }
 
     /// Returns synthetic RGB PWM duty from accepted completed-scene policy; not physical LED or vehicle-health
     /// evidence.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/logs.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/logs.md"))]
     #[inline]
     pub const fn led_duty(&self) -> LedDuty { self.simulation.led.duty() }
 
     /// Returns accepted acquisition/control milliseconds; inspection can have a different displayed clock.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/origin.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/origin.md"))]
     #[inline]
     pub const fn now_ms(&self) -> u64 { self.simulation.now_ms }
 
     /// Returns saturating ignored-action count of the displayed session.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/encoder.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/encoder.md"))]
     #[inline]
     pub fn ignored(&self) -> u32 {
         self.inspection
@@ -544,7 +544,7 @@ impl ControlSimulator {
     }
 
     /// Returns isolated inspection controls when installed, otherwise accepted controls.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/inspection.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/inspection.md"))]
     #[inline]
     pub fn display_session(&self) -> &ControlSession {
         self.inspection
@@ -553,14 +553,14 @@ impl ControlSimulator {
     }
 
     /// Returns bindings used by the displayed session, including inspectable invalid candidate mappings.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/inspection.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/inspection.md"))]
     #[inline]
     pub fn display_map(&self) -> &ControlMap {
         self.inspection.as_ref().map_or(&self.map, |inspection| &inspection.map)
     }
 
     /// Returns displayed-session milliseconds, isolated from accepted time during inspection.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/inspection.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/inspection.md"))]
     #[inline]
     pub fn display_now_ms(&self) -> u64 {
         self.inspection
@@ -569,22 +569,22 @@ impl ControlSimulator {
     }
 
     /// Returns the last inspection-only blocked-action reason, or None before rejection/outside inspection.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/inspection.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/inspection.md"))]
     #[inline]
     pub fn inspection_outcome(&self) -> Option<&'static str> { self.inspection.as_ref()?.outcome }
 
     /// Returns the retained accepted-control refusal reason, or None before one occurs.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/encoder.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/encoder.md"))]
     #[inline]
     pub const fn control_outcome(&self) -> Option<&'static str> { self.control_outcome }
 
     /// Returns local generation, or None after exhaustion; generation alone is insufficient callback authority.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/origin.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/origin.md"))]
     #[inline]
     pub const fn source_epoch(&self) -> Option<u64> { self.source_epoch }
 
     /// Returns exact source owner/generation capability, or None if either identity is unavailable/exhausted.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/origin.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/origin.md"))]
     #[inline]
     pub fn source_key(&self) -> Option<SourceSessionKey> {
         Some(SourceSessionKey {
@@ -594,28 +594,28 @@ impl ControlSimulator {
     }
 
     /// Returns last recorded input outcomes in channel order; None entries have no recorded attempt.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/custom.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/custom.md"))]
     #[inline]
     pub const fn input_outcomes(&self) -> [Option<InputOutcome>; 8] { self.outcomes }
 
     /// Returns last synthetically completed token, or None before completion/after delivery retirement.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/preview-frame.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/preview-frame.md"))]
     #[inline]
     pub const fn completed_frame(&self) -> Option<FrameToken> { self.completed_frame }
 
     /// Returns the exact pending statistics-reset acknowledgement token, or None when no request awaits its producer.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/reset.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/reset.md"))]
     #[inline]
     pub const fn pending_reset_token(&self) -> Option<u64> { self.reset_token }
 
     /// Returns a bounded synthetic log page at the displayed session's anchor.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/logs.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/logs.md"))]
     #[inline]
     pub fn log_page(&self) -> LogPage { self.log_page_at(self.display_session().log_anchor()) }
 
     /// Returns a bounded log window at `anchor`, with None selecting the latest page; does not mutate the log/session
     /// cursor.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/logs.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/logs.md"))]
     #[inline]
     pub fn log_page_at(
         &self,
@@ -626,7 +626,7 @@ impl ControlSimulator {
 
     /// Requests acknowledgement of accepted completed warning identity, or records an inspection-only refusal without
     /// dispatch.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/inspection.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/inspection.md"))]
     #[inline]
     pub fn acknowledge_warnings(&mut self) {
         if let Some(inspection) = self.inspection.as_mut() {
@@ -637,7 +637,7 @@ impl ControlSimulator {
     }
 
     /// Lifecycle cancellation is not a sampled release edge.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/input.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/input.md"))]
     #[inline]
     pub fn cancel_inputs(&mut self) {
         self.held = [false; 4];
@@ -670,7 +670,7 @@ impl ControlSimulator {
     /// Samples A/B/X/Y levels `pressed` and bounded `encoder` batch at displayed `at_ms` milliseconds.
     /// Ignores backward time or exhausted source authority; otherwise advances only the displayed session and
     /// dispatches gestures. This does not inject sensor samples; inspection effects remain isolated.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/input.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/input.md"))]
     #[inline]
     pub fn physical_at(
         &mut self,
@@ -691,17 +691,17 @@ impl ControlSimulator {
     }
 
     /// Returns whether read-only invalid/unapplied inspection blocks accepted source actions and frame completion.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/inspection.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/inspection.md"))]
     #[inline]
     pub const fn invalid(&self) -> bool { self.invalid }
 
     /// Returns whether accepted statistics reset still awaits exact producer acknowledgement.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/reset.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/reset.md"))]
     #[inline]
     pub const fn reset_pending(&self) -> bool { self.reset_pending }
 
     /// Returns immutable accepted acquisition configuration, never the candidate inspection layout.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/origin.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/origin.md"))]
     #[inline]
     pub fn config(&self) -> &ValidatedConfig { self.simulation.configuration() }
 
@@ -813,7 +813,7 @@ impl ControlSimulator {
     /// further reset identity is available. Preserves unrelated controls and records losses.
     ///
     /// At exhaustion no phantom reset reaches the controls. See
-    /// [`exhausted_reset_counter_cannot_publish_phantom_session_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/simulator.rs).
+    /// [`exhausted_reset_counter_cannot_publish_phantom_session_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/playback.rs).
     fn filter_exhausted_resets(
         &mut self,
         buttons: &mut ControlBatch,
@@ -867,7 +867,7 @@ impl ControlSimulator {
     /// warning dwell. None ticks time/results without samples; backdated admission follows shared gates. Updates
     /// feedback/LED and summary-only backlight completion when enabled; low-level caller must enforce
     /// inspection/source policy before using this route.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/producer.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/producer.md"))]
     #[inline]
     pub fn advance_to(
         &mut self,
@@ -894,12 +894,12 @@ impl ControlSimulator {
 
     /// Returns warning identity of the completed visible scene, including its empty-rule sentinel when no warning is
     /// visible.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/producer.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/producer.md"))]
     #[inline]
     pub const fn completed_warning(&self) -> PresentedWarning { self.simulation.presented.warning() }
 
     /// Returns pending acknowledgement command until matching producer result, or None when no request remains.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/producer.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/producer.md"))]
     #[inline]
     pub const fn pending_warning_command(&self) -> Option<WarningCommand> { self.simulation.requests.pending() }
 
@@ -951,7 +951,7 @@ impl ControlSimulator {
     /// Returns true only when accepted mode completes exact submitted `token`; updates startup/backlight/LED and
     /// completed identity. False leaves those states unchanged. Caller must first prove the consumer accepted the
     /// bound pixels; no physical scanout is implied.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/preview-frame.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/preview-frame.md"))]
     #[inline]
     pub fn complete_frame(
         &mut self,
@@ -975,7 +975,7 @@ impl ControlSimulator {
     /// Processes optional canonical `values` and queued warning command at current accepted time; None permits
     /// result-only publication. Low-level deterministic producer hook does not perform browser inspection
     /// admission.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/producer.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/producer.md"))]
     #[inline]
     pub fn producer_step(
         &mut self,
@@ -987,7 +987,7 @@ impl ControlSimulator {
     /// Offers `quality` fault for `sensor` at `now_ms` through the shared owner, then advances timers without readings.
     /// Shared owner may reject stale faults; this low-level hook does not return admission or apply browser inspection
     /// policy.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/inject.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/inject.md"))]
     #[inline]
     pub fn inject_fault(
         &mut self,
@@ -1001,13 +1001,13 @@ impl ControlSimulator {
     }
 
     /// Returns a coherent accepted acquisition publication, never candidate-generated samples.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/inject.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/inject.md"))]
     #[inline]
     pub fn snapshot(&self) -> DashboardSnapshot { self.simulation.snapshot() }
 
     /// Advances displayed physical-control time by `milliseconds` with held buttons and no encoder input; overflow is a
     /// no-op.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/input.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/input.md"))]
     #[inline]
     pub fn advance(
         &mut self,
@@ -1056,7 +1056,7 @@ impl ControlSimulator {
     }
 
     /// Simulates a 100-ms debounced tap of `button` followed by stable release; uses displayed-session bindings.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/reset.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/reset.md"))]
     #[inline]
     pub fn tap(
         &mut self,
@@ -1066,7 +1066,7 @@ impl ControlSimulator {
     }
 
     /// Simulates `button` hold at configured 400..1500-ms threshold, except reserved Y always lasts two seconds.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/input.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/input.md"))]
     #[inline]
     pub fn hold(
         &mut self,
@@ -1083,14 +1083,14 @@ impl ControlSimulator {
     }
 
     /// Simulates reserved two-second Y recovery to Dashboard/Full, including debounced press/release margins.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/input.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/input.md"))]
     #[inline]
     pub fn recover(&mut self) { self.hold(ButtonId::YGp15); }
 
     /// Dispatches one bounded encoder batch of signed `delta` detents and `presses` clicks after one simulated
     /// millisecond. Converts observation time to microseconds with checked arithmetic; missing representable timing
     /// remains unavailable.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/encoder.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/encoder.md"))]
     #[inline]
     pub fn encoder(
         &mut self,
@@ -1117,7 +1117,7 @@ impl ControlSimulator {
     }
 
     /// Dispatches signed `delta` encoder detents through the displayed session without click events.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/encoder.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/encoder.md"))]
     #[inline]
     pub fn rotate(
         &mut self,
@@ -1127,12 +1127,12 @@ impl ControlSimulator {
     }
 
     /// Dispatches one encoder click through the displayed session without rotation.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/encoder.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/encoder.md"))]
     #[inline]
     pub fn click(&mut self) { self.encoder(0, 1); }
 
     /// Attempts acknowledgement of the current reset token when present; no pending request is a no-op.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/reset.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/reset.md"))]
     #[inline]
     pub fn acknowledge_reset(&mut self) {
         if let Some(token) = self.reset_token {
@@ -1148,7 +1148,7 @@ impl ControlSimulator {
     /// Returns true after accepted-mode exact pending `token` acknowledgement resets shared statistics and publishes
     /// feedback. False rejects inspection/stale/duplicate tokens or model refusal; issuer acknowledgement precedes
     /// the model call.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/reset.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/reset.md"))]
     #[inline]
     pub fn acknowledge_reset_token(
         &mut self,
@@ -1169,7 +1169,7 @@ impl ControlSimulator {
 
     /// Returns displayed synthetic screen/view/brightness/control/time status plus pending reset note; no physical
     /// measurements.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/encoder.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/encoder.md"))]
     #[inline]
     pub fn summary(&self) -> String {
         let session = self.display_session();
@@ -1201,7 +1201,7 @@ impl ControlSimulator {
 
     /// Returns accepted acquisition/LED/reset evidence plus displayed page/view/inspection state without advancing
     /// time.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/scenarios.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/scenarios.md"))]
     #[inline]
     pub fn projection(&self) -> SimulatorProjection {
         SimulatorProjection {
@@ -1226,7 +1226,7 @@ impl ControlSimulator {
     ///
     /// # Errors
     /// Rejects inspection and exhausted source lifetimes before switching scenarios.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/scenarios.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/scenarios.md"))]
     #[inline]
     pub fn set_scenario(
         &mut self,
@@ -1254,7 +1254,7 @@ impl ControlSimulator {
     /// millisecond. Returns parse/policy/shared-gate result; parse/policy failures are recorded per channel, while
     /// early time/identity/inspection refusal can return without replacing its prior outcome. No real vehicle
     /// measurement is created.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/custom.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/custom.md"))]
     #[inline]
     pub fn custom_input(
         &mut self,
@@ -1288,7 +1288,7 @@ impl ControlSimulator {
     /// nonfinite/out-of-domain values for shared-gate rejection tests. Returns
     /// parse/length/exhaustion/inspection/shared admission outcome. Early time/identity/inspection refusal may
     /// leave the previous per-channel outcome unchanged.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/custom.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/custom.md"))]
     #[inline]
     pub fn diagnostic_input(
         &mut self,
@@ -1320,7 +1320,7 @@ impl ControlSimulator {
     /// test-domain filtering. Inspection/exhausted source returns before dispatch. Channel input creates checked
     /// Demo sequence and advances time to at least its receipt; exact Sample uses current time. Fault/sample
     /// rejection still ticks nondecreasing acquisition time and records outcome.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/inject.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/inject.md"))]
     #[inline]
     pub fn inject(
         &mut self,
@@ -1387,7 +1387,7 @@ impl ControlSimulator {
     /// Returns a canonical warning witness for widget `index`, Disabled for missing/disabled rules, or Unavailable for
     /// unsupported context/nonfinite/out-of-domain witness. This suggests test input only; it does not bypass
     /// source/context/dwell guards.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/warning-fixture.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/warning-fixture.md"))]
     #[inline]
     pub fn warning_fixture(
         &self,
@@ -1442,7 +1442,7 @@ impl ControlSimulator {
     ///
     /// # Errors
     /// Rejects inspection, unavailable identities and timestamps earlier than accepted time.
-    #[cfg_attr(doc, doc = include_str!("simulator/examples/scenarios.md"))]
+    #[cfg_attr(doc, doc = include_str!("playback/examples/scenarios.md"))]
     #[inline]
     pub fn scenario_step(
         &mut self,
@@ -1560,7 +1560,7 @@ mod lifecycle_limits {
     use super::*;
     use crate::event_adapters::consume_simulation_pixels;
     use crate::fixture_checks::{Checked as _, check, check_eq};
-    use crate::preview::{Preview, PreviewError};
+    use crate::rendering::{Preview, PreviewError};
     /// Exhausted source identity cannot authorize unsubmitted scratch bytes or invoke a pixel consumer.
     /// An owner without an identity cannot supply pixels to the callback.
     ///

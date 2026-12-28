@@ -19,8 +19,8 @@ use core::fmt;
 
 use dashboard_config::{Config, ConfigError, MAX_JSON_BYTES, ValidatedConfig, validate};
 
-use crate::diagnostic::{ValidationReport, collect_candidate};
-use crate::editor::{EditorError, EditorStamp, Revision};
+use crate::rejections::{ValidationReport, collect_candidate};
+use crate::transactions::{EditorError, EditorStamp, Revision};
 
 /// Only Editor can issue handles. Read-only visual inspection never promotes
 /// an old handle to an editable transaction after repair.
@@ -306,7 +306,7 @@ impl fmt::Debug for JsonPreviewProof {
     /// Return the first formatting error from `f`.
     ///
     /// The validated draft reports its unapplied phase without embedding project text.
-    /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_draft.rs).
+    /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_input.rs).
     #[inline]
     fn fmt(
         &self,
@@ -373,7 +373,7 @@ impl JsonDraftHandle {
     /// Returns the identity of the draft opened at `stamp` and `accepted_revision` for checked generation `epoch`.
     ///
     /// Opening a fresh draft starts a new workspace epoch.
-    /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_draft.rs).
+    /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_input.rs).
     pub(crate) const fn new(
         stamp: EditorStamp,
         accepted_revision: Revision,
@@ -389,7 +389,7 @@ impl JsonDraftHandle {
     /// Returns whether `stamp` and `accepted_revision` still belong to the opening editor.
     ///
     /// A closed workspace cannot accept a delayed parse.
-    /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_draft.rs).
+    /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_input.rs).
     pub(crate) fn belongs_to(
         self,
         stamp: EditorStamp,
@@ -402,7 +402,7 @@ impl JsonParseToken {
     /// Returns the workspace identity to check before accepting a parse.
     ///
     /// The callback retains the handle of its original workspace.
-    /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_draft.rs).
+    /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_input.rs).
     pub(crate) const fn handle(self) -> JsonDraftHandle { self.handle }
 }
 
@@ -411,7 +411,7 @@ impl JsonDraft {
     /// The `read_only` flag protects visual diagnostics even when they parse successfully.
     ///
     /// Replacing the first text twice leaves the editor stamp unchanged.
-    /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_draft.rs).
+    /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_input.rs).
     pub(crate) const fn new(
         handle: JsonDraftHandle,
         text: String,
@@ -431,13 +431,13 @@ impl JsonDraft {
     /// Returns whether text still needs Apply or Discard, even after successful parsing.
     ///
     /// Successful parsing leaves an edit pending until Apply or Discard.
-    /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_draft.rs).
+    /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_input.rs).
     pub(crate) const fn pending(&self) -> bool { self.pending }
 
     /// Returns the opening and text epochs plus candidate presence for stale inspection detection.
     ///
     /// Two text replacements produce text epoch two within the same draft.
-    /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_draft.rs).
+    /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_input.rs).
     pub(crate) const fn inspection_epoch(&self) -> (u64, u64, bool) {
         (
             self.handle.epoch,
@@ -449,13 +449,13 @@ impl JsonDraft {
     /// Simulates exhausted text ownership without changing the existing draft or pending state.
     #[cfg(test)]
     /// Forcing the final epoch leaves the prior text intact when another edit is attempted.
-    /// See [`json_exhaustion_leaves_owned_text_identity_history_and_callbacks_unchanged`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+    /// See [`json_exhaustion_leaves_owned_text_identity_history_and_callbacks_unchanged`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
     pub(crate) const fn exhaust_text_epoch(&mut self) { self.text_epoch = u64::MAX; }
 
     /// Returns the candidate and the report computed from that exact text, without cloning either.
     ///
     /// A current valid parse exposes the exact document and its clean report.
-    /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_draft.rs).
+    /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_input.rs).
     const fn parsed(&self) -> Option<(&Config, &ValidationReport)> {
         match &self.state {
             JsonState::Candidate { config, report } => Some((config, report)),
@@ -471,13 +471,13 @@ impl JsonDraft {
     /// Returns the parsed configuration even when its report contains issues.
     ///
     /// Replacing the text with the original JSON retains the same configuration.
-    /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_draft.rs).
+    /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_input.rs).
     pub(crate) fn candidate(&self) -> Option<&Config> { self.parsed().map(|(config, _)| config) }
 
     /// Returns the current candidate report without falling back to accepted state.
     ///
     /// A valid pending document has no semantic issues.
-    /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_draft.rs).
+    /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_input.rs).
     pub(crate) fn report(&self) -> Option<&ValidationReport> { self.parsed().map(|(_, report)| report) }
 
     /// Returns a fresh full-validation proof for the current typed candidate and
@@ -608,7 +608,7 @@ impl JsonDraft {
     /// Returns true for any retained or omitted candidate issue.
     ///
     /// A clean report selects the unapplied phase.
-    /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_draft.rs).
+    /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_input.rs).
     const fn has_issues(&self) -> bool {
         matches!(self.parsed(),Some((_,report)) if !report.issues.is_empty() || !report.raw_errors.is_empty() || report.omitted != 0)
     }
@@ -660,7 +660,7 @@ impl JsonDraft {
     /// Rejects read-only text, oversized input and exhausted text generations before mutation.
     ///
     /// A second replacement invalidates the first callback.
-    /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_draft.rs).
+    /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_input.rs).
     pub(crate) fn replace_text(
         &mut self,
         text: String,
@@ -687,7 +687,7 @@ impl JsonDraft {
     /// Preserves pending/read-only flags; the editor checks token identity beforehand.
     ///
     /// The retained valid text becomes a candidate without publishing it.
-    /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_draft.rs).
+    /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_input.rs).
     pub(crate) fn parse(&mut self) {
         self.state = match dashboard_config::parse_current_json_candidate(self.text.as_bytes()) {
             Ok(config) => {
@@ -730,8 +730,8 @@ impl JsonDraft {
 /// Checks delayed parse ownership through candidate and error phases.
 mod tests {
     use super::{EditorError, JsonPhase};
-    use crate::editor::Editor;
     use crate::fixture_checks::{Checked as _, check, check_eq};
+    use crate::transactions::Editor;
 
     /// Returns unit when delayed text cannot replace a newer parsed candidate.
     ///

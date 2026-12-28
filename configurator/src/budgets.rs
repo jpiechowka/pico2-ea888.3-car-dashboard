@@ -26,12 +26,12 @@ use dashboard_config::{
     definition,
 };
 
-use crate::editor::{ActionBlock, Editor, EditorError, EditorStamp, MAX_SAVED_BYTES};
 use crate::events::{Category, EventError, EventInput, EventSink, RecordOutcome, Severity};
+use crate::transactions::{ActionBlock, Editor, EditorError, EditorStamp, MAX_SAVED_BYTES};
 
 /// Only transition summaries cross into the 512-record common event sink.
 /// Helper job stdout/stderr and its 1,024-record per-job log stay separate.
-#[cfg_attr(doc, doc = include_str!("resources/examples/host.md"))]
+#[cfg_attr(doc, doc = include_str!("budgets/examples/host.md"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HostSummary {
     /// Helper connection was established.
@@ -56,7 +56,7 @@ pub enum HostSummary {
 ///
 /// # Errors
 /// Return the sink rejection if the event code or store cannot be admitted.
-#[cfg_attr(doc, doc = include_str!("resources/examples/host.md"))]
+#[cfg_attr(doc, doc = include_str!("budgets/examples/host.md"))]
 #[inline]
 pub fn record_host_summary<Sink>(
     sink: &mut Sink,
@@ -95,7 +95,7 @@ where
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Current shared schema/storage capacities presented beside accepted serialization measurements.
-#[cfg_attr(doc, doc = include_str!("resources/examples/measure.md"))]
+#[cfg_attr(doc, doc = include_str!("budgets/examples/measure.md"))]
 pub struct ResourceLimits {
     /// Maximum encoded dashboard binary bytes.
     pub eav_bytes: usize,
@@ -133,7 +133,7 @@ impl ResourceLimits {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 /// Accepted view geometry and grid occupancy, independent of host memory layout.
-#[cfg_attr(doc, doc = include_str!("resources/examples/measure.md"))]
+#[cfg_attr(doc, doc = include_str!("budgets/examples/measure.md"))]
 pub struct ViewUsage {
     /// Unique accepted view ID.
     pub id: u8,
@@ -151,7 +151,7 @@ pub struct ViewUsage {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Configuration-only source readiness; never proof of live ECU/adapter support or qualified data.
-#[cfg_attr(doc, doc = include_str!("resources/examples/sources.md"))]
+#[cfg_attr(doc, doc = include_str!("budgets/examples/sources.md"))]
 pub enum SourceSelectionStatus {
     /// Explicit Disabled catalogue entry.
     Disabled,
@@ -171,7 +171,7 @@ pub enum SourceSelectionStatus {
 
 #[derive(Clone, Copy, Debug)]
 /// Accepted source settings and catalogue evidence for one canonical channel.
-#[cfg_attr(doc, doc = include_str!("resources/examples/sources.md"))]
+#[cfg_attr(doc, doc = include_str!("budgets/examples/sources.md"))]
 pub struct SourceUsage {
     /// Dashboard canonical channel.
     pub channel: Channel,
@@ -191,7 +191,7 @@ pub struct SourceUsage {
 
 #[derive(Clone, Debug)]
 /// Accepted widget readout/capability summary for Resources display.
-#[cfg_attr(doc, doc = include_str!("resources/examples/measure.md"))]
+#[cfg_attr(doc, doc = include_str!("budgets/examples/measure.md"))]
 pub struct WidgetUsage {
     /// Unique accepted widget ID.
     pub id: u16,
@@ -211,7 +211,7 @@ pub struct WidgetUsage {
 
 #[derive(Clone, Debug)]
 /// Exact accepted serialization sizes and bounded configuration usage at one editor action stamp.
-#[cfg_attr(doc, doc = include_str!("resources/examples/measure.md"))]
+#[cfg_attr(doc, doc = include_str!("budgets/examples/measure.md"))]
 pub struct ConfigResources {
     /// Editor owner/action identity at measurement.
     pub stamp: EditorStamp,
@@ -246,7 +246,7 @@ impl ConfigResources {
     /// Presentation relation only. A configured stoichiometric ratio is not
     /// evidence of the fuel actually in a vehicle.
     /// Returns equivalent AFR for dimensionless `lambda` by direct multiplication; nonfinite/overflow inputs propagate.
-    #[cfg_attr(doc, doc = include_str!("resources/examples/measure.md"))]
+    #[cfg_attr(doc, doc = include_str!("budgets/examples/measure.md"))]
     #[must_use = "The result is a display conversion, not a sensor sample."]
     #[inline]
     pub fn afr_for_lambda(
@@ -259,7 +259,7 @@ impl ConfigResources {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Whether displayed resource measurements belong to currently admissible editor state.
-#[cfg_attr(doc, doc = include_str!("resources/examples/cache.md"))]
+#[cfg_attr(doc, doc = include_str!("budgets/examples/cache.md"))]
 pub enum ResourceAvailability {
     /// Measurements correspond to the current clean action stamp.
     Current,
@@ -276,7 +276,7 @@ pub enum ResourceAvailability {
 }
 #[derive(Clone, Debug)]
 /// Labeled accepted-resource display result; blocked snapshots never become current by cache reuse.
-#[cfg_attr(doc, doc = include_str!("resources/examples/cache.md"))]
+#[cfg_attr(doc, doc = include_str!("budgets/examples/cache.md"))]
 pub struct ResourceReport {
     /// Current versus historical/unavailable admission status.
     pub availability: ResourceAvailability,
@@ -286,7 +286,7 @@ pub struct ResourceReport {
 
 #[derive(Default)]
 /// One accepted-resource snapshot, reused only after live action readiness and stamp checks.
-#[cfg_attr(doc, doc = include_str!("resources/examples/cache.md"))]
+#[cfg_attr(doc, doc = include_str!("budgets/examples/cache.md"))]
 pub struct ResourceCache {
     /// Last successfully measured accepted state, retained during invalid/unapplied/busy state.
     accepted: Option<ConfigResources>,
@@ -314,7 +314,7 @@ impl ResourceCache {
     ///
     /// # Errors
     /// Retain the prior cache if serialization fails or the accepted layout cannot be measured.
-    #[cfg_attr(doc, doc = include_str!("resources/examples/cache.md"))]
+    #[cfg_attr(doc, doc = include_str!("budgets/examples/cache.md"))]
     #[inline]
     pub fn inspect(
         &mut self,
@@ -456,7 +456,7 @@ fn measure_ready(editor: &Editor) -> Result<ConfigResources, EditorError> {
 }
 
 /// Returns canonical internal unit text for `channel`, independent of display conversion choices.
-#[cfg_attr(doc, doc = include_str!("resources/examples/sources.md"))]
+#[cfg_attr(doc, doc = include_str!("budgets/examples/sources.md"))]
 #[must_use = "Use the canonical unit when labeling unconverted values."]
 #[inline]
 pub const fn canonical_unit(channel: Channel) -> &'static str {
@@ -468,14 +468,14 @@ pub const fn canonical_unit(channel: Channel) -> &'static str {
     }
 }
 /// Returns physical-toggle unit text: `psi` true selects PSI, false selects bar.
-#[cfg_attr(doc, doc = include_str!("resources/examples/sources.md"))]
+#[cfg_attr(doc, doc = include_str!("budgets/examples/sources.md"))]
 #[must_use = "Use the unit that matches the displayed boost value."]
 #[inline]
 pub const fn boost_display_unit(psi: bool) -> &'static str { if psi { "PSI" } else { "bar" } }
 
 /// Pure borrowed projection over helper-owned identities; never a protocol
 /// DTO. None or empty is missing authority, not a wildcard.
-#[cfg_attr(doc, doc = include_str!("resources/examples/artifact.md"))]
+#[cfg_attr(doc, doc = include_str!("budgets/examples/artifact.md"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IdentityView<'evidence> {
     /// Source-inventory identity, or `None` if unavailable.
@@ -501,7 +501,7 @@ impl IdentityView<'_> {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 /// Optional artifact-derived linked-image resource measurements; unavailable never means zero.
-#[cfg_attr(doc, doc = include_str!("resources/examples/artifact.md"))]
+#[cfg_attr(doc, doc = include_str!("budgets/examples/artifact.md"))]
 pub struct TargetMeasurements {
     /// Linked static RAM bytes, if admitted evidence supplies them.
     pub static_ram_bytes: Option<u64>,
@@ -517,7 +517,7 @@ pub struct TargetMeasurements {
 ///
 /// The helper adapter must set `other_required` only after checking every further
 /// gate that applies to the selected build, never as a default success.
-#[cfg_attr(doc, doc = include_str!("resources/examples/artifact.md"))]
+#[cfg_attr(doc, doc = include_str!("budgets/examples/artifact.md"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct GateEvidence {
     /// ELF structure/content gate outcome, or `None` without evidence.
@@ -563,7 +563,7 @@ impl TargetMeasurements {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Display relation between borrowed artifact evidence and the current accepted build selection.
-#[cfg_attr(doc, doc = include_str!("resources/examples/artifact.md"))]
+#[cfg_attr(doc, doc = include_str!("budgets/examples/artifact.md"))]
 pub enum ArtifactEvidenceState {
     /// No artifact evidence was supplied.
     NotMeasured,
@@ -575,7 +575,7 @@ pub enum ArtifactEvidenceState {
 
 #[derive(Clone, Copy, Debug)]
 /// Live selected build identity; missing fields fail matching rather than acting as wildcards.
-#[cfg_attr(doc, doc = include_str!("resources/examples/artifact.md"))]
+#[cfg_attr(doc, doc = include_str!("budgets/examples/artifact.md"))]
 pub struct CurrentEvidence<'evidence, K, O> {
     /// Current selected recipe/build key, or `None`.
     pub selection: Option<&'evidence K>,
@@ -588,7 +588,7 @@ pub struct CurrentEvidence<'evidence, K, O> {
 }
 #[derive(Clone, Copy, Debug)]
 /// Immutable build-attempt context captured before asynchronous helper work.
-#[cfg_attr(doc, doc = include_str!("resources/examples/artifact.md"))]
+#[cfg_attr(doc, doc = include_str!("budgets/examples/artifact.md"))]
 pub struct CapturedAttempt<'evidence, K, O> {
     /// Editor owner/action identity captured at dispatch.
     pub stamp: EditorStamp,
@@ -605,7 +605,7 @@ pub struct CapturedAttempt<'evidence, K, O> {
 }
 #[derive(Clone, Copy, Debug)]
 /// Borrowed artifact report; authority depends on complete matching and explicit gate evidence.
-#[cfg_attr(doc, doc = include_str!("resources/examples/artifact.md"))]
+#[cfg_attr(doc, doc = include_str!("budgets/examples/artifact.md"))]
 pub struct ArtifactEvidence<'evidence, O> {
     /// Reported content digest, or `None` when absent.
     pub digest: Option<&'evidence str>,
@@ -629,7 +629,7 @@ pub struct ArtifactEvidence<'evidence, O> {
 /// selection agree exactly with `captured` and complete artifact identities/options/revision/gates/measurements.
 /// Any missing/empty or differing authority returns `Stale`; no device, electrical or physical performance claim
 /// follows.
-#[cfg_attr(doc, doc = include_str!("resources/examples/artifact.md"))]
+#[cfg_attr(doc, doc = include_str!("budgets/examples/artifact.md"))]
 #[must_use = "Do not use missing or stale evidence for readiness."]
 #[inline]
 pub fn match_artifact<K, O>(

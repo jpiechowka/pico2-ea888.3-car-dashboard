@@ -8,7 +8,7 @@ use dashboard_core::status_led::{LedDuty, PresentedWarning};
 
 #[cfg(test)]
 use super::ControlSimulator;
-use crate::editor::AcceptedConfigKey;
+use crate::transactions::AcceptedConfigKey;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 /// Explicit deterministic fixture selection; dropped completion/reset-delay behavior is applied by the browser

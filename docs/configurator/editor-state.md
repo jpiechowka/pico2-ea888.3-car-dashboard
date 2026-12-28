@@ -1,6 +1,6 @@
 # Transactional editor state
 
-`configurator/src/editor.rs` is a native-testable Rust reducer shared by every
+`configurator/src/transactions.rs` is a native-testable Rust reducer shared by every
 browser interaction. Every structural edit first builds and validates a
 candidate. Failed collision, capacity, text, route, numeric or selection checks
 leave the accepted document and its history unchanged.

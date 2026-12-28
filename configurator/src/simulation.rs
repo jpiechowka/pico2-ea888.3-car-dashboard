@@ -22,7 +22,7 @@ impl Simulation {
     /// caller-managed.
     ///
     /// On restart both consumers share the replacement policy. See
-    /// [`restart_keeps_acquisition_and_control_policy_identical`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/simulator.rs).
+    /// [`restart_keeps_acquisition_and_control_policy_identical`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/playback.rs).
     pub(super) fn new(
         config: ValidatedConfig,
         now_ms: u64,
@@ -53,7 +53,7 @@ impl Simulation {
     /// Returns the immutable policy shared with acquisition.
     ///
     /// Control and acquisition still return the same reference after a restart. See
-    /// [`restart_keeps_acquisition_and_control_policy_identical`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/simulator.rs).
+    /// [`restart_keeps_acquisition_and_control_policy_identical`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/playback.rs).
     pub(super) fn configuration(&self) -> &ValidatedConfig { &self.policy }
 
     /// Preserve rejected simulation work in diagnostics without changing the

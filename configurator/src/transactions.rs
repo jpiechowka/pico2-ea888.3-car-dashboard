@@ -75,10 +75,10 @@ use crate::appearance_presets::{
     AppearanceSnapshot,
     apply_snapshot,
 };
-use crate::diagnostic::Draft;
-use crate::json_draft::{JsonDraft, JsonPhase, JsonState};
-pub use crate::json_draft::{JsonDraftHandle, JsonParseToken};
+use crate::json_input::{JsonDraft, JsonPhase, JsonState};
+pub use crate::json_input::{JsonDraftHandle, JsonParseToken};
 use crate::orientation::repack_changed_views;
+use crate::rejections::Draft;
 
 /// Applicability checks and raw-text parsing without accepted-state publication.
 mod raw;
@@ -221,7 +221,7 @@ impl From<ActionBlock> for EditorError {
     /// Returns the corresponding reducer error for readiness `block`.
     ///
     /// Pending timing blocks binary export with the corresponding editor error.
-    /// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+    /// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
     #[inline]
     fn from(block: ActionBlock) -> Self {
         match block {
@@ -634,7 +634,7 @@ impl fmt::Debug for SaveRequest {
     /// Return the first formatting error from `f`.
     ///
     /// A saved view name stays out of debug output.
-    /// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+    /// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
     #[inline]
     fn fmt(
         &self,
@@ -1408,7 +1408,7 @@ impl StartupTimingDraft {
     /// Rejects oversized, malformed or out-of-range startup timings.
     ///
     /// A question mark is retained as invalid timing rather than applied as zero.
-    /// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+    /// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
     fn profile(
         &self,
         mut profile: StartupProfile,
@@ -1489,7 +1489,7 @@ impl fmt::Debug for Editor {
     /// Return the first formatting error from `f`.
     ///
     /// A renamed view changes the history count without revealing its name.
-    /// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+    /// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
     #[inline]
     fn fmt(
         &self,
@@ -1513,7 +1513,7 @@ impl Default for Editor {
     /// the process-wide checked owner issuer is exhausted.
     ///
     /// A default editor starts with an editable first view.
-    /// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+    /// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
     #[inline]
     fn default() -> Self { Self::new(default_config()).expect("reviewed default") }
 }
@@ -1905,7 +1905,7 @@ impl Editor {
     /// Pending edits, gestures or imports prevent project replacement.
     ///
     /// Once timing is discarded the original profile can be accepted again.
-    /// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+    /// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
     fn ensure_project_edit_ready(&self) -> Result<(), EditorError> {
         // Artwork mismatch blocks snapshots, while conversion and orientation repair remain available.
         self.ensure_clean()?;
@@ -2127,7 +2127,7 @@ impl Editor {
     /// Rejected project state or exhausted revisions leave the accepted project intact.
     ///
     /// Restoring a saved renamed view replaces the previous accepted dashboard.
-    /// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+    /// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
     fn accept_project(
         &mut self,
         preview: ValidatedConfig,
@@ -2243,7 +2243,7 @@ impl Editor {
     /// Invalid selection or exhausted revision leaves the old project accepted.
     ///
     /// A prepared project restores the renamed view under the new editor owner.
-    /// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+    /// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
     fn accept_imported_project(
         &mut self,
         project: Project,
@@ -2502,7 +2502,7 @@ impl Editor {
     /// Returns identity plus ordered state/counter admission; `require_artwork_match` enables the geometry gate.
     ///
     /// A malformed fuel ratio prevents snapshot publication.
-    /// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+    /// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
     fn readiness(
         &self,
         require_artwork_match: bool,
@@ -2521,14 +2521,14 @@ impl Editor {
     /// Returns the first lifecycle/data blocker, or `None` for an admissible existing snapshot.
     ///
     /// Exhausting the request counter blocks applying a captured appearance.
-    /// See [`appearance_issuance_exhaustion_preserves_existing_save_and_all_state`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+    /// See [`appearance_issuance_exhaustion_preserves_existing_save_and_all_state`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
     fn snapshot_state_block(&self) -> Option<ActionBlock> { self.state_block(true) }
 
     /// Returns the first JSON, startup, invalid, pointer or import blocker, or `None`.
     /// `require_artwork_match` additionally treats retained geometry mismatch as invalid.
     ///
     /// An incomplete fuel edit blocks publication as an invalid draft.
-    /// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+    /// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
     fn state_block(
         &self,
         require_artwork_match: bool,
@@ -2842,7 +2842,7 @@ impl Editor {
     /// A closed, replaced or revision-mismatched workspace is stale.
     ///
     /// Discarding the JSON workspace retires its last parse callback.
-    /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_draft.rs).
+    /// See [`json_text_generation_rejects_delayed_parse`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_input.rs).
     fn check_json_handle(
         &self,
         handle: JsonDraftHandle,
@@ -3114,7 +3114,7 @@ impl Editor {
     /// Returns JSON workspace/text epochs and candidate availability, or `None` outside JSON inspection.
     ///
     /// A retained raw target cannot survive an ambiguous owner replacement.
-    /// See [`inspected_raw_authority_rechecks_index_ambiguity_missing_owner_applicability_and_exhaustion`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+    /// See [`inspected_raw_authority_rechecks_index_ambiguity_missing_owner_applicability_and_exhaustion`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
     fn inspection_epoch(&self) -> Option<(u64, u64, bool)> { self.json.as_ref().map(JsonDraft::inspection_epoch) }
 
     /// Returns `(undo, redo)` entry counts, each bounded by [`HISTORY_LIMIT`].
@@ -3482,7 +3482,7 @@ impl Editor {
     /// Rejects an unencodable or oversized saved envelope.
     ///
     /// The saved JSON preserves the renamed view.
-    /// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+    /// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
     fn serialize_saved_envelope(&self) -> Result<String, EditorError> {
         let envelope = SavedEnvelope {
             editor_version: SAVED_STATE_VERSION,
@@ -4106,7 +4106,7 @@ impl Editor {
     /// Preflight errors preserve the draft. Parsing or validation failures retain repairable input.
     ///
     /// An incomplete ratio remains editable and does not replace accepted preferences.
-    /// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+    /// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
     fn set_raw_transaction(
         &mut self,
         field: RawField,
@@ -4418,7 +4418,7 @@ impl Editor {
     /// Rejects stale requests, missing targets or inapplicable appearance changes.
     ///
     /// An exhausted request identity cannot publish a style change.
-    /// See [`appearance_issuance_exhaustion_preserves_existing_save_and_all_state`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+    /// See [`appearance_issuance_exhaustion_preserves_existing_save_and_all_state`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
     fn appearance_candidate(
         &self,
         request: AppearanceRequest,
@@ -4513,7 +4513,7 @@ impl Editor {
     /// Conflicting drafts reject edits that cannot repair the retained candidate.
     ///
     /// Removing a band can repair an otherwise invalid pending edit.
-    /// See [`rejected_band_removal_preserves_the_complete_transaction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+    /// See [`rejected_band_removal_preserves_the_complete_transaction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
     fn preflight(
         &self,
         edit: &Edit,
@@ -4563,7 +4563,7 @@ impl Editor {
     /// Rejects missing owners, absent bands and invalid replacement lists before publishing anything.
     ///
     /// Removing band zero remaps the next band's invalid maximum to zero.
-    /// See [`rejected_band_removal_preserves_the_complete_transaction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+    /// See [`rejected_band_removal_preserves_the_complete_transaction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
     fn remove_band(
         &self,
         config: &mut Config,
@@ -4735,7 +4735,7 @@ impl Editor {
     /// Inapplicable fields and counter exhaustion preserve all state. Validation failures retain the repair draft.
     ///
     /// Exhaustion prevents partial publication of a band repair.
-    /// See [`rejected_band_removal_preserves_the_complete_transaction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+    /// See [`rejected_band_removal_preserves_the_complete_transaction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
     fn publish_candidate(
         &mut self,
         mut config: Config,
@@ -4946,7 +4946,7 @@ impl Editor {
     /// Rejects exhaustion without wrapping or publishing a revision.
     ///
     /// A failed revision reservation leaves retained raw indices intact.
-    /// See [`rejected_band_removal_preserves_the_complete_transaction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+    /// See [`rejected_band_removal_preserves_the_complete_transaction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
     fn next_revision(&self) -> Result<Revision, EditorError> {
         self.revision
             .0
@@ -4962,7 +4962,7 @@ impl Editor {
     /// Rejects exhaustion without reusing an earlier identity.
     ///
     /// A save receives its own generation before the issuer reaches exhaustion.
-    /// See [`appearance_issuance_exhaustion_preserves_existing_save_and_all_state`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+    /// See [`appearance_issuance_exhaustion_preserves_existing_save_and_all_state`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
     fn next_request(&self) -> Result<u64, EditorError> {
         self.request.checked_add(1).ok_or(EditorError::CounterExhausted)
     }
@@ -4975,7 +4975,7 @@ impl Editor {
     /// Rejects invalid selection or exhausted publication revisions.
     ///
     /// Correcting the final retained band field creates a single undoable repair.
-    /// See [`rejected_band_removal_preserves_the_complete_transaction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+    /// See [`rejected_band_removal_preserves_the_complete_transaction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
     fn accept_validated(
         &mut self,
         preview: ValidatedConfig,
@@ -5008,7 +5008,7 @@ impl Editor {
     /// Caller owns accepted-content/history/raw-draft updates; persisted-revision evidence is retained.
     ///
     /// A startup edit invalidates previously captured action stamps.
-    /// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+    /// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
     fn changed(
         &mut self,
         revision: Revision,
@@ -5029,7 +5029,7 @@ impl Editor {
     /// Rejects pending or invalid edits before a clean-state operation.
     ///
     /// A pending timing edit stops the user from exporting binary data.
-    /// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+    /// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
     fn ensure_clean(&self) -> Result<(), EditorError> {
         self.ensure_no_json()?;
         if self.has_invalid_draft() {
@@ -5046,7 +5046,7 @@ impl Editor {
     /// Rejects pending JSON or startup timing before a conflicting edit.
     ///
     /// Retained band repairs remain possible outside a pending JSON transaction.
-    /// See [`rejected_band_removal_preserves_the_complete_transaction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+    /// See [`rejected_band_removal_preserves_the_complete_transaction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
     fn ensure_no_json(&self) -> Result<(), EditorError> {
         if self.has_pending_json() {
             Err(EditorError::JsonPending)
@@ -5064,7 +5064,7 @@ impl Editor {
     /// Reports the current blocker without changing editor state.
     ///
     /// Exhausted identities prevent reusing appearance authority.
-    /// See [`appearance_issuance_exhaustion_preserves_existing_save_and_all_state`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+    /// See [`appearance_issuance_exhaustion_preserves_existing_save_and_all_state`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
     fn ensure_snapshot_ready(&self) -> Result<(), EditorError> {
         self.action_readiness().block.map_or(Ok(()), |block| Err(block.into()))
     }
@@ -5078,7 +5078,7 @@ impl Editor {
 /// Propagates a canonical encoding failure before comparing accepted configuration bytes.
 ///
 /// Adding a widget changes the accepted configuration.
-/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
 fn same_canonical_config(
     before: &ValidatedConfig,
     after: &ValidatedConfig,
@@ -5096,7 +5096,7 @@ fn same_canonical_config(
 /// A missing or repeated view identifier cannot resolve uniquely.
 ///
 /// An added view can be addressed by identity after reordering.
-/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
 fn unique_view_index(
     config: &Config,
     id: u8,
@@ -5120,7 +5120,7 @@ fn unique_view_index(
 /// A missing or repeated widget identifier cannot resolve uniquely.
 ///
 /// Duplicate widget IDs cannot acquire field authority.
-/// See [`inspected_raw_authority_rechecks_index_ambiguity_missing_owner_applicability_and_exhaustion`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+/// See [`inspected_raw_authority_rechecks_index_ambiguity_missing_owner_applicability_and_exhaustion`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
 fn unique_widget_index(
     config: &Config,
     id: u16,
@@ -5148,7 +5148,7 @@ fn unique_widget_index(
 /// Rejects invalid syntax, unavailable targets and text beyond capacity. Only the candidate is mutated.
 ///
 /// A question mark fails numeric fuel parsing without losing the text.
-/// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+/// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
 pub(crate) fn apply_raw(
     config: &mut Config,
     input: &RawInput,
@@ -5245,7 +5245,7 @@ pub(crate) fn apply_raw(
 /// Rejects an absent view or deletion of the last view.
 ///
 /// Removing the selected first view selects its successor.
-/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
 fn delete_view(
     config: &mut Config,
     id: u8,
@@ -5281,7 +5281,7 @@ fn delete_view(
 /// Missing targets, excessive text or exhausted capacity abort the temporary edit.
 ///
 /// Copying a portrait view preserves the override with a new ID.
-/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
 fn duplicate_view(
     config: &mut Config,
     id: u8,
@@ -5332,7 +5332,7 @@ fn duplicate_view(
 /// Excessive text or unavailable view capacity prevents insertion.
 ///
 /// A new view obtains a fresh ID and selection.
-/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
 fn add_view(
     config: &mut Config,
     name: &str,
@@ -5357,7 +5357,7 @@ fn add_view(
 /// Rejects absent widgets or insufficient capacity.
 ///
 /// The second widget has a fresh ID even with the same channel.
-/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
 fn duplicate_widget(
     config: &mut Config,
     id: u16,
@@ -5391,7 +5391,7 @@ fn duplicate_widget(
 /// Both endpoints must exist. The checked inclusive range always contains at least one entry.
 ///
 /// Moving the second entry to index zero preserves widget identity.
-/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
 fn reorder<Item>(
     items: &mut [Item],
     old: usize,
@@ -5415,7 +5415,7 @@ fn reorder<Item>(
 /// Rejects a missing, repeated or out-of-range widget.
 ///
 /// Repositioning the second widget leaves the first untouched.
-/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
 fn widget_mut(
     config: &mut Config,
     id: u16,
@@ -5427,7 +5427,7 @@ fn widget_mut(
 /// Switches `widget` to warning `mode`, preserving single-threshold hysteresis or reseeding window endpoints.
 ///
 /// A High to Low change swaps thresholds, a lambda deviation transition does not.
-/// See [`warning_modes_preserve_threshold_direction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+/// See [`warning_modes_preserve_threshold_direction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
 fn update_warning(
     widget: &mut Widget,
     mode: LimitMode,
@@ -5482,7 +5482,7 @@ fn update_warning(
 /// Rejects an inactive fuel field or malformed number. The caller validates resulting ranges.
 ///
 /// A malformed ratio reports the corresponding raw field.
-/// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+/// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
 fn apply_fuel(
     config: &mut Config,
     field: FuelField,
@@ -5526,7 +5526,7 @@ fn apply_fuel(
 /// Returns the band index addressed by `field`, or none for other validation locations.
 ///
 /// A band colour resolves to its exact index while a label has no band owner.
-/// See [`warning_modes_preserve_threshold_direction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+/// See [`warning_modes_preserve_threshold_direction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
 fn inspected_band(field: Option<Field>) -> Option<usize> {
     match field {
         Some(
@@ -5547,7 +5547,7 @@ fn inspected_band(field: Option<Field>) -> Option<usize> {
 /// A missing or ambiguous widget cannot be moved.
 ///
 /// Moving the second widget updates its row without replacing its ID.
-/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
 fn move_widget(
     config: &mut Config,
     id: u16,
@@ -5569,7 +5569,7 @@ fn move_widget(
 /// An absent or repeated ID prevents replacement.
 ///
 /// Replacing placement restores row zero.
-/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
 fn place_widget(
     config: &mut Config,
     id: u16,
@@ -5590,7 +5590,7 @@ fn place_widget(
 /// An exhausted ID range or full widget list prevents insertion.
 ///
 /// The first widget in an empty inventory receives ID one.
-/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
 fn add_widget(
     config: &mut Config,
     channel: WidgetChannel,
@@ -5613,7 +5613,7 @@ fn add_widget(
 /// Rejects a missing view or a layout that cannot be repacked. Only disposable state may be edited.
 ///
 /// An empty view accepts portrait geometry before duplication.
-/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
 fn orient_view(
     config: &mut Config,
     id: u8,
@@ -5632,7 +5632,7 @@ fn orient_view(
 /// Returns a bounded codec diagnostic retaining `error`'s line/column without embedding source text.
 ///
 /// A truncated JSON envelope preserves the first-line coordinate.
-/// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+/// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
 fn json_error(error: &serde_json::Error) -> EditorError {
     EditorError::Codec(ConfigError::Json {
         line: error.line(),
@@ -5644,7 +5644,7 @@ fn json_error(error: &serde_json::Error) -> EditorError {
 /// Caller maintains the invariant that history never already exceeds the limit; artwork remains shared.
 ///
 /// Undo restores the original two-band document after repair.
-/// See [`rejected_band_removal_preserves_the_complete_transaction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+/// See [`rejected_band_removal_preserves_the_complete_transaction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
 fn push_history(
     history: &mut VecDeque<Box<Accepted>>,
     value: Box<Accepted>,
@@ -5662,7 +5662,7 @@ fn push_history(
 /// Rejects text that cannot fit in the destination.
 ///
 /// A short view name survives project encoding and decoding.
-/// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+/// See [`saved_project_and_draft_barriers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
 fn bounded<const N: usize>(text: &str) -> Result<heapless::String<N>, EditorError> {
     text.try_into().map_err(|_cause| EditorError::TextCapacity)
 }
@@ -5674,7 +5674,7 @@ fn bounded<const N: usize>(text: &str) -> Result<heapless::String<N>, EditorErro
 /// Rejects an unknown view identifier.
 ///
 /// A reordered view remains addressable by ID.
-/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
 fn view_index(
     config: &Config,
     id: u8,
@@ -5689,7 +5689,7 @@ fn view_index(
 /// Rejects an unknown widget identifier.
 ///
 /// A duplicate widget remains distinct after reordering.
-/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
 fn widget_index(
     config: &Config,
     id: u16,
@@ -5705,7 +5705,7 @@ fn widget_index(
 /// Rejects a missing view or a widget outside the selected view.
 ///
 /// The selected view follows deletion of the first row.
-/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
 fn check_selection(
     config: &Config,
     selection: Selection,
@@ -5731,7 +5731,7 @@ fn check_selection(
 /// Rejects a full view list or exhaustion of its bounded ID range.
 ///
 /// An added view never reuses the initial view ID.
-/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
 fn fresh_view(config: &Config) -> Result<u8, EditorError> {
     if config.views.len() == MAX_VIEWS {
         return Err(EditorError::ViewCapacity);
@@ -5749,7 +5749,7 @@ fn fresh_view(config: &Config) -> Result<u8, EditorError> {
 /// Rejects a full widget list or exhaustion of its bounded ID range.
 ///
 /// The first two IDs in a cleared widget list are one and two.
-/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+/// See [`layout_replay_keeps_owners_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
 fn fresh_widget(config: &Config) -> Result<u16, EditorError> {
     if config.widgets.len() == MAX_WIDGETS {
         return Err(EditorError::WidgetCapacity);
@@ -5776,7 +5776,7 @@ mod transaction_tests {
     ///
     /// Reports fixture setup errors or stale cached availability.
     fn resource_cache_rechecks_identity_exhaustion_with_an_unchanged_stamp() -> Result<(), String> {
-        use crate::resources::{ResourceAvailability, ResourceCache};
+        use crate::budgets::{ResourceAvailability, ResourceCache};
 
         let mut editor = Editor::default();
         let mut cache = ResourceCache::default();
@@ -6067,7 +6067,7 @@ mod transaction_tests {
     ///
     /// Reports fixture setup errors or history admitted after exhaustion.
     fn history_commands_keep_revision_and_request_exhaustion_blocked() -> Result<(), String> {
-        use crate::workspace::Command;
+        use crate::navigation::Command;
         for request_exhausted in [false, true] {
             let mut editor = Editor::default();
             check_eq!(editor.apply(Edit::SetReducedMotion(true)).checked()?, editor.revision());
@@ -6234,8 +6234,9 @@ mod transaction_tests {
                     .bands()
                     .first()
                     .checked()?
-                    .max,
-                2.5
+                    .max
+                    .to_bits(),
+                2.5_f32.to_bits()
             );
             check_eq!(editor.undo().checked()?, editor.revision());
             check_eq!(editor.preview(), &accepted);

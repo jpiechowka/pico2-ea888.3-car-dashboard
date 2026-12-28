@@ -35,10 +35,10 @@ use serde::{Deserialize, Serialize};
 pub use crate::appearance_presets::AppearanceScope;
 use crate::appearance_presets::{AppearanceOffer, AppearanceRequest, AppearanceSnapshot};
 use crate::config::{MAX_VIEWS, MAX_WIDGETS, Placement, Widget};
-use crate::editor::{ActionBlock, Edit, Editor, EditorError, EditorStamp, InspectionOwner, InspectionTarget};
 use crate::field_registry::{FieldTarget, Registry};
-use crate::geometry::first_free_placement;
-use crate::json_draft::JsonDraftHandle;
+use crate::hit_testing::first_free_placement;
+use crate::json_input::JsonDraftHandle;
+use crate::transactions::{ActionBlock, Edit, Editor, EditorError, EditorStamp, InspectionOwner, InspectionTarget};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Dashboard-only export selection; complete project/startup artwork uses separate project actions.
@@ -506,7 +506,7 @@ impl Command {
 /// None.
 ///
 /// The first selected widget binds a duplicate action to the original owner.
-/// See [`workspace_commands_check_current_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/workspace.rs).
+/// See [`workspace_commands_check_current_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/navigation.rs).
 fn selected_widget(
     editor: &Editor,
     target: InspectionTarget,
@@ -522,7 +522,7 @@ fn selected_widget(
 /// None.
 ///
 /// The default view can be duplicated while the editor is clean.
-/// See [`workspace_commands_check_current_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/workspace.rs).
+/// See [`workspace_commands_check_current_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/navigation.rs).
 fn selected_view(
     editor: &Editor,
     target: InspectionTarget,
@@ -538,7 +538,7 @@ fn selected_view(
 /// full/invalid.
 ///
 /// Availability checks free space for the selected widget size.
-/// See [`workspace_commands_check_current_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/workspace.rs).
+/// See [`workspace_commands_check_current_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/navigation.rs).
 fn free_placement(
     editor: &Editor,
     widget: &Widget,
@@ -821,7 +821,7 @@ impl Default for FocusRequests {
     /// Return a fresh queue with every nonzero identifier available.
     ///
     /// Issuing a second focus request retires the first.
-    /// See [`focus_replacement_retires_stale_tokens`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/workspace.rs).
+    /// See [`focus_replacement_retires_stale_tokens`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/navigation.rs).
     #[inline]
     fn default() -> Self {
         Self {
@@ -1168,7 +1168,7 @@ impl Default for WorkspaceState {
     /// Returns Views active/focused with Layout, Readout, Bindings, BLE, Channels and Files expanded.
     ///
     /// Arrow navigation from Views does not change the active panel.
-    /// See [`workspace_commands_check_current_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/workspace.rs).
+    /// See [`workspace_commands_check_current_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/navigation.rs).
     #[inline]
     fn default() -> Self {
         Self {
@@ -1457,8 +1457,8 @@ mod focus_tests {
     /// Reports a changed default panel, mismatched target or incorrect placement check.
     #[test]
     fn workspace_commands_check_current_selection() -> Result<(), String> {
-        use crate::editor::Selection;
         use crate::fixture_checks::{check, check_eq};
+        use crate::transactions::Selection;
         let mut editor = Editor::default();
         let mut workspace = WorkspaceState::default();
         check_eq!(workspace.active(), Workspace::Views);

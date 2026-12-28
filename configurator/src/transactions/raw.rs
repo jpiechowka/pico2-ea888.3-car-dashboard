@@ -30,7 +30,7 @@ use super::{
 /// Rejects an absent owner, unsupported field or unavailable subfield.
 ///
 /// An automatic graph cannot acquire fixed-range repair controls.
-/// See [`inspected_raw_authority_rechecks_index_ambiguity_missing_owner_applicability_and_exhaustion`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+/// See [`inspected_raw_authority_rechecks_index_ambiguity_missing_owner_applicability_and_exhaustion`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
 pub(super) fn check_raw_available(
     config: &Config,
     field: RawField,
@@ -75,7 +75,7 @@ pub(super) fn check_raw_available(
 /// Rejects mismatched selection, unavailable owners and inapplicable controls.
 ///
 /// A selected widget may retain invalid graph input but an ambiguous ID cannot be rebound.
-/// See [`inspected_raw_authority_rechecks_index_ambiguity_missing_owner_applicability_and_exhaustion`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+/// See [`inspected_raw_authority_rechecks_index_ambiguity_missing_owner_applicability_and_exhaustion`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
 pub(super) fn check_raw_target(
     config: &Config,
     selection: Selection,
@@ -172,7 +172,7 @@ pub(super) fn check_raw_target(
 /// Rejects a missing widget or band, invalid numeric or colour text, excess labels and inactive ranges.
 ///
 /// A corrected second band maximum remains attached to its band after deletion.
-/// See [`rejected_band_removal_preserves_the_complete_transaction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+/// See [`rejected_band_removal_preserves_the_complete_transaction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
 pub(super) fn apply_widget(
     config: &mut Config,
     id: u16,
@@ -261,7 +261,7 @@ pub(super) fn apply_widget(
 /// An absent band or a rejected edit leaves the widget untouched.
 ///
 /// Removing band zero and editing the survivor preserves the original undo entry.
-/// See [`rejected_band_removal_preserves_the_complete_transaction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/editor.rs).
+/// See [`rejected_band_removal_preserves_the_complete_transaction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/transactions.rs).
 fn update_band<Update>(
     widget: &mut Widget,
     index: u8,
