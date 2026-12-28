@@ -1,12 +1,33 @@
 //! Fixed native flash adapter. No browser-provided paths, tools, switches or shell.
 use std::path::Path;
 
-use dashboard_helper_protocol::*;
+use dashboard_helper_protocol::{
+    DeviceInspection,
+    DeviceStatus,
+    DeviceSummary,
+    Error,
+    FirmwareStage,
+    FlashRequest,
+    JobId,
+    RawExit,
+    SessionId,
+    StageState,
+    Wire as _,
+    WriteOutcome,
+    normalize,
+    serial_supported,
+};
 
-use super::artifacts::Artifact;
-use crate::flash_output::Command;
+use super::artifacts::{Artifact, ArtifactLease};
+use super::device_inspection::{information_digest, inspect};
+use super::flash_intent::Journal;
+use super::process::{ProcessContext, cancelled};
+use crate::flash_output::{Command, complete};
 /// Returns success only when explicit `request` matches `session`, immutable `artifact`, selected `device` and complete
-/// `inspection`, including normalized options and board-acknowledgment identity. Schema/state mismatches reject
+/// `inspection`, including normalized options and board-acknowledgment identity.
+///
+/// # Errors
+/// Schema/state mismatches reject
 /// admission. A reported estimate above 4 MiB contradicts the board contract; absent/smaller estimates do not measure
 /// capacity. This pure gate does not verify native leases, repeat device inspection or dispatch any command.
 pub(super) fn admit(
@@ -34,31 +55,47 @@ pub(super) fn admit(
         || inspection
             .facts
             .as_ref()
-            .is_none_or(|f| f.flash_size_estimate.is_some_and(|size| size > 4194304))
+            .is_none_or(|facts| facts.flash_size_estimate.is_some_and(|size| size > 0x0040_0000))
     {
         return Err(Error::InvalidState);
     }
     inspection.validate()?;
+    // The wire validator checks digest presence and shape. Before opening the
+    // journal, bind the original acknowledged bytes again to the cached facts.
+    let facts = inspection.facts.as_ref().ok_or(Error::InvalidState)?;
+    if information_digest(facts).map_err(|_encoding| Error::InvalidState)?
+        != request.board_acknowledgement.information_sha256
+        || !device.serial.as_deref().is_some_and(serial_supported)
+        || device.vid != 0x2E8A
+        || device.pid != 0x000F
+    {
+        return Err(Error::InvalidState);
+    }
     Ok(())
 }
-/// Re-inspects selected `device` under `process` in `repo`/`session`, returning success only for unchanged admitted
+/// Re-inspect `device` under `process` in `repo` and `session`.
+///
+/// Return success only for unchanged admitted
 /// descriptor/chip/boot/security/partition facts relative to `inspection`. Content-derived flash estimates may change,
-/// but estimates above 4 MiB fail. Read/cancellation/identity failures prevent subsequent command dispatch.
+/// but estimates above 4 MiB fail.
+///
+/// # Errors
+/// Return a read, cancellation, capacity or identity failure before subsequent dispatch.
 fn fresh(
-    process: &mut super::process::ProcessContext,
+    process: &mut ProcessContext,
     repo: &Path,
     session: &SessionId,
     device: &DeviceSummary,
     inspection: &DeviceInspection,
 ) -> Result<(), String> {
-    let observed = super::device_inspection::inspect(process, repo, session.clone(), device.clone());
+    let observed = inspect(process, repo, session, device);
     cancellation(process)?;
     if !observed.complete || observed.descriptor_sha256 != inspection.descriptor_sha256 {
         return Err("Selected device unavailable or changed during fresh inspection".into());
     }
     let mut before = inspection.facts.clone().ok_or("Missing admitted device facts")?;
     let mut after = observed.facts.ok_or("Missing fresh device facts")?;
-    if after.flash_size_estimate.is_some_and(|n| n > 4194304) {
+    if after.flash_size_estimate.is_some_and(|bytes| bytes > 0x0040_0000) {
         return Err("Flash estimate contradicts acknowledged board capacity".into());
     }
     // Content-derived estimates may change after programming. They are not chip identity.
@@ -70,9 +107,12 @@ fn fresh(
     Ok(())
 }
 /// Returns success unless cancellation is latched; on cancellation records the cause in `process` and forbids dispatch.
-fn cancellation(process: &mut super::process::ProcessContext) -> Result<(), String> {
-    if super::process::cancelled() {
-        process.last_failure = Some(super::process::FailureKind::Cancelled);
+///
+/// # Errors
+/// Return the cancellation cause and leave dispatch disabled when cancellation is observed.
+fn cancellation(process: &mut ProcessContext) -> Result<(), String> {
+    if cancelled() {
+        process.record_cancellation();
         Err("cancelled: no further command dispatched".into())
     } else {
         Ok(())
@@ -86,35 +126,93 @@ pub(super) struct Failure {
     pub exit: Option<RawExit>,
 }
 /// Borrowed immutable authority for one explicitly requested selected-device flash attempt.
-pub(super) struct Operation<'a> {
+pub(super) struct Operation<'request> {
     /// Canonical repository root for pinned tooling and the private intent journal.
-    pub repo: &'a Path,
+    pub repo: &'request Path,
     /// Current helper session binding all selected authorities.
-    pub session: &'a SessionId,
+    pub session: &'request SessionId,
     /// Job identity owning stage state and durable intent.
-    pub job: &'a JobId,
+    pub job: &'request JobId,
     /// Explicit user request with content/options/board acknowledgment binding.
-    pub request: &'a FlashRequest,
+    pub request: &'request FlashRequest,
     /// Immutable checked image with retained native lease.
-    pub artifact: &'a Artifact,
+    pub artifact: &'request Artifact,
     /// Explicit descriptor-only selected USB device.
-    pub device: &'a DeviceSummary,
+    pub device: &'request DeviceSummary,
     /// Previously admitted complete read-only BOOTSEL observation.
-    pub inspection: &'a DeviceInspection,
+    pub inspection: &'request DeviceInspection,
 }
-/// Executes explicit `operation` under owned `process`, publishing stage transitions through `transition` and sanitized
+/// Return both signed interpretation and original bits of a child exit `code`.
+const fn raw_exit(code: i32) -> RawExit {
+    RawExit {
+        windows_u32: code.cast_unsigned(),
+        interpreted_i32: code,
+    }
+}
+
+/// Return the only argument lists for a checked `elf`, requested `command` and admitted `serial`.
+/// The caller checks the selector and retains both artifact and converter leases until closure.
+fn arguments<'input>(
+    command: Command,
+    elf: &'input str,
+    serial: &'input str,
+) -> Vec<&'input str> {
+    let mut args = match command {
+        Command::Load => vec!["load", "-u", "--ignore-partitions", elf, "-t", "elf"],
+        Command::Verify => vec!["verify", elf, "-t", "elf"],
+        Command::Reboot => vec!["reboot", "-a", "-c", "arm"],
+    };
+    args.extend(["--vid", "0x2e8a", "--pid", "0x000f", "--ser", serial]);
+    args
+}
+
+impl Operation<'_> {
+    /// Verify the frozen artifact, bracket device selection and return the retained lease.
+    ///
+    /// `process` owns the supervised reads. `transition` publishes each acknowledged
+    /// stage. No journal or write is started here.
+    ///
+    /// # Errors
+    /// Return the first cancellation, stale input, tool failure, device change
+    /// or rejected transition. Previous transitions remain published.
+    fn preflight(
+        &self,
+        process: &mut ProcessContext,
+        transition: &mut dyn FnMut(FirmwareStage, StageState) -> Result<(), String>,
+    ) -> Result<&ArtifactLease, String> {
+        cancellation(process)?;
+        let lease = self.artifact.verify_lease()?;
+        transition(FirmwareStage::Prerequisites, StageState::Succeeded)?;
+        transition(FirmwareStage::Validation, StageState::Running)?;
+        self.artifact.check_lease()?;
+        transition(FirmwareStage::Validation, StageState::Succeeded)?;
+        transition(FirmwareStage::DeviceSelection, StageState::Running)?;
+        fresh(process, self.repo, self.session, self.device, self.inspection)?;
+        cancellation(process)?;
+        transition(FirmwareStage::DeviceSelection, StageState::Succeeded)?;
+        Ok(lease)
+    }
+}
+
+/// Execute the selected `operation` under the supervised `process`.
+///
+/// Publish stage transitions through `transition` and sanitized
 /// `(stage, stderr, text)` output through `log`. Callbacks must not panic or block process supervision.
+///
 /// Returns the final raw exit observation only after exact pinned load, verify and reboot semantics succeed; failures
 /// preserve last exit and best-effort publish interrupted intent. A durable armed journal precedes transfer/reboot.
 /// Cancellation is checked between commands; a dispatched load defers ordinary cancellation until its process boundary.
+///
+/// # Errors
+/// Return failure on admission, cancellation, changed identity, journal, command or stage failure.
 /// Errors after load may leave device flash partially/fully changed; no retry or resume occurs automatically.
 pub(super) fn run(
-    process: &mut super::process::ProcessContext,
-    operation: Operation<'_>,
+    process: &mut ProcessContext,
+    operation: &Operation<'_>,
     transition: &mut dyn FnMut(FirmwareStage, StageState) -> Result<(), String>,
     log: &mut dyn FnMut(FirmwareStage, bool, &str),
 ) -> Result<Option<RawExit>, Failure> {
-    let Operation {
+    let &Operation {
         repo,
         session,
         job,
@@ -123,9 +221,9 @@ pub(super) fn run(
         device,
         inspection,
     } = operation;
-    admit(request, session, artifact, device, inspection).map_err(|e| {
+    admit(request, session, artifact, device, inspection).map_err(|error| {
         Failure {
-            reason: e.to_string(),
+            reason: error.to_string(),
             exit: None,
         }
     })?;
@@ -133,30 +231,15 @@ pub(super) fn run(
     let mut outcome = WriteOutcome::NotStarted;
     let mut exit = None;
     let mut result = (|| {
-        cancellation(process)?;
-        let lease = artifact.verify_lease()?;
-        transition(FirmwareStage::Prerequisites, StageState::Succeeded)?;
-        transition(FirmwareStage::Validation, StageState::Running)?;
-        artifact.check_lease()?;
-        transition(FirmwareStage::Validation, StageState::Succeeded)?;
-        transition(FirmwareStage::DeviceSelection, StageState::Running)?;
-        fresh(process, repo, session, device, inspection)?;
-        cancellation(process)?;
-        transition(FirmwareStage::DeviceSelection, StageState::Succeeded)?;
+        let lease = operation.preflight(process, transition)?;
         let serial = device.serial.as_ref().ok_or("Missing stored serial")?.as_str();
-        if serial.starts_with('-') || !serial.is_ascii() || serial.chars().any(char::is_control) {
+        if !serial_supported(serial) {
             return Err("Invalid stored selector".into());
         }
         let elf = lease.elf().to_str().ok_or("Invalid frozen ELF pathname")?;
-        journal = Some(super::flash_intent::Journal::new(repo, job, session, request)?);
-        journal
-            .as_mut()
-            .unwrap()
-            .bind_artifact(&artifact.summary, lease.verification_ranges());
-        journal
-            .as_mut()
-            .unwrap()
-            .publish("intent_armed", WriteOutcome::Unknown, None)?;
+        let active = journal.insert(Journal::new(repo, job, session, request)?);
+        active.bind_artifact(&artifact.summary, lease.verification_ranges())?;
+        active.publish("intent_armed", WriteOutcome::Unknown, None)?;
         for (command, stage) in [
             (Command::Load, FirmwareStage::Transfer),
             (Command::Verify, FirmwareStage::Verification),
@@ -169,18 +252,13 @@ pub(super) fn run(
             }
             artifact.check_lease()?;
             if command == Command::Reboot {
-                journal.as_mut().unwrap().publish("reboot_armed", outcome, exit)?;
+                active.publish("reboot_armed", outcome, exit)?;
             }
             transition(stage, StageState::Running)?;
             if command == Command::Load {
                 outcome = WriteOutcome::Unknown;
             }
-            let mut args = match command {
-                Command::Load => vec!["load", "-u", "--ignore-partitions", elf, "-t", "elf"],
-                Command::Verify => vec!["verify", elf, "-t", "elf"],
-                Command::Reboot => vec!["reboot", "-a", "-c", "arm"],
-            };
-            args.extend(["--vid", "0x2e8a", "--pid", "0x000f", "--ser", serial]);
+            let args = arguments(command, elf, serial);
             let output = process.flash(
                 lease.converter_path(),
                 &args,
@@ -190,7 +268,7 @@ pub(super) fn run(
                 &mut |stderr, text| log(stage, stderr, text),
             )?;
             exit = output.code;
-            if !crate::flash_output::complete(
+            if !complete(
                 command,
                 output.code,
                 &output.raw_stdout,
@@ -208,7 +286,7 @@ pub(super) fn run(
                 Command::Load => WriteOutcome::TransferredUnverified,
                 Command::Verify | Command::Reboot => WriteOutcome::Verified,
             };
-            journal.as_mut().unwrap().publish(
+            active.publish(
                 match command {
                     Command::Load => "load_completed",
                     Command::Verify => "verification_confirmed",
@@ -218,16 +296,11 @@ pub(super) fn run(
                 exit,
             )?;
         }
-        Ok(exit.map(|code| {
-            RawExit {
-                windows_u32: code as u32,
-                interpreted_i32: code,
-            }
-        }))
+        Ok(exit.map(raw_exit))
     })();
-    if let Err(reason) = &mut result
-        && let Some(journal) = &mut journal
-        && let Err(journal_error) = journal.publish("interrupted", outcome, exit)
+    if let Err(reason) = result.as_mut()
+        && let Some(active) = journal.as_mut()
+        && let Err(journal_error) = active.publish("interrupted", outcome, exit)
     {
         reason.push_str("; failed to retain interruption evidence: ");
         reason.push_str(&journal_error);
@@ -235,12 +308,7 @@ pub(super) fn run(
     result.map_err(|reason| {
         Failure {
             reason,
-            exit: exit.map(|code| {
-                RawExit {
-                    windows_u32: code as u32,
-                    interpreted_i32: code,
-                }
-            }),
+            exit: exit.map(raw_exit),
         }
     })
 }
@@ -248,17 +316,62 @@ pub(super) fn run(
 #[cfg(test)]
 mod tests {
     //! Pure request/session/content/device admission checks; fixtures never dispatch hardware commands.
+    use dashboard_helper_protocol::{
+        ArtifactId,
+        ArtifactSummary,
+        BoardAcknowledgement,
+        BoardContract,
+        BootselFacts,
+        BuildOptions,
+        DeviceCapacity,
+        DeviceCapacityState,
+        DeviceId,
+        Sha256,
+        Text,
+    };
+
     use super::*;
+    use crate::fixture_checks::{Checked as _, check_eq};
+
+    /// Pin the exact tool flags, argument boundaries and raw Windows status bits.
+    ///
+    /// # Errors
+    /// Return a failure if an argument changes or a signed status cannot round-trip.
     #[test]
-    /// Admission binds project/revision/session/options/inspection and rejects contradictory capacity or incomplete
-    /// facts.
-    fn admission_binds_complete_project_session_options_and_inspection() {
-        let session = SessionId::new("1".repeat(32)).unwrap();
-        let device_id = DeviceId::new("2".repeat(32)).unwrap();
-        let hash = Sha256::new("3".repeat(64)).unwrap();
-        let artifact = Artifact {
+    fn fixed_commands_and_signed_exit_are_lossless() -> Result<(), String> {
+        let selector = ["--vid", "0x2e8a", "--pid", "0x000f", "--ser", "no split"];
+        for (command, mut prefix) in [
+            (
+                Command::Load,
+                vec!["load", "-u", "--ignore-partitions", "checked image", "-t", "elf"],
+            ),
+            (Command::Verify, vec!["verify", "checked image", "-t", "elf"]),
+            (Command::Reboot, vec!["reboot", "-a", "-c", "arm"]),
+        ] {
+            prefix.extend(selector);
+            check_eq!(arguments(command, "checked image", "no split"), prefix);
+        }
+        for code in [i32::MIN, -11_i32, -1_i32, 0_i32, 1_i32, i32::MAX] {
+            let raw = raw_exit(code);
+            raw.validate().checked()?;
+            check_eq!(raw.interpreted_i32, code);
+            check_eq!(raw.windows_u32.to_le_bytes(), code.to_le_bytes());
+        }
+        Ok(())
+    }
+
+    /// Return a synthetic artifact for `session` with the supplied fixture `hash`.
+    /// Its absent native lease prevents any process dispatch.
+    ///
+    /// # Errors
+    /// Return malformed identifier or option failure.
+    fn observed_artifact(
+        session: &SessionId,
+        hash: &Sha256,
+    ) -> Result<Artifact, String> {
+        Ok(Artifact {
             summary: ArtifactSummary {
-                artifact_id: ArtifactId::new("4".repeat(64)).unwrap(),
+                artifact_id: ArtifactId::new("4".repeat(64)).checked()?,
                 session_id: session.clone(),
                 editor_revision: 7,
                 project_sha256: hash.clone(),
@@ -269,14 +382,86 @@ mod tests {
                 elf_sha256: hash.clone(),
                 uf2_sha256: hash.clone(),
                 converter_sha256: hash.clone(),
-                options: normalize(&BuildOptions::default()).unwrap(),
+                options: normalize(&BuildOptions::default()).checked()?,
                 uf2_bytes: 512,
                 hardware_qualified: false,
                 flash_ready: false,
             },
             uf2: vec![0; 512].into(),
             lease: None,
-        };
+        })
+    }
+
+    /// Return the admitted boot observations for the offline consent fixture.
+    ///
+    /// # Errors
+    /// Return the first descriptor exceeding its bounded text capacity.
+    fn boot_observation() -> Result<BootselFacts, String> {
+        Ok(BootselFacts {
+            revision: Text::new("A2").checked()?,
+            chip_id: Text::new("0x0123456789abcdef").checked()?,
+            boot_random: Text::new("01234567:89abcdef:01234567:89abcdef").checked()?,
+            available_cpus: Text::new("ARM").checked()?,
+            secure_boot: false,
+            debug_enabled: true,
+            secure_debug_enabled: true,
+            unpartitioned_families: Text::new("rp2350-arm-s").checked()?,
+            flash_size_estimate: Some(0x0040_0000),
+        })
+    }
+
+    /// Recompute consent while changing the estimate so the capacity check stands alone.
+    ///
+    /// The `session`, `request`, `artifact`, `device` and `inspection` otherwise match.
+    ///
+    /// # Errors
+    /// Return missing facts, digest failure or an incorrect board-limit decision.
+    fn capacity_limits(
+        session: &SessionId,
+        request: &FlashRequest,
+        artifact: &Artifact,
+        device: &DeviceSummary,
+        inspection: &DeviceInspection,
+    ) -> Result<(), String> {
+        for estimate in [
+            None,
+            Some(0x0020_0000),
+            Some(0x0040_0000),
+            Some(0x0040_0001),
+            Some(0x0080_0000),
+        ] {
+            let mut observed = inspection.clone();
+            let mut consent = request.clone();
+            let facts = observed.facts.as_mut().checked()?;
+            facts.flash_size_estimate = estimate;
+            let digest = information_digest(facts)?;
+            observed.information_sha256 = Some(digest.clone());
+            consent.board_acknowledgement.information_sha256 = digest;
+            let expected = if estimate.is_some_and(|bytes| bytes > 4 * 1024 * 1024) {
+                Err(Error::InvalidState)
+            } else {
+                Ok(())
+            };
+            check_eq!(
+                admit(&consent, session, artifact, device, &observed),
+                expected,
+                "estimate {estimate:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    /// Admission binds project/revision/session/options/inspection and rejects contradictory capacity or incomplete
+    /// facts.
+    ///
+    /// # Errors
+    /// Return an invalid fixture or a mismatch in rejection priority or admitted policy.
+    fn admission_binds_complete_project_session_options_and_inspection() -> Result<(), String> {
+        let session = SessionId::new("1".repeat(32)).checked()?;
+        let device_id = DeviceId::new("2".repeat(32)).checked()?;
+        let hash = Sha256::new("3".repeat(64)).checked()?;
+        let artifact = observed_artifact(&session, &hash)?;
         let capacity = DeviceCapacity {
             state: DeviceCapacityState::Unverified,
             bytes: None,
@@ -287,64 +472,83 @@ mod tests {
             descriptor_sha256: hash.clone(),
             vid: 0x2E8A,
             pid: 0x000F,
-            serial: Some(Text::new("ABC123").unwrap()),
+            serial: Some(Text::new("ABC123").checked()?),
             product: None,
             status: DeviceStatus::DescriptorOnly,
-            reason: Text::new("observed").unwrap(),
-            capacity: capacity.clone(),
+            reason: Text::new("observed").checked()?,
+            capacity,
             flash_ready: false,
         };
-        let inspection = DeviceInspection {
+        let mut inspection = DeviceInspection {
             session_id: session.clone(),
             device_id: device_id.clone(),
             descriptor_sha256: hash.clone(),
             complete: true,
-            facts: Some(BootselFacts {
-                revision: Text::new("A2").unwrap(),
-                chip_id: Text::new("0x0123456789abcdef").unwrap(),
-                boot_random: Text::new("01234567:89abcdef:01234567:89abcdef").unwrap(),
-                available_cpus: Text::new("ARM").unwrap(),
-                secure_boot: false,
-                debug_enabled: true,
-                secure_debug_enabled: true,
-                unpartitioned_families: Text::new("rp2350-arm-s").unwrap(),
-                flash_size_estimate: Some(4194304),
-            }),
-            information_sha256: Some(hash.clone()),
-            reason: Text::new("read").unwrap(),
+            facts: Some(boot_observation()?),
+            information_sha256: None,
+            reason: Text::new("read").checked()?,
             capacity,
             flash_ready: false,
         };
+        let observed = information_digest(inspection.facts.as_ref().checked()?)?;
+        inspection.information_sha256 = Some(observed.clone());
         let request = FlashRequest {
             artifact_id: artifact.summary.artifact_id.clone(),
             device_id: device_id.clone(),
             editor_revision: 7,
             project_sha256: hash.clone(),
-            config_sha256: hash.clone(),
+            config_sha256: hash,
             expected_options: BuildOptions::default(),
             retry_of: None,
             board_acknowledgement: BoardAcknowledgement {
                 device_id,
                 session_id: session.clone(),
-                information_sha256: hash,
+                information_sha256: observed,
                 board: BoardContract::GenuinePico2W,
             },
         };
-        assert!(admit(&request, &session, &artifact, &device, &inspection).is_ok());
+        admit(&request, &session, &artifact, &device, &inspection).checked()?;
+        let mut wrong_proof = inspection.clone();
+        wrong_proof.facts.as_mut().checked()?.boot_random =
+            Text::new("01234567:89abcdef:01234567:89abcdee").checked()?;
+        check_eq!(
+            admit(&request, &session, &artifact, &device, &wrong_proof),
+            Err(Error::InvalidState),
+            "changing the facts invalidates the consent digest"
+        );
         let mut changed = request.clone();
-        changed.project_sha256 = Sha256::new("5".repeat(64)).unwrap();
-        assert!(admit(&changed, &session, &artifact, &device, &inspection).is_err());
+        changed.project_sha256 = Sha256::new("5".repeat(64)).checked()?;
+        check_eq!(
+            admit(&changed, &session, &artifact, &device, &inspection),
+            Err(Error::InvalidState)
+        );
         changed = request.clone();
-        changed.editor_revision += 1;
-        assert!(admit(&changed, &session, &artifact, &device, &inspection).is_err());
+        changed.editor_revision = 8;
+        check_eq!(
+            admit(&changed, &session, &artifact, &device, &inspection),
+            Err(Error::InvalidState)
+        );
         changed = request.clone();
-        changed.board_acknowledgement.session_id = SessionId::new("6".repeat(32)).unwrap();
-        assert!(admit(&changed, &session, &artifact, &device, &inspection).is_err());
-        let mut changed = inspection.clone();
-        changed.facts.as_mut().unwrap().flash_size_estimate = Some(8388608);
-        assert!(admit(&request, &session, &artifact, &device, &changed).is_err());
-        changed = inspection;
-        changed.complete = false;
-        assert!(admit(&request, &session, &artifact, &device, &changed).is_err());
+        changed.board_acknowledgement.session_id = SessionId::new("6".repeat(32)).checked()?;
+        check_eq!(
+            admit(&changed, &session, &artifact, &device, &inspection),
+            Err(Error::InvalidState)
+        );
+        capacity_limits(&session, &request, &artifact, &device, &inspection)?;
+        let mut stale = inspection.clone();
+        stale.complete = false;
+        check_eq!(
+            admit(&request, &session, &artifact, &device, &stale),
+            Err(Error::InvalidState)
+        );
+        for selector in [None, Some(Text::new("").checked()?), Some(Text::new("-a").checked()?)] {
+            let mut unqualified = device.clone();
+            unqualified.serial = selector;
+            check_eq!(
+                admit(&request, &session, &artifact, &unqualified, &inspection),
+                Err(Error::InvalidState)
+            );
+        }
+        Ok(())
     }
 }

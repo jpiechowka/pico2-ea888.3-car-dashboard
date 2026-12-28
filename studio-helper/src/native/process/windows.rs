@@ -1,17 +1,35 @@
 //! Hidden Windows children assigned to a kill-on-close Job at process creation, with bounded pipe capture.
 //! Ownership follows [Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects)
 //! and the [Rust attribute-list API](https://doc.rust-lang.org/std/os/windows/process/struct.ProcThreadAttributeList.html).
+//!
+//! [Job accounting](https://learn.microsoft.com/en-us/windows/win32/api/jobapi2/nf-jobapi2-queryinformationjobobject)
+//! establishes process closure separately from each
+//! [pipe observation](https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-peeknamedpipe).
+//! Only the supervisor reads each child pipe.
+use core::mem;
+use core::ptr::{null, null_mut};
+use core::sync::atomic::Ordering;
+use core::time::Duration;
 use std::io::{self, Read};
-use std::mem::zeroed;
 use std::os::windows::io::AsRawHandle;
-use std::os::windows::process::{CommandExt, ProcThreadAttributeList};
+use std::os::windows::process::{CommandExt as _, ProcThreadAttributeList};
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::ptr::{null, null_mut};
-use std::time::{Duration, Instant};
+use std::process::{Child, Command, Stdio};
+use std::thread::sleep;
+use std::time::Instant;
 
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_BROKEN_PIPE, HANDLE};
-use windows_sys::Win32::System::JobObjects::*;
+use windows_sys::Win32::System::JobObjects::{
+    CreateJobObjectW,
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JobObjectBasicAccountingInformation,
+    JobObjectExtendedLimitInformation,
+    QueryInformationJobObject,
+    SetInformationJobObject,
+    TerminateJobObject,
+};
 use windows_sys::Win32::System::Pipes::PeekNamedPipe;
 use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, PROC_THREAD_ATTRIBUTE_JOB_LIST};
 
@@ -19,29 +37,36 @@ use super::{Failure, FailureKind, Output};
 use crate::jobs::logs::StreamFramer;
 /// Owned non-inheritable kill-on-close Job handle; default child inheritance keeps ordinary descendants inside it.
 struct Job(
-    /// Valid handle returned by CreateJobObjectW, closed exactly once.
+    /// Valid handle returned by `CreateJobObjectW`, closed exactly once.
     HANDLE,
 );
 impl Drop for Job {
     /// Closes the Job handle, requesting termination of remaining associated processes; explicit join is separate.
     fn drop(&mut self) {
         // SAFETY: Job exclusively owns a non-null handle created by CreateJobObjectW.
-        if unsafe { CloseHandle(self.0) } == 0 {
-            super::CLEANUP_FAILED.store(true, std::sync::atomic::Ordering::SeqCst);
+        if unsafe { CloseHandle(self.0) } == 0_i32 {
+            super::CLEANUP_FAILED.store(true, Ordering::SeqCst);
         }
     }
 }
 impl Job {
-    /// Returns a new kill-on-close Job, or creation/configuration error after releasing partial ownership.
+    /// Returns a new unnamed kill-on-close Job.
+    ///
+    /// # Errors
+    /// Release any acquired handle on a creation, structure-size or configuration failure.
+    ///
+    /// The overflow test relies on descendants joining the same job. See
+    /// [`descendant_is_observed_and_joined`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
     fn new() -> io::Result<Self> {
-        // SAFETY: null security/name pointers request the documented defaults and an unnamed Job.
+        // SAFETY: CreateJobObjectW permits both arguments to be null, requesting
+        // a non-inheritable handle with default security and no shared name.
         let handle = unsafe { CreateJobObjectW(null(), null()) };
         if handle.is_null() {
             return Err(io::Error::last_os_error());
         }
         let job = Self(handle);
-        // SAFETY: the Win32 numeric/pointer structure accepts a zero initialization before flags are set.
-        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { zeroed() };
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        let size = u32::try_from(size_of_val(&info)).map_err(io::Error::other)?;
         info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
         // SAFETY: live owned handle; info and its matching size remain valid for this synchronous call.
         if unsafe {
@@ -49,29 +74,36 @@ impl Job {
                 handle,
                 JobObjectExtendedLimitInformation,
                 (&raw const info).cast(),
-                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                size,
             )
-        } == 0
+        } == 0_i32
         {
             return Err(io::Error::last_os_error());
         }
         Ok(job)
     }
 
-    /// Returns the current associated active-process count, or the Win32 accounting-query error.
+    /// Returns the current number of active associated processes.
+    ///
+    /// # Errors
+    /// Return the Win32 accounting failure or an unrepresentable structure size.
+    ///
+    /// The retained process handle independently confirms termination. See
+    /// [`descendant_is_observed_and_joined`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
     fn active(&self) -> io::Result<u32> {
-        // SAFETY: this output structure has integer fields and permits zero initialization.
-        let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = unsafe { zeroed() };
-        // SAFETY: owned handle and writable output structure/size match the requested accounting class.
+        let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+        let size = u32::try_from(size_of_val(&info)).map_err(io::Error::other)?;
+        // SAFETY: the Job remains open and the exclusive, aligned buffer has the
+        // accounting class's C layout and byte count. The returned length is optional.
         if unsafe {
             QueryInformationJobObject(
                 self.0,
                 JobObjectBasicAccountingInformation,
                 (&raw mut info).cast(),
-                size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+                size,
                 null_mut(),
             )
-        } == 0
+        } == 0_i32
         {
             return Err(io::Error::last_os_error());
         }
@@ -79,32 +111,37 @@ impl Job {
     }
 
     /// Terminates all associated processes and polls accounting for at most five seconds.
-    /// Returns success only after zero active processes; termination/query/deadline errors become fatal cleanup
-    /// failures.
+    /// Returns success only after zero active processes.
+    ///
+    /// # Errors
+    /// Termination, accounting or deadline errors become fatal cleanup failures.
+    ///
+    /// A live descendant must be stopped before returning a quota error. See
+    /// [`descendant_is_observed_and_joined`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
     fn terminate_and_join(&self) -> Result<(), Failure> {
         // SAFETY: the live Job handle is exclusively owned; exit code 1 is an ordinary termination status.
-        if unsafe { TerminateJobObject(self.0, 1) } == 0 {
+        if unsafe { TerminateJobObject(self.0, 1) } == 0_i32 {
             return Err(Failure::new(
                 FailureKind::Cleanup,
                 format!("cleanup fatal: {}", io::Error::last_os_error()),
             ));
         }
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let started = Instant::now();
         loop {
             if self
                 .active()
-                .map_err(|e| Failure::new(FailureKind::Cleanup, format!("cleanup fatal: {e}")))?
+                .map_err(|error| Failure::new(FailureKind::Cleanup, format!("cleanup fatal: {error}")))?
                 == 0
             {
                 return Ok(());
             }
-            if Instant::now() >= deadline {
+            if started.elapsed() >= Duration::from_secs(5) {
                 return Err(Failure::new(
                     FailureKind::Cleanup,
                     "cleanup fatal: job processes did not terminate",
                 ));
             }
-            std::thread::sleep(Duration::from_millis(5));
+            sleep(Duration::from_millis(5));
         }
     }
 }
@@ -116,117 +153,140 @@ struct Pipe {
     text: String,
     /// Exact accepted raw bytes up to the caller's per-stream quota.
     raw: Vec<u8>,
-    /// Raw bytes read, including any discarded quota excess.
-    bytes: usize,
+    /// True for stderr, false for stdout. Kept with the decoder across EOF and error recovery.
+    stderr: bool,
     /// Broken-pipe EOF or explicit finish already flushed decoder state.
     closed: bool,
     /// Raw bytes read but omitted after quota exhaustion.
     discarded: u64,
 }
 impl Pipe {
-    /// Returns an open empty stream; the fixed empty-secret framer construction is infallible by its contract.
-    fn new() -> Self {
-        Self {
-            frame: StreamFramer::new(&[]).unwrap(),
+    /// Returns an open empty stream tagged as `stderr` or stdout.
+    ///
+    /// # Errors
+    /// Report a framer configuration error before any child can be spawned.
+    ///
+    /// Separate decoders preserve the partial stdout and the complete stderr line. See
+    /// [`cancellation_finishes_both_streams_and_accounts_loss`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+    fn new(stderr: bool) -> Result<Self, Failure> {
+        Ok(Self {
+            frame: StreamFramer::new(&[]).map_err(|error| Failure::new(FailureKind::Io, error.to_string()))?,
             text: String::new(),
             raw: Vec::new(),
-            bytes: 0,
+            stderr,
             closed: false,
             discarded: 0,
-        }
+        })
     }
 
-    /// Reads at most one available 4096-byte chunk from owned `pipe` without waiting for absent data.
-    /// Retains at most `limit` raw bytes, counting discarded excess; returns pipe/quota failure after retaining
-    /// the permitted prefix. Broken-pipe EOF flushes framing once. Callers use small limits and must not share readers.
-    /// Internal framer unwraps rely on chunk size <=4096 and no pushes after closure.
-    fn drain(
+    /// Read at most one available 4096-byte chunk from the sole reader of `pipe`.
+    ///
+    /// Retain the prefix up to `limit` raw bytes. Deliver sanitized lines to `sink`,
+    /// including the final partial line at broken-pipe EOF.
+    ///
+    /// # Errors
+    /// Return missing-handle, pipe, framing or quota errors. Count each known discarded byte.
+    ///
+    /// The child cannot exit until its first message reaches the observer. See
+    /// [`sanitized_output_is_delivered_before_child_exit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+    fn drain_to(
         &mut self,
-        pipe: &mut (impl Read + AsRawHandle),
+        pipe: Option<&mut (impl Read + AsRawHandle)>,
         limit: usize,
+        sink: &mut dyn FnMut(bool, &str),
     ) -> Result<(), Failure> {
         if self.closed {
             return Ok(());
         }
+        let reader = pipe.ok_or_else(|| Failure::new(FailureKind::Io, "missing child output pipe"))?;
         let mut available = 0;
-        // SAFETY: pipe supplies a live readable pipe handle; available is writable and other optional outputs are null.
+        // SAFETY: the exclusively borrowed child pipe stays open throughout PeekNamedPipe.
+        // No buffer is requested. Only the aligned u32 total-byte count is written.
         if unsafe {
             PeekNamedPipe(
-                pipe.as_raw_handle(),
+                reader.as_raw_handle(),
                 null_mut(),
                 0,
                 null_mut(),
-                &mut available,
+                &raw mut available,
                 null_mut(),
             )
-        } == 0
+        } == 0_i32
         {
-            let e = io::Error::last_os_error();
-            if e.raw_os_error() == Some(ERROR_BROKEN_PIPE as i32) {
-                self.finish();
-                return Ok(());
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() == Some(ERROR_BROKEN_PIPE.cast_signed()) {
+                return self.finish(sink);
             }
-            return Err(Failure::new(FailureKind::Io, e.to_string()));
+            return Err(Failure::new(FailureKind::Io, error.to_string()));
         }
-        if available > 0 {
-            let mut buffer = [0; 4096];
-            let n = pipe
-                .read(&mut buffer[..(available as usize).min(4096)])
-                .map_err(|e| Failure::new(FailureKind::Io, e.to_string()))?;
-            let accepted = n.min(limit.saturating_sub(self.bytes));
-            self.bytes += n;
-            self.discarded += (n - accepted) as u64;
-            self.raw.extend_from_slice(&buffer[..accepted]);
-            self.frame
-                .push(&buffer[..accepted], |s, _| {
-                    self.text.push_str(&s);
-                    self.text.push('\n');
-                })
-                .unwrap();
-            if self.bytes > limit {
-                return Err(Failure::new(
-                    FailureKind::OutputLimit,
-                    format!("output_limit: process exceeded {limit} bytes per stream"),
-                ));
-            }
+        if available == 0 {
+            return Ok(());
+        }
+        let mut buffer = [0; 4096];
+        let count = usize::try_from(available)
+            .map_err(|error| Failure::new(FailureKind::Io, error.to_string()))?
+            .min(buffer.len());
+        let target = buffer
+            .get_mut(..count)
+            .ok_or_else(|| Failure::new(FailureKind::Io, "invalid pipe read length"))?;
+        let read = reader
+            .read(target)
+            .map_err(|error| Failure::new(FailureKind::Io, error.to_string()))?;
+        let chunk = target
+            .get(..read)
+            .ok_or_else(|| Failure::new(FailureKind::Io, "invalid child byte count"))?;
+        let accepted = read.min(limit.saturating_sub(self.raw.len()));
+        let (prefix, excess) = chunk.split_at(accepted);
+        let dropped = u64::try_from(excess.len()).map_err(|error| Failure::new(FailureKind::Io, error.to_string()))?;
+        self.discarded = self.discarded.saturating_add(dropped);
+        self.raw.extend_from_slice(prefix);
+        self.frame
+            .push(prefix, |line, _| {
+                self.text.push_str(&line);
+                self.text.push('\n');
+                sink(self.stderr, &line);
+            })
+            .map_err(|error| Failure::new(FailureKind::Io, error.to_string()))?;
+        if !excess.is_empty() {
+            return Err(Failure::new(
+                FailureKind::OutputLimit,
+                format!("output_limit: process exceeded {limit} bytes per stream"),
+            ));
         }
         Ok(())
     }
 
-    /// Flushes incomplete UTF-8/line state once and marks closed; repeated calls do nothing.
-    /// Incomplete escape strings are discarded by StreamFramer, not exposed as console controls.
-    fn finish(&mut self) {
-        if !self.closed {
-            self.frame
-                .finish(|s, _| {
-                    self.text.push_str(&s);
-                    self.text.push('\n');
-                })
-                .unwrap();
-            self.closed = true;
-        }
-    }
-
-    /// Drains owned `pipe` under raw byte `limit`, emitting newly sanitized lines to `sink` tagged by `stderr`.
-    /// Returns drain failure after delivering its retained prefix; sink must not panic or block cleanup/deadline
-    /// checks.
-    fn drain_to(
+    /// Flush incomplete UTF-8/line state to `sink` once. The framer discards unfinished escape strings.
+    ///
+    /// # Errors
+    /// Return a framing error if the decoder has already closed unexpectedly.
+    ///
+    /// A truncated scalar becomes a replacement character at timeout. See
+    /// [`deadline_retains_sanitized_partial_line`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+    fn finish(
         &mut self,
-        pipe: &mut (impl Read + AsRawHandle),
-        limit: usize,
-        stderr: bool,
         sink: &mut dyn FnMut(bool, &str),
     ) -> Result<(), Failure> {
-        let start = self.text.len();
-        let result = self.drain(pipe, limit);
-        for line in self.text[start..].lines() {
-            sink(stderr, line);
+        if !self.closed {
+            self.frame
+                .finish(|line, _| {
+                    self.text.push_str(&line);
+                    self.text.push('\n');
+                    sink(self.stderr, &line);
+                })
+                .map_err(|error| Failure::new(FailureKind::Io, error.to_string()))?;
+            self.closed = true;
         }
-        result
+        Ok(())
     }
 }
 /// Returns supervised output for fixed executable `path`, `args`, `cwd`, `timeout` and per-stream raw-byte `limit`.
-/// Uses run_stream with no live sink; process/pipe/deadline/quota/cancellation/cleanup failures retain bounded tails.
+///
+/// # Errors
+/// Return launch, stream, deadline, quota, cancellation or cleanup errors with bounded diagnostic tails.
+///
+/// Exit 7 still yields both streams. See
+/// [`successful_and_failed_exit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
 pub(super) fn run(
     path: &Path,
     args: &[&str],
@@ -237,12 +297,22 @@ pub(super) fn run(
     run_stream(path, args, cwd, timeout, limit, &mut |_, _| {})
 }
 /// Launches fixed `path`/`args` in `cwd` hidden, with null stdin and owned piped output under `timeout` and raw `limit`
-/// per stream. `sink` receives sanitized `(stderr, line)` chunks and must not panic/block; callers authorize the
+/// per stream.
+///
+/// `sink` receives sanitized `(stderr, line)` chunks and must not panic/block; callers authorize the
 /// command. Returns output (including nonzero exit) only after direct-child exit, closed pipes and zero associated
-/// processes. Cancellation outside transfer, scratch, timeout, quota or I/O failures terminate/join the Job; cleanup
+/// processes.
+///
+/// # Errors
+/// Cancellation outside transfer, scratch, timeout, quota or I/O failures terminate/join the Job; cleanup
 /// failure supersedes the cause. Error recovery drains at most 64 rounds, flags incomplete output and retains 2048-byte
-/// tails. Panicking callbacks unwind through kill-on-close but bypass explicit join/accounting; normal callers never
-/// panic.
+/// tails.
+///
+/// # Panics
+/// A panic in `sink` unwinds through kill-on-close but bypasses explicit join and accounting.
+///
+/// A child with a sleeping descendant exceeds its output budget. See
+/// [`descendant_is_observed_and_joined`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
 pub(super) fn run_stream(
     path: &Path,
     args: &[&str],
@@ -251,13 +321,17 @@ pub(super) fn run_stream(
     limit: usize,
     sink: &mut dyn FnMut(bool, &str),
 ) -> Result<Output, Failure> {
-    let io_failure = |e: io::Error| Failure::new(FailureKind::Io, e.to_string());
+    let io_failure = |error: io::Error| Failure::new(FailureKind::Io, error.to_string());
+    let mut out = Pipe::new(false)?;
+    let mut err = Pipe::new(true)?;
+    let attribute = usize::try_from(PROC_THREAD_ATTRIBUTE_JOB_LIST)
+        .map_err(|error| Failure::new(FailureKind::Io, error.to_string()))?;
     let job = Job::new().map_err(io_failure)?;
     // The non-inheritable Job handle and array outlive attribute list and spawn.
     // JOB_LIST assigns ownership during CreateProcess, before any child code executes.
     let jobs = [job.0];
     let attributes = ProcThreadAttributeList::build()
-        .attribute(PROC_THREAD_ATTRIBUTE_JOB_LIST as usize, &jobs)
+        .attribute(attribute, &jobs)
         .finish()
         .map_err(io_failure)?;
     let mut command = Command::new(path);
@@ -274,28 +348,23 @@ pub(super) fn run_stream(
         .env("CARGO_NET_OFFLINE", "true")
         .spawn_with_attributes(&attributes)
         .map_err(io_failure)?;
-    let mut stdout = child.stdout.take().unwrap();
-    let mut stderr = child.stderr.take().unwrap();
-    let mut out = Pipe::new();
-    let mut err = Pipe::new();
     let start = Instant::now();
-    let result = (|| {
+    let supervised = (|| {
         loop {
-            super::check_scratch().map_err(|e| Failure::new(FailureKind::Scratch, e))?;
-            out.drain_to(&mut stdout, limit, false, sink)?;
-            err.drain_to(&mut stderr, limit, true, sink)?;
-            let status = child.try_wait().map_err(io_failure)?;
-            if let Some(status) = status
+            super::check_scratch().map_err(|error| Failure::new(FailureKind::Scratch, error))?;
+            out.drain_to(child.stdout.as_mut(), limit, sink)?;
+            err.drain_to(child.stderr.as_mut(), limit, sink)?;
+            if let Some(status) = child.try_wait().map_err(io_failure)?
                 && out.closed
                 && err.closed
                 && job.active().map_err(io_failure)? == 0
             {
                 return Ok(Output {
                     code: status.code(),
-                    stdout: std::mem::take(&mut out.text),
-                    raw_stdout: std::mem::take(&mut out.raw),
-                    stderr: std::mem::take(&mut err.text),
-                    raw_stderr: std::mem::take(&mut err.raw),
+                    stdout: mem::take(&mut out.text),
+                    raw_stdout: mem::take(&mut out.raw),
+                    stderr: mem::take(&mut err.text),
+                    raw_stderr: mem::take(&mut err.raw),
                 });
             }
             if super::cancelled() && !super::transfer_active() {
@@ -307,10 +376,10 @@ pub(super) fn run_stream(
                     "deadline: probe exceeded its deadline",
                 ));
             }
-            if out.bytes == 0 && err.bytes == 0 {
-                std::thread::sleep(Duration::from_millis(5));
+            if out.raw.is_empty() && err.raw.is_empty() {
+                sleep(Duration::from_millis(5));
             } else {
-                std::thread::sleep(Duration::from_millis(1));
+                sleep(Duration::from_millis(1));
             }
         }
     })();
@@ -319,104 +388,160 @@ pub(super) fn run_stream(
         child
             .wait()
             .map(|_| ())
-            .map_err(|e| Failure::new(FailureKind::Cleanup, format!("cleanup fatal: {e}")))
+            .map_err(|error| Failure::new(FailureKind::Cleanup, format!("cleanup fatal: {error}")))
     });
     let result = match cleanup {
-        Ok(()) => result,
+        Ok(()) => supervised,
         Err(failure) => Err(failure),
     };
     result.map_err(|mut failure| {
-        // The child tree has stopped when cleanup succeeded. Bound recovery work
-        // even if a pipe is broken or the retained-output quota is exhausted.
-        for _ in 0..64 {
-            let before = out.bytes + err.bytes;
-            let a = out.drain_to(&mut stdout, limit, false, sink);
-            let b = err.drain_to(&mut stderr, limit, true, sink);
-            if a.is_err() || b.is_err() || before == out.bytes + err.bytes {
-                break;
-            }
-        }
-        for (stderr, pipe) in [(false, &mut out), (true, &mut err)] {
-            let start = pipe.text.len();
-            pipe.finish();
-            for line in pipe.text[start..].lines() {
-                sink(stderr, line);
-            }
-        }
-        failure.output_incomplete = true;
-        failure.discarded_bytes = out.discarded + err.discarded;
-        // Non-streaming probes still retain bounded diagnostic tails in their
-        // failure report. These sanitized strings are never machine admission.
-        for (tail, text) in [
-            (&mut failure.stdout_tail, &out.text),
-            (&mut failure.stderr_tail, &err.text),
-        ] {
-            if !text.is_empty() {
-                let start = text.ceil_char_boundary(text.len().saturating_sub(2048));
-                *tail = text[start..].to_owned();
-            }
-        }
+        recover(&mut child, &mut out, &mut err, limit, sink, &mut failure);
         failure
     })
+}
+
+/// Drain `child` into `out` and `err` for at most 64 rounds after an error.
+///
+/// Respect each raw `limit`, emit final lines through `sink` and retain bounded tails and known losses
+/// on `failure`. Secondary errors supplement but never replace the first cause or a fatal cleanup failure.
+///
+/// A partial line at timeout reaches both the sink and the failure tail. See
+/// [`deadline_retains_sanitized_partial_line`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+fn recover(
+    child: &mut Child,
+    out: &mut Pipe,
+    err: &mut Pipe,
+    limit: usize,
+    sink: &mut dyn FnMut(bool, &str),
+    failure: &mut Failure,
+) {
+    failure.output_incomplete = true;
+    for _ in 0_u8..64 {
+        let before = (out.raw.len(), err.raw.len());
+        let stdout = out.drain_to(child.stdout.as_mut(), limit, sink);
+        let stderr = err.drain_to(child.stderr.as_mut(), limit, sink);
+        let mut stop = before == (out.raw.len(), err.raw.len());
+        for attempt in [stdout, stderr] {
+            if let Err(error) = attempt {
+                failure.message.push_str("; recovery: ");
+                failure.message.push_str(&error.message);
+                stop = true;
+            }
+        }
+        if stop {
+            break;
+        }
+    }
+    failure.discarded_bytes = out.discarded.saturating_add(err.discarded);
+    for (tail, pipe) in [(&mut failure.stdout_tail, out), (&mut failure.stderr_tail, err)] {
+        if let Err(error) = pipe.finish(sink) {
+            failure.message.push_str("; finalization: ");
+            failure.message.push_str(&error.message);
+        }
+        let text = &pipe.text;
+        let offset = text.ceil_char_boundary(text.len().saturating_sub(2048));
+        let (_, suffix) = text.split_at(offset);
+        suffix.clone_into(tail);
+    }
 }
 #[cfg(test)]
 mod tests {
     //! Harmless Python subprocess fixtures for stream delivery, limits, cancellation and descendant ownership.
-    use super::*;
-    /// Returns the first existing python.exe on PATH; panics if the test prerequisite is unavailable.
-    fn cmd() -> std::path::PathBuf {
-        std::env::split_paths(&std::env::var_os("PATH").unwrap())
-            .map(|p| p.join("python.exe"))
-            .find(|p| p.is_file())
-            .unwrap()
+    use std::env::{current_dir, split_paths, temp_dir, var_os};
+    use std::fs::{File, remove_file};
+    use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, IntoRawHandle as _, OwnedHandle};
+    use std::path::PathBuf;
+    use std::process::id;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+
+    use super::super::{PROBE_LIMIT, ProcessContext, TEST_CANCEL};
+    use super::{CloseHandle, Duration, FailureKind, Path, io, run, run_stream};
+    use crate::fixture_checks::{Checked as _, check, check_eq};
+
+    /// Returns the first installed Python executable on PATH for isolated child tests.
+    ///
+    /// # Errors
+    /// Return a fixture failure if the search path or Python is missing.
+    ///
+    /// The Python fixture waits for an explicit acknowledgement. See
+    /// [`sanitized_output_is_delivered_before_child_exit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+    fn cmd() -> Result<PathBuf, String> {
+        split_paths(&var_os("PATH").checked()?)
+            .map(|directory| directory.join("python.exe"))
+            .find(|path| path.is_file())
+            .checked()
     }
-    #[test]
-    /// Live stdout reaches the sink before the child can proceed past its acknowledgment barrier.
-    fn sanitized_output_is_delivered_before_child_exit() {
-        let flag = std::env::temp_dir().join(format!(
-            "studio-stream-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+
+    /// Return a unique temporary acknowledgement path for `name` without creating the file.
+    ///
+    /// # Errors
+    /// Report a clock before the Unix epoch or an existing path before spawning the child.
+    ///
+    /// The barrier must not open before the live process observation. See
+    /// [`descendant_is_observed_and_joined`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+    fn marker_path(name: &str) -> Result<PathBuf, String> {
+        let marker = temp_dir().join(format!(
+            "studio-{name}-{}-{}",
+            id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).checked()?.as_nanos()
         ));
-        let mut observed = false;
+        check!(!marker.exists(), "marker must be absent until the observation");
+        Ok(marker)
+    }
+
+    /// Live stdout reaches the sink before the child can proceed past its acknowledgment barrier.
+    ///
+    /// # Errors
+    /// Return a failure for missing, duplicated, misrouted or late output, child failure or marker cleanup.
+    #[test]
+    fn sanitized_output_is_delivered_before_child_exit() -> Result<(), String> {
+        let flag = marker_path("stream")?;
+        let mut observed = None;
+        let mut duplicate = false;
         let output = run_stream(
-            &cmd(),
+            &cmd()?,
             &[
                 "-I",
                 "-u",
                 "-c",
                 "import sys,time,pathlib; print('early',flush=True)\nwhile not pathlib.Path(sys.argv[1]).exists(): \
                  time.sleep(0.005)\nprint('acknowledged')",
-                flag.to_str().unwrap(),
+                flag.to_str().checked()?,
             ],
-            &std::env::current_dir().unwrap(),
+            &current_dir().checked()?,
             Duration::from_secs(5),
-            65536,
+            PROBE_LIMIT,
             &mut |stderr, text| {
                 if text == "early" {
-                    assert!(!stderr);
-                    assert!(!flag.exists());
-                    std::fs::write(&flag, b"observed").unwrap();
-                    observed = true;
+                    if observed.is_some() {
+                        duplicate = true;
+                    } else {
+                        observed = Some((stderr, File::create_new(&flag)));
+                    }
                 }
             },
-        )
-        .unwrap();
-        assert!(observed);
-        assert_eq!(output.code, Some(0));
-        assert!(flag.exists());
-        assert!(output.stdout.contains("acknowledged"));
-        std::fs::remove_file(flag).unwrap();
+        );
+        let (stderr, created) = observed.checked()?;
+        drop(created.checked()?);
+        check!(flag.exists());
+        remove_file(flag).checked()?;
+        check!(!stderr && !duplicate, "early stdout must appear once");
+        let captured = output.checked()?;
+        check_eq!(captured.code, Some(0_i32));
+        check!(captured.stdout.contains("acknowledged"));
+        Ok(())
     }
-    #[test]
     /// Nonzero child exit is retained as Output rather than being confused with supervisor failure.
-    fn successful_and_failed_exit() {
-        let cwd = std::env::current_dir().unwrap();
-        let o = run(
-            &cmd(),
+    ///
+    /// # Errors
+    /// Return an error on launch failure or a mismatch in the output or exit status.
+    #[test]
+    fn successful_and_failed_exit() -> Result<(), String> {
+        let cwd = current_dir().checked()?;
+        let output = run(
+            &cmd()?,
             &[
                 "-I",
                 "-c",
@@ -424,33 +549,41 @@ mod tests {
             ],
             &cwd,
             Duration::from_secs(2),
-            65536,
+            PROBE_LIMIT,
         )
-        .unwrap();
-        assert_eq!(o.code, Some(7));
-        assert!(o.stdout.contains("hello"));
-        assert!(o.stderr.contains("error"));
+        .checked()?;
+        check_eq!(output.code, Some(7_i32));
+        check!(output.stdout.contains("hello"));
+        check!(output.stderr.contains("error"));
+        Ok(())
     }
-    #[test]
     /// A nonexistent executable is rejected without producing a successful child result.
-    fn missing_executable() {
-        assert!(
-            run(
-                Path::new("C:/does-not-exist.exe"),
-                &[],
-                &std::env::current_dir().unwrap(),
-                Duration::from_secs(1),
-                65536
-            )
-            .is_err()
-        );
-    }
+    ///
+    /// # Errors
+    /// Return an error if launch succeeds or the fixture directory is missing.
     #[test]
+    fn missing_executable() -> Result<(), String> {
+        let path = Path::new("C:/does-not-exist.exe");
+        let cwd = current_dir().checked()?;
+        let missing = run(path, &[], &cwd, Duration::from_secs(1), PROBE_LIMIT);
+        check_eq!(missing.err().map(|failure| failure.kind), Some(FailureKind::Io));
+        let mut operation = ProcessContext::default();
+        let mut messages = Vec::new();
+        let captured = operation.capture(path, &[], &cwd, true, &mut |_, text| messages.push(text.to_owned()));
+        check!(captured.is_err(), "a missing converter cannot yield a capture");
+        check_eq!(operation.last_failure(), Some(FailureKind::Io));
+        check!(messages.is_empty(), "a failed launch produces no process output");
+        Ok(())
+    }
     /// Deadline cleanup flushes a sanitized incomplete UTF-8 line and keeps loss evidence scoped to its operation.
-    fn deadline_retains_sanitized_partial_line() {
+    ///
+    /// # Errors
+    /// Return a failure for missing timeout, lost partial text, false drop count or leaked failure state.
+    #[test]
+    fn deadline_retains_sanitized_partial_line() -> Result<(), String> {
         let mut lines = Vec::new();
         let result = run_stream(
-            &cmd(),
+            &cmd()?,
             &[
                 "-I",
                 // Use only built-in sys/time. Site hooks would consume the child deadline.
@@ -460,35 +593,39 @@ mod tests {
                 "import sys,time; sys.stdout.buffer.write(b'important diagnostic\\x1b[31m\\xe2'); sys.stdout.flush(); \
                  time.sleep(30)",
             ],
-            &std::env::current_dir().unwrap(),
+            &current_dir().checked()?,
             Duration::from_secs(1),
-            65536,
+            PROBE_LIMIT,
             &mut |stderr, text| lines.push((stderr, text.to_owned())),
         );
-        let failure = result.unwrap_err();
-        assert_eq!(failure.kind, FailureKind::Deadline);
-        assert!(failure.output_incomplete);
-        assert_eq!(failure.discarded_bytes, 0);
-        assert!(failure.to_string().contains("important diagnostic�"));
-        assert_eq!(lines, [(false, "important diagnostic�".to_owned())]);
-        let mut operation = super::super::ProcessContext::default();
-        assert!(operation.record(Err(failure)).is_err());
-        assert!(operation.closure(0, 0).output_incomplete);
-        assert!(!super::super::ProcessContext::default().closure(0, 0).output_incomplete);
+        let failure = result.err().checked()?;
+        check_eq!(failure.kind, FailureKind::Deadline);
+        check!(failure.output_incomplete);
+        check_eq!(failure.discarded_bytes, 0);
+        check!(failure.to_string().contains("important diagnostic\u{fffd}"));
+        check_eq!(lines, [(false, "important diagnostic\u{fffd}".to_owned())]);
+        let mut operation = ProcessContext::default();
+        check!(operation.record(Err(failure)).is_err());
+        check!(operation.closure(0, 0).output_incomplete);
+        check!(!ProcessContext::default().closure(0, 0).output_incomplete);
+        Ok(())
     }
-    #[test]
     /// Cancellation flushes both stream tails and distinguishes incomplete output from known discarded bytes.
-    fn cancellation_finishes_both_streams_and_accounts_loss() {
+    ///
+    /// # Errors
+    /// Return an error for any missing or reordered line, wrong cause or incorrect loss count.
+    #[test]
+    fn cancellation_finishes_both_streams_and_accounts_loss() -> Result<(), String> {
         /// Restores thread-local injected cancellation even when an assertion panics.
         struct Reset;
         impl Drop for Reset {
             /// Clears only this test thread's cancellation injection.
-            fn drop(&mut self) { super::super::TEST_CANCEL.set(false); }
+            fn drop(&mut self) { TEST_CANCEL.set(false); }
         }
         let _reset = Reset;
         let mut lines = Vec::new();
         let failure = run_stream(
-            &cmd(),
+            &cmd()?,
             &[
                 "-I",
                 "-u",
@@ -496,27 +633,32 @@ mod tests {
                 "import sys,time; sys.stdout.write('partial'); sys.stdout.flush(); sys.stderr.write('ready\\n'); \
                  sys.stderr.flush(); time.sleep(30)",
             ],
-            &std::env::current_dir().unwrap(),
+            &current_dir().checked()?,
             Duration::from_secs(5),
-            65536,
+            PROBE_LIMIT,
             &mut |stderr, text| {
                 lines.push((stderr, text.to_owned()));
                 if stderr && text == "ready" {
-                    super::super::TEST_CANCEL.set(true);
+                    TEST_CANCEL.set(true);
                 }
             },
         )
-        .unwrap_err();
-        assert_eq!(failure.kind, FailureKind::Cancelled);
-        assert!(failure.output_incomplete);
-        assert_eq!(failure.discarded_bytes, 0);
-        assert_eq!(lines, [(true, "ready".into()), (false, "partial".into())]);
+        .err()
+        .checked()?;
+        check_eq!(failure.kind, FailureKind::Cancelled);
+        check!(failure.output_incomplete);
+        check_eq!(failure.discarded_bytes, 0);
+        check_eq!(lines, [(true, "ready".into()), (false, "partial".into())]);
+        Ok(())
     }
-    #[test]
     /// Machine-stdout failure tails stay private while stderr remains available in the operation diagnostic.
-    fn failed_machine_report_retains_only_public_stderr_tail() {
+    ///
+    /// # Errors
+    /// Return an error if private data leaks or the public diagnostic is lost.
+    #[test]
+    fn failed_machine_report_retains_only_public_stderr_tail() -> Result<(), String> {
         let result = run_stream(
-            &cmd(),
+            &cmd()?,
             &[
                 "-I",
                 // Use only built-in sys/time. Site hooks would consume the child deadline.
@@ -526,132 +668,147 @@ mod tests {
                 "import sys,time; print('private-machine-report'); print('public-diagnostic',file=sys.stderr); \
                  time.sleep(30)",
             ],
-            &std::env::current_dir().unwrap(),
+            &current_dir().checked()?,
             Duration::from_secs(1),
-            65536,
+            PROBE_LIMIT,
             &mut |_, _| {},
         );
-        let mut operation = super::super::ProcessContext::default();
-        let message = operation.record_capture(result, true).unwrap_err();
-        assert!(message.contains("public-diagnostic"));
-        assert!(!message.contains("private-machine-report"));
-        assert!(operation.closure(0, 0).output_incomplete);
+        let mut operation = ProcessContext::default();
+        let message = operation.record_capture(result, true).err().checked()?;
+        check!(message.contains("public-diagnostic"));
+        check!(!message.contains("private-machine-report"));
+        check!(operation.closure(0, 0).output_incomplete);
+        Ok(())
     }
-    #[test]
     /// Deadline termination covers a spawned descendant as well as its direct parent.
-    fn deadline_closes_descendant_tree() {
-        let e = run(
-            &cmd(),
+    ///
+    /// # Errors
+    /// Return an error if the child exits normally or the deadline failure has a different cause.
+    #[test]
+    fn deadline_closes_descendant_tree() -> Result<(), String> {
+        let error = run(
+            &cmd()?,
             &[
                 "-I",
                 "-c",
                 "import subprocess,sys,time; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); \
                  time.sleep(30)",
             ],
-            &std::env::current_dir().unwrap(),
+            &current_dir().checked()?,
             Duration::from_millis(100),
-            65536,
+            PROBE_LIMIT,
         )
-        .unwrap_err();
-        assert_eq!(e.kind, FailureKind::Deadline);
+        .err()
+        .checked()?;
+        check_eq!(error.kind, FailureKind::Deadline);
+        Ok(())
     }
-    #[test]
+    /// Return a non-inheritable process-query handle for a test descendant's `pid`.
+    ///
+    /// # Errors
+    /// Return the Win32 failure if no such process can be observed.
+    ///
+    /// Keep the same process handle across the forced termination. See
+    /// [`descendant_is_observed_and_joined`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+    fn observe(pid: u32) -> io::Result<OwnedHandle> {
+        // SAFETY: OpenProcess accepts a numeric PID. Request only limited query
+        // access, with inheritance disabled. No pointers are passed.
+        let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0_i32, pid) };
+        if raw.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: a successful OpenProcess supplies a fresh, owned, non-null handle
+        // that is valid for CloseHandle. Transfer its sole ownership to Rust.
+        Ok(unsafe { OwnedHandle::from_raw_handle(raw) })
+    }
+
+    /// Return the raw exit status from a live query `handle`.
+    ///
+    /// # Errors
+    /// Return the last system error on a failed status query.
+    ///
+    /// The sleeping Python child changes from active to exited. See
+    /// [`descendant_is_observed_and_joined`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+    fn exit_code(handle: &OwnedHandle) -> io::Result<u32> {
+        let mut code = 0;
+        // SAFETY: observe requested PROCESS_QUERY_LIMITED_INFORMATION. The borrow keeps
+        // the handle open while the synchronous call initializes its DWORD output.
+        if unsafe { GetExitCodeProcess(handle.as_raw_handle(), &raw mut code) } == 0_i32 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(code)
+    }
+
     /// A descendant observed alive before output overflow is no longer active when the runner returns.
-    fn descendant_is_observed_and_joined() {
-        use windows_sys::Win32::System::Threading::{
-            GetExitCodeProcess,
-            OpenProcess,
-            PROCESS_QUERY_LIMITED_INFORMATION,
-        };
-        /// Optional owned process-query handle retained across forced tree termination.
-        struct Handle(
-            /// Null before observation, otherwise the process handle to close.
-            HANDLE,
-        );
-        impl Drop for Handle {
-            /// Closes an observed non-null process handle once.
-            fn drop(&mut self) {
-                if !self.0.is_null() {
-                    // SAFETY: this test owns the observed, non-null query handle.
-                    assert_ne!(unsafe { CloseHandle(self.0) }, 0);
-                }
-            }
-        }
-        let marker = std::env::temp_dir().join(format!(
-            "studio-probe-ready-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        /// Test-owned acknowledgment marker removed on every scope exit.
-        struct Marker(
-            /// Exact temporary marker pathname; never a recursive cleanup target.
-            std::path::PathBuf,
-        );
-        impl Drop for Marker {
-            /// Best-effort removes only this test's marker file.
-            fn drop(&mut self) {
-                if let Err(error) = std::fs::remove_file(&self.0) {
-                    assert_eq!(error.kind(), io::ErrorKind::NotFound, "marker cleanup: {error}");
-                }
-            }
-        }
-        let _marker = Marker(marker.clone());
+    ///
+    /// # Errors
+    /// Return a failed live query, missing quota failure, surviving process or fixture cleanup failure.
+    #[test]
+    fn descendant_is_observed_and_joined() -> Result<(), String> {
+        let marker = marker_path("probe-ready")?;
         // The parent waits for our live-process observation before triggering the
         // pipe failure. Python startup time is not the cleanup assertion's clock.
         let script = "import subprocess,sys,time,pathlib\np=subprocess.Popen([sys.executable,'-I','-c','import time; \
                       time.sleep(30)'])\nprint(p.pid,flush=True)\nwhile not pathlib.Path(sys.argv[1]).exists(): \
                       time.sleep(0.005)\nprint('x'*100000,flush=True)\ntime.sleep(30)";
-        let mut handle = Handle(null_mut());
-        let mut observed_live = false;
-        let mut acknowledged = false;
-        let error = run_stream(
-            &cmd(),
-            &["-I", "-u", "-c", script, marker.to_str().unwrap()],
-            &std::env::current_dir().unwrap(),
+        let mut witness = None;
+        let result = run_stream(
+            &cmd()?,
+            &["-I", "-u", "-c", script, marker.to_str().checked()?],
+            &current_dir().checked()?,
             Duration::from_secs(10),
             1024,
             &mut |stderr, text| {
                 if !stderr
-                    && handle.0.is_null()
+                    && witness.is_none()
                     && let Ok(pid) = text.parse::<u32>()
                 {
-                    handle.0 = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-                    if !handle.0.is_null() {
-                        let mut code = 0;
-                        observed_live = unsafe { GetExitCodeProcess(handle.0, &mut code) } != 0 && code == 259;
-                    }
-                    acknowledged = std::fs::write(&marker, b"observed").is_ok();
+                    let live = observe(pid).and_then(|handle| {
+                        let status = exit_code(&handle)?;
+                        Ok((handle, status))
+                    });
+                    witness = Some((live, File::create_new(&marker)));
                 }
             },
-        )
-        .unwrap_err();
-        assert_eq!(error.kind, FailureKind::OutputLimit);
-        assert!(error.output_incomplete);
-        assert!(error.discarded_bytes > 0);
-        assert!(
-            acknowledged && observed_live,
-            "descendant must be observed alive before inducing pipe failure"
         );
-        let mut code = 259;
-        let success = unsafe { GetExitCodeProcess(handle.0, &mut code) };
-        assert_ne!(success, 0);
-        assert_ne!(code, 259, "descendant remains active after runner returned");
+        let (observed, created) = witness.checked()?;
+        drop(created.checked()?);
+        remove_file(marker).checked()?;
+        let (handle, status) = observed.checked()?;
+        let after = exit_code(&handle);
+        // SAFETY: relinquish the single OwnedHandle only after the final query,
+        // closing the process handle exactly once and checking success.
+        let closed = unsafe { CloseHandle(handle.into_raw_handle()) };
+        check!(closed != 0_i32, "query handle must close successfully");
+        // This Python program sleeps and never exits with STILL_ACTIVE (259).
+        check_eq!(status, 259, "descendant was not live at the barrier");
+        check!(
+            after.checked()? != 259,
+            "descendant remains active after runner returned"
+        );
+        let error = result.err().checked()?;
+        check_eq!(error.kind, FailureKind::OutputLimit);
+        check!(error.output_incomplete);
+        check!(error.discarded_bytes > 0);
+        Ok(())
     }
-    #[test]
     /// Output exceeding the per-stream quota terminates the owned job and marks capture incomplete.
-    fn excessive_output_is_rejected() {
-        let e = run(
-            &cmd(),
+    ///
+    /// # Errors
+    /// Return an error if the quota or incomplete-output evidence is lost.
+    #[test]
+    fn excessive_output_is_rejected() -> Result<(), String> {
+        let error = run(
+            &cmd()?,
             &["-I", "-c", "print('x'*100000)"],
-            &std::env::current_dir().unwrap(),
+            &current_dir().checked()?,
             Duration::from_secs(3),
             1024,
         )
-        .unwrap_err();
-        assert_eq!(e.kind, FailureKind::OutputLimit);
-        assert!(e.output_incomplete);
+        .err()
+        .checked()?;
+        check_eq!(error.kind, FailureKind::OutputLimit);
+        check!(error.output_incomplete);
+        Ok(())
     }
 }

@@ -19,3 +19,15 @@ mod process;
 pub mod relay;
 pub mod server;
 mod terminal;
+
+/// Return `2 * N` lowercase hex characters from `N` OS entropy bytes.
+/// Callers store only the resulting session, capability or correlation token.
+///
+/// # Errors
+/// Return the OS error on failed entropy collection, without issuing any token.
+fn random_hex<const N: usize>() -> Result<String, String> {
+    use dashboard_config_tools::hex_bytes;
+    let mut bytes = [0_u8; N];
+    getrandom::fill(&mut bytes).map_err(|error| format!("OS entropy unavailable: {error}"))?;
+    Ok(hex_bytes(&bytes))
+}

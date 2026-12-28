@@ -55,6 +55,9 @@ impl Artifact {
     ///
     /// # Errors
     /// Report failed checks or missing authority. No device action occurs.
+    ///
+    /// Downloadable bytes alone do not provide a native lease. See
+    /// [`artifact_download_requires_capability_and_uses_retained_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
     pub(super) fn verify_lease(&self) -> Result<&ArtifactLease, String> {
         self.check_lease()?;
         self.lease
@@ -68,6 +71,9 @@ impl Artifact {
     /// # Errors
     ///
     /// Reject a missing lease, inaccessible input, changed digest or absent verification ranges.
+    ///
+    /// A download-only artifact lacks authority to flash. See
+    /// [`artifact_download_requires_capability_and_uses_retained_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
     pub(super) fn check_lease(&self) -> Result<(), String> {
         let lease = self.lease.as_deref().ok_or("Artifact has no retained native lease")?;
         lease.frozen.verify()?;
@@ -96,6 +102,10 @@ pub(super) struct Converter {
     /// Lowercase SHA-256 of the bounded executable bytes.
     hash: String,
 }
+impl Converter {
+    /// Return the canonical executable path protected by this converter's file and directory handles.
+    pub(super) fn path(&self) -> &Path { &self.path }
+}
 /// Validation stdout may be a machine report; stderr is always observable.
 ///
 /// Runs `tool` with `args` in `cwd` under owned `process` cancellation/output limits.
@@ -104,6 +114,9 @@ pub(super) struct Converter {
 ///
 /// # Errors
 /// Return process setup, cancellation and timeout failures.
+///
+/// Exit 9 relays stderr but keeps machine stdout private. See
+/// [`failed_validator_streams_stderr_but_preserves_machine_stdout_privately`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/artifacts.rs).
 fn run_validation_tool(
     process: &mut ProcessContext,
     tool: &Path,
@@ -325,6 +338,9 @@ fn summary_for(
 ///
 /// # Errors
 /// Reject missing, malformed, empty or excessive ranges or addresses outside the image.
+///
+/// An end address one byte into settings is rejected. See
+/// [`range_boundaries_preserve_settings`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/artifacts.rs).
 fn ranges(report: &Value) -> Result<Vec<(u32, u32)>, String> {
     let entries = report
         .pointer("/program_image/verification_ranges")
@@ -355,6 +371,9 @@ fn ranges(report: &Value) -> Result<Vec<(u32, u32)>, String> {
 ///
 /// # Errors
 /// Reject a missing or inconsistent qualification marker.
+///
+/// A missing qualification marker blocks publication. See
+/// [`only_explicit_practical_receipts_are_admitted`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/artifacts.rs).
 fn validate_qualification(report: &Value) -> Result<(), String> {
     if report.get("schema_version").and_then(Value::as_u64) != Some(2)
         || report.get("scope").and_then(Value::as_str) != Some("practical_software_artifact")
@@ -379,7 +398,7 @@ mod qualification_tests {
     /// Closed settings boundary, reserved-sector intrusion and touching intervals.
     ///
     /// # Errors
-    /// Report a mismatch in accepted addresses or range rejection.
+    /// Return an error if valid endpoints change or an invalid range is admitted.
     #[test]
     fn range_boundaries_preserve_settings() -> Result<(), String> {
         let low = 0x1000_0000_u32;
@@ -403,7 +422,7 @@ mod qualification_tests {
     /// Every qualification field is required and incompatible/overclaiming receipts are rejected.
     ///
     /// # Errors
-    /// Report a failed operation or a violated assertion with its location.
+    /// Return an error for a rejected practical receipt or an accepted overclaim.
     fn only_explicit_practical_receipts_are_admitted() -> Result<(), String> {
         let valid = json!({"schema_version":2_u8,"scope":"practical_software_artifact",
             "image_gate":"practical","complete_instruction_proof":false,
@@ -450,7 +469,7 @@ mod diagnostic_tests {
     /// Failed validators expose stderr while their report stdout stays available only in captured output.
     ///
     /// # Errors
-    /// Report a failed operation or a violated assertion with its location.
+    /// Return a process error or unexpected machine-output disclosure.
     fn failed_validator_streams_stderr_but_preserves_machine_stdout_privately() -> Result<(), String> {
         let cmd = python_executable().checked()?;
         let cwd = current_dir().checked()?;

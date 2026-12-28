@@ -1,14 +1,53 @@
-//! Descriptor-only BOOTSEL discovery. Never opens a PICOBOOT interface or runs picotool.
+//! Descriptor-only BOOTSEL discovery using [nusb](https://docs.rs/nusb/latest/nusb/struct.DeviceInfo.html).
+//!
+//! A descriptor can be missing or ambiguous. No PICOBOOT interface is opened.
+//! The fixed child process can enumerate visible USB devices and write one report.
+//! Its returned IDs expire with the current helper scan.
+use std::env::current_exe;
+use std::io::{self, Write as _};
 use std::path::Path;
 
-use dashboard_helper_protocol::*;
-/// Returns nonempty control-free descriptor `s` within `N` UTF-8 bytes, or `None` for absent/invalid/oversized text.
-fn text<const N: usize>(s: Option<&str>) -> Option<Text<N>> {
-    s.filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
-        .and_then(|s| Text::new(s).ok())
+use dashboard_helper_protocol::{
+    BoundedVec,
+    DeviceCapacity,
+    DeviceCapacityState,
+    DeviceId,
+    DeviceScanReport,
+    DeviceStatus,
+    DeviceSummary,
+    SessionId,
+    Sha256,
+    Text,
+    Wire as _,
+    decode,
+    encode,
+    serial_supported,
+};
+use nusb::{DeviceInfo, MaybeFuture as _, list_devices};
+
+use super::build_input::identity;
+use super::diagnostics::summary;
+use super::process::ProcessContext;
+use super::random_hex;
+
+/// Return the capacity observation before explicit board confirmation.
+pub(super) const fn descriptor_only() -> DeviceCapacity {
+    DeviceCapacity {
+        state: DeviceCapacityState::Unverified,
+        bytes: None,
+        provenance: None,
+    }
 }
-/// Returns an incomplete empty descriptor report for `session` with bounded diagnostic `reason`.
-/// No absence-of-device or capacity conclusion follows from this failure report.
+
+/// Return the nonempty, control-free `descriptor` within `N` UTF-8 bytes.
+/// Missing, oversized and control-bearing values are never truncated into selectors.
+fn text<const N: usize>(descriptor: Option<&str>) -> Option<Text<N>> {
+    let value = descriptor.filter(|input| !input.is_empty() && !input.chars().any(char::is_control))?;
+    Text::new(value).ok()
+}
+
+/// Return an incomplete report for `session` with a bounded `reason`.
+/// Neither device absence nor capacity follows from an incomplete result.
 pub(super) fn empty(
     session: SessionId,
     reason: &str,
@@ -17,100 +56,122 @@ pub(super) fn empty(
         schema_version: 1,
         session_id: session,
         complete: false,
-        reason: super::diagnostics::summary(reason),
-        devices: BoundedVec::new(vec![]).unwrap(),
+        reason: summary(reason),
+        devices: BoundedVec::default(),
     }
 }
-/// Returns a fresh 128-bit lowercase-hex selection identity, or OS entropy/protocol validation error.
-/// This ephemeral ID is not a USB serial, chip identity or proof of continued attachment.
-fn id() -> Result<DeviceId, String> {
-    let mut bytes = [0; 16];
-    getrandom::fill(&mut bytes).map_err(|_| "OS entropy unavailable")?;
-    DeviceId::new(bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()).map_err(|e| e.to_string())
-}
-/// Marks duplicate-serial `devices` Ambiguous and absent/non-ASCII/option-like serials Unsupported.
-/// Caller has removed control-bearing text; uniquely selectable descriptors remain DescriptorOnly without hardware
-/// qualification.
+
+/// Return a random 128-bit selection token for one scan. This is separate from the USB serial.
+///
+/// # Errors
+/// Return the OS randomness failure or an encoding error before publishing a device.
+fn id() -> Result<DeviceId, String> { DeviceId::new(random_hex::<16>()?).map_err(|error| error.to_string()) }
+
+/// Mark duplicate serials in `devices` ambiguous and unusable serials unsupported.
+///
+/// Examine both halves of the bounded list without cloning serials. Update
+/// status and reason only, preserving descriptor bytes, order and capacity.
 fn qualify(devices: &mut [DeviceSummary]) {
-    for i in 0..devices.len() {
-        let serial = devices[i].serial.as_ref().map(|s| s.as_str());
-        let ambiguous = serial.is_some_and(|s| {
-            devices
+    for index in 0..devices.len() {
+        let (before, tail) = devices.split_at_mut(index);
+        let Some((device, after)) = tail.split_first_mut() else {
+            break;
+        };
+        let ambiguous = device.serial.is_some()
+            && before
                 .iter()
-                .enumerate()
-                .any(|(j, d)| i != j && d.serial.as_ref().is_some_and(|v| v.as_str() == s))
-        });
+                .chain(after.iter())
+                .any(|other| other.serial == device.serial);
         if ambiguous {
-            devices[i].status = DeviceStatus::Ambiguous;
-            devices[i].reason = Text::new("Duplicate descriptor serial; device identity is ambiguous").unwrap();
-        } else if serial.is_none_or(|s| !s.is_ascii() || s.starts_with('-')) {
-            devices[i].status = DeviceStatus::Unsupported;
-            devices[i].reason =
-                Text::new("Missing or unsupported descriptor serial; no device command is authorized").unwrap();
+            device.status = DeviceStatus::Ambiguous;
+            device.reason = summary("Duplicate descriptor serial; device identity is ambiguous");
+            continue;
+        }
+        if !device.serial.as_deref().is_some_and(serial_supported) {
+            device.status = DeviceStatus::Unsupported;
+            device.reason = summary("Missing or unsupported descriptor serial; no device command is authorized");
         }
     }
 }
-/// Returns SHA-256 over length-prefixed bounded descriptor/topology identity from `d`, including Windows
-/// instance/location data. Oversized fields/location count return an error; descriptor identity can change on
-/// reattachment and does not measure flash.
-fn descriptor_digest(d: &nusb::DeviceInfo) -> Result<Sha256, String> {
+
+/// Append `value` with a little-endian u32 byte count to the canonical `bytes` sequence.
+///
+/// # Errors
+/// Return an error above `maximum` bytes or outside u32 before modifying `bytes`.
+fn field(
+    bytes: &mut Vec<u8>,
+    value: &[u8],
+    maximum: usize,
+) -> Result<(), String> {
+    if value.len() > maximum {
+        return Err("Descriptor identity bound".into());
+    }
+    let length = u32::try_from(value.len()).map_err(|error| format!("Descriptor length overflow: {error}"))?;
+    bytes.extend_from_slice(&length.to_le_bytes());
+    bytes.extend_from_slice(value);
+    Ok(())
+}
+
+/// Return the length-prefixed descriptor and topology digest for `device`.
+///
+/// Windows includes raw UTF-16LE instance and location data. Reattachment
+/// can change that evidence. The address and port are observations only.
+///
+/// # Errors
+/// Reject oversized fields, more than eight location paths or an invalid digest.
+fn descriptor_digest(device: &DeviceInfo) -> Result<Sha256, String> {
     let mut bytes = Vec::new();
-    let mut add = |value: &[u8], maximum: usize| -> Result<(), String> {
-        if value.len() > maximum {
-            return Err("Descriptor identity bound".into());
-        }
-        bytes.extend_from_slice(&(value.len() as u32).to_le_bytes());
-        bytes.extend_from_slice(value);
-        Ok(())
-    };
-    add(&d.vendor_id().to_le_bytes(), 2)?;
-    add(&d.product_id().to_le_bytes(), 2)?;
-    add(d.serial_number().unwrap_or("").as_bytes(), 126)?;
-    add(d.bus_id().as_bytes(), 1024)?;
-    add(d.port_chain(), 16)?;
-    add(&[d.device_address()], 1)?;
+    field(&mut bytes, &device.vendor_id().to_le_bytes(), 2)?;
+    field(&mut bytes, &device.product_id().to_le_bytes(), 2)?;
+    field(&mut bytes, device.serial_number().unwrap_or("").as_bytes(), 126)?;
+    field(&mut bytes, device.bus_id().as_bytes(), 1024)?;
+    field(&mut bytes, device.port_chain(), 16)?;
+    field(&mut bytes, &[device.device_address()], 1)?;
     #[cfg(windows)]
     {
-        use std::os::windows::ffi::OsStrExt;
-        for (value, max) in [(d.instance_id(), 400), (d.parent_instance_id(), 400)] {
+        use std::os::windows::ffi::OsStrExt as _;
+        for value in [device.instance_id(), device.parent_instance_id()] {
+            // Include one excess code unit so a long field can never alias its prefix.
             let raw = value
                 .encode_wide()
-                .take(max / 2 + 1)
+                .take(201)
                 .flat_map(u16::to_le_bytes)
                 .collect::<Vec<_>>();
-            add(&raw, max)?;
+            field(&mut bytes, &raw, 400)?;
         }
-        if d.location_paths().len() > 8 {
+        if device.location_paths().len() > 8 {
             return Err("Device location count bound".into());
         }
-        for value in d.location_paths() {
+        for value in device.location_paths() {
             let raw = value
                 .encode_wide()
                 .take(1025)
                 .flat_map(u16::to_le_bytes)
                 .collect::<Vec<_>>();
-            add(&raw, 2048)?;
+            field(&mut bytes, &raw, 2048)?;
         }
     }
-    Sha256::new(super::build_input::digest(&bytes)).map_err(|e| e.to_string())
+    identity(&bytes)
 }
-/// Returns up to 16 RP2350 BOOTSEL VID/PID observations using blocking nusb descriptor enumeration.
-/// More matches return an incomplete empty report; enumeration/entropy/identity/schema errors return `Err`.
-/// No PICOBOOT interface is opened. Completeness covers returned library observations, not continuous attachment
-/// or an assertion that the OS/library exposed every physical device. Caller runs this in an owned child for timeout
-/// control.
+
+/// Return up to 16 RP2350 BOOTSEL descriptor observations in discovery order.
+///
+/// The fixed child owns this blocking operation. A seventeenth candidate
+/// yields an incomplete empty report. OS visibility can itself be incomplete.
+///
+/// # Errors
+/// Return failure on enumeration, identity or protocol validation errors.
 fn enumerate() -> Result<DeviceScanReport, String> {
-    use nusb::MaybeFuture;
     let mut report = empty(
-        SessionId::new("0".repeat(32)).unwrap(),
+        SessionId::new("0".repeat(32)).map_err(|error| error.to_string())?,
         "Descriptor observation only; capacity, model, security and partition state are unverified",
     );
     let mut devices = Vec::new();
-    for d in nusb::list_devices()
+    for device in list_devices()
         .wait()
-        .map_err(|e| format!("Descriptor enumeration failed: {e}"))?
+        .map_err(|error| format!("Descriptor enumeration failed: {error}"))?
     {
-        if d.vendor_id() != 0x2E8A || d.product_id() != 0x000F {
+        if device.vendor_id() != 0x2E8A || device.product_id() != 0x000F {
             continue;
         }
         if devices.len() == 16 {
@@ -121,125 +182,194 @@ fn enumerate() -> Result<DeviceScanReport, String> {
         }
         devices.push(DeviceSummary {
             device_id: id()?,
-            descriptor_sha256: descriptor_digest(&d)?,
-            vid: d.vendor_id(),
-            pid: d.product_id(),
-            serial: text(d.serial_number()),
-            product: text(d.product_string()),
+            descriptor_sha256: descriptor_digest(&device)?,
+            vid: device.vendor_id(),
+            pid: device.product_id(),
+            serial: text(device.serial_number()),
+            product: text(device.product_string()),
             status: DeviceStatus::DescriptorOnly,
-            reason: Text::new("BOOTSEL VID/PID observed; descriptor identity only, not confirmed Pico 2 W hardware")
-                .unwrap(),
-            capacity: DeviceCapacity {
-                state: DeviceCapacityState::Unverified,
-                bytes: None,
-                provenance: None,
-            },
+            reason: summary("BOOTSEL VID/PID observed; descriptor identity only, not confirmed Pico 2 W hardware"),
+            capacity: descriptor_only(),
             flash_ready: false,
         });
     }
     qualify(&mut devices);
     report.complete = true;
-    report.devices = BoundedVec::new(devices).map_err(|e| e.to_string())?;
-    report.validate().map_err(|e| e.to_string())?;
+    report.devices = BoundedVec::new(devices).map_err(|error| error.to_string())?;
+    report.validate().map_err(|error| error.to_string())?;
     Ok(report)
 }
-/// Fixed child entrypoint is isolated because nusb's Windows enumeration is blocking.
-/// Returns exit 0 only after encoding/writing a descriptor report to stdout; otherwise emits a generic stderr failure
-/// and returns 1.
+
+/// Enumerate in a supervised child and write the encoded report to stdout.
+///
+/// Return exit code zero only after a complete write. Enumeration, encoding
+/// and output failures return one. The parent must still check the report's
+/// completeness and selection policy.
+///
+/// # Examples
+///
+/// Run only inside the supervised Windows helper. This operation queries USB
+/// descriptors and writes a machine report to process stdout.
+///
+/// ```no_run
+/// use studio_helper::devices::enumerate_child;
+/// let status = enumerate_child();
+/// assert_eq!(status, 0_i32, "descriptor report was written");
+/// ```
+#[inline]
+#[must_use = "exit the dedicated child with this status"]
 pub fn enumerate_child() -> i32 {
-    match enumerate().and_then(|r| encode(&r).map_err(|e| e.to_string())) {
-        Ok(bytes) => {
-            use std::io::Write;
-            if std::io::stdout().write_all(&bytes).is_ok() {
-                0
-            } else {
+    let result = enumerate().and_then(|report| encode(&report).map_err(|error| error.to_string()));
+    let Ok(bytes) = result else {
+        return match writeln!(
+            io::stderr().lock(),
+            "Descriptor enumeration failed; no devices admitted"
+        ) {
+            Ok(()) => 1,
+            Err(error) => {
+                super::terminal::event(true, "descriptor", &error.to_string());
                 1
             }
-        }
-        Err(_) => {
-            eprintln!("Descriptor enumeration failed; no devices admitted");
-            1
-        }
-    }
+        };
+    };
+    let mut stdout = io::stdout().lock();
+    i32::from(stdout.write_all(&bytes).and_then(|()| stdout.flush()).is_err())
 }
-/// Returns a descriptor report bound to `session`, running this executable's fixed child mode in `repo` under
-/// `process`. Child/timeout/cancellation/schema failures become bounded incomplete reports; decoded raw output
-/// preserves exact wire values. This scan never runs picotool, measures capacity or authorizes a device command.
+
+/// Return an observation bound to `session` from the fixed descriptor child in `repo`.
+///
+/// `process` owns the deadline, cancellation and pipe cleanup. Child and
+/// decoding failures return incomplete reports. No picotool command is run.
 pub(super) fn scan(
-    process: &mut super::process::ProcessContext,
+    process: &mut ProcessContext,
     repo: &Path,
     session: SessionId,
 ) -> DeviceScanReport {
-    let result = std::env::current_exe()
-        .map_err(|e| e.to_string())
+    let result = current_exe()
+        .map_err(|error| error.to_string())
         .and_then(|exe| process.run(&exe, &["--internal-device-descriptors"], repo))
-        .and_then(|o| {
-            if o.code != Some(0) {
-                return Err(format!("Descriptor child exited {:?}: {}", o.code, o.stderr));
+        .and_then(|output| {
+            if output.code != Some(0_i32) || !output.raw_stderr.is_empty() {
+                return Err(format!("Descriptor child exited {:?}: {}", output.code, output.stderr));
             }
-            decode::<DeviceScanReport>(&o.raw_stdout).map_err(|e| format!("Invalid descriptor report: {e}"))
+            decode::<DeviceScanReport>(&output.raw_stdout)
+                .map_err(|error| format!("Invalid descriptor report: {error}"))
         });
     match result {
         Ok(mut report) => {
             report.session_id = session;
             report
         }
-        Err(e) => empty(session, &format!("Descriptor scan failed: {e}")),
+        Err(error) => empty(session, &format!("Descriptor scan failed: {error}")),
     }
 }
+
 #[cfg(test)]
 mod tests {
-    //! Descriptor filtering, ambiguous selection and bounded failure-text regressions.
-    use super::*;
+    //! Pure selector, byte-order and bounded failure regressions without USB I/O.
+    use dashboard_helper_protocol::{DeviceStatus, DeviceSummary, SessionId, Sha256, Text, Wire as _};
+
+    use super::{descriptor_only, empty, field, id, qualify, serial_supported, text};
+    use crate::fixture_checks::{Checked as _, check, check_eq};
+
+    /// Keep a failure readable, bounded to 512 bytes and explicitly incomplete.
+    ///
+    /// # Errors
+    /// Return an error for invalid session, damaged Unicode, overrun or a wire mismatch.
     #[test]
-    /// Long multibyte error text is bounded safely while preserving an explicit incomplete report.
-    fn failure_reason_accepts_long_unicode_without_panicking() {
-        for value in ["é", "界", "😀"] {
+    fn failure_reason_accepts_long_unicode_without_panicking() -> Result<(), String> {
+        for value in ["\u{e9}", "\u{754c}", "\u{1f600}"] {
             let report = empty(
-                SessionId::new("0".repeat(32)).unwrap(),
+                SessionId::new("0".repeat(32)).checked()?,
                 &format!("Descriptor scan failed: {}", value.repeat(350)),
             );
-            assert!(!report.complete);
-            assert!(report.reason.as_str().len() <= 512);
-            assert!(report.reason.as_str().starts_with("Descriptor scan failed: "));
-            assert!(report.reason.as_str().ends_with("..."));
-            report.validate().unwrap();
+            check!(!report.complete);
+            check!(report.reason.as_str().len() <= 512);
+            check!(report.reason.as_str().starts_with("Descriptor scan failed: "));
+            check!(report.reason.as_str().ends_with("..."));
+            report.validate().checked()?;
         }
+        Ok(())
     }
-    /// Returns an unqualified BOOTSEL fixture with filtered optional `serial` and fresh selection identity.
-    fn device(serial: Option<&str>) -> DeviceSummary {
-        DeviceSummary {
-            device_id: id().unwrap(),
-            descriptor_sha256: Sha256::new("1".repeat(64)).unwrap(),
+
+    /// Return an unqualified BOOTSEL fixture with optional filtered `serial`.
+    ///
+    /// # Errors
+    /// Return an error for OS entropy or schema failures without fabricating a selector.
+    fn device(serial: Option<&str>) -> Result<DeviceSummary, String> {
+        Ok(DeviceSummary {
+            device_id: id()?,
+            descriptor_sha256: Sha256::new("1".repeat(64)).checked()?,
             vid: 0x2E8A,
-            pid: 0xF,
+            pid: 0x000F,
             serial: text(serial),
             product: None,
             status: DeviceStatus::DescriptorOnly,
-            reason: Text::new("descriptor").unwrap(),
-            capacity: DeviceCapacity {
-                state: DeviceCapacityState::Unverified,
-                bytes: None,
-                provenance: None,
-            },
+            reason: Text::new("descriptor").checked()?,
+            capacity: descriptor_only(),
             flash_ready: false,
-        }
+        })
     }
+
+    /// Duplicates at either end stay ambiguous even beside invalid serials.
+    ///
+    /// # Errors
+    /// Return an error for a fixture failure or a change to selection and capacity semantics.
     #[test]
-    /// Duplicate and missing serials remain unselectable with no invented capacity or readiness.
-    fn missing_and_duplicate_serials_remain_unqualified() {
-        let mut devices = vec![device(Some("same")), device(Some("same")), device(None)];
+    fn missing_and_duplicate_serials_remain_unqualified() -> Result<(), String> {
+        let mut devices = [
+            device(Some("same"))?,
+            device(Some("same"))?,
+            device(None)?,
+            device(Some("valid"))?,
+            device(Some("same"))?,
+            device(Some("-x"))?,
+        ];
         qualify(&mut devices);
-        assert_eq!(devices[0].status, DeviceStatus::Ambiguous);
-        assert_eq!(devices[1].status, DeviceStatus::Ambiguous);
-        assert_eq!(devices[2].status, DeviceStatus::Unsupported);
-        assert!(devices.iter().all(|d| !d.flash_ready && d.capacity.bytes.is_none()));
+        let [first, second, missing, unique, last, option] = devices.each_ref();
+        for duplicate in [first, second, last] {
+            check_eq!(duplicate.status, DeviceStatus::Ambiguous);
+        }
+        for unsupported in [missing, option] {
+            check_eq!(unsupported.status, DeviceStatus::Unsupported);
+        }
+        check_eq!(unique.status, DeviceStatus::DescriptorOnly);
+        check!(
+            devices
+                .iter()
+                .all(|entry| !entry.flash_ready && entry.capacity.bytes.is_none())
+        );
+        Ok(())
     }
+
+    /// Reject controls and oversize inputs without producing an altered identity.
+    ///
+    /// # Errors
+    /// Return an error for any filtered descriptor or selector that survived admission.
     #[test]
-    /// Control-bearing and oversized descriptor strings are omitted instead of rendered or truncated into new
-    /// identities.
-    fn descriptor_controls_and_oversize_are_not_displayed() {
-        assert!(text::<126>(Some("bad\nserial")).is_none());
-        assert!(text::<126>(Some(&"a".repeat(127))).is_none());
+    fn descriptor_controls_and_oversize_are_not_displayed() -> Result<(), String> {
+        check!(text::<126>(Some("bad\nserial")).is_none());
+        check!(text::<126>(Some(&"a".repeat(127))).is_none());
+        for selector in ["", "-x", "bad\nserial", "\u{e9}"] {
+            check!(!serial_supported(selector));
+        }
+        Ok(())
+    }
+
+    /// Check exact little-endian counts, including the zero-length sentinel.
+    ///
+    /// # Errors
+    /// Return an error for altered wire bytes or partial append on failure.
+    #[test]
+    fn descriptor_lengths_are_lossless() -> Result<(), String> {
+        let mut bytes = Vec::new();
+        field(&mut bytes, &[], 0)?;
+        field(&mut bytes, b"ab", 2)?;
+        check_eq!(
+            field(&mut bytes, b"abc", 2),
+            Err("Descriptor identity bound".to_owned())
+        );
+        check_eq!(bytes, [0, 0, 0, 0, 2, 0, 0, 0, b'a', b'b']);
+        Ok(())
     }
 }
