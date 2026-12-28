@@ -536,8 +536,12 @@ def _december_configuration_frames(
     require(shared == _SHARED_DEBUG_FRAMES.keys(), "missing shared config formatter")
     owners = "".join(primitive_owners.get(tag, "?") for tag in "bhtu")
     batch = _benchmark_linked(functions)
+    profile = "ble-bench" if backend == "ble-obd" and batch is not None else backend
+    shared_bench = profile == "ble-bench" and owners == "drdd"
     if context is not None:
-        captured_backend, benchmark = context.dashboard_selection()
+        captured_backend, benchmark = context.dashboard_selection(
+            require_benchmark_flag=shared_bench
+        )
         require(
             captured_backend == backend, "captured features disagree with linked dashboard backend"
         )
@@ -550,12 +554,23 @@ def _december_configuration_frames(
                 (length, sizes.get(entry & ~1)) == (220, 48),
                 "changed or missing benchmark batch metadata",
             )
-    profile = "ble-bench" if backend == "ble-obd" and batch is not None else backend
     # Ordinary Linux BLE can retain the same four pico2 copies as a benchmark.
     # Require the paired build options to distinguish it from a lost batch.
     captured_ordinary = context is not None and profile == "ble-obd" and owners == "pppp"
+    # The Linux target-bench link can retain the ordinary drdd bodies. Admit
+    # that placement only for a paired BLE benchmark with a verified 220/48
+    # batch from the same Pico binary as the unique snapshot publisher.
+    captured_bench = False
+    if shared_bench and context is not None and batch is not None:
+        suffix = "5pico25tasks11acquisition16publish_snapshot"
+        publisher = batch.removesuffix("5pico29profiling" + _BATCH) + suffix
+        require(
+            [name for name in functions if suffix in name] == [publisher],
+            "benchmark and snapshot publisher differ",
+        )
+        captured_bench = True
     require(
-        owners in _REVIEWED_OWNERS[profile] or captured_ordinary,
+        owners in _REVIEWED_OWNERS[profile] or captured_ordinary or captured_bench,
         f"unreviewed or missing {profile} primitive formatters: {owners}",
     )
     require(debug == _DECEMBER_DEBUG, "unreviewed or missing config formatters for " + backend)

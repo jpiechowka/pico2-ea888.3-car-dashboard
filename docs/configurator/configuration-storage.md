@@ -49,7 +49,11 @@ checks the reviewed command and clock choices without consulting a different
 checkout. Both routes require a unique benchmark batch only for
 `target-bench`. A regular Linux BLE link can retain the same four
 application-owned formatters as a benchmark. Their names alone cannot
-establish the build mode.
+establish the build mode. The shared Linux `drdd` benchmark placement also
+requires the benchmark flag in the capture record or the corresponding
+validated matrix command. The linked batch and unique snapshot publisher
+must use the same Pico crate identity. See the [reproduction and negative
+checks](../validation/strict-nightly-2026-12-27.md#linux-benchmark-identity).
 
 The December checker verifies that configuration helpers, shared formatters
 and transport/benchmark markers have disjoint Thumb bodies in file-backed,

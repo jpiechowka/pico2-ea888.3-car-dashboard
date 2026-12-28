@@ -281,14 +281,20 @@ class SourceContext:
         """Resolve the dashboard backend from the captured build's effective features."""
         return self.dashboard_selection()[0]
 
-    def dashboard_selection(self) -> tuple[str, bool]:
-        """Resolve the transport and target-bench flag from one consistent build record."""
+    def dashboard_selection(self, *, require_benchmark_flag: bool = False) -> tuple[str, bool]:
+        """Resolve transport and benchmark evidence for the selected image family.
+
+        Legacy feature lists may omit the separate flag. A newly shared benchmark
+        layout requires it. Matrix records instead bind the full command and variant.
+        """
         options = object_fields(_json(self.build_options), "expected captured build options")
         if options.keys() & _MATRIX_FIELDS:
             names = _matrix_features(options, self.attempt)
         else:
             features = array_items(options.get("features"), "expected captured features")
             names = [string_value(feature, "invalid captured feature") for feature in features]
+            if require_benchmark_flag:
+                require("benchmark" in options, "missing captured benchmark flag")
         require(
             len(names) <= 16
             and all(re.fullmatch("[a-z0-9-]+", name) for name in names)

@@ -333,6 +333,70 @@ class StackBudget(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "unreviewed or missing ble-obd"):
                 configuration_frames(other, sizes, context=ordinary)
 
+    def test_paired_linux_benchmark_retains_trouble_host_byte_formatter(self) -> None:
+        """A drdd benchmark needs the captured mode, matching publisher and all frame evidence."""
+        functions, sizes = self.december_fixture()
+        profile = {n: row for n, row in functions.items() if "CsTarget_" not in n}
+        names = self.add_primitive_formatters(profile, sizes, "drdd")
+        publisher = "_RNvNtNtCsTest_5pico25tasks11acquisition16publish_snapshot"
+        marker = "_RNvNtNtCsTest_5pico29profiling12target_bench5batch"
+        other = publisher.replace("CsTest_", "CsOther_")
+        bench = profile | {publisher: (0x10001001, 130, 1), marker: (0x10002001, 220, 1)}
+        metadata = sizes | {0x10001000: 4192, 0x10002000: 48}
+
+        def captured(measured: bool) -> SourceContext:
+            features = ["ble-obd", "target-bench"] if measured else ["ble-obd"]
+            return make_source_context(
+                b"elf",
+                "bench-owners",
+                json.dumps({"features": features, "benchmark": measured}).encode(),
+                dict.fromkeys(SOURCE_PATHS, b"source"),
+            )
+
+        measured = captured(True)
+        self.assertEqual(configuration_frames(bench, metadata, context=measured), 5048)
+        feature_only = make_source_context(
+            b"elf",
+            "bench-owners",
+            b'{"features":["ble-obd","target-bench"]}',
+            dict.fromkeys(SOURCE_PATHS, b"source"),
+        )
+        with self.assertRaisesRegex(AssertionError, "benchmark"):
+            configuration_frames(bench, metadata, context=feature_only)
+        with self.assertRaisesRegex(AssertionError, "primitive formatters"):
+            configuration_frames(bench, metadata)
+        with self.assertRaisesRegex(AssertionError, "benchmark"):
+            configuration_frames(bench, metadata, context=captured(False))
+        with self.assertRaisesRegex(AssertionError, "benchmark"):
+            configuration_frames(profile, metadata, context=measured)
+        for tag in names:
+            address, length, section = profile[tag]
+            with self.subTest(tag=tag):
+                with self.assertRaisesRegex(AssertionError, "primitive formatters"):
+                    configuration_frames(
+                        {n: row for n, row in bench.items() if n != tag}, metadata, context=measured
+                    )
+                with self.assertRaisesRegex(AssertionError, "primitive formatter changed"):
+                    configuration_frames(
+                        bench | {tag: (address, length + 2, section)}, metadata, context=measured
+                    )
+                with self.assertRaisesRegex(AssertionError, "primitive formatter changed"):
+                    configuration_frames(
+                        bench,
+                        metadata | {address & ~1: metadata[address & ~1] + 4},
+                        context=measured,
+                    )
+        for invalid in (
+            {n: row for n, row in bench.items() if n != publisher},
+            profile | {marker: bench[marker], other: bench[publisher]},
+            bench | {other: (0x10003001, 130, 1)},
+            bench | {marker: (0x10002001, 222, 1)},
+        ):
+            with self.assertRaisesRegex(AssertionError, "benchmark"):
+                configuration_frames(invalid, metadata, context=measured)
+        with self.assertRaisesRegex(AssertionError, "benchmark"):
+            configuration_frames(bench, metadata | {0x10002000: 52}, context=measured)
+
     def test_december_owner_snapshot_is_unique_in_either_emitting_crate(self) -> None:
         """A linker may move the wrapper into pico2, but never drop or duplicate it."""
         functions, sizes = self.december_fixture()
@@ -509,6 +573,16 @@ class StackBudget(unittest.TestCase):
                 variant=variant,
             )
             self.assertEqual(selection(job), expected)
+            if expected == ("ble-obd", True):
+                # Matrix jobs have no duplicate benchmark field. Their matched
+                # release command and independent variant bind the feature.
+                receipt = make_source_context(
+                    b"elf",
+                    "matrix-1",
+                    json.dumps(job).encode(),
+                    dict.fromkeys(SOURCE_PATHS, b"source"),
+                )
+                self.assertEqual(receipt.dashboard_selection(require_benchmark_flag=True), expected)
             with self.assertRaises(AssertionError):
                 selection(job, "not-a-matrix-job")
             missing = {key: value for key, value in job.items() if key != "argv"}

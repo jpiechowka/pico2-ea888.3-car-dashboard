@@ -590,3 +590,36 @@ On the same Rust sources the native all-feature core passed 370 tests,
 in debug and release. Both host outline modes passed 919 each. Full
 workspace Clippy and public and private rustdoc still fail. The evidence
 above does not authorize a flash or qualify any live ECU channel.
+
+## Linux benchmark identity
+
+[Job 161545491055](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/actions/runs/52239498558/job/161545491055)
+rejected the `drdd` formatter placement in a BLE benchmark. Two Linux
+cross-links from the committed `a0b1641b` archive reproduced it, one at the
+runner's source and output paths. Their ELF hashes start with `51adb166d90a`
+and `96da68aba492`. The native Windows build selected `prpp`. In `drdd`
+the configuration crate supplies the Boolean, u16 and unit formatters,
+and Trouble supplies u8. Normalized Thumb instructions, direct callees,
+literals and frame sizes matched by formatter across fourteen links. The
+eight benchmark builds retained the same 220-byte batch and 48-byte frame.
+
+The [stack check](../../firmware/scripts/check_stack_budget.py) continues
+to reject an unpaired `drdd` benchmark. A captured feature list alone is
+insufficient. The separate Boolean must be true or the validated matrix
+arguments and variant must select the benchmark. The batch symbol must
+match the unique snapshot publisher's Pico crate identity. All previous
+owner sets, size checks and reserves remain in place.
+
+Comparing 3,072 owner substitutions per revision changed three results,
+each a paired `drdd` benchmark. The two reproductions rejected 248 altered
+cases in total, including missing Boolean evidence and mismatched publisher
+identities. Independent replays checked the actual matrix job and a
+matching capture recipe. The two images retained a 5,048 B configuration
+sum and 6,104 B boot bound. These local comparisons do not establish the
+identity of a hosted artifact.
+
+At `a0b1641b` the native verifier passed 28 of 31 prerequisites. The
+executed checks reported 3,516 distinct Clippy diagnostics and 502
+missing example locations. The remaining 49,485 jobs were unverified.
+The source inventory found no structural gaps among 25,077 items in 773
+files. This inventory does not establish example coverage or correctness.
