@@ -1,6 +1,7 @@
 //! Repository-pinned HAL/radio identities and reviewed overlay admission.
 //! Trust anchors live in source; manifest metadata cannot select a different release.
-use std::collections::BTreeMap;
+use alloc::collections::BTreeMap;
+use core::fmt::Write as _;
 use std::path::Path;
 
 use serde::Deserialize;
@@ -97,7 +98,7 @@ const HAL_PATCHES: [&str; 76] = [
 struct Backport {
     /// Forty lowercase hexadecimal commit characters.
     upstream_commit: String,
-    /// Embassy commit URL that must match upstream_commit exactly.
+    /// Embassy commit URL that must match `upstream_commit` exactly.
     upstream_url: String,
     /// Required nonempty description of the copied/backported behavior.
     scope: String,
@@ -111,7 +112,7 @@ struct Hal {
     /// Must equal embassy-rp; JSON key is crate.
     #[serde(rename = "crate")]
     name: String,
-    /// Must equal HAL_VERSION.
+    /// Must equal `HAL_VERSION`.
     version: String,
     /// Exact static.crates.io archive URL for the pinned name/version.
     url: String,
@@ -121,7 +122,7 @@ struct Hal {
     upstream_commit: String,
     /// Complete original upstream regular-file inventory, never rewritten by overlays.
     original_files_sha256: Hashes,
-    /// Reviewed replacement/addition hashes with keys constrained by HAL_PATCHES.
+    /// Reviewed replacement/addition hashes with keys constrained by `HAL_PATCHES`.
     patched_files_sha256: Hashes,
     /// Named backport explanations; each value's commit URL/hash syntax is checked.
     compatibility_backports: BTreeMap<String, Backport>,
@@ -133,7 +134,7 @@ struct Radio {
     /// cyw43, trouble-host or bt-hci according to the current check iteration; JSON key is crate.
     #[serde(rename = "crate")]
     name: String,
-    /// Exact version compiled into check_radio.
+    /// Exact version compiled into `check_radio`.
     version: String,
     /// Exact static.crates.io archive URL for that name/version.
     source: String,
@@ -181,7 +182,12 @@ struct BluetoothUpdate {
     bytes: u32,
 }
 /// Return success only when `firmware` matches pinned origins, extraction metadata and exact inventories.
-/// This validates the manifest, not file bytes; check_radio subsequently hashes the actual tree.
+///
+/// A 6164-byte extraction claim fails against the 6970-byte pin.
+/// See [`firmware_update_binds_exact_origin_extraction_and_overlay`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/src/manifests.rs).
+///
+/// # Errors
+/// Rejects drift in revision, inventory or extraction metadata. `check_radio` subsequently hashes the actual tree.
 fn validate_firmware_manifest(firmware: &Firmware) -> Result<(), String> {
     let update = &firmware.bluetooth_update;
     if firmware.repository != "https://github.com/embassy-rs/embassy"
@@ -219,6 +225,9 @@ fn validate_firmware_manifest(firmware: &Firmware) -> Result<(), String> {
 }
 /// Return the static.crates.io archive URL for trusted package `name` and `version` literals.
 /// Values are interpolated unchanged; this is not a general URL encoder or network operation.
+///
+/// Changing the archive URL to `other` rejects an otherwise pinned HAL release.
+/// See [`pinned_release_and_overlay_inventory_cannot_be_changed_by_the_manifest`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
 fn source_url(
     name: &str,
     version: &str,
@@ -226,10 +235,35 @@ fn source_url(
     format!("https://static.crates.io/crates/{name}/{name}-{version}.crate")
 }
 /// Verify the HAL manifest/tree below vendor `root`; optionally verify original crate `archive` too.
-/// Return inventory counts and whether the archive was supplied. Reject drift in pinned release,
-/// overlay paths, metadata syntax, source bytes or filesystem/resource contracts. Backport prose
-/// is not fetched or mechanically proven; original and patched bytes remain distinct evidence.
+///
+/// Return inventory counts and whether the archive was supplied.
+///
+/// # Errors
+/// Reject drift in pinned release, overlay paths, metadata syntax, source bytes or
+/// filesystem limits. Backport descriptions are checked for presence only.
 /// No network, extraction or writes occur; input files must remain unchanged during verification.
+///
+/// # Examples
+///
+/// ```
+/// use std::path::Path;
+///
+/// use dashboard_provenance::check_hal;
+///
+/// let vendor = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../firmware/vendor");
+/// let report = check_hal(&vendor, None);
+/// assert!(
+///     report.is_ok_and(|summary| summary.ends_with("archive=not supplied")),
+///     "tree check"
+/// );
+/// let wrong = vendor.join("embassy-rp-provenance.json");
+/// assert_eq!(
+///     check_hal(&vendor, Some(&wrong)),
+///     Err(String::from("archive checksum mismatch")),
+///     "verify requested archive"
+/// );
+/// ```
+#[inline]
 pub fn check_hal(
     root: &Path,
     archive: Option<&Path>,
@@ -255,7 +289,7 @@ pub fn check_hal(
             || !backport
                 .upstream_commit
                 .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
             || backport.upstream_url
                 != format!(
                     "https://github.com/embassy-rs/embassy/commit/{}",
@@ -265,7 +299,7 @@ pub fn check_hal(
         {
             return Err("invalid backport metadata".into());
         }
-        if let Some(hash) = &backport.fragment_sha256 {
+        if let Some(hash) = backport.fragment_sha256.as_ref() {
             crate::valid_hash(hash)?;
         }
     }
@@ -278,9 +312,13 @@ pub fn check_hal(
         // remain inventoried source, not ignored build output.
         true,
     )?;
-    if let Some(archive) = archive {
-        let maps=serde_json::to_vec(&serde_json::json!({"original":manifest.original_files_sha256.0,"modified":manifest.patched_files_sha256.0})).map_err(|e| e.to_string())?;
-        verify_archive(archive, &format!("embassy-rp-{HAL_VERSION}"), HAL_HASH, &maps)?;
+    if let Some(path) = archive {
+        let maps = serde_json::to_vec(&serde_json::json!({
+            "original": manifest.original_files_sha256.0,
+            "modified": manifest.patched_files_sha256.0
+        }))
+        .map_err(|error| error.to_string())?;
+        verify_archive(path, &format!("embassy-rp-{HAL_VERSION}"), HAL_HASH, &maps)?;
     }
     let modified = manifest
         .patched_files_sha256
@@ -291,13 +329,41 @@ pub fn check_hal(
     Ok(format!(
         "Verified {} original files, {modified} modified files and {} added helpers; archive={}",
         manifest.original_files_sha256.0.len(),
-        manifest.patched_files_sha256.0.len() - modified,
+        manifest
+            .patched_files_sha256
+            .0
+            .len()
+            .checked_sub(modified)
+            .ok_or("invalid HAL patch count")?,
         if archive.is_some() { "checked" } else { "not supplied" }
     ))
 }
 /// Verify pinned cyw43/trouble-host/bt-hci and firmware/NVRAM/license trees under vendor `root`.
-/// Return a combined success summary only after all checks pass; errors discard partial summaries.
+///
+/// Return a combined success summary only after all checks pass.
+///
+/// # Errors
+/// Invalid manifests, unreviewed identities or tree mismatches discard partial summaries.
 /// Archive digests are manifest trust anchors, not downloads; tree hashes prove current bytes only.
+///
+/// # Examples
+///
+/// ```
+/// use std::path::Path;
+///
+/// use dashboard_provenance::check_radio;
+///
+/// let vendor = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../firmware/vendor");
+/// assert!(
+///     check_radio(&vendor).is_ok_and(|report| report.contains("bt-hci 0.10.1")),
+///     "pinned HCI release"
+/// );
+/// assert!(
+///     check_radio(&vendor.join("cyw43")).is_err(),
+///     "a crate alone lacks the vendor manifests"
+/// );
+/// ```
+#[inline]
 pub fn check_radio(root: &Path) -> Result<String, String> {
     let mut output = String::new();
     for (name, version, hash) in [
@@ -326,9 +392,11 @@ pub fn check_radio(root: &Path) -> Result<String, String> {
             return Err("unexpected radio source release".into());
         }
         tree(&root.join(name), &manifest.original, &manifest.modified, true)?;
-        output.push_str(&format!(
-            "{name} {version}: complete upstream tree and reviewed overlay verified\n"
-        ));
+        writeln!(
+            &mut output,
+            "{name} {version}: complete upstream tree and reviewed overlay verified"
+        )
+        .map_err(|error| error.to_string())?;
     }
     let firmware: Firmware = parse(&read_manifest(&root.join("cyw43-firmware-provenance.json"))?)?;
     validate_firmware_manifest(&firmware)?;
@@ -343,6 +411,34 @@ mod tests {
     use serde_json::{Value, from_str, from_value};
 
     use super::validate_firmware_manifest;
+
+    /// Return success after replacing the field at `pointer` in `data` with `replacement`.
+    ///
+    /// # Errors
+    /// Report a missing field so the negative case cannot silently add a new key.
+    fn replace(
+        data: &mut Value,
+        pointer: &str,
+        replacement: Value,
+    ) -> Result<(), String> {
+        *data.pointer_mut(pointer).ok_or_else(|| format!("missing {pointer}"))? = replacement;
+        Ok(())
+    }
+
+    /// Return success only if `changed` decodes yet fails the pinned Bluetooth policy.
+    ///
+    /// # Errors
+    /// Report malformed fixtures or a mutation `label` that unexpectedly passed.
+    fn reject_change(
+        changed: Value,
+        label: &str,
+    ) -> Result<(), String> {
+        let manifest = from_value(changed).map_err(|error| error.to_string())?;
+        if validate_firmware_manifest(&manifest).is_ok() {
+            return Err(format!("accepted altered {label}"));
+        }
+        Ok(())
+    }
 
     /// Delete one required `file` from the given JSON `map` for the negative test.
     ///
@@ -365,10 +461,7 @@ mod tests {
     /// # Errors
     ///
     /// Return an error for invalid fixture JSON, missing entries or rejection of the unchanged manifest.
-    ///
-    /// # Panics
-    ///
-    /// Fails if any altered but structurally valid manifest passes admission.
+    /// Also fails if any altered but structurally valid manifest passes admission.
     fn firmware_update_binds_exact_origin_extraction_and_overlay() -> Result<(), String> {
         let baseline: Value = from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -385,35 +478,39 @@ mod tests {
             "blob_sha256",
         ] {
             let mut changed = baseline.clone();
-            changed["bluetooth_update"][field] = "other".into();
-            assert!(
-                validate_firmware_manifest(&from_value(changed).map_err(|error| error.to_string())?).is_err(),
-                "{field}"
-            );
+            replace(&mut changed, &format!("/bluetooth_update/{field}"), "other".into())?;
+            reject_change(changed, field)?;
         }
         for field in ["repository", "revision", "directory"] {
             let mut changed = baseline.clone();
-            changed[field] = "other".into();
-            assert!(
-                validate_firmware_manifest(&from_value(changed).map_err(|error| error.to_string())?).is_err(),
-                "{field}"
-            );
+            replace(&mut changed, &format!("/{field}"), "other".into())?;
+            reject_change(changed, field)?;
         }
-        for fault in 0..6 {
+        for (map, file) in [("modified", "README.md"), ("files", "43439A0.bin")] {
             let mut changed = baseline.clone();
-            match fault {
-                0 => changed["modified"]["43439A0_btfw.bin"] = "0".repeat(64).into(),
-                1 => remove_file(changed.get_mut("modified"), "README.md")?,
-                2 => changed["modified"]["nvram_rp2040.bin"] = "0".repeat(64).into(),
-                3 => changed["bluetooth_update"]["bytes"] = 6164.into(),
-                4 => remove_file(changed.get_mut("files"), "43439A0.bin")?,
-                _ => changed["files"]["43439A0_btfw.bin"] = "0".repeat(64).into(),
-            }
-            assert!(
-                validate_firmware_manifest(&from_value(changed).map_err(|error| error.to_string())?).is_err(),
-                "{fault}"
-            );
+            remove_file(changed.get_mut(map), file)?;
+            reject_change(changed, file)?;
         }
-        Ok(())
+        for (pointer, value) in [
+            ("/modified/43439A0_btfw.bin", Value::from("0".repeat(64))),
+            ("/bluetooth_update/bytes", Value::from(6164_u32)),
+            ("/files/43439A0_btfw.bin", Value::from("0".repeat(64))),
+        ] {
+            let mut changed = baseline.clone();
+            replace(&mut changed, pointer, value)?;
+            reject_change(changed, pointer)?;
+        }
+        let mut extra = baseline;
+        let overlay = extra
+            .get_mut("modified")
+            .and_then(Value::as_object_mut)
+            .ok_or("missing overlay")?;
+        if overlay
+            .insert("nvram_rp2040.bin".into(), "0".repeat(64).into())
+            .is_some()
+        {
+            return Err("fixture already replaces NVRAM".into());
+        }
+        reject_change(extra, "extra NVRAM overlay")
     }
 }

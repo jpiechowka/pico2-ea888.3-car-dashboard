@@ -24,13 +24,37 @@
 //! Keep inputs unchanged while checking: filesystem inspections and hashing are not an atomic
 //! snapshot. Symlinks, Windows reparse points and multi-link regular files are rejected; Windows
 //! link counts use [GetFileInformationByHandle](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfileinformationbyhandle).
+//!
+//! # Examples
+//!
+//! Check both reviewed source trees from the repository root without downloading archives.
+//!
+//! ```
+//! use std::path::Path;
+//!
+//! use dashboard_provenance::{check_hal, check_radio};
+//!
+//! let vendor = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../firmware/vendor");
+//! assert!(
+//!     check_hal(&vendor, None).is_ok_and(|report| report.ends_with("archive=not supplied")),
+//!     "verify HAL overlay"
+//! );
+//! assert!(
+//!     check_radio(&vendor).is_ok_and(|report| report.contains("bt-hci 0.10.1")),
+//!     "verify Bluetooth interface"
+//! );
+//! ```
+extern crate alloc;
 mod archive;
 mod manifests;
-use std::collections::BTreeMap;
+use alloc::collections::BTreeMap;
+use core::fmt::{self, Write as _};
+use std::env::current_dir;
 use std::fs::{self, File, Metadata};
-use std::io::{Read, Seek};
+use std::io::{Read, Seek as _};
 use std::path::Path;
 
+use serde::de::{self, DeserializeOwned, MapAccess};
 use serde::{Deserialize, Deserializer};
 use sha2_const_stable::Sha256;
 
@@ -57,35 +81,46 @@ pub(crate) struct Hashes(
     #[serde(deserialize_with = "unique_hashes")]
     pub BTreeMap<String, String>,
 );
-/// Deserialize `de` into at most ENTRY_LIMIT unique canonical path/digest pairs.
+/// Deserialize `de` into at most `ENTRY_LIMIT` unique canonical path/digest pairs.
+///
+/// Two `a` keys are rejected even if both claim the same digest.
+/// See [`manifest_rejects_noncanonical_paths_bad_hashes_duplicates_and_empty_original`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
+///
+/// # Errors
 /// Return the deserializer's error for bad paths/hashes, duplicate keys or excessive entries.
-fn unique_hashes<'de, D: Deserializer<'de>>(de: D) -> Result<BTreeMap<String, String>, D::Error> {
+fn unique_hashes<'de, Decoder>(de: Decoder) -> Result<BTreeMap<String, String>, Decoder::Error>
+where
+    Decoder: Deserializer<'de>,
+{
     /// Map visitor that validates before insertion so duplicate JSON keys cannot overwrite evidence.
     struct Visitor;
-    impl<'de> serde::de::Visitor<'de> for Visitor {
+    impl<'de> de::Visitor<'de> for Visitor {
         /// Owned, sorted canonical source path to lowercase SHA256 map.
         type Value = BTreeMap<String, String>;
 
-        /// Write the accepted map description to `f`; return any formatting-sink error.
+        /// Write the accepted map description to `formatter`; return any formatting-sink error.
         fn expecting(
             &self,
-            f: &mut std::fmt::Formatter<'_>,
-        ) -> std::fmt::Result {
-            f.write_str("unique canonical paths and SHA256 hashes")
+            formatter: &mut fmt::Formatter<'_>,
+        ) -> fmt::Result {
+            formatter.write_str("unique canonical paths and SHA256 hashes")
         }
 
         /// Consume `map`; return its validated entries or a parse/duplicate/limit error.
         /// Errors discard the local partially collected map.
-        fn visit_map<A: serde::de::MapAccess<'de>>(
+        fn visit_map<Access>(
             self,
-            mut map: A,
-        ) -> Result<Self::Value, A::Error> {
+            mut map: Access,
+        ) -> Result<Self::Value, Access::Error>
+        where
+            Access: MapAccess<'de>,
+        {
             let mut result = BTreeMap::new();
             while let Some((path, hash)) = map.next_entry::<String, String>()? {
-                canonical(&path).map_err(serde::de::Error::custom)?;
-                valid_hash(&hash).map_err(serde::de::Error::custom)?;
+                canonical(&path).map_err(de::Error::custom)?;
+                valid_hash(&hash).map_err(de::Error::custom)?;
                 if result.len() >= ENTRY_LIMIT || result.insert(path, hash).is_some() {
-                    return Err(serde::de::Error::custom("duplicate path or manifest entry limit"));
+                    return Err(de::Error::custom("duplicate path or manifest entry limit"));
                 }
             }
             Ok(result)
@@ -102,15 +137,29 @@ pub(crate) struct Maps {
     /// Reviewed replacements/additions, taking precedence only for current-tree verification.
     pub modified: Hashes,
 }
-/// Deserialize bounded JSON `bytes` as `T`; return size/serde errors without filesystem access.
+/// Return the requested `Value` decoded from bounded JSON `bytes` without filesystem access.
+///
+/// An input one byte above `MANIFEST_LIMIT` fails before JSON parsing.
+/// See [`resource_limits_fail_before_reading_unbounded_inputs`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
+///
+/// # Errors
+/// Reports oversize input or failed decoding.
 /// Individual schemas enforce their own unknown-field, duplicate-key and semantic constraints.
-pub(crate) fn parse<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
+pub(crate) fn parse<Value>(bytes: &[u8]) -> Result<Value, String>
+where
+    Value: DeserializeOwned,
+{
     if bytes.len() > MANIFEST_LIMIT {
         return Err("manifest size limit".into());
     }
-    serde_json::from_slice(bytes).map_err(|e| format!("manifest: {e}"))
+    serde_json::from_slice(bytes).map_err(|error| format!("manifest: {error}"))
 }
 /// Return success for a nonempty relative slash-separated `path` of at most 4096 bytes.
+///
+/// The path `a/../b` fails even when both names exist.
+/// See [`manifest_rejects_noncanonical_paths_bad_hashes_duplicates_and_empty_original`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
+///
+/// # Errors
 /// Reject empty/dot/dot-dot components, backslash, colon and NUL. This checks lexical syntax,
 /// not filesystem case equivalence, Windows reserved names or containment against concurrent edits.
 pub(crate) fn canonical(path: &str) -> Result<(), String> {
@@ -125,14 +174,31 @@ pub(crate) fn canonical(path: &str) -> Result<(), String> {
     }
     Ok(())
 }
-/// Return success only when `hash` is exactly 64 lowercase ASCII hexadecimal SHA256 characters.
+/// Return success only for a lowercase SHA256 digest in `hash`.
+///
+/// A 64-character uppercase `A` digest is invalid.
+/// See [`manifest_rejects_noncanonical_paths_bad_hashes_duplicates_and_empty_original`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
+///
+/// # Errors
+/// Rejects anything other than 64 lowercase ASCII hexadecimal characters.
 pub(crate) fn valid_hash(hash: &str) -> Result<(), String> {
-    if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+    if hash.len() != 64
+        || !hash
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
         return Err("invalid SHA256".into());
     }
     Ok(())
 }
-/// Return an error for symlink `metadata` or any Windows reparse-point attribute.
+/// Return success for `metadata` without symlink or reparse-point markers.
+///
+/// Even a top-level `target` link fails before Cargo output can be skipped.
+/// See [`windows_junction_root_ancestor_and_ignored_target_are_rejected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs)
+/// and [`symlink_root_ancestor_source_and_ignored_target_are_rejected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
+///
+/// # Errors
+/// Reject symlinks and Windows reparse points.
 /// Hard-link multiplicity requires the later open-file checks and is not established here.
 fn reject_link(metadata: &Metadata) -> Result<(), String> {
     if metadata.file_type().is_symlink() {
@@ -140,7 +206,7 @@ fn reject_link(metadata: &Metadata) -> Result<(), String> {
     }
     #[cfg(windows)]
     {
-        use std::os::windows::fs::MetadataExt;
+        use std::os::windows::fs::MetadataExt as _;
         if metadata.file_attributes() & 0x400 != 0 {
             return Err("reparse point rejected".into());
         }
@@ -148,53 +214,66 @@ fn reject_link(metadata: &Metadata) -> Result<(), String> {
     Ok(())
 }
 /// Inspect `path` and every lexical ancestor without first normalizing away linked components.
-/// Relative paths resolve against current_dir; missing/unreadable components or links return an error.
+///
+/// A linked ancestor of `link/src` fails even if the source contents match.
+/// See [`windows_junction_root_ancestor_and_ignored_target_are_rejected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs)
+/// and [`symlink_root_ancestor_source_and_ignored_target_are_rejected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
+///
+/// # Errors
+/// Relative paths resolve against `current_dir`. Missing/unreadable components or links return an error.
 /// Successful inspection is a point-in-time observation, not a lock against path replacement.
 pub(crate) fn checked_path(path: &Path) -> Result<(), String> {
     // Inspect lexical ancestors before any normalization can erase a linked component.
     let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {
-        std::env::current_dir().map_err(|e| e.to_string())?.join(path)
+        current_dir().map_err(|error| error.to_string())?.join(path)
     };
     for ancestor in absolute.ancestors() {
-        reject_link(&fs::symlink_metadata(ancestor).map_err(|e| format!("{}: {e}", ancestor.display()))?)?;
+        reject_link(&fs::symlink_metadata(ancestor).map_err(|error| format!("{}: {error}", ancestor.display()))?)?;
     }
     Ok(())
 }
-/// Return a read-only regular file for `path`, after ancestor/link/type/size checks before and after open.
+/// Return a read-only regular file for `path` after checking its ancestors, type, link count and size.
+///
+/// Two directory entries sharing one file fail even with identical expected hashes.
+/// See [`hard_linked_source_is_rejected_even_when_its_bytes_match`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
+///
+/// # Errors
 /// Reject multi-link files; Unix also compares device/inode across open. Windows obtains the handle's
 /// link count but does not compare a pre-open file ID. Callers must keep the tree unchanged while
 /// verifying; concurrent replacement/writes are not made impossible by these checks.
-/// Return contextual filesystem/identity errors; maximum admitted size is FILE_LIMIT.
+/// Return contextual filesystem/identity errors; maximum admitted size is `FILE_LIMIT`.
 pub(crate) fn open_regular(path: &Path) -> Result<File, String> {
     checked_path(path)?;
-    let before = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    let before = fs::symlink_metadata(path).map_err(|error| error.to_string())?;
     if !before.is_file() {
         return Err(format!("nonregular file: {}", path.display()));
     }
-    let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let metadata = file.metadata().map_err(|e| e.to_string())?;
+    let file = File::open(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let metadata = file.metadata().map_err(|error| error.to_string())?;
     reject_link(&metadata)?;
     if !metadata.is_file() || metadata.len() > FILE_LIMIT {
         return Err("file type or size limit".into());
     }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::MetadataExt;
+        use std::os::unix::fs::MetadataExt as _;
         if metadata.nlink() != 1 || metadata.dev() != before.dev() || metadata.ino() != before.ino() {
             return Err("hardlink or changed file identity".into());
         }
     }
     #[cfg(windows)]
     {
-        use std::os::windows::io::AsRawHandle;
+        use core::mem::MaybeUninit;
+        use std::io::Error;
+        use std::os::windows::io::AsRawHandle as _;
 
         use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
-        let mut information = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
+        let mut information = MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
         // SAFETY: File owns the live handle and information points to aligned, writable output storage.
-        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), information.as_mut_ptr()) } == 0 {
-            return Err(format!("file identity: {}", std::io::Error::last_os_error()));
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), information.as_mut_ptr()) } == 0_i32 {
+            return Err(format!("file identity: {}", Error::last_os_error()));
         }
         // SAFETY: The successful handle query initialized the entire output record.
         if unsafe { information.assume_init() }.nNumberOfLinks != 1 {
@@ -205,6 +284,11 @@ pub(crate) fn open_regular(path: &Path) -> Result<File, String> {
     Ok(file)
 }
 /// Consume `reader` through EOF and return (lowercase SHA256, total bytes), bounded by `limit`.
+///
+/// Changing the final LF in `patched` to CRLF changes the digest.
+/// See [`exact_overlay_preserves_original_additions_and_rejects_changed_missing_extra_files`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
+///
+/// # Errors
 /// Return read/overflow/limit errors; a failed limit check may already have consumed an 8192-byte
 /// chunk. Interrupted reads are propagated, not retried; no partial digest is returned.
 pub(crate) fn hash_reader(
@@ -212,24 +296,39 @@ pub(crate) fn hash_reader(
     limit: u64,
 ) -> Result<(String, u64), String> {
     let mut hash = Sha256::new();
-    let mut total = 0u64;
-    let mut buffer = [0u8; 8192];
+    let mut total = 0_u64;
+    let mut buffer = [0_u8; 8192];
     loop {
-        let n = reader.read(&mut buffer).map_err(|e| format!("read: {e}"))?;
-        if n == 0 {
+        let count = reader.read(&mut buffer).map_err(|error| format!("read: {error}"))?;
+        if count == 0 {
             break;
         }
         total = total
-            .checked_add(n as u64)
-            .filter(|n| *n <= limit)
+            .checked_add(u64::try_from(count).map_err(|error| error.to_string())?)
+            .filter(|&size_so_far| size_so_far <= limit)
             .ok_or("byte limit")?;
-        hash = hash.update(&buffer[..n]);
+        hash = hash.update(buffer.get(..count).ok_or("invalid read count")?);
     }
-    Ok((hex(hash.finalize()), total))
+    Ok((hex(hash.finalize())?, total))
 }
 /// Return all 32 digest `bytes` as exactly 64 lowercase hexadecimal characters.
-pub(crate) fn hex(bytes: [u8; 32]) -> String { bytes.iter().map(|b| format!("{b:02x}")).collect() }
+///
+/// The three bytes `abc` produce a 64-digit hash beginning `ba7816bf`.
+/// See [`sample_tree_and_archive_cover_the_same_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
+///
+/// # Errors
+/// Returns an error if formatting into the output string fails.
+pub(crate) fn hex(bytes: [u8; 32]) -> Result<String, String> {
+    let mut output = String::with_capacity(64);
+    for byte in bytes {
+        write!(output, "{byte:02x}").map_err(|error| error.to_string())?;
+    }
+    Ok(output)
+}
 /// Return bounded bytes from a checked regular file at `path` without parsing them.
+///
+/// A readable HAL manifest with an altered release decodes before identity rejection.
+/// See [`pinned_release_and_overlay_inventory_cannot_be_changed_by_the_manifest`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
 ///
 /// # Errors
 ///
@@ -246,6 +345,8 @@ pub(crate) fn read_manifest(path: &Path) -> Result<Vec<u8>, String> { read_manif
 /// # Examples
 ///
 /// ```
+/// use std::io::repeat;
+///
 /// use dashboard_provenance::read_manifest_bytes;
 ///
 /// let bytes = b"{}";
@@ -254,7 +355,7 @@ pub(crate) fn read_manifest(path: &Path) -> Result<Vec<u8>, String> { read_manif
 ///     Ok(bytes.to_vec()),
 ///     "preserve JSON bytes"
 /// );
-/// let excess = std::io::repeat(0);
+/// let excess = repeat(0);
 /// let result = read_manifest_bytes(excess);
 /// assert!(
 ///     result.is_err(),
@@ -281,11 +382,42 @@ where
     Ok(bytes)
 }
 /// Verify current files below `root` against original-plus-overlay maps in bounded `json`.
+///
 /// `ignore_target` skips only a real top-level target directory after link inspection; nested
 /// target paths remain source. Return success only for exact file inventory and hashes, within
 /// entry/depth/per-file/total limits. Empty directories need not appear in the manifest.
-/// Errors include invalid manifests, extra/missing/changed files, links and filesystem failures.
+///
+/// # Errors
+/// Rejects invalid manifests, extra/missing/changed files, links and filesystem failures.
 /// Inputs must remain unchanged throughout; no extraction, mutation or execution occurs.
+///
+/// # Examples
+///
+/// The fixture contains exactly `abc` without a newline. Its manifest must
+/// specify a nonempty original inventory.
+///
+/// ```
+/// use std::path::Path;
+///
+/// use dashboard_provenance::verify_tree;
+///
+/// let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tree");
+/// let manifest = br#"{
+///   "original": {"abc.txt":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},
+///   "modified": {}
+/// }"#;
+/// assert_eq!(
+///     verify_tree(&root, manifest, false),
+///     Ok(()),
+///     "exact source inventory"
+/// );
+/// let empty = br#"{"original":{},"modified":{}}"#;
+/// assert!(
+///     verify_tree(&root, empty, false).is_err(),
+///     "empty originals cannot establish provenance"
+/// );
+/// ```
+#[inline]
 pub fn verify_tree(
     root: &Path,
     json: &[u8],
@@ -295,9 +427,14 @@ pub fn verify_tree(
     tree(root, &maps.original, &maps.modified, ignore_target)
 }
 /// Verify `root` using validated `original` and `modified` maps; overlay entries replace/add files.
+///
+/// A modified `src/lib.rs` and added `helper.rs` are accepted only together.
+/// See [`exact_overlay_preserves_original_additions_and_rejects_changed_missing_extra_files`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
+///
+/// # Errors
 /// `ignore_target` admits one real top-level Cargo output directory, never links or nested targets.
 /// Return success only after consuming every expected file and enforcing resource/type/hash bounds.
-/// Directory entries count toward ENTRY_LIMIT, while only file bytes count toward TOTAL_LIMIT.
+/// Directory entries count toward `ENTRY_LIMIT`, while only file bytes count toward `TOTAL_LIMIT`.
 pub(crate) fn tree(
     root: &Path,
     original: &Hashes,
@@ -318,23 +455,23 @@ pub(crate) fn tree(
     {
         return Err("source cannot be Cargo output".into());
     }
-    let mut pending = vec![(root.to_path_buf(), 0usize)];
-    let mut count = 0usize;
-    let mut total = 0u64;
+    let mut pending = vec![(root.to_path_buf(), 0_usize)];
+    let mut count = 0_usize;
+    let mut total = 0_u64;
     while let Some((directory, depth)) = pending.pop() {
         if depth > DEPTH_LIMIT {
             return Err("directory depth limit".into());
         }
-        for entry in fs::read_dir(directory).map_err(|e| format!("directory: {e}"))? {
-            let entry = entry.map_err(|e| e.to_string())?;
+        for item in fs::read_dir(directory).map_err(|error| format!("directory: {error}"))? {
+            let entry = item.map_err(|error| error.to_string())?;
             let path = entry.path();
-            count += 1;
+            count = count.checked_add(1).ok_or("tree entry limit")?;
             if count > ENTRY_LIMIT {
                 return Err("tree entry limit".into());
             }
-            let metadata = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+            let metadata = fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
             reject_link(&metadata)?;
-            let relative = path.strip_prefix(root).map_err(|e| e.to_string())?;
+            let relative = path.strip_prefix(root).map_err(|error| error.to_string())?;
             let key = relative
                 .components()
                 .map(|part| part.as_os_str().to_str().ok_or("non-UTF8 source path"))
@@ -348,7 +485,7 @@ pub(crate) fn tree(
                 continue;
             }
             if metadata.is_dir() {
-                pending.push((path, depth + 1));
+                pending.push((path, depth.checked_add(1).ok_or("directory depth limit")?));
             } else if metadata.is_file() {
                 let want = expected
                     .remove(&key)
@@ -356,7 +493,7 @@ pub(crate) fn tree(
                 let (got, size) = hash_reader(&mut open_regular(&path)?, FILE_LIMIT)?;
                 total = total
                     .checked_add(size)
-                    .filter(|n| *n <= TOTAL_LIMIT)
+                    .filter(|&size_so_far| size_so_far <= TOTAL_LIMIT)
                     .ok_or("tree byte limit")?;
                 if got != want {
                     return Err(format!("vendor mismatch: changed {key}"));
@@ -375,6 +512,11 @@ pub(crate) fn tree(
     Ok(())
 }
 /// Return checked regular archive `path` rewound to byte zero after matching lowercase `expected` SHA256.
+///
+/// A valid gzip with a claimed digest of 64 zeros fails before decoding.
+/// See [`archive_checks_original_not_overlay_and_rejects_duplicates_foreign_roots_links_and_bad_gzip`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
+///
+/// # Errors
 /// Reject malformed hashes, file/link/size/read mismatches or seek failure; no decompression occurs.
 /// Archive verification rehashes consumed compressed bytes separately to detect intervening changes.
 pub(crate) fn checked_archive(
