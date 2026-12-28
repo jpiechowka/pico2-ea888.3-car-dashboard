@@ -333,6 +333,148 @@ class StackBudget(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "unreviewed or missing ble-obd"):
                 configuration_frames(other, sizes, context=ordinary)
 
+    def test_ordinary_profiles_reject_lost_transport_and_benchmark_markers(self) -> None:
+        """A missing marker must not reclassify a build with contradictory code still linked."""
+        functions, sizes = self.december_fixture()
+        local = {
+            name: row
+            for name, row in functions.items()
+            if "CsTarget_" not in name and "___radio_task_task" not in name
+        }
+        self.add_primitive_formatters(local, sizes, "pppd")
+        for table, token in (
+            (functions, "10microbench8workloadNtB5_7Fixture3run"),
+            (local, "11diagnostics7serviceINtB5_7Vehicle"),
+            (local, "12trouble_host4host"),
+        ):
+            self.assertEqual(configuration_frames(table, sizes), 5048)
+            broken = table | {token: (0x10002001, 2, 1)}
+            with self.subTest(token=token), self.assertRaisesRegex(AssertionError, "contradicts"):
+                configuration_frames(broken, sizes)
+
+    def test_paired_dashboard_formatters(self) -> None:
+        """Reviewed Linux links require a non-benchmark recipe and matching emitters."""
+        functions, base_sizes = self.december_fixture()
+        radio = "5pico25tasks3ble17___radio_task_task"
+        path = Path(__file__).parent / "fixtures/dashboard-transport-december.json"
+        records = object_fields(json.loads(path.read_text()), "captured dashboard markers")
+        publisher = "_RNvNtNtCsPanel_5pico25tasks11acquisition16publish_snapshot"
+        owner = next(name for name in functions if "AcquisitionOwner" in name)
+        base = {
+            name: value
+            for name, value in functions.items()
+            if "CsTarget_" not in name and name not in {owner, radio}
+        }
+        base[owner.removesuffix("B7_") + "CsPanel_5pico2"] = functions[owner]
+        base[publisher] = (0x10001001, 130, 1)
+        core_id = "CsaeW3OrKzK5s_"
+        for key, (address, _, index) in base.items():
+            if key.endswith("12validate_ref"):
+                base[key] = (address, 10770, index)
+            if key.endswith("9from_utf8"):
+                base[key] = (address, 550, index)
+
+        def captured(features: list[str], flag: bool | None) -> SourceContext:
+            data: dict[str, object] = {"features": features}
+            if flag is not None:
+                data["benchmark"] = flag
+            return make_source_context(
+                b"elf",
+                "arm-replay",
+                json.dumps(data).encode(),
+                dict.fromkeys(SOURCE_PATHS, b"source"),
+            )
+
+        for backend, placement in (
+            ("local", "pppc"),
+            ("local", "dddc"),
+            ("longan-rx12", "dddc"),
+            ("ble-obd", "prpp"),
+            ("ble-obd", "prpc"),
+        ):
+            with self.subTest(backend=backend, placement=placement):
+                profile = base.copy()
+                sizes = base_sizes | {0x10001000: 4192}
+                features = [] if backend == "local" else [backend]
+                markers = []
+                for item in array_items(records.get(backend, []), "transport markers"):
+                    marker = object_fields(item, "marker")
+                    # Rebind the real radio/Longan symbols to the shared test publisher.
+                    raw = string_value(marker["name"], "symbol")
+                    symbol = (
+                        raw.replace("CsaRxgEuyvCGq_", "CsPanel_")
+                        .replace("CskhykiUVVCp3_", "CsPanel_")
+                        .replace("Cs3AUszCLE1ng_", "Cs3eCHQHIWV2h_")
+                        .replace("Cs6DlSSsE0Kov_", "CsRadio_")
+                    )
+                    markers.append(symbol)
+                    address = integer_value(marker["address"], "address")
+                    profile[symbol] = (address | 1, integer_value(marker["length"], "length"), 1)
+                    sizes[address] = integer_value(marker["frame"], "frame")
+                names = []
+                for item, letter in zip(
+                    self.add_primitive_formatters(profile, sizes, placement), placement, strict=True
+                ):
+                    emitter = {"p": "Panel", "d": "l80SaAkDhWF", "c": "3eCHQHIWV2h", "r": "Radio"}[
+                        letter
+                    ]
+                    name = item.replace("CsTarget_", f"Cs{emitter}_").replace("CsLocal_", core_id)
+                    profile[name] = profile.pop(item)
+                    names.append(name)
+                paired = captured(features, False)
+                self.assertEqual(configuration_frames(profile, sizes, context=paired), 5048)
+                with self.assertRaisesRegex(AssertionError, "primitive formatters"):
+                    configuration_frames(profile, sizes)
+                for wrong in (
+                    captured(features, None),
+                    captured(features, True),
+                    captured(["ble-obd"] if backend == "local" else [], False),
+                    captured(sorted([*features, "target-bench"]), True),
+                ):
+                    with self.assertRaises(AssertionError):
+                        configuration_frames(profile, sizes, context=wrong)
+                contradictions = ["10microbench8workloadNtB5_7Fixture3run"]
+                if backend != "longan-rx12":
+                    contradictions.append("11diagnostics7serviceINtB5_7Vehicle")
+                if backend != "ble-obd":
+                    contradictions.append("12trouble_host4host")
+                for token in contradictions:
+                    with self.subTest(token=token), self.assertRaises(AssertionError):
+                        configuration_frames(
+                            profile | {token: (0x10002001, 2, 1)}, sizes, context=paired
+                        )
+                if backend == "ble-obd":
+                    for crate in (
+                        "6bt_hci",
+                        "5cyw43",
+                        "12embassy_sync",
+                        "10embassy_rp",
+                        "9cyw43_pio",
+                    ):
+                        conflict = profile | {"_RNvCsForeign_" + crate: (0x10003001, 2, 1)}
+                        with (
+                            self.subTest(crate=crate),
+                            self.assertRaisesRegex(AssertionError, "ambiguous radio crate"),
+                        ):
+                            configuration_frames(conflict, sizes, context=paired)
+                for item in [*names, publisher, *markers]:
+                    entry, length, section = profile[item]
+                    lost = {key: value for key, value in profile.items() if key != item}
+                    with self.assertRaises(AssertionError):
+                        configuration_frames(lost, sizes, context=paired)
+                    prefix, suffix = item.rsplit("Cs", 1)
+                    changed = prefix + "CsMismatch_" + suffix.split("_", 1)[1]
+                    with self.assertRaises(AssertionError):
+                        configuration_frames(lost | {changed: profile[item]}, sizes, context=paired)
+                    with self.subTest(size=item), self.assertRaises(AssertionError):
+                        configuration_frames(
+                            profile | {item: (entry, length + 2, section)}, sizes, context=paired
+                        )
+                    with self.subTest(frame=item), self.assertRaises(AssertionError):
+                        configuration_frames(
+                            profile, sizes | {entry & ~1: sizes[entry & ~1] + 8}, context=paired
+                        )
+
     def test_paired_linux_benchmark_retains_trouble_host_byte_formatter(self) -> None:
         """A drdd benchmark needs the captured mode, matching publisher and all frame evidence."""
         functions, sizes = self.december_fixture()

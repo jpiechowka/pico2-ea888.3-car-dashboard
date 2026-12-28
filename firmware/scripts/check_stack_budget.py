@@ -180,9 +180,9 @@ _NEXT = "_RINvNtNtCs_16dashboard_config5codec15decode_in_place4next"
 # one identity after normalization and inspect its actual tail at admission.
 _SNAPSHOT_BASE = "_RNvMs8_NtCs_14dashboard_core11acquisitionINtB5_16AcquisitionOwnerRNtNtCs_16dashboard_config8validate15ValidatedConfigE8snapshot"
 _SNAPSHOT_OWNER = re.compile(
-    r"_RNvMs8_NtCs([A-Za-z0-9]+)_14dashboard_core11acquisitionINtB5_16AcquisitionOwner"
-    r"RNtNtCs[A-Za-z0-9]+_16dashboard_config8validate15ValidatedConfigE8snapshot"
-    r"(?:B7_|Cs([A-Za-z0-9]+)_5pico2)"
+    r"_RNvMs8_Nt(?P<dashboard>Cs[A-Za-z0-9]+_14dashboard_core)11acquisitionINtB5_16AcquisitionOwner"
+    r"RNtNt(?P<config>Cs[A-Za-z0-9]+_16dashboard_config)8validate15ValidatedConfigE8snapshot"
+    r"(?:B7_|(?P<pico>Cs[A-Za-z0-9]+_5pico2))"
 )
 _STATE_SNAPSHOT = "16AcquisitionState8snapshot"
 
@@ -195,10 +195,10 @@ def _check_snapshot_tail(elf: InspectableImage, sizes: FrameSizes) -> None:
     match = _SNAPSHOT_OWNER.fullmatch(owner)
     if match is None:
         raise AssertionError("unreviewed snapshot owner")
-    if match[2] is not None:
-        publisher = f"_RNvNtNtCs{match[2]}_5pico25tasks11acquisition16publish_snapshot"
+    if match["pico"] is not None:
+        publisher = f"_RNvNtNt{match['pico']}{_PUBLISH}"
         require(publisher in elf.functions, "snapshot emitter differs from its publisher")
-    target = f"_RNvMs4_NtCs{match[1]}_14dashboard_core11acquisitionNtB5_{_STATE_SNAPSHOT}"
+    target = f"_RNvMs4_Nt{match['dashboard']}11acquisitionNtB5_{_STATE_SNAPSHOT}"
     require(target in elf.functions, "missing matching state snapshot")
     source, length, _ = elf.functions[owner]
     destination, body, _ = elf.functions[target]
@@ -363,6 +363,7 @@ _REVIEWED_OWNERS = {
 }
 
 
+_PUBLISH = "5tasks11acquisition16publish_snapshot"
 _BLE_TASK = "5pico25tasks3ble17___radio_task_task"
 _LONGAN_PORT = "5pico27drivers6longan12HardwarePort"
 _BATCH = "12target_bench5batch"
@@ -407,7 +408,8 @@ def _check_configuration_text(elf: InspectableImage) -> None:
             or _BLE_TASK in name
             or _LONGAN_PORT in name
             or _STATE_SNAPSHOT in name
-            or "5pico25tasks11acquisition16publish_snapshot" in name
+            or "5pico2" + _PUBLISH in name
+            or ("8RxRunner" in name and "9run_inner" in name)
             or _PRIMITIVE_TAG.search(name)
             or "dashboard_config" in name
             or "9from_utf8" in name
@@ -454,6 +456,114 @@ def _benchmark_linked(functions: FunctionTable) -> str | None:
         "invalid or ambiguous dashboard benchmark marker",
     )
     return name
+
+
+# These non-benchmark links share codegen placements with other backends or
+# target-bench. Never qualify one from the formatter owners alone.
+_PAIRED_OWNERS = {
+    "local": {"pppc", "dddc"},
+    "longan-rx12": {"dddc"},
+    "ble-obd": {"prpp", "prpc"},
+}
+
+
+# These are image identities, not additional terms in the stack sum. The task
+# and constructor paths below already count their own live frames. Keep the
+# full function tails to distinguish sibling poll and completion boundaries.
+_RADIO_MARKERS = {
+    "0E14write_in_placeNCNvB1a_10radio_task0EB1e_": (64, 80),
+    "00E0E11take_outputB4k_": (50, 8),
+    "0E4pollB1a_": (4374, 776),
+    "00E0NCNvB4e_4host0ENtNtNtCs_4core6future6future6Future4pollB4i_": (15428, 3488),
+}
+_LONGAN_MARKERS = {
+    "E10boot_eventB1i_": (512, 56),
+    "E11step_inputsB1i_": (1942, 160),
+    "E12receive_byteB1i_": (932, 120),
+    "E13session_eventB1i_": (398, 88),
+    "E4failB1i_": (364, 32),
+    "E7enqueueB1i_": (390, 40),
+    "E8transmitB1i_": (1092, 136),
+    "E8assembleB1q_": (1194, 23200),
+}
+
+
+def _check_paired_emitters(
+    functions: FunctionTable, sizes: FrameSizes, backend: str, owners: str
+) -> None:
+    """Bind ordinary b/h/t/u copies to the linked publisher, backend and library crates."""
+    snapshots = [m for name in functions if (m := _SNAPSHOT_OWNER.fullmatch(name))]
+    if len(snapshots) != 1 or snapshots[0]["pico"] is None:
+        raise AssertionError(f"unreviewed or missing {backend} formatter snapshot publisher")
+    snapshot = snapshots[0]
+    pico, config, dashboard = snapshot["pico"], snapshot["config"], snapshot["dashboard"]
+    emitters = {"p": pico, "c": dashboard, "d": config}
+
+    def boundary(symbol: str, expected: tuple[int, int]) -> None:
+        """Require a Thumb entry of the reviewed width and its own complete frame metadata."""
+        if symbol not in functions:
+            raise AssertionError("missing formatter boundary: " + symbol)
+        entry, length, _ = functions[symbol]
+        require(
+            entry > 1 and entry & 1 and (length, sizes.get(entry & ~1)) == expected,
+            "changed formatter boundary: " + symbol,
+        )
+
+    publisher = f"_RNvNtNt{pico}{_PUBLISH}"
+    require([n for n in functions if "5pico2" + _PUBLISH in n] == [publisher], "publisher differs")
+    boundary(publisher, (130, 4192))
+    boundary(f"_RNvMs2_Nt{config}8validateNtB5_15ValidatedConfig12validate_ref", (10770, 280))
+    core = [
+        match[1]
+        for name in functions
+        if (match := re.fullmatch(r"_RNvNtNt(Cs[A-Za-z0-9]+_4core)3str8converts9from_utf8", name))
+    ]
+    require(len(core) == 1, "missing or ambiguous formatter core")
+    boundary(f"_RNvNtNt{core[0]}3str8converts9from_utf8", (550, 32))
+
+    if backend != "local":
+        radio = backend == "ble-obd"
+        marker = _BLE_TASK if radio else _LONGAN_PORT
+        expected = _RADIO_MARKERS if radio else _LONGAN_MARKERS
+        token = pico + marker.removeprefix("5pico2")
+        if radio:
+            token += "32___radio_task_task_inner_function"
+        seen: set[str] = set()
+        for name in functions:
+            if marker not in name:
+                continue
+            prefix, sep, suffix = name.partition(token)
+            key = suffix.replace(core[0], "Cs_4core")
+            require(sep and key in expected and key not in seen, "inconsistent transport marker")
+            if not radio:
+                require(dashboard + "11diagnostics7service" in prefix, "different Longan owner")
+            boundary(name, expected[key])
+            seen.add(key)
+        require(seen == expected.keys(), "missing dashboard transport markers")
+    if backend == "ble-obd":
+        for crate in (
+            "16embassy_executor",
+            "15embassy_futures",
+            "12trouble_host",
+            "6bt_hci",
+            "5cyw43",
+            "12embassy_sync",
+            "10embassy_rp",
+            "9cyw43_pio",
+        ):
+            ids = {m[0] for n in functions for m in re.finditer(r"Cs[A-Za-z0-9]+_" + crate, n)}
+            require(len(ids) == 1, "ambiguous radio crate: " + crate)
+        runners = [n for n in functions if "8RxRunner" in n and "9run_inner" in n]
+        require(len(runners) == 1 and runners[0].endswith(pico), "missing radio owner")
+        runner = runners[0]
+        trouble = re.search(r"Cs[A-Za-z0-9]+_12trouble_host4host", runner)
+        if trouble is None:
+            raise AssertionError("missing formatter radio owner")
+        boundary(runner, (14452, 880))
+        emitters["r"] = trouble[0].removesuffix("4host")
+    for tag, owner in zip("bhtu", owners, strict=True):
+        expected_name = f"_RNvXs1g_Nt{core[0]}3fmtR{tag}NtB6_5Debug3fmt{emitters[owner]}"
+        require(expected_name in functions, "primitive formatter emitter differs: " + tag)
 
 
 def _december_configuration_frames(
@@ -537,10 +647,27 @@ def _december_configuration_frames(
     owners = "".join(primitive_owners.get(tag, "?") for tag in "bhtu")
     batch = _benchmark_linked(functions)
     profile = "ble-bench" if backend == "ble-obd" and batch is not None else backend
+    # Loss of the batch or transport marker can leave a tuple previously
+    # reviewed for a different build. Reject contradictory implementation
+    # symbols even in older captures without a paired build recipe.
+    require(
+        batch is not None or not any("10microbench8workload" in n for n in functions),
+        "benchmark workload contradicts missing batch",
+    )
+    require(
+        backend == "longan-rx12" or not any("11diagnostics7service" in n for n in functions),
+        "diagnostic service contradicts missing Longan port",
+    )
+    require(
+        backend == "ble-obd"
+        or not any("12trouble_host" in n and not _PRIMITIVE_TAG.search(n) for n in functions),
+        "radio code contradicts missing BLE task",
+    )
     shared_bench = profile == "ble-bench" and owners == "drdd"
+    paired = batch is None and owners in _PAIRED_OWNERS.get(profile, set())
     if context is not None:
         captured_backend, benchmark = context.dashboard_selection(
-            require_benchmark_flag=shared_bench
+            require_benchmark_flag=shared_bench or paired
         )
         require(
             captured_backend == backend, "captured features disagree with linked dashboard backend"
@@ -562,15 +689,20 @@ def _december_configuration_frames(
     # batch from the same Pico binary as the unique snapshot publisher.
     captured_bench = False
     if shared_bench and context is not None and batch is not None:
-        suffix = "5pico25tasks11acquisition16publish_snapshot"
+        suffix = "5pico2" + _PUBLISH
         publisher = batch.removesuffix("5pico29profiling" + _BATCH) + suffix
         require(
             [name for name in functions if suffix in name] == [publisher],
             "benchmark and snapshot publisher differ",
         )
         captured_bench = True
+    if paired and context is not None:
+        _check_paired_emitters(functions, sizes, backend, owners)
     require(
-        owners in _REVIEWED_OWNERS[profile] or captured_ordinary or captured_bench,
+        owners in _REVIEWED_OWNERS[profile]
+        or captured_ordinary
+        or captured_bench
+        or (paired and context is not None),
         f"unreviewed or missing {profile} primitive formatters: {owners}",
     )
     require(debug == _DECEMBER_DEBUG, "unreviewed or missing config formatters for " + backend)

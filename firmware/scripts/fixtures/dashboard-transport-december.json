@@ -1,0 +1,84 @@
+{
+  "ble-obd": [
+    {
+      "name": "_RINvMNtNtCs634Cgj0Ti6E_16embassy_executor3raw4utilINtB3_10UninitCellNCNvNvNtNtCsaRxgEuyvCGq_5pico25tasks3ble17___radio_task_task32___radio_task_task_inner_function0E14write_in_placeNCNvB1a_10radio_task0EB1e_",
+      "address": 268444440,
+      "length": 64,
+      "frame": 80
+    },
+    {
+      "name": "_RNCINvMs7_NtCs6DlSSsE0Kov_12trouble_host4hostINtB8_8RxRunnerINtNtCsiqdLuVamDCK_6bt_hci10controller18ExternalControllerNtNtCs1k6TNxGKE2S_5cyw439bluetooth8BtDriverKj5_EINtNtBa_11packet_pool16StaticPacketPoolNtNtNtCs3zrGbXNxjT4_12embassy_sync14blocking_mutex3raw23CriticalSectionRawMutexKjfb_Kj8_EE9run_innerNtB8_12DummyHandlerE0CsaRxgEuyvCGq_5pico2",
+      "address": 268599628,
+      "length": 14452,
+      "frame": 880
+    },
+    {
+      "name": "_RNvMNtCsdEWyWw7spGN_15embassy_futures4joinINtB2_9MaybeDoneNCINvMs0_NtCs1k6TNxGKE2S_5cyw436runnerINtB13_6RunnerINtNtB15_3spi6SpiBusNtNtCs2apb3Q3o6CB_10embassy_rp4gpio6OutputINtCs5voKbhHNAG3_9cyw43_pio6PioSpiNtNtB28_11peripherals4PIO0Kj0_EEE17run_with_boundaryNCNCNvNvNtNtCsaRxgEuyvCGq_5pico25tasks3ble17___radio_task_task32___radio_task_task_inner_function00E0E11take_outputB4k_",
+      "address": 268830988,
+      "length": 50,
+      "frame": 8
+    },
+    {
+      "name": "_RNvMs1_NtCs634Cgj0Ti6E_16embassy_executor3rawINtB5_11TaskStorageNCNvNvNtNtCsaRxgEuyvCGq_5pico25tasks3ble17___radio_task_task32___radio_task_task_inner_function0E4pollB1a_",
+      "address": 268858672,
+      "length": 4374,
+      "frame": 776
+    },
+    {
+      "name": "_RNvXs5_NtCsdEWyWw7spGN_15embassy_futures4joinINtB5_4JoinNCINvMs0_NtCs1k6TNxGKE2S_5cyw436runnerINtB11_6RunnerINtNtB13_3spi6SpiBusNtNtCs2apb3Q3o6CB_10embassy_rp4gpio6OutputINtCs5voKbhHNAG3_9cyw43_pio6PioSpiNtNtB26_11peripherals4PIO0Kj0_EEE17run_with_boundaryNCNCNvNvNtNtCsaRxgEuyvCGq_5pico25tasks3ble17___radio_task_task32___radio_task_task_inner_function00E0NCNvB4e_4host0ENtNtNtCsaeW3OrKzK5s_4core6future6future6Future4pollB4i_",
+      "address": 268967548,
+      "length": 15428,
+      "frame": 3488
+    }
+  ],
+  "longan-rx12": [
+    {
+      "name": "_RNvMs0_NtNtCs3AUszCLE1ng_14dashboard_core11diagnostics7serviceINtB5_7VehicleNtNtNtCskhykiUVVCp3_5pico27drivers6longan12HardwarePortE10boot_eventB1i_",
+      "address": 268676916,
+      "length": 512,
+      "frame": 56
+    },
+    {
+      "name": "_RNvMs0_NtNtCs3AUszCLE1ng_14dashboard_core11diagnostics7serviceINtB5_7VehicleNtNtNtCskhykiUVVCp3_5pico27drivers6longan12HardwarePortE11step_inputsB1i_",
+      "address": 268677428,
+      "length": 1942,
+      "frame": 160
+    },
+    {
+      "name": "_RNvMs0_NtNtCs3AUszCLE1ng_14dashboard_core11diagnostics7serviceINtB5_7VehicleNtNtNtCskhykiUVVCp3_5pico27drivers6longan12HardwarePortE12receive_byteB1i_",
+      "address": 268679372,
+      "length": 932,
+      "frame": 120
+    },
+    {
+      "name": "_RNvMs0_NtNtCs3AUszCLE1ng_14dashboard_core11diagnostics7serviceINtB5_7VehicleNtNtNtCskhykiUVVCp3_5pico27drivers6longan12HardwarePortE13session_eventB1i_",
+      "address": 268680304,
+      "length": 398,
+      "frame": 88
+    },
+    {
+      "name": "_RNvMs0_NtNtCs3AUszCLE1ng_14dashboard_core11diagnostics7serviceINtB5_7VehicleNtNtNtCskhykiUVVCp3_5pico27drivers6longan12HardwarePortE4failB1i_",
+      "address": 268680704,
+      "length": 364,
+      "frame": 32
+    },
+    {
+      "name": "_RNvMs0_NtNtCs3AUszCLE1ng_14dashboard_core11diagnostics7serviceINtB5_7VehicleNtNtNtCskhykiUVVCp3_5pico27drivers6longan12HardwarePortE7enqueueB1i_",
+      "address": 268681068,
+      "length": 390,
+      "frame": 40
+    },
+    {
+      "name": "_RNvMs0_NtNtCs3AUszCLE1ng_14dashboard_core11diagnostics7serviceINtB5_7VehicleNtNtNtCskhykiUVVCp3_5pico27drivers6longan12HardwarePortE8transmitB1i_",
+      "address": 268681460,
+      "length": 1092,
+      "frame": 136
+    },
+    {
+      "name": "_RNvMs_NtNtCs3AUszCLE1ng_14dashboard_core11diagnostics7serviceINtB4_15PreparedVehicleNtNtNtCskhykiUVVCp3_5pico27drivers6longan12HardwarePortE8assembleB1q_",
+      "address": 268732268,
+      "length": 1194,
+      "frame": 23200
+    }
+  ]
+}
