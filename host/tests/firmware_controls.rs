@@ -352,7 +352,7 @@ fn warning_channel_rejects_misleading_source_and_wrong_capacity() {
 fn warning_step_is_ordered(source: &str) -> bool {
     use syn::{Expr, ImplItem, Item, Pat, Stmt};
 
-    /// Match an unqualified local `name` in `expr`, excluding lookalike paths.
+    /// Return true for an unqualified local `name` in `expr`, excluding lookalike paths.
     fn local(
         expr: &Expr,
         name: &str,

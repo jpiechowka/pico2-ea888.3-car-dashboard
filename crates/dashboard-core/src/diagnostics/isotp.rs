@@ -1,3 +1,5 @@
+//! Bounded normal-addressed classical CAN response reassembly.
+//!
 //! Normal-addressed classical CAN ISO-TP receive path. One responder and epoch
 //! per bounded transaction. Unsupported CAN FD/extended-length forms fail closed.
 //! Framing terminology follows the [Linux ISO-TP documentation](https://docs.kernel.org/networking/iso15765-2.html).

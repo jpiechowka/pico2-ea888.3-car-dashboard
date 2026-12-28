@@ -1,3 +1,5 @@
+//! Partial UART write ownership through software flush and hardware-idle observation.
+//!
 //! One bounded UART write, software flush, then hardware BUSY-clear.
 //! Contains no DMA or borrowed user buffer. The owner preserves this state
 //! across cancelled, side-effect-free Pending buffered-UART polls.

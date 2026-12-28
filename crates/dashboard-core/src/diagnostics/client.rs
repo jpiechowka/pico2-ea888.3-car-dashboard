@@ -1,3 +1,5 @@
+//! One outstanding read transaction with TX and response deadline ownership.
+//!
 //! Single-owner read transaction state. TX tickets include request generation
 //! and a unique serial, so old or duplicate UART completions cannot authorize RX.
 use core::fmt::{self, Debug, Formatter};

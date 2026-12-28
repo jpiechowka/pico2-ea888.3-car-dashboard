@@ -1,3 +1,5 @@
+//! Generic OBD capabilities and exact-width admitted quantity decoders.
+//!
 //! Reviewed generic Mode01 subset. Wideband/MAP scaling and manufacturer DIDs
 //! remain unqualified; no guessed conversion can produce a live sample here.
 //! Conversion cross-checks: [python-OBD temperature decoder](https://github.com/brendan-w/python-OBD/blob/a378bdd81d58c67d08050e4244173a9a7dbda73d/obd/decoders.py)

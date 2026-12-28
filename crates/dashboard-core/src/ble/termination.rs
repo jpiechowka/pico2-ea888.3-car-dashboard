@@ -1,3 +1,5 @@
+//! HCI terminal reason classification without inventing missing success evidence.
+//!
 //! Controller termination evidence shared by both firmware paths and exports.
 //! Bluetooth Core Vol 1, Part F: 0x13 remote user, 0x16 local host, 0x22 LL timeout.
 

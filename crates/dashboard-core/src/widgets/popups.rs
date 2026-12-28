@@ -1,3 +1,5 @@
+//! Bounded feedback and warning overlay rendering.
+//!
 //! Centered native-panel overlays. Drawing never starts feedback timers or acknowledges presentation.
 //! Callers supply native 320x240/240x320 targets and bounded labels; the pixel target is infallible.
 use core::convert::Infallible;

@@ -1,3 +1,5 @@
+//! Bounded bridge/session/acquisition service with explicit deployment qualification.
+//!
 //! Single transport owner, shared unchanged by firmware and host port replays.
 //! No DMA, allocation, automatic baud scan, EEPROM write or guessed RX metadata.
 use core::fmt;

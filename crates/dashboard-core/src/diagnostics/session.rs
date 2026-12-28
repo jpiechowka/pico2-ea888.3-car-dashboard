@@ -1,3 +1,5 @@
+//! Capability-scoped polling, source admission and coherent acquisition publication.
+//!
 //! One owner for capability discovery, fair bounded polling and sample history.
 //! The caller supplies known-DLC frames from a qualified transport epoch.
 use core::fmt;

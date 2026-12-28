@@ -1,3 +1,5 @@
+//! Non-self-framing RX12 records and explicitly qualified stream epochs.
+//!
 //! RX12 records are not self-framing. Only a qualified configuration transition
 //! can establish the initial phase; loss/errors invalidate the entire epoch.
 //! [Manufacturer wire protocol](https://docs.longan-labs.cc/1030001/#working-mode).

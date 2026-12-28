@@ -1,3 +1,5 @@
+//! CANyonero INFO framing and separately confirmed fixed diagnostic read collection.
+//!
 //! Bounded CANyonero codecs. The identity session issues INFO only; the separate
 //! collection policy uses a closed diagnostic-read catalogue and owns no I/O.
 //!
