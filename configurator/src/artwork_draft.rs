@@ -1,7 +1,23 @@
 //! Bounded importer numbers. Invalid text never silently reuses older options.
+//!
+//! # Examples
+//!
+//! ```
+//! use dashboard_configurator::artwork_draft::{Number, Numbers};
+//! use dashboard_startup_tools::Options;
+//! let base = Options::default();
+//! let mut draft = Numbers::new(&base);
+//! draft.set(Number::Fps, "");
+//! assert!(draft.options(&base).is_err(), "do not reuse old options");
+//! ```
+use core::fmt;
+
 use dashboard_startup_tools::{ConvertError, Converted, Options};
 
+use crate::editor::{AcceptedConfigKey, Editor, Revision};
+
 /// Seven-element JSON sequence transferred separately from the artwork buffer.
+///
 /// Preserves the existing field order and integer widths. Decoding the summary
 /// alone does not validate the asset, its geometry or outstanding request.
 ///
@@ -10,16 +26,13 @@ use dashboard_startup_tools::{ConvertError, Converted, Options};
 /// ```
 /// use dashboard_configurator::artwork_draft::WorkerSummary;
 ///
-/// let summary: WorkerSummary = serde_json::from_str("[320,240,2,200,1,true,180]")?;
-/// let converted = summary.with_asset(vec![1, 2]);
-/// assert_eq!(converted.trim_end_ms, 180);
-/// assert_eq!(converted.zero_delay_frames, 1);
-/// assert_eq!(
-///     serde_json::to_string(&WorkerSummary::from(&converted))?,
-///     "[320,240,2,200,1,true,180]"
-/// );
-/// assert!(serde_json::from_str::<WorkerSummary>("[320,240,2]").is_err());
-/// # Ok::<(), serde_json::Error>(())
+/// let decoded=serde_json::from_str::<WorkerSummary>("[320,240,2,200,1,true,180]");
+/// let encoded=decoded.and_then(|summary|{
+/// let converted=summary.with_asset(vec![1,2]);
+/// serde_json::to_string(&WorkerSummary::from(&converted))
+/// });
+/// assert!(matches!(encoded,Ok(text) if text=="[320,240,2,200,1,true,180]"),"worker field order");
+/// assert!(serde_json::from_str::<WorkerSummary>("[320,240,2]").is_err(),"incomplete metadata");
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WorkerSummary(
@@ -41,6 +54,9 @@ pub struct WorkerSummary(
 
 impl From<&Converted> for WorkerSummary {
     /// Return the metadata of `converted` without copying the animation bytes.
+    ///
+    /// Worker metadata survives reassembly with the original field order in
+    /// [`worker_metadata_and_private_draft_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/artwork_draft.rs).
     #[inline]
     fn from(converted: &Converted) -> Self {
         Self(
@@ -64,15 +80,13 @@ impl WorkerSummary {
     /// ```
     /// use dashboard_configurator::artwork_draft::WorkerSummary;
     ///
-    /// let summary: WorkerSummary = serde_json::from_str("[1,1,1,100,0,false,100]")?;
-    /// let result = summary.with_asset(vec![1, 2, 3]);
-    /// assert_eq!(result.asset, [1, 2, 3]);
-    /// assert_eq!(result.source_duration_ms, 100);
-    /// # Ok::<(), serde_json::Error>(())
+    /// let result=serde_json::from_str::<WorkerSummary>("[1,1,1,100,0,false,100]")
+    /// .map(|summary| WorkerSummary::with_asset(summary,vec![1,2,3]));
+    /// assert!(matches!(result,Ok(converted) if converted.source_duration_ms==100 && converted.asset==[1_u8,2,3]),"asset and timing");
     /// ```
     #[inline]
     #[must_use = "validate the transferred asset before admitting the worker result"]
-    pub fn with_asset(
+    pub const fn with_asset(
         self,
         asset: Vec<u8>,
     ) -> Converted {
@@ -99,7 +113,14 @@ impl WorkerSummary {
 }
 
 #[derive(Clone, Copy, Debug)]
-/// Numeric importer control; discriminants index the six retained raw strings.
+/// Numeric importer control addressing one of six retained raw strings.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_configurator::artwork_draft::Number;
+/// assert_eq!(Number::Start.label(), "Clip start (ms)", "milliseconds");
+/// ```
 pub enum Number {
     /// Requested output sampling rate in frames per second.
     Fps,
@@ -126,9 +147,22 @@ impl Number {
     ];
 
     /// Return the static UI label, including units where applicable, for `self`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_configurator::artwork_draft::Number;
+    /// assert_eq!(
+    ///     Number::Frame.label(),
+    ///     "Sheet frame duration (ms)",
+    ///     "sheet timing"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "Display the numeric field label."]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Fps => "Output fps (1–20)",
+            Self::Fps => "Output fps (1\u{2013}20)",
             Self::Start => "Clip start (ms)",
             Self::End => "Clip end (ms)",
             Self::Columns => "Sheet columns",
@@ -139,85 +173,182 @@ impl Number {
 }
 #[derive(Clone)]
 /// Raw numeric input retained independently of the last valid conversion options.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_configurator::artwork_draft::{Number, Numbers};
+/// use dashboard_startup_tools::Options;
+/// let base = Options::default();
+/// let draft = Numbers::new(&base);
+/// assert_eq!(draft.text(Number::Columns), "1", "inactive sheet default");
+/// ```
 pub struct Numbers(
-    /// Strings indexed by [`Number`]; malformed text remains visible.
+    /// Strings in [`Number::ALL`] order. Malformed text remains visible.
     [String; 6],
 );
 
-impl std::fmt::Debug for Numbers {
-    /// Write field byte counts without the editable strings to `formatter`.
+impl fmt::Debug for Numbers {
+    /// Write field byte counts without the editable strings to `f`.
+    ///
+    /// Numbers expose lengths without raw field contents in
+    /// [`worker_metadata_and_private_draft_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/artwork_draft.rs).
     ///
     /// # Errors
     ///
-    /// Return the first formatting error from `formatter`.
+    /// Return the first formatting error from `f`.
     #[inline]
     fn fmt(
         &self,
-        formatter: &mut std::fmt::Formatter<'_>,
-    ) -> std::fmt::Result {
-        formatter
-            .debug_struct("Numbers")
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        f.debug_struct("Numbers")
             .field("field_bytes", &self.0.each_ref().map(String::len))
             .finish_non_exhaustive()
     }
 }
 impl Numbers {
+    /// Return the slot for `field` in `fields` without depending on enum discriminants.
+    ///
+    /// Every field retains its exact 32-byte value independently in
+    /// [`worker_metadata_and_private_draft_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/artwork_draft.rs).
+    fn slot<Slot>(
+        fields: [Slot; 6],
+        field: Number,
+    ) -> Slot {
+        let [fps, start, end, columns, rows, frame] = fields;
+        match field {
+            Number::Fps => fps,
+            Number::Start => start,
+            Number::End => end,
+            Number::Columns => columns,
+            Number::Rows => rows,
+            Number::Frame => frame,
+        }
+    }
+
     /// Returns editable decimal strings from `options`; absent sheet settings use 1×1/100 ms.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_configurator::artwork_draft::{Number, Numbers};
+    /// use dashboard_startup_tools::Options;
+    /// let base = Options::default();
+    /// let draft = Numbers::new(&base);
+    /// assert_eq!(draft.text(Number::Fps), "20", "default sampling rate");
+    /// ```
+    #[inline]
+    #[must_use = "Keep the captured input state."]
     pub fn new(options: &Options) -> Self {
         Self([
             options.sample_fps.to_string(),
             options.trim_start_ms.to_string(),
             options.trim_end_ms.to_string(),
-            options.sheet.map_or(1, |s| s.columns).to_string(),
-            options.sheet.map_or(1, |s| s.rows).to_string(),
-            options.sheet.map_or(100, |s| s.frame_ms).to_string(),
+            options.sheet.map_or(1, |sheet| sheet.columns).to_string(),
+            options.sheet.map_or(1, |sheet| sheet.rows).to_string(),
+            options.sheet.map_or(100, |sheet| sheet.frame_ms).to_string(),
         ])
     }
 
     /// Returns the exact retained string for `field`, including invalid input.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_configurator::artwork_draft::{Number, Numbers};
+    /// use dashboard_startup_tools::Options;
+    /// let base = Options::default();
+    /// let mut draft = Numbers::new(&base);
+    /// draft.set(Number::End, " 500 ");
+    /// assert_eq!(draft.text(Number::End), " 500 ", "exact raw text");
+    /// ```
+    #[inline]
+    #[must_use = "Display the retained text."]
     pub fn text(
         &self,
         field: Number,
     ) -> &str {
-        &self.0[field as usize]
+        Self::slot(self.0.each_ref(), field).as_str()
     }
 
     /// Replace `field` with `text`; inputs over 32 UTF-8 bytes become an invalid sentinel.
     /// No parsing or accepted-option mutation occurs.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_configurator::artwork_draft::{Number, Numbers};
+    /// use dashboard_startup_tools::Options;
+    /// let base = Options::default();
+    /// let mut draft = Numbers::new(&base);
+    /// draft.set(Number::Rows, &"0".repeat(33));
+    /// assert_eq!(
+    ///     draft.text(Number::Rows),
+    ///     "[input exceeds limit]",
+    ///     "over 32 bytes"
+    /// );
+    /// ```
+    #[inline]
     pub fn set(
         &mut self,
         field: Number,
         text: &str,
     ) {
-        self.0[field as usize] = if text.len() > 32 {
+        *Self::slot(self.0.each_mut(), field) = if text.len() > 32 {
             "[input exceeds limit]".into()
         } else {
             text.into()
         };
     }
 
-    /// Clone `base`, parse active numeric fields, and return fully validated options.
-    /// Sheet fields are ignored when `base.sheet` is absent. Whitespace is trimmed;
-    /// parse/narrowing failures return `ConvertError::Options`, and validation errors
+    /// Copy `base`, parse active numeric fields and return validated conversion options.
+    ///
+    /// Sheet fields are ignored when `base.sheet` is absent. Whitespace is trimmed.
+    ///
+    /// # Errors
+    /// Parse and narrowing failures return `ConvertError::Options`. Validation errors
     /// propagate without modifying `base` or these raw strings.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_configurator::artwork_draft::{Numbers,Number};
+    /// use dashboard_startup_tools::Options;
+    /// let base=Options::default();
+    /// let mut draft=Numbers::new(&base);
+    /// draft.set(Number::Fps,"21");
+    /// assert!(draft.options(&base).is_err(),"rate exceeds twenty");
+    /// draft.set(Number::Fps," 10 ");
+    /// assert!(matches!(draft.options(&base),Ok(recipe) if recipe.sample_fps==10),"trimmed rate");
+    /// ```
+    #[inline]
     pub fn options(
         &self,
         base: &Options,
     ) -> Result<Options, ConvertError> {
-        let mut next = base.clone();
+        let mut next = *base;
         let parse = |field| {
             self.text(field)
                 .trim()
                 .parse::<u32>()
-                .map_err(|_| ConvertError::Options)
+                .map_err(|_invalid| ConvertError::Options)
         };
-        next.sample_fps = parse(Number::Fps)?.try_into().map_err(|_| ConvertError::Options)?;
+        next.sample_fps = parse(Number::Fps)?
+            .try_into()
+            .map_err(|_invalid| ConvertError::Options)?;
         next.trim_start_ms = parse(Number::Start)?;
         next.trim_end_ms = parse(Number::End)?;
-        if let Some(sheet) = &mut next.sheet {
-            sheet.columns = parse(Number::Columns)?.try_into().map_err(|_| ConvertError::Options)?;
-            sheet.rows = parse(Number::Rows)?.try_into().map_err(|_| ConvertError::Options)?;
-            sheet.frame_ms = parse(Number::Frame)?.try_into().map_err(|_| ConvertError::Options)?;
+        if let Some(sheet) = next.sheet.as_mut() {
+            sheet.columns = parse(Number::Columns)?
+                .try_into()
+                .map_err(|_invalid| ConvertError::Options)?;
+            sheet.rows = parse(Number::Rows)?
+                .try_into()
+                .map_err(|_invalid| ConvertError::Options)?;
+            sheet.frame_ms = parse(Number::Frame)?
+                .try_into()
+                .map_err(|_invalid| ConvertError::Options)?;
         }
         next.validate()?;
         Ok(next)
@@ -225,29 +356,41 @@ impl Numbers {
 }
 
 /// Operation feedback belongs to one accepted project, including its Editor owner.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_configurator::artwork_draft::ProjectFeedback;
+/// use dashboard_configurator::editor::Editor;
+/// let editor = Editor::default();
+/// let feedback = ProjectFeedback::new(&editor, "ready".into());
+/// assert_eq!(feedback.text(&editor), "ready", "same editor");
+/// ```
 #[derive(Clone)]
 pub struct ProjectFeedback {
     /// Accepted configuration identity, including the owning editor instance.
-    owner: crate::editor::AcceptedConfigKey,
+    owner: AcceptedConfigKey,
     /// Complete accepted-project revision, including startup/artwork changes.
-    revision: crate::editor::Revision,
+    revision: Revision,
     /// Feedback retained for this exact project snapshot.
     text: String,
 }
 
-impl std::fmt::Debug for ProjectFeedback {
-    /// Write bounded state metadata for `ProjectFeedback` to `formatter`.
+impl fmt::Debug for ProjectFeedback {
+    /// Write bounded state metadata for `ProjectFeedback` to `f`.
+    ///
+    /// Feedback hides user text while retaining its size in
+    /// [`worker_metadata_and_private_draft_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/artwork_draft.rs).
     ///
     /// # Errors
     ///
-    /// Return the first formatting error from `formatter`.
+    /// Return the first formatting error from `f`.
     #[inline]
     fn fmt(
         &self,
-        formatter: &mut std::fmt::Formatter<'_>,
-    ) -> std::fmt::Result {
-        formatter
-            .debug_struct("ProjectFeedback")
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        f.debug_struct("ProjectFeedback")
             .field("revision", &self.revision)
             .field("text_bytes", &self.text.len())
             .finish_non_exhaustive()
@@ -255,8 +398,20 @@ impl std::fmt::Debug for ProjectFeedback {
 }
 impl ProjectFeedback {
     /// Returns owned feedback `text` bound to `editor`'s accepted identity/revision.
-    pub fn new(
-        editor: &crate::editor::Editor,
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_configurator::artwork_draft::ProjectFeedback;
+    /// use dashboard_configurator::editor::Editor;
+    /// let editor = Editor::default();
+    /// let feedback = ProjectFeedback::new(&editor, "ready".into());
+    /// assert_eq!(feedback.text(&Editor::default()), "", "another owner");
+    /// ```
+    #[inline]
+    #[must_use = "Keep the captured input state."]
+    pub const fn new(
+        editor: &Editor,
         text: String,
     ) -> Self {
         Self {
@@ -267,14 +422,67 @@ impl ProjectFeedback {
     }
 
     /// Return stored feedback only while `editor` matches both identities; otherwise `""`.
-    pub fn text<'a>(
-        &'a self,
-        editor: &crate::editor::Editor,
-    ) -> &'a str {
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_configurator::artwork_draft::ProjectFeedback;
+    /// use dashboard_configurator::editor::Editor;
+    /// let editor = Editor::default();
+    /// let feedback = ProjectFeedback::new(&editor, "ready".into());
+    /// assert_eq!(feedback.text(&editor), "ready", "current snapshot");
+    /// assert_eq!(feedback.text(&Editor::default()), "", "stale owner");
+    /// ```
+    #[inline]
+    #[must_use = "Display the retained text."]
+    pub fn text(
+        &self,
+        editor: &Editor,
+    ) -> &str {
         if self.owner == editor.accepted_config_key() && self.revision == editor.accepted_revision() {
             &self.text
         } else {
             ""
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Worker wire identity and privacy of raw conversion drafts.
+    use super::{Editor, Number, Numbers, Options, ProjectFeedback, WorkerSummary};
+    use crate::fixture_checks::{Checked as _, check, check_eq};
+
+    /// Keep a seven-element worker response, clip by byte length and never debug private text.
+    ///
+    /// # Errors
+    /// Return a fixture, wire, redaction or input retention discrepancy.
+    #[test]
+    fn worker_metadata_and_private_draft_text() -> Result<(), String> {
+        let metadata = "[320,240,2,200,1,true,180]";
+        let summary: WorkerSummary = serde_json::from_str(metadata).checked()?;
+        let converted = summary.with_asset(vec![1, 2]);
+        check_eq!(converted.trim_end_ms, 180_u32);
+        check_eq!(converted.zero_delay_frames, 1_u16);
+        check_eq!(
+            serde_json::to_string(&WorkerSummary::from(&converted)).checked()?,
+            metadata
+        );
+
+        let mut draft = Numbers::new(&Options::default());
+        let exact = "\u{e9}".repeat(16);
+        for field in Number::ALL {
+            draft.set(field, &exact);
+            check_eq!(draft.text(field), exact);
+        }
+        draft.set(Number::Frame, &format!("{exact}x"));
+        check_eq!(draft.text(Number::Frame), "[input exceeds limit]");
+        check_eq!(draft.text(Number::Rows), exact);
+        check!(!format!("{draft:?}").contains(&exact));
+        let feedback = ProjectFeedback::new(&Editor::default(), exact.clone());
+        let display = format!("{feedback:?}");
+        check!(display.contains("text_bytes: 32"));
+        check!(!display.contains(&exact));
+        Ok(())
     }
 }
