@@ -459,6 +459,76 @@ def _benchmark_linked(functions: FunctionTable) -> str | None:
     return name
 
 
+# target_bench.rs emits all six reports independently of the batch and
+# workload function names. A config or artwork byte string is not a symbol.
+_BENCH_REPORTS = {
+    "BENCH1": 7,
+    "BENCHBUILD1": 6,
+    "BENCHCLOCK1": 6,
+    "BENCHENV1": 8,
+    "BENCHXIP1": 4,
+    "BENCHEND1": 2,
+}
+_BENCH_SYMBOL = re.compile(
+    r'\{"package":"dashboard-pico2","tag":"defmt_info","data":"(BENCH[A-Z]*1)((?:,\{\})+)",'
+    r'"disambiguator":"[0-9]+","crate_name":"pico2"\}'
+)
+
+
+def _check_benchmark_reports(elf: InspectableImage) -> None:
+    """Bind the compiled report set to the batch independently of any captured recipe."""
+    batch = _benchmark_linked(elf.functions)
+    records = [row for row in elf.symbol_entries if '"data":"BENCH' in row[0]]
+    if batch is None:
+        require(not records, "benchmark reports without a linked batch")
+        return
+    sections = [
+        (index, section) for index, name, section in elf.section_entries if name == ".defmt"
+    ]
+    require(len(sections) == 1, "missing or ambiguous benchmark report section")
+    section_index, section = sections[0]
+    _, kind, flags, base, offset, length, *_ = section
+    require(
+        kind == 1 and not flags & 2 and offset + length <= len(elf.data),
+        "invalid benchmark report section",
+    )
+    for segment, start, _, _, size, _, _, _ in elf.segments:
+        if segment == 1 and size:
+            require(
+                offset + length <= start or start + size <= offset,
+                "benchmark report section overlaps a LOAD segment",
+            )
+    values: set[int] = set()
+    seen: set[str] = set()
+    for symbol, value, width, info, index in records:
+        match = _BENCH_SYMBOL.fullmatch(symbol)
+        if match is None:
+            raise AssertionError("invalid benchmark report")
+        tag, fields = match.groups()
+        require(
+            tag not in seen
+            and tag in _BENCH_REPORTS
+            and fields == ",{}" * _BENCH_REPORTS[tag]
+            and index == section_index
+            and width == 1
+            and info == 17
+            and value not in values
+            and base <= value < base + length,
+            "inconsistent benchmark report",
+        )
+        values.add(value)
+        seen.add(tag)
+    require(seen == _BENCH_REPORTS.keys(), "missing benchmark reports")
+    # Linker boundary labels can share an offset but have no storage. Each
+    # one-byte report must own its slot even among non-benchmark symbols.
+    for name, start, width, _, index in elf.symbol_entries:
+        if index == section_index and width and not _BENCH_SYMBOL.fullmatch(name):
+            require(
+                all(value < start or value >= start + width for value in values),
+                "overlapping benchmark report",
+            )
+
+
 # These links share codegen placements across backends or benchmark modes.
 # Never qualify one from the formatter owners alone.
 _PAIRED_OWNERS = {
@@ -1257,6 +1327,7 @@ def check(elf: InspectableImage, headroom: int, source_context: object = None) -
             raise AssertionError("missing source context for dashboard backend")
     if _current_validator(elf.functions):
         _check_configuration_text(elf)
+        _check_benchmark_reports(elf)
     require(".stack_sizes" in elf.named, "build with -Z emit-stack-sizes")
     section = elf.named[".stack_sizes"]
     require(section[1] == 1 and not section[2] & 2, "stack metadata must not be allocated")

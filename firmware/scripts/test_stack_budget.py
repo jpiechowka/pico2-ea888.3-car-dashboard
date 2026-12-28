@@ -639,6 +639,75 @@ class StackBudget(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 _check_snapshot_tail(image, sizes)
 
+    def test_compiled_benchmark_reports_and_batch_agree(self) -> None:
+        """Dropping the batch and workload symbols must not turn a benchmark into a normal link."""
+        from check_stack_budget import _check_benchmark_reports
+        from image_test_support import ImageFixture
+
+        batch = "_RNvNtNtCsTest_5pico29profiling12target_bench5batch"
+        section = (0, 1, 0x200000, 0, 16, 300, 0, 0, 1, 0)
+        tags = {
+            "BENCH1": 7,
+            "BENCHBUILD1": 6,
+            "BENCHCLOCK1": 6,
+            "BENCHENV1": 8,
+            "BENCHXIP1": 4,
+            "BENCHEND1": 2,
+        }
+        symbols = []
+        for ordinal, (tag, count) in enumerate(tags.items(), 15):
+            name = json.dumps(
+                dict(
+                    package="dashboard-pico2",
+                    tag="defmt_info",
+                    data=tag + ",{}" * count,
+                    disambiguator=str(ordinal),
+                    crate_name="pico2",
+                ),
+                separators=(",", ":"),
+            )
+            symbols.append((name, ordinal, 1, 17, 1))
+        image = ImageFixture(
+            data=bytes(316),
+            section_entries=[(1, ".defmt", section)],
+            functions={batch: (0x10000001, 220, 1)},
+            symbol_entries=symbols,
+        )
+        _check_benchmark_reports(image)
+        image.segments = [(1, 0, 0, 0, 17, 17, 5, 1)]
+        with self.assertRaisesRegex(AssertionError, "overlaps"):
+            _check_benchmark_reports(image)
+        image.segments = [(1, 0, 0, 0, 16, 16, 5, 1)]
+        for position, width in ((15, 1), (12, 4), (20, 1)):
+            image.symbol_entries = [*symbols, ("unrelated", position, width, 17, 1)]
+            with self.assertRaisesRegex(AssertionError, "overlapping"):
+                _check_benchmark_reports(image)
+        image.symbol_entries = [*symbols, ("__DEFMT_MARKER_INFO_END", 15, 0, 16, 1)]
+        _check_benchmark_reports(image)
+        for index, (name, value, size, info, identity) in enumerate(symbols):
+            for bad in [
+                (name, value, size, info, identity + 1),
+                (name, 300, size, info, identity),
+                (name, value, 0, info, identity),
+                (name, value, size, 18, identity),
+                (name.replace("pico2", "pico3"), value, size, info, identity),
+                (name.replace(",{}", "", 1), value, size, info, identity),
+                symbols[index - 1],
+            ]:
+                image.symbol_entries = [*symbols[:index], bad, *symbols[index + 1 :]]
+                with self.assertRaisesRegex(AssertionError, "benchmark"):
+                    _check_benchmark_reports(image)
+            image.symbol_entries = [*symbols[:index], *symbols[index + 1 :]]
+            with self.assertRaisesRegex(AssertionError, "benchmark"):
+                _check_benchmark_reports(image)
+        image.symbol_entries = symbols
+        image.functions.clear()
+        with self.assertRaisesRegex(AssertionError, "benchmark"):
+            _check_benchmark_reports(image)
+        image.data = b"target-bench" + bytes(304)
+        image.symbol_entries = []
+        _check_benchmark_reports(image)
+
     def test_stack_evidence_must_name_distinct_mapped_thumb_code(self) -> None:
         """A valid name and frame size cannot relocate code to metadata, data or another body."""
         from check_stack_budget import _check_configuration_text
