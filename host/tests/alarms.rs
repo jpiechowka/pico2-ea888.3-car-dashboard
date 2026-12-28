@@ -34,7 +34,7 @@ mod tests {
     /// activation/300ms clearing dwell; fails if the fixture policy is invalid.
     ///
     /// # Errors
-    /// Returns the first alarm qualification or publication mismatch.
+    /// Returns an error for an invalid sensor, threshold or dwell policy.
     fn policy(
         id: SensorId,
         limit: Limit,
@@ -45,7 +45,7 @@ mod tests {
     /// fixture's dwell policy; fails if rule/engine validation fails.
     ///
     /// # Errors
-    /// Returns the first alarm qualification or publication mismatch.
+    /// Returns an error for an invalid sensor lane or rejected rule set.
     fn engine(
         id: SensorId,
         limit: Limit,
@@ -58,7 +58,7 @@ mod tests {
     /// `at`, retaining nominal other channels; fails if batch admission fails.
     ///
     /// # Errors
-    /// Returns the first alarm qualification or publication mismatch.
+    /// Returns an error for a missing sensor lane or rejected demo batch.
     fn samples(
         model: &mut AcquisitionModel<&ValidatedConfig>,
         id: SensorId,
@@ -76,7 +76,7 @@ mod tests {
     /// Requires a timestamped sample for that sensor.
     ///
     /// # Errors
-    /// Returns the first alarm qualification or publication mismatch.
+    /// Returns an error for a missing metadata lane or untimestamped sample.
     fn context(
         model: &AcquisitionModel<&ValidatedConfig>,
         id: SensorId,
@@ -102,7 +102,7 @@ mod tests {
     /// activation.
     ///
     /// # Errors
-    /// Returns the first alarm qualification or publication mismatch.
+    /// Returns an error for a dwell change on repeated samples or a wrong hysteresis boundary.
     #[test]
     fn hysteresis_and_dwell_require_new_samples_not_repeated_render_ticks() -> Result<(), String> {
         let id = SensorId::Water;
@@ -131,7 +131,7 @@ mod tests {
     /// admission.
     ///
     /// # Errors
-    /// Returns the first alarm qualification or publication mismatch.
+    /// Returns an error for an invalid rule that enables a threshold or claims an unknown source.
     #[test]
     fn invalid_rules_cannot_enable_thresholds_or_claim_an_unknown_source() -> Result<(), String> {
         for limit in [
@@ -185,7 +185,7 @@ mod tests {
     /// Lambda deviation requires fresh matching source/sequence plus running, warm, loaded, no-cut and target context.
     ///
     /// # Errors
-    /// Returns the first alarm qualification or publication mismatch.
+    /// Returns an error for a lambda alarm without matching qualified context.
     #[test]
     fn lambda_requires_matching_fresh_running_warm_loaded_non_fuel_cut_context() -> Result<(), String> {
         let id = SensorId::Lambda;
@@ -251,7 +251,7 @@ mod tests {
     /// qualification.
     ///
     /// # Errors
-    /// Returns the first alarm qualification or publication mismatch.
+    /// Returns an error for an alarm active despite invalid data, timing or policy.
     #[test]
     fn disabled_unknown_stale_gap_and_clock_failure_suppress_alarms() -> Result<(), String> {
         let id = SensorId::Water;
@@ -278,7 +278,7 @@ mod tests {
     /// Rejected context consumes its sample identity, preventing later context repair from backdating activation dwell.
     ///
     /// # Errors
-    /// Returns the first alarm qualification or publication mismatch.
+    /// Returns an error for an old sample used to backdate dwell after context repair.
     #[test]
     fn invalid_context_consumes_a_sample_and_cannot_backdate_dwell_on_repair() -> Result<(), String> {
         let id = SensorId::Battery;
@@ -307,7 +307,7 @@ mod tests {
     /// A context observation gap resets voltage dwell even while the voltage's own freshness window remains open.
     ///
     /// # Errors
-    /// Returns the first alarm qualification or publication mismatch.
+    /// Returns an error for an unobserved context gap counted toward dwell.
     #[test]
     fn unobserved_context_gap_breaks_dwell_even_when_the_voltage_is_fresh() -> Result<(), String> {
         let id = SensorId::Battery;
@@ -324,7 +324,7 @@ mod tests {
     /// sample.
     ///
     /// # Errors
-    /// Returns the first alarm qualification or publication mismatch.
+    /// Returns an error for an alarm restored without fresh data after a context failure.
     #[test]
     fn every_context_failure_clears_an_active_alarm_and_requires_new_data() -> Result<(), String> {
         let id = SensorId::Lambda;
@@ -382,7 +382,7 @@ mod tests {
     /// modeled/catalyst/unknown.
     ///
     /// # Errors
-    /// Returns the first alarm qualification or publication mismatch.
+    /// Returns an error for a voltage or EGT alarm without its required provenance.
     #[test]
     fn voltage_needs_running_and_egt_needs_measured_manifold_provenance() -> Result<(), String> {
         for id in [SensorId::Battery, SensorId::Egt] {
@@ -425,7 +425,7 @@ mod tests {
     /// Threshold chatter restarts dwell; metadata faults and exact context-age limits cannot preserve qualification.
     ///
     /// # Errors
-    /// Returns the first alarm qualification or publication mismatch.
+    /// Returns an error for an incorrect chatter, sequence, clock or age boundary.
     #[test]
     fn chatter_clock_sequence_faults_and_context_age_have_exact_boundaries() -> Result<(), String> {
         {
@@ -476,7 +476,7 @@ mod tests {
     /// Allowed sample/context skew cannot fill an unobserved interval or start dwell before both observations exist.
     ///
     /// # Errors
-    /// Returns the first alarm qualification or publication mismatch.
+    /// Returns an error for skewed observations counted toward continuous dwell.
     #[test]
     fn context_skew_cannot_bridge_a_gap_or_backdate_sustained_condition() -> Result<(), String> {
         let id = SensorId::Battery;
@@ -516,7 +516,7 @@ mod tests {
     /// A sample seen during clock reversal is consumed, requiring new data before recovery can start dwell again.
     ///
     /// # Errors
-    /// Returns the first alarm qualification or publication mismatch.
+    /// Returns an error for a rejected observation reused after clock recovery.
     #[test]
     fn clock_fault_consumes_rejected_data_before_recovery() -> Result<(), String> {
         let id = SensorId::Water;
@@ -546,7 +546,7 @@ mod tests {
     /// reset dwell.
     ///
     /// # Errors
-    /// Returns the first alarm qualification or publication mismatch.
+    /// Returns an error for an alarm transition lost before coalesced publication.
     #[test]
     fn acquisition_evaluates_normal_samples_and_faults_before_watch_coalescing() -> Result<(), String> {
         use dashboard_host_validation::samples::Quality;
@@ -581,7 +581,7 @@ mod tests {
     /// clear.
     ///
     /// # Errors
-    /// Returns the first alarm qualification or publication mismatch.
+    /// Returns an error for incorrect feedback priority or residual warning pixels.
     #[test]
     fn user_feedback_precedes_warning_and_clear_restores_both_retained_buffers() -> Result<(), String> {
         use dashboard_host_validation::dashboard::{DashboardCache, DashboardScene, Overlay};
@@ -665,7 +665,7 @@ mod tests {
     /// Activation and clearing follow producer samples identically across 20/40/60Hz and irregular display schedules.
     ///
     /// # Errors
-    /// Returns the first alarm qualification or publication mismatch.
+    /// Returns an error for an alarm transition that varies with display cadence.
     #[test]
     fn producer_alarm_timing_is_independent_of_twenty_forty_sixty_and_irregular_display_rates() -> Result<(), String> {
         for schedule in [vec![50], vec![25], vec![16, 17, 17], vec![3, 199, 7, 51, 317]] {

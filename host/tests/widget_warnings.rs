@@ -54,7 +54,7 @@ mod tests {
     /// Advances quality/alarms to the same time; returns an error if the batch is rejected.
     ///
     /// # Errors
-    /// Returns the first warning transition or rendering mismatch.
+    /// Returns an error for a rejected boost sample batch.
     fn sample(
         model: &mut AcquisitionModel<&ValidatedConfig>,
         value: f32,
@@ -71,7 +71,7 @@ mod tests {
     /// fixtures.
     ///
     /// # Errors
-    /// Returns the first warning transition or rendering mismatch.
+    /// Returns an error for a missing boost widget or rejected warning configuration.
     fn fixture(
         kind: GaugeKind,
         span: Span,
@@ -114,7 +114,7 @@ mod tests {
     /// Fails without eligible attention or if one-rule acceptance changes raw sensors/rule status.
     ///
     /// # Errors
-    /// Returns the first warning transition or rendering mismatch.
+    /// Returns an error for a missing eligible warning, rejected acknowledgment or changed raw state.
     fn acknowledge(
         config: &ValidatedConfig,
         model: &mut AcquisitionModel<&ValidatedConfig>,
@@ -183,7 +183,7 @@ mod tests {
         /// Fails on raster/quality/raw-data drift or optional `WIDGET_WARNING_EVIDENCE` PPM output failure.
         ///
         /// # Errors
-        /// Returns the first warning transition or rendering mismatch.
+        /// Returns an error for badge, raster or quality drift or a failed optional PPM write.
         fn check(
             &mut self,
             config: &ValidatedConfig,
@@ -277,7 +277,7 @@ mod tests {
     /// Every style/span/orientation preserves full acknowledgment, snooze and stale-latch badges in both buffers.
     ///
     /// # Errors
-    /// Returns the first warning transition or rendering mismatch.
+    /// Returns an error for a missing or clipped retained warning badge.
     #[test]
     fn acknowledged_snoozed_and_stale_latch_badges_fit_every_style_span_and_both_buffers() -> Result<(), String> {
         for orientation in [Orientation::Landscape, Orientation::Portrait] {
@@ -355,7 +355,7 @@ mod tests {
     /// Ordinary unacknowledged warnings blink while fresh and lose visible eligibility when stale.
     ///
     /// # Errors
-    /// Returns the first warning transition or rendering mismatch.
+    /// Returns an error for a lost blink phase or missing availability marker.
     #[test]
     fn ordinary_unacknowledged_warning_keeps_blink_and_unavailability() -> Result<(), String> {
         let config = fixture(GaugeKind::ALL[0], Span::OneByOne, false)?;

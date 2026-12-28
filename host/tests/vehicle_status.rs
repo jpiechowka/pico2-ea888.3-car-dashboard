@@ -39,7 +39,8 @@ mod tests {
         }
     }
 
-    /// Startup/raw/recovery states cannot imply live vehicle samples; explicit demo mode retains its own status.
+    /// Returns success if startup, raw and recovery states cannot imply live samples and demo mode retains
+    /// its own status.
     ///
     /// # Errors
     /// A header reported live data before qualification or misidentified the selected backend.
@@ -67,7 +68,8 @@ mod tests {
         Ok(())
     }
 
-    /// Status changes at sample freshness boundaries without publication and rejects future or unqualified provenance.
+    /// Returns success if sample expiry changes status without a new publication and future or unqualified
+    /// samples remain ineligible.
     ///
     /// # Errors
     /// Sample expiry failed to change header status at the expected age.
@@ -111,7 +113,8 @@ mod tests {
         Ok(())
     }
 
-    /// Every status transition repairs both physical headers even when no sensor or FPS value changes.
+    /// Returns success if each status transition repaints both retained headers despite unchanged sensor
+    /// values and FPS.
     ///
     /// # Errors
     /// A retained header failed to repaint for a link-only transition.
@@ -165,7 +168,8 @@ mod tests {
         Ok(())
     }
 
-    /// BLE adapter/synthetic/security phases never map to vehicle Data or Demo status.
+    /// Returns success if adapter, synthetic and security phases of BLE never imply vehicle data or demo
+    /// mode.
     ///
     /// # Errors
     /// A BLE link without qualified measurements claimed live or simulated data.

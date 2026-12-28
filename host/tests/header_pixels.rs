@@ -27,7 +27,7 @@ mod tests {
     /// Checks ties-to-even integer FPS formatting, disabled output and explicit nonfinite/out-of-range markers.
     ///
     /// # Errors
-    /// Returns the first header rendering mismatch.
+    /// Returns an error for a rounding mismatch or missing invalid-rate marker.
     #[test]
     fn fps_text_has_bounded_output_and_explicit_invalid_values() -> Result<(), String> {
         use dashboard_host_validation::render::format_fps;
@@ -55,7 +55,7 @@ mod tests {
     /// Page clears invalidate both physical headers even when their formatted FPS values remain unchanged.
     ///
     /// # Errors
-    /// Returns the first header rendering mismatch.
+    /// Returns an error for cached header pixels surviving the page transition.
     #[test]
     fn page_transition_clears_each_buffer_before_returning_to_cached_header() -> Result<(), String> {
         let mut state = RenderState::new();
@@ -90,7 +90,7 @@ mod tests {
     /// Alternating buffers converge to fresh headers across rounding boundaries and every FPS display mode.
     ///
     /// # Errors
-    /// Returns the first header rendering mismatch.
+    /// Returns an error for FPS digits or mode text left stale in either buffer.
     #[test]
     fn header_pixels_converge_after_rounding_boundaries_and_mode_changes() -> Result<(), String> {
         let mut state = RenderState::new();
@@ -123,7 +123,7 @@ mod tests {
     /// Removing an opaque popup repairs corrupted header bytes in both buffers without requiring new telemetry.
     ///
     /// # Errors
-    /// Returns the first header rendering mismatch.
+    /// Returns an error for header damage left after popup removal.
     #[test]
     fn popup_removal_repairs_both_header_buffers_without_a_value_change() -> Result<(), String> {
         let mut state = RenderState::new();

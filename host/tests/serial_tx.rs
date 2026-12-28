@@ -22,7 +22,8 @@ mod tests {
 
     use super::checks::{Checked as _, check, check_eq};
 
-    /// Exhausts bounded payload/chunk widths: each byte is queued once and Sent requires flush then observed wire idle.
+    /// Returns success if every tested payload and chunk width queues each byte once and reports Sent only
+    /// after flush and observed wire idle.
     ///
     /// # Errors
     /// An accepted prefix differed from the payload or completion preceded flush and wire idle.
@@ -55,7 +56,8 @@ mod tests {
         Ok(())
     }
 
-    /// Bad lengths and busy starts leave the original token/payload intact through successful completion.
+    /// Returns success if rejected lengths and overlapping starts preserve the active token and payload
+    /// through completion.
     ///
     /// # Errors
     /// A rejected start disturbed the existing transfer or replaced its token.
@@ -74,8 +76,8 @@ mod tests {
         Ok(())
     }
 
-    /// Abort at every queued prefix stops further writes but still drains/flushes before releasing the pump without
-    /// Sent.
+    /// Returns success if abort at every prefix stops writes, drains and flushes accepted bytes and
+    /// releases the pump without reporting Sent.
     ///
     /// # Errors
     /// Cancellation queued further bytes, skipped draining or produced a sent acknowledgment.
@@ -100,7 +102,8 @@ mod tests {
         Ok(())
     }
 
-    /// Impossible write counts, timeout and backward time quarantine the pump against every subsequent operation.
+    /// Returns success if invalid byte counts, timeout and reversed time quarantine the pump against
+    /// subsequent operations.
     ///
     /// # Errors
     /// An invalid count or clock failure left the transmit pump usable.
@@ -125,7 +128,8 @@ mod tests {
         Ok(())
     }
 
-    /// The inclusive 100ms transfer deadline remains usable near `u64::MAX` without deadline-addition overflow.
+    /// Returns success if elapsed time preserves the inclusive 100 ms deadline near `u64::MAX` without
+    /// overflow.
     ///
     /// # Errors
     /// A valid inclusive deadline near the clock limit failed to complete.

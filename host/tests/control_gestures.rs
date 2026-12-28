@@ -33,7 +33,7 @@ mod tests {
     /// A short release bounce across navigation cannot rearm Y held since boot.
     ///
     /// # Errors
-    /// Returns the first gesture sequence or action mismatch.
+    /// Returns an error for boot-held recovery rearmed by a bouncing release.
     #[test]
     fn page_change_release_bounce_cannot_rearm_boot_held_y() -> Result<(), String> {
         page_change_bounce_trace(HELD_Y, true)?;
@@ -43,7 +43,7 @@ mod tests {
     /// A short release bounce cannot turn an old page's held A into a new page action.
     ///
     /// # Errors
-    /// Returns the first gesture sequence or action mismatch.
+    /// Returns an error for an old-page key rearmed by a bouncing release.
     #[test]
     fn page_change_release_bounce_cannot_rearm_old_screen_ordinary_key() -> Result<(), String> {
         page_change_bounce_trace(HELD_A, false)?;
@@ -53,7 +53,7 @@ mod tests {
     /// Navigation preserves pending release qualification so a later stable press can arm normally.
     ///
     /// # Errors
-    /// Returns the first gesture sequence or action mismatch.
+    /// Returns an error for a page change that loses pending release qualification.
     #[test]
     fn page_change_preserves_pending_release_qualification_before_a_debounced_press() -> Result<(), String> {
         let map = ControlMap::default();
@@ -83,7 +83,7 @@ mod tests {
     /// Fails if bounce produces an action or the subsequent legitimate hold fails.
     ///
     /// # Errors
-    /// Returns the first gesture sequence or action mismatch.
+    /// Returns an error for a spurious bounce action or lost subsequent hold.
     fn page_change_bounce_trace(
         levels: [bool; 4],
         boot_held: bool,
@@ -167,7 +167,7 @@ mod tests {
     /// Default A hold and protected Y recovery fire at exact deadlines measured from first observation.
     ///
     /// # Errors
-    /// Returns the first gesture sequence or action mismatch.
+    /// Returns an error for a default hold or recovery firing at the wrong instant.
     #[test]
     fn exact_default_hold_and_y_recovery_deadlines() -> Result<(), String> {
         for (levels, threshold) in [(HELD_A, 900), (HELD_Y, 2100)] {
@@ -198,7 +198,7 @@ mod tests {
     /// All action/page/tap/hold combinations dispatch allowed actions and count incompatible ones as discarded.
     ///
     /// # Errors
-    /// Returns the first gesture sequence or action mismatch.
+    /// Returns an error for an incorrect tap or hold action for the configured binding.
     #[test]
     fn every_compatible_action_is_dispatched_for_tap_and_hold() -> Result<(), String> {
         let actions = [
@@ -262,7 +262,7 @@ mod tests {
     /// Bounce, duplicate timestamps and clock reversal cannot advance a gesture or duplicate its action.
     ///
     /// # Errors
-    /// Returns the first gesture sequence or action mismatch.
+    /// Returns an error for a gesture advanced by bounce, repeated time or clock reversal.
     #[test]
     fn candidate_bounce_same_timestamp_and_regression_do_not_advance_gestures() -> Result<(), String> {
         let map = ControlMap::default();
@@ -297,7 +297,7 @@ mod tests {
     /// Release observed before hold threshold remains a tap even when release debounce finishes afterward.
     ///
     /// # Errors
-    /// Returns the first gesture sequence or action mismatch.
+    /// Returns an error for a tap converted to a hold during release debounce.
     #[test]
     fn release_before_threshold_debounced_after_threshold_remains_a_tap() -> Result<(), String> {
         let map = ControlMap::default();
@@ -316,7 +316,7 @@ mod tests {
     /// Protected recovery overrides simultaneous ordinary actions and requires their release before rearming.
     ///
     /// # Errors
-    /// Returns the first gesture sequence or action mismatch.
+    /// Returns an error for recovery losing priority or leaving another held key armed.
     #[test]
     fn recovery_overrides_simultaneous_units_reset_and_disarms_other_held_keys() -> Result<(), String> {
         let mut map = ControlMap::default();
@@ -362,7 +362,7 @@ mod tests {
     /// First real navigation wins in button order; self-navigation retains other compatible actions.
     ///
     /// # Errors
-    /// Returns the first gesture sequence or action mismatch.
+    /// Returns an error for incorrect button priority or self-navigation suppressing another action.
     #[test]
     fn transition_wins_in_button_order_and_self_navigation_keeps_other_actions() -> Result<(), String> {
         for self_navigation in [false, true] {
@@ -403,7 +403,7 @@ mod tests {
     /// Page changes suppress old held keys and releases until a stable release permits a new press.
     ///
     /// # Errors
-    /// Returns the first gesture sequence or action mismatch.
+    /// Returns an error for an old-page gesture surviving a screen transition.
     #[test]
     fn page_changes_cancel_old_releases_and_held_keys_until_release() -> Result<(), String> {
         let map = ControlMap::default();
@@ -438,7 +438,7 @@ mod tests {
     /// Hold duration clamps to 400..=1500 ms; unrepresentable microsecond observations discard recovery.
     ///
     /// # Errors
-    /// Returns the first gesture sequence or action mismatch.
+    /// Returns an error for an incorrect hold bound or unsafe timestamp conversion.
     #[test]
     fn invalid_hold_bounds_saturate_and_microsecond_overflow_fails_closed() -> Result<(), String> {
         for (duration, threshold) in [(0, 400), (u16::MAX, 1500)] {
@@ -487,7 +487,7 @@ mod tests {
     /// Dashboard recovery beats navigation and suppresses the later release of an unfired tap.
     ///
     /// # Errors
-    /// Returns the first gesture sequence or action mismatch.
+    /// Returns an error for navigation or a pending tap overriding recovery.
     #[test]
     fn recovery_wins_over_navigation_and_cancels_an_unfired_held_tap_on_dashboard() -> Result<(), String> {
         let mut map = ControlMap::default();
@@ -519,7 +519,7 @@ mod tests {
     /// Returning navigation immediately disarms old-page releases even before the caller installs the page.
     ///
     /// # Errors
-    /// Returns the first gesture sequence or action mismatch.
+    /// Returns an error for another old-page release emitted after a transition.
     #[test]
     fn a_returned_transition_immediately_cancels_other_old_page_releases() -> Result<(), String> {
         let mut map = ControlMap::default();
@@ -554,7 +554,7 @@ mod tests {
     /// Tap and hold observations retain the first press time and require stable debounce without repeat firing.
     ///
     /// # Errors
-    /// Returns the first gesture sequence or action mismatch.
+    /// Returns an error for a tap or hold measured from the wrong debounce edge.
     #[test]
     fn tap_and_hold_use_first_observation_and_stable_debounce() -> Result<(), String> {
         let map = ControlMap::default();
@@ -582,7 +582,7 @@ mod tests {
     /// Y held during boot/reset cannot recover until a full stable release followed by a new two-second hold.
     ///
     /// # Errors
-    /// Returns the first gesture sequence or action mismatch.
+    /// Returns an error for boot or reset recovery armed before stable release.
     #[test]
     fn held_boot_and_reset_require_stable_release_before_recovery() -> Result<(), String> {
         let map = ControlMap::default();
@@ -622,7 +622,7 @@ mod tests {
     /// A late sampled release never invents a missed hold; disabled holds retain tap behavior.
     ///
     /// # Errors
-    /// Returns the first gesture sequence or action mismatch.
+    /// Returns an error for an invented hold or missed long tap when hold is disabled.
     #[test]
     fn sampled_release_never_invents_hold_and_none_hold_keeps_long_tap() -> Result<(), String> {
         for no_hold in [false, true] {

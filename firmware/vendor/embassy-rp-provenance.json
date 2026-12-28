@@ -101,7 +101,7 @@
     "src/flash.rs": "1e8c76aec5a7479d79e714806ee7f82bb8c54c1928d8a3378c1275485f48087f",
     "src/flash_probe.rs": "f37166b98655835f71aaf684645fd37749893f64e7561342ff1a387178854af8",
     "src/flash_read.rs": "0a4d1c7387fac62ccc74f7ca7c43ccb07683a5b13cb580831fe46f6507822078",
-    "src/flash_write.rs": "32f6950859a3c2fe739de6a253683ef9e04efa98db3494c67f88d0e61ec669af",
+    "src/flash_write.rs": "2fef5684d9a3b2a253c854e85ecfcee05c9a4552cdc0c4f23db1cf110a2e875a",
     "src/float/add_sub.rs": "69e7e10633e04e3bc5d25a6ddd5d90a4c896d532b1b8c8ebc7f1140cc5ce0c74",
     "src/float/cmp.rs": "4c558db773fa8b6d2862107c65098b1584266bf2c4b14be3fa3579756f6eaf5b",
     "src/float/conv.rs": "134c18f4e58d17b436bc586927c1b92f70f73c41b2a740d97b46ab43dd176044",

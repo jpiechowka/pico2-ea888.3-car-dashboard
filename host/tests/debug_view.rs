@@ -41,7 +41,7 @@ mod tests {
     /// 290.4MHz configured CPU metadata and two production-sized framebuffers.
     ///
     /// # Errors
-    /// Returns the first invalid diagnostic fixture or pixel mismatch.
+    /// Returns an error for a rejected zero-time frame trace.
     fn measured() -> Result<DebugData<'static>, String> {
         Ok(DebugData {
             reset_cause: Some("POR"),
@@ -99,7 +99,7 @@ mod tests {
     /// Callers supply representable panel coordinates; the framebuffer target is infallible.
     ///
     /// # Errors
-    /// Returns the first invalid diagnostic fixture or pixel mismatch.
+    /// Returns an error for row-coordinate underflow or an unexpected baseline after drawing.
     fn literal(
         frame: &mut AlignedFrame,
         x: i32,
@@ -127,7 +127,7 @@ mod tests {
     /// qualification.
     ///
     /// # Errors
-    /// Returns the first invalid diagnostic fixture or pixel mismatch.
+    /// Returns an error for a difference from the literal Debug bitmap.
     #[test]
     fn complete_measured_screen_matches_independent_literal_bitmap() -> Result<(), String> {
         let data = measured()?;
@@ -179,7 +179,7 @@ mod tests {
     /// Missing work/cycle/SP observations produce unavailable glyphs while separately known capacity remains visible.
     ///
     /// # Errors
-    /// Returns the first invalid diagnostic fixture or pixel mismatch.
+    /// Returns an error for an unavailable counter shown as measured zero.
     #[test]
     fn unavailable_work_and_stack_observations_are_not_rendered_as_zero() -> Result<(), String> {
         let map = ControlMap::default();
@@ -205,7 +205,7 @@ mod tests {
     /// CPU Hz formatting retains exact fractional MHz down to one Hz and distinguishes absent metadata from zero.
     ///
     /// # Errors
-    /// Returns the first invalid diagnostic fixture or pixel mismatch.
+    /// Returns an error for lost clock precision or an incorrect low-frequency label.
     #[test]
     fn exact_hz_preserves_fractional_and_sub100mhz_clocks_without_overflow() -> Result<(), String> {
         let map = ControlMap::default();
@@ -233,7 +233,7 @@ mod tests {
     /// Independent row repaint removes cleared faults and bounds/sanitizes labels without corrupting UTF-8.
     ///
     /// # Errors
-    /// Returns the first invalid diagnostic fixture or pixel mismatch.
+    /// Returns an error for stale fault pixels or an unsanitized label.
     #[test]
     fn per_line_replay_clears_fault_and_sanitizes_bounded_utf8_labels() -> Result<(), String> {
         let map = ControlMap::default();
@@ -385,7 +385,7 @@ mod tests {
     /// Maximal numbers/labels cannot escape each row, column, panel or translated actual target bounds.
     ///
     /// # Errors
-    /// Returns the first invalid diagnostic fixture or pixel mismatch.
+    /// Returns an error for a write outside the row, column, panel or target.
     #[test]
     fn every_operation_clips_maximum_values_to_row_column_panel_and_actual_target() -> Result<(), String> {
         let mut data = measured()?;
@@ -475,7 +475,7 @@ mod tests {
     /// unavailable.
     ///
     /// # Errors
-    /// Returns the first invalid diagnostic fixture or pixel mismatch.
+    /// Returns an error for a misplaced unit, value color or clock label.
     #[test]
     fn max_numeric_text_keeps_color_units_and_configured_requested_order() -> Result<(), String> {
         let map = ControlMap::default();
@@ -510,7 +510,7 @@ mod tests {
     /// Negative completed-transfer FPS renders the same unavailable marker as missing timing evidence.
     ///
     /// # Errors
-    /// Returns the first invalid diagnostic fixture or pixel mismatch.
+    /// Returns an error for a negative rate rendered as a measurement.
     #[test]
     fn negative_fps_is_unavailable_instead_of_a_negative_transfer_rate() -> Result<(), String> {
         let map = ControlMap::default();
@@ -529,7 +529,7 @@ mod tests {
     /// Used-over-capacity, missing stack and nonphysical buffer indices remain explicitly unavailable.
     ///
     /// # Errors
-    /// Returns the first invalid diagnostic fixture or pixel mismatch.
+    /// Returns an error for an impossible memory or buffer value shown as valid.
     #[test]
     fn impossible_memory_and_buffer_observations_remain_unavailable() -> Result<(), String> {
         let map = ControlMap::default();
@@ -561,7 +561,7 @@ mod tests {
     /// Remapped navigation hints retain protected Y recovery and HAL-versus-scanout wording within the two footer rows.
     ///
     /// # Errors
-    /// Returns the first invalid diagnostic fixture or pixel mismatch.
+    /// Returns an error for a clipped recovery hint or missing scanout qualification.
     #[test]
     fn remapped_footer_preserves_scanout_qualification_and_recovery_below_fault_rows() -> Result<(), String> {
         use dashboard_config::{ButtonId, ControlAction, ControlPage};

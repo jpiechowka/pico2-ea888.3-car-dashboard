@@ -35,7 +35,7 @@ mod tests {
     /// Missing diagnostics differ from known zeros/false/empty values; nonfinite FPS matches the unavailable raster.
     ///
     /// # Errors
-    /// Returns the first sample admission or quality rendering mismatch.
+    /// Returns an error for an unavailable diagnostic rendered as zero.
     #[test]
     fn debug_unavailable_trace_fault_clocks_and_nonfinite_fps_are_not_measured_zero() -> Result<(), String> {
         use dashboard_host_validation::debug_view::{DebugData, DebugLine, DebugPage};
@@ -126,7 +126,7 @@ mod tests {
     /// critical colours.
     ///
     /// # Errors
-    /// Returns the first sample admission or quality rendering mismatch.
+    /// Returns an error for a missing marker or unqualified coolant warning color.
     #[test]
     fn unavailable_is_not_zero_and_vehicle_coolant_has_no_unverified_critical_coloring() -> Result<(), String> {
         let mut model = AcquisitionModel::new();
@@ -164,7 +164,7 @@ mod tests {
     /// recovery.
     ///
     /// # Errors
-    /// Returns the first sample admission or quality rendering mismatch.
+    /// Returns an error for old values or graphs retained across quality transitions.
     #[test]
     fn stale_fault_and_recovery_replay_both_buffers_without_old_numbers_or_graphs() -> Result<(), String> {
         let mut model = AcquisitionModel::new();

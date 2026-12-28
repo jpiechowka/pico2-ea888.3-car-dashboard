@@ -25,7 +25,7 @@ mod tests {
     /// Empty/reversed ranges and out-of-range SPs fail; valid boundary samples update a monotonic observed maximum.
     ///
     /// # Errors
-    /// Reports invalid bounds, unexpected sample acceptance or an incorrect maximum depth.
+    /// Returns an error on invalid bounds, acceptance of an out-of-range pointer or an incorrect sampled maximum.
     #[test]
     fn stack_samples_are_checked_and_only_an_observed_lower_bound() -> Result<(), String> {
         check!(StackSamples::new(100, 99).is_none());

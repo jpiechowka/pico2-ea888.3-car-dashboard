@@ -214,8 +214,8 @@ mod tests {
         bytes[4..].copy_from_slice(&data);
         bytes
     }
-    /// Drives `vehicle`/`hw` through exact setting-mode/AT exchanges relative to `base` milliseconds, stopping after
-    /// AT+Q TX.
+    /// Returns success after `vehicle` and `hw` exchange the escape and AT commands relative to `base`
+    /// milliseconds and transmit AT+Q.
     ///
     /// # Errors
     /// Reports an invalid timestamp or a mismatch in the observed escape or command bytes.
@@ -238,8 +238,8 @@ mod tests {
         check_eq!(hw.take_tx(), b"AT+Q\r\n");
         Ok(())
     }
-    /// Completes `vehicle`/`hw` bootstrap from `base` milliseconds, then separately observes drained RX at a record
-    /// boundary. Uses exact banners and reports command or clock errors.
+    /// Returns success after completing `vehicle` and `hw` bootstrap from `base` milliseconds and running a
+    /// separate RX drain pass.
     ///
     /// # Errors
     /// Reports the first mismatched command or overflowing timestamp.
@@ -254,7 +254,8 @@ mod tests {
         tick(vehicle, base.checked_add(56).checked()?); // separate pass observes drained RX at a boundary
         Ok(())
     }
-    /// Bootstraps `vehicle`/`hw` at 0ms, advertises coolant support and advances to its due request at 78ms.
+    /// Returns success after bootstrapping `vehicle` with `hw` at 0 ms, advertising coolant support and
+    /// advancing to its due request at 78 ms.
     ///
     /// # Errors
     /// Reports an invalid handshake or incorrect capability query.
@@ -271,7 +272,8 @@ mod tests {
         Ok(())
     }
 
-    /// Unqualified bootstrap retains raw records but never issues diagnostic requests or publishes decoded values.
+    /// Returns success if unqualified bootstrap retains raw records without issuing diagnostic requests or
+    /// publishing decoded values.
     ///
     /// # Errors
     /// An unqualified link issued a command, lost raw data or published a vehicle value.
@@ -295,7 +297,8 @@ mod tests {
         Ok(())
     }
 
-    /// Recovery/maintenance retain the exact configuration reference and 100ms freshness policy across new epochs.
+    /// Returns success if recovery and maintenance retain the same configuration reference and inclusive
+    /// 100 ms freshness policy across epochs.
     ///
     /// # Errors
     /// A restart changed the configuration owner or the inclusive 100 ms age boundary.
@@ -372,7 +375,8 @@ mod tests {
         Ok(())
     }
 
-    /// Valid/fallback settings cannot promote an unqualified transport, including after maintenance restart.
+    /// Returns success if valid and fallback settings leave an unqualified transport ineligible for polling
+    /// even after maintenance restart.
     ///
     /// # Errors
     /// A fallback or configured source authorized polling after bootstrap or resume.
@@ -406,8 +410,8 @@ mod tests {
         Ok(())
     }
 
-    /// Maintenance drains TX bytes, flush and wire-busy before parking, leaves RX unread and restarts with fresh
-    /// discovery.
+    /// Returns success if maintenance drains TX, flush and wire-busy before parking, leaves RX unread and
+    /// starts fresh discovery on resume.
     ///
     /// # Errors
     /// The owner parked before draining accepted bytes or consumed a buffered reply while paused.
@@ -456,7 +460,8 @@ mod tests {
         Ok(())
     }
 
-    /// Unqualified/bootstrap owners park only after flush/wire idle; parked faults are discarded by fresh bootstrap.
+    /// Returns success if unqualified and recovering owners wait for flush and wire idle before parking and
+    /// restart with fresh bootstrap.
     ///
     /// # Errors
     /// A paused unqualified or recovering owner issued a request or lost recovery state.
@@ -489,8 +494,8 @@ mod tests {
         Ok(())
     }
 
-    /// Pause cannot renew a TX deadline, cancel its partial frame or recover quarantine; clock reversal also
-    /// quarantines.
+    /// Returns success if pausing preserves TX deadlines and partial frames, quarantine stays latched and
+    /// clock reversal also quarantines.
     ///
     /// # Errors
     /// An invalid pause or resume succeeded, or maintenance concealed a missed deadline.
@@ -540,7 +545,8 @@ mod tests {
         Ok(())
     }
 
-    /// Buffered replies remain unread until both flush and wire-busy report TX completion.
+    /// Returns success if buffered replies remain unread until flush and wire-busy both indicate TX
+    /// completion.
     ///
     /// # Errors
     /// A reply escaped the pending flush or busy-wire fence.
@@ -564,7 +570,8 @@ mod tests {
         Ok(())
     }
 
-    /// RX faults before/after copying invalidate data before parsing/publication and trigger recovery.
+    /// Returns success if receive faults before or during copying invalidate data before publication and
+    /// trigger recovery.
     ///
     /// # Errors
     /// A receive error reached publication with stale data still marked valid.
@@ -588,7 +595,8 @@ mod tests {
         Ok(())
     }
 
-    /// Every partial 12-byte record split is discarded on loss before a new-epoch complete record can be retained.
+    /// Returns success if each partial 12-byte record is discarded on loss before accepting a complete
+    /// record in a fresh epoch.
     ///
     /// # Errors
     /// A partial record crossed a receive-loss boundary or the epoch failed to advance.
@@ -613,7 +621,8 @@ mod tests {
         Ok(())
     }
 
-    /// Silent ECU timeout backs off requests while preserving the initialized adapter and responsive service.
+    /// Returns success if a silent ECU triggers backoff without blocking the service or restarting the
+    /// initialized adapter.
     ///
     /// # Errors
     /// Silence produced the wrong timeout count, restarted bootstrap or prevented further progress.
@@ -634,7 +643,8 @@ mod tests {
         Ok(())
     }
 
-    /// TX stall, clock reversal, zero progress and oversized read counts quarantine the owner and stop future commands.
+    /// Returns success if stalled TX, clock reversal, zero progress and oversized reads quarantine the
+    /// owner and stop later commands.
     ///
     /// # Errors
     /// A failed transfer, regressed clock or invalid port count allowed later commands.
@@ -670,7 +680,8 @@ mod tests {
         Ok(())
     }
 
-    /// Repeated discard failure follows exact capped exponential retry delays without spinning or transmitting.
+    /// Returns success if repeated discard failure follows capped exponential retry delays without spinning
+    /// or transmitting.
     ///
     /// # Errors
     /// A discard attempt fell outside its retry window or exceeded the per-step budget.
@@ -694,7 +705,8 @@ mod tests {
         Ok(())
     }
 
-    /// Per-step reads consume at most 32 bytes; the 16-record trace reports exact overwrites and newest order.
+    /// Returns success if each step reads at most 32 bytes and the 16-record trace reports exact overwrites
+    /// and newest order.
     ///
     /// # Errors
     /// The raw ring contents, overwrite count or per-step read budget diverged.
@@ -719,8 +731,7 @@ mod tests {
         Ok(())
     }
 
-    /// A different responder violates the qualified receive contract, retaining raw evidence but revoking sample
-    /// admission.
+    /// Returns success if a foreign responder revokes sample admission while retaining raw evidence.
     ///
     /// # Errors
     /// An invalid selected response entered the qualified sample stream.
@@ -737,7 +748,8 @@ mod tests {
         Ok(())
     }
 
-    /// Bytes behind the final banner must drain at a full record boundary before a new capability TX can begin.
+    /// Returns success if records after the final banner drain to a full boundary before capability TX and
+    /// cannot satisfy discovery.
     ///
     /// # Errors
     /// A pre-query record satisfied discovery or changed the next request.
@@ -762,8 +774,8 @@ mod tests {
         Ok(())
     }
 
-    /// Every partial stale-record split blocks the next request until drained and cannot replace the last matching
-    /// value.
+    /// Returns success if each stale prefix blocks the next request until drained while preserving the
+    /// previous matching value.
     ///
     /// # Errors
     /// Polling started before the scripted partial record drained.
@@ -796,8 +808,8 @@ mod tests {
         Ok(())
     }
 
-    /// Record age starts at its first byte, allows the 100ms boundary and requires recovery afterward despite later
-    /// bytes.
+    /// Returns success if record age starts with the first byte, admits exactly 100 ms and requires a fresh
+    /// epoch afterward despite later bytes.
     ///
     /// # Errors
     /// The partial-frame deadline moved or input resumed without a fresh epoch.
@@ -827,7 +839,8 @@ mod tests {
         Ok(())
     }
 
-    /// A bounded but nonempty RX backlog cannot defer the active diagnostic response deadline.
+    /// Returns success if a nonempty bounded receive backlog cannot postpone an active diagnostic response
+    /// deadline.
     ///
     /// # Errors
     /// A pending receive backlog postponed response timeout accounting.
@@ -848,7 +861,8 @@ mod tests {
         Ok(())
     }
 
-    /// Parked acquisition advances timer/history publication without sampling transport or inventing measurements.
+    /// Returns success if parked acquisition publishes timer and history progress without accessing
+    /// transport or inventing samples.
     ///
     /// # Errors
     /// A parked owner lost a timed publication or consumed transport input.
@@ -870,7 +884,8 @@ mod tests {
         Ok(())
     }
 
-    /// Receive/tick activates an episode before a queued acknowledgment, rejecting an older watermark in the same pass.
+    /// Returns success if receive and tick activate an episode before a queued acknowledgment so an older
+    /// watermark is rejected in the same pass.
     ///
     /// # Errors
     /// The warning command used the wrong activation generation or the second reply never arrived.

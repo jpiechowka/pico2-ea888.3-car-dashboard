@@ -39,7 +39,7 @@ mod tests {
     /// Returns a demo acquisition model with qualified sustained temperature/voltage/lambda alarms at 1000ms.
     ///
     /// # Errors
-    /// Returns the first overlay, timing or input mismatch.
+    /// Returns an error for a rejected sample in the three-batch demo sequence.
     fn alarm_model() -> Result<AcquisitionModel<&'static ValidatedConfig>, String> {
         let mut model = AcquisitionModel::demo();
         for at in [0, 500, 1000] {
@@ -51,7 +51,7 @@ mod tests {
     /// Logs suppress all overlays, Debug accepts only its percent slider, and Dashboard retains warning priority.
     ///
     /// # Errors
-    /// Returns the first overlay, timing or input mismatch.
+    /// Returns an error for a warning or feedback overlay on a prohibited screen.
     #[test]
     fn diagnostics_never_inherit_a_warning_or_dashboard_feedback() -> Result<(), String> {
         let alerts = alarm_model()?.snapshot().alerts_at(1000);
@@ -85,7 +85,7 @@ mod tests {
     /// Feedback expiry restores warning blinking exactly at elapsed-time deadlines, including reversal and u64 edges.
     ///
     /// # Errors
-    /// Returns the first overlay, timing or input mismatch.
+    /// Returns an error for a missed warning restart at feedback expiry.
     #[test]
     fn feedback_expiration_resumes_warning_at_wall_clock_deadline() -> Result<(), String> {
         let mut model = alarm_model()?;
@@ -146,7 +146,7 @@ mod tests {
     /// Diagnostic pages remain free of warnings; explicit cache invalidation restores both Dashboard buffers on return.
     ///
     /// # Errors
-    /// Returns the first overlay, timing or input mismatch.
+    /// Returns an error for stale overlay pixels after returning to the dashboard.
     #[test]
     fn warning_feedback_and_page_round_trip_repair_both_buffers() -> Result<(), String> {
         let snapshot = alarm_model()?.snapshot();
@@ -193,7 +193,7 @@ mod tests {
     /// Visible feedback and diagnostic navigation retain input provenance when no warning overlay obscures the result.
     ///
     /// # Errors
-    /// Returns the first overlay, timing or input mismatch.
+    /// Returns an error for a visible change associated with the wrong input.
     #[test]
     fn visible_feedback_and_page_changes_remain_correlated_with_input() -> Result<(), String> {
         let alerts = alarm_model()?.snapshot().alerts_at(1000);

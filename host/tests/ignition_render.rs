@@ -37,7 +37,7 @@ mod tests {
     /// Returns one admitted group at `span`/`orientation`, with `mode` and `decimals` precision (0..3).
     ///
     /// # Errors
-    /// Returns the first invalid ignition fixture or presentation mismatch.
+    /// Returns an error for a rejected widget insertion or invalid ignition configuration.
     fn configuration(
         span: Span,
         orientation: Orientation,
@@ -66,7 +66,7 @@ mod tests {
     /// at `now` in monotonic milliseconds. Invalid fixtures return errors.
     ///
     /// # Errors
-    /// Returns the first invalid ignition fixture or presentation mismatch.
+    /// Returns an error for an absent first widget in the validated fixture.
     fn text(
         config: &ValidatedConfig,
         model: &AcquisitionModel<&ValidatedConfig>,
@@ -87,7 +87,7 @@ mod tests {
     /// Raw sign controls RET even when rounding hides magnitude; signed zero stays OK.
     ///
     /// # Errors
-    /// Returns the first invalid ignition fixture or presentation mismatch.
+    /// Returns an error for lost retard signs or missing samples marked OK.
     #[test]
     fn modes_keep_signed_values_and_never_turn_missing_into_ok() -> Result<(), String> {
         let mut model = AcquisitionModel::demo();
@@ -120,7 +120,7 @@ mod tests {
     /// All precision/domain extremes fit complete 16-byte lanes; faults stay per-cylinder.
     ///
     /// # Errors
-    /// Returns the first invalid ignition fixture or presentation mismatch.
+    /// Returns an error for incorrect rounding or a fault leaking between cylinders.
     #[test]
     fn bounded_precision_and_independent_faults() -> Result<(), String> {
         let mut model = AcquisitionModel::demo();
@@ -179,7 +179,7 @@ mod tests {
     /// All spans/mountings and precision modes repaint both buffers exactly through gaps.
     ///
     /// # Errors
-    /// Returns the first invalid ignition fixture or presentation mismatch.
+    /// Returns an error for a retained group differing from the full cylinder redraw.
     #[test]
     fn retained_group_matches_full_renderer_on_each_cylinder_transition() -> Result<(), String> {
         for orientation in Orientation::ALL {
@@ -262,7 +262,7 @@ mod tests {
     /// Persistent ACK/latched/unavailable badges repaint both buffers in every span.
     ///
     /// # Errors
-    /// Returns the first invalid ignition fixture or presentation mismatch.
+    /// Returns an error for a badge or blink phase obscuring cylinder quality.
     #[test]
     fn retained_warning_badges_and_blink_do_not_hide_cylinder_quality() -> Result<(), String> {
         use dashboard_host_validation::warning_state::WarningCommand;

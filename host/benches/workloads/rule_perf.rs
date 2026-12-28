@@ -76,7 +76,8 @@ fn maximum(
     validate(config).checked()
 }
 
-/// Registers rule ingestion/snapshot/paging, peak, one-day history-gap and breathing LED workloads with `suite`.
+/// Returns success after registering rule ingestion, snapshot, paging, peak, history gap and breathing LED
+/// workloads in `suite`.
 ///
 /// Verifies all 64 rules qualify before timing snapshot/page paths; host timings establish no device performance.
 ///
@@ -151,7 +152,8 @@ pub(super) fn benchmarks(suite: &mut Series<'_, Criterion>) -> Result<(), String
 
 // Snapshot creation stays outside the timed pager cycle. Each snapshot is fresh
 // at its page deadline; the preflight proves every global rule is reached once.
-/// Registers complete 64-rule rotations in both page modes with `suite`, using prebuilt fresh snapshots.
+/// Returns success after registering complete 64-rule rotations for both page modes in `suite` with
+/// prebuilt fresh snapshots.
 ///
 /// Reports any repeated or omitted rule in the preflight cycle; snapshot acquisition stays outside timing.
 ///
@@ -206,7 +208,7 @@ fn complete_paging(suite: &mut Series<'_, Criterion>) -> Result<(), String> {
     Ok(())
 }
 
-/// Register a full-day sample gap with a fresh state outside each measured iteration.
+/// Register a full-day sample gap in `suite` with fresh state outside each measured iteration.
 ///
 /// # Panics
 /// The seed measurement must be accepted at time zero.
@@ -225,7 +227,8 @@ fn history_gap(suite: &mut Series<'_, Criterion>) {
     });
 }
 
-/// Return a configured model after five fresh 250 ms measurements, outside the timed iteration.
+/// Return the demo model borrowing `config` after ingesting `values` five times at 250 ms intervals outside
+/// timing.
 ///
 /// # Panics
 /// Failure to ingest the fixture values invalidates the benchmark.

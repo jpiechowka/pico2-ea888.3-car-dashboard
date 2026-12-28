@@ -37,7 +37,7 @@ mod tests {
     /// Dashboard.
     ///
     /// # Errors
-    /// Returns the first scene setup or repaint mismatch.
+    /// Returns an error for old diagnostic content or overwritten log counters.
     #[test]
     fn diagnostic_screens_clear_both_prior_histories_and_logs_hints_preserve_counters() -> Result<(), String> {
         use dashboard_host_validation::debug_view::{DebugData, DebugLine, DebugPage};
@@ -139,7 +139,7 @@ mod tests {
     /// Extreme/shortened boost text stays within its cell and erases all previously longer glyphs.
     ///
     /// # Errors
-    /// Returns the first scene setup or repaint mismatch.
+    /// Returns an error for a damaged neighbor or stale glyph.
     #[test]
     fn extreme_cell_text_cannot_overwrite_a_neighbor_or_leave_old_glyphs() -> Result<(), String> {
         let mut model = AcquisitionModel::demo();
@@ -189,7 +189,7 @@ mod tests {
     /// Peak/trend deadlines dirty the oil cell with an unchanged snapshot and preserve full-render parity.
     ///
     /// # Errors
-    /// Returns the first scene setup or repaint mismatch.
+    /// Returns an error for a retained peak or trend past expiry.
     #[test]
     fn retained_peak_and_trend_expire_without_a_new_snapshot() -> Result<(), String> {
         let mut model = AcquisitionModel::demo();
@@ -236,7 +236,7 @@ mod tests {
     /// open.
     ///
     /// # Errors
-    /// Returns the first scene setup or repaint mismatch.
+    /// Returns an error for visible drift or repaint caused by hidden precision.
     #[test]
     fn each_buffer_retains_exact_visible_values_and_ignores_hidden_precision() -> Result<(), String> {
         let mut model = AcquisitionModel::demo();
@@ -293,7 +293,7 @@ mod tests {
     /// image.
     ///
     /// # Errors
-    /// Returns the first scene setup or repaint mismatch.
+    /// Returns an error for panel or retained pixels differing from the full redraw.
     #[test]
     fn alternating_retained_frames_and_partial_panel_equal_full_redraw_after_every_change() -> Result<(), String> {
         let mut model = AcquisitionModel::demo();
@@ -396,7 +396,7 @@ mod tests {
     /// Publicly constructed snapshots without origin proof force all eight cells dirty on every physical buffer.
     ///
     /// # Errors
-    /// Returns the first scene setup or repaint mismatch.
+    /// Returns an error for an untracked snapshot incorrectly treated as clean.
     #[test]
     fn public_untracked_snapshots_force_each_physical_buffer_dirty() -> Result<(), String> {
         use dashboard_host_validation::acquisition::DashboardSnapshot;
@@ -446,7 +446,7 @@ mod tests {
     /// identity.
     ///
     /// # Errors
-    /// Returns the first scene setup or repaint mismatch.
+    /// Returns an error for reused pixels from another history, channel or configuration.
     #[test]
     fn identities_cover_independent_histories_channel_reassignment_and_config_republication() -> Result<(), String> {
         use dashboard_host_validation::configured_scene::Layout;

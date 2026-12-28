@@ -39,7 +39,7 @@ mod tests {
     /// `mode` selects page capacity; `scope` selects current/all-view eligibility. Fails on fixture invalidity.
     ///
     /// # Errors
-    /// Returns the first invalid view fixture or navigation mismatch.
+    /// Returns an error for a rejected second view, warning rule or paging policy.
     fn config(
         mode: WarningMode,
         scope: WarningScope,
@@ -79,7 +79,7 @@ mod tests {
     /// Extreme rotation wraps without overflow and changes selection only on Dashboard with multiple views.
     ///
     /// # Errors
-    /// Returns the first invalid view fixture or navigation mismatch.
+    /// Returns an error for incorrect wraparound or a view change outside Dashboard.
     #[test]
     fn rotation_wraps_without_overflow_and_respects_diagnostic_pages() -> Result<(), String> {
         let cfg = config(WarningMode::CycleOne, WarningScope::AllViews)?;
@@ -102,7 +102,7 @@ mod tests {
     /// Warning pages advance by elapsed time, reset on scope/view changes and reject stale/reversed time.
     ///
     /// # Errors
-    /// Returns the first invalid view fixture or navigation mismatch.
+    /// Returns an error for a paging deadline or scope reset tied to frame count.
     #[test]
     fn warning_pages_cycle_on_time_and_scope_resets_without_frame_counting() -> Result<(), String> {
         for mode in [WarningMode::CycleOne, WarningMode::ListThree] {
@@ -167,7 +167,7 @@ mod tests {
     /// Feedback outranks warnings; navigation cancels old Off, while invisible rotation never wakes the display.
     ///
     /// # Errors
-    /// Returns the first invalid view fixture or navigation mismatch.
+    /// Returns an error for an overlay incompatible with feedback, diagnostics or shutdown.
     #[test]
     fn feedback_diagnostics_and_shutdown_have_one_overlay_policy() -> Result<(), String> {
         let cfg = config(WarningMode::CycleOne, WarningScope::AllViews)?;
@@ -227,7 +227,7 @@ mod tests {
     /// Warning-set churn preserves scheduled cursor/deadline and view order while new episodes interrupt.
     ///
     /// # Errors
-    /// Returns the first invalid view fixture or navigation mismatch.
+    /// Returns an error for a reset cursor, shifted deadline or reordered view.
     #[test]
     fn set_churn_preserves_cursor_deadline_and_configured_view_order() -> Result<(), String> {
         let mut draft = config(WarningMode::CycleOne, WarningScope::AllViews)?.config().clone();
@@ -305,7 +305,7 @@ mod tests {
     /// Retained warning pixels and RGB phase follow the same completed overlay, never a queued replacement.
     ///
     /// # Errors
-    /// Returns the first invalid view fixture or navigation mismatch.
+    /// Returns an error for an indicator inconsistent with the completed overlay.
     #[test]
     fn multiple_warning_pixels_and_indicator_follow_the_same_completed_overlay() -> Result<(), String> {
         use dashboard_host_validation::configured_scene::Layout;
@@ -392,7 +392,7 @@ mod tests {
     /// Rotation cancels the old clear completion without satisfying a newly requested Off popup's dwell.
     ///
     /// # Errors
-    /// Returns the first invalid view fixture or navigation mismatch.
+    /// Returns an error for an old completion shutting down a rotated view.
     #[test]
     fn rotation_cancels_only_old_off_completion_even_when_new_off_is_requested() -> Result<(), String> {
         use dashboard_host_validation::display::pipeline::{BufferId, FrameToken};
@@ -436,7 +436,7 @@ mod tests {
     /// Both paging modes visit all 64 rules once per cycle and restart cleanly after feedback interruption.
     ///
     /// # Errors
-    /// Returns the first invalid view fixture or navigation mismatch.
+    /// Returns an error for an unreachable warning or stale rotation after feedback.
     #[test]
     fn all64_warnings_are_reached_in_both_modes_and_feedback_restarts_cleanly() -> Result<(), String> {
         for mode in [WarningMode::CycleOne, WarningMode::ListThree] {
@@ -514,7 +514,7 @@ mod tests {
     /// Single-warning mode uses its rule palette; list mode uses the global palette even for one line.
     ///
     /// # Errors
-    /// Returns the first invalid view fixture or navigation mismatch.
+    /// Returns an error for a palette inconsistent with the displayed rule or list.
     #[test]
     fn warning_palettes_follow_actual_rule_and_list_mode_even_for_a_single_line() -> Result<(), String> {
         use dashboard_host_validation::AlignedFrame;
@@ -572,7 +572,7 @@ mod tests {
     /// Stable priority ordering still rotates through lower-priority rules in both paging modes.
     ///
     /// # Errors
-    /// Returns the first invalid view fixture or navigation mismatch.
+    /// Returns an error for an unstable priority order or starved lower-priority warning.
     #[test]
     fn priorities_are_stable_and_lower_priorities_rotate() -> Result<(), String> {
         for mode in [WarningMode::CycleOne, WarningMode::ListThree] {
@@ -611,7 +611,7 @@ mod tests {
     /// New critical episodes around page boundaries interrupt immediately without starving persistent rules.
     ///
     /// # Errors
-    /// Returns the first invalid view fixture or navigation mismatch.
+    /// Returns an error for an interruption that erases the scheduled page.
     #[test]
     fn repeated_new_episodes_interrupt_without_erasing_scheduled_rotation() -> Result<(), String> {
         for offset in [-1_i64, 0, 1] {
@@ -691,7 +691,7 @@ mod tests {
     /// Optionally writes raw RGB565 evidence to `WARNING_EVIDENCE_DIR`; I/O failure returns an error.
     ///
     /// # Errors
-    /// Returns the first invalid view fixture or navigation mismatch.
+    /// Returns an error for stale message status in either physical buffer.
     #[test]
     fn max_message_status_changes_invalidate_both_retained_frames() -> Result<(), String> {
         use dashboard_host_validation::configured_scene::Layout;
@@ -772,7 +772,7 @@ mod tests {
     /// Repeated interruptions and a long stall retain bounded rotation; a replacement acquisition run resets it.
     ///
     /// # Errors
-    /// Returns the first invalid view fixture or navigation mismatch.
+    /// Returns an error for unbounded page advancement or a missed run reset.
     #[test]
     fn interruption_churn_and_long_stall_keep_bounded_rotation_and_run_reset() -> Result<(), String> {
         let mut raw = config(WarningMode::CycleOne, WarningScope::AllViews)?.config().clone();
@@ -862,7 +862,7 @@ mod tests {
     /// A new warning outside the current view interrupts snooze without displaying that out-of-scope rule.
     ///
     /// # Errors
-    /// Returns the first invalid view fixture or navigation mismatch.
+    /// Returns an error for a snooze or visibility change inconsistent with the current scope.
     #[test]
     fn out_of_view_event_interrupts_snooze_without_overriding_current_view_scope() -> Result<(), String> {
         use dashboard_host_validation::warning_state::WarningCommand;

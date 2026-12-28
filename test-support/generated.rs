@@ -25,7 +25,8 @@ impl Case {
         Self { name, seed, index }
     }
 
-    /// Execute one generated operation with its family, deterministic seed and input index.
+    /// Runs `operation` once under the case family `name`, deterministic `seed` and generated input
+    /// `index`. Returns success when the operation succeeds.
     ///
     /// The guard survives until the operation returns. Panics keep their original unwind report.
     ///
@@ -113,7 +114,7 @@ mod tests {
         Ok(())
     }
 
-    /// A rejected frame must identify its stream and exact failing operation.
+    /// Returns success if nested failures retain both case identities and the original frame error.
     ///
     /// # Errors
     /// The success path failed or a nested failure lost context or changed its original detail.

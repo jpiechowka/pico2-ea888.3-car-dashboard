@@ -70,7 +70,8 @@ mod tests {
         [lifecycle.state(BufferId::First), lifecycle.state(BufferId::Second)]
     }
 
-    /// Fabricated, previous-generation and wrong-buffer events leave every legal lifecycle phase unchanged.
+    /// Returns success if fabricated, stale and wrong-buffer events preserve ownership and pixels in every
+    /// legal lifecycle phase.
     ///
     /// # Errors
     /// Reports the cycle and phase where a stale event changed ownership or the retained frame.
@@ -167,7 +168,8 @@ mod tests {
         Ok(())
     }
 
-    /// Quarantine remains absorbing under arbitrary late events and blocks the other buffer's transfer.
+    /// Returns success if late events leave storage quarantined and block the other buffer from starting a
+    /// transfer.
     ///
     /// # Errors
     /// Reports the seed and first late event that released quarantined storage or started another transfer.
@@ -226,7 +228,8 @@ mod tests {
         Ok(())
     }
 
-    /// Off requires its completed two-second popup and exact clear token despite randomized delays and recovery.
+    /// Returns success if Off requires its completed two-second popup and matching clear token across
+    /// randomized delays and recovery.
     ///
     /// # Errors
     /// Reports the seed and failed popup or clear check, including the sampled delay index.
@@ -336,7 +339,8 @@ mod tests {
         Ok(())
     }
 
-    /// Missing completions have bounded startup fallback; backward clocks and explicit faults terminate distinctly.
+    /// Returns success if missing completions lead to bounded startup fallback and clock reversal and
+    /// explicit faults produce distinct exits.
     ///
     /// # Errors
     /// Identifies the stalled duration case with the incorrect timeout, clock or fault exit.

@@ -436,7 +436,8 @@ pub(super) fn benchmarks<Output>(
     assert_eq!(run(), Ok(()), "benchmarks fixture");
 }
 
-/// Keep the initial layout while progressing coolant through stale, invalid and recovered samples.
+/// Returns a case preserving the layout in `initial` as coolant moves through stale, invalid and recovered
+/// states.
 ///
 /// # Errors
 /// A rejected sample or unexpected quality invalidates the transition.

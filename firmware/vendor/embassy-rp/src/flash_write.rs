@@ -14,7 +14,7 @@ pub(crate) enum RamWriteError {
     Unaligned,
 }
 
-/// Accepts whole pages at flash byte `offset` sourced from `length` bytes at SRAM `address`.
+/// Returns success for whole pages at flash byte `offset` sourced from `length` bytes at SRAM `address`.
 ///
 /// The caller checks flash capacity and derives both source arguments from a live slice.
 /// Byte alignment suffices for the source.

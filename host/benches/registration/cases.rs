@@ -130,7 +130,8 @@ impl<Value> Fixture for Option<Value> {
     }
 }
 
-/// Keep the success value's original optimizer barrier and drop inside the timed iteration.
+/// Run `operation` once and pass its success value through the optimizer barrier before dropping it inside
+/// the timed iteration.
 ///
 /// Criterion 0.8.2 applies its own barrier to the returned unit. The payload passes
 /// through this barrier directly, without a result discriminant.
@@ -150,7 +151,8 @@ where
     }
 }
 
-/// Compare the borrowed fixture output to its independent reference without copying large frames.
+/// Returns success when borrowed `output` equals `reference` without copying either frame. `check`
+/// identifies the comparison in diagnostics.
 ///
 /// # Errors
 /// A mismatch reports the check, caller and both observed values.

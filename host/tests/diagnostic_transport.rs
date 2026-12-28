@@ -33,8 +33,8 @@ mod tests {
     /// Reports a payload larger than eight bytes.
     fn frame(bytes: &[u8]) -> Result<CanFrame, String> { CanFrame::new(0x7E8, bytes).checked() }
 
-    /// Every record split requires an explicit boundary, and receive loss discards partial bytes until a new epoch is
-    /// confirmed.
+    /// Returns success if every record split needs an explicit boundary and receive loss discards partial
+    /// bytes until the next confirmed epoch.
     ///
     /// # Errors
     /// The parser admitted unsynchronized bytes or reused a prefix after loss.
@@ -79,7 +79,8 @@ mod tests {
         Ok(())
     }
 
-    /// Known-DLC CAN, 14-byte TX and 12-byte raw RX remain distinct; invalid identifiers remove RX synchronization.
+    /// Returns success if known-DLC CAN, 14-byte TX and 12-byte raw RX remain distinct and invalid IDs
+    /// break synchronization.
     ///
     /// # Errors
     /// Invalid CAN dimensions were accepted, or a malformed raw record preserved synchronization.
@@ -106,7 +107,8 @@ mod tests {
         Ok(())
     }
 
-    /// Single frames enforce PCI/DLC, ignore foreign source/epoch, admit the exact deadline and reject clock reversal.
+    /// Returns success if single frames obey PCI and DLC checks, ignore foreign sources and epochs, admit
+    /// exact expiry and reject reversed time.
     ///
     /// # Errors
     /// An invalid frame reached completion or the receiver rejected a valid boundary time.
@@ -141,8 +143,8 @@ mod tests {
         Ok(())
     }
 
-    /// Segmented payloads require acknowledged flow control after each four-frame block and preserve four-bit sequence
-    /// wrap.
+    /// Returns success if segmented replies require acknowledged flow control after each four-frame block
+    /// and wrap four-bit sequence numbers.
     ///
     /// # Errors
     /// Flow-control pacing, sequence wrap or the reconstructed payload diverged.
@@ -178,8 +180,8 @@ mod tests {
         Ok(())
     }
 
-    /// Duplicate/out-of-order/truncated frames, missing FC acknowledgment and receive timeout abort the active
-    /// reassembly.
+    /// Returns success if duplicate, out-of-order or truncated frames, missing flow-control acknowledgments
+    /// and timeouts abort reassembly.
     ///
     /// # Errors
     /// Malformed segment order, missing flow control or a timeout left the receiver active.
@@ -231,7 +233,7 @@ mod tests {
         Ok(())
     }
 
-    /// Legal consecutive-frame delays through 1000ms remain admitted;1001ms exceeds the independent `N_Cr` bound.
+    /// Returns success if `N_Cr` allows consecutive-frame delays through 1000 ms and rejects 1001 ms.
     ///
     /// # Errors
     /// The consecutive-frame deadline rejected a legal delay or accepted a late frame.
@@ -258,8 +260,8 @@ mod tests {
         Ok(())
     }
 
-    /// Invalid/busy begin leaves admission controlled; oversized payload requests overflow FC and exact u64-max
-    /// deadlines remain valid.
+    /// Returns success if invalid or busy starts preserve state, oversize replies trigger overflow flow
+    /// control and maximum deadlines remain valid.
     ///
     /// # Errors
     /// An invalid start changed active state or an oversized reply missed overflow signaling.
@@ -282,8 +284,8 @@ mod tests {
         Ok(())
     }
 
-    /// Every 1..256-byte payload round-trips through padding, block FC and all sequence values within fixed
-    /// receiver/event sizes.
+    /// Returns success if all payloads from 1 through 256 bytes survive padding, flow control and sequence
+    /// wrap within fixed receiver and event sizes.
     ///
     /// # Errors
     /// The fixed receiver budget, sequence progression or padded payload round trip failed.

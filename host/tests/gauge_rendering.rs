@@ -40,7 +40,7 @@ mod tests {
     /// graphical gauge.
     ///
     /// # Errors
-    /// Returns the first gauge fixture or raster mismatch.
+    /// Returns an error for a redundant repaint during subpixel motion.
     #[test]
     fn prepared_subpixel_gauge_motion_keeps_both_buffers_clean() -> Result<(), String> {
         use dashboard_host_validation::presentation::PresentationState;
@@ -104,7 +104,7 @@ mod tests {
     /// explicitly replaces the fixture.
     ///
     /// # Errors
-    /// Returns the first gauge fixture or raster mismatch.
+    /// Returns an error for a misplaced band or raw peak marker.
     #[test]
     fn advanced_gauge_markers_use_prepared_raw_peaks_and_static_bands_in_every_span() -> Result<(), String> {
         use dashboard_host_validation::presentation::PresentationState;
@@ -193,7 +193,7 @@ mod tests {
     /// split at 65535.
     ///
     /// # Errors
-    /// Returns the first gauge fixture or raster mismatch.
+    /// Returns an error for an empty segment or an unrepresentable run count.
     fn rle_pixels(pixels: &[u16]) -> Result<Vec<u8>, String> {
         let mut output = Vec::new();
         for run in pixels.chunk_by(|left, right| left == right) {
@@ -208,7 +208,7 @@ mod tests {
     /// Wider compact gauges enlarge short digits while long readouts still match a complete independent glyph oracle.
     ///
     /// # Errors
-    /// Returns the first gauge fixture or raster mismatch.
+    /// Returns an error for a clipped digit or a lost size increase.
     #[test]
     fn wide_compact_gauges_give_short_values_larger_complete_digits() -> Result<(), String> {
         use dashboard_host_validation::widgets::gauge::{Reading, draw};
@@ -294,7 +294,7 @@ mod tests {
     /// view.
     ///
     /// # Errors
-    /// Returns the first gauge fixture or raster mismatch.
+    /// Returns an error for a displaced reference, band boundary or peak outside its scale.
     #[test]
     fn reference_peak_and_adjacent_bands_share_affine_geometry_and_omit_outside_values() -> Result<(), String> {
         use dashboard_host_validation::presentation::Unit;
@@ -372,7 +372,7 @@ mod tests {
     /// widget rule.
     ///
     /// # Errors
-    /// Returns the first gauge fixture or raster mismatch.
+    /// Returns an error for a lingering peak or incorrect global rule lookup.
     #[test]
     fn peak_only_expiry_and_reset_repair_both_buffers_and_raw_lookup_uses_global_rule() -> Result<(), String> {
         use dashboard_host_validation::presentation::PresentationState;
@@ -442,7 +442,7 @@ mod tests {
     /// gutters/neighbors.
     ///
     /// # Errors
-    /// Returns the first gauge fixture or raster mismatch.
+    /// Returns an error for a repeated background fill or damaged warning inset.
     #[test]
     fn widget_clears_each_background_once_and_preserves_warning_inset() -> Result<(), String> {
         use embedded_graphics::pixelcolor::Rgb565;
@@ -550,7 +550,7 @@ mod tests {
     /// Background palette changes affect independently chosen blank pixels and invalidate both retained buffers.
     ///
     /// # Errors
-    /// Returns the first gauge fixture or raster mismatch.
+    /// Returns an error for a wrong palette color or stale background.
     #[test]
     fn widget_background_palette_is_rendered_and_invalidated_on_both_buffers() -> Result<(), String> {
         let config = validate(default_config()).checked()?;
@@ -592,7 +592,7 @@ mod tests {
     /// invalid ranges.
     ///
     /// # Errors
-    /// Returns the first gauge fixture or raster mismatch.
+    /// Returns an error for a wrong level or unexpected input admission.
     #[test]
     fn indicator_level_has_independent_endpoint_and_failure_oracles() -> Result<(), String> {
         use dashboard_host_validation::widgets::gauge::Reading;
@@ -646,7 +646,7 @@ mod tests {
     /// and stale values.
     ///
     /// # Errors
-    /// Returns the first gauge fixture or raster mismatch.
+    /// Returns an error for overflowing gauge content or stale retained pixels.
     #[test]
     fn gauge_matrix_fits_every_channel_span_and_value_and_matches_retained_frames() -> Result<(), String> {
         for channel in Channel::ALL {
@@ -738,7 +738,7 @@ mod tests {
     /// Expiring hidden statistics/trend cannot dirty compact gauge pixels in either buffer.
     ///
     /// # Errors
-    /// Returns the first gauge fixture or raster mismatch.
+    /// Returns an error for a repaint caused by hidden statistics or trend.
     #[test]
     fn hidden_statistics_and_trend_do_not_dirty_a_compact_gauge() -> Result<(), String> {
         let mut raw = default_config();
@@ -777,7 +777,7 @@ mod tests {
     /// indicator.
     ///
     /// # Errors
-    /// Returns the first gauge fixture or raster mismatch.
+    /// Returns an error for stale unit or reset pixels during data loss.
     #[test]
     fn unavailable_gauge_unit_toggle_and_reset_repair_both_buffers() -> Result<(), String> {
         let mut raw = default_config();
@@ -834,7 +834,7 @@ mod tests {
     /// Every gauge style produces a distinct complete image, and switching styles repairs both retained buffers.
     ///
     /// # Errors
-    /// Returns the first gauge fixture or raster mismatch.
+    /// Returns an error for an indistinguishable indicator or stale buffer.
     #[test]
     fn every_gauge_draws_a_distinct_indicator_and_repairs_both_buffers() -> Result<(), String> {
         let mut model = AcquisitionModel::demo();
@@ -868,7 +868,7 @@ mod tests {
     /// Needle movement below numeric precision and expanded-scale changes preserve retained/full pixel equality.
     ///
     /// # Errors
-    /// Returns the first gauge fixture or raster mismatch.
+    /// Returns an error for a needle that ignores sub-digit motion or scale changes.
     #[test]
     fn needle_changes_below_numeric_rounding_and_when_only_scale_changes() -> Result<(), String> {
         let mut raw = default_config();
@@ -904,7 +904,7 @@ mod tests {
     /// restores configured bounds.
     ///
     /// # Errors
-    /// Returns the first gauge fixture or raster mismatch.
+    /// Returns an error for unqualified range expansion or an incomplete reset.
     #[test]
     fn vehicle_gauges_expand_only_on_accepted_samples_and_reset_with_statistics() -> Result<(), String> {
         use dashboard_host_validation::samples::{DataMode, Quality, Quantity, Sample, SensorId, Source};
@@ -976,7 +976,7 @@ mod tests {
     /// Public gauge drawing caps huge geometry before raster work and leaves tiny/unrepresentable regions untouched.
     ///
     /// # Errors
-    /// Returns the first gauge fixture or raster mismatch.
+    /// Returns an error for excessive drawing work or incorrect small-region clipping.
     #[test]
     fn public_gauge_draw_caps_geometry_before_iteration_and_handles_tiny_regions() -> Result<(), String> {
         use dashboard_host_validation::widgets::gauge::{Reading, draw};
@@ -1027,7 +1027,7 @@ mod tests {
     /// untouched.
     ///
     /// # Errors
-    /// Returns the first gauge fixture or raster mismatch.
+    /// Returns an error for an absent palette role or a write outside the cell.
     #[test]
     fn each_active_palette_role_has_its_own_pixels_without_leaking_from_the_cell() -> Result<(), String> {
         for role in ColorRole::ALL
@@ -1107,7 +1107,7 @@ mod tests {
     /// both buffers.
     ///
     /// # Errors
-    /// Returns the first gauge fixture or raster mismatch.
+    /// Returns an error for a stale warning phase or overlay color.
     #[test]
     fn warning_foreground_only_phase_and_overlay_palette_change_repaint_both_buffers() -> Result<(), String> {
         use dashboard_host_validation::dashboard::Overlay;
@@ -1185,7 +1185,7 @@ mod tests {
     /// expanded ranges.
     ///
     /// # Errors
-    /// Returns the first gauge fixture or raster mismatch.
+    /// Returns an error for a zero marker outside the visible range.
     #[test]
     fn zero_reference_omits_positive_and_negative_seed_and_expanded_ranges() -> Result<(), String> {
         use dashboard_host_validation::presentation::Unit;
@@ -1238,7 +1238,7 @@ mod tests {
     /// identical.
     ///
     /// # Errors
-    /// Returns the first gauge fixture or raster mismatch.
+    /// Returns an error for old digits retained at an unchanged gauge level.
     #[test]
     fn same_raster_level_with_changed_text_still_repaints_both_buffers() -> Result<(), String> {
         let mut raw = default_config();

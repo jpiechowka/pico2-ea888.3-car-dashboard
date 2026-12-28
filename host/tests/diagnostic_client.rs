@@ -43,8 +43,8 @@ mod tests {
         Ok(client)
     }
 
-    /// Only the current completed request TX enables a reply; duplicate/older tokens cannot authorize a later
-    /// generation.
+    /// Returns success if only the current TX completion admits a reply and duplicate or older tokens
+    /// cannot authorize the next generation.
     ///
     /// # Errors
     /// A stale ticket affected the current generation or its owned payload.
@@ -91,8 +91,8 @@ mod tests {
         Ok(())
     }
 
-    /// Foreign PID responses neither extend the first-response deadline nor complete or contaminate the matching
-    /// request.
+    /// Returns success if foreign PID replies neither extend the first-response deadline nor complete or
+    /// contaminate the matching request.
     ///
     /// # Errors
     /// A foreign reply changed the expected response timeout or bytes.
@@ -119,8 +119,8 @@ mod tests {
         Ok(())
     }
 
-    /// Foreign positive/negative single frames cannot abort a segmented DID reply before or after its flow-control
-    /// completion.
+    /// Returns success if late positive and negative single frames leave a segmented DID reply intact
+    /// before and after flow-control completion.
     ///
     /// # Errors
     /// A late single frame displaced a segmented response or consumed its flow-control token.
@@ -168,7 +168,8 @@ mod tests {
         Ok(())
     }
 
-    /// A foreign single frame near the consecutive-frame deadline leaves the original timeout intact.
+    /// Returns success if a foreign single frame near expiry leaves the consecutive-frame deadline
+    /// unchanged.
     ///
     /// # Errors
     /// An unrelated frame moved the consecutive-frame deadline.
@@ -204,7 +205,8 @@ mod tests {
         Ok(())
     }
 
-    /// Each block requires its own flow-control token; stale callbacks cannot advance clocks or authorize later blocks.
+    /// Returns success if each block requires its own flow-control token and stale callbacks cannot advance
+    /// the clock or authorize later blocks.
     ///
     /// # Errors
     /// The client accepted a token from an earlier request or block.
@@ -265,7 +267,8 @@ mod tests {
         Ok(())
     }
 
-    /// NRC 0x78 retries have finite count/deadlines; ongoing valid segments cannot extend the five-second total budget.
+    /// Returns success if NRC 0x78 responses respect count and time limits and valid segments cannot extend
+    /// the five-second budget.
     ///
     /// # Errors
     /// Pending limits, block acceptance or the total transaction deadline differed from the trace.
@@ -346,8 +349,8 @@ mod tests {
         Ok(())
     }
 
-    /// Oversized replies complete their overflow flow-control TX before terminal failure; client/event storage stays
-    /// bounded.
+    /// Returns success if overflow flow control finishes transmitting before terminal failure and client
+    /// and event storage stay bounded.
     ///
     /// # Errors
     /// Overflow signaling, ticket retirement or the client storage budget diverged.
@@ -380,8 +383,8 @@ mod tests {
         Ok(())
     }
 
-    /// Abort and epoch replacement invalidate prior flow-control tokens while a new generation still assembles
-    /// correctly.
+    /// Returns success if abort and epoch changes retire prior flow-control tokens while the next
+    /// generation still assembles.
     ///
     /// # Errors
     /// An old flow-control ticket was accepted or the new generation failed to assemble.
@@ -436,8 +439,8 @@ mod tests {
         Ok(())
     }
 
-    /// TX timeout requires epoch recovery; malformed negatives, clock reversal and invalid addressing never become
-    /// positive samples.
+    /// Returns success if TX timeout requires a new epoch and malformed negatives, reversed time and
+    /// invalid addresses never produce samples.
     ///
     /// # Errors
     /// A timed-out transaction allowed premature reuse or a rejected response became data.

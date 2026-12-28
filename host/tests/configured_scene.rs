@@ -40,7 +40,7 @@ mod tests {
     /// positions.
     ///
     /// # Errors
-    /// Returns the first invalid scene fixture or rendering mismatch.
+    /// Returns an error for a stale mode, title, fault or FPS lane.
     #[test]
     fn configuration_fault_keeps_mode_visible_and_repairs_both_headers() -> Result<(), String> {
         use dashboard_host_validation::samples::DataMode;
@@ -128,7 +128,7 @@ mod tests {
     /// Compact stock widgets reserve secondary content selectively so primary measurements retain space.
     ///
     /// # Errors
-    /// Returns the first invalid scene fixture or rendering mismatch.
+    /// Returns an error for an obscured primary value on a small widget.
     #[test]
     fn default_small_widgets_prioritize_the_primary_measurement() -> Result<(), String> {
         let config = default_config();
@@ -143,7 +143,7 @@ mod tests {
     /// metadata.
     ///
     /// # Errors
-    /// Returns the first invalid scene fixture or rendering mismatch.
+    /// Returns an error for a missed increase in primary digit size.
     #[test]
     fn wider_and_taller_widgets_use_visibly_larger_primary_digits() -> Result<(), String> {
         // Count the vertical extent of actual white pixels in the primary lane,
@@ -210,7 +210,7 @@ mod tests {
     /// renders.
     ///
     /// # Errors
-    /// Returns the first invalid scene fixture or rendering mismatch.
+    /// Returns an error for old glyphs retained across a size transition.
     #[test]
     fn growing_and_shrinking_digits_repair_both_buffers_across_fit_thresholds() -> Result<(), String> {
         use dashboard_host_validation::widgets::value_text::fit_value;
@@ -293,7 +293,7 @@ mod tests {
     /// Extreme bounded text fits measured lanes; invalid lambda values never produce a numeric equivalent AFR.
     ///
     /// # Errors
-    /// Returns the first invalid scene fixture or rendering mismatch.
+    /// Returns an error for a clipped extreme value or numeric AFR from invalid lambda.
     #[test]
     fn extreme_text_stays_measurable_and_invalid_lambda_has_no_numeric_afr() -> Result<(), String> {
         use embedded_graphics::mono_font::MonoTextStyle;
@@ -333,7 +333,7 @@ mod tests {
     /// stoichiometry.
     ///
     /// # Errors
-    /// Returns the first invalid scene fixture or rendering mismatch.
+    /// Returns an error for a precision, unit, flag or fuel conversion mismatch.
     #[test]
     fn configured_text_respects_precision_units_flags_and_fuel_scale() -> Result<(), String> {
         let mut draft = default_config();
@@ -365,7 +365,7 @@ mod tests {
     /// The oil peak highlight's 750ms elapsed deadline invalidates its cell without a new snapshot.
     ///
     /// # Errors
-    /// Returns the first invalid scene fixture or rendering mismatch.
+    /// Returns an error for a peak highlight surviving its deadline.
     #[test]
     fn peak_highlight_expires_on_elapsed_time_without_a_new_sample() -> Result<(), String> {
         let config = validate(default_config()).checked()?;
@@ -398,7 +398,7 @@ mod tests {
     /// buffers.
     ///
     /// # Errors
-    /// Returns the first invalid scene fixture or rendering mismatch.
+    /// Returns an error for an incorrect blend label or stale AFR digits.
     #[test]
     fn blend_percentage_is_explicit_and_afr_only_changes_repaint_both_buffers() -> Result<(), String> {
         let mut model = AcquisitionModel::demo();
@@ -480,7 +480,7 @@ mod tests {
     /// settle clean.
     ///
     /// # Errors
-    /// Returns the first invalid scene fixture or rendering mismatch.
+    /// Returns an error for any difference from a full redraw after a scene change.
     #[test]
     fn both_buffers_match_full_redraw_for_spans_holes_views_overlays_and_options() -> Result<(), String> {
         let mut draft = default_config();
@@ -558,7 +558,7 @@ mod tests {
     /// independent grid bounds.
     ///
     /// # Errors
-    /// Returns the first invalid scene fixture or rendering mismatch.
+    /// Returns an error for a pixel drawn beyond the declared span.
     #[test]
     fn every_span_and_display_option_stays_inside_its_declared_rectangle() -> Result<(), String> {
         use embedded_graphics::pixelcolor::Rgb565;
@@ -635,7 +635,7 @@ mod tests {
     /// either buffer.
     ///
     /// # Errors
-    /// Returns the first invalid scene fixture or rendering mismatch.
+    /// Returns an error for stale cells after clearing a view or reusing its ID.
     #[test]
     fn cache_repairs_empty_views_and_reused_ids_with_changed_options() -> Result<(), String> {
         let mut model = AcquisitionModel::demo();

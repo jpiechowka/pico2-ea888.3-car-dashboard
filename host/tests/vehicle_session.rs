@@ -45,7 +45,8 @@ mod tests {
             .copy_from_slice(bytes);
         CanFrame::new(0x7E8, &data).checked()
     }
-    /// Polls `session` at `at` milliseconds, requires due OBD `pid`, and completes its TX one millisecond later.
+    /// Returns success if polling `session` at `at` milliseconds issues the due OBD `pid` and its TX
+    /// completes one millisecond later without another send.
     ///
     /// # Errors
     /// Reports an invalid poll, wrong PID or rejected transmission.
@@ -64,8 +65,8 @@ mod tests {
         );
         Ok(())
     }
-    /// Runs due `pid` request in `session` at `at` milliseconds and injects `bytes` in an epoch 1 reply two
-    /// milliseconds later. Sends no physical traffic.
+    /// Returns success after sending the due `pid` in synthetic `session` at `at` milliseconds and
+    /// injecting `bytes` in an epoch-one reply two milliseconds later.
     ///
     /// # Errors
     /// Reports an unexpected transmission or rejected reply.
@@ -84,7 +85,8 @@ mod tests {
         );
         Ok(())
     }
-    /// Admits three capability pages into `session` at 0/22/44ms, advertising coolant, intake, voltage and oil PIDs.
+    /// Returns success after `session` receives three capability pages at 0, 22 and 44 ms advertising
+    /// coolant, intake, voltage and oil PIDs.
     ///
     /// # Errors
     /// Fails on the first invalid capability exchange.
@@ -95,8 +97,8 @@ mod tests {
         Ok(())
     }
 
-    /// Capability discovery precedes fair supported polling; exact decoded values preserve unavailable proprietary
-    /// channels.
+    /// Returns success if discovery precedes fair supported polling, decoded values retain their sources
+    /// and proprietary channels stay unavailable.
     ///
     /// # Errors
     /// Discovery order, decoded values, source attribution or scheduling differs from the scripted replies.
@@ -129,8 +131,8 @@ mod tests {
         Ok(())
     }
 
-    /// Missing capability continuation proves only the affected generic channels unsupported; valid zero coolant
-    /// remains data.
+    /// Returns success if missing continuation marks only proven generic channels unsupported and retains a
+    /// valid zero coolant value.
     ///
     /// # Errors
     /// A missing continuation mislabeled an unproven channel.
@@ -152,8 +154,8 @@ mod tests {
         Ok(())
     }
 
-    /// Failed capability discovery leaves unproven support Unknown and gives already-advertised channels a turn before
-    /// retry.
+    /// Returns success if a failed page leaves unknown support unresolved and gives advertised channels a
+    /// turn before retry.
     ///
     /// # Errors
     /// A failed page changed known support or prevented a due measurement.
@@ -173,8 +175,8 @@ mod tests {
         Ok(())
     }
 
-    /// Timeout and wrong-width payload revoke live quality/history while retaining last-good raw statistics until
-    /// recovery.
+    /// Returns success if timeout and wrong-width replies revoke live quality and history without replacing
+    /// last-good raw statistics.
     ///
     /// # Errors
     /// An invalid refresh retained current quality or changed the last good statistics.
@@ -243,8 +245,8 @@ mod tests {
         Ok(())
     }
 
-    /// Wire faults block polling until a newer epoch; old replies/completions cannot revive samples or repeat reset
-    /// acknowledgment.
+    /// Returns success if wire faults block polling until a newer epoch and old replies cannot restore
+    /// samples or repeat reset acknowledgment.
     ///
     /// # Errors
     /// A stale epoch admitted a query, completion or sample after wire loss.
@@ -300,8 +302,8 @@ mod tests {
         Ok(())
     }
 
-    /// Foreign ECU replies, negative responses, clock reversal and missing TX completion preserve explicit
-    /// unavailable/fault state.
+    /// Returns success if foreign replies, negative responses, clock reversal and missing TX completion
+    /// preserve unavailable or fault status.
     ///
     /// # Errors
     /// An invalid source, negative response or clock fault produced a qualified reading.
@@ -342,7 +344,8 @@ mod tests {
         Ok(())
     }
 
-    /// A regressed current TX completion invalidates previously valid samples as a transport clock fault.
+    /// Returns success if a regressed TX completion reports a transport clock fault and invalidates every
+    /// previously valid sample.
     ///
     /// # Errors
     /// A backward completion time left previously measured channels valid.
@@ -364,8 +367,8 @@ mod tests {
         Ok(())
     }
 
-    /// Twelve silent-ECU retries follow capped backoff without invented values and allow recovery on a later real
-    /// fixture reply.
+    /// Returns success if twelve silent retries follow capped backoff without invented samples and a later
+    /// valid fixture reply restores progress.
     ///
     /// # Errors
     /// Backoff departed from the expected retry sequence or created readings without a reply.
@@ -391,8 +394,8 @@ mod tests {
         Ok(())
     }
 
-    /// PID RTT starts at actual TX completion, includes response-pending delay and preserves accumulated statistics
-    /// across epochs.
+    /// Returns success if PID round-trip time starts at TX completion, includes pending delay and preserves
+    /// accumulated statistics across epochs.
     ///
     /// # Errors
     /// A PID counter, deadline or latency bucket disagreed with the observed transmit and reply times.
@@ -486,8 +489,8 @@ mod tests {
         Ok(())
     }
 
-    /// Untransmitted timeouts have no RTT; duplicate/stale faults and replies cannot double-count terminal PID
-    /// outcomes.
+    /// Returns success if unsent requests acquire no reply latency and duplicate or stale events cannot
+    /// double-count terminal outcomes.
     ///
     /// # Errors
     /// A stale completion changed a failure count or created a reply latency.
@@ -579,8 +582,8 @@ mod tests {
         Ok(())
     }
 
-    /// Session/telemetry storage remains bounded and every scheduler PID starts with an unavailable, empty timing
-    /// distribution.
+    /// Returns success if session and telemetry storage stay bounded and every scheduled PID starts with an
+    /// empty, unavailable timing distribution.
     ///
     /// # Errors
     /// Session storage exceeded its bound or a PID had nonempty timing data before polling.

@@ -38,7 +38,7 @@ mod tests {
     /// its pixels.
     ///
     /// # Errors
-    /// Returns the first acquisition or timed history mismatch.
+    /// Returns an error for lost producer points or stale pixels after a display stall.
     #[test]
     fn coalesced_graph_history_and_both_buffers_match_literal_points_after_a_long_display_stall() -> Result<(), String>
     {
@@ -111,7 +111,7 @@ mod tests {
     /// Irregular real samples choose bucket endpoints while missing time remains gaps rather than synthesized values.
     ///
     /// # Errors
-    /// Returns the first acquisition or timed history mismatch.
+    /// Returns an error for invented samples or history tied to paint cadence.
     #[test]
     fn irregular_acquisition_selects_real_samples_without_backfill_or_fps_ticks() -> Result<(), String> {
         let mut state = SensorState::new();
@@ -136,7 +136,7 @@ mod tests {
     /// Accepted history changes and statistics reset change graph identity; a duplicate timestamp cannot do so.
     ///
     /// # Errors
-    /// Returns the first acquisition or timed history mismatch.
+    /// Returns an error for a missed history update or a repaint on an idle tick.
     #[test]
     fn graph_identity_tracks_only_history_changes_and_reset_not_display_ticks() -> Result<(), String> {
         let mut model = AcquisitionModel::demo();
@@ -158,7 +158,7 @@ mod tests {
     /// visible.
     ///
     /// # Errors
-    /// Returns the first acquisition or timed history mismatch.
+    /// Returns an error for a line crossing a gap or a missing isolated point.
     #[test]
     fn timed_graph_connects_only_adjacent_buckets_and_draws_isolated_points() -> Result<(), String> {
         use dashboard_host_validation::history::History;
@@ -201,7 +201,7 @@ mod tests {
     /// unchanged.
     ///
     /// # Errors
-    /// Returns the first acquisition or timed history mismatch.
+    /// Returns an error for a graph that fails to scroll repeated values on time.
     #[test]
     fn timer_scrolls_repeated_values_in_both_retained_buffers() -> Result<(), String> {
         let mut model = AcquisitionModel::demo();

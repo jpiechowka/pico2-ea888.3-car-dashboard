@@ -69,7 +69,7 @@ mod tests {
     /// Compares enlarged bodies and physical one-pixel outlines against independent nearest-neighbor expansion.
     ///
     /// # Errors
-    /// Returns the first text layout or pixel mismatch.
+    /// Returns an error for an incorrect scaled glyph or outline thickness.
     #[test]
     fn enlarged_glyphs_match_independent_expansion_and_one_pixel_outline() -> Result<(), String> {
         for (text, size, cap) in [
@@ -150,7 +150,7 @@ mod tests {
     /// Exhausts lane/scale limits for formatted values and verifies invalid or unsupported text writes no pixels.
     ///
     /// # Errors
-    /// Returns the first text layout or pixel mismatch.
+    /// Returns an error for an overflowing label or drawing from invalid input.
     #[test]
     fn all_formatted_widths_fit_with_outline_and_invalid_inputs_draw_nothing() -> Result<(), String> {
         for text in [
@@ -198,7 +198,7 @@ mod tests {
     /// Shared framebuffer clipping matches a sparse unbounded pixel oracle for normal/enlarged values at every edge.
     ///
     /// # Errors
-    /// Returns the first text layout or pixel mismatch.
+    /// Returns an error for an edge pixel inconsistent with the clipping oracle.
     #[test]
     fn framebuffer_clips_unscaled_and_enlarged_values_at_every_panel_edge() -> Result<(), String> {
         for point in [
@@ -237,7 +237,7 @@ mod tests {
     /// Extreme coordinates/dimensions fail before arithmetic or drawing, leaving the target empty.
     ///
     /// # Errors
-    /// Returns the first text layout or pixel mismatch.
+    /// Returns an error for a write caused by invalid or unrepresentable coordinates.
     #[test]
     fn unrepresentable_or_nonpanel_lanes_cannot_overflow_coordinate_arithmetic() -> Result<(), String> {
         for lane in [
@@ -255,7 +255,7 @@ mod tests {
     /// A compact negative value near the portrait bottom produces visible pixels using the 240-pixel stride.
     ///
     /// # Errors
-    /// Returns the first text layout or pixel mismatch.
+    /// Returns an error for a missing value at the portrait bottom edge.
     #[test]
     fn portrait_bottom_value_lane_is_visible() -> Result<(), String> {
         let mut frame = AlignedFrame::boxed();

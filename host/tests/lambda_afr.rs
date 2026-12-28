@@ -75,7 +75,7 @@ mod tests {
     /// AFR uses unrounded lambda and remains explicitly labelled with its 14.7 equivalent-gasoline assumption.
     ///
     /// # Errors
-    /// Returns the first fuel conversion or retained raster mismatch.
+    /// Returns an error for an incorrect stoichiometric multiplier or prematurely rounded lambda.
     #[test]
     fn afr_is_derived_from_unrounded_lambda_on_the_labelled_gasoline_scale() -> Result<(), String> {
         for (lambda, expected_lambda, expected_afr) in [
@@ -96,7 +96,7 @@ mod tests {
     /// Nonfinite, nonpositive and unrepresentable lambda-derived AFR display `AFR --`, never numeric evidence.
     ///
     /// # Errors
-    /// Returns the first fuel conversion or retained raster mismatch.
+    /// Returns an error for a numeric AFR derived from an invalid or unrepresentable sample.
     #[test]
     fn invalid_or_unrepresentable_lambda_never_produces_a_numeric_afr() -> Result<(), String> {
         for lambda in [
@@ -119,7 +119,7 @@ mod tests {
     /// Independent glyph baselines verify AFR/assumption text inside the lambda cell and untouched neighboring pixels.
     ///
     /// # Errors
-    /// Returns the first fuel conversion or retained raster mismatch.
+    /// Returns an error for a missing or misplaced AFR or scale label.
     #[test]
     fn afr_and_scale_are_rasterized_inside_the_lambda_cell() -> Result<(), String> {
         let mut model = AcquisitionModel::demo();
@@ -154,7 +154,7 @@ mod tests {
     /// A change hidden by primary lambda precision still repairs both buffers when the derived AFR digits change.
     ///
     /// # Errors
-    /// Returns the first fuel conversion or retained raster mismatch.
+    /// Returns an error for old AFR digits after a rounding transition.
     #[test]
     fn afr_only_rounding_change_redraws_both_retained_buffers() -> Result<(), String> {
         let mut model = AcquisitionModel::demo();
@@ -191,7 +191,7 @@ mod tests {
     /// Stale, invalid, future and wrong-source samples remove previously visible AFR in both retained buffers.
     ///
     /// # Errors
-    /// Returns the first fuel conversion or retained raster mismatch.
+    /// Returns an error for a visible AFR after loss of sample qualification.
     #[test]
     fn afr_disappears_with_stale_invalid_faulted_or_unqualified_lambda() -> Result<(), String> {
         let lambda_index = SensorId::ALL

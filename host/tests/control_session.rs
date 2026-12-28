@@ -36,7 +36,7 @@ mod tests {
     /// Returns validated stock settings; fails if the shared default becomes invalid.
     ///
     /// # Errors
-    /// Returns the first control fixture, action, or observation failure.
+    /// Returns an error for rejection of the shared default configuration.
     fn config() -> Result<ValidatedConfig, String> {
         dashboard_config::validate(dashboard_config::default_config()).checked()
     }
@@ -45,7 +45,7 @@ mod tests {
     /// expire.
     ///
     /// # Errors
-    /// Returns the first control fixture, action, or observation failure.
+    /// Returns an error for a missing feedback label or incorrect pending or expiry state.
     #[test]
     fn every_warning_feedback_constructs_draws_and_expires_without_losing_its_meaning() -> Result<(), String> {
         use dashboard_core::dashboard::Overlay;
@@ -81,7 +81,7 @@ mod tests {
     /// Returns resulting control effects; fails if fixture time cannot convert to microseconds or admission fails.
     ///
     /// # Errors
-    /// Returns the first control fixture, action, or observation failure.
+    /// Returns an error for a timestamp overflow or rejected button event.
     fn apply_action(
         session: &mut ControlSession,
         settings: &ValidatedConfig,
@@ -110,7 +110,7 @@ mod tests {
     /// Protected recovery returns Debug to Dashboard/Full and clears feedback after a dimming action.
     ///
     /// # Errors
-    /// Returns the first control fixture, action, or observation failure.
+    /// Returns an error for an incorrect brightness step, recovery state or page round trip.
     #[test]
     fn brightness_recovery_and_round_trip() -> Result<(), String> {
         let settings = config()?;
@@ -151,7 +151,7 @@ mod tests {
     /// Statistics-reset intent keeps its observation separate and displays feedback only after producer acknowledgment.
     ///
     /// # Errors
-    /// Returns the first control fixture, action, or observation failure.
+    /// Returns an error for a reset applied before acknowledgment or lost afterward.
     #[test]
     fn reset_waits_for_acknowledgment() -> Result<(), String> {
         let settings = config()?;
@@ -181,7 +181,7 @@ mod tests {
     /// Returns validated stock settings plus empty view 9; fixture capacity/admission failure returns an error.
     ///
     /// # Errors
-    /// Returns the first control fixture, action, or observation failure.
+    /// Returns an error for a rejected name, view addition or two-view configuration.
     fn multi_config() -> Result<ValidatedConfig, String> {
         let mut settings = dashboard_config::default_config();
         settings
@@ -218,7 +218,7 @@ mod tests {
     /// Returns validated views 1/9/12 for forward/backward wrapping; fixture admission failure returns an error.
     ///
     /// # Errors
-    /// Returns the first control fixture, action, or observation failure.
+    /// Returns an error for a rejected third view or invalid three-view configuration.
     fn matrix_config() -> Result<ValidatedConfig, String> {
         let mut settings = multi_config()?.config().clone();
         settings
@@ -251,7 +251,7 @@ mod tests {
     /// Returns the 30-entry log history used by actions; fails if baseline state differs.
     ///
     /// # Errors
-    /// Returns the first control fixture, action, or observation failure.
+    /// Returns an error for an incorrect Debug setting or Logs anchor before the action.
     fn matrix_setup(
         session: &mut ControlSession,
         settings: &ValidatedConfig,
@@ -313,7 +313,7 @@ mod tests {
     /// mismatch.
     ///
     /// # Errors
-    /// Returns the first control fixture, action, or observation failure.
+    /// Returns an error for a page, state, counter or observation differing from the action oracle.
     fn assert_action_result(
         session: &ControlSession,
         effect: &ControlEffects,
@@ -423,7 +423,7 @@ mod tests {
     /// counts.
     ///
     /// # Errors
-    /// Returns the first control fixture, action, or observation failure.
+    /// Returns an error for a compatible action rejected or an incompatible action applied.
     #[test]
     fn all_compatible_actions_and_invalid_page_pairs() -> Result<(), String> {
         use ControlAction::*;
@@ -479,7 +479,7 @@ mod tests {
     /// Unit/FPS changes and wrapped view selection survive a full screen round trip; view feedback expires at 1500ms.
     ///
     /// # Errors
-    /// Returns the first control fixture, action, or observation failure.
+    /// Returns an error for a default action or retained view differing from expectations.
     #[test]
     fn default_dashboard_actions_and_view_preservation() -> Result<(), String> {
         let settings = multi_config()?;
@@ -524,7 +524,7 @@ mod tests {
     /// Debug brightness saturates at 100%, decrements by 5% and toggles off/on after feedback expiry.
     ///
     /// # Errors
-    /// Returns the first control fixture, action, or observation failure.
+    /// Returns an error for an incorrect Debug toggle or saturation boundary.
     #[test]
     fn debug_defaults_saturate_and_toggle() -> Result<(), String> {
         let settings = config()?;
@@ -561,7 +561,7 @@ mod tests {
     /// Log actions ignore empty/no-op requests and move through actual sequence IDs before restoring live mode.
     ///
     /// # Errors
-    /// Returns the first control fixture, action, or observation failure.
+    /// Returns an error for a Logs action inconsistent with the actual retained entries.
     #[test]
     fn logs_actions_use_actual_history() -> Result<(), String> {
         let settings = config()?;
@@ -619,7 +619,7 @@ mod tests {
     /// ignored.
     ///
     /// # Errors
-    /// Returns the first control fixture, action, or observation failure.
+    /// Returns an error for motion or button input overriding the configured click transition.
     #[test]
     fn custom_click_transition_wins_over_motion_and_buttons() -> Result<(), String> {
         let settings = multi_config()?;
@@ -653,7 +653,7 @@ mod tests {
     /// brightness action.
     ///
     /// # Errors
-    /// Returns the first control fixture, action, or observation failure.
+    /// Returns an error for a button ordering mismatch or unexpected self-navigation effect.
     #[test]
     fn raw_button_order_and_self_navigation() -> Result<(), String> {
         let settings = config()?;
@@ -712,7 +712,7 @@ mod tests {
     /// work.
     ///
     /// # Errors
-    /// Returns the first control fixture, action, or observation failure.
+    /// Returns an error for a lost reverse-order observation or incorrect batch bound.
     #[test]
     fn reverse_timestamps_aggregate_without_loss_and_maximum_batch_is_bounded() -> Result<(), String> {
         let settings = multi_config()?;
@@ -747,7 +747,7 @@ mod tests {
     /// actions.
     ///
     /// # Errors
-    /// Returns the first control fixture, action, or observation failure.
+    /// Returns an error for a state change after malformed, overflowing or regressed input.
     #[test]
     fn malformed_observations_overflow_and_time_regression_have_no_effect() -> Result<(), String> {
         let settings = multi_config()?;
@@ -832,7 +832,7 @@ mod tests {
     /// Replacement feedback cancels pending Off; a late statistics acknowledgment on Debug produces no popup.
     ///
     /// # Errors
-    /// Returns the first control fixture, action, or observation failure.
+    /// Returns an error for incorrect interruption of pending shutdown or off-screen feedback.
     #[test]
     fn ordinary_feedback_interrupts_pending_off_and_ack_off_dashboard_is_quiet() -> Result<(), String> {
         let settings = config()?;
@@ -876,7 +876,7 @@ mod tests {
     /// completions.
     ///
     /// # Errors
-    /// Returns the first control fixture, action, or observation failure.
+    /// Returns an error for a retained shutdown or lost preference after recovery.
     #[test]
     fn recovery_cancels_all_shutdown_phases_on_every_screen_and_retains_preferences() -> Result<(), String> {
         for page in Page::ALL {
@@ -971,7 +971,7 @@ mod tests {
     /// Off waits two seconds from feedback completion and then the exact clear-frame completion before zero duty.
     ///
     /// # Errors
-    /// Returns the first control fixture, action, or observation failure.
+    /// Returns an error for shutdown before both feedback and clear frame acknowledgments.
     #[test]
     fn off_requires_completed_feedback_then_completed_clear() -> Result<(), String> {
         let settings = config()?;
@@ -1006,7 +1006,7 @@ mod tests {
     /// One-view navigation and disabled bindings consume no actions and account for every ignored input event.
     ///
     /// # Errors
-    /// Returns the first control fixture, action, or observation failure.
+    /// Returns an error for an action caused by a single-view rotation or disabled binding.
     #[test]
     fn single_view_and_none_bindings_are_ignored() -> Result<(), String> {
         let settings = config()?;
@@ -1047,7 +1047,7 @@ mod tests {
     /// Encoder mappings obey the full page/action oracle; brightness saturation accepts only the first effective click.
     ///
     /// # Errors
-    /// Returns the first control fixture, action, or observation failure.
+    /// Returns an error for an incorrect encoder action, page restriction or click count.
     #[test]
     fn encoder_custom_actions_respect_every_page_pair_and_count_saturated_clicks() -> Result<(), String> {
         use ControlAction::*;
@@ -1126,7 +1126,7 @@ mod tests {
     /// Missing or count-mismatched encoder observations preserve state and account for all supplied events as ignored.
     ///
     /// # Errors
-    /// Returns the first control fixture, action, or observation failure.
+    /// Returns an error for invalid encoder metadata triggering an action or escaping the count.
     #[test]
     fn missing_and_mismatched_encoder_metadata_are_counted_without_execution() -> Result<(), String> {
         let settings = multi_config()?;
@@ -1162,7 +1162,7 @@ mod tests {
     /// Future input timestamps and millisecond-to-microsecond overflow reject even protected recovery without mutation.
     ///
     /// # Errors
-    /// Returns the first control fixture, action, or observation failure.
+    /// Returns an error for a future or overflowing observation admitted as valid.
     #[test]
     fn future_observations_and_consumption_overflow_fail_closed() -> Result<(), String> {
         let settings = multi_config()?;
@@ -1219,7 +1219,7 @@ mod tests {
     /// subtraction.
     ///
     /// # Errors
-    /// Returns the first control fixture, action, or observation failure.
+    /// Returns an error for a discarded event incorrectly reducing a saturated count.
     #[test]
     fn priority_discard_counts_do_not_subtract_from_a_saturated_total() -> Result<(), String> {
         let settings = config()?;
@@ -1249,7 +1249,7 @@ mod tests {
     /// Submillisecond timestamps inside the current clock bucket remain valid for ordinary inputs and recovery.
     ///
     /// # Errors
-    /// Returns the first control fixture, action, or observation failure.
+    /// Returns an error for a current-bucket observation or recovery incorrectly rejected.
     #[test]
     fn observations_in_current_millisecond_bucket_are_accepted_including_recovery() -> Result<(), String> {
         let settings = multi_config()?;
@@ -1304,7 +1304,7 @@ mod tests {
     /// Acknowledge emits intent/observation without implying producer success or creating a pending statistics reset.
     ///
     /// # Errors
-    /// Returns the first control fixture, action, or observation failure.
+    /// Returns an error for acknowledgment claiming success or resetting statistics before a reply.
     #[test]
     fn acknowledge_emits_intent_without_success_or_statistics_reset() -> Result<(), String> {
         let settings = config()?;
@@ -1322,7 +1322,7 @@ mod tests {
     /// Pending/busy warning feedback has no timer expiry; a final result expires and cannot confirm statistics reset.
     ///
     /// # Errors
-    /// Returns the first control fixture, action, or observation failure.
+    /// Returns an error for premature warning confirmation or a spurious reset acknowledgment.
     #[test]
     fn warning_feedback_remains_pending_until_result_and_never_confirms_reset() -> Result<(), String> {
         use dashboard_host_validation::popup::Popup;

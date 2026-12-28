@@ -3,6 +3,7 @@ use dashboard_core::status_led::LedDuty;
 
 /// Compare is light duty because the owned outputs are inverted. Clamp at the
 /// hardware full-light endpoint TOP+1, preserving each channel independently.
+///
 /// Returns red/green/blue compares from `duty`, independently bounded to 0..=10000.
 pub(crate) fn compares(duty: LedDuty) -> [u16; 3] { [duty.red.min(10000), duty.green.min(10000), duty.blue.min(10000)] }
 

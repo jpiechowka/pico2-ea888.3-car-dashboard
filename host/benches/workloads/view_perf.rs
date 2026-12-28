@@ -30,7 +30,8 @@ use dashboard_host_validation::{AlignedFrame, colors};
 
 use crate::registration::{Fixture as _, Series, compare};
 
-/// Registers all gauge styles and default/wide layouts with Criterion `suite`, plus advanced/geometry workloads.
+/// Returns success after registering all gauge styles, default and wide layouts, advanced updates and
+/// geometry workloads in `suite`.
 ///
 /// Validates fixture configs and both retained buffers before measuring; reports invalid fixtures or pixel mismatches.
 ///
@@ -138,8 +139,8 @@ pub(super) fn benchmarks(suite: &mut Series<'_, Criterion>) -> Result<(), String
 
 // The complete timed path prepares eight filters once, uses the same readings
 // for keys and drawing, then computes physical-buffer damage. Setup is excluded.
-/// Registers eight-gauge smoothed/banded updates with `suite`, including prepared readings, both draws and damage
-/// planning.
+/// Returns success after registering smoothed, banded updates for eight gauges in `suite`, including
+/// prepared readings, both draws and damage planning.
 ///
 /// Moving/subpixel prechecks require all gauges to change or no visible change respectively; setup is untimed.
 ///
@@ -239,7 +240,8 @@ fn advanced(suite: &mut Series<'_, Criterion>) -> Result<(), String> {
     Ok(())
 }
 
-/// Registers retained versus rebuilt-history preview paths with `suite`; only the rebuilt variant replays input.
+/// Returns success after registering retained and rebuilt graph previews in `suite`. Only the rebuilt case
+/// replays input.
 ///
 /// Both paths prepare appearance and alternate physical buffers using the same 118-second fixture time.
 ///
@@ -301,7 +303,8 @@ fn graph_retention(suite: &mut Series<'_, Criterion>) -> Result<(), String> {
     Ok(())
 }
 
-/// Registers full/idle-retained/one-cell work for both geometries with `suite` using a 30-sample Criterion group.
+/// Returns success after registering full, idle and one-cell draws in both geometries with a 30-sample
+/// group in `suite`.
 ///
 /// Uses one-second warmup and two-second measurement periods; displayed FPS is a fixed synthetic scene input.
 ///
@@ -399,7 +402,8 @@ fn orientation(suite: &mut Series<'_, Criterion>) -> Result<(), String> {
     Ok(())
 }
 
-/// Set gauge kind and choose the two wide widgets or all eight default widgets.
+/// Returns a validated layout using gauge `kind` for two large widgets when `wide` is true or eight default
+/// widgets otherwise.
 ///
 /// # Errors
 /// Invalid widget placement, bands or failed validation prevent the workload.
@@ -433,7 +437,8 @@ fn gauge_config(
     validate(draft).checked()
 }
 
-/// Configure eight fixed-range smoothed gauges with three adjacent colored bands.
+/// Returns a validated layout of eight fixed-range gauges of `kind` with five-second smoothing and three
+/// adjacent color bands.
 ///
 /// # Errors
 /// Invalid widget placement, bands or failed validation prevent the workload.
@@ -463,7 +468,7 @@ fn advanced_config(kind: GaugeKind) -> Result<ValidatedConfig, String> {
     validate(raw).checked()
 }
 
-/// Seed all gauge variants with sixty two-second samples.
+/// Returns the demo model borrowing `config` after sixty samples two seconds apart.
 ///
 /// # Errors
 /// Reports a rejected sample before a scene is built.
@@ -490,7 +495,8 @@ fn gauge_history(config: &ValidatedConfig) -> Result<AcquisitionModel<&Validated
     Ok(model)
 }
 
-/// Warm both buffers and compare each initial repaint with the full reference.
+/// Returns two warmed buffers and their cache after comparing each initial repaint of `scene` with a full
+/// render.
 ///
 /// # Errors
 /// A missing clear or any pixel mismatch prevents registration.
@@ -508,7 +514,7 @@ fn gauge_frames(scene: &DashboardScene<'_>) -> Result<([Box<AlignedFrame>; 2], D
     Ok((frames, cache))
 }
 
-/// Replay sixty two-second samples for the static or reconstructed graph.
+/// Returns the graph snapshot after replaying sixty samples two seconds apart with `config`.
 ///
 /// # Panics
 /// The demo model must accept every graph sample.
@@ -523,7 +529,8 @@ fn graph_snapshot(config: &ValidatedConfig) -> DashboardSnapshot {
     model.snapshot()
 }
 
-/// Prepare smoothing state, both independent buffers and the initial retained cache.
+/// Returns smoothing state, cache and two rendered buffers. Prepare `before` with `config` for view one at
+/// zero milliseconds and apply the readings to `initial`.
 ///
 /// # Panics
 /// The first update must clear both physical buffers.
@@ -549,7 +556,7 @@ fn warm_filters(
     (state, cache, frames)
 }
 
-/// Bind view one to the final two-second sample, with FPS hidden and all backgrounds black.
+/// Returns view one of `config` showing `snapshot` at 118 seconds with FPS hidden and black backgrounds.
 fn gauge_scene<'source>(
     config: &'source ValidatedConfig,
     snapshot: &'source DashboardSnapshot,

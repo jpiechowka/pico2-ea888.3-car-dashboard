@@ -29,13 +29,13 @@ mod tests {
     /// Returns the bounded rule index `i`; fails outside the 64-rule catalogue.
     ///
     /// # Errors
-    /// Returns the first alarm fixture or episode mismatch.
+    /// Returns an error for a rule index outside the 64-entry catalogue.
     fn index(i: usize) -> Result<RuleIndex, String> { RuleIndex::new(i).checked() }
     /// Returns one validated boost rule with 100ms on/off dwell, `latch` retention and `snooze` seconds.
     /// Installs reachable onboard acknowledgment; invalid fixture settings return errors.
     ///
     /// # Errors
-    /// Returns the first alarm fixture or episode mismatch.
+    /// Returns an error for a missing boost widget or rejected warning and acknowledgment settings.
     fn config(
         latch: bool,
         snooze: u16,
@@ -56,7 +56,7 @@ mod tests {
     /// Admits boost `x` in bar and fixed companion values into `model` at `at` milliseconds; fails on rejection.
     ///
     /// # Errors
-    /// Returns the first alarm fixture or episode mismatch.
+    /// Returns an error for a rejected boost batch at the supplied time.
     fn sample(
         model: &mut AcquisitionModel<&ValidatedConfig>,
         x: f32,
@@ -69,7 +69,7 @@ mod tests {
     /// Fails if the fixture has exhausted its run identity.
     ///
     /// # Errors
-    /// Returns the first alarm fixture or episode mismatch.
+    /// Returns an error for a missing run identity for the acknowledgment.
     fn command(
         model: &AcquisitionModel<&ValidatedConfig>,
         request_id: u64,
@@ -85,7 +85,7 @@ mod tests {
     /// A fault preserves the latch; qualified clear and acknowledgment release it in either order.
     ///
     /// # Errors
-    /// Returns the first alarm fixture or episode mismatch.
+    /// Returns an error for a stale sample clearing the latch or incorrect release order.
     #[test]
     fn latch_clear_and_ack_work_in_both_orders_and_stale_never_clears() -> Result<(), String> {
         for ack_first in [false, true] {
@@ -118,7 +118,7 @@ mod tests {
     /// Retries preserve snooze deadlines, while old events/runs/times cannot acknowledge a newer episode.
     ///
     /// # Errors
-    /// Returns the first alarm fixture or episode mismatch.
+    /// Returns an error for an accepted stale command or a replay with new effects.
     #[test]
     fn commands_reject_newer_episodes_old_runs_and_replays_are_idempotent() -> Result<(), String> {
         let settings = config(true, 5)?;
@@ -176,7 +176,7 @@ mod tests {
     /// A requester owns one pending command and consumes only one matching producer result.
     ///
     /// # Errors
-    /// Returns the first alarm fixture or episode mismatch.
+    /// Returns an error for a duplicate pending command or a mismatched reply accepted.
     #[test]
     fn requester_has_one_pending_command_and_requires_matching_result() -> Result<(), String> {
         let settings = config(true, 0)?;
@@ -204,7 +204,7 @@ mod tests {
     /// acknowledgment.
     ///
     /// # Errors
-    /// Returns the first alarm fixture or episode mismatch.
+    /// Returns an error for an erased latch or snooze retained after a new event.
     #[test]
     fn statistics_reset_preserves_unacknowledged_latch_and_new_event_cancels_every_snooze() -> Result<(), String> {
         let mut draft = config(true, 5)?.config().clone();
@@ -254,7 +254,7 @@ mod tests {
     /// All 64 widget rules receive independent event serials and acknowledgment bits, including bit 63.
     ///
     /// # Errors
-    /// Returns the first alarm fixture or episode mismatch.
+    /// Returns an error for an aliased rule bit or command routed to the wrong sensor.
     #[test]
     fn all64_rules_and_rule63_commands_do_not_alias_channels() -> Result<(), String> {
         let seed = config(true, 0)?.config().clone();
@@ -299,7 +299,7 @@ mod tests {
     /// Ticks cannot confirm clear dwell; an admitted clear sample or stale expiry hides an unlatched warning.
     ///
     /// # Errors
-    /// Returns the first alarm fixture or episode mismatch.
+    /// Returns an error for a visible nonlatched alarm after clear or loss of freshness.
     #[test]
     fn nonlatched_clear_and_stale_stop_visibility_without_tick_confirming_clear() -> Result<(), String> {
         let settings = config(false, 0)?;
@@ -322,7 +322,7 @@ mod tests {
     /// Snooze expiry saturates at the maximum millisecond timestamp and restores attention exactly there.
     ///
     /// # Errors
-    /// Returns the first alarm fixture or episode mismatch.
+    /// Returns an error for an overflowed deadline or attention still suppressed at expiry.
     #[test]
     fn snooze_saturates_at_maximum_clock_and_expiry_resumes_attention() -> Result<(), String> {
         let settings = config(true, 5)?;
@@ -346,7 +346,7 @@ mod tests {
     /// Cleared and stale latch labels preserve the underlying Normal versus Unavailable raw status.
     ///
     /// # Errors
-    /// Returns the first alarm fixture or episode mismatch.
+    /// Returns an error for a latch or stale label inconsistent with raw status.
     #[test]
     fn latch_cleared_label_and_stale_label_preserve_raw_status() -> Result<(), String> {
         let settings = config(true, 0)?;
@@ -369,7 +369,7 @@ mod tests {
     /// Remembered visibility after a transport fault does not bypass fresh activation dwell or its new event.
     ///
     /// # Errors
-    /// Returns the first alarm fixture or episode mismatch.
+    /// Returns an error for a remembered latch bypassing post-fault activation dwell.
     #[test]
     fn remembered_latch_does_not_skip_raw_on_dwell_after_a_fault() -> Result<(), String> {
         let settings = config(true, 0)?;
@@ -389,7 +389,7 @@ mod tests {
     /// Moving directly between low/high violations of one outside-window rule retains its event identity.
     ///
     /// # Errors
-    /// Returns the first alarm fixture or episode mismatch.
+    /// Returns an error for a new episode created by a change of window side.
     #[test]
     fn outside_window_side_change_stays_in_same_episode() -> Result<(), String> {
         let mut draft = config(true, 0)?.config().clone();
@@ -413,7 +413,7 @@ mod tests {
     /// Battery/EGT windows require running/measured-manifold context before starting their 100ms dwell.
     ///
     /// # Errors
-    /// Returns the first alarm fixture or episode mismatch.
+    /// Returns an error for a window rule evaluated without the required running or EGT context.
     #[test]
     fn contextual_windows_keep_running_and_measured_manifold_qualification() -> Result<(), String> {
         use dashboard_host_validation::alarms::{Context, EgtLocation};
@@ -479,7 +479,7 @@ mod tests {
     /// An exact command retry changes neither publication identity nor the original five-second snooze deadline.
     ///
     /// # Errors
-    /// Returns the first alarm fixture or episode mismatch.
+    /// Returns an error for a retry that changes publication or renews snooze.
     #[test]
     fn exact_transport_retry_does_not_mutate_publication_or_snooze_deadline() -> Result<(), String> {
         let settings = config(true, 5)?;
@@ -503,7 +503,7 @@ mod tests {
     /// Feedback appears once for the pending result; replacement acquisition runs reject and retire old requests.
     ///
     /// # Errors
-    /// Returns the first alarm fixture or episode mismatch.
+    /// Returns an error for an unrelated result releasing the outstanding request.
     #[test]
     fn completed_page_request_waits_for_exact_current_run_result() -> Result<(), String> {
         use dashboard_host_validation::status_led::PresentedWarning;
@@ -540,7 +540,7 @@ mod tests {
     /// A queued newer frame cannot expand the completed-page watermark used to acknowledge a reused rule bit.
     ///
     /// # Errors
-    /// Returns the first alarm fixture or episode mismatch.
+    /// Returns an error for an old page acknowledgment applied to a newer hidden episode.
     #[test]
     fn old_completed_page_cannot_ack_new_hidden_episode_with_same_bit() -> Result<(), String> {
         use dashboard_host_validation::dashboard::Overlay;

@@ -66,7 +66,7 @@ mod tests {
     /// orientation.
     ///
     /// # Errors
-    /// Returns the first invalid orientation fixture, export error or rendering mismatch.
+    /// Returns an error for incorrect phase precedence or invalid-view fallback.
     #[test]
     fn orientation_policy_includes_phase_override_and_invalid_view_fallback() -> Result<(), String> {
         let mut config = default_config();
@@ -108,7 +108,7 @@ mod tests {
     /// disjoint and bounded.
     ///
     /// # Errors
-    /// Returns the first invalid orientation fixture, export error or rendering mismatch.
+    /// Returns an error for a missing primary value or history lane.
     #[test]
     fn compact_numeric_lanes_keep_primary_and_history_with_maximum_warning_content() -> Result<(), String> {
         let bounds = Rectangle::new(Point::new(2, 248), Size::new(116, 70));
@@ -160,7 +160,7 @@ mod tests {
     /// and latched warnings.
     ///
     /// # Errors
-    /// Returns the first invalid orientation fixture, export error or rendering mismatch.
+    /// Returns an error for a lost curve variation or duration label.
     #[test]
     fn portrait_numeric_history_keeps_curve_variation_separate_from_duration() -> Result<(), String> {
         use dashboard_config::{Color, ControlAction, GraphRange};
@@ -237,7 +237,7 @@ mod tests {
     /// buffers.
     ///
     /// # Errors
-    /// Returns the first invalid orientation fixture, export error or rendering mismatch.
+    /// Returns an error for an incomplete bottom row or stale portrait gauge.
     #[test]
     fn every_portrait_gauge_span_flags_draws_bottom_row_and_matches_retained() -> Result<(), String> {
         for kind in GaugeKind::ALL {
@@ -323,7 +323,7 @@ mod tests {
     /// Each cooperative portrait Debug row paints only its own 7-pixel text band and remains visible.
     ///
     /// # Errors
-    /// Returns the first invalid orientation fixture, export error or rendering mismatch.
+    /// Returns an error for a missing portrait diagnostic row.
     #[test]
     fn portrait_debug_keeps_every_cooperative_row_visible() -> Result<(), String> {
         use dashboard_core::debug_view::{DebugData, DebugLine, DebugPage};
@@ -355,7 +355,7 @@ mod tests {
     /// Actual nonblack popup bounds are centered on 240x320 for reset, view and critical feedback.
     ///
     /// # Errors
-    /// Returns the first invalid orientation fixture, export error or rendering mismatch.
+    /// Returns an error for a popup displaced from the frame center.
     #[test]
     fn portrait_popups_are_centered_on_actual_frame() -> Result<(), String> {
         use dashboard_core::widgets::*;
@@ -399,7 +399,7 @@ mod tests {
     /// All procedural portrait themes animate by elapsed time, repeat at 2000ms and remain still under reduced motion.
     ///
     /// # Errors
-    /// Returns the first invalid orientation fixture, export error or rendering mismatch.
+    /// Returns an error for incorrect theme timing or unnecessary redraw.
     #[test]
     fn portrait_startup_themes_preserve_time_and_quiet_frames() -> Result<(), String> {
         let facts = StartupFacts {
@@ -435,7 +435,7 @@ mod tests {
     /// Legacy fallback with no samples retains a primary unavailable marker in every portrait cell.
     ///
     /// # Errors
-    /// Returns the first invalid orientation fixture, export error or rendering mismatch.
+    /// Returns an error for a missing unavailable marker in the fallback layout.
     #[test]
     fn portrait_fallback_missing_samples_keep_primary_marker_in_every_cell() -> Result<(), String> {
         let config = validate(default_config()).checked()?;
@@ -472,7 +472,7 @@ mod tests {
     /// oracle.
     ///
     /// # Errors
-    /// Returns the first invalid orientation fixture, export error or rendering mismatch.
+    /// Returns an error for a clipped message or lost fault.
     #[test]
     fn portrait_logs_preserve_twelve_complete_messages_and_fault() -> Result<(), String> {
         use dashboard_core::logging::{Level, LogStore};
@@ -520,7 +520,7 @@ mod tests {
     /// dimensions match.
     ///
     /// # Errors
-    /// Returns the first invalid orientation fixture, export error or rendering mismatch.
+    /// Returns an error for any write to the frame on mismatched artwork geometry.
     #[test]
     fn custom_asset_geometry_mismatch_leaves_frame_untouched() -> Result<(), String> {
         use dashboard_config::startup_asset::*;
@@ -596,7 +596,7 @@ mod tests {
     /// Independent portrait cardinal-point pixels keep Turbo housing concentric with its blades and gold hub.
     ///
     /// # Errors
-    /// Returns the first invalid orientation fixture, export error or rendering mismatch.
+    /// Returns an error for a hub, blade or ring alignment mismatch.
     #[test]
     fn portrait_turbo_ring_is_concentric_with_blades_and_hub() -> Result<(), String> {
         let mut frame = AlignedFrame::boxed();
@@ -637,7 +637,7 @@ mod tests {
     /// sample.
     ///
     /// # Errors
-    /// Returns the first invalid orientation fixture, export error or rendering mismatch.
+    /// Returns an error for a missing or persistent portrait peak.
     #[test]
     fn portrait_peak_highlight_is_visible_and_expires() -> Result<(), String> {
         let mut raw = default_config();
@@ -691,7 +691,7 @@ mod tests {
     /// Otherwise returns without output; write errors may leave partially replaced files.
     ///
     /// # Errors
-    /// Returns the first invalid orientation fixture, export error or rendering mismatch.
+    /// Returns an error for an invalid color conversion or failed PPM write.
     #[test]
     fn startup_portrait_visual_evidence() -> Result<(), String> {
         let Some(directory) = env::var_os("ORIENTATION_ART_EVIDENCE") else {

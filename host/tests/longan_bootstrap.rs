@@ -61,8 +61,8 @@ mod tests {
         }
         Ok(last)
     }
-    /// Advances fresh `boot` through quiet escape and AT check using fixed 50..54ms
-    /// timestamps; reports an error if command, UART acknowledgment or exact replies diverge.
+    /// Returns success after advancing fresh `boot` through the quiet escape and AT check at 50 through 54
+    /// ms.
     ///
     /// # Errors
     /// Reports the first failed escape or attention exchange.
@@ -76,7 +76,8 @@ mod tests {
         Ok(())
     }
 
-    /// Every banner split produces one boundary and leaves the following binary record byte-for-byte untouched.
+    /// Returns success if each banner split produces exactly one boundary and leaves the binary tail
+    /// byte-for-byte intact.
     ///
     /// # Errors
     /// A split banner lost bytes or established the binary boundary more than once.
@@ -107,8 +108,8 @@ mod tests {
         Ok(())
     }
 
-    /// Traffic extends the quiet guard only within its total limit; quiet time alone never establishes record
-    /// alignment.
+    /// Returns success if traffic can extend the quiet guard only up to its limit and silence alone cannot
+    /// establish alignment.
     ///
     /// # Errors
     /// The quiet guard started early, ran indefinitely or accepted a false boundary.
@@ -134,7 +135,8 @@ mod tests {
         Ok(())
     }
 
-    /// UART completion and reply deadlines are inclusive and cannot be extended by slowly arriving response bytes.
+    /// Returns success if UART and reply deadlines are inclusive and slow response bytes cannot extend
+    /// either deadline.
     ///
     /// # Errors
     /// A command or response completed outside its fixed inclusive deadline.
@@ -168,7 +170,8 @@ mod tests {
         Ok(())
     }
 
-    /// Every corrupted banner byte and unsolicited extra response fails closed with a latched bootstrap fault.
+    /// Returns success if every changed banner byte and unsolicited extra response latches a bootstrap
+    /// fault.
     ///
     /// # Errors
     /// A changed banner or unexpected response did not latch the expected failure.
@@ -191,7 +194,8 @@ mod tests {
         Ok(())
     }
 
-    /// A complete response cannot replace its UART completion fence; an old command acknowledgment remains stale.
+    /// Returns success if a complete response still needs the matching UART acknowledgment and stale
+    /// completions cannot substitute.
     ///
     /// # Errors
     /// A complete response bypassed the matching transmission acknowledgment.
@@ -209,7 +213,8 @@ mod tests {
         Ok(())
     }
 
-    /// Restart after discarded RX advances command identity, while clock reversal is terminal and cannot restart.
+    /// Returns success if restarting after discarded RX advances command identity and a clock reversal
+    /// permanently blocks restart.
     ///
     /// # Errors
     /// A discarded generation remained usable or backward time permitted restart.
@@ -228,7 +233,8 @@ mod tests {
         Ok(())
     }
 
-    /// Early final banner waits for matching UART completion and publishes the binary boundary exactly once.
+    /// Returns success if an early final banner publishes the binary boundary exactly once after matching
+    /// TX completion.
     ///
     /// # Errors
     /// The final reply established a boundary before acknowledgment or published it twice.
@@ -246,8 +252,8 @@ mod tests {
         Ok(())
     }
 
-    /// Every interrupted banner prefix is discarded on recovery; supplying only its old suffix cannot complete the new
-    /// handshake.
+    /// Returns success if recovery discards every interrupted banner prefix and the old suffix alone cannot
+    /// complete a new handshake.
     ///
     /// # Errors
     /// A partial reply from an old epoch completed the restarted handshake.

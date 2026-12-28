@@ -1356,7 +1356,8 @@ fn view_perf_suite(suite: &mut Criterion) {
 /// Submit all verified synthetic cases to live Criterion `suite`.
 fn coverage_suite(suite: &mut Criterion) { coverage::benchmarks(&mut Series::new(Some(suite)), &mut stderr()); }
 
-/// Register both toggle paths from a fresh cache, changing only boost in the alternate snapshot.
+/// Registers full and retained toggles in `series` from separate fresh caches. Only boost changes between
+/// `scene` and `alternate`.
 ///
 /// # Panics
 /// The first retained render must initialize its independent framebuffer.

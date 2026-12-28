@@ -94,7 +94,8 @@ fn maximum() -> Result<Config, String> {
     Ok(config)
 }
 
-/// Registers default/maximal validation, encode/decode, boot-slot fallback and rejection workloads with `suite`.
+/// Returns success after registering default and maximal configuration validation, codec, boot-slot
+/// fallback and rejection workloads in `suite`.
 ///
 /// Verifies roundtrip/error classes first; optional `TASK11_MAX_EAV` writes the maximal fixture and reports I/O
 /// failures.
@@ -195,7 +196,8 @@ fn crc32(bytes: impl Iterator<Item = u8>) -> u32 {
     !crc
 }
 
-/// Fill the 64 default widget copies in order with long text, warning windows and manual gauge bands.
+/// Returns success after filling the 64 widget copies in `config` with long labels, warning periods and
+/// manual bands.
 ///
 /// # Errors
 /// Invalid text lengths, rule priorities, gauge selections or bands interrupt setup.
@@ -264,7 +266,7 @@ fn configure_widgets(config: &mut Config) -> Result<(), String> {
     Ok(())
 }
 
-/// Register the oversized input workload and check the exact length error.
+/// Register oversized input in `suite` and check the exact length error.
 ///
 /// # Panics
 /// The decoder must reject an over-limit file before parsing its bytes.

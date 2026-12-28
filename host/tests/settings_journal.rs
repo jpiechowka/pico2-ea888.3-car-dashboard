@@ -61,7 +61,8 @@ mod tests {
             }
         }
 
-        /// Borrow exactly the journal bytes at relative byte offset with the required alignment.
+        /// Returns a mutable window of `length` bytes in `bytes` at journal-relative byte `offset`,
+        /// requiring `alignment` in bytes.
         ///
         /// # Panics
         /// Invalid caller geometry is a fixture violation, separate from injected storage failure.
@@ -79,7 +80,8 @@ mod tests {
             tail.split_at_mut(length).0
         }
 
-        /// Reserve an erased full page even for an injected partial or silent write.
+        /// Returns the full erased page in `bytes` at page-aligned byte `offset`, including for partial or
+        /// silent writes.
         ///
         /// # Panics
         /// Rejects unaligned, escaping or previously programmed pages before NOR programming.
@@ -182,7 +184,8 @@ mod tests {
         assert_eq!(Settings::default().fps(), FpsMode::Off);
     }
 
-    /// Blank load, repeated unchanged saves and multiple sector rollovers preserve monotonic committed generation.
+    /// Returns success if blank load, unchanged saves and sector rollovers preserve the expected committed
+    /// generation.
     ///
     /// # Errors
     /// The newest generation differs after rollover or a redundant save modifies storage.
@@ -201,8 +204,8 @@ mod tests {
         Ok(())
     }
 
-    /// Every data/commit-page cut leaves either the prior record or a fully committed successor and allows later
-    /// recovery.
+    /// Returns success if each data or commit-page cut leaves the old record or fully committed successor
+    /// and permits a later save.
     ///
     /// # Errors
     /// A torn page produced a partial record or blocked the next complete save.
@@ -231,7 +234,8 @@ mod tests {
         Ok(())
     }
 
-    /// Every erase-prefix failure during rollover preserves the newest record in the other sector.
+    /// Returns success if every failed erase prefix during rollover preserves the latest record in the
+    /// other sector.
     ///
     /// # Errors
     /// The erase failed to surface an error or damaged the latest committed record.
@@ -257,7 +261,8 @@ mod tests {
         Ok(())
     }
 
-    /// Flipping any bit of a newer data/commit pair rejects it and falls back to the prior valid record.
+    /// Returns success if flipping any bit of the newer data or commit page selects the previous valid
+    /// record.
     ///
     /// # Errors
     /// A flipped bit escaped rejection or affected the older record.
@@ -279,8 +284,8 @@ mod tests {
         Ok(())
     }
 
-    /// Read failure prevents mutation; silent program/erase must fail verification instead of reporting successful
-    /// persistence.
+    /// Returns success if read failure prevents mutation and silent program or erase failures fail
+    /// verification.
     ///
     /// # Errors
     /// A read error reached mutation or a silent storage failure was accepted.
@@ -305,8 +310,8 @@ mod tests {
         Ok(())
     }
 
-    /// Duplicate committed generations block writes as ambiguous; a wholly corrupt journal can start a new generation
-    /// 1.
+    /// Returns success if duplicate generations block mutation while a wholly corrupt journal can restart
+    /// at generation one.
     ///
     /// # Errors
     /// An ambiguous generation admitted a save or a corrupt journal could not restart.
@@ -340,8 +345,8 @@ mod tests {
         flash.bytes[272..276].copy_from_slice(&commit_crc.to_le_bytes());
     }
 
-    /// Structurally intact future schema/length records block writes; maximum generation cannot wrap and zero is
-    /// invalid.
+    /// Returns success if future schemas and lengths block writes, maximum generation cannot wrap and
+    /// generation zero is invalid.
     ///
     /// # Errors
     /// A future schema permitted mutation or generation handling wrapped through zero.
@@ -375,7 +380,8 @@ mod tests {
         Ok(())
     }
 
-    /// Repaired CRCs do not admit invalid setting bytes or a commit page copied from another record.
+    /// Returns success if repaired CRCs cannot admit invalid setting bytes or a commit copied from a
+    /// foreign record.
     ///
     /// # Errors
     /// Valid CRCs concealed an invalid setting or mismatched commit record.
@@ -400,8 +406,8 @@ mod tests {
         Ok(())
     }
 
-    /// Every save-path read failure and deterministic torn NOR bit pattern yields only the old or fully committed new
-    /// record.
+    /// Returns success if every injected read failure and torn NOR bit pattern yields only the old or fully
+    /// committed new record.
     ///
     /// # Errors
     /// A read failure or torn write exposed an intermediate journal state.

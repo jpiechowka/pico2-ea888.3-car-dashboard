@@ -28,7 +28,7 @@ mod tests {
     /// Rejects inconsistent payload lengths or out-of-buffer regions; untouched pixels remain unchanged.
     ///
     /// # Errors
-    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    /// Returns an error for a bad window, source stride, payload length or destination offset.
     fn apply(
         panel: &mut FrameBuffer,
         source: &FrameBuffer,
@@ -72,7 +72,7 @@ mod tests {
     /// Invalid extents reject; inclusive panel coordinates preserve row strides at the bottom-right edge.
     ///
     /// # Errors
-    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    /// Returns an error for a rejected valid window, wrong inclusive address or flattened stride.
     #[test]
     fn valid_regions_use_inclusive_panel_addresses_and_never_flatten_strided_rows() -> Result<(), String> {
         for invalid in [
@@ -98,7 +98,7 @@ mod tests {
     /// Identical frames produce no bytes; dense changes fall back to one full 153,600-byte transfer.
     ///
     /// # Errors
-    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    /// Returns an error for a redundant transfer or missing full-frame fallback.
     #[test]
     fn stationary_panel_sends_nothing_and_dense_changes_fall_back_to_full() -> Result<(), String> {
         let first = Box::new(FrameBuffer::new());
@@ -117,7 +117,7 @@ mod tests {
     /// Sparse vertical stripes exceeding the transfer-start budget collapse to a single full transfer.
     ///
     /// # Errors
-    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    /// Returns an error for a stripe pattern exceeding the window budget.
     #[test]
     fn thin_vertical_stripes_cannot_create_thousands_of_dma_starts() -> Result<(), String> {
         let previous = Box::<FrameBuffer>::default();
@@ -136,7 +136,7 @@ mod tests {
     /// Corner and interior changes in both RGB565 bytes reconstruct exact panel contents through partial plans.
     ///
     /// # Errors
-    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    /// Returns an error for an incorrect corner pixel or swapped color byte.
     #[test]
     fn every_corner_and_rgb565_byte_produces_exact_panel_content() -> Result<(), String> {
         let mut panel = Box::new(FrameBuffer::new());
@@ -156,7 +156,7 @@ mod tests {
     /// Deterministic randomized changes preserve every pixel within sixteen windows and full-frame byte limits.
     ///
     /// # Errors
-    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    /// Returns an error for a lost change or union exceeding the transfer budget.
     #[test]
     fn randomized_damage_union_and_window_budget_never_lose_a_pixel() -> Result<(), String> {
         let mut panel = Box::new(FrameBuffer::new());
@@ -181,7 +181,7 @@ mod tests {
     /// Both bytes at every horizontal band's corner select exactly one 16-by-16 tile and reconstruct it.
     ///
     /// # Errors
-    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    /// Returns an error for a damaged byte at a tile-band boundary.
     #[test]
     fn first_and_last_bytes_of_every_tile_band_reconstruct_exact_pixels() -> Result<(), String> {
         let previous = Box::<FrameBuffer>::default();
@@ -224,7 +224,7 @@ mod tests {
     /// Partial updates require the exact completed, unmodified buffer generation; stale identities reject.
     ///
     /// # Errors
-    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    /// Returns an error for selection of a stale or modified partial base.
     #[test]
     fn partial_base_must_be_the_exact_completed_and_unmodified_generation() -> Result<(), String> {
         let (a1, b2, a3) = (
@@ -260,7 +260,7 @@ mod tests {
     /// Repeated unsubmitted renders on the other buffer retain the last completed panel generation.
     ///
     /// # Errors
-    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    /// Returns an error for an unexpected panel generation change on repeated content.
     #[test]
     fn stationary_render_can_repeat_without_changing_the_panel_generation() -> Result<(), String> {
         let mut history = PanelHistory::new();
@@ -280,7 +280,7 @@ mod tests {
     /// Only Ready storage can be discarded; rendering, queued, in-flight and already-free states reject.
     ///
     /// # Errors
-    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    /// Returns an error for a discard outside the ready state or rejection of a ready frame.
     #[test]
     fn only_ready_frames_can_be_discarded_without_a_transfer() -> Result<(), String> {
         use dashboard_host_validation::display::pipeline::{BufferState, FrameLifecycle};
@@ -303,7 +303,7 @@ mod tests {
     /// Portrait bottom-row changes use 240-pixel strides and stay inside the fixed framebuffer capacity.
     ///
     /// # Errors
-    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    /// Returns an error for bottom-row loss or incorrect portrait stride.
     #[test]
     fn portrait_damage_covers_bottom_row_and_uses_bounded_stride() -> Result<(), String> {
         use dashboard_config::Geometry;
@@ -337,7 +337,7 @@ mod tests {
     /// Orientation changes invalidate partial bases even for identical pixels until a full frame completes.
     ///
     /// # Errors
-    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    /// Returns an error for a partial base reused across orientations.
     #[test]
     fn changed_orientation_requires_full_base_even_for_identical_black_pixels() -> Result<(), String> {
         use dashboard_config::Orientation;
@@ -364,7 +364,7 @@ mod tests {
     /// Both geometries reconstruct tile boundaries and random unions within sixteen windows and 128 starts.
     ///
     /// # Errors
-    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    /// Returns an error for a tile or union mismatch in either geometry.
     #[test]
     fn both_geometries_reconstruct_every_tile_boundary_and_random_union() -> Result<(), String> {
         use dashboard_config::Geometry;
@@ -423,7 +423,7 @@ mod tests {
     /// Target orientation follows the queued transfer while completed orientation awaits its acknowledgment.
     ///
     /// # Errors
-    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    /// Returns an error for a render using the old orientation after rotation.
     #[test]
     fn render_transition_follows_pending_orientation_before_old_completion() -> Result<(), String> {
         use dashboard_config::Orientation;
@@ -448,7 +448,7 @@ mod tests {
     /// Region storage remains six bytes, preserving the plan-copy size assumption used by image admission.
     ///
     /// # Errors
-    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    /// Returns an error for an oriented region exceeding trace storage.
     #[test]
     fn oriented_regions_fit_the_vehicle_trace_storage_budget() -> Result<(), String> {
         // Plans are copied into the producer/consumer futures and channel slots.
@@ -460,7 +460,7 @@ mod tests {
     /// Every origin preserves inclusive endpoints, exact byte counts and geometry-specific strides.
     ///
     /// # Errors
-    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    /// Returns an error for an incorrect stride or inclusive boundary at any region origin.
     #[test]
     fn every_region_origin_preserves_orientation_stride_and_inclusive_addresses() -> Result<(), String> {
         use dashboard_config::Geometry;
@@ -500,7 +500,7 @@ mod tests {
     /// Invalid wide extents reject before narrowing; tall merged stripes retain the full portrait tail.
     ///
     /// # Errors
-    /// Returns the first damage plan, bounds or reconstruction mismatch.
+    /// Returns an error for a narrowed extent or invalid merged height.
     #[test]
     fn merged_native_height_and_rejected_extents_never_narrow_before_validation() -> Result<(), String> {
         use dashboard_config::Geometry;

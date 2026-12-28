@@ -51,7 +51,8 @@ mod tests {
         }
     }
 
-    /// Each stalled owner produces its own deadline fault and recovery of other counters cannot clear that latch.
+    /// Returns success if each stalled owner latches its own deadline fault despite subsequent progress by
+    /// other owners.
     ///
     /// # Errors
     /// Reports an unexpected stall classification or an owner fault that cleared without reset.
@@ -169,7 +170,8 @@ mod tests {
         }
     }
 
-    /// Maintenance suspends feed eligibility for one bounded window, then rebases normal owner progress deadlines.
+    /// Returns success if a single bounded maintenance window suspends feeding and rebases progress
+    /// deadlines on exit.
     ///
     /// # Errors
     /// Watchdog feeding remained enabled or the acquisition deadline failed to rebase.
@@ -188,8 +190,8 @@ mod tests {
         Ok(())
     }
 
-    /// Expired/nested maintenance permanently faults its monitor; late completion or another begin cannot renew
-    /// permission.
+    /// Returns success if expiry or nesting faults the monitor permanently and neither late completion nor
+    /// another begin restores permission.
     ///
     /// # Errors
     /// A nested or expired permit allowed further feeding or completion.
@@ -215,7 +217,8 @@ mod tests {
         Ok(())
     }
 
-    /// Entry requires healthy idle owners and new acquisition/render/input progress between separate one-shot permits.
+    /// Returns success if only healthy idle owners can enter and separate permits require fresh
+    /// acquisition, rendering and input progress.
     ///
     /// # Errors
     /// An unhealthy owner acquired a permit or a new window reused the previous generation.
@@ -250,7 +253,8 @@ mod tests {
         Ok(())
     }
 
-    /// Any display activity during maintenance or backward exit time faults; the exact maximum duration remains valid.
+    /// Returns success if display activity or reversed exit time faults maintenance while the exact maximum
+    /// duration remains valid.
     ///
     /// # Errors
     /// An active display or reversed clock was accepted, or the inclusive maximum was rejected.

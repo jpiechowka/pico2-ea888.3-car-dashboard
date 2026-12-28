@@ -43,7 +43,8 @@ mod tests {
         CanFrame::new(id, bytes).checked()
     }
 
-    /// Every 1..=256-byte payload survives foreign traffic, flow-control boundaries, sequence wrap and padding.
+    /// Returns success if all payloads from 1 through 256 bytes survive foreign traffic, flow control,
+    /// sequence wrap and padding.
     ///
     /// # Errors
     /// Includes the payload length and, for rejected frames, the input index and original detail.
@@ -120,7 +121,8 @@ mod tests {
         Ok(())
     }
 
-    /// Sequence/length/timeout/flow-control faults at every segment discard partial state and allow a fresh epoch.
+    /// Returns success if each injected sequence, length, timeout or flow-control fault discards partial
+    /// state and permits a fresh epoch.
     ///
     /// # Errors
     /// Identifies the interrupted segment and fault variant on failed abort or recovery.

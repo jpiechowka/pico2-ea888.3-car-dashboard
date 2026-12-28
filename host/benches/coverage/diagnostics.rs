@@ -327,7 +327,8 @@ impl Replay {
         black_box((&*frame, cells)).1
     }
 
-    /// Applies ordered `steps` and renders each resulting snapshot, using `retained` for all draw operations.
+    /// Returns success when ordered `steps` issue the expected PIDs and collectively repaint all cells.
+    /// `retained` selects cached drawing for each snapshot.
     ///
     /// # Errors
     /// An invalid step interrupts the replay before the final framebuffer assertion.

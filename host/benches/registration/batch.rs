@@ -1,6 +1,6 @@
 //! Preserve Criterion's deferred drop and batch storage. Each concrete setup and
 //! output type must have an unused representation for the failure marker.
-/// Validate a fallible Criterion callback before its output can be recorded.
+/// Validate the result of one fallible `operation` before Criterion records the output.
 ///
 /// Return the successful output in a present slot for Criterion to observe and drop.
 /// The absent case fails the assertion before any timing sample is recorded.

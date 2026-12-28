@@ -38,7 +38,7 @@ mod tests {
     /// Fixed kPa/bar units ignore the physical pressure toggle; absolute Fahrenheit applies its affine offset.
     ///
     /// # Errors
-    /// Returns the first invalid display fixture or presentation mismatch.
+    /// Returns an error for an incorrect temperature offset or pressure toggle response.
     #[test]
     fn configured_readout_uses_affine_temperature_and_fixed_pressure_units() -> Result<(), String> {
         let mut raw = default_config();
@@ -77,7 +77,7 @@ mod tests {
     /// the original view.
     ///
     /// # Errors
-    /// Returns the first invalid display fixture or presentation mismatch.
+    /// Returns an error for a filter retained across an accepted view round trip.
     #[test]
     fn accepted_same_batch_view_round_trip_resets_the_prepared_filter() -> Result<(), String> {
         use dashboard_core::control_session::ControlSession;
@@ -164,7 +164,7 @@ mod tests {
     /// markers at extremes.
     ///
     /// # Errors
-    /// Returns the first invalid display fixture or presentation mismatch.
+    /// Returns an error for a conversion that admits an invalid basis or display value.
     #[test]
     fn conversion_basis_and_display_domain_are_bounded_and_fail_closed() -> Result<(), String> {
         check_eq!(Unit::Fahrenheit.value(0., 14.7).to_bits(), 32.0_f32.to_bits());
@@ -221,7 +221,7 @@ mod tests {
     /// Returns validated defaults with a 1000ms boost filter; invalid fixture admission returns an error.
     ///
     /// # Errors
-    /// Returns the first invalid display fixture or presentation mismatch.
+    /// Returns an error for a missing default widget or rejected smoothing setting.
     fn smooth_config() -> Result<ValidatedConfig, String> {
         let mut raw = default_config();
         raw.widgets.first_mut().checked()?.advanced.smoothing_ms = 1000;
@@ -234,7 +234,7 @@ mod tests {
     /// prior filter state.
     ///
     /// # Errors
-    /// Returns the first invalid display fixture or presentation mismatch.
+    /// Returns an error for a repeated filter advance or missed state reset.
     #[test]
     fn visible_filter_advances_once_and_resets_for_time_stale_owner_view_and_statistics() -> Result<(), String> {
         let cfg = smooth_config()?;
@@ -328,7 +328,7 @@ mod tests {
     /// bits.
     ///
     /// # Errors
-    /// Returns the first invalid display fixture or presentation mismatch.
+    /// Returns an error for a filtered trajectory or raw statistic outside the reference.
     #[test]
     fn irregular_changing_targets_and_raw_statistics_have_independent_trajectories() -> Result<(), String> {
         let cfg = smooth_config()?;
@@ -373,7 +373,7 @@ mod tests {
     /// Text, gauge and both retained buffer keys consume the same frozen filter result without repeated advancement.
     ///
     /// # Errors
-    /// Returns the first invalid display fixture or presentation mismatch.
+    /// Returns an error for text, gauge or retained pixels from different filter epochs.
     #[test]
     fn prepared_text_gauge_and_retained_keys_share_one_filter_epoch() -> Result<(), String> {
         use dashboard_host_validation::configured_scene::Layout;
@@ -433,7 +433,7 @@ mod tests {
     /// statistics.
     ///
     /// # Errors
-    /// Returns the first invalid display fixture or presentation mismatch.
+    /// Returns an error for an unsupported readout or missing AFR assumption.
     #[test]
     fn all_readout_modes_obey_capabilities_and_keep_afr_assumptions_visible_only_with_afr() -> Result<(), String> {
         let base = default_config();
@@ -504,7 +504,7 @@ mod tests {
     /// beside PSI.
     ///
     /// # Errors
-    /// Returns the first invalid display fixture or presentation mismatch.
+    /// Returns an error for a duplicated secondary or a changed fixed pressure unit.
     #[test]
     fn duplicate_secondary_is_omitted_and_fixed_pressure_ignores_toggle() -> Result<(), String> {
         let base = default_config();
@@ -538,7 +538,7 @@ mod tests {
     /// remain canonical.
     ///
     /// # Errors
-    /// Returns the first invalid display fixture or presentation mismatch.
+    /// Returns an error for a display filter affecting raw warnings, extrema or peaks.
     #[test]
     fn smoothing_off_reduced_motion_and_raw_warning_extrema_peak_paths_remain_canonical() -> Result<(), String> {
         use dashboard_host_validation::alarms::RuleIndex;
@@ -602,7 +602,7 @@ mod tests {
     /// Step response stays monotonic/bounded; long stalls and extreme elapsed time snap without overflow.
     ///
     /// # Errors
-    /// Returns the first invalid display fixture or presentation mismatch.
+    /// Returns an error for an overshoot, reversal or delayed convergence after a stall.
     #[test]
     fn step_response_is_monotonic_bounded_and_stalls_snap_without_overflow() -> Result<(), String> {
         let cfg = smooth_config()?;
@@ -641,7 +641,7 @@ mod tests {
     /// snaps.
     ///
     /// # Errors
-    /// Returns the first invalid display fixture or presentation mismatch.
+    /// Returns an error for reuse of filtered data after source or identity loss.
     #[test]
     fn identity_exhaustion_and_source_changes_cannot_reuse_filtered_value() -> Result<(), String> {
         use dashboard_host_validation::acquisition::DashboardSnapshot;
@@ -693,7 +693,7 @@ mod tests {
     /// equality.
     ///
     /// # Errors
-    /// Returns the first invalid display fixture or presentation mismatch.
+    /// Returns an error for stale secondary units or fuel-dependent pixels.
     #[test]
     fn converted_secondary_and_fuel_only_changes_repair_both_prepared_framebuffers() -> Result<(), String> {
         use dashboard_host_validation::configured_scene::Layout;
@@ -760,7 +760,7 @@ mod tests {
     /// Duplicate timestamps retain signed-zero bits, and a long stall returns the target's exact representation.
     ///
     /// # Errors
-    /// Returns the first invalid display fixture or presentation mismatch.
+    /// Returns an error for a signed-zero change or inexact target after a long stall.
     #[test]
     fn duplicate_time_preserves_signed_zero_and_long_stall_snaps_exact_target_bits() -> Result<(), String> {
         let cfg = smooth_config()?;
@@ -804,7 +804,7 @@ mod tests {
     /// Independent endpoint/negative-rounding strings fit every widget span after unit conversion.
     ///
     /// # Errors
-    /// Returns the first invalid display fixture or presentation mismatch.
+    /// Returns an error for an incorrect transformed endpoint or signed rounded label.
     #[test]
     fn transformed_domain_endpoints_and_sign_rounding_have_explicit_text_oracles() -> Result<(), String> {
         use dashboard_host_validation::presentation::format_value;

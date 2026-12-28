@@ -169,7 +169,7 @@ mod tests {
     /// reply bytes.
     ///
     /// # Panics
-    /// Fails if the scripted QMI transaction or its poll budget differs from the fixture.
+    /// Fails if a command echo enters the ID bytes or an ID byte is lost.
     #[test]
     fn exact_read_only_wire_order_discards_only_command_byte() {
         for byte in 0..=255 {
@@ -190,7 +190,7 @@ mod tests {
     /// release unexecuted.
     ///
     /// # Panics
-    /// Fails if the scripted QMI transaction or its poll budget differs from the fixture.
+    /// Fails if polling exceeds the shared budget or chip select rises before idle.
     #[test]
     fn one_budget_bounds_every_poll_and_never_deasserts_a_busy_chip_select() {
         for delays in [0_u8, 1, 7] {
@@ -216,7 +216,7 @@ mod tests {
     /// policy.
     ///
     /// # Panics
-    /// Fails if the scripted QMI transaction or its poll budget differs from the fixture.
+    /// Fails if unexpected FIFO state is reported as successful identification.
     #[test]
     fn unexpected_initial_or_final_fifo_contents_require_ram_fail_stop() {
         for final_status in [false, true] {

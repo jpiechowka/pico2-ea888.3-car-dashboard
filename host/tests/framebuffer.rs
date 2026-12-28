@@ -52,7 +52,7 @@ mod tests {
     /// Fixed storage size/alignment and full clears preserve big-endian panel RGB565 for all primary colours.
     ///
     /// # Errors
-    /// Returns the first drawing or framebuffer comparison failure.
+    /// Returns an error for changed storage dimensions, alignment or cleared pixel bytes.
     #[test]
     fn storage_is_fixed_size_aligned_and_clear_writes_big_endian_pixels() -> Result<(), String> {
         check_eq!(size_of::<FrameBuffer>(), WIDTH * HEIGHT * 2);
@@ -70,7 +70,7 @@ mod tests {
     /// Deterministic random clipped rectangles and short sources match an independent per-coordinate colour oracle.
     ///
     /// # Errors
-    /// Returns the first drawing or framebuffer comparison failure.
+    /// Returns an error for a clipped pixel differing from the coordinate reference.
     #[test]
     fn clipped_contiguous_pixels_match_independent_coordinate_reference() -> Result<(), String> {
         let mut seed = 0x1234_5678_u32;
@@ -125,7 +125,7 @@ mod tests {
     /// Odd/even widths at the final panel row write only their clipped pixels, including zero-width spans.
     ///
     /// # Errors
-    /// Returns the first drawing or framebuffer comparison failure.
+    /// Returns an error for a solid fill crossing an odd row edge.
     #[test]
     fn solid_fill_handles_odd_row_edges_without_touching_neighbours() -> Result<(), String> {
         for x in [0_i32, 1_i32, 2_i32, 317_i32, 318_i32, 319_i32] {
@@ -159,7 +159,7 @@ mod tests {
     /// Solid fill handles row alignment, negative origins and overrun against a sentinel-filled independent reference.
     ///
     /// # Errors
-    /// Returns the first drawing or framebuffer comparison failure.
+    /// Returns an error for a nonzero pixel or alignment mismatch across rows.
     #[test]
     fn solid_spans_match_nonzero_pixels_across_rows_and_alignments() -> Result<(), String> {
         for (x, y, width, height) in [
@@ -208,7 +208,7 @@ mod tests {
     /// Extreme/unrepresentable geometry leaves bytes unchanged and cannot even poll the supplied colour iterator.
     ///
     /// # Errors
-    /// Returns the first drawing or framebuffer comparison failure.
+    /// Returns an error for an invalid geometry consuming excess colors or writing pixels.
     #[test]
     fn unrepresentable_geometry_cannot_overflow_or_consume_unbounded_colors() -> Result<(), String> {
         for rect in [
@@ -236,7 +236,7 @@ mod tests {
     /// calls.
     ///
     /// # Errors
-    /// Returns the first drawing or framebuffer comparison failure.
+    /// Returns an error for an incorrect source count or clipping boundary.
     #[test]
     fn contiguous_fill_preserves_consumption_at_clipping_and_exhaustion_boundaries() -> Result<(), String> {
         // An extra next(), a missing row skip, or a write after exhaustion must fail.
@@ -326,7 +326,7 @@ mod tests {
     /// Both orientations expose packed row widths and exactly bound final-row/final-pixel access in the same storage.
     ///
     /// # Errors
-    /// Returns the first drawing or framebuffer comparison failure.
+    /// Returns an error for an incorrect row stride or last-pixel bound.
     #[test]
     fn both_geometries_use_packed_rows_and_bound_last_pixel() -> Result<(), String> {
         use dashboard_config::Geometry;
@@ -371,7 +371,7 @@ mod tests {
     /// Solid and contiguous fills agree with independent clipping at portrait's bottom-right corner.
     ///
     /// # Errors
-    /// Returns the first drawing or framebuffer comparison failure.
+    /// Returns an error for a bottom-row fill differing from the portrait reference.
     #[test]
     fn portrait_clipped_bottom_rows_match_reference_for_solid_and_contiguous() -> Result<(), String> {
         use dashboard_config::Geometry;
