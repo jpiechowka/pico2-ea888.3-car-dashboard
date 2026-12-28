@@ -13,7 +13,13 @@
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Completed-frame trace identity, interval arithmetic, compact storage and elapsed-time completion rates.
 use dashboard_host_validation::display::pipeline::{BufferId, FrameToken};
-use dashboard_host_validation::display::telemetry::{CompletionRate, FrameTrace, RenderTrace, TraceRing};
+use dashboard_host_validation::display::telemetry::{
+    CompletionRate,
+    FrameTrace,
+    RenderTrace,
+    TelemetryError,
+    TraceRing,
+};
 use dashboard_host_validation::input_trace::InputTrace;
 
 /// Guards compact trace size and the 64-entry RAM budget on the wider native host ABI.
@@ -113,25 +119,43 @@ fn full_trace_ring_preserves_missing_zero_and_max_cycles_through_overwrites() {
     assert!(ring.get(64).is_none());
 }
 
-/// Compact representation still rejects zero frame identities, odd payloads and malformed input ordering/counts.
+/// Only valid tokens, whole pixels and feasible, chronological input batches are admitted.
+///
+/// # Panics
+/// Fails if two observations cannot cover two consumptions, a malformed batch
+/// is accepted or a rejection has the wrong error category.
 #[test]
 fn compact_trace_still_rejects_invalid_tokens_payloads_and_input_metadata() {
     let good = frame(1);
-    let token = FrameToken {
-        sequence: 0,
-        ..good.token()
-    };
-    assert!(FrameTrace::finish(token, good.render(), 180, 220, 2).is_err());
-    assert!(FrameTrace::finish(good.token(), good.render(), 180, 220, 3).is_err());
+    let mut token = good.token();
+    token.sequence = 0;
+    for (identity, bytes) in [(token, 2), (good.token(), 3)] {
+        assert_eq!(
+            FrameTrace::finish(identity, good.render(), 180, 220, bytes).map(|_| ()),
+            Err(TelemetryError::Metadata),
+            "rejected frame identity or pixel width"
+        );
+    }
     let input = InputTrace {
         first_id: 1,
         last_id: 2,
         observed_us: 1,
         accepted_us: 2,
         consumed_us: 3,
-        events: 1,
+        events: 2,
     };
+    let finish = |batch| {
+        let mut render = good.render();
+        render.input = Some(batch);
+        FrameTrace::finish(good.token(), render, 180, 220, 2)
+    };
+    assert_eq!(
+        finish(input).map(|item| item.render().input),
+        Ok(Some(input)),
+        "valid matched count"
+    );
     for invalid in [
+        InputTrace { events: 1, ..input },
         InputTrace { first_id: 0, ..input },
         InputTrace { first_id: 3, ..input },
         InputTrace {
@@ -148,19 +172,7 @@ fn compact_trace_still_rejects_invalid_tokens_payloads_and_input_metadata() {
         },
         InputTrace { events: 0, ..input },
     ] {
-        assert!(
-            FrameTrace::finish(
-                good.token(),
-                RenderTrace {
-                    input: Some(invalid),
-                    ..good.render()
-                },
-                180,
-                220,
-                2
-            )
-            .is_err()
-        );
+        assert_eq!(finish(invalid).map(|_| ()), Err(TelemetryError::Clock), "{invalid:?}");
     }
 }
 
