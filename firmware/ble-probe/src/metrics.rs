@@ -4,7 +4,7 @@ use core::cell::RefCell;
 
 use dashboard_core::discovery::{MemoryUse, ProbeDiagnostics};
 use dashboard_core::stack_samples::StackSamples;
-use dashboard_core::task_work::WorkWindow;
+use dashboard_core::task_work::{WorkWindow, measure as timed_task};
 use dashboard_pico2::memory::{MemoryStats, stack_pointer};
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
@@ -55,7 +55,9 @@ static OBSERVATIONS: Mutex<CriticalSectionRawMutex, RefCell<Observations>> = Mut
     },
 }));
 
-/// Initializes telemetry on core0 before task polling. `core1_bottom` and
+/// Initializes telemetry on core 0 before task polling.
+///
+/// `core1_bottom` and
 /// `core1_bytes` describe the actual stack allocation; invalid/overflowing bounds
 /// remain unavailable. `core0_bounds` carries the linked bottom and initial top.
 pub(crate) fn init(
@@ -76,7 +78,7 @@ pub(crate) fn init(
         data.stack_bytes[0] = top.saturating_sub(bottom);
         data.stacks[1] = core1_bottom
             .checked_add(core1_bytes)
-            .and_then(|top| StackSamples::new(core1_bottom, top));
+            .and_then(|end| StackSamples::new(core1_bottom, end));
         data.stack_bytes[1] = core1_bytes;
     });
 }
@@ -94,12 +96,14 @@ pub(crate) fn completed() -> u32 { OBSERVATIONS.lock(|cell| cell.borrow().comple
 /// Coherent completion-count/time pair associated with in-place diagnostics.
 pub(crate) struct Snapshot {
     /// Boot-relative microseconds sampled under the same lock as completed count.
-    pub(crate) at_us: u64,
+    pub at_us: u64,
     /// Wrapping successful HAL transfer count at this snapshot time.
-    pub(crate) completed: u32,
+    pub completed: u32,
 }
 /// Fills final `destination` diagnostics and returns its completion count/time
-/// pair under one lock. Resolves work freshness at the same timestamp without
+/// pair under one lock.
+///
+/// Resolves work freshness at the same timestamp without
 /// treating missing/stale windows as zero; FPS is subsequently caller-derived.
 pub(crate) fn snapshot_into(destination: &mut ProbeDiagnostics) -> Snapshot {
     OBSERVATIONS.lock(|cell| {
@@ -111,27 +115,50 @@ pub(crate) fn snapshot_into(destination: &mut ProbeDiagnostics) -> Snapshot {
 }
 
 /// Returns a wrapper polling `future` and recording each poll duration/stack
-/// sample for `core` (0 or 1). Propagates its output unchanged; suspended time is
-/// excluded. Panics for an out-of-range core index when a poll is recorded.
-/// Stack observations sample poll returns, not continuous physical high-water.
-pub(crate) fn measure<F: Future>(
+/// sample for `core` (0 or 1).
+///
+/// Propagates the output unchanged. Suspended time is excluded. The stack
+/// pointer is sampled at poll return and can miss deeper calls.
+///
+/// # Panics
+/// An invalid core fails on its first completed poll, before updating either lane.
+pub(crate) fn measure<F>(
     core: usize,
     future: F,
-) -> impl Future<Output = F::Output> {
-    dashboard_core::task_work::measure(
+) -> impl Future<Output = F::Output>
+where
+    F: Future,
+{
+    timed_task(
         future,
         || Instant::now().as_micros(),
         move |start, end| {
             let sp = stack_pointer();
             OBSERVATIONS.lock(|cell| {
-                let mut data = cell.borrow_mut();
-                data.work[core].record(start, end);
-                data.values.stacks[core] = data.stacks[core].as_mut().and_then(|s| s.observe(sp)).map(|used| {
-                    MemoryUse {
-                        used,
-                        total: data.stack_bytes[core],
-                    }
-                });
+                let data = &mut *cell.borrow_mut();
+                // Each lane uses exactly the same core index. Reject programmer
+                // errors before any mutation, including in optimized builds.
+                let (work, stack, sample, total) = if core == 0 {
+                    (
+                        &mut data.work[0],
+                        &mut data.stacks[0],
+                        &mut data.values.stacks[0],
+                        data.stack_bytes[0],
+                    )
+                } else {
+                    assert!(core == 1, "invalid telemetry core");
+                    (
+                        &mut data.work[1],
+                        &mut data.stacks[1],
+                        &mut data.values.stacks[1],
+                        data.stack_bytes[1],
+                    )
+                };
+                work.record(start, end);
+                *sample = stack
+                    .as_mut()
+                    .and_then(|range| range.observe(sp))
+                    .map(|used| MemoryUse { used, total });
             });
         },
     )
@@ -140,6 +167,8 @@ pub(crate) fn measure<F: Future>(
 #[cfg(test)]
 /// Deterministic projections use the same production lock and freshness method.
 mod tests {
+    use dashboard_core::display::telemetry::FrameRate;
+
     use super::*;
 
     /// Returns isolated synthetic observations with one loaded and one idle core.
@@ -163,11 +192,14 @@ mod tests {
 
     /// Count/time and diagnostics come from one locked observation; replacement
     /// clears old FPS/stack data and preserves known zero separately from absent.
+    ///
+    /// # Panics
+    /// Fails if the timestamp, wrapped count or replaced observations disagree.
     #[test]
     fn snapshot_projection_is_coherent_and_replaces_unavailable_fields() {
         let lock = Mutex::<CriticalSectionRawMutex, _>::new(RefCell::new(observations()));
         let mut destination = ProbeDiagnostics {
-            fps: Some(dashboard_core::display::telemetry::FrameRate {
+            fps: Some(FrameRate {
                 current: 1.0,
                 average: 2.0,
             }),
@@ -186,13 +218,16 @@ mod tests {
             data.completed = data.completed.wrapping_add(1);
             data.values.ram = None;
         });
-        let snapshot = lock.lock(|cell| cell.borrow().snapshot_into(3_000_001, &mut destination));
-        assert_eq!((snapshot.at_us, snapshot.completed), (3_000_001, 0));
+        let expired = lock.lock(|cell| cell.borrow().snapshot_into(3_000_001, &mut destination));
+        assert_eq!((expired.at_us, expired.completed), (3_000_001, 0));
         assert_eq!(destination.work, [None; 2]);
         assert_eq!(destination.ram, None);
     }
 
     /// Future, stale and reset work windows never project fabricated zero load.
+    ///
+    /// # Panics
+    /// Fails if an invalid timestamp publishes work or drops a fresh idle sample.
     #[test]
     fn snapshot_projection_preserves_work_freshness_boundaries() {
         let mut data = observations();

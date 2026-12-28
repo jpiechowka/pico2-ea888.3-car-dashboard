@@ -13,18 +13,25 @@
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Compile-time standard policy remains independent of identity code availability.
 #[path = "../../firmware/ble-probe/src/tool.rs"]
-/// Actual utility policy declarations; no hardware or executor is instantiated.
-mod tool;
+pub mod tool;
 
 /// Same fixed policy supplied by the ordinary binary, never mutable state.
 const TOOL_KIND: tool::ToolKind = tool::ToolKind::StandardProbe;
-/// Product selection must be evaluable before any runtime initialization.
-const PRODUCT: &str = tool::tool_kind().usb_product();
+#[cfg(test)]
+mod tests {
+    //! Check the fixed entrypoint policy without initializing an executor.
+    use super::tool;
+    /// Product selection must be evaluable before any runtime initialization.
+    const PRODUCT: &str = tool::tool_kind().usb_product();
 
-/// Standard inspection and USB identity cannot depend on an initialization call.
-#[test]
-fn standard_policy_is_available_at_compile_time() {
-    assert_eq!(PRODUCT, "Pico BLE Probe Captures");
-    assert_eq!(tool::tool_kind().inspect_label(), "Inspect GATT");
-    assert_eq!(tool::tool_kind() as u8, 0);
+    /// Standard inspection and USB identity cannot depend on an initialization call.
+    ///
+    /// # Panics
+    /// Fails if the fixed image product, inspection policy or linked byte changes.
+    #[test]
+    fn standard_policy_is_available_at_compile_time() {
+        assert_eq!(PRODUCT, "Pico BLE Probe Captures");
+        assert_eq!(tool::tool_kind().inspect_label(), "Inspect GATT");
+        assert_eq!(tool::tool_kind().discriminator(), 0);
+    }
 }

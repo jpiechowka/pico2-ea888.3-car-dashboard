@@ -7,6 +7,8 @@ use dashboard_core::ble::canyonero::{
     Epoch,
     Event as SessionEvent,
     InfoRequest,
+    MAX_FRAME_BYTES,
+    Rejected,
     Session,
     Stage,
     TransportDomain,
@@ -14,6 +16,9 @@ use dashboard_core::ble::canyonero::{
 };
 use dashboard_core::discovery::identity::{ChannelParameters, Update, VENDOR_UUIDS};
 use dashboard_core::discovery::{FailureReason, InfoValue, InspectionItem, Payload, ReadResult, Service};
+use trouble_host::att::AttErrorCode;
+
+use crate::errors::device_info_att_result;
 
 /// Fresh bounded endpoint collector; never initialized from saved capture handles.
 #[derive(Default)]
@@ -33,12 +38,12 @@ impl FreshEndpoints {
         &mut self,
         item: &InspectionItem,
     ) {
-        match item {
+        match *item {
             InspectionItem::Service(service) if service.uuid.short() == Some(0xFFF1) => {
                 if self.service.is_some() || service.start == 0 || service.end < service.start {
                     self.invalid = true;
                 } else {
-                    self.service = Some(*service);
+                    self.service = Some(service);
                 }
             }
             InspectionItem::Characteristic(row) => {
@@ -48,26 +53,36 @@ impl FreshEndpoints {
                 if row.service_start != service.start {
                     return;
                 }
-                let Some(index) = VENDOR_UUIDS.iter().position(|&uuid| row.uuid.short() == Some(uuid)) else {
+                let duplicate = self.handles.contains(&row.handle);
+                let Some((_, slot)) = VENDOR_UUIDS
+                    .into_iter()
+                    .zip(&mut self.handles)
+                    .find(|&(uuid, _)| row.uuid.short() == Some(uuid))
+                else {
                     return;
                 };
-                if self.handles[index] != 0
-                    || row.properties & 2 == 0
-                    || row.declaration <= service.start
-                    || row.handle <= row.declaration
-                    || row.handle > service.end
-                    || self.handles.contains(&row.handle)
-                {
+                let after_service = service.start < row.declaration;
+                let ordered = after_service && row.declaration < row.handle;
+                if *slot != 0 || duplicate || row.properties & 2 == 0 || !ordered || row.handle > service.end {
                     self.invalid = true;
                 } else {
-                    self.handles[index] = row.handle;
+                    *slot = row.handle;
                 }
             }
-            _ => {}
+            InspectionItem::Service(_)
+            | InspectionItem::Collection(_)
+            | InspectionItem::Identity(_)
+            | InspectionItem::Value(_)
+            | InspectionItem::Descriptor(_)
+            | InspectionItem::Link(_)
+            | InspectionItem::StageComplete(_) => {}
         }
     }
 
-    /// Returns admitted fresh service/handle evidence, or a missing endpoint error.
+    /// Returns the service start and all four value handles in vendor UUID order.
+    ///
+    /// # Errors
+    /// Invalid or duplicate declarations take precedence over a missing service or handle.
     pub(crate) fn finish(self) -> Result<(u16, [u16; 4]), FailureReason> {
         if self.invalid {
             return Err(FailureReason::InvalidValue);
@@ -82,16 +97,19 @@ impl FreshEndpoints {
 
 /// Common monotonic clock and deadline race for INFO and collection.
 #[path = "deadline.rs"]
-mod deadline;
+pub mod deadline;
 pub(crate) use self::deadline::{Clock, before};
 
 /// Four explicitly scoped read-only vendor operations, after full standard inventory.
-pub(crate) trait VendorClient {
+/// Implemented on a shared reference. Copying that reference never clones a GATT client.
+pub(crate) trait VendorClient: Copy {
     /// Reads fresh `handle` into `bytes`; returns copied count at most its capacity.
     /// A full buffer is conservatively truncated evidence. Errors preserve ATT codes.
-    /// Errors or cancellation may leave partial bytes; only successful returned lengths qualify.
+    ///
+    /// # Errors
+    /// ATT failure or cancellation may leave partial bytes; only successful returned lengths qualify.
     async fn read(
-        &self,
+        self,
         handle: u16,
         bytes: &mut [u8],
     ) -> Result<usize, FailureReason>;
@@ -102,15 +120,22 @@ pub(crate) trait Transport {
     /// Affine complete receive-SDU owner; borrowing does not copy its packet allocation.
     type Sdu: AsRef<[u8]>;
     /// Opens the single configured candidate129 channel and returns actual parameters.
+    ///
+    /// # Errors
     /// Errors preserve L2CAP refusal codes; callers abandon the entire link on failure.
     async fn open(&mut self) -> Result<ChannelParameters, TransportFault>;
     /// Submits `request` exactly once as one complete SDU; returns local completion only.
+    ///
+    /// # Errors
     /// Cancellation/errors may have partial effects and require full link cleanup.
     async fn send(
         &mut self,
         request: InfoRequest,
     ) -> Result<(), TransportFault>;
     /// Returns one owned SDU or a terminal transport error; no copying receive API.
+    ///
+    /// # Errors
+    /// Abandon the channel on link loss or a receive failure. Never retry INFO.
     async fn receive(&mut self) -> Result<Self::Sdu, TransportFault>;
 }
 
@@ -146,7 +171,7 @@ impl Publication {
     /// Sends the pending Start through reliable `emit`; cancellation preserves it for cleanup.
     async fn publish_start(
         &mut self,
-        emit: &impl AsyncFn(Update),
+        emit: impl AsyncFn(Update) + Copy,
     ) {
         if let Some(at_ms) = self.pending_start_ms {
             emit(Update::Start { at_ms }).await;
@@ -156,14 +181,18 @@ impl Publication {
 }
 
 /// Publishes retained Start before polling connection `future`, within absolute `deadline_ms`.
+///
 /// `clock` supplies monotonic time; reliable `emit` acknowledges queue acceptance. On timeout
 /// or owner cancellation, `publication` retains an unaccepted Start for terminal flush.
-/// Returns the connection result unchanged, or Timeout; dropping work requires owner cleanup.
+/// Returns the connection result unchanged on completion.
+///
+/// # Errors
+/// A timer win returns Timeout. Dropping work requires owner cleanup.
 pub(crate) async fn connect<T>(
     clock: &impl Clock,
     deadline_ms: u64,
     publication: &mut Publication,
-    emit: &impl AsyncFn(Update),
+    emit: impl AsyncFn(Update) + Copy,
     future: impl Future<Output = T>,
 ) -> Result<T, FailureReason> {
     before(
@@ -204,7 +233,24 @@ pub(crate) fn transport_fault(
     let (domain, code) = match reason {
         FailureReason::Att(code) => (TransportDomain::Att, Some(u16::from(code))),
         FailureReason::Hci(code) | FailureReason::DisconnectCode(code) => (TransportDomain::Hci, Some(u16::from(code))),
-        _ => (TransportDomain::Local, None),
+        FailureReason::Controller
+        | FailureReason::Hardware(_)
+        | FailureReason::Timeout
+        | FailureReason::Disconnected
+        | FailureReason::Capacity
+        | FailureReason::HciDecode
+        | FailureReason::UnexpectedResponse
+        | FailureReason::InvalidValue
+        | FailureReason::Codec
+        | FailureReason::InvalidState
+        | FailureReason::NotFound
+        | FailureReason::Unsupported
+        | FailureReason::Busy
+        | FailureReason::Other
+        | FailureReason::DeclarationLength
+        | FailureReason::DeclarationOrder
+        | FailureReason::ValueHandle
+        | FailureReason::PeerMismatch => (TransportDomain::Local, None),
     };
     TransportFault {
         domain,
@@ -214,20 +260,68 @@ pub(crate) fn transport_fault(
 }
 
 /// Records owner `reason` in `session` for `epoch` at current `clock` time, preserving first fault.
-/// An expired whole-stage deadline is recorded as TimedOut before a local transport fault.
+/// An expired whole-stage deadline is recorded as `TimedOut` before a local transport fault.
 pub(crate) fn fail(
     session: &mut Session,
     epoch: Epoch,
     clock: &impl Clock,
     reason: FailureReason,
 ) {
-    let now = clock.now_ms();
-    let _ = session.event(epoch, now, SessionEvent::Tick);
-    let _ = session.event(
-        epoch,
-        now,
-        SessionEvent::TransportFailed(transport_fault(reason, false)),
+    record_fault(session, epoch, clock.now_ms(), transport_fault(reason, false));
+}
+
+/// Reports `fault` at boot-relative `now_ms` only to the matching active `session` and `epoch`.
+///
+/// The session checks time before processing this event, so expiry or reversal wins.
+/// An obsolete attempt must leave its successor untouched.
+fn record_fault(
+    session: &mut Session,
+    epoch: Epoch,
+    now_ms: u64,
+    fault: TransportFault,
+) {
+    if let Err(rejection) = session.event(epoch, now_ms, SessionEvent::TransportFailed(fault)) {
+        verify_rejection(session, rejection);
+    }
+}
+
+/// Verifies that `session` preserved the terminal `rejection` or did not own the attempt.
+///
+/// # Panics
+/// Debug builds reject impossible admission errors and unrecorded active time faults.
+pub(crate) fn verify_rejection(
+    session: &Session,
+    rejection: Rejected,
+) {
+    debug_assert!(
+        matches!(rejection, Rejected::StaleEpoch | Rejected::NotActive)
+            || (rejection == Rejected::Faulted && session.fault().is_some()),
+        "unexpected terminal event rejection"
     );
+}
+
+/// Returns the completed I/O value from the timer race in `outcome`.
+///
+/// # Errors
+/// Routes a local timeout or the exact peer fault to `session` for `epoch` at `clock` time.
+/// Keep the coarse caller classification separate from the recorded transport details.
+fn io_result<T>(
+    session: &mut Session,
+    epoch: Epoch,
+    clock: &impl Clock,
+    outcome: Result<Result<T, TransportFault>, FailureReason>,
+) -> Result<T, FailureReason> {
+    match outcome {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(fault)) => {
+            record_fault(session, epoch, clock.now_ms(), fault);
+            Err(FailureReason::Other)
+        }
+        Err(reason) => {
+            fail(session, epoch, clock, reason);
+            Err(reason)
+        }
+    }
 }
 
 /// Publishes the current `session` stage/fault at `clock` time through `emit`.
@@ -235,7 +329,7 @@ pub(crate) fn fail(
 pub(crate) async fn publish_stage(
     session: &Session,
     clock: &impl Clock,
-    emit: &impl AsyncFn(Update),
+    emit: impl AsyncFn(Update) + Copy,
 ) {
     emit(Update::Stage {
         stage: if session.stage() == Stage::Finished {
@@ -251,13 +345,14 @@ pub(crate) async fn publish_stage(
 
 /// Publishes pending Start, vendor/channel/send observations, SDU metadata and retained `session`
 /// bytes through reliable `emit`, in that order. Flush before newer cleanup Stage timestamps.
+///
 /// Updates `publication` only after each completion. Cancellation can resume from
 /// the same offset; no SDU is copied into a second carry buffer. Returns after all
 /// retained bytes have reached the cross-core queue, not after storage persistence.
 pub(crate) async fn publish_pending(
     publication: &mut Publication,
     session: &Session,
-    emit: &impl AsyncFn(Update),
+    emit: impl AsyncFn(Update) + Copy,
 ) {
     publication.publish_start(emit).await;
     if publication.vendor_ready
@@ -279,37 +374,46 @@ pub(crate) async fn publish_pending(
         emit(Update::Sdu { length }).await;
         publication.pending_sdu = None;
     }
-    while usize::from(publication.raw_bytes) < session.decoder().raw().len() {
-        let start = usize::from(publication.raw_bytes);
-        let end = (start + 64).min(session.decoder().raw().len());
+    // The decoder retains a monotonic prefix bounded by one 245-byte frame.
+    const { assert!(MAX_FRAME_BYTES <= 0xFFFF, "publication offsets must fit u16") };
+    let raw = session.decoder().raw();
+    let pending = raw.split_at(usize::from(publication.raw_bytes).min(raw.len())).1;
+    for chunk in pending.chunks(64) {
+        let bytes = Payload::new(chunk);
         emit(Update::Chunk {
             offset: publication.raw_bytes,
-            bytes: Payload::new(&session.decoder().raw()[start..end]),
+            bytes,
         })
         .await;
-        publication.raw_bytes = end as u16;
+        publication.raw_bytes = publication.raw_bytes.saturating_add(u16::from(bytes.len));
     }
 }
 
 /// Flushes retained `publication` observations from `session` through `emit` before
-/// publishing the current stage at `clock` time. This order preserves an earlier
+/// publishing the current stage at `clock` time.
+///
+/// This order preserves an earlier
 /// successful submission timestamp during cleanup. Cancellation remains resumable.
 pub(crate) async fn publish_progress(
     publication: &mut Publication,
     session: &Session,
     clock: &impl Clock,
-    emit: &impl AsyncFn(Update),
+    emit: impl AsyncFn(Update) + Copy,
 ) {
     publish_pending(publication, session, emit).await;
     publish_stage(session, clock, emit).await;
 }
 
 /// Runs scoped reads, candidate channel, one INFO submission and bounded reply assembly.
-/// `session` must be in TransportParameters after complete fresh standard inventory;
-/// `endpoints` comes only from FreshEndpoints. `clock`, `client`, `transport`
+///
+/// `session` must be in `TransportParameters` after complete fresh standard inventory;
+/// `endpoints` comes only from `FreshEndpoints`. `clock`, `client`, `transport`
 /// and reliable `emit` are I/O seams; `publication` survives cancellation for cleanup flush.
-/// Returns whether vendor reads were protected/unavailable/truncated, or a terminal local
-/// classification. First detailed transport/protocol fault is retained in session.
+/// Returns whether vendor reads were protected, unavailable or truncated.
+///
+/// # Errors
+/// Invalid setup, timeout, transport failure or malformed reply stops the attempt.
+/// First detailed transport/protocol fault is retained in the session.
 /// Final INFO publication uses the original reply deadline, including a post-completion
 /// clock check; a longer collector Closing allowance never extends queue backpressure.
 /// Timed operations stay pinned here until each await statement ends, releasing losing
@@ -318,15 +422,94 @@ pub(crate) async fn publish_progress(
 pub(crate) async fn run_connected(
     session: &mut Session,
     clock: &impl Clock,
-    client: &impl VendorClient,
+    client: impl VendorClient,
     transport: &mut impl Transport,
     endpoints: (u16, [u16; 4]),
     publication: &mut Publication,
-    emit: &impl AsyncFn(Update),
+    emit: impl AsyncFn(Update) + Copy,
 ) -> Result<bool, FailureReason> {
     if session.stage() != Stage::TransportParameters {
         return Err(FailureReason::InvalidState);
     }
+    let epoch = session.epoch().ok_or(FailureReason::InvalidState)?;
+    let limited = read_vendor(session, clock, client, endpoints, publication, emit).await?;
+    if session
+        .event(epoch, clock.now_ms(), SessionEvent::ParametersReady)
+        .is_err()
+    {
+        return Err(FailureReason::Timeout);
+    }
+    let open_deadline = session.deadline_ms().ok_or(FailureReason::InvalidState)?;
+    let opened = before(
+        clock,
+        open_deadline,
+        pin!(async {
+            publish_stage(session, clock, emit).await;
+            emit(Update::Channel(offered_parameters())).await;
+            transport.open().await
+        }),
+    )
+    .await;
+    publication.pending_channel = Some(io_result(session, epoch, clock, opened)?);
+    if session
+        .event(epoch, clock.now_ms(), SessionEvent::ChannelOpened)
+        .is_err()
+    {
+        return Err(FailureReason::Timeout);
+    }
+    let send_deadline = session.deadline_ms().ok_or(FailureReason::InvalidState)?;
+    let send = before(
+        clock,
+        send_deadline,
+        pin!(async {
+            publish_pending(publication, session, emit).await;
+            publish_stage(session, clock, emit).await;
+            // The session keeps the rejection cause. No SDU was submitted.
+            let Ok(request) = session.take_request(epoch, clock.now_ms()) else {
+                return Err(transport_fault(FailureReason::InvalidState, false));
+            };
+            transport.send(request).await?;
+            publication.pending_submitted_ms = Some(clock.now_ms());
+            Ok(())
+        }),
+    )
+    .await;
+    io_result(session, epoch, clock, send)?;
+    if session.event(epoch, clock.now_ms(), SessionEvent::InfoSent).is_err() {
+        return Err(FailureReason::Timeout);
+    }
+    let deadline = session.deadline_ms().ok_or(FailureReason::InvalidState)?;
+    let publication_result = before(
+        clock,
+        deadline,
+        pin!(async {
+            publish_pending(publication, session, emit).await;
+            publish_stage(session, clock, emit).await;
+        }),
+    )
+    .await;
+    if let Err(reason) = publication_result {
+        fail(session, epoch, clock, reason);
+        return Err(reason);
+    }
+    receive_reply(session, epoch, clock, transport, publication, emit).await?;
+    Ok(limited)
+}
+
+/// Reads the four fresh handles in `endpoints` using `client`, sharing the absolute stage budget.
+/// Returns true for a protected, unavailable or full-buffer value.
+///
+/// # Errors
+/// A failed read or expired `clock` ends the stage. Preserve the observed result in
+/// `publication` until `emit` accepts it, even when `session` has entered cleanup.
+async fn read_vendor(
+    session: &mut Session,
+    clock: &impl Clock,
+    client: impl VendorClient,
+    endpoints: (u16, [u16; 4]),
+    publication: &mut Publication,
+    emit: impl AsyncFn(Update) + Copy,
+) -> Result<bool, FailureReason> {
     let epoch = session.epoch().ok_or(FailureReason::InvalidState)?;
     let (service_start, handles) = endpoints;
     let mut limited = false;
@@ -351,16 +534,19 @@ pub(crate) async fn run_connected(
         )
         .await;
         let (result, failure) = match read {
-            Ok(Ok(len)) if len <= observation.value.bytes.len() => {
-                observation.value.len = len as u8;
+            Ok(Ok(len))
+                if len <= observation.value.bytes.len()
+                    && let Ok(count) = u8::try_from(len) =>
+            {
+                observation.value.len = count;
                 observation.value.truncated = len == observation.value.bytes.len();
-                observation.value.bytes[len..].fill(0);
+                observation.value.bytes.split_at_mut(len).1.fill(0);
                 limited |= observation.value.truncated;
                 (ReadResult::Ok, None)
             }
             Ok(Err(FailureReason::Att(code))) => {
                 limited = true;
-                let result = crate::errors::device_info_att_result(trouble_host::att::AttErrorCode::new(code));
+                let result = device_info_att_result(AttErrorCode::new(code));
                 (result, Some(FailureReason::Att(code)))
             }
             Ok(Ok(_)) => (ReadResult::Error, Some(FailureReason::InvalidValue)),
@@ -371,14 +557,17 @@ pub(crate) async fn run_connected(
         }
         observation.result = result;
         observation.failure = failure;
-        observation.elapsed_ms = clock.now_ms().saturating_sub(started).min(u64::from(u32::MAX)) as u32;
+        observation.elapsed_ms = u32::try_from(clock.now_ms().saturating_sub(started)).unwrap_or(u32::MAX);
         publication.vendor_ready = true;
         let late = clock.now_ms() >= read_deadline;
         // A timed-out value is evidence even when the whole-stage deadline expired.
-        if result == ReadResult::Error {
-            fail(session, epoch, clock, failure.unwrap_or(FailureReason::Other));
-        } else if late {
-            fail(session, epoch, clock, FailureReason::Timeout);
+        let terminal = if result == ReadResult::Error {
+            Some(failure.unwrap_or(FailureReason::Other))
+        } else {
+            late.then_some(FailureReason::Timeout)
+        };
+        if let Some(reason) = terminal {
+            fail(session, epoch, clock, reason);
         }
         let publish_deadline = session.deadline_ms().ok_or(FailureReason::InvalidState)?;
         let published = before(
@@ -391,108 +580,32 @@ pub(crate) async fn run_connected(
             fail(session, epoch, clock, reason);
             return Err(reason);
         }
-        if result == ReadResult::Error {
-            return Err(failure.unwrap_or(FailureReason::Other));
-        }
-        if late {
-            return Err(FailureReason::Timeout);
-        }
-    }
-    if session
-        .event(epoch, clock.now_ms(), SessionEvent::ParametersReady)
-        .is_err()
-    {
-        return Err(FailureReason::Timeout);
-    }
-    let deadline = session.deadline_ms().ok_or(FailureReason::InvalidState)?;
-    let channel = before(
-        clock,
-        deadline,
-        pin!(async {
-            publish_stage(session, clock, emit).await;
-            emit(Update::Channel(offered_parameters())).await;
-            transport.open().await
-        }),
-    )
-    .await;
-    let channel = match channel {
-        Ok(Ok(channel)) => channel,
-        Ok(Err(error)) => {
-            let _ = session.event(epoch, clock.now_ms(), SessionEvent::TransportFailed(error));
-            return Err(FailureReason::Other);
-        }
-        Err(reason) => {
-            fail(session, epoch, clock, reason);
-            return Err(reason);
-        }
-    };
-    publication.pending_channel = Some(channel);
-    if session
-        .event(epoch, clock.now_ms(), SessionEvent::ChannelOpened)
-        .is_err()
-    {
-        return Err(FailureReason::Timeout);
-    }
-    let deadline = session.deadline_ms().ok_or(FailureReason::InvalidState)?;
-    let send = before(
-        clock,
-        deadline,
-        pin!(async {
-            publish_pending(publication, session, emit).await;
-            publish_stage(session, clock, emit).await;
-            let request = session
-                .take_request(epoch, clock.now_ms())
-                .map_err(|_| transport_fault(FailureReason::InvalidState, false))?;
-            transport.send(request).await?;
-            publication.pending_submitted_ms = Some(clock.now_ms());
-            Ok(())
-        }),
-    )
-    .await;
-    match send {
-        Ok(Ok(())) => {}
-        Ok(Err(error)) => {
-            let _ = session.event(epoch, clock.now_ms(), SessionEvent::TransportFailed(error));
-            return Err(FailureReason::Other);
-        }
-        Err(reason) => {
-            fail(session, epoch, clock, reason);
+        if let Some(reason) = terminal {
             return Err(reason);
         }
     }
-    if session.event(epoch, clock.now_ms(), SessionEvent::InfoSent).is_err() {
-        return Err(FailureReason::Timeout);
-    }
-    let deadline = session.deadline_ms().ok_or(FailureReason::InvalidState)?;
-    let publication_result = before(
-        clock,
-        deadline,
-        pin!(async {
-            publish_pending(publication, session, emit).await;
-            publish_stage(session, clock, emit).await;
-        }),
-    )
-    .await;
-    if let Err(reason) = publication_result {
-        fail(session, epoch, clock, reason);
-        return Err(reason);
-    }
+    Ok(limited)
+}
+
+/// Returns after a complete INFO reply from `transport` is retained by `session` and `emit`.
+///
+/// # Errors
+/// Fails on a malformed SDU, transport fault, stale `epoch` or late `clock` sample.
+/// An interrupted queue write resumes from `publication` during cleanup, never by resending INFO.
+async fn receive_reply(
+    session: &mut Session,
+    epoch: Epoch,
+    clock: &impl Clock,
+    transport: &mut impl Transport,
+    publication: &mut Publication,
+    emit: impl AsyncFn(Update) + Copy,
+) -> Result<(), FailureReason> {
     loop {
         let deadline = session.deadline_ms().ok_or(FailureReason::InvalidState)?;
         let received = before(clock, deadline, pin!(transport.receive())).await;
-        let sdu = match received {
-            Ok(Ok(sdu)) => sdu,
-            Ok(Err(error)) => {
-                let _ = session.event(epoch, clock.now_ms(), SessionEvent::TransportFailed(error));
-                return Err(FailureReason::Other);
-            }
-            Err(reason) => {
-                fail(session, epoch, clock, reason);
-                return Err(reason);
-            }
-        };
+        let sdu = io_result(session, epoch, clock, received)?;
         let bytes = sdu.as_ref();
-        publication.pending_sdu = Some(bytes.len().min(usize::from(u16::MAX)) as u16);
+        publication.pending_sdu = Some(u16::try_from(bytes.len()).unwrap_or(u16::MAX));
         let parsed = session.receive(epoch, clock.now_ms(), bytes);
         // The decoder owns the retained prefix before any publication can suspend.
         drop(sdu);
@@ -511,12 +624,12 @@ pub(crate) async fn run_connected(
         }
         // Closing may have a later deadline, but its monotonic-clock guard still
         // applies before a completed INFO result can hand off to another owner.
-        let stage = session
-            .event(epoch, clock.now_ms(), SessionEvent::Tick)
-            .map_err(|_| FailureReason::Timeout)?;
+        let Ok(stage) = session.event(epoch, clock.now_ms(), SessionEvent::Tick) else {
+            return Err(FailureReason::Timeout);
+        };
         match (parsed, stage) {
             (Ok(DecodeStatus::NeedMore), Stage::AwaitingInfo) => {}
-            (Ok(DecodeStatus::Complete), Stage::Closing) => return Ok(limited),
+            (Ok(DecodeStatus::Complete), Stage::Closing) => return Ok(()),
             (Err(_), _) => return Err(FailureReason::InvalidValue),
             (Ok(_), _) => return Err(FailureReason::InvalidState),
         }

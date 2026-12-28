@@ -1,4 +1,5 @@
 //! Affine USB directory/payload exchanges with the single journal owner.
+//!
 //! These waits have no USB deadline or session cancellation: the requester must
 //! reacquire its lease before checking the bus generation or awaiting endpoints.
 
@@ -10,17 +11,18 @@ use embassy_sync::channel::Channel;
 #[repr(transparent)]
 pub(crate) struct Directory(
     /// Physical slots in ascending order, each independently loadable or failed.
-    pub(crate) [Result<Option<journal::StoredCapture>, ui::UiError>; 4],
+    pub [Result<Option<journal::StoredCapture>, ui::UiError>; 4],
 );
 
 /// The USB task owns one byte array with its load result. Keeping them
 /// together prevents a detached length or CRC from describing another lease.
+///
 /// The queue moves only the exclusive reference, including on failure.
 pub(crate) struct Payload {
     /// Opaque bytes, usable only within the returned successful prefix.
-    pub(crate) bytes: [u8; journal::PAYLOAD_MAX],
+    pub bytes: [u8; journal::PAYLOAD_MAX],
     /// Latest read disposition. A failed transfer invalidates all prior bytes.
-    pub(crate) result: Result<journal::StoredCapture, ui::UiError>,
+    pub result: Result<journal::StoredCapture, ui::UiError>,
 }
 
 impl Payload {
@@ -45,7 +47,7 @@ impl Payload {
         if slot >= journal::SLOT_COUNT || meta.slot != slot || meta.generation == 0 || meta.length == 0 {
             return Err(ui::UiError::Corrupt);
         }
-        let count = usize::try_from(meta.length).map_err(|_| ui::UiError::Corrupt)?;
+        let count = usize::try_from(meta.length).map_err(|_overflow| ui::UiError::Corrupt)?;
         let bytes = self.bytes.get(..count).ok_or(ui::UiError::Corrupt)?;
         Ok((meta, bytes))
     }
@@ -87,16 +89,19 @@ pub(crate) static USB_REQUEST: Channel<CriticalSectionRawMutex, UsbRequest, 1> =
 pub(crate) static USB_REPLY: Channel<CriticalSectionRawMutex, UsbReply, 1> = Channel::new();
 
 /// Refreshes `directory` through the journal owner and restores its exclusive lease.
-/// Panics if the lease is absent or a mismatched reply violates the sole-requester
-/// contract. Must not be cancelled, including during USB reset: no session guard
-/// or deadline wraps this exchange. Once returned, storage is free to process UI
-/// requests while the caller holds the snapshot through any endpoint waits.
+///
+/// Never cancel this exchange during a USB reset. Once the directory returns,
+/// the endpoint can stall without preventing further storage operations.
+///
+/// # Panics
+/// A missing lease or a non-directory reply violates the sole-requester contract.
 pub(crate) async fn list(directory: &mut Option<&'static mut Directory>) {
-    USB_REQUEST
-        .send(UsbRequest::List(directory.take().expect("USB directory lease")))
-        .await;
-    let UsbReply::Listed(returned) = USB_REPLY.receive().await else {
-        panic!("USB list reply")
-    };
-    *directory = Some(returned);
+    assert!(directory.is_some(), "USB directory lease");
+    if let Some(lease) = directory.take() {
+        USB_REQUEST.send(UsbRequest::List(lease)).await;
+        if let UsbReply::Listed(returned) = USB_REPLY.receive().await {
+            *directory = Some(returned);
+        }
+    }
+    assert!(directory.is_some(), "USB list reply");
 }

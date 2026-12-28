@@ -113,6 +113,7 @@ pub(super) fn row(
 
 /// Appends terminal `record` prefix to `emit`; it is not a full transport or CAN transcript.
 /// Provenance labels retain their prior Debug spelling, followed by exact raw hex.
+#[inline]
 pub(super) fn terminal(
     record: TerminalRef<'_>,
     emit: &mut EvidenceLines<'_>,

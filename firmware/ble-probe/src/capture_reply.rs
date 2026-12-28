@@ -6,13 +6,13 @@ use embassy_sync::channel::Channel;
 /// Single storage-owned response envelope; core1 borrows it until returning it.
 pub(crate) struct Reply {
     /// UI request generation; stale responses still return their byte lease.
-    pub(crate) id: ui::RequestId,
+    pub id: ui::RequestId,
     /// Operation-specific result; failed I/O does not erase the returned buffer field.
-    pub(crate) completion: ui::Completion,
+    pub completion: ui::Completion,
     /// Exclusive payload bytes transferred back from storage, when an operation used them.
-    pub(crate) buffer: Option<&'static mut [u8; capture_store::PAYLOAD_MAX]>,
+    pub buffer: Option<&'static mut [u8; capture_store::PAYLOAD_MAX]>,
     /// Valid encoded prefix length for a load; zero until that operation succeeds.
-    pub(crate) length: usize,
+    pub length: usize,
 }
 impl Reply {
     /// Returns an empty failure-initialized envelope with no byte lease and ID zero.
@@ -55,9 +55,13 @@ impl Mailbox {
 
     /// The callback takes any returned byte lease even for a stale completion.
     /// Return the record synchronously on every normal path, before rendering.
+    ///
     /// Invokes `consume` with a mutable envelope when available, then returns it
     /// to storage. Returns false for no reply, true after consumption. Callback
-    /// panic prevents return; a full return queue panics as an ownership violation.
+    /// panic prevents return.
+    ///
+    /// # Panics
+    /// Propagates callback panic or detects a second unacknowledged envelope in the return queue.
     pub(crate) fn consume(
         &self,
         consume: impl FnOnce(&mut Reply),
@@ -67,7 +71,10 @@ impl Mailbox {
         };
         consume(reply);
         // One affine record is in flight, so its return queue must be empty.
-        assert!(self.returned.try_send(reply).is_ok());
+        assert!(
+            self.returned.try_send(reply).is_ok(),
+            "an earlier reply still owns the return queue"
+        );
         true
     }
 }

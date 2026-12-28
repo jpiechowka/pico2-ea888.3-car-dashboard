@@ -62,7 +62,7 @@ mod tests {
     /// Applies identity `observation` to current inspection `scanner`, asserting successful evidence admission.
     ///
     /// # Errors
-    /// Reports an unexpected increment in the malformed-record count.
+    /// Returns an error for an unexpected increment in the malformed-record count.
     fn update(
         scanner: &mut Probe,
         observation: Update,
@@ -111,7 +111,7 @@ mod tests {
     /// Adds unique fresh service/readable declarations and four retained reads to `scanner`.
     ///
     /// # Errors
-    /// Reports invalid handles, UUIDs, value indices or rejected read evidence.
+    /// Returns an error for invalid handles, UUIDs, value indices or rejected read evidence.
     fn vendor_reads(scanner: &mut Probe) -> Result<(), String> {
         scanner.state_mut().inspection.accept(InspectionItem::Service(Service {
             start: 1,
@@ -152,7 +152,7 @@ mod tests {
     /// Adds offered/established channel values, one submitted request and raw `reply` to `scanner`.
     ///
     /// # Errors
-    /// Reports out-of-range SDU lengths, offsets or rejected channel and reply evidence.
+    /// Returns an error for out-of-range SDU lengths, offsets or rejected channel and reply evidence.
     fn reply(
         scanner: &mut Probe,
         reply: &[u8],
@@ -194,7 +194,7 @@ mod tests {
     /// Ends `scanner` with observed clean transport cleanup at 50 ms; earlier faults remain sticky.
     ///
     /// # Errors
-    /// Reports rejection of the terminal cleanup record.
+    /// Returns an error if the model rejects the terminal cleanup record.
     fn end(scanner: &mut Probe) -> Result<(), String> {
         update(
             scanner,
@@ -208,7 +208,8 @@ mod tests {
     /// Legacy formats retain all prior fields and explicitly lack producer mode and identity evidence.
     ///
     /// # Errors
-    /// Reports malformed fixture bytes, archive rejection or a changed schema, digest or legacy projection.
+    /// Returns an error for malformed fixture bytes, archive rejection or a changed schema, digest or legacy
+    /// projection.
     #[test]
     fn legacy_exports_do_not_infer_identity_mode() -> Result<(), String> {
         for (index, text) in [
@@ -243,7 +244,7 @@ mod tests {
     /// Connect failures retain original u16 transport status, unavailable observations and clean later cleanup.
     ///
     /// # Errors
-    /// Reports fixture or export failures and inconsistent fault, cleanup or channel metadata.
+    /// Returns an error for fixture or export failures and inconsistent fault, cleanup or channel metadata.
     #[test]
     fn connection_error_exports_raw_domain_code_without_inventing_channel_or_reply() -> Result<(), String> {
         let mut scanner = probe()?;
@@ -303,7 +304,7 @@ mod tests {
     /// A database-invalidated first vendor read survives capture admission and JSON export without transport claims.
     ///
     /// # Errors
-    /// Reports absent vendor evidence or a mismatch between the injected ATT failure and the export.
+    /// Returns an error for absent vendor evidence or a mismatch between the injected ATT failure and the export.
     #[test]
     fn database_out_of_sync_retains_failed_vendor_read_in_capture_export() -> Result<(), String> {
         let mut scanner = probe()?;
@@ -370,7 +371,7 @@ mod tests {
     /// Raw partial/malformed replies and protected vendor reads stay inspectable without parsed success.
     ///
     /// # Errors
-    /// Reports fixture rejection or an incorrect projection of retained, malformed or extra bytes.
+    /// Returns an error for fixture rejection or an incorrect projection of retained, malformed or extra bytes.
     #[test]
     fn partial_and_negative_replies_preserve_raw_failures() -> Result<(), String> {
         for raw in [&b"\x1f\x91\x00\x09v"[..], &b"\x1f\xe1\x00\x02\xaa\xbb"[..]] {
@@ -443,7 +444,7 @@ mod tests {
     /// Success derives five fields while retaining direction, raw bytes, original filename labels and disabled handoff.
     ///
     /// # Errors
-    /// Reports invalid input, changed INFO or handoff fields, file mismatch or temporary directory errors.
+    /// Returns an error for invalid input, changed INFO or handoff fields, file mismatch or temporary directory errors.
     #[test]
     fn success_projection_and_publication_keep_content_identity_and_observed_name() -> Result<(), String> {
         let mut scanner = probe()?;
@@ -587,7 +588,8 @@ mod tests {
     /// Exact products and their same-port Windows friendly names auto-select; mixed tools remain ambiguous.
     ///
     /// # Errors
-    /// Reports a changed automatic or explicit choice, including ambiguous products and incorrect COM suffixes.
+    /// Returns an error for a changed automatic or explicit choice, including ambiguous products and incorrect COM
+    /// suffixes.
     #[test]
     fn usb_selection_accepts_exact_tool_products_and_rejects_ambiguity_without_io() -> Result<(), String> {
         for product in [USB_PRODUCT, NGM_USB_PRODUCT] {

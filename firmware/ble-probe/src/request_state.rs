@@ -2,7 +2,7 @@
 use core::cell::Cell;
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use dashboard_core::discovery::Request;
+use dashboard_core::discovery::{Action, Request};
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 
@@ -18,13 +18,14 @@ pub(crate) fn request() -> Request { REQUEST.lock(Cell::get) }
 /// cancel old work before admitting another operation.
 pub(crate) fn set_request(request: Request) { REQUEST.lock(|cell| cell.set(request)); }
 /// Requests collection stop for the current nonzero `revision`, preserving its action/evidence.
+///
 /// Foreign generations and ordinary Inspect/Scan are ignored. Repeated calls are idempotent;
 /// this is cancellation intent, never an acknowledgment of channel/link cleanup.
 pub(crate) fn cancel_collection(revision: u32) {
     let current = request();
     if revision != 0
         && current.revision == revision
-        && matches!(current.action, dashboard_core::discovery::Action::Collect(_))
+        && matches!(current.action, Action::Collect(_))
         && !collection_cancelled(revision)
     {
         COLLECTION_CANCELLED.store(revision, Ordering::Release);

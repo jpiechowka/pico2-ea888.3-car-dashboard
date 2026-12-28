@@ -3,7 +3,7 @@ use core::str::from_utf8;
 
 use super::checks::{Checked as _, check_eq};
 
-/// Decodes the whitespace-separated hex in legacy capture `text` without re-encoding it.
+/// Returns the original bytes decoded from whitespace-separated hex in legacy capture `text`.
 ///
 /// # Errors
 /// Rejects unmatched nibbles, invalid characters and non-UTF-8 byte pairs.

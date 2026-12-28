@@ -52,7 +52,10 @@ mod tests {
     where
         Stream: Read,
     {
-        /// Forwards a read into `buf` to the timed or fragmented stream.
+        /// Returns the number of bytes read into `buf` by the timed or fragmented stream.
+        ///
+        /// # Errors
+        /// Propagates the underlying read error without retrying.
         fn read(
             &mut self,
             buf: &mut [u8],
@@ -64,7 +67,10 @@ mod tests {
     where
         Stream: FragmentWriter,
     {
-        /// Preserves injected failures and the exact number of bytes accepted from `buf`.
+        /// Returns the exact number of bytes accepted from `buf`, including short writes.
+        ///
+        /// # Errors
+        /// Propagates the scripted write failure unchanged.
         fn write(
             &mut self,
             buf: &[u8],
@@ -72,7 +78,10 @@ mod tests {
             self.stream.send(buf)
         }
 
-        /// Records and rejects a potentially unbounded flush.
+        /// Records the attempt and returns an error to expose any potentially unbounded flush.
+        ///
+        /// # Errors
+        /// Always rejects serial flushing, including after a complete write.
         fn flush(&mut self) -> io::Result<()> {
             self.flushed = true;
             Err(io::Error::other("unexpected serial flush"))
@@ -194,7 +203,7 @@ mod tests {
     /// Byte-fragmented LIST succeeds only after four distinct slot entries and End, preserving exact command bytes.
     ///
     /// # Errors
-    /// Reports invalid frames, transaction failure, incorrect slot count or changed LIST bytes.
+    /// Returns an error for invalid frames, transaction failure, incorrect slot count or changed LIST bytes.
     #[test]
     fn list_requires_four_unique_slots_and_end_with_fragmented_io() -> Result<(), String> {
         let mut incoming = Vec::new();
@@ -211,7 +220,8 @@ mod tests {
     /// GET binds its requested slot, validates capture bytes and rejects an otherwise complete payload missing End.
     ///
     /// # Errors
-    /// Reports malformed fixtures, payload changes, or acceptance of the wrong slot or incomplete response.
+    /// Returns an error for malformed fixtures, payload changes, or acceptance of the wrong slot or incomplete
+    /// response.
     #[test]
     fn get_binds_slot_validates_capture_and_requires_end() -> Result<(), String> {
         let body = payload()?;
@@ -230,7 +240,7 @@ mod tests {
     /// JSON preserves raw packet/address display order and boot-relative time without inventing UTC identity.
     ///
     /// # Errors
-    /// Reports missing fields or inconsistent packet, address, clock and source information.
+    /// Returns an error for missing fields or inconsistent packet, address, clock and source information.
     #[test]
     fn json_contains_raw_selected_peer_packet_and_truthful_boot_relative_identity() -> Result<(), String> {
         let value = decode_json(&payload()?).checked()?;
@@ -248,7 +258,7 @@ mod tests {
     /// Current capture binary, JSON and text retain batch-boundary cursors without inventing a data length.
     ///
     /// # Errors
-    /// Reports counter overflow, invalid fixture admission or changed binary, JSON or text diagnostics.
+    /// Returns an error for counter overflow, invalid fixture admission or changed binary, JSON or text diagnostics.
     #[test]
     fn batch_framing_diagnostics_survive_capture_and_export() -> Result<(), String> {
         for (kind, count, index, remaining) in [
@@ -308,7 +318,7 @@ mod tests {
     /// are rejected.
     ///
     /// # Errors
-    /// Reports encoding or mutation failures and any sequence or checksum error that escaped admission.
+    /// Returns an error for encoding or mutation failures and any sequence or checksum error that escaped admission.
     #[test]
     fn malformed_response_sequences_and_crc_valid_invalid_capture_are_refused() -> Result<(), String> {
         let valid = payload()?;
@@ -380,7 +390,7 @@ mod tests {
     /// fails.
     ///
     /// # Errors
-    /// Reports late termination, unexpected writes or incorrect handling of zero progress.
+    /// Returns an error for late termination, unexpected writes or incorrect handling of zero progress.
     #[test]
     fn deadlines_invalid_requests_and_closed_streams_are_bounded() -> Result<(), String> {
         let start = Instant::now();
@@ -431,7 +441,7 @@ mod tests {
     /// Positive read progress after expiry does not start another blocking call or reset the original deadline.
     ///
     /// # Errors
-    /// Reports renewed deadlines, additional reads or failure to make the initial byte of progress.
+    /// Returns an error for renewed deadlines, additional reads or failure to make the initial byte of progress.
     #[test]
     fn slow_positive_read_progress_does_not_renew_the_transaction_deadline() -> Result<(), String> {
         let mut stream = SlowProgress {
@@ -497,7 +507,7 @@ mod tests {
     /// Retryable writes retain the unsent suffix exactly; permanent failures stop under the original deadline.
     ///
     /// # Errors
-    /// Reports duplicated or missing bytes, an invalid retry count or reads after permanent write failure.
+    /// Returns an error for duplicated or missing bytes, an invalid retry count or reads after permanent write failure.
     #[test]
     fn retryable_command_writes_preserve_bytes_and_remain_deadline_bounded() -> Result<(), String> {
         let mut incoming = Vec::new();
@@ -559,7 +569,8 @@ mod tests {
     /// existing candidate.
     ///
     /// # Errors
-    /// Reports unexpected automatic or explicit choices for missing, ambiguous or incorrect USB candidates.
+    /// Returns an error for unexpected automatic or explicit choices for missing, ambiguous or incorrect USB
+    /// candidates.
     #[test]
     fn port_selection_requires_known_product_or_explicit_matching_usb_candidate() -> Result<(), String> {
         let single = [port("COM1", Some(USB_PRODUCT))];
@@ -583,7 +594,7 @@ mod tests {
     /// Collector USB naming is accepted exactly, including only the matching Windows COM suffix.
     ///
     /// # Errors
-    /// Reports rejection of a valid collector name or acceptance of a lookalike or ambiguous selection.
+    /// Returns an error if selection rejects a valid collector name or accepts a lookalike or ambiguous match.
     #[test]
     fn collector_product_is_automatically_selected_without_accepting_lookalikes() -> Result<(), String> {
         for name in ["Pico NGM Collector Captures", "Pico NGM Collector Captures (COM7)"] {
@@ -613,7 +624,7 @@ mod tests {
     /// export.
     ///
     /// # Errors
-    /// Reports filesystem errors, changed content or overwrites. Failure may leave temporary artifacts.
+    /// Returns an error for filesystem errors, changed content or overwrites. Failure may leave temporary artifacts.
     #[test]
     fn publication_is_validated_unique_complete_and_never_overwrites() -> Result<(), String> {
         let root = env::temp_dir().join(format!(
@@ -658,7 +669,7 @@ mod tests {
     /// Invalid slot/generation pairs reject before creating an output directory.
     ///
     /// # Errors
-    /// Reports acceptance of an invalid slot or generation or any premature output directory creation.
+    /// Returns an error if the export admits an invalid slot or generation or creates a directory prematurely.
     #[test]
     fn publication_rejects_invalid_or_incomplete_slot_envelopes_before_writing() -> Result<(), String> {
         let output = env::temp_dir().join(format!("ble-invalid-envelope-{}", process::id()));
@@ -679,7 +690,7 @@ mod tests {
     /// Structured export retains each GATT row, raw ATT code, elapsed read time, negotiated MTU and cleanup evidence.
     ///
     /// # Errors
-    /// Reports inspection, UUID and encoding failures or missing or altered export fields.
+    /// Returns an error for inspection, UUID and encoding failures or missing or altered export fields.
     #[test]
     fn structured_export_includes_every_gatt_row_raw_status_link_and_cleanup() -> Result<(), String> {
         let mut scanner = Probe::new();

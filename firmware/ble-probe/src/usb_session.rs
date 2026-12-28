@@ -22,7 +22,7 @@ pub(crate) struct Changed;
 
 /// Core0 cooperative USB session fence with one registered capture-task waiter.
 pub(crate) struct Session {
-    /// Monotonically incremented generation; never wraps after u32::MAX.
+    /// Monotonically incremented generation; never wraps after `u32::MAX`.
     epoch: AtomicU32,
     /// Whether the current bus configuration admits application endpoint I/O.
     configured: AtomicBool,
@@ -67,11 +67,8 @@ impl Session {
     /// Returns the current generation only while configured and unexhausted;
     /// otherwise returns None. Endpoint poll callers run cooperatively on core0.
     pub(crate) fn current(&self) -> Option<Epoch> {
-        if self.configured.load(Ordering::SeqCst) && !self.exhausted.load(Ordering::SeqCst) {
-            Some(Epoch(self.epoch.load(Ordering::SeqCst)))
-        } else {
-            None
-        }
+        (self.configured.load(Ordering::SeqCst) && !self.exhausted.load(Ordering::SeqCst))
+            .then(|| Epoch(self.epoch.load(Ordering::SeqCst)))
     }
 
     /// Returns whether `epoch` is the currently configured, unexhausted generation.
@@ -96,19 +93,24 @@ impl Session {
                 Poll::Ready(())
             }
         })
-        .await
+        .await;
     }
 
     /// Polls `future` only while `epoch` matches, checking again after Ready.
-    /// Returns its output or Changed; mismatch drops the future without another
-    /// poll, so its caller must provide a cancellation-safe operation. With core0
-    /// cooperative endpoint copies this prevents I/O from crossing USB sessions.
-    pub(crate) async fn guard<F: Future>(
+    /// Returns its output while the same USB configuration remains active.
+    ///
+    /// # Errors
+    /// Rejects a stale generation before polling or after completion. A mismatch drops
+    /// the future without another poll, so the endpoint operation must be cancellation safe.
+    pub(crate) async fn guard<F>(
         &self,
         epoch: Epoch,
         future: F,
-    ) -> Result<F::Output, Changed> {
-        let mut future = pin!(future);
+    ) -> Result<F::Output, Changed>
+    where
+        F: Future,
+    {
+        let mut pinned = pin!(future);
         poll_fn(|cx| {
             // Register first, then check, so a transition cannot be lost between
             // checking the token and installing this task's wakeup.
@@ -116,7 +118,7 @@ impl Session {
             if !self.matches(epoch) {
                 return Poll::Ready(Err(Changed));
             }
-            match future.as_mut().poll(cx) {
+            match pinned.as_mut().poll(cx) {
                 Poll::Ready(value) if self.matches(epoch) => Poll::Ready(Ok(value)),
                 Poll::Ready(_) => Poll::Ready(Err(Changed)),
                 Poll::Pending => Poll::Pending,
@@ -133,12 +135,15 @@ mod tests {
     #[test]
     /// Verifies the final generation remains distinct and later transitions never
     /// wrap or reenable a session, even if configuration becomes true again.
+    ///
+    /// # Panics
+    /// Fails if the last valid epoch is unavailable or the exhausted session accepts a later transition.
     fn exhausted_generation_never_wraps_or_reenables() {
         let session = Session::new();
         session.epoch.store(u32::MAX - 1, Ordering::SeqCst);
         session.change(true);
-        let last = session.current().unwrap();
-        assert_eq!(last, Epoch(u32::MAX));
+        let last = Epoch(u32::MAX);
+        assert_eq!(session.current(), Some(last));
         session.change(false);
         assert_eq!(session.current(), None);
         assert!(!session.matches(last));

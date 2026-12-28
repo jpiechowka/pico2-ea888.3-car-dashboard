@@ -1,10 +1,14 @@
 //! Legacy report framing admission shared with native tests of the locked HCI decoder.
+use core::cell::Cell;
+
 use bt_hci::param::{AddrKind, LeAdvEventKind, LeAdvReport, LeAdvReports};
-use bt_hci::{FromHciBytes, FromHciBytesError};
+use bt_hci::{FromHciBytes as _, FromHciBytesError};
 use dashboard_core::discovery::{Advertisement, Event, Peer, ReportKind, ScanErrorKind, ScanFailure};
 
 /// Decodes counted legacy HCI `reports` for optional scan `revision` at
-/// boot-relative `at_ms`. None ignores the batch. Calls `on_report` for admitted
+/// boot-relative `at_ms`. None ignores the batch.
+///
+/// Calls `on_report` for admitted
 /// public/random connectable/directed/scan-response records, converting address
 /// byte order and copying bounded raw payload evidence. Calls `on_error` once at
 /// the first malformed batch header, record or trailing bytes, preserving the
@@ -18,21 +22,21 @@ pub(crate) fn parse_reports(
     mut on_report: impl FnMut(Event),
     mut on_error: impl FnMut(ScanFailure),
 ) {
-    let Some(revision) = revision else { return };
+    let Some(active_revision) = revision else { return };
     // Core Vol 4 Part E §§5.4.4, 7.7.65.2 define exact event parameters and legacy
     // bounds. The locked decoder is lazy and does not enforce these batch bounds.
     let total_reports = reports.num_reports;
     let mut remaining = reports.bytes.as_ref();
     // HCI event parameters cap this at 253 bytes; saturate synthetic oversized input.
     let report_bytes = u16::try_from(remaining.len()).unwrap_or(u16::MAX);
-    let mut fail = |kind, index, remaining: &[u8], declared_data_len| {
+    let mut fail = |kind, index, suffix: &[u8], declared_data_len| {
         on_error(ScanFailure {
             kind,
-            revision,
+            revision: active_revision,
             index,
             total_reports,
             report_bytes,
-            remaining_bytes: u16::try_from(remaining.len()).unwrap_or(u16::MAX),
+            remaining_bytes: u16::try_from(suffix.len()).unwrap_or(u16::MAX),
             declared_data_len,
             at_ms,
         });
@@ -71,7 +75,7 @@ pub(crate) fn parse_reports(
             LeAdvEventKind::AdvInd => ReportKind::Connectable,
             LeAdvEventKind::AdvDirectInd => ReportKind::Directed,
             LeAdvEventKind::ScanRsp => ReportKind::ScanResponse,
-            _ => continue,
+            LeAdvEventKind::AdvScanInd | LeAdvEventKind::AdvNonconnInd => continue,
         };
         let mut address = [0; 6];
         address.copy_from_slice(report.addr.raw());
@@ -81,7 +85,7 @@ pub(crate) fn parse_reports(
             random: report.addr_kind == AddrKind::RANDOM,
         };
         on_report(Event::Report {
-            revision,
+            revision: active_revision,
             report: Advertisement::new(peer, kind, report.rssi, report.data, at_ms),
         });
     }
@@ -90,21 +94,22 @@ pub(crate) fn parse_reports(
     }
 }
 
-#[cfg(not(test))]
 /// Core0 HCI callback adapter whose current generation enables report admission.
 pub(crate) struct Reports {
     /// Active scan revision; None suppresses reports outside an acknowledged scan.
-    revision: core::cell::Cell<Option<u32>>,
+    revision: Cell<Option<u32>>,
 }
 
-#[cfg(not(test))]
 impl Reports {
-    /// Returns a report sink with scanning disabled until set_revision supplies a token.
-    pub(crate) fn new() -> Self {
+    /// Returns a report sink with scanning disabled until `set_revision` supplies a token.
+    pub(crate) const fn new() -> Self {
         Self {
-            revision: core::cell::Cell::new(None),
+            revision: Cell::new(None),
         }
     }
+
+    /// Returns the enabled generation, or None while reports are suppressed.
+    pub(crate) const fn revision(&self) -> Option<u32> { self.revision.get() }
 
     /// Sets scan `revision`, or None before stopping/cleaning up the old scan.
     /// The field is core0-only; owned events carry the token across cores.
@@ -113,31 +118,5 @@ impl Reports {
         revision: Option<u32>,
     ) {
         self.revision.set(revision);
-    }
-}
-
-#[cfg(not(test))]
-impl trouble_host::prelude::EventHandler for Reports {
-    /// Parses borrowed `reports` under the active revision, queues bounded owned
-    /// events, and records malformed-batch counters/faults without blocking on UI.
-    fn on_adv_report_data(
-        &self,
-        reports: LeAdvReports<'_>,
-    ) {
-        parse_reports(
-            self.revision.get(),
-            reports,
-            embassy_time::Instant::now().as_millis(),
-            crate::bridge::emit_report,
-            |failure| {
-                crate::bridge::STATUS.record(crate::status::Fault::Scan);
-                // Only this bounded Copy value crosses the critical section.
-                crate::bridge::SCAN_DIAGNOSTICS.lock(|cell| {
-                    let mut diagnostics = cell.get();
-                    diagnostics.record(failure);
-                    cell.set(diagnostics);
-                });
-            },
-        );
     }
 }

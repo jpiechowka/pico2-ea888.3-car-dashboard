@@ -4,43 +4,56 @@
 // collector entrypoint permits a separately confirmed, finite ECU read sequence.
 
 /// Bounded cross-core messages and atomic progress/fault observations.
-mod bridge;
+pub mod bridge;
 /// Affine storage reply-envelope exchange with core1.
-mod capture_reply;
+pub mod capture_reply;
 /// Lossless stage-aware mapping of host/controller failures.
-mod errors;
+pub mod errors;
 /// Bounded standard-service GATT enumeration and allowed reads.
-mod inventory;
+///
+pub mod inventory;
 /// One flash operation per finite watchdog/owner barrier.
-mod maintenance;
+pub mod maintenance;
 /// Coherent polling-work, stack sample and transfer-count observations.
-mod metrics;
+///
+pub mod metrics;
 /// Retained CYW/PIO/DMA and host connection/scan lifecycle.
-mod radio;
+pub mod radio;
 /// Bounded HCI advertisement decoding and raw-report preservation.
-mod reports;
+pub mod reports;
 /// Cancellation ordering and terminal connection evidence publication.
-mod session;
+pub mod session;
 /// Atomic fault-priority RGB policy with protected recovery.
-mod status;
+///
+pub mod status;
 /// Sole core0 journal owner and read-only USB service.
-mod storage;
+pub mod storage;
 /// Core1 live/saved catalogue state and affine rendering.
-mod ui;
+pub mod ui;
 /// Read-only CDC export with bounded packets and session checks.
-mod usb;
+///
+pub mod usb;
 /// Non-wrapping bus-generation fence excluding stale endpoint work.
-mod usb_session;
+pub mod usb_session;
 include!(concat!(env!("OUT_DIR"), "/probe_identity.rs"));
 /// Permanent measured owner-task wrappers and independent supervision.
-mod tasks;
+pub mod tasks;
 
 /// Immutable image-selected behavior and labels, fixed before owners start.
-mod tool;
+pub mod tool;
 use dashboard_core::display::FrameBuffer;
-use embassy_executor::{Executor, Spawner};
-use embassy_rp::multicore::Stack;
-use embassy_rp::{bind_interrupts, dma, i2c, peripherals, pio};
+use dashboard_core::health::reset::BootEvidence;
+use dashboard_pico2::clock_profile::{REQUESTED_SPI_HZ, clock_config};
+use dashboard_pico2::flash_guard::{CheckedFlash, Region};
+use dashboard_pico2::memory::core0_stack_bounds;
+use dashboard_pico2::recovery_watchdog::RecoveryWatchdog;
+use embassy_executor::{Executor, SpawnError, SpawnToken, Spawner};
+use embassy_rp::clocks::clk_sys_freq;
+use embassy_rp::config::Config;
+use embassy_rp::multicore::{Stack, spawn_core1};
+use embassy_rp::spi::{Config as SpiConfig, Spi};
+use embassy_rp::usb::InterruptHandler as UsbInterrupt;
+use embassy_rp::{Peri, binary_info, bind_interrupts, dma, i2c, peripherals, pio};
 use static_cell::StaticCell;
 
 pub(crate) use self::tool::{ToolKind, tool_kind};
@@ -51,7 +64,7 @@ pub struct Irqs {
     DMA_IRQ_0 => dma::InterruptHandler<peripherals::DMA_CH0>, dma::InterruptHandler<peripherals::DMA_CH1>;
     I2C0_IRQ => i2c::InterruptHandler<peripherals::I2C0>;
     PIO0_IRQ_0 => pio::InterruptHandler<peripherals::PIO0>;
-    USBCTRL_IRQ => embassy_rp::usb::InterruptHandler<peripherals::USB>;
+    USBCTRL_IRQ => UsbInterrupt<peripherals::USB>;
 });
 
 // Each object is taken once before core1 starts; channel ownership is affine.
@@ -63,103 +76,171 @@ static mut BLE_PROBE_FRAMEBUFFER_0: FrameBuffer = FrameBuffer::new();
 static mut BLE_PROBE_FRAMEBUFFER_1: FrameBuffer = FrameBuffer::new();
 #[unsafe(no_mangle)]
 /// Dedicated aligned 32 KiB core1 stack, borrowed once before core launch.
-static mut BLE_PROBE_CORE1_STACK: Stack<32768> = Stack::new();
+static mut BLE_PROBE_CORE1_STACK: Stack<0x8000> = Stack::new();
 /// One-time core1 thread-mode executor residence.
 static CORE1_EXECUTOR: StaticCell<Executor> = StaticCell::new();
 
+/// Submits the unique owner `task` on its local `spawner` without any cross-core handoff.
+///
+/// # Panics
+/// A busy task slot means a second owner was requested at startup. Never continue in that state.
+pub(crate) fn spawn_owner<S>(
+    spawner: Spawner,
+    task: Result<SpawnToken<S>, SpawnError>,
+) {
+    let started = match task {
+        Ok(token) => {
+            spawner.spawn(token);
+            true
+        }
+        Err(SpawnError::Busy) => false,
+    };
+    assert!(started, "probe owner task already started");
+}
+
 /// Initializes board clocks/watchdog, qualifies capture flash, transfers both
 /// framebuffers and boot evidence to core1, then uses `spawner` for each permanent
-/// core0 owner. The binary's constant policy selects the tool; identity requires
+/// core0 owner.
+///
+/// The binary's constant policy selects the tool; identity requires
 /// its build feature, checked before hardware access. Returns after owners spawn.
 /// Qualification failure leaves capture storage unavailable and latched red.
-/// Panics on repeated initialization, an unavailable kind or broken ownership
-/// invariants. Never pairs or issues an automatic inspection request.
-pub async fn run(spawner: Spawner) {
+/// Never pairs or issues an automatic inspection request.
+///
+/// # Panics
+/// Repeated initialization, an unavailable kind or broken ownership invariants
+/// prevent startup. Already started owners may have acquired their resources.
+fn run(spawner: Spawner) {
     assert!(
         tool_kind() == ToolKind::StandardProbe
             || (tool_kind() == ToolKind::NgmIdentity && cfg!(feature = "ngm-identity"))
             || (tool_kind() == ToolKind::NgmCollector && cfg!(feature = "ngm-collector")),
         "image features do not support this tool"
     );
-    let mut config = embassy_rp::config::Config::default();
-    config.clocks = dashboard_pico2::clock_profile::clock_config();
-    let p = embassy_rp::init(config);
-    let watchdog = dashboard_pico2::recovery_watchdog::RecoveryWatchdog::start(p.WATCHDOG);
+    let mut config = Config::default();
+    config.clocks = clock_config();
+    let peripherals = embassy_rp::init(config);
+    let watchdog = RecoveryWatchdog::start(peripherals.WATCHDOG);
     let boot = watchdog.boot_evidence();
     if boot.watchdog_fault() {
         bridge::STATUS.record(status::Fault::Watchdog);
     }
-    let mut flash =
-        dashboard_pico2::flash_guard::CheckedFlash::new(p.FLASH, dashboard_pico2::flash_guard::Region::Captures);
+    let mut flash = CheckedFlash::new(peripherals.FLASH, Region::Captures);
     if let Err(error) = flash.qualify() {
         bridge::STATUS.record(status::Fault::Storage);
         defmt::warn!("probe.capture unavailable: {:?}", error);
     }
     defmt::info!(
         "Probe boot: CPU={} SPI request={} reset={} tool={=str} inspect={=str}",
-        embassy_rp::clocks::clk_sys_freq(),
-        dashboard_pico2::clock_profile::REQUESTED_SPI_HZ,
+        clk_sys_freq(),
+        REQUESTED_SPI_HZ,
         watchdog.reset_label(),
         tool_kind().title(),
         tool_kind().inspect_label()
     );
-    // SAFETY: main executes once; static references never reconstructed. Core1
-    // receives each buffer only through FREE and returns it only through READY.
-    let (frame0, frame1, stack) = unsafe {
-        (
-            &mut *core::ptr::addr_of_mut!(BLE_PROBE_FRAMEBUFFER_0),
-            &mut *core::ptr::addr_of_mut!(BLE_PROBE_FRAMEBUFFER_1),
-            &mut *core::ptr::addr_of_mut!(BLE_PROBE_CORE1_STACK),
-        )
-    };
-    metrics::init(
-        dashboard_pico2::memory::core0_stack_bounds(),
-        stack.mem.as_ptr().addr() as u32,
-        stack.mem.len() as u32,
-    );
-    assert!(bridge::FREE.try_send(frame0).is_ok());
-    assert!(bridge::FREE.try_send(frame1).is_ok());
-    assert!(bridge::BOOT.try_send(boot).is_ok());
-    embassy_rp::multicore::spawn_core1(p.CORE1, stack, probe_core1);
+    start_ui(peripherals.CORE1, boot);
     assert!(
         tasks::SUPERVISOR
             .try_send(tasks::SupervisorResources {
                 watchdog,
-                red: p.PIN_26,
-                green: p.PIN_27,
-                blue: p.PIN_28,
+                red: peripherals.PIN_26,
+                green: peripherals.PIN_27,
+                blue: peripherals.PIN_28,
             })
-            .is_ok()
+            .is_ok(),
+        "supervisor resources already published"
     );
-    spawner.spawn(tasks::probe_supervisor_task().unwrap());
-    spawner.spawn(tasks::probe_inputs_task(p.PIN_12, p.PIN_13, p.PIN_14, p.PIN_15).unwrap());
-    spawner.spawn(storage::probe_storage_task(flash).unwrap());
-    usb::start(spawner, p.USB);
+    spawn_owner(spawner, tasks::probe_supervisor_task());
+    spawn_owner(
+        spawner,
+        tasks::probe_inputs_task(
+            peripherals.PIN_12,
+            peripherals.PIN_13,
+            peripherals.PIN_14,
+            peripherals.PIN_15,
+        ),
+    );
+    spawn_owner(spawner, storage::probe_storage_task(flash));
+    usb::start(spawner, peripherals.USB);
     let mut i2c_config = i2c::Config::default();
     i2c_config.frequency = 400_000;
-    spawner.spawn(tasks::probe_encoder_task(i2c::I2c::new_async(p.I2C0, p.PIN_5, p.PIN_4, Irqs, i2c_config)).unwrap());
-    let mut spi_config = embassy_rp::spi::Config::default();
-    spi_config.frequency = dashboard_pico2::clock_profile::REQUESTED_SPI_HZ;
-    let spi = embassy_rp::spi::Spi::new_txonly(p.SPI0, p.PIN_18, p.PIN_19, p.DMA_CH0, Irqs, spi_config);
-    spawner.spawn(tasks::probe_display_task(spi, p.PIN_16, p.PIN_17, p.PIN_20).unwrap());
-    spawner.spawn(
+    spawn_owner(
+        spawner,
+        tasks::probe_encoder_task(i2c::I2c::new_async(
+            peripherals.I2C0,
+            peripherals.PIN_5,
+            peripherals.PIN_4,
+            Irqs,
+            i2c_config,
+        )),
+    );
+    let mut spi_config = SpiConfig::default();
+    spi_config.frequency = REQUESTED_SPI_HZ;
+    let spi = Spi::new_txonly(
+        peripherals.SPI0,
+        peripherals.PIN_18,
+        peripherals.PIN_19,
+        peripherals.DMA_CH0,
+        Irqs,
+        spi_config,
+    );
+    spawn_owner(
+        spawner,
+        tasks::probe_display_task(spi, peripherals.PIN_16, peripherals.PIN_17, peripherals.PIN_20),
+    );
+    spawn_owner(
+        spawner,
         tasks::probe_radio_task(radio::Resources {
-            pio: p.PIO0,
-            dma: p.DMA_CH1,
-            power: p.PIN_23,
-            data: p.PIN_24,
-            cs: p.PIN_25,
-            clock: p.PIN_29,
-        })
-        .unwrap(),
+            pio: peripherals.PIO0,
+            dma: peripherals.DMA_CH1,
+            power: peripherals.PIN_23,
+            data: peripherals.PIN_24,
+            cs: peripherals.PIN_25,
+            clock: peripherals.PIN_29,
+        }),
     );
 }
 
+/// Publishes both framebuffers and immutable `boot` evidence before starting the UI on `core1`.
+/// The exclusive core token is taken at boot and cannot be reused for a second launch.
+///
+/// # Panics
+/// A preoccupied frame or boot queue violates one-time initialization.
+fn start_ui(
+    core1: Peri<'static, peripherals::CORE1>,
+    boot: BootEvidence,
+) {
+    let frame0_ptr = &raw mut BLE_PROBE_FRAMEBUFFER_0;
+    // SAFETY: startup runs once before core1 starts. The first buffer subsequently
+    // moves only through FREE and READY; no other references are created here.
+    let frame0 = unsafe { &mut *frame0_ptr };
+    let frame1_ptr = &raw mut BLE_PROBE_FRAMEBUFFER_1;
+    // SAFETY: the second independently allocated buffer follows the same one-time
+    // handoff. No display or renderer can access it before queue publication.
+    let frame1 = unsafe { &mut *frame1_ptr };
+    let stack_ptr = &raw mut BLE_PROBE_CORE1_STACK;
+    // SAFETY: core1 has not started yet. Only spawn_core1 receives this stack
+    // after its address and size have been sampled; startup never borrows it again.
+    let stack = unsafe { &mut *stack_ptr };
+    // As in core0_stack_bounds, require the exact 32-bit target pointer width.
+    metrics::init(
+        core0_stack_bounds(),
+        u32::from_le_bytes(stack.mem.as_ptr().addr().to_le_bytes()),
+        u32::from_le_bytes(stack.mem.len().to_le_bytes()),
+    );
+    assert!(bridge::FREE.try_send(frame0).is_ok(), "startup queue full for frame0");
+    assert!(bridge::FREE.try_send(frame1).is_ok(), "startup queue full for frame1");
+    assert!(bridge::BOOT.try_send(boot).is_ok(), "startup queue full for boot");
+    spawn_core1(core1, stack, probe_core1);
+}
+
 #[inline(never)]
-/// Never returns: runs the sole UI task forever on core1; panics on repeated executor/task
-/// initialization. Peripheral and flash owners remain on core0.
+/// Never returns. Runs the UI on core1 with peripheral and flash owners on core0.
+///
+/// # Panics
+/// Repeated executor or task initialization violates the single-owner contract.
 fn probe_core1() -> ! {
     CORE1_EXECUTOR.init(Executor::new()).run(|spawner| {
-        spawner.spawn(tasks::probe_ui_task().unwrap());
+        spawn_owner(spawner, tasks::probe_ui_task());
     })
 }

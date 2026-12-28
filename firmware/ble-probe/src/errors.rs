@@ -5,12 +5,13 @@ use trouble_host::{BleHostError, Error};
 
 /// Returns the bounded classification of `error`, preserving ATT/HCI/hardware
 /// numeric codes while deliberately omitting arbitrary controller-specific data.
+///
 /// Does not retry, request security, or decide whether cleanup was acknowledged.
 pub(crate) fn failure_reason<E>(error: BleHostError<E>) -> FailureReason {
     match error {
         BleHostError::Controller(_) => FailureReason::Controller,
-        BleHostError::BleHost(error) => {
-            match error {
+        BleHostError::BleHost(host_error) => {
+            match host_error {
                 Error::Timeout => FailureReason::Timeout,
                 Error::Disconnected | Error::ChannelClosed => FailureReason::Disconnected,
                 Error::InsufficientSpace
@@ -30,11 +31,11 @@ pub(crate) fn failure_reason<E>(error: BleHostError<E>) -> FailureReason {
                 Error::Busy | Error::NoPermits | Error::AlreadyInUse => FailureReason::Busy,
                 Error::InvalidValue
                 | Error::InvalidUuidLength(_)
-                | Error::UnexpectedDataLength { .. }
+                | Error::UnexpectedDataLength { expected: _, actual: _ }
                 | Error::CannotConstructGattValue(_)
-                | Error::MalformedCharacteristicDeclaration { .. }
+                | Error::MalformedCharacteristicDeclaration { expected: _, actual: _ }
                 | Error::InvalidCharacteristicDeclarationData
-                | Error::FailedToFinalize { .. }
+                | Error::FailedToFinalize { expected: _, actual: _ }
                 | Error::Advertisement(_)
                 | Error::InvalidChannelId
                 | Error::ConfigFilterAcceptListIsEmpty => FailureReason::InvalidValue,
@@ -44,8 +45,10 @@ pub(crate) fn failure_reason<E>(error: BleHostError<E>) -> FailureReason {
     }
 }
 /// Classifies read `code` without retry or security escalation; callers retain its raw value.
-/// Returns Error for database invalidation so no later cached handle is used,
-/// Protected for authentication/encryption/key-size/authorization, otherwise Unavailable.
+/// Returns an error for an invalidated database.
+///
+/// Authentication, encryption, key-size and authorization failures remain protected. Other denials are unavailable.
+///
 /// Database invalidation follows [GATT 2.5.2](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-61/out/en/host/generic-attribute-profile--gatt-.html).
 pub(crate) fn device_info_att_result(code: AttErrorCode) -> ReadResult {
     if code == AttErrorCode::DATABASE_OUT_OF_SYNC {

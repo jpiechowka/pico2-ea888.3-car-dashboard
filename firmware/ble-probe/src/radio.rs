@@ -1,12 +1,15 @@
 //! Core0 retains CYW bus ownership even if the host or an inspection fails.
 use core::cell::Cell;
+use core::future::{pending, poll_fn};
 use core::ops::ControlFlow;
 use core::pin::{Pin, pin};
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::task::{Context, Poll};
 
 use bt_hci::cmd::info::ReadBdAddr;
-use bt_hci::param::FilterDuplicates;
+use bt_hci::param::{FilterDuplicates, Status};
+use cyw43::bluetooth::BtDriver;
+use dashboard_core::ble::runtime::{pio_divider, radio_bus_hz};
 use dashboard_core::discovery::{
     Action,
     ConnectionFailureContext,
@@ -25,6 +28,7 @@ use dashboard_core::discovery::{
 use embassy_futures::join::join;
 use embassy_futures::select::{Either, select};
 use embassy_rp::Peri;
+use embassy_rp::clocks::clk_sys_freq;
 use embassy_rp::gpio::{Level, Output};
 use embassy_rp::peripherals::{DMA_CH1, PIN_23, PIN_24, PIN_25, PIN_29, PIO0};
 use embassy_time::{Duration, Instant, Timer, with_timeout};
@@ -32,8 +36,10 @@ use heapless::Vec;
 use static_cell::StaticCell;
 use trouble_host::prelude::*;
 
-use crate::bridge;
 use crate::errors::failure_reason;
+use crate::inventory::{InventoryClient, ServiceRecord};
+use crate::session::latch_completion;
+use crate::{bridge, maintenance};
 /// CYW HCI slots shared by inventory and identity. Queue depth is a RAM budget.
 pub(crate) const HOST_COMMANDS: usize = 5;
 /// Cached services per selected peer. Keep aligned with the inventory limit.
@@ -47,17 +53,17 @@ pub(crate) fn bus_idle() -> bool { BUS_IDLE.load(Ordering::SeqCst) }
 /// Uninitialized core0 tokens for the Pico 2 W internal wireless bus.
 pub(crate) struct Resources {
     /// PIO0 token; this owner takes SM0 and IRQ0.
-    pub(crate) pio: Peri<'static, PIO0>,
+    pub pio: Peri<'static, PIO0>,
     /// DMA1 reserved for radio bus transfers, distinct from display DMA0.
-    pub(crate) dma: Peri<'static, DMA_CH1>,
+    pub dma: Peri<'static, DMA_CH1>,
     /// GP23 wireless enable, initially driven low.
-    pub(crate) power: Peri<'static, PIN_23>,
+    pub power: Peri<'static, PIN_23>,
     /// GP24 bidirectional wireless data, never a non-W VBUS input.
-    pub(crate) data: Peri<'static, PIN_24>,
+    pub data: Peri<'static, PIN_24>,
     /// GP25 active-low wireless chip select, initially high.
-    pub(crate) cs: Peri<'static, PIN_25>,
+    pub cs: Peri<'static, PIN_25>,
     /// GP29 wireless clock/shared VSYS pin; no concurrent ADC use.
-    pub(crate) clock: Peri<'static, PIN_29>,
+    pub clock: Peri<'static, PIN_29>,
 }
 // Keep the radio poll path separate from executor/metrics frames. Borrowing the
 // pinned owner avoids constructing or moving its large future at this boundary.
@@ -65,10 +71,13 @@ pub(crate) struct Resources {
 /// Polls already-pinned `future` with `cx` and returns its unchanged Poll.
 /// The non-inlined boundary preserves named stack admission without moving or
 /// materializing another large radio owner future.
-pub(crate) fn poll_owner<F: Future>(
+pub(crate) fn poll_owner<F>(
     future: Pin<&mut F>,
     cx: &mut Context<'_>,
-) -> Poll<F::Output> {
+) -> Poll<F::Output>
+where
+    F: Future,
+{
     future.poll(cx)
 }
 use crate::reports::Reports;
@@ -119,27 +128,31 @@ pub(crate) async fn changed(revision: u32) {
 pub(crate) async fn fault(error: ProbeError) -> ! {
     latch_fault();
     state(bridge::request().revision, RadioPhase::Fault, error).await;
-    core::future::pending().await
+    pending().await
 }
 /// Latches fatal radio visibility before reliable publication can wait for queue capacity.
 /// The caller must retain the operation/resource owners and enter the terminal fault path.
 pub(crate) fn latch_fault() { bridge::latch_radio_fault(); }
 /// Consumes core0 radio `resources`, initializes CYW and joins the permanent bus
 /// runner with host work. Never returns/cancels DMA; fatal host outcomes retain
-/// this bus owner. Boundary hooks publish progress and park only after completed
+/// this bus owner.
+///
+/// Boundary hooks publish progress and park only after completed
 /// PIO/DMA transactions. Invalid clock admission waits for watchdog recovery.
+///
+/// # Panics
+/// Starting twice would attempt to initialize the same static CYW state or host pool.
 pub(crate) async fn run(resources: Resources) -> ! {
+    /// One-time CYW protocol/ring state, retained with the permanent runner.
+    static RADIO: StaticCell<cyw43::State> = StaticCell::new();
     let power = Output::new(resources.power, Level::Low);
     let cs = Output::new(resources.cs, Level::High);
     let mut pio = embassy_rp::pio::Pio::new(resources.pio, crate::Irqs);
-    let Some(divider) = dashboard_core::ble::runtime::pio_divider(embassy_rp::clocks::clk_sys_freq()) else {
+    let system_hz = clk_sys_freq();
+    let (Some(divider), Some(bus_hz)) = (pio_divider(system_hz), radio_bus_hz(system_hz)) else {
         fault(ProbeError::Transport).await;
     };
-    defmt::info!(
-        "Probe BLE PIO divider {}; GSPI {} Hz",
-        divider,
-        dashboard_core::ble::runtime::radio_bus_hz(embassy_rp::clocks::clk_sys_freq()).unwrap()
-    );
+    defmt::info!("Probe BLE PIO divider {}; GSPI {} Hz", divider, bus_hz);
     let spi = cyw43_pio::PioSpi::new(
         &mut pio.common,
         pio.sm0,
@@ -150,8 +163,6 @@ pub(crate) async fn run(resources: Resources) -> ! {
         resources.clock,
         embassy_rp::dma::Channel::new(resources.dma, crate::Irqs),
     );
-    /// One-time CYW protocol/ring state, retained with the permanent runner.
-    static RADIO: StaticCell<cyw43::State> = StaticCell::new();
     // Neither initialization nor the DMA-owning runner may be canceled.
     let (_wifi, driver, _control, runner) = cyw43::new_with_bluetooth(
         RADIO.init_with(cyw43::State::new),
@@ -166,43 +177,42 @@ pub(crate) async fn run(resources: Resources) -> ! {
     let bus = pin!(runner.run_with_boundary(async || {
         bridge::progress(&bridge::RADIO_PROGRESS);
         BUS_IDLE.store(true, Ordering::SeqCst);
-        crate::maintenance::radio_boundary(&mut maintenance_request).await;
+        maintenance::radio_boundary(&mut maintenance_request).await;
         BUS_IDLE.store(false, Ordering::SeqCst);
     }));
     let protocol = pin!(host(driver));
-    join(bus, protocol).await;
-    unreachable!()
+    // Both owners diverge. Neither may be dropped to recover the other.
+    join(bus, protocol).await.0
 }
 /// Never returns: builds the bounded no-pairing host around `driver` and runs operation
-/// supervision forever. A stopped HCI runner records active inspection failure
+/// supervision forever.
+///
+/// A stopped HCI runner records active inspection failure
 /// and incomplete cleanup before fatal recovery; no automatic host restart.
-async fn host(driver: cyw43::bluetooth::BtDriver<'static>) -> ! {
+async fn host(driver: BtDriver<'static>) -> ! {
     /// Single host resource pool with one connection and two L2CAP channels.
     static RESOURCES: StaticCell<HostResources<DefaultPacketPool, 1, 2>> = StaticCell::new();
     /// Permanent stack/controller owner, initialized once in its final residence.
+    ///
     /// The noncancelable host never returns; borrowed runners and operations cannot
     /// outlive or reconstruct it. This replaces stack storage in the host future.
-    static STACK: StaticCell<
-        Stack<'static, ExternalController<cyw43::bluetooth::BtDriver<'static>, HOST_COMMANDS>, DefaultPacketPool>,
-    > = StaticCell::new();
-    let stack: &'static Stack<
-        'static,
-        ExternalController<cyw43::bluetooth::BtDriver<'static>, HOST_COMMANDS>,
-        DefaultPacketPool,
-    > = STACK.init_with(|| {
-        trouble_host::new(
-            ExternalController::<_, HOST_COMMANDS>::new(driver),
-            RESOURCES.init_with(HostResources::new),
-        )
-        .build()
-    });
+    static STACK: StaticCell<Stack<'static, ExternalController<BtDriver<'static>, HOST_COMMANDS>, DefaultPacketPool>> =
+        StaticCell::new();
+    let stack: &'static Stack<'static, ExternalController<BtDriver<'static>, HOST_COMMANDS>, DefaultPacketPool> = STACK
+        .init_with(|| {
+            trouble_host::new(
+                ExternalController::<_, HOST_COMMANDS>::new(driver),
+                RESOURCES.init_with(HostResources::new),
+            )
+            .build()
+        });
     let reports = Reports::new();
     let mut runner = stack.runner();
     let active_inspection = Cell::new(None);
     let outcome = {
         // Keep one runner owner across the latch and race; cleanup follows this scope.
-        let runner = pin!(runner.run_with_handler(&reports));
-        let hci = pin!(crate::session::latch_completion(runner, latch_fault));
+        let running = pin!(runner.run_with_handler(&reports));
+        let hci = pin!(latch_completion(running, latch_fault));
         let work = pin!(operations(stack, &reports, &active_inspection));
         select(hci, work).await
     };
@@ -210,7 +220,7 @@ async fn host(driver: cyw43::bluetooth::BtDriver<'static>) -> ! {
         Either::First(result) => {
             defmt::warn!("Probe HCI runner stopped: {:?}", result);
             if let Some(revision) = active_inspection.get() {
-                let reason = result.err().map(failure_reason).unwrap_or(FailureReason::Disconnected);
+                let reason = result.err().map_or(FailureReason::Disconnected, failure_reason);
                 failed(revision, InspectionFailure::new(FailureStage::ClientTask, reason)).await;
                 // A stopped host cannot acknowledge controller cleanup.
                 bridge::emit_event(Event::InspectionEnd {
@@ -228,10 +238,11 @@ async fn host(driver: cyw43::bluetooth::BtDriver<'static>) -> ! {
 }
 /// Never returns: runs latest explicit UI operations on `stack`, setting `reports` only during
 /// an acknowledged scan and tracking `active_inspection` for host-failure evidence.
-/// Startup requires ReadBdAddr within ten seconds; scan start/stop and cleanup
+///
+/// Startup requires `ReadBdAddr` within ten seconds; scan start/stop and cleanup
 /// have deadlines. Inspections run once per generation and never auto-retry.
 async fn operations(
-    stack: &Stack<'_, ExternalController<cyw43::bluetooth::BtDriver<'static>, HOST_COMMANDS>, DefaultPacketPool>,
+    stack: &Stack<'_, ExternalController<BtDriver<'static>, HOST_COMMANDS>, DefaultPacketPool>,
     reports: &Reports,
     active_inspection: &Cell<Option<u32>>,
 ) -> ! {
@@ -263,9 +274,8 @@ async fn operations(
                 // A canceled start cannot expose a stop-ack handle. Fail closed
                 // if start fails; a successful start always receives stop().await.
                 let started = with_timeout(Duration::from_secs(3), pin!(scanner.scan(&config))).await;
-                let session = match started {
-                    Ok(Ok(session)) => session,
-                    _ => fault(ProbeError::Scan).await,
+                let Ok(Ok(session)) = started else {
+                    fault(ProbeError::Scan).await;
                 };
                 reports.set_revision(Some(request.revision));
                 state(request.revision, RadioPhase::Scanning, ProbeError::None).await;
@@ -298,7 +308,7 @@ async fn operations(
                     active_inspection,
                 ));
                 // Retain the same pinned owner, with a bounded poll-call boundary.
-                core::future::poll_fn(|cx| poll_owner(inspection.as_mut(), cx)).await;
+                poll_fn(|cx| poll_owner(inspection.as_mut(), cx)).await;
                 drop(lease);
                 // Successful, canceled and failed inspections never auto-retry.
                 changed(request.revision).await;
@@ -331,7 +341,7 @@ pub(crate) fn connection_context(connection: &Connection<'_, DefaultPacketPool>)
         local_error: connection
             .local_disconnect_error()
             .map(|error| failure_reason::<()>(BleHostError::BleHost(error))),
-        disconnect_reason: connection.disconnect_reason().map(|code| code.into_inner()),
+        disconnect_reason: connection.disconnect_reason().map(Status::into_inner),
     }
 }
 /// Returns selected `peer` in the controller's little-endian address representation,
@@ -370,7 +380,7 @@ pub(crate) fn selected_config(peers: &[Address]) -> ConnectConfig<'_> {
     }
 }
 /// Returns a static bounded stage label for `error` without formatting payload data.
-fn error_label(error: ProbeError) -> &'static str {
+const fn error_label(error: ProbeError) -> &'static str {
     match error {
         ProbeError::None => "none",
         ProbeError::Scan => "scan",
@@ -384,26 +394,25 @@ fn error_label(error: ProbeError) -> &'static str {
         ProbeError::InvalidPeer => "invalid-peer",
     }
 }
-/// Returns elapsed milliseconds since monotonic `started`, saturated to u32::MAX.
+/// Returns elapsed milliseconds since monotonic `started`, saturated to `u32::MAX`.
 pub(crate) fn elapsed_ms(started: Instant) -> u32 {
-    Instant::now()
-        .duration_since(started)
-        .as_millis()
-        .min(u64::from(u32::MAX)) as u32
+    u32::try_from(Instant::now().duration_since(started).as_millis()).unwrap_or(u32::MAX)
 }
 /// Awaits `future` for three seconds and returns its value or mapped failure
-/// carrying `stage` and elapsed milliseconds. Timeout drops the supplied future;
-/// a pinned borrow leaves its owner for the caller's enclosing scope to release.
+/// carrying `stage` and elapsed milliseconds.
+///
+/// # Errors
+/// Host errors retain their reason. Timeout drops the supplied future.
+/// A pinned borrow leaves its owner for the caller's enclosing scope to release.
 /// The inspection must drop that owner and clean up the bearer before another request.
 pub(crate) async fn att<T, E>(
     stage: FailureStage,
     future: impl Future<Output = Result<T, BleHostError<E>>>,
 ) -> Result<T, InspectionFailure> {
     let started = Instant::now();
-    let result = match with_timeout(Duration::from_secs(3), future).await {
-        Ok(result) => result.map_err(failure_reason),
-        Err(_) => Err(FailureReason::Timeout),
-    };
+    let result = with_timeout(Duration::from_secs(3), future)
+        .await
+        .map_or(Err(FailureReason::Timeout), |outcome| outcome.map_err(failure_reason));
     result.map_err(|reason| {
         let mut failure = InspectionFailure::new(stage, reason);
         failure.elapsed_ms = Some(elapsed_ms(started));
@@ -412,7 +421,9 @@ pub(crate) async fn att<T, E>(
 }
 
 /// Publishes local `connection` parameters under `revision`, retaining supplied
-/// `connected_at_ms`/`connect_elapsed_ms`. `mtu_ready` controls whether ATT MTU is
+/// `connected_at_ms`/`connect_elapsed_ms`.
+///
+/// `mtu_ready` controls whether ATT MTU is
 /// available; timing fields saturate to u32 microseconds and issue no radio request.
 pub(crate) async fn link_info(
     connection: &Connection<'_, DefaultPacketPool>,
@@ -427,19 +438,21 @@ pub(crate) async fn link_info(
         item: InspectionItem::Link(LinkInfo {
             connected_at_ms,
             connect_elapsed_ms,
-            interval_us: params.conn_interval.as_micros().min(u64::from(u32::MAX)) as u32,
+            interval_us: u32::try_from(params.conn_interval.as_micros()).unwrap_or(u32::MAX),
             latency: params.peripheral_latency,
-            supervision_timeout_us: params.supervision_timeout.as_micros().min(u64::from(u32::MAX)) as u32,
+            supervision_timeout_us: u32::try_from(params.supervision_timeout.as_micros()).unwrap_or(u32::MAX),
             att_mtu: mtu_ready.then(|| connection.att_mtu()),
         }),
     })
     .await;
 }
 /// Consumes events from `connection`, rejects parameter-change requests through
-/// `stack`, and returns the first disconnect or event-operation failure. Runs
+/// `stack`, and returns the first disconnect or event-operation failure.
+///
+/// Runs
 /// during MTU startup as well as inventory; does not request pairing.
 pub(crate) async fn connection_events(
-    stack: &Stack<'_, ExternalController<cyw43::bluetooth::BtDriver<'static>, HOST_COMMANDS>, DefaultPacketPool>,
+    stack: &Stack<'_, ExternalController<BtDriver<'static>, HOST_COMMANDS>, DefaultPacketPool>,
     connection: &Connection<'_, DefaultPacketPool>,
 ) -> InspectionFailure {
     loop {
@@ -455,14 +468,46 @@ pub(crate) async fn connection_events(
                     return error;
                 }
             }
-            _ => {}
+            // Passive controller reports do not ask for a response. Keep the
+            // match exhaustive so new request variants require a policy decision.
+            ConnectionEvent::PhyUpdated { tx_phy: _, rx_phy: _ }
+            | ConnectionEvent::ConnectionParamsUpdated {
+                conn_interval: _,
+                peripheral_latency: _,
+                supervision_timeout: _,
+            }
+            | ConnectionEvent::SubratingParamsUpdated {
+                subrate_factor: _,
+                peripheral_latency: _,
+                continuation_number: _,
+                supervision_timeout: _,
+            }
+            | ConnectionEvent::DataLengthUpdated {
+                max_tx_octets: _,
+                max_tx_time: _,
+                max_rx_octets: _,
+                max_rx_time: _,
+            }
+            | ConnectionEvent::FrameSpaceUpdated {
+                frame_space: _,
+                initiator: _,
+                phys: _,
+                spacing_types: _,
+            }
+            | ConnectionEvent::ConnectionRateChanged {
+                conn_interval: _,
+                subrate_factor: _,
+                peripheral_latency: _,
+                continuation_number: _,
+                supervision_timeout: _,
+            } => {}
         }
     }
 }
 
-impl crate::inventory::ServiceRecord for ServiceHandle {
+impl ServiceRecord for ServiceHandle {
     /// Returns copied inclusive service bounds and validated UUID; unsupported
-    /// UUID bytes return InvalidValue without a new ATT operation.
+    /// UUID bytes return `InvalidValue` without a new ATT operation.
     fn snapshot(&self) -> Result<Service, FailureReason> {
         let range = self.handle_range();
         let uuid = ProbeUuid::from_wire(self.uuid().as_raw()).ok_or(FailureReason::InvalidValue)?;
@@ -473,13 +518,8 @@ impl crate::inventory::ServiceRecord for ServiceHandle {
         })
     }
 }
-impl crate::inventory::InventoryClient
-    for GattClient<
-        '_,
-        ExternalController<cyw43::bluetooth::BtDriver<'static>, HOST_COMMANDS>,
-        DefaultPacketPool,
-        SERVICE_LIMIT,
-    >
+impl InventoryClient
+    for &GattClient<'_, ExternalController<BtDriver<'static>, HOST_COMMANDS>, DefaultPacketPool, SERVICE_LIMIT>
 {
     /// Locked-client service handle retaining bounded range/UUID metadata.
     type Service = ServiceHandle;
@@ -488,7 +528,7 @@ impl crate::inventory::InventoryClient
     /// after complete discovery or a mapped host failure; failed/canceled output
     /// may retain an unpublished prefix. Inventory publishes only after success.
     async fn services(
-        &self,
+        self,
         output: &mut Vec<ServiceHandle, 24>,
     ) -> Result<(), FailureReason> {
         GattClient::services_into(self, output).await.map_err(failure_reason)
@@ -498,7 +538,7 @@ impl crate::inventory::InventoryClient
     /// invoking `callback` on ordered validated tuples. Returns callback-break
     /// Some or normal None, preserving exact bounded host failure classification.
     async fn read_by_type(
-        &self,
+        self,
         start: u16,
         end: u16,
         uuid: &Uuid,
@@ -513,7 +553,7 @@ impl crate::inventory::InventoryClient
     /// validated handle/UUID. Returns Some on callback break, None at normal end,
     /// or a mapped host error; accepted callback prefixes are not rolled back.
     async fn find_information(
-        &self,
+        self,
         start: u16,
         end: u16,
         callback: impl FnMut(u16, Uuid) -> ControlFlow<()>,
@@ -526,7 +566,7 @@ impl crate::inventory::InventoryClient
     /// Reads `handle` into `bytes`; returns copied count no greater than its
     /// capacity or mapped host failure. Locked-client blobs preserve bounded copies.
     async fn read_handle(
-        &self,
+        self,
         handle: u16,
         bytes: &mut [u8],
     ) -> Result<usize, FailureReason> {

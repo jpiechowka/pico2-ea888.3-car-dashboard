@@ -13,18 +13,25 @@
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Compile-time identity policy selects the distinct explicit utility.
 #[path = "../../firmware/ble-probe/src/tool.rs"]
-/// Actual utility policy declarations; no hardware or executor is instantiated.
-mod tool;
+pub mod tool;
 
 /// Same fixed policy supplied by the identity binary, never selected by a peer.
 const TOOL_KIND: tool::ToolKind = tool::ToolKind::NgmIdentity;
-/// Product selection must be evaluable before any runtime initialization.
-const PRODUCT: &str = tool::tool_kind().usb_product();
+#[cfg(test)]
+mod tests {
+    //! Check the fixed entrypoint policy without initializing an executor.
+    use super::tool;
+    /// Product selection must be evaluable before any runtime initialization.
+    const PRODUCT: &str = tool::tool_kind().usb_product();
 
-/// Identity inspection and USB identity cannot fall back to standard before boot.
-#[test]
-fn identity_policy_is_available_at_compile_time() {
-    assert_eq!(PRODUCT, "Pico NGM Identity Captures");
-    assert_eq!(tool::tool_kind().inspect_label(), "Inspect NGM INFO");
-    assert_eq!(tool::tool_kind() as u8, 1);
+    /// Identity inspection and USB identity cannot fall back to standard before boot.
+    ///
+    /// # Panics
+    /// Fails if the fixed image product, inspection policy or linked byte changes.
+    #[test]
+    fn identity_policy_is_available_at_compile_time() {
+        assert_eq!(PRODUCT, "Pico NGM Identity Captures");
+        assert_eq!(tool::tool_kind().inspect_label(), "Inspect NGM INFO");
+        assert_eq!(tool::tool_kind().discriminator(), 1);
+    }
 }

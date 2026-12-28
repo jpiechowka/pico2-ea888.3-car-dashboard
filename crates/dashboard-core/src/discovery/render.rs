@@ -651,6 +651,7 @@ fn packet(
 ///
 /// Bad AD lengths stop decoding after an explicit marker; raw bytes
 /// remain visible. Names are sanitized and incomplete UUID chunks are marked.
+#[inline]
 fn packet_bytes(
     title: &str,
     bytes: &[u8],
@@ -728,6 +729,7 @@ fn packet_bytes(
 ///
 /// A future observation reports age
 /// unavailable, and absent evidence never becomes a zero measurement.
+#[inline]
 fn packet_observation(
     title: &str,
     observation: Option<PacketObservation>,
@@ -754,6 +756,7 @@ fn packet_observation(
 ///
 /// Stage completion
 /// is not compatibility; acknowledged cleanup can still have abnormal termination.
+#[inline]
 fn link_details(
     link: Option<LinkInfo>,
     stages: [bool; 4],
@@ -811,6 +814,7 @@ fn link_details(
 ///
 /// Invalid standard lengths and truncated values stay
 /// explicit; readable text is sanitized and no CCCD/write is performed.
+#[inline]
 fn record_details(
     record: capture::Record<'_>,
     emit: &mut EvidenceLines<'_>,
@@ -888,6 +892,7 @@ fn record_details(
     }
 }
 /// Sends `title` and stable `reason` label plus any numeric code to `emit`.
+#[inline]
 fn reason_line(
     title: &str,
     reason: FailureReason,
@@ -901,6 +906,7 @@ fn reason_line(
 }
 /// Emits shared fields of borrowed `failure` in wire-evidence order through `emit`.
 /// Callers retain their distinct live/saved headings and connection-context policy.
+#[inline]
 fn failure_details(
     failure: &InspectionFailure,
     emit: &mut EvidenceLines<'_>,
@@ -1151,6 +1157,7 @@ fn details(
 }
 /// Sends sanitized chunks of optional `source` and its exact provenance to
 /// `emit`; cached/shortened/truncated labels remain untrusted device input.
+#[inline]
 fn name_details(
     source: Option<names::NameRef<'_>>,
     emit: &mut EvidenceLines<'_>,
@@ -1231,6 +1238,7 @@ fn fault_details(
 }
 /// Sends configured bus `hz` to `emit`, or an unavailable marker for `None`;
 /// this is retained configuration metadata, not a measured frequency.
+#[inline]
 fn radio_clock_details(
     hz: Option<u32>,
     emit: &mut EvidenceLines<'_>,
@@ -1245,6 +1253,7 @@ fn radio_clock_details(
 ///
 /// Decoded value handles remain
 /// unvalidated and its 19-byte prefix is distinguished from complete raw data.
+#[inline]
 fn rejected_details(
     rejected: Option<&RejectedDeclaration>,
     emit: &mut EvidenceLines<'_>,
@@ -1384,6 +1393,7 @@ fn saved_details(
 ///
 /// A saved 0x2902 descriptor retains its own handle 4 and its parent handle 3 in
 /// [`saved_lines_preserve_extreme_numbers_raw_values_and_capture_provenance`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/render.rs).
+#[inline]
 fn saved_gatt(
     view: &capture::CaptureView<'_>,
     emit: &mut EvidenceLines<'_>,

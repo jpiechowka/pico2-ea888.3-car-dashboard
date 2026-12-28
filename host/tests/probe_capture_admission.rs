@@ -12,430 +12,391 @@
 #![doc(test(attr(deny(warnings))))]
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Saved-slot labels must pass the same journal and full payload admission as a load.
-use dashboard_core::discovery::capture_ui::Slot;
-use dashboard_core::discovery::{capture_store as journal, *};
-use embassy_futures::block_on;
-
-/// Production capture policy layered over opaque journal storage.
 #[path = "../../firmware/ble-probe/src/capture_admission.rs"]
-mod admission;
+pub mod admission;
+#[cfg(test)]
+#[path = "probe_capture/archive_crc.rs"]
+pub mod archive_crc;
+#[cfg(test)]
+#[path = "../../crates/dashboard-config/tests/support/checks.rs"]
+pub mod checks;
+#[cfg(test)]
+#[path = "probe_capture/nor.rs"]
+pub mod nor;
+#[cfg(test)]
+mod tests {
+    //! Verify full slot decoding, label isolation and replacement policy under injected failures.
+    use dashboard_core::discovery::capture_ui::Slot;
+    use dashboard_core::discovery::{capture_store as journal, *};
+    use embassy_futures::block_on;
 
-/// In-memory four-slot NOR model with deterministic read failures and mutation accounting.
-#[derive(Clone)]
-struct Flash {
-    /// Reserved capture range, initialized erased to FF.
-    bytes: Vec<u8>,
-    /// Attempted bounded reads, including the injected failure.
-    reads: usize,
-    /// Zero-based read attempt to fail; None disables injection.
-    fail_at: Option<usize>,
-    /// Completed page programs and sector erases.
-    writes: usize,
-}
-impl Flash {
-    /// Returns erased four-slot storage with zero counters and no injected failure.
-    fn new() -> Self {
-        Self {
-            bytes: vec![255; journal::SLOT_BYTES * 4],
-            reads: 0,
-            fail_at: None,
-            writes: 0,
-        }
-    }
+    use super::admission;
+    use super::archive_crc::fix_crc;
+    use super::checks::{Checked as _, check, check_eq};
+    use super::nor::{Flash, FlashError};
 
-    /// Returns the backing index for absolute flash `offset` and byte `length`.
-    /// Panics on underflow, unrepresentable offset or range outside the reserved four-slot span.
-    fn index(
-        offset: u32,
-        length: usize,
-    ) -> usize {
-        let at = usize::try_from(offset.checked_sub(journal::FLASH_OFFSET).unwrap()).unwrap();
-        assert!(at + length <= journal::SLOT_BYTES * 4);
-        at
-    }
-}
-impl journal::Storage for Flash {
-    /// Injected storage read failure without hardware diagnostics.
-    type Error = ();
-
-    /// Reads at most one page from absolute `offset` into `bytes`, counting the attempt.
-    /// Returns Err at the configured attempt without changing output; otherwise Ok after copying.
-    /// Panics for oversized output or an address outside the modeled region.
-    async fn read(
-        &mut self,
-        offset: u32,
-        bytes: &mut [u8],
-    ) -> Result<(), ()> {
-        assert!(bytes.len() <= journal::PAGE_BYTES);
-        let at = Self::index(offset, bytes.len());
-        let fail = self.fail_at == Some(self.reads);
-        self.reads += 1;
-        if fail {
-            return Err(());
-        }
-        bytes.copy_from_slice(&self.bytes[at..at + bytes.len()]);
-        Ok(())
-    }
-
-    /// Erases one sector at absolute aligned `offset` to FF and increments writes; returns Ok.
-    /// Panics on misalignment or a range outside the modeled region.
-    async fn erase_sector(
-        &mut self,
-        offset: u32,
-    ) -> Result<(), ()> {
-        assert_eq!(offset as usize % journal::SECTOR_BYTES, 0);
-        let at = Self::index(offset, journal::SECTOR_BYTES);
-        self.bytes[at..at + journal::SECTOR_BYTES].fill(255);
-        self.writes += 1;
-        Ok(())
-    }
-
-    /// Programs `bytes` at absolute aligned `offset` by clearing NOR bits and counts success; returns Ok.
-    /// Panics on address/alignment failure or a forbidden zero-to-one bit transition; earlier bytes may change.
-    async fn program_page(
-        &mut self,
-        offset: u32,
-        bytes: &[u8; journal::PAGE_BYTES],
-    ) -> Result<(), ()> {
-        assert_eq!(offset as usize % journal::PAGE_BYTES, 0);
-        let at = Self::index(offset, bytes.len());
-        for (target, source) in self.bytes[at..at + bytes.len()].iter_mut().zip(bytes) {
-            assert_eq!(*target & source, *source);
-            *target &= source;
-        }
-        self.writes += 1;
-        Ok(())
-    }
-}
-
-/// Returns encoded selected-peer evidence for display-order `address`, address-type `random` and AD `name` bytes.
-/// Uses a fixed stock build and capture time 12 ms; panics on overlong AD length, selection or encoding failure.
-fn evidence(
-    address: [u8; 6],
-    random: bool,
-    name: &[u8],
-) -> Vec<u8> {
-    let mut probe = Probe::new();
-    let mut packet = vec![u8::try_from(name.len() + 1).unwrap(), 9];
-    packet.extend_from_slice(name);
-    probe.state_mut().catalog.observe(Advertisement::new(
-        Peer { address, random },
-        ReportKind::Connectable,
-        -50,
-        &packet,
-        10,
-    ));
-    assert!(matches!(
-        probe.input(Input::Click, 11).map(|request| request.action),
-        Some(Action::Inspect(_))
-    ));
-    let mut bytes = vec![0; journal::PAYLOAD_MAX];
-    let length = capture::encode(
-        &probe,
-        capture::BuildIdentity {
-            source_digest: [1; 32],
-            source_identity_available: true,
-            cpu_hz: 150_000_000,
-            spi_hz: 37_500_000,
-            profile: capture::BuildProfile::Stock,
-        },
-        12,
-        &mut bytes,
-    )
-    .unwrap();
-    bytes.truncate(length);
-    bytes
-}
-
-/// Returns owned capture `bytes` with version set to u16::MAX, leaving checksums unchanged.
-/// Panics for fewer than ten bytes; version rejection intentionally precedes header CRC validation.
-fn future(mut bytes: Vec<u8>) -> Vec<u8> {
-    bytes[8..10].copy_from_slice(&u16::MAX.to_le_bytes());
-    bytes
-}
-
-/// Returns capture `bytes` with zero CPU Hz and recomputed body/header CRCs.
-/// Panics on short input or if header admission/full semantic rejection differs from the intended fixture.
-fn malformed_body(mut bytes: Vec<u8>) -> Vec<u8> {
-    // CPU Hz follows the frozen 24-byte header and 32-byte source digest.
-    // A zero clock passes checksums/header admission but fails semantic decoding.
-    bytes[56..60].fill(0);
-    let crc = journal::crc32(&bytes[24..]);
-    bytes[16..20].copy_from_slice(&crc.to_le_bytes());
-    let crc = journal::crc32(&bytes[..20]);
-    bytes[20..24].copy_from_slice(&crc.to_le_bytes());
-    capture::check_header(&bytes[..24], bytes.len()).unwrap();
-    assert!(matches!(
-        capture::Decoder::new().decode(&bytes),
-        Err(capture::CaptureError::InvalidData)
-    ));
-    bytes
-}
-
-/// Directory reads reuse scratch/decoder without leaking another slot's name and perform no writes.
-#[test]
-fn directory_reuses_one_buffer_without_borrowing_identity_from_another_slot() {
-    block_on(async {
-        let mut flash = Flash::new();
-        let mut decoder = capture::Decoder::new();
-        let mut bytes = [0; journal::PAYLOAD_MAX];
-        let first = evidence([0xC0, 0x12, 0x34, 0x56, 0x78, 0x9A], true, b"NEEWER-TL21C");
-        assert_eq!(
-            admission::save(&mut flash, &mut decoder, 0, &first, false)
-                .await
-                .unwrap()
-                .generation,
-            1
-        );
-        assert_eq!(
-            journal::save_slot(&mut flash, 2, &malformed_body(evidence([2; 6], false, b"Bad")))
-                .await
-                .unwrap()
-                .generation,
-            1
-        );
-        assert_eq!(
-            admission::save(&mut flash, &mut decoder, 3, &evidence([4; 6], false, b""), false)
-                .await
-                .unwrap()
-                .generation,
-            1
-        );
-        let before = flash.bytes.clone();
-        let writes = flash.writes;
-
-        let (slot, label) = admission::directory_entry(&mut flash, &mut decoder, 0, &mut bytes)
-            .await
-            .unwrap();
-        assert_eq!(slot, Slot::Saved { generation: 1 });
-        let label = label.unwrap();
-        assert_eq!(label.name.as_slice(), b"NEEWER-TL21C");
-        assert_eq!(
-            label.peer,
-            Peer {
-                address: [0xC0, 0x12, 0x34, 0x56, 0x78, 0x9A],
-                random: true
-            }
-        );
-        assert_eq!(
-            admission::directory_entry(&mut flash, &mut decoder, 1, &mut bytes)
-                .await
-                .unwrap(),
-            (Slot::Empty, None)
-        );
-        assert!(matches!(
-            admission::directory_entry(&mut flash, &mut decoder, 2, &mut bytes).await,
-            Err(admission::Error::Corrupt)
+    /// Returns encoded selected-peer evidence for display-order `address`, address-type `random` and AD `name` bytes.
+    /// Uses a fixed stock build and capture time 12 ms.
+    ///
+    /// # Errors
+    /// Reports an overlong AD name, failed selection or rejected capture.
+    fn evidence(
+        address: [u8; 6],
+        random: bool,
+        name: &[u8],
+    ) -> Result<Vec<u8>, String> {
+        let mut probe = Probe::new();
+        let mut packet = vec![u8::try_from(name.len().checked_add(1).checked()?).checked()?, 9];
+        packet.extend_from_slice(name);
+        probe.state_mut().catalog.observe(Advertisement::new(
+            Peer { address, random },
+            ReportKind::Connectable,
+            -50,
+            &packet,
+            10,
         ));
-        let (slot, label) = admission::directory_entry(&mut flash, &mut decoder, 3, &mut bytes)
-            .await
-            .unwrap();
-        assert_eq!(slot, Slot::Saved { generation: 1 });
-        let label = label.unwrap();
-        assert_eq!(label.name.as_slice(), b"");
-        assert_eq!(
-            label.peer,
-            Peer {
-                address: [4; 6],
-                random: false
-            }
-        );
-        assert_eq!(flash.writes, writes);
-        assert_eq!(flash.bytes, before);
-    });
-}
+        check!(matches!(
+            probe.input(Input::Click, 11).map(|request| request.action),
+            Some(Action::Inspect(_))
+        ));
+        let mut bytes = vec![0; journal::PAYLOAD_MAX];
+        let length = capture::encode(
+            &probe,
+            capture::BuildIdentity {
+                source_digest: [1; 32],
+                source_identity_available: true,
+                cpu_hz: 150_000_000,
+                spi_hz: 37_500_000,
+                profile: capture::BuildProfile::Stock,
+            },
+            12,
+            &mut bytes,
+        )
+        .checked()?;
+        bytes.truncate(length);
+        Ok(bytes)
+    }
 
-/// A supported copy supplies its own label while an unknown sibling blocks overwrite in either generation order.
-#[test]
-fn label_uses_selected_supported_generation_when_a_future_sibling_blocks_replacement() {
-    block_on(async {
-        for future_first in [false, true] {
+    /// Returns owned capture `bytes` with version set to `u16::MAX`, leaving checksums unchanged.
+    /// Version rejection intentionally precedes checksum validation.
+    ///
+    /// # Errors
+    /// Reports a missing two-byte schema field.
+    fn future(mut bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+        bytes.get_mut(8..10).checked()?.copy_from_slice(&u16::MAX.to_le_bytes());
+        Ok(bytes)
+    }
+
+    /// Returns capture `bytes` with zero CPU Hz and recomputed body/header CRCs.
+    ///
+    /// # Errors
+    /// Reports short input or a mutation that fails to isolate semantic rejection.
+    fn malformed_body(mut bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+        // CPU Hz follows the frozen 24-byte header and 32-byte source digest.
+        // A zero clock passes checksums/header admission but fails semantic decoding.
+        bytes.get_mut(56..60).checked()?.fill(0);
+        fix_crc(&mut bytes)?;
+        capture::check_header(bytes.get(..24).checked()?, bytes.len()).checked()?;
+        check!(matches!(
+            capture::Decoder::new().decode(&bytes),
+            Err(capture::CaptureError::InvalidData)
+        ));
+        Ok(bytes)
+    }
+
+    /// Directory reads reuse scratch/decoder without leaking another slot's name and perform no writes.
+    ///
+    /// # Errors
+    /// Returns an error for missing identities, stale labels, changed slot states or writes during a directory scan.
+    #[test]
+    fn directory_reuses_one_buffer_without_borrowing_identity_from_another_slot() -> Result<(), String> {
+        block_on(async {
             let mut flash = Flash::new();
             let mut decoder = capture::Decoder::new();
             let mut bytes = [0; journal::PAYLOAD_MAX];
-            let supported = evidence([7; 6], true, b"Supported");
-            let unknown = future(evidence([9; 6], false, b"Must not appear"));
-            for payload in if future_first {
-                [&unknown, &supported]
-            } else {
-                [&supported, &unknown]
-            } {
-                assert_eq!(
-                    journal::save_slot(&mut flash, 1, payload).await.unwrap().payload_crc,
-                    journal::crc32(payload)
-                );
-            }
+            let first = evidence([0xC0, 0x12, 0x34, 0x56, 0x78, 0x9A], true, b"NEEWER-TL21C")?;
+            check_eq!(
+                admission::save(&mut flash, &mut decoder, 0, &first, false)
+                    .await
+                    .checked()?
+                    .generation,
+                1
+            );
+            check_eq!(
+                journal::save_slot(&mut flash, 2, &malformed_body(evidence([2; 6], false, b"Bad")?)?)
+                    .await
+                    .checked()?
+                    .generation,
+                1
+            );
+            check_eq!(
+                admission::save(&mut flash, &mut decoder, 3, &evidence([4; 6], false, b"")?, false)
+                    .await
+                    .checked()?
+                    .generation,
+                1
+            );
             let before = flash.bytes.clone();
             let writes = flash.writes;
-            let (slot, label) = admission::directory_entry(&mut flash, &mut decoder, 1, &mut bytes)
+
+            let (slot, maybe_label) = admission::directory_entry(&mut flash, &mut decoder, 0, &mut bytes)
                 .await
-                .unwrap();
-            assert_eq!(
-                slot,
-                Slot::SavedBlocked {
-                    generation: if future_first { 2 } else { 1 }
-                }
-            );
-            let label = label.unwrap();
-            assert_eq!(label.name.as_slice(), b"Supported");
-            assert_eq!(
+                .checked()?;
+            check_eq!(slot, Slot::Saved { generation: 1 });
+            let label = maybe_label.checked()?;
+            check_eq!(label.name.as_slice(), b"NEEWER-TL21C");
+            check_eq!(
                 label.peer,
                 Peer {
-                    address: [7; 6],
+                    address: [0xC0, 0x12, 0x34, 0x56, 0x78, 0x9A],
                     random: true
                 }
             );
-            assert!(matches!(
-                admission::save(&mut flash, &mut decoder, 1, &supported, true).await,
-                Err(admission::Error::Unsupported)
+            check_eq!(
+                admission::directory_entry(&mut flash, &mut decoder, 1, &mut bytes)
+                    .await
+                    .checked()?,
+                (Slot::Empty, None)
+            );
+            check!(matches!(
+                admission::directory_entry(&mut flash, &mut decoder, 2, &mut bytes).await,
+                Err(admission::Error::Corrupt)
             ));
-            assert_eq!(flash.writes, writes);
-            assert_eq!(flash.bytes, before);
-            let loaded = admission::load(&mut flash, 1, &mut bytes).await.unwrap();
-            assert_eq!(&bytes[..loaded.length as usize], &supported);
-        }
-    });
-}
+            let (unnamed_slot, unlabelled) = admission::directory_entry(&mut flash, &mut decoder, 3, &mut bytes)
+                .await
+                .checked()?;
+            check_eq!(unnamed_slot, Slot::Saved { generation: 1 });
+            let unnamed_label = unlabelled.checked()?;
+            check_eq!(unnamed_label.name.as_slice(), b"");
+            check_eq!(
+                unnamed_label.peer,
+                Peer {
+                    address: [4; 6],
+                    random: false
+                }
+            );
+            check_eq!(flash.writes, writes);
+            check_eq!(flash.bytes, before);
+            Ok(())
+        })
+    }
 
-/// Future, semantically corrupt, CRC-damaged and out-of-range slots cannot publish a stale decoder identity.
-#[test]
-fn no_label_is_published_for_future_corrupt_or_unreadable_copies() {
-    block_on(async {
-        let mut flash = Flash::new();
-        let good = evidence([1; 6], true, b"Earlier label");
-        let mut decoder = capture::Decoder::new();
-        assert_eq!(decoder.decode(&good).unwrap().metadata().peer.address, [1; 6]);
-        let mut bytes = [0; journal::PAYLOAD_MAX];
-        assert_eq!(
-            journal::save_slot(&mut flash, 0, &future(good.clone()))
-                .await
-                .unwrap()
-                .generation,
-            1
-        );
-        assert_eq!(
-            journal::save_slot(&mut flash, 1, &malformed_body(good.clone()))
-                .await
-                .unwrap()
-                .generation,
-            1
-        );
-        assert_eq!(journal::save_slot(&mut flash, 2, &good).await.unwrap().generation, 1);
-        flash.bytes[journal::SLOT_BYTES * 2 + journal::PAGE_BYTES + 30] ^= 1;
-        assert_eq!(
-            admission::directory_entry(&mut flash, &mut decoder, 0, &mut bytes)
-                .await
-                .unwrap(),
-            (Slot::Unsupported, None)
-        );
-        assert!(matches!(
-            admission::directory_entry(&mut flash, &mut decoder, 1, &mut bytes).await,
-            Err(admission::Error::Corrupt)
-        ));
-        assert_eq!(
-            admission::directory_entry(&mut flash, &mut decoder, 2, &mut bytes)
-                .await
-                .unwrap(),
-            (Slot::Corrupt, None)
-        );
-        assert!(
-            admission::directory_entry(&mut flash, &mut decoder, 4, &mut bytes)
-                .await
-                .is_err()
-        );
-    });
-}
+    /// A supported copy supplies its own label while an unknown sibling blocks overwrite in either generation order.
+    ///
+    /// # Errors
+    /// Returns an error for selection of the unknown sibling or replacement of a protected copy.
+    #[test]
+    fn label_uses_selected_supported_generation_when_a_future_sibling_blocks_replacement() -> Result<(), String> {
+        block_on(async {
+            for future_first in [false, true] {
+                let mut flash = Flash::new();
+                let mut decoder = capture::Decoder::new();
+                let mut bytes = [0; journal::PAYLOAD_MAX];
+                let supported = evidence([7; 6], true, b"Supported")?;
+                let unknown = future(evidence([9; 6], false, b"Must not appear")?)?;
+                for payload in if future_first {
+                    [&unknown, &supported]
+                } else {
+                    [&supported, &unknown]
+                } {
+                    check_eq!(
+                        journal::save_slot(&mut flash, 1, payload).await.checked()?.payload_crc,
+                        journal::crc32(payload)
+                    );
+                }
+                let before = flash.bytes.clone();
+                let writes = flash.writes;
+                let (slot, maybe_label) = admission::directory_entry(&mut flash, &mut decoder, 1, &mut bytes)
+                    .await
+                    .checked()?;
+                check_eq!(
+                    slot,
+                    Slot::SavedBlocked {
+                        generation: if future_first { 2 } else { 1 }
+                    }
+                );
+                let label = maybe_label.checked()?;
+                check_eq!(label.name.as_slice(), b"Supported");
+                check_eq!(
+                    label.peer,
+                    Peer {
+                        address: [7; 6],
+                        random: true
+                    }
+                );
+                check!(matches!(
+                    admission::save(&mut flash, &mut decoder, 1, &supported, true).await,
+                    Err(admission::Error::Unsupported)
+                ));
+                check_eq!(flash.writes, writes);
+                check_eq!(flash.bytes, before);
+                let loaded = admission::load(&mut flash, 1, &mut bytes).await.checked()?;
+                check_eq!(
+                    bytes.get(..usize::try_from(loaded.length).checked()?).checked()?,
+                    &supported
+                );
+            }
+            Ok(())
+        })
+    }
 
-/// Failure at every directory read boundary returns no identity and leaves all flash bytes/writes unchanged.
-#[test]
-fn each_directory_read_failure_returns_no_identity_and_performs_no_writes() {
-    block_on(async {
-        let mut initial = Flash::new();
-        assert_eq!(
-            journal::save_slot(&mut initial, 0, &evidence([1; 6], true, b"Older"))
-                .await
-                .unwrap()
-                .generation,
-            1
-        );
-        assert_eq!(
-            journal::save_slot(&mut initial, 0, &evidence([2; 6], false, b"Latest"))
-                .await
-                .unwrap()
-                .generation,
-            2
-        );
-        initial.reads = 0;
-        let mut counted = initial.clone();
-        let mut decoder = capture::Decoder::new();
-        let mut bytes = [0; journal::PAYLOAD_MAX];
-        let (_, label) = admission::directory_entry(&mut counted, &mut decoder, 0, &mut bytes)
-            .await
-            .unwrap();
-        assert_eq!(label.unwrap().name.as_slice(), b"Latest");
-        for cut in 0..counted.reads {
-            let mut flash = initial.clone();
-            flash.fail_at = Some(cut);
-            assert!(
+    /// Future, semantically corrupt, CRC-damaged and out-of-range slots cannot publish a stale decoder identity.
+    ///
+    /// # Errors
+    /// Returns an error for publication of stale metadata or acceptance of a broken or out-of-range slot.
+    #[test]
+    fn no_label_is_published_for_future_corrupt_or_unreadable_copies() -> Result<(), String> {
+        block_on(async {
+            let mut flash = Flash::new();
+            let good = evidence([1; 6], true, b"Earlier label")?;
+            let mut decoder = capture::Decoder::new();
+            check_eq!(decoder.decode(&good).checked()?.metadata().peer.address, [1; 6]);
+            let mut bytes = [0; journal::PAYLOAD_MAX];
+            check_eq!(
+                journal::save_slot(&mut flash, 0, &future(good.clone())?)
+                    .await
+                    .checked()?
+                    .generation,
+                1
+            );
+            check_eq!(
+                journal::save_slot(&mut flash, 1, &malformed_body(good.clone())?)
+                    .await
+                    .checked()?
+                    .generation,
+                1
+            );
+            check_eq!(journal::save_slot(&mut flash, 2, &good).await.checked()?.generation, 1);
+            *flash
+                .bytes
+                .get_mut(journal::SLOT_BYTES * 2 + journal::PAGE_BYTES + 30)
+                .checked()? ^= 1;
+            check_eq!(
                 admission::directory_entry(&mut flash, &mut decoder, 0, &mut bytes)
                     .await
-                    .is_err(),
-                "read {cut}"
+                    .checked()?,
+                (Slot::Unsupported, None)
             );
-            assert_eq!(flash.writes, initial.writes, "read {cut}");
-            assert_eq!(flash.bytes, initial.bytes, "read {cut}");
-        }
-    });
-}
+            check!(matches!(
+                admission::directory_entry(&mut flash, &mut decoder, 1, &mut bytes).await,
+                Err(admission::Error::Corrupt)
+            ));
+            check_eq!(
+                admission::directory_entry(&mut flash, &mut decoder, 2, &mut bytes)
+                    .await
+                    .checked()?,
+                (Slot::Corrupt, None)
+            );
+            check!(
+                admission::directory_entry(&mut flash, &mut decoder, 4, &mut bytes)
+                    .await
+                    .is_err()
+            );
+            Ok(())
+        })
+    }
 
-/// Identity changes only after admitted overwrite commits a newer payload; reset returns an empty unlabeled slot.
-#[test]
-fn reset_and_save_replace_identity_only_from_new_committed_payload() {
-    block_on(async {
-        let mut flash = Flash::new();
-        let mut decoder = capture::Decoder::new();
-        let mut bytes = [0; journal::PAYLOAD_MAX];
-        let old = evidence([1; 6], true, b"Old");
-        let new = evidence([2; 6], false, b"New");
-        assert_eq!(
-            admission::save(&mut flash, &mut decoder, 0, &old, false)
+    /// Failure at every directory read boundary returns no identity and leaves all flash bytes/writes unchanged.
+    ///
+    /// # Errors
+    /// Reports a successful read at an injected fault or any mutation during the failed scan.
+    #[test]
+    fn each_directory_read_failure_returns_no_identity_and_performs_no_writes() -> Result<(), String> {
+        block_on(async {
+            let mut initial = Flash::new();
+            check_eq!(
+                journal::save_slot(&mut initial, 0, &evidence([1; 6], true, b"Older")?)
+                    .await
+                    .checked()?
+                    .generation,
+                1
+            );
+            check_eq!(
+                journal::save_slot(&mut initial, 0, &evidence([2; 6], false, b"Latest")?)
+                    .await
+                    .checked()?
+                    .generation,
+                2
+            );
+            initial.calls = 0;
+            let mut counted = initial.clone();
+            let mut decoder = capture::Decoder::new();
+            let mut bytes = [0; journal::PAYLOAD_MAX];
+            let (_, label) = admission::directory_entry(&mut counted, &mut decoder, 0, &mut bytes)
                 .await
-                .unwrap()
-                .generation,
-            1
-        );
-        assert!(matches!(
-            admission::save(&mut flash, &mut decoder, 0, &new, false).await,
-            Err(admission::Error::Changed)
-        ));
-        assert_eq!(
-            admission::directory_entry(&mut flash, &mut decoder, 0, &mut bytes)
+                .checked()?;
+            check_eq!(label.checked()?.name.as_slice(), b"Latest");
+            check!(counted.calls > 0, "directory scan must read storage");
+            for cut in 0..counted.calls {
+                let mut flash = initial.clone();
+                flash.fail_at = Some(cut);
+                check!(
+                    matches!(
+                        admission::directory_entry(&mut flash, &mut decoder, 0, &mut bytes).await,
+                        Err(admission::Error::Journal(journal::Error::Storage(FlashError::Read)))
+                    ),
+                    "read {cut}"
+                );
+                check_eq!(flash.writes, initial.writes, "read {cut}");
+                check_eq!(flash.bytes, initial.bytes, "read {cut}");
+            }
+            Ok(())
+        })
+    }
+
+    /// Identity changes only after admitted overwrite commits a newer payload; reset returns an empty unlabeled slot.
+    ///
+    /// # Errors
+    /// Reports changed overwrite authorization, generation, identity or reset state.
+    #[test]
+    fn reset_and_save_replace_identity_only_from_new_committed_payload() -> Result<(), String> {
+        block_on(async {
+            let mut flash = Flash::new();
+            let mut decoder = capture::Decoder::new();
+            let mut bytes = [0; journal::PAYLOAD_MAX];
+            let old = evidence([1; 6], true, b"Old")?;
+            let new = evidence([2; 6], false, b"New")?;
+            check_eq!(
+                admission::save(&mut flash, &mut decoder, 0, &old, false)
+                    .await
+                    .checked()?
+                    .generation,
+                1
+            );
+            check!(matches!(
+                admission::save(&mut flash, &mut decoder, 0, &new, false).await,
+                Err(admission::Error::Changed)
+            ));
+            check_eq!(
+                admission::directory_entry(&mut flash, &mut decoder, 0, &mut bytes)
+                    .await
+                    .checked()?
+                    .1
+                    .checked()?
+                    .name
+                    .as_slice(),
+                b"Old"
+            );
+            check_eq!(
+                admission::save(&mut flash, &mut decoder, 0, &new, true)
+                    .await
+                    .checked()?
+                    .generation,
+                2
+            );
+            let (slot, maybe_label) = admission::directory_entry(&mut flash, &mut decoder, 0, &mut bytes)
                 .await
-                .unwrap()
-                .1
-                .unwrap()
-                .name
-                .as_slice(),
-            b"Old"
-        );
-        assert_eq!(
-            admission::save(&mut flash, &mut decoder, 0, &new, true)
-                .await
-                .unwrap()
-                .generation,
-            2
-        );
-        let (slot, label) = admission::directory_entry(&mut flash, &mut decoder, 0, &mut bytes)
-            .await
-            .unwrap();
-        assert_eq!(slot, Slot::Saved { generation: 2 });
-        assert_eq!(label.unwrap().name.as_slice(), b"New");
-        journal::reset_slot(&mut flash, 0).await.unwrap();
-        assert_eq!(
-            admission::directory_entry(&mut flash, &mut decoder, 0, &mut bytes)
-                .await
-                .unwrap(),
-            (Slot::Empty, None)
-        );
-    });
+                .checked()?;
+            check_eq!(slot, Slot::Saved { generation: 2 });
+            check_eq!(maybe_label.checked()?.name.as_slice(), b"New");
+            journal::reset_slot(&mut flash, 0).await.checked()?;
+            check_eq!(
+                admission::directory_entry(&mut flash, &mut decoder, 0, &mut bytes)
+                    .await
+                    .checked()?,
+                (Slot::Empty, None)
+            );
+            Ok(())
+        })
+    }
 }

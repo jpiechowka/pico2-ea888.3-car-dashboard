@@ -2,6 +2,7 @@
 use core::cell::Cell;
 use core::pin::pin;
 
+use cyw43::bluetooth::BtDriver;
 use dashboard_core::discovery::{
     Event,
     FailureReason,
@@ -13,11 +14,12 @@ use dashboard_core::discovery::{
     Request,
 };
 use embassy_futures::select::{Either, select};
-use embassy_time::{Duration, Instant, Timer, with_timeout};
+use embassy_time::{Duration, Instant, TimeoutError, Timer, with_timeout};
 use trouble_host::prelude::*;
 
 use crate::bridge;
 use crate::errors::failure_reason;
+use crate::inventory::inventory;
 use crate::radio::{
     HOST_COMMANDS,
     SERVICE_LIMIT,
@@ -33,19 +35,23 @@ use crate::radio::{
     selected_config,
     state,
 };
+use crate::session::inspect_with_events;
+use crate::standard_cleanup::finish_cleanup;
 
 /// Waits up to five seconds for `stack` connections to become idle, publishes
 /// terminal evidence for `revision` from optional `connection`, then clears
-/// `active_inspection`. A missed acknowledgement enters nonreturning fatal state;
+/// `active_inspection`.
+///
+/// A missed acknowledgement enters nonreturning fatal state;
 /// queued disconnect alone is not completion and cleanup never starts another peer.
 async fn cleanup(
-    stack: &Stack<'_, ExternalController<cyw43::bluetooth::BtDriver<'static>, HOST_COMMANDS>, DefaultPacketPool>,
+    stack: &Stack<'_, ExternalController<BtDriver<'static>, HOST_COMMANDS>, DefaultPacketPool>,
     revision: u32,
     connection: Option<&Connection<'_, DefaultPacketPool>>,
     active_inspection: &Cell<Option<u32>>,
 ) {
     state(revision, RadioPhase::Disconnecting, ProbeError::None).await;
-    let complete = crate::standard_cleanup::finish_cleanup(
+    let complete = finish_cleanup(
         revision,
         async {
             with_timeout(Duration::from_secs(5), async {
@@ -67,32 +73,17 @@ async fn cleanup(
     }
 }
 
-/// Publishes retained local/controller termination evidence from `connection`
-/// under `revision` before cleanup, preserving it even if later cleanup stalls.
-async fn failure_context(
-    connection: &Connection<'_, DefaultPacketPool>,
-    revision: u32,
-) {
-    bridge::emit_event(Event::FailureContext {
-        revision,
-        context: connection_context(connection),
-    })
-    .await;
-}
-
 /// Connects `central` only to selected `peer` for `request` on `stack`, with
-/// `active_inspection` retained until acknowledged cleanup. Eight-second connect
+/// `active_inspection` retained until acknowledged cleanup.
+///
+/// Eight-second connect
 /// and 30-second inventory bounds race generation change; losing futures drop
 /// before cleanup. Rejects peer mismatch and always disconnects after inventory.
 /// Valid partial results remain evidence; completion does not imply proprietary access.
 /// Only the standard binary aliases this entrypoint, even with identity features.
 pub(crate) async fn inspect_peer(
-    stack: &Stack<'_, ExternalController<cyw43::bluetooth::BtDriver<'static>, HOST_COMMANDS>, DefaultPacketPool>,
-    central: &mut Central<
-        '_,
-        ExternalController<cyw43::bluetooth::BtDriver<'static>, HOST_COMMANDS>,
-        DefaultPacketPool,
-    >,
+    stack: &Stack<'_, ExternalController<BtDriver<'static>, HOST_COMMANDS>, DefaultPacketPool>,
+    central: &mut Central<'_, ExternalController<BtDriver<'static>, HOST_COMMANDS>, DefaultPacketPool>,
     request: Request,
     peer: Peer,
     active_inspection: &Cell<Option<u32>>,
@@ -106,29 +97,21 @@ pub(crate) async fn inspect_peer(
         select(changed(request.revision), with_timeout(Duration::from_secs(8), connect)).await
     };
     // The pinned connect operation has been dropped before cleanup can wait.
-    let connection = match connected {
-        Either::First(()) => {
-            defmt::info!("probe.radio stage=connect-canceled revision={}", request.revision);
-            cleanup(stack, request.revision, None, active_inspection).await;
-            return;
-        }
-        Either::Second(Err(_)) => {
-            let mut failure = InspectionFailure::new(FailureStage::Connect, FailureReason::Timeout);
+    let Either::Second(attempt) = connected else {
+        defmt::info!("probe.radio stage=connect-canceled revision={}", request.revision);
+        cleanup(stack, request.revision, None, active_inspection).await;
+        return;
+    };
+    let connection = match connection_result(attempt) {
+        Ok(owner) => owner,
+        Err((reason, error)) => {
+            let mut failure = InspectionFailure::new(FailureStage::Connect, reason);
             failure.elapsed_ms = Some(elapsed_ms(connect_started));
             failed(request.revision, failure).await;
             cleanup(stack, request.revision, None, active_inspection).await;
-            state(request.revision, RadioPhase::Paused, ProbeError::Timeout).await;
+            state(request.revision, RadioPhase::Paused, error).await;
             return;
         }
-        Either::Second(Ok(Err(error))) => {
-            let mut failure = InspectionFailure::new(FailureStage::Connect, failure_reason(error));
-            failure.elapsed_ms = Some(elapsed_ms(connect_started));
-            failed(request.revision, failure).await;
-            cleanup(stack, request.revision, None, active_inspection).await;
-            state(request.revision, RadioPhase::Paused, ProbeError::Connect).await;
-            return;
-        }
-        Either::Second(Ok(Ok(connection))) => connection,
     };
     // Freeze link timing before any bounded event-channel publication can wait.
     let connected_at_ms = Instant::now().as_millis();
@@ -178,56 +161,80 @@ pub(crate) async fn inspect_peer(
         mtu_ready.get(),
     )
     .await;
-    match &result {
+    let outcome = match result {
+        Either::First(()) => None,
+        Either::Second(Ok(Ok(limited))) => Some(Ok(limited)),
+        Either::Second(Ok(Err(failure))) => Some(Err((failure, failure.error()))),
         Either::Second(Err(_)) => {
             let mut failure = InspectionFailure::new(FailureStage::Inspection, FailureReason::Timeout);
             failure.elapsed_ms = Some(elapsed_ms(inspection_started));
-            failed(request.revision, failure).await;
+            Some(Err((failure, ProbeError::Timeout)))
         }
-        Either::Second(Ok(Err(failure))) => failed(request.revision, *failure).await,
-        _ => {}
-    }
-    let has_failure = matches!(&result, Either::Second(Err(_)) | Either::Second(Ok(Err(_))));
-    if has_failure {
+    };
+    if let Some(Err((failure, _))) = outcome {
+        failed(request.revision, failure).await;
         // Retain local ingress evidence even if terminal cleanup later stalls.
-        failure_context(&connection, request.revision).await;
+        bridge::emit_event(Event::FailureContext {
+            revision: request.revision,
+            context: connection_context(&connection),
+        })
+        .await;
     }
     cleanup(stack, request.revision, Some(&connection), active_inspection).await;
+    publish_outcome(request.revision, outcome).await;
+}
 
-    // Cleanup publishes late ingress and HCI reason even after successful work.
-    match result {
-        Either::First(()) => {
-            defmt::info!("probe.radio stage=inspect-canceled revision={}", request.revision);
-        }
-        Either::Second(Err(_)) => state(request.revision, RadioPhase::Paused, ProbeError::Timeout).await,
-        Either::Second(Ok(Err(failure))) => state(request.revision, RadioPhase::Paused, failure.error()).await,
-        Either::Second(Ok(Ok(limited))) => {
-            bridge::emit_event(Event::Complete {
-                revision: request.revision,
-                limited,
-            })
-            .await;
-            state(
-                request.revision,
-                RadioPhase::Paused,
-                if limited {
-                    ProbeError::Capacity
-                } else {
-                    ProbeError::None
-                },
-            )
-            .await;
-        }
+/// Return the connected owner from the timed `attempt`.
+///
+/// # Errors
+/// Distinguishes a local timer expiry from the controller or host rejection.
+fn connection_result<C, E>(
+    attempt: Result<Result<C, BleHostError<E>>, TimeoutError>
+) -> Result<C, (FailureReason, ProbeError)> {
+    match attempt {
+        Ok(Ok(connection)) => Ok(connection),
+        Ok(Err(error)) => Err((failure_reason(error), ProbeError::Connect)),
+        Err(TimeoutError) => Err((FailureReason::Timeout, ProbeError::Timeout)),
     }
 }
 
+/// Publish the final `outcome` for `revision` after reliable cleanup.
+/// Cancellation has no completion event or pause transition.
+async fn publish_outcome(
+    revision: u32,
+    outcome: Option<Result<bool, (InspectionFailure, ProbeError)>>,
+) {
+    let error = match outcome {
+        None => {
+            defmt::info!("probe.radio stage=inspect-canceled revision={}", revision);
+            return;
+        }
+        Some(Err((_, error))) => error,
+        Some(Ok(limited)) => {
+            bridge::emit_event(Event::Complete { revision, limited }).await;
+            if limited {
+                ProbeError::Capacity
+            } else {
+                ProbeError::None
+            }
+        }
+    };
+    state(revision, RadioPhase::Paused, error).await;
+}
+
 /// Starts a GATT client on `stack`/`connection` while connection events remain
-/// polled, then enumerates under `revision`. `connected_at_ms`/`connect_elapsed_ms`
+/// polled, then enumerates under `revision`.
+///
+/// `connected_at_ms`/`connect_elapsed_ms`
 /// retain pre-publication timing; `mtu_ready` latches only after client startup.
+///
 /// Returns capacity-limited flag or stage failure; drops losing work before the
 /// caller requests disconnect. No pairing or proprietary values are requested.
+///
+/// # Errors
+/// Returns the first startup, inventory, client task or competing connection-event error.
 async fn inspect(
-    stack: &Stack<'_, ExternalController<cyw43::bluetooth::BtDriver<'static>, HOST_COMMANDS>, DefaultPacketPool>,
+    stack: &Stack<'_, ExternalController<BtDriver<'static>, HOST_COMMANDS>, DefaultPacketPool>,
     connection: &Connection<'_, DefaultPacketPool>,
     revision: u32,
     connected_at_ms: u64,
@@ -235,7 +242,7 @@ async fn inspect(
     mtu_ready: &Cell<bool>,
 ) -> Result<bool, InspectionFailure> {
     let mut client_slot = None;
-    crate::session::inspect_with_events(
+    inspect_with_events(
         pin!(att(
             FailureStage::Mtu,
             pin!(GattClient::<_, _, SERVICE_LIMIT>::new_into(
@@ -244,12 +251,12 @@ async fn inspect(
                 &mut client_slot
             ))
         )),
-        async |client| {
-            let client = *client;
+        async |borrowed| {
+            let client = *borrowed;
             mtu_ready.set(true);
             link_info(connection, revision, connected_at_ms, connect_elapsed_ms, true).await;
             let outcome = {
-                let work = pin!(crate::inventory::inventory(client, revision, &bridge::emit_event));
+                let work = pin!(inventory(client, revision, &bridge::emit_event));
                 let task = pin!(client.task());
                 select(work, task).await
             };
@@ -258,7 +265,7 @@ async fn inspect(
                 Either::Second(result) => {
                     Err(InspectionFailure::new(
                         FailureStage::ClientTask,
-                        result.err().map(failure_reason).unwrap_or(FailureReason::Disconnected),
+                        result.err().map_or(FailureReason::Disconnected, failure_reason),
                     ))
                 }
             }

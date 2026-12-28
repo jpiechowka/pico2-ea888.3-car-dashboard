@@ -2444,7 +2444,7 @@ fn record_body<'capture>(reader: &mut Reader<'capture>) -> Result<(u8, Reader<'c
 /// # Errors
 ///
 /// Rejects truncation, unknown tags, malformed fields or bytes left in the body.
-#[inline]
+#[inline(never)]
 fn read_record<'capture>(reader: &mut Reader<'capture>) -> Result<Record<'capture>, CaptureError> {
     let (tag, mut row) = record_body(reader)?;
     let record = match tag {

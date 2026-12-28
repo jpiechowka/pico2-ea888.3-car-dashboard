@@ -33,21 +33,21 @@ use self::identity_radio::inspect_peer as inspect_selected_peer;
 #[unsafe(link_section = ".bi_entries")]
 #[used]
 /// Read-only picotool identity/build metadata for the adapter identity image.
-static INFO: [embassy_rp::binary_info::EntryAddr; 4] = [
-    embassy_rp::binary_info::rp_program_name!(c"pico2w-ngm-identity"),
-    embassy_rp::binary_info::rp_program_description!(c"Manual NGM adapter identity trial; no ECU requests"),
-    embassy_rp::binary_info::rp_cargo_version!(),
-    embassy_rp::binary_info::rp_program_build_attribute!(),
+static INFO: [binary_info::EntryAddr; 4] = [
+    binary_info::rp_program_name!(c"pico2w-ngm-identity"),
+    binary_info::rp_program_description!(c"Manual NGM adapter identity trial; no ECU requests"),
+    binary_info::rp_cargo_version!(),
+    binary_info::rp_program_build_attribute!(),
 ];
 
 #[used]
 #[unsafe(no_mangle)]
 #[unsafe(link_section = ".probe_tool")]
 /// Linked utility discriminator: one identifies the explicit NGM identity image.
-pub static BLE_PROBE_TOOL_KIND: u8 = TOOL_KIND as u8;
+pub static BLE_PROBE_TOOL_KIND: u8 = TOOL_KIND.discriminator();
 
 #[embassy_executor::main]
 /// Starts shared owners with `spawner` and the fixed identity policy; boot scans
 /// without inspecting a peer. Returns after initialization. Shared initialization
 /// panics on ownership failure; identity transport requires explicit selected-peer input.
-async fn main(spawner: Spawner) { run(spawner).await; }
+async fn main(spawner: Spawner) { run(spawner); }
