@@ -633,7 +633,9 @@ Startup inputs must be regular files with single-line paths.
 The [cross-platform checks](docs/validation/strict-nightly-2026-12-27.md#cross-platform-image-admission)
 cover both build records, the linked benchmark marker and the snapshot
 wrapper. The [shared decoder checks](docs/validation/strict-nightly-2026-12-27.md#shared-code-and-linked-image-recheck)
-use synthetic data. They grant no additional ECU access.
+use synthetic data. They grant no additional ECU access. The [documentation
+checker review](docs/validation/strict-nightly-2026-12-27.md#checker-review)
+covers re-exports, compiled examples and the hosted rustfmt mutation check.
 
 Run `python host/scripts/verify_rust.py` from the repository root with Python
 3.11+, Git, rustup and the native build prerequisites. The complete local gate

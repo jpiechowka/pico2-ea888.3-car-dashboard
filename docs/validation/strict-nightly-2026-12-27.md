@@ -337,13 +337,11 @@ same ELF bytes and passed the practical gate again.
 
 ### Open verification issues
 
-Workspace Clippy and both rustdoc scopes still fail. The helper's 186
-executed snippets passed the individual strict checks. Its aggregate coverage
-report still treats four private glob-export source modules as public.
-Adding doctests on those private modules conflicts with
-`rustdoc::private_doc_tests`. The CLI and library documentation for the
-provenance package also have a Cargo filename collision. Some release checks
-return two possible library artifacts and require unambiguous attribution.
+Workspace Clippy and both rustdoc scopes still fail. The helper's four
+misclassified private modules were corrected in the [checker review](#checker-review).
+The CLI and library documentation for the provenance package still have a
+Cargo filename collision. Some release checks return two possible library
+artifacts and require unambiguous attribution.
 
 The [upstream PNG change](https://github.com/image-rs/image-png/pull/710)
 removes the unused direct `miniz_oxide` dependency. The released 0.18.1
@@ -465,3 +463,40 @@ reported 6,643 distinct Clippy locations and 825 missing example locations
 after grouping repeated diagnostics by package, message, lint and source spans.
 These counts cover executed configurations only. The remaining 49,485 jobs
 were unverified. No exception was granted.
+
+## Checker review
+
+The [Windows check at f2dd4600](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/actions/runs/52223737421/job/161495422715)
+failed the formatting mutation as well as the three workspace prerequisites.
+The malformed example still returned status 1. Rustfmt emitted ANSI escapes
+before both diff markers, leaving no lines starting with a literal sign.
+With `cargo fmt --all -- --check --color never` all eight terminal variations
+produced the exact expected two-line diff and control/mutation/restored exits
+0/1/0. Nine negative cases still failed, including an extra unrelated change.
+The ordinary workspace formatting commands are unchanged.
+
+A [glob import](https://doc.rust-lang.org/reference/items/use-declarations.html#glob-imports)
+exports eligible members through the public route. The previous checker
+also required doctests on the private source module, conflicting with
+[`private_doc_tests`](https://doc.rust-lang.org/nightly/rustdoc/lints.html#private_doc_tests).
+Comparing 2,098 expanded records across configuration, configuration tools
+and helper protocol retained all definitions and changed visibility on
+exactly seven private modules. All seven public import routes compiled and
+the private paths failed with E0603. Named aliases, nested modules, trait
+methods, transitive and cyclic re-exports retain their checks. All 78 malformed
+glob flags failed. The native helper protocol report now passes with 889
+items, 70 linked scenarios and 186 executed, formatted and linted examples.
+
+The generated fallible entry point previously triggered
+`clippy::absolute_paths` in its own signature. A trial trait import made an
+otherwise missing bound compile. The revised wrapper imports the formatting
+module under a deterministic name derived from the snippet and checked
+against its tokens. The missing trait and missing external macro import
+regressions fail with E0405 and E0433, respectively. A real absolute path
+still fails at the original expression. Rustdoc execution is still required.
+
+[Commit 49dfa2d8](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/commit/49dfa2d846eb063f49c66e16cc9882a015cad977)
+isolates the independently reviewed checker and regression changes.
+The previous trusted revision detects this change. Its result is separate
+from subsequent checks against the reviewed implementation. No policy,
+threshold, exclusions or workflow changed.
