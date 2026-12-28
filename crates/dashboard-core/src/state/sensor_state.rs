@@ -22,6 +22,7 @@
 //! ```
 use core::fmt;
 use core::num::NonZeroU32;
+use core::ops::Range;
 
 use super::extrema::{Extrema, valid_sample};
 use super::finite_optional::FiniteOptional;
@@ -1072,6 +1073,8 @@ impl SensorState {
     ///
     /// Compare the mean for ages up to 2 seconds against the mean for ages
     /// above 2 and up to 4 seconds, relative to the last accepted sample.
+    /// At 200 ms minimum spacing, at most 21 of the 50 stored samples can
+    /// contribute. Physical order within each sum is stable across ring wrap.
     /// Return `None` when either window is empty or the absolute difference is
     /// at most the threshold. Callers independently check the latest sample's age.
     ///
@@ -1091,18 +1094,35 @@ impl SensorState {
         let latest = self.last_sample_ms?;
         let mut recent = (0.0_f32, 0_u16);
         let mut older = (0.0_f32, 0_u16);
-        // Keep physical ring order so mean rounding stays stable across wrap.
-        for (&value, &sampled) in self.history.iter().zip(&self.history_time_ms).take(self.history_count) {
+        // No more than 21 samples fit both inclusive windows at 200 ms
+        // spacing. Visit the newest candidates in physical (not time) order
+        // so floating-point summation is unchanged even across a ring wrap.
+        let limit = usize::try_from(TREND_WINDOW_MS.strict_mul(2).strict_div(TREND_SAMPLE_PERIOD_MS))
+            .ok()?
+            .saturating_add(1)
+            .min(self.history_count);
+        let head = self.history_index;
+        let prefix = head.saturating_sub(limit)..head;
+        let suffix = self.history_count.checked_sub(limit.saturating_sub(head))?..self.history_count;
+        let segment = |range: Range<usize>| {
+            Some(
+                self.history
+                    .get(range.clone())?
+                    .iter()
+                    .zip(self.history_time_ms.get(range)?),
+            )
+        };
+        for (&value, &sampled) in segment(prefix)?.chain(segment(suffix)?) {
             let age = latest.saturating_sub(sampled);
-            let target = if age <= TREND_WINDOW_MS {
-                &mut recent
-            } else if age <= 2 * TREND_WINDOW_MS {
-                &mut older
-            } else {
+            if age <= TREND_WINDOW_MS {
+                recent.0 += value;
+                recent.1 = recent.1.strict_add(1);
                 continue;
-            };
-            target.0 += value;
-            target.1 = target.1.strict_add(1);
+            }
+            if age <= 2 * TREND_WINDOW_MS {
+                older.0 += value;
+                older.1 = older.1.strict_add(1);
+            }
         }
         if recent.1 == 0 || older.1 == 0 {
             None
@@ -1162,7 +1182,71 @@ impl fmt::Debug for SensorState {
 #[cfg(test)]
 mod tests {
     //! Recovery boundaries for rolling storage and time.
-    use super::{PeakMode, SensorState};
+    use super::{HISTORY_SIZE, PeakMode, SensorState};
+
+    /// Reference the full physical ring, independent of the fast two-slice scan.
+    /// Return the direction for `sensor` using both inclusive age boundaries.
+    ///
+    /// [`trend_windows_keep_full_scan_results_across_wrap`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/state/sensor_state.rs)
+    /// checks the first eligible pair, a full ring and every wrap position.
+    fn full_trend(sensor: &SensorState) -> Option<bool> {
+        let latest = sensor.last_sample_ms?;
+        let mut recent = 0.0_f32;
+        let mut recent_count = 0_u16;
+        let mut older = 0.0_f32;
+        let mut older_count = 0_u16;
+        for (&value, &time) in sensor
+            .history
+            .iter()
+            .zip(&sensor.history_time_ms)
+            .take(sensor.history_count)
+        {
+            match latest.checked_sub(time)? {
+                0..=2000 => {
+                    recent += value;
+                    recent_count = recent_count.strict_add(1);
+                }
+                2001..=4000 => {
+                    older += value;
+                    older_count = older_count.strict_add(1);
+                }
+                _ => {}
+            }
+        }
+        if recent_count == 0 || older_count == 0 {
+            return None;
+        }
+        let change = recent / f32::from(recent_count) - older / f32::from(older_count);
+        (change.abs() > sensor.trend_threshold).then_some(change > 0.0)
+    }
+
+    /// Check every cursor, irregular gaps, threshold rounding and a post-reset ring.
+    ///
+    /// # Panics
+    /// Fails if a valid sample is rejected or the optimized scan changes the result.
+    #[test]
+    fn trend_windows_keep_full_scan_results_across_wrap() {
+        let mut sensor = SensorState::with_trend_threshold(0.0);
+        let mut now = 0_u64;
+        for step in [200, 201, 199, 1000, 4000, 4001] {
+            sensor.reset_trend();
+            assert_eq!(sensor.get_trend(), None, "cleared ring");
+            for index in 0..HISTORY_SIZE.strict_mul(4) {
+                let value = match index.rem_euclid(5) {
+                    0 => 1_000_000.0,
+                    1 => 0.03125,
+                    2 => -1_000_000.0,
+                    3 => -0.02,
+                    _ => 0.02,
+                };
+                assert!(sensor.update_at(value, false, now), "accepted at {now}");
+                assert_eq!(sensor.get_trend(), full_trend(&sensor), "step {step} at {index}");
+                now = now.strict_add(step);
+            }
+        }
+        assert!(sensor.update_at(1.0, false, u64::MAX), "last instant");
+        assert_eq!(sensor.get_trend(), None, "no earlier observations in the window");
+    }
 
     /// A broken write cursor cannot commit part of a new measurement.
     ///
