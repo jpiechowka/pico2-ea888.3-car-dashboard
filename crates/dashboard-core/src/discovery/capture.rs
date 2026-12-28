@@ -1,7 +1,55 @@
-//! Canonical, bounded selected-peer evidence; all time values are boot-relative.
+//! Canonical, bounded selected-peer evidence. All times are boot-relative.
+//!
+//! The 24-byte header and body have separate CRCs. Only a fully decoded
+//! capture is suitable for browsing. Neither check authorizes radio traffic.
+//!
+//! # Examples
+//!
+//! ```rust
+//! use dashboard_core::discovery::capture::{CaptureError, Decoder};
+//!
+//! let mut decoder = Decoder::new();
+//! let result = decoder.decode(b"BLECAP01");
+//! assert_eq!(
+//!     result.err(),
+//!     Some(CaptureError::Truncated),
+//!     "magic alone is insufficient"
+//! );
+//! ```
+use core::fmt;
+
 use super::capture_store::{PAYLOAD_MAX, crc32};
 use super::names::{NameSource, ObservedName};
-use super::*;
+use super::{
+    Action,
+    Characteristic,
+    ConnectionFailureContext,
+    Descriptor,
+    FailureReason,
+    FailureStage,
+    FaultLatch,
+    InspectionFailure,
+    LinkInfo,
+    PacketObservation,
+    Payload,
+    Peer,
+    Probe,
+    ProbeError,
+    RadioPhase,
+    ReadResult,
+    RejectedDeclaration,
+    ReportKind,
+    ScanDiagnostics,
+    ScanErrorKind,
+    ScanFailure,
+    Service,
+    Uuid,
+    collection,
+    identity,
+    info_length_valid,
+    may_read,
+};
+use crate::ble::canyonero::validate_frame;
 use crate::health::reset::{BootEvidence, ResetRecord, ResetStage};
 
 /// Borrowed capture-v6 collection rows and compact summary, separate from GATT counts.
@@ -11,6 +59,17 @@ mod identity_codec;
 pub use self::collection_codec::TerminalRef;
 
 /// Capture producer's supported clock-profile label; rates are retained separately.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_core::discovery::capture::BuildProfile;
+/// assert_ne!(
+///     BuildProfile::Stock,
+///     BuildProfile::Expert280,
+///     "different producer profiles"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BuildProfile {
     /// Stock build profile.
@@ -19,6 +78,23 @@ pub enum BuildProfile {
     Expert280,
 }
 /// Producer-supplied build provenance; neither a runtime self-check nor measured clocks.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_core::discovery::capture::{BuildIdentity, BuildProfile};
+/// let build = BuildIdentity {
+///     source_digest: [0; 32],
+///     source_identity_available: false,
+///     cpu_hz: 150_000_000,
+///     spi_hz: 37_500_000,
+///     profile: BuildProfile::Stock,
+/// };
+/// assert!(
+///     !build.source_identity_available,
+///     "frequency does not establish provenance"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BuildIdentity {
     /// Full source-inventory digest; must be nonzero when declared available.
@@ -33,6 +109,17 @@ pub struct BuildIdentity {
     pub source_identity_available: bool,
 }
 /// Capture framing, schema or semantic-admission failure; no partially decoded view escapes.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_core::discovery::capture::{CaptureError, check_header};
+/// assert_eq!(
+///     check_header(b"BLE", 24),
+///     Err(CaptureError::Truncated),
+///     "partial magic"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CaptureError {
     /// Caller output buffer cannot hold the next bounded write.
@@ -61,6 +148,15 @@ pub enum CaptureError {
 
 impl CaptureError {
     /// Returns this unit error's exact Debug name without allocating or formatting.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::discovery::capture::CaptureError;
+    /// assert_eq!(CaptureError::NoPeer.label(), "NoPeer", "stable diagnostic");
+    /// ```
+    #[must_use = "retain the capture error label"]
+    #[inline]
     pub const fn label(self) -> &'static str {
         match self {
             Self::BufferTooSmall => "BufferTooSmall",
@@ -79,6 +175,50 @@ impl CaptureError {
 }
 
 /// Frozen legacy packet prefix with its own optional observation metadata.
+///
+/// # Examples
+///
+/// One advertisement at 10 ms was captured at 12 ms without an inspection.
+///
+/// ```rust
+/// # use dashboard_core::discovery::capture::{
+/// #     BuildIdentity,
+/// #     BuildProfile,
+/// #     CaptureError,
+/// #     PacketEvidence,
+/// #     decode,
+/// #     encode,
+/// # };
+/// # use dashboard_core::discovery::{Advertisement, Peer, Probe, ReportKind};
+/// # let build = BuildIdentity {
+/// #     source_digest: [0; 32],
+/// #     source_identity_available: false,
+/// #     cpu_hz: 150_000_000,
+/// #     spi_hz: 37_500_000,
+/// #     profile: BuildProfile::Stock,
+/// # };
+/// # let mut probe = Probe::new();
+/// # let peer = Peer {
+/// #     address: [1; 6],
+/// #     random: false,
+/// # };
+/// # probe.catalog.observe(Advertisement::new(
+/// #     peer,
+/// #     ReportKind::Connectable,
+/// #     -50,
+/// #     &[2, 1, 6],
+/// #     10,
+/// # ));
+/// # let mut output = [0; 512];
+/// # let payload = encode(&probe, build, 12, &mut output)
+/// #     .and_then(|length| output.get(..length).ok_or(CaptureError::Truncated));
+/// # let decoded = payload.and_then(decode);
+/// let observed = decoded.map(|saved| {
+///     let packet: &PacketEvidence = &saved.metadata().advertisement;
+///     packet.truncated
+/// });
+/// assert_eq!(observed, Ok(false), "three bytes fit");
+/// ```
 #[derive(Clone, Copy, Debug)]
 pub struct PacketEvidence {
     /// Zero-padded owned raw packet storage; only `len` bytes are meaningful.
@@ -92,11 +232,73 @@ pub struct PacketEvidence {
 }
 impl PacketEvidence {
     /// Returns `self`'s admitted raw packet prefix, without sanitizing text or parsing AD fields.
-    pub fn bytes(&self) -> &[u8] { &self.bytes[..usize::from(self.len)] }
+    ///
+    /// # Examples
+    ///
+    /// One advertisement at 10 ms was captured at 12 ms without an inspection.
+    ///
+    /// ```rust
+    /// # use dashboard_core::discovery::capture::{
+    /// #     BuildIdentity,
+    /// #     BuildProfile,
+    /// #     CaptureError,
+    /// #     PacketEvidence,
+    /// #     decode,
+    /// #     encode,
+    /// # };
+    /// # use dashboard_core::discovery::{Advertisement, Peer, Probe, ReportKind};
+    /// # let build = BuildIdentity {
+    /// #     source_digest: [0; 32],
+    /// #     source_identity_available: false,
+    /// #     cpu_hz: 150_000_000,
+    /// #     spi_hz: 37_500_000,
+    /// #     profile: BuildProfile::Stock,
+    /// # };
+    /// # let mut probe = Probe::new();
+    /// # let peer = Peer {
+    /// #     address: [1; 6],
+    /// #     random: false,
+    /// # };
+    /// # probe.catalog.observe(Advertisement::new(
+    /// #     peer,
+    /// #     ReportKind::Connectable,
+    /// #     -50,
+    /// #     &[2, 1, 6],
+    /// #     10,
+    /// # ));
+    /// # let mut output = [0; 512];
+    /// # let payload = encode(&probe, build, 12, &mut output)
+    /// #     .and_then(|length| output.get(..length).ok_or(CaptureError::Truncated));
+    /// # let decoded = payload.and_then(decode);
+    /// let observed =
+    ///     decoded.map(|saved| PacketEvidence::bytes(&saved.metadata().advertisement) == [2, 1, 6]);
+    /// assert_eq!(observed, Ok(true), "preserve AD flags");
+    /// ```
+    #[must_use = "inspect the admitted packet prefix"]
+    #[inline]
+    pub fn bytes(&self) -> &[u8] { self.bytes.split_at(usize::from(self.len).min(self.bytes.len())).0 }
 }
 /// Borrowed standard-read evidence with admitted declaration relationships and lossless bytes.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_core::discovery::ReadResult;
+/// use dashboard_core::discovery::capture::ValueRef;
+/// let value = ValueRef {
+///     service_start: 1,
+///     handle: 3,
+///     uuid: 0x2A01,
+///     result: ReadResult::Ok,
+///     failure: None,
+///     elapsed_ms: 5,
+///     bytes: &[0],
+///     truncated: false,
+/// };
+/// assert_eq!(value.bytes, &[0], "preserve malformed appearance evidence");
+/// ```
 #[derive(Clone, Copy, Debug)]
-pub struct ValueRef<'a> {
+pub struct ValueRef<'capture> {
     /// Owning service declaration handle.
     pub service_start: u16,
     /// Allowlisted characteristic's value handle.
@@ -110,27 +312,62 @@ pub struct ValueRef<'a> {
     /// Producer-measured read duration in milliseconds.
     pub elapsed_ms: u32,
     /// Original retained read prefix, at most 64 bytes; not necessarily UTF-8.
-    pub bytes: &'a [u8],
+    pub bytes: &'capture [u8],
     /// Read had more bytes than retained; does not make the retained prefix a complete value.
     pub truncated: bool,
 }
 impl ValueRef<'_> {
     /// Returns whether `self`'s retained byte count matches a fixed-width standard UUID.
     /// Variable-width UUIDs return true; this does not clear truncation or certify a value.
-    pub fn length_valid(&self) -> bool { info_length_valid(self.uuid, self.bytes.len()) }
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::discovery::ReadResult;
+    /// use dashboard_core::discovery::capture::ValueRef;
+    /// let value = ValueRef {
+    ///     service_start: 1,
+    ///     handle: 3,
+    ///     uuid: 0x2A01,
+    ///     result: ReadResult::Ok,
+    ///     failure: None,
+    ///     elapsed_ms: 5,
+    ///     bytes: &[0],
+    ///     truncated: false,
+    /// };
+    /// assert!(!value.length_valid(), "appearance requires two bytes");
+    /// ```
+    #[must_use = "do not confuse malformed and valid lengths"]
+    #[inline]
+    pub const fn length_valid(&self) -> bool { info_length_valid(self.uuid, self.bytes.len()) }
 }
 /// One admitted record, iterated in service/characteristic/descriptor/value group order.
+///
+/// # Examples
+///
+/// ```rust
+/// # use dashboard_core::discovery::ReadResult;
+/// # use dashboard_core::discovery::capture::ValueRef;
+/// # use dashboard_core::discovery::capture::Record;
+/// # let value = ValueRef {
+/// #     service_start: 1, handle: 3, uuid: 0x2A01,
+/// #     result: ReadResult::Ok, failure: None, elapsed_ms: 5,
+/// #     bytes: &[0], truncated: false,
+/// # };
+/// let row = Record::Value(value);
+/// assert!(matches!(row, Record::Value(raw) if raw.uuid == 0x2A01), "retain UUID");
+/// ```
 #[derive(Clone, Copy, Debug)]
-pub enum Record<'a> {
+pub enum Record<'capture> {
     /// Bounded raw engine-read evidence, never a qualified live measurement.
     Collection(
         /// Fixed-manifest identity, timing, result and borrowed raw prefix.
-        collection::RowRef<'a>,
+        collection::RowRef<'capture>,
     ),
     /// Latest terminal transport prefix, not a full wire transcript.
     CollectionEnvelope(
         /// Borrowed raw terminal prefix with explicit observed length/provenance.
-        TerminalRef<'a>,
+        TerminalRef<'capture>,
     ),
     /// Nonoverlapping primary-service range.
     Service(
@@ -150,11 +387,55 @@ pub enum Record<'a> {
     /// Standard-read outcome tied to its actual allowlisted declaration.
     Value(
         /// Borrowed raw bytes and owned read metadata.
-        ValueRef<'a>,
+        ValueRef<'capture>,
     ),
 }
 
 /// Frozen producer and selected-peer context; optional legacy fields remain unavailable.
+///
+/// # Examples
+///
+/// One advertisement at 10 ms was captured at 12 ms without an inspection.
+///
+/// ```rust
+/// # use dashboard_core::discovery::capture::{
+/// #     BuildIdentity,
+/// #     BuildProfile,
+/// #     CaptureError,
+/// #     CaptureMetadata,
+/// #     decode,
+/// #     encode,
+/// # };
+/// # use dashboard_core::discovery::{Advertisement, Peer, Probe, ReportKind};
+/// # let build = BuildIdentity {
+/// #     source_digest: [0; 32],
+/// #     source_identity_available: false,
+/// #     cpu_hz: 150_000_000,
+/// #     spi_hz: 37_500_000,
+/// #     profile: BuildProfile::Stock,
+/// # };
+/// # let mut probe = Probe::new();
+/// # let peer = Peer {
+/// #     address: [1; 6],
+/// #     random: false,
+/// # };
+/// # probe.catalog.observe(Advertisement::new(
+/// #     peer,
+/// #     ReportKind::Connectable,
+/// #     -50,
+/// #     &[2, 1, 6],
+/// #     10,
+/// # ));
+/// # let mut output = [0; 512];
+/// # let payload = encode(&probe, build, 12, &mut output)
+/// #     .and_then(|length| output.get(..length).ok_or(CaptureError::Truncated));
+/// # let decoded = payload.and_then(decode);
+/// let observed = decoded.map(|saved| {
+///     let metadata: &CaptureMetadata = saved.metadata();
+///     metadata.reports
+/// });
+/// assert_eq!(observed, Ok(1), "one observation");
+/// ```
 #[derive(Clone, Copy, Debug)]
 pub struct CaptureMetadata {
     /// Small v6 collection context; raw rows are borrowed separately, absent in v1-v5.
@@ -299,37 +580,241 @@ impl CaptureMetadata {
 }
 
 /// Fully admitted capture borrowing metadata and immutable encoded record bytes.
+///
+/// # Examples
+///
+/// One advertisement at 10 ms was captured at 12 ms without an inspection.
+///
+/// ```rust
+/// # use dashboard_core::discovery::capture::{
+/// #     BuildIdentity,
+/// #     BuildProfile,
+/// #     CaptureError,
+/// #     CaptureView,
+/// #     Decoder,
+/// #     encode,
+/// # };
+/// # use dashboard_core::discovery::{Advertisement, Peer, Probe, ReportKind};
+/// # let build = BuildIdentity {
+/// #     source_digest: [0; 32],
+/// #     source_identity_available: false,
+/// #     cpu_hz: 150_000_000,
+/// #     spi_hz: 37_500_000,
+/// #     profile: BuildProfile::Stock,
+/// # };
+/// # let mut probe = Probe::new();
+/// # let peer = Peer {
+/// #     address: [1; 6],
+/// #     random: false,
+/// # };
+/// # probe.catalog.observe(Advertisement::new(
+/// #     peer,
+/// #     ReportKind::Connectable,
+/// #     -50,
+/// #     &[2, 1, 6],
+/// #     10,
+/// # ));
+/// # let mut output = [0; 512];
+/// # let payload = encode(&probe, build, 12, &mut output)
+/// #     .and_then(|length| output.get(..length).ok_or(CaptureError::Truncated));
+/// # let mut scratch = Decoder::new();
+/// # let decoded = payload.and_then(|bytes| scratch.decode(bytes));
+/// let observed = decoded.map(|view| CaptureView::metadata(&view).reports);
+/// assert_eq!(observed, Ok(1), "one report");
+/// ```
 #[derive(Clone, Copy, Debug)]
-pub struct CaptureView<'a> {
+pub struct CaptureView<'capture> {
     /// Validated metadata owned by a decoder or host convenience owner.
-    metadata: &'a CaptureMetadata,
+    metadata: &'capture CaptureMetadata,
     /// Fully parsed record stream borrowing original capture bytes.
-    records: &'a [u8],
+    records: &'capture [u8],
     /// Record counts in service/characteristic/descriptor/value order.
     counts: [u16; 4],
 }
-impl<'a> CaptureView<'a> {
+impl<'capture> CaptureView<'capture> {
     /// Returns `self`'s admitted frozen metadata by reference.
-    pub fn metadata(&self) -> &CaptureMetadata { self.metadata }
+    ///
+    /// # Examples
+    ///
+    /// One advertisement at 10 ms was captured at 12 ms without an inspection.
+    ///
+    /// ```rust
+    /// # use dashboard_core::discovery::capture::{
+    /// #     BuildIdentity,
+    /// #     BuildProfile,
+    /// #     CaptureError,
+    /// #     CaptureView,
+    /// #     Decoder,
+    /// #     encode,
+    /// # };
+    /// # use dashboard_core::discovery::{Advertisement, Peer, Probe, ReportKind};
+    /// # let build = BuildIdentity {
+    /// #     source_digest: [0; 32],
+    /// #     source_identity_available: false,
+    /// #     cpu_hz: 150_000_000,
+    /// #     spi_hz: 37_500_000,
+    /// #     profile: BuildProfile::Stock,
+    /// # };
+    /// # let mut probe = Probe::new();
+    /// # let peer = Peer {
+    /// #     address: [1; 6],
+    /// #     random: false,
+    /// # };
+    /// # probe.catalog.observe(Advertisement::new(
+    /// #     peer,
+    /// #     ReportKind::Connectable,
+    /// #     -50,
+    /// #     &[2, 1, 6],
+    /// #     10,
+    /// # ));
+    /// # let mut output = [0; 512];
+    /// # let payload = encode(&probe, build, 12, &mut output)
+    /// #     .and_then(|length| output.get(..length).ok_or(CaptureError::Truncated));
+    /// # let mut scratch = Decoder::new();
+    /// # let decoded = payload.and_then(|bytes| scratch.decode(bytes));
+    /// let observed = decoded.map(|view| CaptureView::metadata(&view).last_seen_ms);
+    /// assert_eq!(observed, Ok(10), "report timestamp");
+    /// ```
+    #[must_use = "read the borrowed metadata"]
+    #[inline]
+    pub const fn metadata(&self) -> &CaptureMetadata { self.metadata }
 
     /// Returns `self`'s service/characteristic/descriptor/value counts, bounded by 24/64/128/16.
-    pub fn counts(&self) -> [u16; 4] { self.counts }
+    ///
+    /// # Examples
+    ///
+    /// One advertisement at 10 ms was captured at 12 ms without an inspection.
+    ///
+    /// ```rust
+    /// # use dashboard_core::discovery::capture::{
+    /// #     BuildIdentity,
+    /// #     BuildProfile,
+    /// #     CaptureError,
+    /// #     CaptureView,
+    /// #     Decoder,
+    /// #     encode,
+    /// # };
+    /// # use dashboard_core::discovery::{Advertisement, Peer, Probe, ReportKind};
+    /// # let build = BuildIdentity {
+    /// #     source_digest: [0; 32],
+    /// #     source_identity_available: false,
+    /// #     cpu_hz: 150_000_000,
+    /// #     spi_hz: 37_500_000,
+    /// #     profile: BuildProfile::Stock,
+    /// # };
+    /// # let mut probe = Probe::new();
+    /// # let peer = Peer {
+    /// #     address: [1; 6],
+    /// #     random: false,
+    /// # };
+    /// # probe.catalog.observe(Advertisement::new(
+    /// #     peer,
+    /// #     ReportKind::Connectable,
+    /// #     -50,
+    /// #     &[2, 1, 6],
+    /// #     10,
+    /// # ));
+    /// # let mut output = [0; 512];
+    /// # let payload = encode(&probe, build, 12, &mut output)
+    /// #     .and_then(|length| output.get(..length).ok_or(CaptureError::Truncated));
+    /// # let mut scratch = Decoder::new();
+    /// # let decoded = payload.and_then(|bytes| scratch.decode(bytes));
+    /// let observed = decoded.map(|view| CaptureView::counts(&view));
+    /// assert_eq!(observed, Ok([0; 4]), "no GATT rows");
+    /// ```
+    #[must_use = "inspect the bounded record counts"]
+    #[inline]
+    pub const fn counts(&self) -> [u16; 4] { self.counts }
 
     /// Returns a fresh zero-allocation iterator over `self`'s already admitted record stream.
-    pub fn records(&self) -> Records<'a> { Records { bytes: self.records } }
+    ///
+    /// # Examples
+    ///
+    /// One advertisement at 10 ms was captured at 12 ms without an inspection.
+    ///
+    /// ```rust
+    /// # use dashboard_core::discovery::capture::{
+    /// #     BuildIdentity,
+    /// #     BuildProfile,
+    /// #     CaptureError,
+    /// #     CaptureView,
+    /// #     Decoder,
+    /// #     encode,
+    /// # };
+    /// # use dashboard_core::discovery::{Advertisement, Peer, Probe, ReportKind};
+    /// # let build = BuildIdentity {
+    /// #     source_digest: [0; 32],
+    /// #     source_identity_available: false,
+    /// #     cpu_hz: 150_000_000,
+    /// #     spi_hz: 37_500_000,
+    /// #     profile: BuildProfile::Stock,
+    /// # };
+    /// # let mut probe = Probe::new();
+    /// # let peer = Peer {
+    /// #     address: [1; 6],
+    /// #     random: false,
+    /// # };
+    /// # probe.catalog.observe(Advertisement::new(
+    /// #     peer,
+    /// #     ReportKind::Connectable,
+    /// #     -50,
+    /// #     &[2, 1, 6],
+    /// #     10,
+    /// # ));
+    /// # let mut output = [0; 512];
+    /// # let payload = encode(&probe, build, 12, &mut output)
+    /// #     .and_then(|length| output.get(..length).ok_or(CaptureError::Truncated));
+    /// # let mut scratch = Decoder::new();
+    /// # let decoded = payload.and_then(|bytes| scratch.decode(bytes));
+    /// let observed = decoded.map(|view| CaptureView::records(&view).count());
+    /// assert_eq!(observed, Ok(0), "no inspection");
+    /// ```
+    #[must_use = "consume the admitted records"]
+    #[inline]
+    pub const fn records(&self) -> Records<'capture> { Records { bytes: self.records } }
 }
 /// Reusable parsing storage. Contains no references into a capture buffer.
 /// A returned view borrows this decoder, preventing another decode while in use.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_core::discovery::capture::{CaptureError, Decoder};
+/// let mut decoder = Decoder::new();
+/// assert_eq!(
+///     decoder.decode(b"BADMAGIC").err(),
+///     Some(CaptureError::Magic),
+///     "wrong capture"
+/// );
+/// ```
 pub struct Decoder {
     /// Reused parsing destination; partial failed parses cannot escape through a view.
     metadata: CaptureMetadata,
 }
 impl Default for Decoder {
     /// Returns reusable decoder storage without any admitted capture.
+    ///
+    /// Fresh storage reports its size without exposing scratch fields.
+    /// See [`scratch_debug_omits_payloads`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+    #[inline]
     fn default() -> Self { Self::new() }
 }
 impl Decoder {
     /// Returns reusable decoder storage initialized with private invalid metadata.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::discovery::capture::{CaptureError, Decoder};
+    /// let mut decoder = Decoder::new();
+    /// assert_eq!(
+    ///     decoder.decode(&[]).err(),
+    ///     Some(CaptureError::Truncated),
+    ///     "no stale capture"
+    /// );
+    /// ```
+    #[must_use = "retain this scratch space for reuse"]
+    #[inline]
     pub const fn new() -> Self {
         Self {
             metadata: CaptureMetadata::EMPTY,
@@ -340,18 +825,62 @@ impl Decoder {
     /// CRC, field, count, metadata and record-relationship checks. Supports schema 1..=6;
     /// legacy absent fields are cleared on every reuse. Errors leave unpublished partial
     /// metadata in `self`, so no previous view survives this mutable call.
-    pub fn decode<'a>(
-        &'a mut self,
-        bytes: &'a [u8],
-    ) -> Result<CaptureView<'a>, CaptureError> {
+    ///
+    /// # Errors
+    ///
+    /// Rejects oversized, truncated, corrupt, unsupported or inconsistent captures.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::discovery::capture::{CaptureError, Decoder};
+    /// let mut decoder = Decoder::new();
+    /// assert!(
+    ///     matches!(decoder.decode(&[]), Err(CaptureError::Truncated)),
+    ///     "empty input"
+    /// );
+    /// ```
+    #[inline]
+    pub fn decode<'capture>(
+        &'capture mut self,
+        bytes: &'capture [u8],
+    ) -> Result<CaptureView<'capture>, CaptureError> {
         decode_into(&mut self.metadata, bytes)
     }
 
     /// Encodes selected-peer `probe` with producer `build` at boot-relative `captured_at_ms`
     /// milliseconds into `output`, then validates by decoding with `self`'s reusable storage.
-    /// Returns the admitted v5/v6 byte count, at most8192; output tail is unchanged.
+    /// Returns the admitted v5/v6 byte count, at most 8192; output tail is unchanged.
     /// Errors leave a partial or fully encoded but untrusted prefix. Performs no allocation,
     /// radio or storage I/O and never turns incomplete evidence into complete evidence.
+    ///
+    /// # Errors
+    ///
+    /// Missing peers, invalid state, space limits and failed readback leave the output untrusted.
+    ///
+    /// # Examples
+    ///
+    /// Even an empty catalogue needs space for the envelope before peer validation.
+    ///
+    /// ```rust
+    /// # use dashboard_core::discovery::Probe;
+    /// # use dashboard_core::discovery::capture::{BuildIdentity, BuildProfile, CaptureError, Decoder};
+    /// # let build = BuildIdentity {
+    /// #     source_digest: [0; 32],
+    /// #     source_identity_available: false,
+    /// #     cpu_hz: 150_000_000,
+    /// #     spi_hz: 37_500_000,
+    /// #     profile: BuildProfile::Stock,
+    /// # };
+    /// # let probe = Probe::new();
+    /// let mut decoder = Decoder::new();
+    /// assert_eq!(
+    ///     decoder.encode(&probe, build, 0, &mut []),
+    ///     Err(CaptureError::BufferTooSmall),
+    ///     "no header space"
+    /// );
+    /// ```
+    #[inline]
     pub fn encode(
         &mut self,
         probe: &Probe,
@@ -359,28 +888,112 @@ impl Decoder {
         captured_at_ms: u64,
         output: &mut [u8],
     ) -> Result<usize, CaptureError> {
-        let n = encode_bytes(probe, build, captured_at_ms, output)?;
-        let view = self.decode(output.get(..n).ok_or(CaptureError::BufferTooSmall)?)?;
+        let length = encode_bytes(probe, build, captured_at_ms, output)?;
+        let view = self.decode(output.get(..length).ok_or(CaptureError::BufferTooSmall)?)?;
         if view.metadata().captured_at_ms != captured_at_ms {
             return Err(CaptureError::InvalidState);
         }
-        Ok(n)
+        Ok(length)
     }
 }
 
 /// Convenience owner for host callers. Firmware uses a reusable Decoder instead.
+///
+/// # Examples
+///
+/// One advertisement at 10 ms was captured at 12 ms without an inspection.
+///
+/// ```rust
+/// # use dashboard_core::discovery::capture::{
+/// #     BuildIdentity,
+/// #     BuildProfile,
+/// #     CaptureError,
+/// #     DecodedCapture,
+/// #     decode,
+/// #     encode,
+/// # };
+/// # use dashboard_core::discovery::{Advertisement, Peer, Probe, ReportKind};
+/// # let build = BuildIdentity {
+/// #     source_digest: [0; 32],
+/// #     source_identity_available: false,
+/// #     cpu_hz: 150_000_000,
+/// #     spi_hz: 37_500_000,
+/// #     profile: BuildProfile::Stock,
+/// # };
+/// # let mut probe = Probe::new();
+/// # let peer = Peer {
+/// #     address: [1; 6],
+/// #     random: false,
+/// # };
+/// # probe.catalog.observe(Advertisement::new(
+/// #     peer,
+/// #     ReportKind::Connectable,
+/// #     -50,
+/// #     &[2, 1, 6],
+/// #     10,
+/// # ));
+/// # let mut output = [0; 512];
+/// # let payload = encode(&probe, build, 12, &mut output)
+/// #     .and_then(|length| output.get(..length).ok_or(CaptureError::Truncated));
+/// # let decoded = payload.and_then(decode);
+/// let observed = decoded.map(|saved| DecodedCapture::metadata(&saved).captured_at_ms);
+/// assert_eq!(observed, Ok(12), "frozen capture time");
+/// ```
 #[derive(Debug)]
-pub struct DecodedCapture<'a> {
+pub struct DecodedCapture<'capture> {
     /// Independently owned admitted metadata, avoiding a decoder lifetime on host callers.
     metadata: CaptureMetadata,
     /// Admitted encoded records borrowing the input payload.
-    records: &'a [u8],
+    records: &'capture [u8],
     /// Service/characteristic/descriptor/value counts.
     counts: [u16; 4],
 }
-impl<'a> DecodedCapture<'a> {
+impl<'capture> DecodedCapture<'capture> {
     /// Returns a lightweight admitted view borrowing `self`'s metadata and input records.
-    pub fn view(&self) -> CaptureView<'_> {
+    ///
+    /// # Examples
+    ///
+    /// One advertisement at 10 ms was captured at 12 ms without an inspection.
+    ///
+    /// ```rust
+    /// # use dashboard_core::discovery::capture::{
+    /// #     BuildIdentity,
+    /// #     BuildProfile,
+    /// #     CaptureError,
+    /// #     DecodedCapture,
+    /// #     decode,
+    /// #     encode,
+    /// # };
+    /// # use dashboard_core::discovery::{Advertisement, Peer, Probe, ReportKind};
+    /// # let build = BuildIdentity {
+    /// #     source_digest: [0; 32],
+    /// #     source_identity_available: false,
+    /// #     cpu_hz: 150_000_000,
+    /// #     spi_hz: 37_500_000,
+    /// #     profile: BuildProfile::Stock,
+    /// # };
+    /// # let mut probe = Probe::new();
+    /// # let peer = Peer {
+    /// #     address: [1; 6],
+    /// #     random: false,
+    /// # };
+    /// # probe.catalog.observe(Advertisement::new(
+    /// #     peer,
+    /// #     ReportKind::Connectable,
+    /// #     -50,
+    /// #     &[2, 1, 6],
+    /// #     10,
+    /// # ));
+    /// # let mut output = [0; 512];
+    /// # let payload = encode(&probe, build, 12, &mut output)
+    /// #     .and_then(|length| output.get(..length).ok_or(CaptureError::Truncated));
+    /// # let decoded = payload.and_then(decode);
+    /// let observed = decoded.map(|saved| DecodedCapture::view(&saved).metadata().captured_at_ms);
+    /// assert_eq!(observed, Ok(12), "same frozen time");
+    /// ```
+    #[must_use = "use the admitted capture view"]
+    #[inline]
+    pub const fn view(&self) -> CaptureView<'_> {
         CaptureView {
             metadata: &self.metadata,
             records: self.records,
@@ -389,34 +1002,211 @@ impl<'a> DecodedCapture<'a> {
     }
 
     /// Returns `self`'s owned frozen metadata by reference.
-    pub fn metadata(&self) -> &CaptureMetadata { &self.metadata }
+    ///
+    /// # Examples
+    ///
+    /// One advertisement at 10 ms was captured at 12 ms without an inspection.
+    ///
+    /// ```rust
+    /// # use dashboard_core::discovery::capture::{
+    /// #     BuildIdentity,
+    /// #     BuildProfile,
+    /// #     CaptureError,
+    /// #     DecodedCapture,
+    /// #     decode,
+    /// #     encode,
+    /// # };
+    /// # use dashboard_core::discovery::{Advertisement, Peer, Probe, ReportKind};
+    /// # let build = BuildIdentity {
+    /// #     source_digest: [0; 32],
+    /// #     source_identity_available: false,
+    /// #     cpu_hz: 150_000_000,
+    /// #     spi_hz: 37_500_000,
+    /// #     profile: BuildProfile::Stock,
+    /// # };
+    /// # let mut probe = Probe::new();
+    /// # let peer = Peer {
+    /// #     address: [1; 6],
+    /// #     random: false,
+    /// # };
+    /// # probe.catalog.observe(Advertisement::new(
+    /// #     peer,
+    /// #     ReportKind::Connectable,
+    /// #     -50,
+    /// #     &[2, 1, 6],
+    /// #     10,
+    /// # ));
+    /// # let mut output = [0; 512];
+    /// # let payload = encode(&probe, build, 12, &mut output)
+    /// #     .and_then(|length| output.get(..length).ok_or(CaptureError::Truncated));
+    /// # let decoded = payload.and_then(decode);
+    /// let observed = decoded.map(|saved| DecodedCapture::metadata(&saved).captured_at_ms);
+    /// assert_eq!(observed, Ok(12), "capture timestamp");
+    /// ```
+    #[must_use = "read the admitted metadata"]
+    #[inline]
+    pub const fn metadata(&self) -> &CaptureMetadata { &self.metadata }
 
     /// Returns a fresh iterator over `self`'s admitted records, borrowing original input bytes.
-    pub fn records(&self) -> Records<'a> { Records { bytes: self.records } }
+    ///
+    /// # Examples
+    ///
+    /// One advertisement at 10 ms was captured at 12 ms without an inspection.
+    ///
+    /// ```rust
+    /// # use dashboard_core::discovery::capture::{
+    /// #     BuildIdentity,
+    /// #     BuildProfile,
+    /// #     CaptureError,
+    /// #     DecodedCapture,
+    /// #     decode,
+    /// #     encode,
+    /// # };
+    /// # use dashboard_core::discovery::{Advertisement, Peer, Probe, ReportKind};
+    /// # let build = BuildIdentity {
+    /// #     source_digest: [0; 32],
+    /// #     source_identity_available: false,
+    /// #     cpu_hz: 150_000_000,
+    /// #     spi_hz: 37_500_000,
+    /// #     profile: BuildProfile::Stock,
+    /// # };
+    /// # let mut probe = Probe::new();
+    /// # let peer = Peer {
+    /// #     address: [1; 6],
+    /// #     random: false,
+    /// # };
+    /// # probe.catalog.observe(Advertisement::new(
+    /// #     peer,
+    /// #     ReportKind::Connectable,
+    /// #     -50,
+    /// #     &[2, 1, 6],
+    /// #     10,
+    /// # ));
+    /// # let mut output = [0; 512];
+    /// # let payload = encode(&probe, build, 12, &mut output)
+    /// #     .and_then(|length| output.get(..length).ok_or(CaptureError::Truncated));
+    /// # let decoded = payload.and_then(decode);
+    /// let observed = decoded.map(|saved| DecodedCapture::records(&saved).next().is_none());
+    /// assert_eq!(observed, Ok(true), "empty inventory");
+    /// ```
+    #[must_use = "consume the borrowed records"]
+    #[inline]
+    pub const fn records(&self) -> Records<'capture> { Records { bytes: self.records } }
 
     /// Returns `self`'s bounded service/characteristic/descriptor/value counts.
-    pub fn counts(&self) -> [u16; 4] { self.counts }
+    ///
+    /// # Examples
+    ///
+    /// One advertisement at 10 ms was captured at 12 ms without an inspection.
+    ///
+    /// ```rust
+    /// # use dashboard_core::discovery::capture::{
+    /// #     BuildIdentity,
+    /// #     BuildProfile,
+    /// #     CaptureError,
+    /// #     DecodedCapture,
+    /// #     decode,
+    /// #     encode,
+    /// # };
+    /// # use dashboard_core::discovery::{Advertisement, Peer, Probe, ReportKind};
+    /// # let build = BuildIdentity {
+    /// #     source_digest: [0; 32],
+    /// #     source_identity_available: false,
+    /// #     cpu_hz: 150_000_000,
+    /// #     spi_hz: 37_500_000,
+    /// #     profile: BuildProfile::Stock,
+    /// # };
+    /// # let mut probe = Probe::new();
+    /// # let peer = Peer {
+    /// #     address: [1; 6],
+    /// #     random: false,
+    /// # };
+    /// # probe.catalog.observe(Advertisement::new(
+    /// #     peer,
+    /// #     ReportKind::Connectable,
+    /// #     -50,
+    /// #     &[2, 1, 6],
+    /// #     10,
+    /// # ));
+    /// # let mut output = [0; 512];
+    /// # let payload = encode(&probe, build, 12, &mut output)
+    /// #     .and_then(|length| output.get(..length).ok_or(CaptureError::Truncated));
+    /// # let decoded = payload.and_then(decode);
+    /// let observed = decoded.map(|saved| DecodedCapture::counts(&saved));
+    /// assert_eq!(observed, Ok([0; 4]), "no discovered attributes");
+    /// ```
+    #[must_use = "inspect the admitted counts"]
+    #[inline]
+    pub const fn counts(&self) -> [u16; 4] { self.counts }
 }
 
 /// Zero-allocation iterator constructed only over already-admitted immutable record bytes.
-pub struct Records<'a> {
+///
+/// # Examples
+///
+/// One advertisement at 10 ms was captured at 12 ms without an inspection.
+///
+/// ```rust
+/// # use dashboard_core::discovery::capture::{
+/// #     BuildIdentity,
+/// #     BuildProfile,
+/// #     CaptureError,
+/// #     Records,
+/// #     decode,
+/// #     encode,
+/// # };
+/// # use dashboard_core::discovery::{Advertisement, Peer, Probe, ReportKind};
+/// # let build = BuildIdentity {
+/// #     source_digest: [0; 32],
+/// #     source_identity_available: false,
+/// #     cpu_hz: 150_000_000,
+/// #     spi_hz: 37_500_000,
+/// #     profile: BuildProfile::Stock,
+/// # };
+/// # let mut probe = Probe::new();
+/// # let peer = Peer {
+/// #     address: [1; 6],
+/// #     random: false,
+/// # };
+/// # probe.catalog.observe(Advertisement::new(
+/// #     peer,
+/// #     ReportKind::Connectable,
+/// #     -50,
+/// #     &[2, 1, 6],
+/// #     10,
+/// # ));
+/// # let mut output = [0; 512];
+/// # let payload = encode(&probe, build, 12, &mut output)
+/// #     .and_then(|length| output.get(..length).ok_or(CaptureError::Truncated));
+/// # let decoded = payload.and_then(decode);
+/// let observed = decoded.map(|saved| {
+///     let records: Records<'_> = saved.records();
+///     records.count()
+/// });
+/// assert_eq!(observed, Ok(0), "no GATT discovery");
+/// ```
+pub struct Records<'capture> {
     /// Remaining encoded suffix; successful iteration consumes one complete record.
-    bytes: &'a [u8],
+    bytes: &'capture [u8],
 }
-impl<'a> Iterator for Records<'a> {
+impl<'capture> Iterator for Records<'capture> {
     /// Admitted declaration or borrowed standard-read evidence.
-    type Item = Record<'a>;
+    type Item = Record<'capture>;
 
     /// Consumes and returns `self`'s next admitted record, or `None` at stream end.
     /// Defensive parse failure also returns `None`; public constructors validate the
     /// entire immutable stream first, so no partial parse is exposed as evidence.
+    ///
+    /// The iterator yields both duplicated service records for rejection.
+    /// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         if self.bytes.is_empty() {
             return None;
         }
-        let mut r = Reader { bytes: self.bytes };
-        let record = read_record(&mut r).ok()?;
-        self.bytes = r.bytes;
+        let mut reader = Reader { bytes: self.bytes };
+        let record = read_record(&mut reader).ok()?;
+        self.bytes = reader.bytes;
         Some(record)
     }
 }
@@ -429,9 +1219,9 @@ const HEADER: usize = 24;
 pub const HEADER_BYTES: usize = HEADER;
 
 /// Checked writer into caller-owned output, bounded by both slice size and payload maximum.
-struct Writer<'a> {
+struct Writer<'capture> {
     /// Mutable caller storage; errors may leave an already written prefix.
-    bytes: &'a mut [u8],
+    bytes: &'capture mut [u8],
     /// Next write offset, always no greater than admitted output capacity.
     pos: usize,
     /// Dry-run mode executes identical serializers and bounds without touching output storage.
@@ -439,8 +1229,15 @@ struct Writer<'a> {
 }
 impl Writer<'_> {
     /// Appends `data` to `self`, returning unit; checked overflow/payload limit returns
-    /// TooLarge and insufficient caller space returns BufferTooSmall, without advancing
+    /// `TooLarge` and insufficient caller space returns `BufferTooSmall`, without advancing
     /// or partially applying this individual write.
+    ///
+    /// The 31-byte buffer rejects a 32nd byte without advancing.
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+    ///
+    /// # Errors
+    ///
+    /// Fails on offset overflow, insufficient output or a payload above 8192 bytes.
     fn bytes(
         &mut self,
         data: &[u8],
@@ -459,101 +1256,176 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// Appends raw octet `v` to `self`; returns unit or the bounded-write error without this byte.
+    /// Appends raw octet `value` to `self`; returns unit or the bounded-write error without this byte.
+    ///
+    /// The record tag occupies exactly one octet with value four.
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+    ///
+    /// # Errors
+    ///
+    /// Fails when one more octet would exceed the payload or destination.
     fn u8(
         &mut self,
-        v: u8,
+        value: u8,
     ) -> Result<(), CaptureError> {
-        self.bytes(&[v])
+        self.bytes(&[value])
     }
 
-    /// Appends `v` as canonical 0/1 to `self`; returns unit or the bounded-write error.
+    /// Appends `value` as canonical 0/1 to `self`; returns unit or the bounded-write error.
+    ///
+    /// The optional octet uses one for present and zero for absent.
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+    ///
+    /// # Errors
+    ///
+    /// Fails if the flag would exceed the payload or destination.
     fn bool(
         &mut self,
-        v: bool,
+        value: bool,
     ) -> Result<(), CaptureError> {
-        self.u8(u8::from(v))
+        self.u8(u8::from(value))
     }
 
-    /// Appends `v` as two little-endian bytes to `self`; returns unit or a bounded-write error.
+    /// Appends `value` as two little-endian bytes to `self`; returns unit or a bounded-write error.
+    ///
+    /// The 28-byte record body has length bytes 28 and zero.
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+    ///
+    /// # Errors
+    ///
+    /// Requires two bytes within both the payload and destination.
     fn u16(
         &mut self,
-        v: u16,
+        value: u16,
     ) -> Result<(), CaptureError> {
-        self.bytes(&v.to_le_bytes())
+        self.bytes(&value.to_le_bytes())
     }
 
-    /// Appends `v` as four little-endian bytes to `self`; returns unit or a bounded-write error.
+    /// Appends `value` as four little-endian bytes to `self`; returns unit or a bounded-write error.
+    ///
+    /// The low byte of `0x1234_5678` is stored first.
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+    ///
+    /// # Errors
+    ///
+    /// Requires four bytes within both the payload and destination.
     fn u32(
         &mut self,
-        v: u32,
+        value: u32,
     ) -> Result<(), CaptureError> {
-        self.bytes(&v.to_le_bytes())
+        self.bytes(&value.to_le_bytes())
     }
 
-    /// Appends `v` as eight little-endian bytes to `self`; returns unit or a bounded-write error.
+    /// Appends `value` as eight little-endian bytes to `self`; returns unit or a bounded-write error.
+    ///
+    /// The eight distinct timestamp bytes decode in little-endian order.
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+    ///
+    /// # Errors
+    ///
+    /// Requires eight bytes within both the payload and destination.
     fn u64(
         &mut self,
-        v: u64,
+        value: u64,
     ) -> Result<(), CaptureError> {
-        self.bytes(&v.to_le_bytes())
+        self.bytes(&value.to_le_bytes())
     }
 
-    /// Appends presence plus optional octet `v` to `self`; returns unit or a write error.
+    /// Appends presence plus optional octet `value` to `self`; returns unit or a write error.
     /// Failure after presence may leave an incomplete optional field.
+    ///
+    /// The present octet 0xAB and absent octet remain distinct.
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+    ///
+    /// # Errors
+    ///
+    /// Lack of space can leave only the presence flag written.
     fn opt_u8(
         &mut self,
-        v: Option<u8>,
+        value: Option<u8>,
     ) -> Result<(), CaptureError> {
-        self.bool(v.is_some())?;
-        if let Some(v) = v {
-            self.u8(v)?;
+        self.bool(value.is_some())?;
+        if let Some(present) = value {
+            self.u8(present)?;
         }
         Ok(())
     }
 
-    /// Appends presence plus optional little-endian `v` to `self`; returns unit or a
+    /// Appends presence plus optional little-endian `value` to `self`; returns unit or a
     /// write error that may leave the presence byte without its value.
+    ///
+    /// The present word `0x1234_5678` survives alongside an absent word.
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+    ///
+    /// # Errors
+    ///
+    /// If four value bytes do not fit, the presence flag can remain written.
     fn opt_u32(
         &mut self,
-        v: Option<u32>,
+        value: Option<u32>,
     ) -> Result<(), CaptureError> {
-        self.bool(v.is_some())?;
-        if let Some(v) = v {
-            self.u32(v)?;
+        self.bool(value.is_some())?;
+        if let Some(present) = value {
+            self.u32(present)?;
         }
         Ok(())
     }
 
-    /// Appends presence plus optional little-endian `v` to `self`; returns unit or a
+    /// Appends presence plus optional little-endian `value` to `self`; returns unit or a
     /// write error that may leave the presence byte without its value.
+    ///
+    /// The timestamp survives byte for byte and absence carries no timestamp.
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+    ///
+    /// # Errors
+    ///
+    /// If eight value bytes do not fit, the presence flag can remain written.
     fn opt_u64(
         &mut self,
-        v: Option<u64>,
+        value: Option<u64>,
     ) -> Result<(), CaptureError> {
-        self.bool(v.is_some())?;
-        if let Some(v) = v {
-            self.u64(v)?;
+        self.bool(value.is_some())?;
+        if let Some(present) = value {
+            self.u64(present)?;
         }
         Ok(())
     }
 
-    /// Appends width and wire-order UUID `v` to `self`, returning unit. Invalid widths
+    /// Appends width and wire-order UUID `value` to `self`, returning unit. Invalid widths
     /// fail before writing; bounded-write errors can leave only the width prefix.
+    ///
+    /// The two-byte service UUID survives full inspection admission.
+    /// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+    ///
+    /// # Errors
+    ///
+    /// Invalid UUID widths fail before any write. Insufficient space may leave the width alone.
     fn uuid(
         &mut self,
-        v: Uuid,
+        value: Uuid,
     ) -> Result<(), CaptureError> {
-        if !matches!(v.len, 2 | 4 | 16) {
+        if !matches!(value.len, 2 | 4 | 16) {
             return Err(CaptureError::InvalidData);
         }
-        self.u8(v.len)?;
-        self.bytes(&v.bytes[..usize::from(v.len)])
+        self.u8(value.len)?;
+        self.bytes(
+            value
+                .bytes
+                .get(..usize::from(value.len))
+                .ok_or(CaptureError::InvalidData)?,
+        )
     }
 
     /// Appends `tag`, a reserved u16 length and the body produced by `write` into `self`.
     /// Returns unit after backfilling body length; callback/bounds errors leave an
     /// untrusted partial record. Global 8192-byte bounds make the u16 length cast exact.
+    ///
+    /// Tag four has an exact 28-byte test body and a three-byte envelope.
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+    ///
+    /// # Errors
+    ///
+    /// Propagates header, body or length errors. Do not reuse the unfinished record.
     fn record(
         &mut self,
         tag: u8,
@@ -565,33 +1437,66 @@ impl Writer<'_> {
         let start = self.pos;
         write(self)?;
         if !self.measuring {
-            self.bytes[length..length + 2].copy_from_slice(&((self.pos - start) as u16).to_le_bytes());
+            let size = self.pos.checked_sub(start).ok_or(CaptureError::InvalidState)?;
+            let wire = u16::try_from(size).map_err(|_overflow| CaptureError::TooLarge)?;
+            self.bytes
+                .get_mut(length..start)
+                .ok_or(CaptureError::BufferTooSmall)?
+                .copy_from_slice(&wire.to_le_bytes());
         }
         Ok(())
     }
 }
 /// Checked forward reader over immutable capture bytes; failed fields may consume prefixes.
-struct Reader<'a> {
+struct Reader<'capture> {
     /// Unconsumed input suffix.
-    bytes: &'a [u8],
+    bytes: &'capture [u8],
 }
-impl<'a> Reader<'a> {
-    /// Returns and consumes exactly `n` bytes from `self`, or Truncated without advancing
+impl<'capture> Reader<'capture> {
+    /// Returns and consumes exactly `length` bytes from `self`, or Truncated without advancing
     /// when insufficient bytes remain. Zero consumes nothing and returns an empty slice.
+    ///
+    /// One requested byte past the record end returns a truncation error.
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+    ///
+    /// # Errors
+    ///
+    /// Returns Truncated without moving the reader if fewer than the requested bytes remain.
     fn take(
         &mut self,
-        n: usize,
-    ) -> Result<&'a [u8], CaptureError> {
-        let head = self.bytes.get(..n).ok_or(CaptureError::Truncated)?;
-        self.bytes = &self.bytes[n..];
+        length: usize,
+    ) -> Result<&'capture [u8], CaptureError> {
+        let (head, remaining) = self.bytes.split_at_checked(length).ok_or(CaptureError::Truncated)?;
+        self.bytes = remaining;
+
         Ok(head)
     }
 
     /// Returns and consumes one octet from `self`, or Truncated without advancing.
-    fn u8(&mut self) -> Result<u8, CaptureError> { Ok(self.take(1)?[0]) }
+    ///
+    /// The record tag occupies exactly one octet with value four.
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+    ///
+    /// # Errors
+    ///
+    /// Returns Truncated at end of input.
+    fn u8(&mut self) -> Result<u8, CaptureError> {
+        Ok(u8::from_le_bytes(
+            self.take(1)?
+                .try_into()
+                .map_err(|_wrong_width| CaptureError::Truncated)?,
+        ))
+    }
 
     /// Returns and consumes canonical boolean from `self`; bytes other than 0/1 are
-    /// consumed then rejected as InvalidData. Missing byte returns Truncated.
+    /// consumed then rejected as `InvalidData`. Missing byte returns Truncated.
+    ///
+    /// The optional octet uses one for present and zero for absent.
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+    ///
+    /// # Errors
+    ///
+    /// Rejects missing flags and noncanonical values above one.
     fn bool(&mut self) -> Result<bool, CaptureError> {
         match self.u8()? {
             0 => Ok(false),
@@ -601,50 +1506,115 @@ impl<'a> Reader<'a> {
     }
 
     /// Returns and consumes a little-endian u16 from `self`, or Truncated without advancing.
+    ///
+    /// The 28-byte record body has length bytes 28 and zero.
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+    ///
+    /// # Errors
+    ///
+    /// Returns Truncated for fewer than two remaining bytes.
     fn u16(&mut self) -> Result<u16, CaptureError> {
-        let b = self.take(2)?;
-        Ok(u16::from_le_bytes([b[0], b[1]]))
+        Ok(u16::from_le_bytes(
+            self.take(2)?
+                .try_into()
+                .map_err(|_wrong_width| CaptureError::Truncated)?,
+        ))
     }
 
     /// Returns and consumes a little-endian u32 from `self`, or Truncated without advancing.
+    ///
+    /// The low byte of `0x1234_5678` is stored first.
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+    ///
+    /// # Errors
+    ///
+    /// Returns Truncated for fewer than four remaining bytes.
     fn u32(&mut self) -> Result<u32, CaptureError> {
-        let b = self.take(4)?;
-        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        Ok(u32::from_le_bytes(
+            self.take(4)?
+                .try_into()
+                .map_err(|_wrong_width| CaptureError::Truncated)?,
+        ))
     }
 
     /// Returns and consumes a little-endian u64 from `self`, or Truncated without advancing.
+    ///
+    /// The eight distinct timestamp bytes decode in little-endian order.
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+    ///
+    /// # Errors
+    ///
+    /// Returns Truncated for fewer than eight remaining bytes.
     fn u64(&mut self) -> Result<u64, CaptureError> {
-        let b = self.take(8)?;
-        Ok(u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]))
+        Ok(u64::from_le_bytes(
+            self.take(8)?
+                .try_into()
+                .map_err(|_wrong_width| CaptureError::Truncated)?,
+        ))
     }
 
     /// Returns optional octet from `self` after canonical presence decoding; absence is
     /// `None`. Errors can consume presence while leaving a missing/invalid value untrusted.
+    ///
+    /// The present octet 0xAB and absent octet remain distinct.
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+    ///
+    /// # Errors
+    ///
+    /// Rejects missing or invalid presence and a missing declared octet.
     fn opt_u8(&mut self) -> Result<Option<u8>, CaptureError> {
         if self.bool()? { Ok(Some(self.u8()?)) } else { Ok(None) }
     }
 
     /// Returns optional little-endian u32 from `self`; absence is `None`. Invalid
     /// presence/truncation errors can leave the reader after the presence byte.
+    ///
+    /// The present word `0x1234_5678` survives alongside an absent word.
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+    ///
+    /// # Errors
+    ///
+    /// Rejects malformed presence or an incomplete declared four-byte field.
     fn opt_u32(&mut self) -> Result<Option<u32>, CaptureError> {
         if self.bool()? { Ok(Some(self.u32()?)) } else { Ok(None) }
     }
 
     /// Returns optional little-endian u64 from `self`; absence is `None`. Invalid
     /// presence/truncation errors can leave the reader after the presence byte.
+    ///
+    /// The timestamp survives byte for byte and absence carries no timestamp.
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+    ///
+    /// # Errors
+    ///
+    /// Rejects malformed presence or an incomplete declared eight-byte field.
     fn opt_u64(&mut self) -> Result<Option<u64>, CaptureError> {
         if self.bool()? { Ok(Some(self.u64()?)) } else { Ok(None) }
     }
 
     /// Returns width-prefixed wire-order UUID from `self`; rejects widths other than
     /// 2/4/16 or truncated bytes. Width/body prefixes may already be consumed on error.
+    ///
+    /// The two-byte service UUID survives full inspection admission.
+    /// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+    ///
+    /// # Errors
+    ///
+    /// Rejects truncated UUIDs and unsupported widths.
     fn uuid(&mut self) -> Result<Uuid, CaptureError> {
         Uuid::from_wire(self.uuid_bytes()?).ok_or(CaptureError::InvalidData)
     }
 
     /// Borrows width-prefixed UUID bytes from `self`; preserves width/truncation error order.
     /// Only 2/4/16-byte bodies are returned, with no owned UUID array or normalization.
-    fn uuid_bytes(&mut self) -> Result<&'a [u8], CaptureError> {
+    ///
+    /// A three-byte UUID fails both declaration projections.
+    /// See [`borrowed_gatt_fields_match_full_parser_and_share_envelope_errors`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+    ///
+    /// # Errors
+    ///
+    /// Truncated input fails before checking for an unsupported width.
+    fn uuid_bytes(&mut self) -> Result<&'capture [u8], CaptureError> {
         let len = usize::from(self.u8()?);
         let bytes = self.take(len)?;
         if matches!(len, 2 | 4 | 16) {
@@ -657,12 +1627,18 @@ impl<'a> Reader<'a> {
 
 /// Defines exhaustive enum-to-octet encoding and rejecting octet-to-enum decoding
 /// from an explicit stable schema mapping; generated functions carry their own contracts.
+///
+/// The fault phase maps to seven and eight is rejected.
+/// See [`stable_capture_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
 macro_rules! codes {
     ($encode:ident,$decode:ident,$typ:ty,{$($variant:path=>$code:literal),+$(,)?})=>{
         #[doc = concat!("Returns the stable capture octet for `value` of type `", stringify!($typ), "`; mapping is exhaustive and performs no mutation.")]
-        fn $encode(value:$typ)->u8{match value{$($variant=>$code),+}}
-        #[doc = concat!("Returns `", stringify!($typ), "` decoded from stable capture octet `value`; unknown codes return CaptureError::InvalidData without a fallback variant.")]
-        fn $decode(value:u8)->Result<$typ,CaptureError>{match value{$($code=>Ok($variant)),+,_=>Err(CaptureError::InvalidData)}}
+        #[doc = "\n\nSee the last assigned code and its next invalid value in [`stable_capture_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs)."]
+        const fn $encode(value:$typ)->u8{match value{$($variant=>$code),+}}
+        #[doc = concat!("Returns `", stringify!($typ), "` decoded from stable capture octet `value`; unknown codes return `CaptureError::InvalidData` without a fallback variant.")]
+        #[doc = "\n\n# Errors\n\nRejects any unassigned capture code."]
+        #[doc = "\n\nSee the last assigned code and its next invalid value in [`stable_capture_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs)."]
+        const fn $decode(value:u8)->Result<$typ,CaptureError>{match value{$($code=>Ok($variant)),+,_=>Err(CaptureError::InvalidData)}}
     }
 }
 codes!(phase_code,read_phase,RadioPhase,{RadioPhase::Starting=>0,RadioPhase::Scanning=>1,RadioPhase::Paused=>2,RadioPhase::Stopping=>3,RadioPhase::Connecting=>4,RadioPhase::Discovering=>5,RadioPhase::Disconnecting=>6,RadioPhase::Fault=>7});
@@ -671,22 +1647,29 @@ codes!(stage_code,read_stage,FailureStage,{FailureStage::Connect=>0,FailureStage
 codes!(kind_code,read_kind,ReportKind,{ReportKind::Connectable=>0,ReportKind::Directed=>1,ReportKind::ScanResponse=>2,ReportKind::Other=>3});
 codes!(result_code,read_result,ReadResult,{ReadResult::Ok=>0,ReadResult::Protected=>1,ReadResult::Unavailable=>2,ReadResult::Error=>3});
 
-/// Appends optional failure `v` as stable tag plus raw-code octet to `w`, returning unit.
+/// Appends optional failure `reason` as stable tag plus raw-code octet to `writer`, returning unit.
 /// No-reason/local reasons use code zero. Bounded-write errors may leave the tag prefix.
+///
+/// ATT error five carries its raw octet while an absent reason carries zero.
+/// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+///
+/// # Errors
+///
+/// Insufficient space may leave the tag without its code.
 fn write_reason(
-    w: &mut Writer<'_>,
-    v: Option<FailureReason>,
+    writer: &mut Writer<'_>,
+    reason: Option<FailureReason>,
 ) -> Result<(), CaptureError> {
-    let (tag, code) = match v {
+    let (tag, code) = match reason {
         None => (0, 0),
         Some(FailureReason::Controller) => (1, 0),
-        Some(FailureReason::Hardware(c)) => (2, c),
+        Some(FailureReason::Hardware(raw)) => (2, raw),
         Some(FailureReason::Timeout) => (3, 0),
         Some(FailureReason::Disconnected) => (4, 0),
-        Some(FailureReason::DisconnectCode(c)) => (5, c),
+        Some(FailureReason::DisconnectCode(raw)) => (5, raw),
         Some(FailureReason::Capacity) => (6, 0),
-        Some(FailureReason::Att(c)) => (7, c),
-        Some(FailureReason::Hci(c)) => (8, c),
+        Some(FailureReason::Att(raw)) => (7, raw),
+        Some(FailureReason::Hci(raw)) => (8, raw),
         Some(FailureReason::HciDecode) => (9, 0),
         Some(FailureReason::UnexpectedResponse) => (10, 0),
         Some(FailureReason::InvalidValue) => (11, 0),
@@ -701,15 +1684,23 @@ fn write_reason(
         Some(FailureReason::ValueHandle) => (20, 0),
         Some(FailureReason::PeerMismatch) => (21, 0),
     };
-    w.u8(tag)?;
-    w.u8(code)
+    writer.u8(tag)?;
+    writer.u8(code)
 }
-/// Returns optional failure decoded from two consumed bytes in `r`; tag zero is None.
-/// Unknown tags or nonzero unused code bytes return InvalidData; short input returns
+/// Returns optional failure decoded from two consumed bytes in `reader`; tag zero is None.
+///
+/// Unknown tags or nonzero unused code bytes return `InvalidData`; short input returns
 /// Truncated after any consumed prefix. Raw-code categories preserve all octet values.
-fn read_reason(r: &mut Reader<'_>) -> Result<Option<FailureReason>, CaptureError> {
-    let tag = r.u8()?;
-    let code = r.u8()?;
+///
+/// ATT error five carries its raw octet while an absent reason carries zero.
+/// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+///
+/// # Errors
+///
+/// Rejects truncation, unknown tags and nonzero codes for reasons without payloads.
+fn read_reason(reader: &mut Reader<'_>) -> Result<Option<FailureReason>, CaptureError> {
+    let tag = reader.u8()?;
+    let code = reader.u8()?;
     if !matches!(tag, 2 | 5 | 7 | 8) && code != 0 {
         return Err(CaptureError::InvalidData);
     }
@@ -739,70 +1730,106 @@ fn read_reason(r: &mut Reader<'_>) -> Result<Option<FailureReason>, CaptureError
         _ => return Err(CaptureError::InvalidData),
     })
 }
-/// Appends optional little-endian handle pair `v` to `w`, returning unit or a write error.
+/// Appends optional little-endian handle pair `pair` to `writer`, returning unit or first write error.
 /// Presence/first handle may remain on failure; handle ordering is not validated here.
+///
+/// The handle range from one through twenty is present in wire order.
+/// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+///
+/// # Errors
+///
+/// Space limits can interrupt the pair after the flag or first handle.
 fn write_pair(
-    w: &mut Writer<'_>,
-    v: Option<(u16, u16)>,
+    writer: &mut Writer<'_>,
+    pair: Option<(u16, u16)>,
 ) -> Result<(), CaptureError> {
-    w.bool(v.is_some())?;
-    if let Some((a, b)) = v {
-        w.u16(a)?;
-        w.u16(b)?;
+    writer.bool(pair.is_some())?;
+    if let Some((first, second)) = pair {
+        writer.u16(first)?;
+        writer.u16(second)?;
     }
     Ok(())
 }
-/// Returns optional little-endian handle pair from `r`, without validating handle order.
+/// Returns optional little-endian handle pair from `reader`, without validating handle order.
 /// Invalid presence/truncated members return errors after any consumed prefix.
-fn read_pair(r: &mut Reader<'_>) -> Result<Option<(u16, u16)>, CaptureError> {
-    if r.bool()? {
-        Ok(Some((r.u16()?, r.u16()?)))
+///
+/// The handle range from one through twenty is present in wire order.
+/// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+///
+/// # Errors
+///
+/// Rejects malformed presence or missing declared handles.
+fn read_pair(reader: &mut Reader<'_>) -> Result<Option<(u16, u16)>, CaptureError> {
+    if reader.bool()? {
+        Ok(Some((reader.u16()?, reader.u16()?)))
     } else {
         Ok(None)
     }
 }
-/// Writes packet prefix `p` and optional packet-specific `meta` into `w`, returning unit.
-/// Rejects `p.len` above 31 before writing. Other coherence checks occur on decode;
+/// Writes packet prefix `packet` and optional packet-specific `meta` into `writer`, returning unit.
+///
+/// Rejects `packet.len` above 31 before writing. Other coherence checks occur on decode;
 /// bounded-write errors can leave a partial packet field.
+///
+/// The empty connectable advertisement retains its observation at 10 ms.
+/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+///
+/// # Errors
+///
+/// Rejects lengths above 31 and propagates capacity failures.
 fn write_packet(
-    w: &mut Writer<'_>,
-    p: &Payload<31>,
+    writer: &mut Writer<'_>,
+    packet: &Payload<31>,
     meta: Option<PacketObservation>,
 ) -> Result<(), CaptureError> {
-    if usize::from(p.len) > 31 {
+    if usize::from(packet.len) > 31 {
         return Err(CaptureError::InvalidData);
     }
-    w.u8(p.len)?;
-    w.bytes(p.as_slice())?;
-    w.bool(p.truncated)?;
-    w.bool(meta.is_some())?;
-    if let Some(meta) = meta {
-        w.u64(meta.at_ms)?;
-        w.opt_u8(meta.rssi.map(|v| v as u8))?;
-        w.u8(kind_code(meta.kind))?;
+    writer.u8(packet.len)?;
+    writer.bytes(packet.as_slice())?;
+    writer.bool(packet.truncated)?;
+    writer.bool(meta.is_some())?;
+    if let Some(observed) = meta {
+        writer.u64(observed.at_ms)?;
+        writer.opt_u8(observed.rssi.map(i8::cast_unsigned))?;
+        writer.u8(kind_code(observed.kind))?;
     }
     Ok(())
 }
-/// Decodes one packet from `r` into unpublished `packet`, returning unit after byte-count,
-/// canonical boolean, RSSI and report-kind checks. Metadata absence requires empty,
+/// Decodes one packet from `reader` into unpublished `packet`, returning unit after byte-count,
+/// canonical boolean, RSSI and report-kind checks.
+///
+/// Metadata absence requires empty,
 /// untruncated bytes. Errors may partially modify both reader position and destination.
+///
+/// The empty connectable advertisement retains its observation at 10 ms.
+/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+///
+/// # Errors
+///
+/// Rejects missing fields, oversized data, invalid observations or a prefix without evidence.
 fn read_packet(
-    r: &mut Reader<'_>,
+    reader: &mut Reader<'_>,
     packet: &mut PacketEvidence,
 ) -> Result<(), CaptureError> {
-    let n = usize::from(r.u8()?);
-    if n > 31 {
+    let wire_len = reader.u8()?;
+    let length = usize::from(wire_len);
+    if length > 31 {
         return Err(CaptureError::InvalidData);
     }
     packet.bytes.fill(0);
-    packet.bytes[..n].copy_from_slice(r.take(n)?);
-    packet.len = n as u8;
-    packet.truncated = r.bool()?;
-    packet.observation = if r.bool()? {
+    packet
+        .bytes
+        .get_mut(..length)
+        .ok_or(CaptureError::InvalidData)?
+        .copy_from_slice(reader.take(length)?);
+    packet.len = wire_len;
+    packet.truncated = reader.bool()?;
+    packet.observation = if reader.bool()? {
         Some(PacketObservation {
-            at_ms: r.u64()?,
-            rssi: read_rssi(r)?,
-            kind: read_kind(r.u8()?)?,
+            at_ms: reader.u64()?,
+            rssi: read_rssi(reader)?,
+            kind: read_kind(reader.u8()?)?,
         })
     } else {
         None
@@ -813,65 +1840,88 @@ fn read_packet(
     Ok(())
 }
 
-/// Returns optional signed dBm RSSI from `r`, accepting -127..=20 and preserving absence.
-/// Out-of-range values return InvalidData after consumption; prefix errors propagate.
-fn read_rssi(r: &mut Reader<'_>) -> Result<Option<i8>, CaptureError> {
-    let value = r.opt_u8()?.map(|v| v as i8);
-    if value.is_some_and(|v| !(-127..=20).contains(&v)) {
+/// Returns optional signed dBm RSSI from `reader`, accepting -127..=20 and preserving absence.
+///
+/// For all 256 octets and missing values see [`signed_measurement_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+/// Out-of-range values return `InvalidData` after consumption; prefix errors propagate.
+///
+/// # Errors
+///
+/// Rejects malformed optional bytes and measurements outside -127 through +20 dBm.
+fn read_rssi(reader: &mut Reader<'_>) -> Result<Option<i8>, CaptureError> {
+    let value = reader.opt_u8()?.map(u8::cast_signed);
+    if value.is_some_and(|dbm| !(-127..=20).contains(&dbm)) {
         return Err(CaptureError::InvalidData);
     }
     Ok(value)
 }
-/// Writes global counters and optional latest batch failure from `scan` into `w`.
+/// Writes global counters and optional latest batch failure from `scan` into `writer`.
+///
 /// Returns unit or a bounded-write error with a possibly written prefix; timestamps
 /// are validated against capture time by full decode, not by this serializer.
+///
+/// Fresh scan diagnostics carry zero failures and no batch context.
+/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+///
+/// # Errors
+///
+/// A bounded write may fail after some counters are already written.
 fn write_scan(
-    w: &mut Writer<'_>,
+    writer: &mut Writer<'_>,
     scan: &ScanDiagnostics,
 ) -> Result<(), CaptureError> {
-    w.u32(scan.total)?;
-    w.u32(scan.invalid_size)?;
-    w.u32(scan.invalid_value)?;
-    w.bool(scan.last.is_some())?;
-    if let Some(v) = &scan.last {
-        w.u8(match v.kind {
+    writer.u32(scan.total)?;
+    writer.u32(scan.invalid_size)?;
+    writer.u32(scan.invalid_value)?;
+    writer.bool(scan.last.is_some())?;
+    if let Some(failure) = scan.last.as_ref() {
+        writer.u8(match failure.kind {
             ScanErrorKind::InvalidSize => 0,
             ScanErrorKind::InvalidValue => 1,
         })?;
-        w.u32(v.revision)?;
-        w.u8(v.index)?;
-        w.u8(v.total_reports)?;
-        w.u16(v.report_bytes)?;
-        w.u16(v.remaining_bytes)?;
-        w.opt_u8(v.declared_data_len)?;
-        w.u64(v.at_ms)?;
+        writer.u32(failure.revision)?;
+        writer.u8(failure.index)?;
+        writer.u8(failure.total_reports)?;
+        writer.u16(failure.report_bytes)?;
+        writer.u16(failure.remaining_bytes)?;
+        writer.opt_u8(failure.declared_data_len)?;
+        writer.u64(failure.at_ms)?;
     }
     Ok(())
 }
-/// Decodes global scan counters/latest context from `r` into unpublished `scan`, returning
-/// unit or framing/code errors. Mutations may be partial; global failure time is checked
+/// Decodes global scan counters/latest context from `reader` into unpublished `scan`, returning
+/// unit or framing/code errors.
+///
+/// Mutations may be partial; global failure time is checked
 /// against capture time later, not against selected-peer first-seen time.
+///
+/// Fresh scan diagnostics carry zero failures and no batch context.
+/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+///
+/// # Errors
+///
+/// Truncation, invalid presence and unknown error kinds leave partial scan state.
 fn read_scan(
-    r: &mut Reader<'_>,
+    reader: &mut Reader<'_>,
     scan: &mut ScanDiagnostics,
 ) -> Result<(), CaptureError> {
-    scan.total = r.u32()?;
-    scan.invalid_size = r.u32()?;
-    scan.invalid_value = r.u32()?;
-    scan.last = if r.bool()? {
+    scan.total = reader.u32()?;
+    scan.invalid_size = reader.u32()?;
+    scan.invalid_value = reader.u32()?;
+    scan.last = if reader.bool()? {
         Some(ScanFailure {
-            kind: match r.u8()? {
+            kind: match reader.u8()? {
                 0 => ScanErrorKind::InvalidSize,
                 1 => ScanErrorKind::InvalidValue,
                 _ => return Err(CaptureError::InvalidData),
             },
-            revision: r.u32()?,
-            index: r.u8()?,
-            total_reports: r.u8()?,
-            report_bytes: r.u16()?,
-            remaining_bytes: r.u16()?,
-            declared_data_len: r.opt_u8()?,
-            at_ms: r.u64()?,
+            revision: reader.u32()?,
+            index: reader.u8()?,
+            total_reports: reader.u8()?,
+            report_bytes: reader.u16()?,
+            remaining_bytes: reader.u16()?,
+            declared_data_len: reader.opt_u8()?,
+            at_ms: reader.u64()?,
         })
     } else {
         None
@@ -879,204 +1929,277 @@ fn read_scan(
     Ok(())
 }
 
-/// Appends schema-v5 metadata from selected-peer probe `p`, producer `b` and boot-relative
-/// capture time `at` milliseconds into `w`, returning unit. Rejects no peer, a requested
-/// inspection for another peer, impossible payload widths and explicit zero radio clock.
+/// Appends schema-v5 metadata from selected-peer probe `probe`, producer `build` and boot-relative
+/// capture time `at` milliseconds into `writer`, returning unit.
+///
+/// Rejects no peer, a requested inspection for another peer, impossible payload widths and explicit zero radio clock.
 /// Full semantic checks follow encode by decode; any error leaves output untrusted.
+///
+/// A stock capture retains the first latched fault on readback.
+/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+///
+/// # Errors
+///
+/// Rejects absent or mismatched peers, inconsistent state, malformed evidence and capacity failures.
 fn write_metadata(
-    w: &mut Writer<'_>,
-    p: &Probe,
-    b: BuildIdentity,
+    writer: &mut Writer<'_>,
+    probe: &Probe,
+    build: BuildIdentity,
     at: u64,
 ) -> Result<(), CaptureError> {
-    let d = p.selected_device().ok_or(CaptureError::NoPeer)?;
-    let i = &p.inspection;
-    let requested = p.request.action.peer() == Some(d.peer);
-    if p.request.action.peer().is_some_and(|peer| peer != d.peer)
-        || (i.collection.is_some() && (!matches!(p.request.action, Action::Collect(_)) || !p.identity_mode))
+    let device = probe.selected_device().ok_or(CaptureError::NoPeer)?;
+    let inspection = &probe.inspection;
+    let requested = probe.request.action.peer() == Some(device.peer);
+    if probe.request.action.peer().is_some_and(|peer| peer != device.peer)
+        || (inspection.collection.is_some()
+            && (!matches!(probe.request.action, Action::Collect(_)) || !probe.identity_mode))
     {
         return Err(CaptureError::InvalidState);
     }
-    w.bytes(&b.source_digest)?;
-    w.u32(b.cpu_hz)?;
-    w.u32(b.spi_hz)?;
-    w.u8(match b.profile {
+    writer.bytes(&build.source_digest)?;
+    writer.u32(build.cpu_hz)?;
+    writer.u32(build.spi_hz)?;
+    writer.u8(match build.profile {
         BuildProfile::Stock => 0,
         BuildProfile::Expert280 => 1,
     })?;
-    w.bool(b.source_identity_available)?;
-    w.u64(at)?;
-    w.u32(p.request.revision)?;
-    w.bool(requested)?;
-    w.u8(phase_code(p.phase))?;
-    w.u8(error_code(p.error))?;
-    w.bytes(&d.peer.address)?;
-    w.bool(d.peer.random)?;
-    w.u64(d.first_seen_ms)?;
-    w.u64(d.last_seen_ms)?;
-    w.u32(d.reports)?;
-    w.opt_u8(d.rssi.map(|v| v as u8))?;
-    write_packet(w, &d.advertisement, d.advertisement_meta)?;
-    write_packet(w, &d.response, d.response_meta)?;
-    w.bool(i.link.is_some())?;
-    if let Some(v) = i.link {
-        w.u64(v.connected_at_ms)?;
-        w.u32(v.connect_elapsed_ms)?;
-        w.u32(v.interval_us)?;
-        w.u16(v.latency)?;
-        w.u32(v.supervision_timeout_us)?;
-        w.bool(v.att_mtu.is_some())?;
-        if let Some(mtu) = v.att_mtu {
-            w.u16(mtu)?;
+    writer.bool(build.source_identity_available)?;
+    writer.u64(at)?;
+    writer.u32(probe.request.revision)?;
+    writer.bool(requested)?;
+    writer.u8(phase_code(probe.phase))?;
+    writer.u8(error_code(probe.error))?;
+    writer.bytes(&device.peer.address)?;
+    writer.bool(device.peer.random)?;
+    writer.u64(device.first_seen_ms)?;
+    writer.u64(device.last_seen_ms)?;
+    writer.u32(device.reports)?;
+    writer.opt_u8(device.rssi.map(i8::cast_unsigned))?;
+    write_packet(writer, &device.advertisement, device.advertisement_meta)?;
+    write_packet(writer, &device.response, device.response_meta)?;
+    write_inspection(writer, inspection, probe)?;
+    writer.u16(probe.fault_latch.bits())?;
+    write_observations(writer, probe, device)
+}
+
+/// Returns unit after appending `inspection` link data and `probe` failure and scan fields to `writer`.
+///
+/// The selected peer has a started but unfinished inspection at 11 ms.
+/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+///
+/// # Errors
+///
+/// Propagates bounded field failures. The output prefix remains untrusted.
+fn write_inspection(
+    writer: &mut Writer<'_>,
+    inspection: &super::Inspection,
+    probe: &Probe,
+) -> Result<(), CaptureError> {
+    writer.bool(inspection.link.is_some())?;
+    if let Some(link) = inspection.link {
+        writer.u64(link.connected_at_ms)?;
+        writer.u32(link.connect_elapsed_ms)?;
+        writer.u32(link.interval_us)?;
+        writer.u16(link.latency)?;
+        writer.u32(link.supervision_timeout_us)?;
+        writer.bool(link.att_mtu.is_some())?;
+        if let Some(mtu) = link.att_mtu {
+            writer.u16(mtu)?;
         }
     }
-    w.opt_u64(i.started_at_ms)?;
-    w.opt_u64(i.ended_at_ms)?;
-    w.opt_u8(i.disconnect_reason)?;
-    w.bool(i.cleanup_complete)?;
-    for s in i.stages {
-        w.bool(s)?;
+    writer.opt_u64(inspection.started_at_ms)?;
+    writer.opt_u64(inspection.ended_at_ms)?;
+    writer.opt_u8(inspection.disconnect_reason)?;
+    writer.bool(inspection.cleanup_complete)?;
+    for stage in inspection.stages {
+        writer.bool(stage)?;
     }
-    w.u32(i.omitted)?;
-    w.u32(i.malformed)?;
-    w.bool(i.complete)?;
-    w.bool(p.failure.is_some())?;
-    if let Some(f) = p.failure {
-        w.u8(stage_code(f.stage))?;
-        write_reason(w, Some(f.reason))?;
-        write_pair(w, f.range)?;
-        write_pair(w, f.last_accepted)?;
-        w.opt_u32(f.elapsed_ms)?;
-        w.bool(f.rejected.is_some())?;
-        if let Some(rejected) = f.rejected {
-            w.u16(rejected.handle)?;
-            w.u16(rejected.length())?;
-            w.bytes(rejected.bytes())?;
+    writer.u32(inspection.omitted)?;
+    writer.u32(inspection.malformed)?;
+    writer.bool(inspection.complete)?;
+    writer.bool(probe.failure.is_some())?;
+    if let Some(failure) = probe.failure {
+        writer.u8(stage_code(failure.stage))?;
+        write_reason(writer, Some(failure.reason))?;
+        write_pair(writer, failure.range)?;
+        write_pair(writer, failure.last_accepted)?;
+        writer.opt_u32(failure.elapsed_ms)?;
+        writer.bool(failure.rejected.is_some())?;
+        if let Some(rejected) = failure.rejected {
+            writer.u16(rejected.handle)?;
+            writer.u16(rejected.length())?;
+            writer.bytes(rejected.bytes())?;
         }
     }
-    write_reason(w, p.failure_context.local_error)?;
-    w.opt_u8(p.failure_context.disconnect_reason)?;
-    w.u32(p.dropped_reports)?;
-    w.u32(p.malformed_reports)?;
-    w.u32(p.catalog.overflow_reports)?;
-    write_scan(w, &p.scan_diagnostics)?;
-    w.u16(p.fault_latch.bits())?;
-    w.u8(p.fault_latch.first().map_or(0, |f| f as u8))?;
-    if p.radio_bus_hz == Some(0) {
+    write_reason(writer, probe.failure_context.local_error)?;
+    writer.opt_u8(probe.failure_context.disconnect_reason)?;
+    writer.u32(probe.dropped_reports)?;
+    writer.u32(probe.malformed_reports)?;
+    writer.u32(probe.catalog.overflow_reports)?;
+    write_scan(writer, &probe.scan_diagnostics)
+}
+
+/// Returns unit after appending `probe` fault, boot and identity fields and the `device` cached name to `writer`.
+///
+/// A singleton mask must round-trip with the same first fault in [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+///
+/// # Errors
+///
+/// Fails on an invalid observation, zero clock or bounded write error.
+fn write_observations(
+    writer: &mut Writer<'_>,
+    probe: &Probe,
+    device: &super::Device,
+) -> Result<(), CaptureError> {
+    // Fault bits are singletons; the persisted code is their one-based position.
+    let first = probe
+        .fault_latch
+        .first()
+        .map_or(0, |fault| u16::BITS.strict_sub(fault.bit().leading_zeros()));
+    writer.u8(u8::try_from(first).map_err(|_unknown_fault| CaptureError::InvalidData)?)?;
+    if probe.radio_bus_hz == Some(0) {
         return Err(CaptureError::InvalidData);
     }
-    w.u32(p.radio_bus_hz.unwrap_or(0))?;
-    w.bool(d.cached_name.is_some())?;
-    if let Some(name) = d.cached_name {
+    writer.u32(probe.radio_bus_hz.unwrap_or(0))?;
+    writer.bool(device.cached_name.is_some())?;
+    if let Some(name) = device.cached_name {
         if usize::from(name.data.len) > 64 {
             return Err(CaptureError::InvalidData);
         }
-        w.u8(name.source.code())?;
-        w.bool(name.complete)?;
-        w.u64(name.at_ms)?;
-        w.u8(name.data.len)?;
-        w.bytes(name.data.as_slice())?;
-        w.bool(name.data.truncated)?;
+        writer.u8(name.source.code())?;
+        writer.bool(name.complete)?;
+        writer.u64(name.at_ms)?;
+        writer.u8(name.data.len)?;
+        writer.bytes(name.data.as_slice())?;
+        writer.bool(name.data.truncated)?;
     }
-    w.bool(p.boot.is_some())?;
-    if let Some(boot) = p.boot {
-        w.u32(boot.raw_reason)?;
-        w.opt_u8(boot.boot_type)?;
-        w.bool(boot.previous.is_some())?;
+    writer.bool(probe.boot.is_some())?;
+    if let Some(boot) = probe.boot {
+        writer.u32(boot.raw_reason)?;
+        writer.opt_u8(boot.boot_type)?;
+        writer.bool(boot.previous.is_some())?;
         if let Some(previous) = boot.previous {
-            w.u8(previous.stage.code())?;
-            w.u32(previous.elapsed_ms)?;
+            writer.u8(previous.stage.code())?;
+            writer.u32(previous.elapsed_ms)?;
         }
     }
-    w.bool(p.identity_mode)?;
-    identity_codec::write(w, p.inspection.identity.as_ref())?;
+    writer.bool(probe.identity_mode)?;
+    identity_codec::write(writer, probe.inspection.identity.as_ref())?;
     Ok(())
 }
-/// Decodes schema `version` metadata from `r` into unpublished reusable `m`, returning unit.
-/// Caller first bounds version to1..=6. Validates primitive codes, RSSI, UUID-independent
+/// Decodes schema `version` metadata from `reader` into unpublished reusable `metadata`, returning unit.
+///
+/// Caller first bounds version to 1..=6. Validates primitive codes, RSSI, UUID-independent
 /// lengths, ATT MTU 23..=517, positive build clocks and radio clock at most 50 MHz/CPU half.
-/// Explicitly clears fields absent in legacy schemas. Errors leave partial `m` and reader
+/// Explicitly clears fields absent in legacy schemas. Errors leave partial `metadata` and reader
 /// progress; complete temporal/relationship validation occurs before any view is returned.
-#[inline(always)]
+///
+/// A stock capture retains the first latched fault on readback.
+/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+///
+/// # Errors
+///
+/// Rejects truncated or invalid version-specific metadata. Partial fields remain unpublished.
+#[inline]
 fn read_metadata(
-    r: &mut Reader<'_>,
-    m: &mut CaptureMetadata,
+    reader: &mut Reader<'_>,
+    metadata: &mut CaptureMetadata,
     version: u16,
 ) -> Result<(), CaptureError> {
-    m.schema_version = version;
-    m.build.source_digest.copy_from_slice(r.take(32)?);
-    m.build.cpu_hz = r.u32()?;
-    m.build.spi_hz = r.u32()?;
-    m.build.profile = match r.u8()? {
+    metadata.schema_version = version;
+    metadata.build.source_digest.copy_from_slice(reader.take(32)?);
+    metadata.build.cpu_hz = reader.u32()?;
+    metadata.build.spi_hz = reader.u32()?;
+    metadata.build.profile = match reader.u8()? {
         0 => BuildProfile::Stock,
         1 => BuildProfile::Expert280,
         _ => return Err(CaptureError::InvalidData),
     };
-    m.build.source_identity_available = r.bool()?;
-    if m.build.cpu_hz == 0
-        || m.build.spi_hz == 0
-        || (m.build.source_identity_available && m.build.source_digest == [0; 32])
+    metadata.build.source_identity_available = reader.bool()?;
+    if metadata.build.cpu_hz == 0
+        || metadata.build.spi_hz == 0
+        || (metadata.build.source_identity_available && metadata.build.source_digest == [0; 32])
     {
         return Err(CaptureError::InvalidData);
     }
-    m.captured_at_ms = r.u64()?;
-    m.revision = r.u32()?;
-    m.gatt_requested = r.bool()?;
-    m.phase = read_phase(r.u8()?)?;
-    m.error = read_error(r.u8()?)?;
-    m.peer.address.copy_from_slice(r.take(6)?);
-    m.peer.random = r.bool()?;
-    m.first_seen_ms = r.u64()?;
-    m.last_seen_ms = r.u64()?;
-    m.reports = r.u32()?;
-    m.rssi = read_rssi(r)?;
-    read_packet(r, &mut m.advertisement)?;
-    read_packet(r, &mut m.response)?;
-    if m.advertisement
+    metadata.captured_at_ms = reader.u64()?;
+    metadata.revision = reader.u32()?;
+    metadata.gatt_requested = reader.bool()?;
+    metadata.phase = read_phase(reader.u8()?)?;
+    metadata.error = read_error(reader.u8()?)?;
+    metadata.peer.address.copy_from_slice(reader.take(6)?);
+    metadata.peer.random = reader.bool()?;
+    metadata.first_seen_ms = reader.u64()?;
+    metadata.last_seen_ms = reader.u64()?;
+    metadata.reports = reader.u32()?;
+    metadata.rssi = read_rssi(reader)?;
+    read_packet(reader, &mut metadata.advertisement)?;
+    read_packet(reader, &mut metadata.response)?;
+    if metadata
+        .advertisement
         .observation
-        .is_some_and(|v| !matches!(v.kind, ReportKind::Connectable | ReportKind::Directed))
-        || m.response
+        .is_some_and(|observation| !matches!(observation.kind, ReportKind::Connectable | ReportKind::Directed))
+        || metadata
+            .response
             .observation
-            .is_some_and(|v| v.kind != ReportKind::ScanResponse)
+            .is_some_and(|observation| observation.kind != ReportKind::ScanResponse)
     {
         return Err(CaptureError::InvalidData);
     }
-    m.link = if r.bool()? {
-        let v = LinkInfo {
-            connected_at_ms: r.u64()?,
-            connect_elapsed_ms: r.u32()?,
-            interval_us: r.u32()?,
-            latency: r.u16()?,
-            supervision_timeout_us: r.u32()?,
-            att_mtu: if r.bool()? { Some(r.u16()?) } else { None },
+    read_inspection(reader, metadata, version)?;
+    read_extensions(reader, metadata, version)
+}
+
+/// Reads the inspection from `reader` into `metadata`, returning unit. A `version` of two or later includes rejected
+/// declarations.
+///
+/// The selected peer has a started but unfinished inspection at 11 ms.
+/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+///
+/// # Errors
+///
+/// Truncated or malformed fields can leave partial inspection state.
+fn read_inspection(
+    reader: &mut Reader<'_>,
+    metadata: &mut CaptureMetadata,
+    version: u16,
+) -> Result<(), CaptureError> {
+    metadata.link = if reader.bool()? {
+        let link = LinkInfo {
+            connected_at_ms: reader.u64()?,
+            connect_elapsed_ms: reader.u32()?,
+            interval_us: reader.u32()?,
+            latency: reader.u16()?,
+            supervision_timeout_us: reader.u32()?,
+            att_mtu: if reader.bool()? { Some(reader.u16()?) } else { None },
         };
-        if v.att_mtu.is_some_and(|n| !(23..=517).contains(&n)) {
+        if link.att_mtu.is_some_and(|length| !(23..=517).contains(&length)) {
             return Err(CaptureError::InvalidData);
         }
-        Some(v)
+        Some(link)
     } else {
         None
     };
-    m.started_at_ms = r.opt_u64()?;
-    m.ended_at_ms = r.opt_u64()?;
-    m.disconnect_reason = r.opt_u8()?;
-    m.cleanup_complete = r.bool()?;
-    m.stages = [r.bool()?, r.bool()?, r.bool()?, r.bool()?];
-    m.omitted = r.u32()?;
-    m.malformed = r.u32()?;
-    m.complete = r.bool()?;
-    m.failure = if r.bool()? {
+    metadata.started_at_ms = reader.opt_u64()?;
+    metadata.ended_at_ms = reader.opt_u64()?;
+    metadata.disconnect_reason = reader.opt_u8()?;
+    metadata.cleanup_complete = reader.bool()?;
+    metadata.stages = [reader.bool()?, reader.bool()?, reader.bool()?, reader.bool()?];
+    metadata.omitted = reader.u32()?;
+    metadata.malformed = reader.u32()?;
+    metadata.complete = reader.bool()?;
+    metadata.failure = if reader.bool()? {
         Some(InspectionFailure {
-            stage: read_stage(r.u8()?)?,
-            reason: read_reason(r)?.ok_or(CaptureError::InvalidData)?,
-            range: read_pair(r)?,
-            last_accepted: read_pair(r)?,
-            elapsed_ms: r.opt_u32()?,
-            rejected: if version >= 2 && r.bool()? {
-                let handle = r.u16()?;
-                let length = r.u16()?;
+            stage: read_stage(reader.u8()?)?,
+            reason: read_reason(reader)?.ok_or(CaptureError::InvalidData)?,
+            range: read_pair(reader)?,
+            last_accepted: read_pair(reader)?,
+            elapsed_ms: reader.opt_u32()?,
+            rejected: if version >= 2 && reader.bool()? {
+                let handle = reader.u16()?;
+                let length = reader.u16()?;
                 Some(
-                    RejectedDeclaration::from_prefix(handle, length, r.take(usize::from(length).min(19))?)
+                    RejectedDeclaration::from_prefix(handle, length, reader.take(usize::from(length).min(19))?)
                         .ok_or(CaptureError::InvalidData)?,
                 )
             } else {
@@ -1086,44 +2209,61 @@ fn read_metadata(
     } else {
         None
     };
-    m.failure_context = ConnectionFailureContext {
-        local_error: read_reason(r)?,
-        disconnect_reason: r.opt_u8()?,
+    metadata.failure_context = ConnectionFailureContext {
+        local_error: read_reason(reader)?,
+        disconnect_reason: reader.opt_u8()?,
     };
-    m.dropped_reports = r.u32()?;
-    m.malformed_reports = r.u32()?;
-    m.catalog_overflow_reports = r.u32()?;
-    read_scan(r, &mut m.scan_diagnostics)?;
+    metadata.dropped_reports = reader.u32()?;
+    metadata.malformed_reports = reader.u32()?;
+    metadata.catalog_overflow_reports = reader.u32()?;
+    read_scan(reader, &mut metadata.scan_diagnostics)
+}
+
+/// Clears stale extensions in `metadata` and returns unit after consuming the fields for `version` from `reader`.
+///
+/// A version-five inspection accepts each singleton fault mask with its matching code.
+/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+///
+/// # Errors
+///
+/// Returns framing and field errors before exposing any metadata to a caller.
+fn read_extensions(
+    reader: &mut Reader<'_>,
+    metadata: &mut CaptureMetadata,
+    version: u16,
+) -> Result<(), CaptureError> {
     // Always overwrite these when reusing a decoder across schema versions.
-    m.fault_latch = None;
-    m.radio_bus_hz = None;
-    m.cached_name = None;
-    m.boot = None;
-    m.identity = None;
-    m.identity_mode = None;
-    m.collection = None;
-    m.collection_row_count = 0;
+    metadata.fault_latch = None;
+    metadata.radio_bus_hz = None;
+    metadata.cached_name = None;
+    metadata.boot = None;
+    metadata.identity = None;
+    metadata.identity_mode = None;
+    metadata.collection = None;
+    metadata.collection_row_count = 0;
     if version >= 3 {
-        m.fault_latch = Some(FaultLatch::from_parts(r.u16()?, r.u8()?).ok_or(CaptureError::InvalidData)?);
-        let hz = r.u32()?;
+        metadata.fault_latch =
+            Some(FaultLatch::from_parts(reader.u16()?, reader.u8()?).ok_or(CaptureError::InvalidData)?);
+        let hz = reader.u32()?;
         // Admit evidence independently of this build's conservative ceiling.
-        if hz > 50_000_000 || hz > m.build.cpu_hz / 2 {
+        if hz > 50_000_000 || hz > metadata.build.cpu_hz >> 1_u32 {
             return Err(CaptureError::InvalidData);
         }
-        m.radio_bus_hz = (hz != 0).then_some(hz);
+        metadata.radio_bus_hz = (hz != 0).then_some(hz);
     }
     if version >= 4 {
-        if r.bool()? {
-            let source = NameSource::from_code(r.u8()?).ok_or(CaptureError::InvalidData)?;
-            let complete = r.bool()?;
-            let at_ms = r.u64()?;
-            let len = usize::from(r.u8()?);
+        if reader.bool()? {
+            let source = NameSource::from_code(reader.u8()?).ok_or(CaptureError::InvalidData)?;
+            let complete = reader.bool()?;
+            let at_ms = reader.u64()?;
+            let wire_len = reader.u8()?;
+            let len = usize::from(wire_len);
             if len == 0 || len > 64 {
                 return Err(CaptureError::InvalidData);
             }
             // Fill unpublished metadata in place. The decoder returns no view
             // until the entire record and its relationships have passed.
-            let name = m.cached_name.insert(ObservedName {
+            let name = metadata.cached_name.insert(ObservedName {
                 data: Payload::empty(),
                 source: NameSource::Advertisement,
                 complete: false,
@@ -1132,22 +2272,26 @@ fn read_metadata(
             name.source = source;
             name.complete = complete;
             name.at_ms = at_ms;
-            name.data.bytes[..len].copy_from_slice(r.take(len)?);
-            name.data.len = len as u8;
-            name.data.truncated = r.bool()?;
+            name.data
+                .bytes
+                .get_mut(..len)
+                .ok_or(CaptureError::InvalidData)?
+                .copy_from_slice(reader.take(len)?);
+            name.data.len = wire_len;
+            name.data.truncated = reader.bool()?;
         }
-        if r.bool()? {
-            let raw_reason = r.u32()?;
-            let boot_type = r.opt_u8()?;
-            let previous = if r.bool()? {
+        if reader.bool()? {
+            let raw_reason = reader.u32()?;
+            let boot_type = reader.opt_u8()?;
+            let previous = if reader.bool()? {
                 Some(ResetRecord {
-                    stage: ResetStage::from_code(r.u8()?).ok_or(CaptureError::InvalidData)?,
-                    elapsed_ms: r.u32()?,
+                    stage: ResetStage::from_code(reader.u8()?).ok_or(CaptureError::InvalidData)?,
+                    elapsed_ms: reader.u32()?,
                 })
             } else {
                 None
             };
-            m.boot = Some(BootEvidence {
+            metadata.boot = Some(BootEvidence {
                 raw_reason,
                 boot_type,
                 previous,
@@ -1155,30 +2299,50 @@ fn read_metadata(
         }
     }
     if version >= 5 {
-        m.identity_mode = Some(r.bool()?);
-        identity_codec::read(r, &mut m.identity)?;
+        metadata.identity_mode = Some(reader.bool()?);
+        identity_codec::read(reader, &mut metadata.identity)?;
     }
     if version >= 6 {
-        m.collection_row_count = collection_codec::read_summary(r, &mut m.collection)?;
+        metadata.collection_row_count = collection_codec::read_summary(reader, &mut metadata.collection)?;
     }
     Ok(())
 }
 
-/// Consumes the common tag/u16-length envelope from `r`, returning its tag and borrowed body.
+/// Consumes the common tag/u16-length envelope from `reader`, returning its tag and borrowed body.
 /// Truncation can consume the header; body semantics and trailing bytes remain caller checks.
-fn record_body<'a>(r: &mut Reader<'a>) -> Result<(u8, Reader<'a>), CaptureError> {
-    let tag = r.u8()?;
-    let n = usize::from(r.u16()?);
-    Ok((tag, Reader { bytes: r.take(n)? }))
+///
+/// An incomplete service envelope fails before projecting its UUID.
+/// See [`borrowed_gatt_fields_match_full_parser_and_share_envelope_errors`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+///
+/// # Errors
+///
+/// Returns Truncated for incomplete tags, lengths or bodies.
+fn record_body<'capture>(reader: &mut Reader<'capture>) -> Result<(u8, Reader<'capture>), CaptureError> {
+    let tag = reader.u8()?;
+    let length = usize::from(reader.u16()?);
+    Ok((
+        tag,
+        Reader {
+            bytes: reader.take(length)?,
+        },
+    ))
 }
 
-/// Returns the next tag/u16-length record consumed from `r`, validating exact body
-/// consumption, UUID widths and read outcome/failure consistency. Value bytes borrow
-/// the source and are at most 64. Errors may consume the envelope/body; cross-record
+/// Returns the next tag/u16-length record consumed from `reader`, validating exact body
+/// consumption, UUID widths and read outcome/failure consistency.
+///
+/// Value bytes borrow the source and are at most 64. Errors may consume the envelope/body; cross-record
 /// ownership and ordering require the subsequent full-stream checks.
-#[inline(always)]
-fn read_record<'a>(r: &mut Reader<'a>) -> Result<Record<'a>, CaptureError> {
-    let (tag, mut row) = record_body(r)?;
+///
+/// A trailing byte in a service body fails both projections.
+/// See [`borrowed_gatt_fields_match_full_parser_and_share_envelope_errors`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+///
+/// # Errors
+///
+/// Rejects truncation, unknown tags, malformed fields or bytes left in the body.
+#[inline]
+fn read_record<'capture>(reader: &mut Reader<'capture>) -> Result<Record<'capture>, CaptureError> {
+    let (tag, mut row) = record_body(reader)?;
     let record = match tag {
         1 => {
             Record::Service(Service {
@@ -1237,145 +2401,235 @@ fn read_record<'a>(r: &mut Reader<'a>) -> Result<Record<'a>, CaptureError> {
     Ok(record)
 }
 
-/// Output is untrusted on error. No allocation or complete-model clone occurs.
-/// Serializes `probe`, producer `build` and boot-relative `captured_at_ms` into `output`,
-/// returning v5 (ordinary/identity) or v6 (collection) byte count with CRCs and grouped records. Returns
-/// bounds/field errors with possible partial writes. The caller must run full decode
+/// Serializes a capture without allocation or a complete-model clone.
+///
+/// Writes `probe`, producer `build` and boot-relative `captured_at_ms` into `output`,
+/// returning v5 (ordinary/identity) or v6 (collection) byte count with CRCs and grouped records.
+///
+/// Returns bounds/field errors with possible partial writes. The caller must run full decode
 /// before accepting this prefix; raw encoding alone does not establish metadata consistency.
+///
+/// A version-five inspection accepts each singleton fault mask with its matching code.
+/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+///
+/// # Errors
+///
+/// Propagates invalid probe or field data and payload or destination capacity failures.
 fn encode_bytes(
     probe: &Probe,
     build: BuildIdentity,
     captured_at_ms: u64,
     output: &mut [u8],
 ) -> Result<usize, CaptureError> {
-    let mut w = Writer {
+    let mut writer = Writer {
         bytes: output,
         pos: 0,
         measuring: false,
     };
-    let metadata_len = write_body(&mut w, probe, build, captured_at_ms, false)?;
-    let total = w.pos;
-    let count = probe.inspection.services.len()
-        + probe.inspection.characteristics.len()
-        + probe.inspection.descriptors.len()
-        + probe.inspection.values.len()
-        + probe
-            .inspection
-            .collection
-            .as_ref()
-            .map_or(0, |e| 28 + usize::from(e.summary.terminal_kind.is_some()));
-    w.bytes[..8].copy_from_slice(MAGIC);
-    let version = if probe.inspection.collection.is_some() { 6u16 } else { 5 };
-    w.bytes[8..10].copy_from_slice(&version.to_le_bytes());
-    w.bytes[10..12].copy_from_slice(&(total as u16).to_le_bytes());
-    w.bytes[12..14].copy_from_slice(&(count as u16).to_le_bytes());
-    w.bytes[14..16].copy_from_slice(&(metadata_len as u16).to_le_bytes());
-    let body_crc = crc32(&w.bytes[HEADER..total]);
-    w.bytes[16..20].copy_from_slice(&body_crc.to_le_bytes());
-    let header_crc = crc32(&w.bytes[..20]);
-    w.bytes[20..24].copy_from_slice(&header_crc.to_le_bytes());
+    let metadata_len = write_body(&mut writer, probe, build, captured_at_ms, false)?;
+    let total = writer.pos;
+    let inspection = &probe.inspection;
+    let count = [
+        inspection.services.len(),
+        inspection.characteristics.len(),
+        inspection.descriptors.len(),
+        inspection.values.len(),
+        inspection.collection.as_ref().map_or(0, |evidence| {
+            if evidence.summary.terminal_kind.is_some() {
+                29
+            } else {
+                28
+            }
+        }),
+    ]
+    .into_iter()
+    .try_fold(0_usize, usize::checked_add)
+    .ok_or(CaptureError::TooLarge)?;
+    let version = if inspection.collection.is_some() { 6 } else { 5 };
+    let (header, body) = writer
+        .bytes
+        .get_mut(..total)
+        .and_then(|bytes| bytes.split_at_mut_checked(HEADER))
+        .ok_or(CaptureError::BufferTooSmall)?;
+    let mut prefix = Writer {
+        bytes: header,
+        pos: 0,
+        measuring: false,
+    };
+    prefix.bytes(MAGIC)?;
+    prefix.u16(version)?;
+    for field in [total, count, metadata_len] {
+        prefix.u16(u16::try_from(field).map_err(|_overflow| CaptureError::TooLarge)?)?;
+    }
+    prefix.u32(crc32(body))?;
+    let header_crc = crc32(prefix.bytes.get(..prefix.pos).ok_or(CaptureError::BufferTooSmall)?);
+    prefix.u32(header_crc)?;
+
     Ok(total)
 }
 
 /// Serializes the exact body for `probe`/`build`/`captured_at_ms`; `reserve` replaces
 /// collection fields by their maximal encoded budget. Returns metadata length in bytes.
+///
 /// Writer dry-run mode shares every ordinary field/record serializer and capacity error.
-/// `w` receives the body or counts its bytes; failures may leave an untrusted written prefix.
+/// `writer` receives the body or counts its bytes; failures may leave an untrusted written prefix.
 // Share the serializer across writing, sizing and reservation even under the
 // utility binary's aggressive inlining policy; preserve one bounded call frame.
+/// A version-five inspection accepts each singleton fault mask with its matching code.
+/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+///
+/// # Errors
+///
+/// Propagates metadata, record and reservation errors. Output may contain an unfinished prefix.
 #[inline(never)]
 fn write_body(
-    w: &mut Writer<'_>,
+    writer: &mut Writer<'_>,
     probe: &Probe,
     build: BuildIdentity,
     captured_at_ms: u64,
     reserve: bool,
 ) -> Result<usize, CaptureError> {
-    w.bytes(&[0; HEADER])?;
-    write_metadata(w, probe, build, captured_at_ms)?;
-    if !reserve && let Some(e) = probe.inspection.collection.as_ref() {
-        collection_codec::write_summary(w, &e.summary)?;
+    writer.bytes(&[0; HEADER])?;
+    write_metadata(writer, probe, build, captured_at_ms)?;
+    if !reserve && let Some(evidence) = probe.inspection.collection.as_ref() {
+        collection_codec::write_summary(writer, &evidence.summary)?;
     }
-    let metadata_len = w.pos - HEADER;
-    for v in &probe.inspection.services {
-        w.record(1, |w| {
-            w.u16(v.start)?;
-            w.u16(v.end)?;
-            w.uuid(v.uuid)
+    let metadata_len = writer.pos.checked_sub(HEADER).ok_or(CaptureError::InvalidState)?;
+    for row in &probe.inspection.services {
+        writer.record(1, |record| {
+            record.u16(row.start)?;
+            record.u16(row.end)?;
+            record.uuid(row.uuid)
         })?;
     }
-    for v in &probe.inspection.characteristics {
-        w.record(2, |w| {
-            w.u16(v.service_start)?;
-            w.u16(v.declaration)?;
-            w.u16(v.handle)?;
-            w.u8(v.properties)?;
-            w.uuid(v.uuid)
+    for row in &probe.inspection.characteristics {
+        writer.record(2, |record| {
+            record.u16(row.service_start)?;
+            record.u16(row.declaration)?;
+            record.u16(row.handle)?;
+            record.u8(row.properties)?;
+            record.uuid(row.uuid)
         })?;
     }
-    for v in &probe.inspection.descriptors {
-        w.record(3, |w| {
-            w.u16(v.service_start)?;
-            w.u16(v.characteristic_handle)?;
-            w.u16(v.handle)?;
-            w.uuid(v.uuid)
+    for row in &probe.inspection.descriptors {
+        writer.record(3, |record| {
+            record.u16(row.service_start)?;
+            record.u16(row.characteristic_handle)?;
+            record.u16(row.handle)?;
+            record.uuid(row.uuid)
         })?;
     }
-    for v in &probe.inspection.values {
-        w.record(4, |w| {
-            if usize::from(v.value.len) > 64 {
+    for row in &probe.inspection.values {
+        writer.record(4, |record| {
+            if usize::from(row.value.len) > 64 {
                 return Err(CaptureError::InvalidData);
             }
-            w.u16(v.service_start)?;
-            w.u16(v.handle)?;
-            w.u16(v.uuid)?;
-            w.u8(result_code(v.result))?;
-            write_reason(w, v.failure)?;
-            w.u32(v.elapsed_ms)?;
-            w.bool(v.value.truncated)?;
-            w.u8(v.value.len)?;
-            w.bytes(v.value.as_slice())
+            record.u16(row.service_start)?;
+            record.u16(row.handle)?;
+            record.u16(row.uuid)?;
+            record.u8(result_code(row.result))?;
+            write_reason(record, row.failure)?;
+            record.u32(row.elapsed_ms)?;
+            record.bool(row.value.truncated)?;
+            record.u8(row.value.len)?;
+            record.bytes(row.value.as_slice())
         })?;
     }
-    if reserve {
-        collection_codec::reserve(w)?;
-    } else if let Some(e) = probe.inspection.collection.as_ref() {
-        collection_codec::write_records(w, e)?;
+    match (reserve, probe.inspection.collection.as_ref()) {
+        (true, _) => collection_codec::reserve(writer)?,
+        (false, Some(evidence)) => collection_codec::write_records(writer, evidence)?,
+        (false, None) => {}
     }
+
     Ok(metadata_len)
 }
 
 /// Returns exact serialized size of current `probe` evidence at `captured_at_ms` with `build`.
+///
 /// Executes the production body serializers without an 8192-byte scratch allocation.
 /// Field/capacity errors are preserved; this does not replace full semantic decode admission.
+///
+/// # Errors
+///
+/// Rejects missing or inconsistent selections, malformed wire fields and payloads above 8192 bytes.
+///
+/// # Examples
+///
+/// An empty catalogue has no serializable peer.
+///
+/// ```rust
+/// # use dashboard_core::discovery::Probe;
+/// # use dashboard_core::discovery::capture::{
+/// #     BuildIdentity,
+/// #     BuildProfile,
+/// #     CaptureError,
+/// #     encoded_size,
+/// # };
+/// # let build = BuildIdentity {
+/// #     source_digest: [0; 32],
+/// #     source_identity_available: false,
+/// #     cpu_hz: 150_000_000,
+/// #     spi_hz: 37_500_000,
+/// #     profile: BuildProfile::Stock,
+/// # };
+/// # let probe = Probe::new();
+/// assert_eq!(
+///     encoded_size(&probe, build, 0),
+///     Err(CaptureError::NoPeer),
+///     "no selection"
+/// );
+/// ```
+#[inline]
 pub fn encoded_size(
     probe: &Probe,
     build: BuildIdentity,
     captured_at_ms: u64,
 ) -> Result<usize, CaptureError> {
-    let mut w = Writer {
+    let mut writer = Writer {
         bytes: &mut [],
         pos: 0,
         measuring: true,
     };
-    let metadata_len = write_body(&mut w, probe, build, captured_at_ms, false)?;
-    if metadata_len > w.pos.saturating_sub(HEADER) {
+    let metadata_len = write_body(&mut writer, probe, build, captured_at_ms, false)?;
+    if metadata_len > writer.pos.saturating_sub(HEADER) {
         return Err(CaptureError::InvalidState);
     }
-    Ok(w.pos)
+    Ok(writer.pos)
 }
 
 /// Returns whether frozen GATT/INFO plus maximal collection and final metadata fit 8192 bytes.
+///
 /// Requires explicit Collect, full GATT stages, complete submitted INFO and a selected peer.
 /// Caller must freeze GATT/vendor/raw INFO after admission and reserve before the voltage command.
+///
 /// The 512-byte finalization allowance exceeds upper bounds for remaining optional growth:
-/// packet prefixes/observations84, peer RSSI1, link26, lifecycle18, failure48,
-/// scan22, name77, boot14, identity channel16/fault16/end8 =430 bytes.
+/// packet prefixes/observations 84, peer RSSI 1, link 26, lifecycle 18, failure 48,
+/// scan 22, name 77, boot 14, identity channel 16, fault 16 and end 8 total 430 bytes.
 /// These conservatively include complete optional bodies/presence bytes; bounded UUIDs,
 /// GATT values, vendor values and INFO bytes are frozen. Fixed counters/flags do not grow.
 /// False permits no collection traffic; this function performs no I/O or model mutation.
 /// `probe` supplies the live selected operation/evidence; `build` supplies its frozen build identity.
 /// `captured_at_ms` is the boot-relative snapshot time used to admit existing INFO timestamps.
+///
+/// # Examples
+///
+/// A fresh probe has no authorized collection.
+///
+/// ```rust
+/// # use dashboard_core::discovery::Probe;
+/// # use dashboard_core::discovery::capture::{BuildIdentity, BuildProfile, collection_fits};
+/// # let build = BuildIdentity {
+/// #     source_digest: [0; 32],
+/// #     source_identity_available: false,
+/// #     cpu_hz: 150_000_000,
+/// #     spi_hz: 37_500_000,
+/// #     profile: BuildProfile::Stock,
+/// # };
+/// # let probe = Probe::new();
+/// assert!(!collection_fits(&probe, build, 0), "no active operation");
+/// ```
+#[must_use = "collection requires a successful reservation"]
+#[inline]
 pub fn collection_fits(
     probe: &Probe,
     build: BuildIdentity,
@@ -1392,42 +2646,45 @@ pub fn collection_fits(
         || probe.inspection.malformed != 0
         || probe.error != ProbeError::None
         || probe.failure.is_some()
-        || !probe.inspection.stages.iter().all(|&v| v)
-        || probe.inspection.identity.as_ref().is_none_or(|e| {
-            !e.valid(captured_at_ms)
-                || e.channel.is_none()
-                || e.fault.is_some()
-                || e.ended_at_ms.is_some()
-                || e.request_submitted_at_ms.is_none()
-                || e.raw_incomplete()
-                || crate::ble::canyonero::validate_frame(e.raw()).is_err()
+        || !probe.inspection.stages.iter().all(|&row| row)
+        || probe.inspection.identity.as_ref().is_none_or(|evidence| {
+            !evidence.valid(captured_at_ms)
+                || evidence.channel.is_none()
+                || evidence.fault.is_some()
+                || evidence.ended_at_ms.is_some()
+                || evidence.request_submitted_at_ms.is_none()
+                || evidence.raw_incomplete()
+                || validate_frame(evidence.raw()).is_err()
         })
     {
         return false;
     }
-    let mut w = Writer {
+    let mut writer = Writer {
         bytes: &mut [],
         pos: 0,
         measuring: true,
     };
-    write_body(&mut w, probe, build, captured_at_ms, true).is_ok()
-        && w.pos.checked_add(512).is_some_and(|n| n <= PAYLOAD_MAX)
+    write_body(&mut writer, probe, build, captured_at_ms, true).is_ok()
+        && writer.pos.checked_add(512).is_some_and(|length| length <= PAYLOAD_MAX)
 }
 
 /// Checked envelopes of one `tag` in an immutable, fully primitive-validated record stream.
 /// Nested relationship scans borrow only matching bodies instead of constructing every Record.
-struct Bodies<'a> {
+struct Bodies<'capture> {
     /// Unconsumed envelopes; shared framing checks remain active even for skipped tags.
-    reader: Reader<'a>,
+    reader: Reader<'capture>,
     /// Desired GATT tag, supplied only by private relationship checks.
     tag: u8,
 }
-impl<'a> Iterator for Bodies<'a> {
+impl<'capture> Iterator for Bodies<'capture> {
     /// Matching body or a framing error; errors stop further iteration.
-    type Item = Result<Reader<'a>, CaptureError>;
+    type Item = Result<Reader<'capture>, CaptureError>;
 
     /// Returns the next matching checked envelope, None at end, or one terminal framing error.
-    /// Body semantics are established by decode_into's preceding complete read_record pass.
+    /// Body semantics are established by `decode_into`'s preceding complete `read_record` pass.
+    ///
+    /// A truncated envelope ends the scan after a single framing error.
+    /// See [`borrowed_gatt_fields_match_full_parser_and_share_envelope_errors`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
     fn next(&mut self) -> Option<Self::Item> {
         while !self.reader.bytes.is_empty() {
             match record_body(&mut self.reader) {
@@ -1444,10 +2701,13 @@ impl<'a> Iterator for Bodies<'a> {
 }
 
 /// Returns checked borrowed envelopes of `tag` from primitive-admitted `view`; no allocation.
-fn bodies<'a>(
-    view: &CaptureView<'a>,
+///
+/// A second identical service fails the scan for overlapping ranges.
+/// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+const fn bodies<'capture>(
+    view: &CaptureView<'capture>,
     tag: u8,
-) -> Bodies<'a> {
+) -> Bodies<'capture> {
     Bodies {
         reader: Reader { bytes: view.records },
         tag,
@@ -1455,17 +2715,17 @@ fn bodies<'a>(
 }
 
 /// Service fields needed by relationships; UUID bytes borrow the immutable capture.
-struct ServiceRef<'a> {
+struct ServiceRef<'capture> {
     /// Service declaration handle.
     start: u16,
     /// Inclusive final service handle.
     end: u16,
     /// Checked 2/4/16-byte wire UUID, interpreted only for read allowlisting.
-    uuid: &'a [u8],
+    uuid: &'capture [u8],
 }
 
 /// Characteristic fields needed by relationships without an owned UUID array.
-struct CharacteristicRef<'a> {
+struct CharacteristicRef<'capture> {
     /// Parent service declaration handle.
     service_start: u16,
     /// Characteristic declaration handle.
@@ -1475,11 +2735,17 @@ struct CharacteristicRef<'a> {
     /// Original property bits, including Read at bit1.
     properties: u8,
     /// Checked 2/4/16-byte wire UUID.
-    uuid: &'a [u8],
+    uuid: &'capture [u8],
 }
 
+/// A short declaration fails as in [`borrowed_gatt_fields_match_full_parser_and_share_envelope_errors`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+///
 /// Reads service `body` through shared primitive readers; requires exact consumption.
 /// Returns borrowed fields or the same truncation, width or trailing-byte error.
+///
+/// # Errors
+///
+/// Rejects truncated fields, unsupported UUID widths and trailing bytes.
 fn service_ref(mut body: Reader<'_>) -> Result<ServiceRef<'_>, CaptureError> {
     let row = ServiceRef {
         start: body.u16()?,
@@ -1492,8 +2758,14 @@ fn service_ref(mut body: Reader<'_>) -> Result<ServiceRef<'_>, CaptureError> {
     Ok(row)
 }
 
+/// A truncated declaration fails as in [`borrowed_gatt_fields_match_full_parser_and_share_envelope_errors`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+///
 /// Reads characteristic `body` through shared primitive readers; requires exact consumption.
 /// Returns borrowed fields or the same truncation, width or trailing-byte error.
+///
+/// # Errors
+///
+/// Rejects truncated declarations, unsupported UUID widths and extra bytes.
 fn characteristic_ref(mut body: Reader<'_>) -> Result<CharacteristicRef<'_>, CaptureError> {
     let row = CharacteristicRef {
         service_start: body.u16()?,
@@ -1510,10 +2782,17 @@ fn characteristic_ref(mut body: Reader<'_>) -> Result<CharacteristicRef<'_>, Cap
 
 /// Finds service declaration `start` in primitive-validated `view`, borrowing its UUID.
 /// Returns None when absent; checked envelope/body errors propagate without mutation.
-fn find_service<'a>(
-    view: &CaptureView<'a>,
+///
+/// A declaration pointing to missing service 99 is rejected.
+/// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+///
+/// # Errors
+///
+/// Propagates malformed service records encountered before a match.
+fn find_service<'capture>(
+    view: &CaptureView<'capture>,
     start: u16,
-) -> Result<Option<ServiceRef<'a>>, CaptureError> {
+) -> Result<Option<ServiceRef<'capture>>, CaptureError> {
     for body in bodies(view, 1) {
         let row = service_ref(body?)?;
         if row.start == start {
@@ -1525,10 +2804,17 @@ fn find_service<'a>(
 
 /// Finds characteristic value `handle` in primitive-validated `view`, borrowing its UUID.
 /// Returns None when absent; checked envelope/body errors propagate without mutation.
-fn find_characteristic<'a>(
-    view: &CaptureView<'a>,
+///
+/// The read on handle three must resolve to the original characteristic.
+/// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+///
+/// # Errors
+///
+/// Propagates malformed characteristic records encountered before a match.
+fn find_characteristic<'capture>(
+    view: &CaptureView<'capture>,
     handle: u16,
-) -> Result<Option<CharacteristicRef<'a>>, CaptureError> {
+) -> Result<Option<CharacteristicRef<'capture>>, CaptureError> {
     for body in bodies(view, 2) {
         let row = characteristic_ref(body?)?;
         if row.handle == handle {
@@ -1537,14 +2823,35 @@ fn find_characteristic<'a>(
     }
     Ok(None)
 }
+/// Duplicate handles or missing parents fail in [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+///
 /// Returns unit if bounded, fully parsed `view` has coherent metadata and GATT relationships.
+///
 /// Checks nonoverlap/uniqueness, parent handles, descriptor boundaries and service-qualified
 /// standard-read allowlisting; advertisement-only captures must carry no inspection state.
 /// Fails with InvalidState/Relationships without mutation. Repeated scans are bounded by
 /// previously admitted 24/64/128/16 record limits, avoiding another inventory allocation.
+///
+/// # Errors
+///
+/// Rejects inconsistent metadata, malformed references, duplicate handles and unqualified reads.
 fn relationships(view: &CaptureView<'_>) -> Result<(), CaptureError> {
     metadata_valid(view.metadata)?;
-    if let Some(identity) = &view.metadata.identity
+    vendor_relationships(view)?;
+    record_relationships(view)?;
+    inspection_state(view)
+}
+
+/// Returns unit if vendor reads in `view` match the unique service and its readable declarations.
+///
+/// An ordinary DIS inspection requires no vendor observations.
+/// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+///
+/// # Errors
+///
+/// Rejects missing stages, ambiguous declarations, wrong handles or missing read permission.
+fn vendor_relationships(view: &CaptureView<'_>) -> Result<(), CaptureError> {
+    if let Some(identity) = view.metadata.identity.as_ref()
         && identity.vendor_values.iter().any(Option::is_some)
     {
         if !view.metadata.stages.iter().all(|&done| done) {
@@ -1553,48 +2860,66 @@ fn relationships(view: &CaptureView<'_>) -> Result<(), CaptureError> {
         // Ordered records put every service before characteristics. Retain only
         // scope/count/match scalars, not copied service/characteristic payloads.
         let mut service_start = None;
-        let mut declarations = [0u8; 4];
-        let mut matched = 0u8;
+        let mut declarations = [0_u8; 4];
+        let mut matched = 0_u8;
         for record in view.records() {
             match record {
-                Record::Service(s) if s.uuid.short() == Some(0xFFF1) => {
-                    if service_start.replace(s.start).is_some() {
+                Record::Service(service) if service.uuid.short() == Some(0xFFF1) => {
+                    if service_start.replace(service.start).is_some() {
                         return Err(CaptureError::Relationships);
                     }
                 }
-                Record::Characteristic(c) if Some(c.service_start) == service_start => {
-                    let short = c.uuid.short();
+                Record::Characteristic(characteristic) if Some(characteristic.service_start) == service_start => {
+                    let short = characteristic.uuid.short();
                     if let Some(index) = identity::VENDOR_UUIDS.iter().position(|&uuid| Some(uuid) == short) {
-                        // Full-stream admission bounds all characteristics to64.
-                        declarations[index] += 1;
-                        if let Some(value) = identity.vendor_values[index].as_ref()
-                            && value.service_start == c.service_start
-                            && value.handle == c.handle
-                            && c.properties & 2 != 0
+                        // Full-stream admission bounds all characteristics to 64.
+                        let count = declarations.get_mut(index).ok_or(CaptureError::Relationships)?;
+                        *count = count.checked_add(1).ok_or(CaptureError::Relationships)?;
+                        if let Some(value) = identity.vendor_values.get(index).and_then(Option::as_ref)
+                            && value.service_start == characteristic.service_start
+                            && value.handle == characteristic.handle
+                            && characteristic.properties & 2 != 0
                         {
                             matched |= 1 << index;
                         }
                     }
                 }
-                _ => {}
+                Record::Service(_)
+                | Record::Characteristic(_)
+                | Record::Descriptor(_)
+                | Record::Value(_)
+                | Record::Collection(_)
+                | Record::CollectionEnvelope(_) => {}
             }
         }
-        for (index, value) in identity.vendor_values.iter().enumerate() {
-            if let Some(value) = value
+        for (index, slot) in identity.vendor_values.iter().enumerate() {
+            if let Some(value) = slot.as_ref()
                 && (Some(value.service_start) != service_start
-                    || declarations[index] != 1
+                    || declarations.get(index) != Some(&1)
                     || matched & (1 << index) == 0)
             {
                 return Err(CaptureError::Relationships);
             }
         }
     }
-    let mut services = 0u16;
-    let mut chars = 0u16;
-    let mut descriptors = 0u16;
-    let mut values = 0u16;
-    let mut collection_rows = 0usize;
-    let mut terminal_rows = 0usize;
+    Ok(())
+}
+
+/// Returns unit for ordered GATT ranges, valid ownership and monotonic collection progress in `view`.
+///
+/// Two reads of handle three fail the uniqueness check.
+/// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+///
+/// # Errors
+///
+/// Returns a relationship error for a missing parent, duplicate or invalid collection sequence.
+fn record_relationships(view: &CaptureView<'_>) -> Result<(), CaptureError> {
+    let mut services = 0_u16;
+    let mut chars = 0_u16;
+    let mut descriptors = 0_u16;
+    let mut values = 0_u16;
+    let mut collection_rows = 0_usize;
+    let mut terminal_rows = 0_usize;
     let mut previous_collection_complete = true;
     let mut previous_collection_time = 0;
     let mut default_session = false;
@@ -1615,97 +2940,157 @@ fn relationships(view: &CaptureView<'_>) -> Result<(), CaptureError> {
                 }
                 previous_collection_complete = row.complete();
                 previous_collection_time = row.completed_at_ms().unwrap_or(previous_collection_time);
-                collection_rows += 1;
+                collection_rows = collection_rows.checked_add(1).ok_or(CaptureError::Relationships)?;
                 valid
             }
             Record::CollectionEnvelope(raw) => {
-                terminal_rows += 1;
-                view.metadata
-                    .collection
-                    .as_ref()
-                    .is_some_and(|s| s.terminal_kind == Some(raw.kind) && s.terminal_len == raw.declared_len)
-                    && terminal_rows == 1
+                terminal_rows = terminal_rows.checked_add(1).ok_or(CaptureError::Relationships)?;
+                view.metadata.collection.as_ref().is_some_and(|summary| {
+                    summary.terminal_kind == Some(raw.kind) && summary.terminal_len == raw.declared_len
+                }) && terminal_rows == 1
             }
-            Record::Service(s) => {
+            Record::Service(service) => {
                 let prior = services;
-                services += 1;
-                let mut valid = s.start != 0 && s.end >= s.start;
+                services = services.checked_add(1).ok_or(CaptureError::Relationships)?;
+                let mut valid = service.start != 0 && service.end >= service.start;
                 for body in bodies(view, 1).take(usize::from(prior)) {
                     let previous = service_ref(body?)?;
-                    valid &= s.start > previous.end || s.end < previous.start;
+                    valid &= service.start > previous.end || service.end < previous.start;
                 }
                 valid
             }
-            Record::Characteristic(c) => {
+            Record::Characteristic(characteristic) => {
                 let prior = chars;
-                chars += 1;
-                let mut valid = find_service(view, c.service_start)?.is_some_and(|s| c.fits_service(s.end));
+                chars = chars.checked_add(1).ok_or(CaptureError::Relationships)?;
+                let mut valid = find_service(view, characteristic.service_start)?
+                    .is_some_and(|parent| characteristic.fits_service(parent.end));
                 for body in bodies(view, 2).take(usize::from(prior)) {
-                    let v = characteristic_ref(body?)?;
-                    valid &= !c.overlaps(v.declaration, v.handle);
+                    let previous = characteristic_ref(body?)?;
+                    valid &= !characteristic.overlaps(previous.declaration, previous.handle);
                 }
                 valid
             }
-            Record::Descriptor(d) => {
+            Record::Descriptor(descriptor) => {
                 let prior = descriptors;
-                descriptors += 1;
-                let mut valid = false;
-                if let Some(c) = find_characteristic(view, d.characteristic_handle)? {
-                    valid = c.service_start == d.service_start
-                        && d.handle > d.characteristic_handle
-                        && find_service(view, d.service_start)?.is_some_and(|s| d.handle <= s.end);
-                    for body in bodies(view, 2) {
-                        let v = characteristic_ref(body?)?;
-                        valid &= !d.separated_by(v.service_start, v.declaration);
-                    }
-                }
-                for body in bodies(view, 3).take(usize::from(prior)) {
-                    let mut body = body?;
-                    // Skip the service and characteristic handles. Their links
-                    // were validated above. Descriptor handles are globally unique.
-                    body.bytes = body.bytes.get(4..).ok_or(CaptureError::Truncated)?;
-                    valid &= body.u16()? != d.handle;
-                }
-                valid
+                descriptors = descriptors.checked_add(1).ok_or(CaptureError::Relationships)?;
+                descriptor_valid(view, descriptor, prior)?
             }
-            Record::Value(v) => {
+            Record::Value(value) => {
                 let prior = values;
-                values += 1;
-                let mut valid = false;
-                if let Some(c) = find_characteristic(view, v.handle)? {
-                    let characteristic = Uuid::from_wire(c.uuid).ok_or(CaptureError::InvalidData)?;
-                    if c.service_start == v.service_start
-                        && characteristic.short() == Some(v.uuid)
-                        && let Some(s) = find_service(view, c.service_start)?
-                    {
-                        let service = Uuid::from_wire(s.uuid).ok_or(CaptureError::InvalidData)?;
-                        valid = may_read(service, characteristic, c.properties);
-                    }
-                }
-                for body in bodies(view, 4).take(usize::from(prior)) {
-                    let mut body = body?;
-                    // Ignore the parent service while matching the value handle.
-                    body.bytes = body.bytes.get(2..).ok_or(CaptureError::Truncated)?;
-                    valid &= body.u16()? != v.handle;
-                }
-                valid
+                values = values.checked_add(1).ok_or(CaptureError::Relationships)?;
+                value_valid(view, value, prior)?
             }
         };
         if !valid {
             return Err(CaptureError::Relationships);
         }
     }
+    check_collection_counts(view, collection_rows, terminal_rows)
+}
+
+/// Returns whether `descriptor` has a parent in `view` with no intervening declaration or duplicate among `prior`
+/// descriptors.
+///
+/// A descriptor on handle five crosses the declaration at four.
+/// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+///
+/// # Errors
+///
+/// Propagates structural failures from the borrowed service and characteristic scans.
+fn descriptor_valid(
+    view: &CaptureView<'_>,
+    descriptor: Descriptor,
+    prior: u16,
+) -> Result<bool, CaptureError> {
+    let mut valid = false;
+    if let Some(parent) = find_characteristic(view, descriptor.characteristic_handle)? {
+        valid = parent.service_start == descriptor.service_start
+            && descriptor.handle > descriptor.characteristic_handle
+            && find_service(view, descriptor.service_start)?.is_some_and(|service| descriptor.handle <= service.end);
+        for body in bodies(view, 2) {
+            let previous = characteristic_ref(body?)?;
+            valid &= !descriptor.separated_by(previous.service_start, previous.declaration);
+        }
+    }
+    for envelope in bodies(view, 3).take(usize::from(prior)) {
+        let mut body = envelope?;
+        // Skip the service and characteristic handles. Their links
+        // were validated above. Descriptor handles are globally unique.
+        body.bytes = body.bytes.get(4..).ok_or(CaptureError::Truncated)?;
+        valid &= body.u16()? != descriptor.handle;
+    }
+    Ok(valid)
+}
+
+/// Returns whether `value` matches a readable characteristic in `view` and none of the `prior` reads used its handle.
+///
+/// The first manufacturer name is admitted but a second on the same handle fails.
+/// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+///
+/// # Errors
+///
+/// Propagates malformed declaration, UUID or envelope errors found during lookup.
+fn value_valid(
+    view: &CaptureView<'_>,
+    value: ValueRef<'_>,
+    prior: u16,
+) -> Result<bool, CaptureError> {
+    let mut valid = false;
+    if let Some(parent) = find_characteristic(view, value.handle)? {
+        let characteristic = Uuid::from_wire(parent.uuid).ok_or(CaptureError::InvalidData)?;
+        if parent.service_start == value.service_start
+            && characteristic.short() == Some(value.uuid)
+            && let Some(owner) = find_service(view, parent.service_start)?
+        {
+            let service = Uuid::from_wire(owner.uuid).ok_or(CaptureError::InvalidData)?;
+            valid = may_read(service, characteristic, parent.properties);
+        }
+    }
+    for envelope in bodies(view, 4).take(usize::from(prior)) {
+        let mut body = envelope?;
+        // Ignore the parent service while matching the value handle.
+        body.bytes = body.bytes.get(2..).ok_or(CaptureError::Truncated)?;
+        valid &= body.u16()? != value.handle;
+    }
+    Ok(valid)
+}
+
+/// Returns unit when `collection_rows` and `terminal_rows` match the counts declared by `view`.
+///
+/// An inspection without collection data admits zero collection rows and no terminal.
+/// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+///
+/// # Errors
+///
+/// Returns a relationship error when either observed count differs.
+fn check_collection_counts(
+    view: &CaptureView<'_>,
+    collection_rows: usize,
+    terminal_rows: usize,
+) -> Result<(), CaptureError> {
     if collection_rows != usize::from(view.metadata.collection_row_count)
         || terminal_rows
             != usize::from(
                 view.metadata
                     .collection
                     .as_ref()
-                    .is_some_and(|s| s.terminal_kind.is_some()),
+                    .is_some_and(|summary| summary.terminal_kind.is_some()),
             )
     {
         return Err(CaptureError::Relationships);
     }
+    Ok(())
+}
+
+/// Returns unit if `view` carries no inspection or cleanup evidence without a corresponding request.
+///
+/// Selecting the peer permits its inspection records.
+/// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+///
+/// # Errors
+///
+/// Rejects any inspection evidence when the producer did not request GATT.
+fn inspection_state(view: &CaptureView<'_>) -> Result<(), CaptureError> {
     if !view.metadata.gatt_requested
         && (view.counts != [0; 4]
             || view.metadata.collection.is_some()
@@ -1713,7 +3098,7 @@ fn relationships(view: &CaptureView<'_>) -> Result<(), CaptureError> {
             || view.metadata.started_at_ms.is_some()
             || view.metadata.ended_at_ms.is_some()
             || view.metadata.complete
-            || view.metadata.stages.iter().any(|&v| v)
+            || view.metadata.stages.iter().any(|&complete| complete)
             || view.metadata.failure.is_some()
             || view.metadata.cleanup_complete
             || view.metadata.disconnect_reason.is_some()
@@ -1729,80 +3114,98 @@ fn relationships(view: &CaptureView<'_>) -> Result<(), CaptureError> {
 
 /// Check producer bookkeeping separately from raw peer values. Invalid standard
 /// value lengths and controller observations remain inspectable evidence.
-/// Returns unit for coherent `m` timestamps, peer-report presence, cached-name/reset
-/// provenance, stage order and completion claims; otherwise InvalidState. Global scan
+///
+/// Returns unit for coherent `metadata` timestamps, peer-report presence, cached-name/reset
+/// provenance, stage order and completion claims; otherwise `InvalidState`. Global scan
 /// failures may precede peer discovery but cannot postdate capture. Does not reinterpret
 /// legacy termination claims or qualify raw link timing as a valid controller configuration.
-fn metadata_valid(m: &CaptureMetadata) -> Result<(), CaptureError> {
+///
+/// The observed report at 10 ms precedes the 11 ms inspection and 12 ms snapshot.
+/// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+///
+/// # Errors
+///
+/// Rejects conflicting timestamps, stage flags or observation provenance.
+fn metadata_valid(metadata: &CaptureMetadata) -> Result<(), CaptureError> {
     let packet_time_valid = |packet: &PacketEvidence| {
         packet
             .observation
-            .is_none_or(|o| (m.first_seen_ms..=m.last_seen_ms).contains(&o.at_ms))
+            .is_none_or(|observation| (metadata.first_seen_ms..=metadata.last_seen_ms).contains(&observation.at_ms))
     };
-    if m.revision == 0
-        || m.collection.as_ref().is_some_and(|s| {
-            m.schema_version != 6
-                || m.identity_mode != Some(true)
-                || !m.gatt_requested
-                || m.started_at_ms.is_none_or(|start| s.started_at_ms < start)
-                || !s.valid(m.captured_at_ms)
-                || m.collection_row_count != 28
+    if metadata.revision == 0
+        || metadata.collection.as_ref().is_some_and(|summary| {
+            metadata.schema_version != 6
+                || metadata.identity_mode != Some(true)
+                || !metadata.gatt_requested
+                || metadata.started_at_ms.is_none_or(|start| summary.started_at_ms < start)
+                || !summary.valid(metadata.captured_at_ms)
+                || metadata.collection_row_count != 28
         })
-        || (m.collection.is_none() && m.collection_row_count != 0)
-        || m.identity.as_ref().is_some_and(|identity| {
-            m.identity_mode != Some(true)
-                || !m.gatt_requested
-                || m.started_at_ms.is_none_or(|start| identity.started_at_ms < start)
-                || !identity.valid(m.captured_at_ms)
+        || (metadata.collection.is_none() && metadata.collection_row_count != 0)
+        || metadata.identity.as_ref().is_some_and(|identity| {
+            metadata.identity_mode != Some(true)
+                || !metadata.gatt_requested
+                || metadata
+                    .started_at_ms
+                    .is_none_or(|start| identity.started_at_ms < start)
+                || !identity.valid(metadata.captured_at_ms)
         })
-        || m.cached_name.as_ref().is_some_and(|name| {
-            name.at_ms < m.first_seen_ms
-                || name.at_ms > m.captured_at_ms
+        || metadata.cached_name.as_ref().is_some_and(|name| {
+            name.at_ms < metadata.first_seen_ms
+                || name.at_ms > metadata.captured_at_ms
                 || match name.source {
                     NameSource::Gap => !name.complete || name.data.truncated,
                     NameSource::Advertisement | NameSource::ScanResponse => {
-                        name.data.len > 29 || name.at_ms > m.last_seen_ms
+                        name.data.len > 29 || name.at_ms > metadata.last_seen_ms
                     }
                 }
         })
-        || m.boot
+        || metadata
+            .boot
             .is_some_and(|boot| boot.previous.is_some() && !boot.watchdog_fault())
-        || m.reports == 0
-        || m.first_seen_ms > m.last_seen_ms
-        || m.last_seen_ms > m.captured_at_ms
-        || m.scan_diagnostics
+        || metadata.reports == 0
+        || metadata.first_seen_ms > metadata.last_seen_ms
+        || metadata.last_seen_ms > metadata.captured_at_ms
+        || metadata
+            .scan_diagnostics
             .last
             .as_ref()
-            .is_some_and(|last| last.at_ms > m.captured_at_ms)
-        || m.advertisement.observation.is_none()
-        || !packet_time_valid(&m.advertisement)
-        || !packet_time_valid(&m.response)
-        || m.started_at_ms.is_some_and(|start| start > m.captured_at_ms)
-        || m.ended_at_ms
-            .is_some_and(|end| end > m.captured_at_ms || m.started_at_ms.is_none_or(|start| end < start))
-        || m.link.as_ref().is_some_and(|link| {
-            link.connected_at_ms > m.captured_at_ms
-                || m.started_at_ms.is_none_or(|start| link.connected_at_ms < start)
-                || m.ended_at_ms.is_some_and(|end| link.connected_at_ms > end)
+            .is_some_and(|last| last.at_ms > metadata.captured_at_ms)
+        || metadata.advertisement.observation.is_none()
+        || !packet_time_valid(&metadata.advertisement)
+        || !packet_time_valid(&metadata.response)
+        || metadata
+            .started_at_ms
+            .is_some_and(|start| start > metadata.captured_at_ms)
+        || metadata
+            .ended_at_ms
+            .is_some_and(|end| end > metadata.captured_at_ms || metadata.started_at_ms.is_none_or(|start| end < start))
+        || metadata.link.as_ref().is_some_and(|link| {
+            link.connected_at_ms > metadata.captured_at_ms
+                || metadata.started_at_ms.is_none_or(|start| link.connected_at_ms < start)
+                || metadata.ended_at_ms.is_some_and(|end| link.connected_at_ms > end)
         })
-        || (m.cleanup_complete || m.disconnect_reason.is_some()) && m.ended_at_ms.is_none()
-        || m.stages[1..].iter().any(|&complete| complete) && !m.stages[0]
-        || (m.stages[2] || m.stages[3]) && !m.stages[1]
-        || m.failure.as_ref().is_some_and(|f| {
-            f.rejected.is_some()
-                && (f.stage != FailureStage::Characteristics
-                    || f.range.is_none()
+        || (metadata.cleanup_complete || metadata.disconnect_reason.is_some()) && metadata.ended_at_ms.is_none()
+        || matches!(
+            metadata.stages,
+            [false, true, _, _] | [false, _, true, _] | [false, _, _, true]
+        )
+        || matches!(metadata.stages, [_, false, true, _] | [_, false, _, true])
+        || metadata.failure.as_ref().is_some_and(|failure| {
+            failure.rejected.is_some()
+                && (failure.stage != FailureStage::Characteristics
+                    || failure.range.is_none()
                     || !matches!(
-                        f.reason,
+                        failure.reason,
                         FailureReason::DeclarationLength | FailureReason::DeclarationOrder | FailureReason::ValueHandle
                     ))
         })
-        || m.complete
-            && (!m.stages.iter().all(|&complete| complete)
-                || m.error != ProbeError::None
-                || m.failure.is_some()
-                || m.omitted != 0
-                || m.malformed != 0)
+        || metadata.complete
+            && (!metadata.stages.iter().all(|&complete| complete)
+                || metadata.error != ProbeError::None
+                || metadata.failure.is_some()
+                || metadata.omitted != 0
+                || metadata.malformed != 0)
     {
         return Err(CaptureError::InvalidState);
     }
@@ -1811,9 +3214,26 @@ fn metadata_valid(m: &CaptureMetadata) -> Result<(), CaptureError> {
 
 /// Identify a bounded prefix and check the current envelope header against the
 /// journal payload length. This does not validate body bytes or relationships.
+///
 /// Returns unit when `prefix` contains a supported 24-byte header whose total equals
 /// `payload_length` (at most 8192) and whose CRC matches. Additional prefix bytes are
-/// ignored. Returns TooLarge, Truncated, Magic, Version or Integrity on the first failure.
+/// ignored. Returns `TooLarge`, Truncated, Magic, Version or Integrity on the first failure.
+///
+/// # Errors
+///
+/// Rejects excessive size, wrong magic, unsupported version, length mismatch, truncation or bad CRC.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_core::discovery::capture::{CaptureError, check_header};
+/// assert_eq!(
+///     check_header(&[], 8193),
+///     Err(CaptureError::TooLarge),
+///     "bound checked first"
+/// );
+/// ```
+#[inline]
 pub fn check_header(
     prefix: &[u8],
     payload_length: usize,
@@ -1821,14 +3241,14 @@ pub fn check_header(
     if payload_length > PAYLOAD_MAX {
         return Err(CaptureError::TooLarge);
     }
-    let mut r = Reader { bytes: prefix };
-    if r.take(8)? != MAGIC {
+    let mut reader = Reader { bytes: prefix };
+    if reader.take(8)? != MAGIC {
         return Err(CaptureError::Magic);
     }
-    if !matches!(r.u16()?, 1..=6) {
+    if !matches!(reader.u16()?, 1..=6) {
         return Err(CaptureError::Version);
     }
-    let total = usize::from(r.u16()?);
+    let total = usize::from(reader.u16()?);
     if total != payload_length || total < HEADER {
         return Err(CaptureError::Truncated);
     }
@@ -1843,6 +3263,7 @@ pub fn check_header(
 }
 
 /// Validate the full body and its relationships; header admission alone does not.
+///
 /// Parses immutable `bytes` into unpublished reusable `metadata`, returning a view
 /// borrowing both only after all CRC, schema, ordered-record/count and relationship checks.
 /// Errors may partially update metadata but expose no view; at most 8192 input bytes
@@ -1850,63 +3271,78 @@ pub fn check_header(
 /// No heap allocation or hardware I/O occurs.
 // Reuse the complete validator across UI and journal call sites without duplicating
 // its record traversal under the utility binary's aggressive inlining policy.
+/// A version-five inspection accepts each singleton fault mask with its matching code.
+/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+///
+/// # Errors
+///
+/// Propagates framing, integrity, schema, field and relationship errors before publication.
 #[inline(never)]
-fn decode_into<'a>(
-    metadata: &'a mut CaptureMetadata,
-    bytes: &'a [u8],
-) -> Result<CaptureView<'a>, CaptureError> {
+fn decode_into<'capture>(
+    metadata: &'capture mut CaptureMetadata,
+    bytes: &'capture [u8],
+) -> Result<CaptureView<'capture>, CaptureError> {
     check_header(bytes, bytes.len())?;
-    let mut r = Reader { bytes: &bytes[12..] };
-    let count = r.u16()?;
-    let metadata_len = usize::from(r.u16()?);
-    let body_crc = r.u32()?;
-    let header_crc = r.u32()?;
-    if crc32(&bytes[..20]) != header_crc || crc32(&bytes[HEADER..]) != body_crc {
+    let mut reader = Reader {
+        bytes: bytes.get(8..).ok_or(CaptureError::Truncated)?,
+    };
+    let version = reader.u16()?;
+    let total = usize::from(reader.u16()?);
+    let count = reader.u16()?;
+    let metadata_len = usize::from(reader.u16()?);
+    let body_crc = reader.u32()?;
+    let header_crc = reader.u32()?;
+    if total != bytes.len()
+        || crc32(bytes.get(..20).ok_or(CaptureError::Truncated)?) != header_crc
+        || crc32(reader.bytes) != body_crc
+    {
         return Err(CaptureError::Integrity);
     }
     let mut meta = Reader {
-        bytes: r.take(metadata_len)?,
+        bytes: reader.take(metadata_len)?,
     };
-    read_metadata(&mut meta, metadata, u16::from_le_bytes([bytes[8], bytes[9]]))?;
+    read_metadata(&mut meta, metadata, version)?;
     let mut view = CaptureView {
         metadata,
-        records: r.bytes,
+        records: reader.bytes,
         counts: [0; 4],
     };
     if !meta.bytes.is_empty() {
         return Err(CaptureError::Trailing);
     }
     let mut previous = 0;
-    let mut collection_count = 0;
-    let mut terminal_count = 0;
+    let mut collection_count = 0_u16;
+    let mut terminal_count = 0_u16;
     for _ in 0..count {
-        let tag = *r.bytes.first().ok_or(CaptureError::Truncated)?;
+        let tag = *reader.bytes.first().ok_or(CaptureError::Truncated)?;
         if !(1..=6).contains(&tag) || tag < previous || (tag >= 5 && metadata.schema_version < 6) {
             return Err(CaptureError::InvalidData);
         }
         previous = tag;
         if tag <= 4 {
-            let index = usize::from(tag - 1);
-            view.counts[index] += 1;
-            if view.counts[index] > [24, 64, 128, 16][index] {
+            let index = usize::from(tag.strict_sub(1));
+            let seen = view.counts.get_mut(index).ok_or(CaptureError::InvalidData)?;
+            *seen = seen.checked_add(1).ok_or(CaptureError::InvalidData)?;
+            let maximum = [24, 64, 128, 16];
+            if *seen > *maximum.get(index).ok_or(CaptureError::InvalidData)? {
                 return Err(CaptureError::InvalidData);
             }
         } else if tag == 5 {
-            collection_count += 1;
+            collection_count = collection_count.checked_add(1).ok_or(CaptureError::InvalidData)?;
             if collection_count > 28 {
                 return Err(CaptureError::InvalidData);
             }
         } else {
-            terminal_count += 1;
+            terminal_count = terminal_count.checked_add(1).ok_or(CaptureError::InvalidData)?;
             if terminal_count > 1 {
                 return Err(CaptureError::InvalidData);
             }
         }
         // Validate the entire record here. The immutable iterator later reads
         // the same bytes without retaining borrowed values in decoder storage.
-        read_record(&mut r).map(|_validated| ())?;
+        read_record(&mut reader).map(|_validated| ())?;
     }
-    if !r.bytes.is_empty() {
+    if !reader.bytes.is_empty() {
         return Err(CaptureError::Trailing);
     }
     relationships(&view)?;
@@ -1915,23 +3351,71 @@ fn decode_into<'a>(
 
 /// Convenience decoding for host callers that need an independently owned view.
 /// Firmware should retain a Decoder and borrow its small view instead.
+///
 /// Returns admitted owned metadata with records borrowing immutable `bytes`, or the
 /// same framing/CRC/schema/state/relationship errors as [`Decoder::decode`].
+///
+/// # Errors
+///
+/// Propagates the same envelope, field and relationship failures as the reusable decoder.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_core::discovery::capture::{CaptureError, decode};
+/// assert!(
+///     matches!(decode(b"BLECAP01"), Err(CaptureError::Truncated)),
+///     "missing version"
+/// );
+/// ```
+#[inline]
 pub fn decode(bytes: &[u8]) -> Result<DecodedCapture<'_>, CaptureError> {
     let mut decoder = Decoder::new();
     let view = decoder.decode(bytes)?;
-    let records_offset = bytes.len() - view.records.len();
+    let records_offset = bytes
+        .len()
+        .checked_sub(view.records.len())
+        .ok_or(CaptureError::Truncated)?;
     let counts = view.counts;
     Ok(DecodedCapture {
         metadata: decoder.metadata,
-        records: &bytes[records_offset..],
+        records: bytes.get(records_offset..).ok_or(CaptureError::Truncated)?,
         counts,
     })
 }
-/// Convenience encoder; firmware should reuse Decoder::encode.
+/// Convenience encoder; firmware should reuse `Decoder::encode`.
+///
 /// Returns admitted v5/v6 prefix length written to `output` from selected-peer `probe`,
 /// producer `build` and boot-relative `captured_at_ms` milliseconds. Uses temporary decoder
 /// storage to revalidate all encoded state; errors leave output untrusted. No I/O occurs.
+///
+/// # Errors
+///
+/// An invalid selection, insufficient space or inconsistent readback leaves the prefix untrusted.
+///
+/// # Examples
+///
+/// With room for a header, an empty probe fails peer selection.
+///
+/// ```rust
+/// # use dashboard_core::discovery::Probe;
+/// # use dashboard_core::discovery::capture::{BuildIdentity, BuildProfile, CaptureError, encode};
+/// # let build = BuildIdentity {
+/// #     source_digest: [0; 32],
+/// #     source_identity_available: false,
+/// #     cpu_hz: 150_000_000,
+/// #     spi_hz: 37_500_000,
+/// #     profile: BuildProfile::Stock,
+/// # };
+/// # let probe = Probe::new();
+/// let mut output = [0; 24];
+/// assert_eq!(
+///     encode(&probe, build, 0, &mut output),
+///     Err(CaptureError::NoPeer),
+///     "no selection"
+/// );
+/// ```
+#[inline]
 pub fn encode(
     probe: &Probe,
     build: BuildIdentity,
@@ -1941,12 +3425,56 @@ pub fn encode(
     Decoder::new().encode(probe, build, captured_at_ms, output)
 }
 
+impl fmt::Debug for Decoder {
+    /// Report scratch capacity without exposing metadata left by a failed decode.
+    ///
+    /// A summary must expose only storage size or unread length.
+    /// See [`scratch_debug_omits_payloads`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `f`.
+    #[inline]
+    fn fmt(
+        &self,
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        f.debug_struct("Decoder")
+            .field("storage_bytes", &size_of::<CaptureMetadata>())
+            .finish_non_exhaustive()
+    }
+}
+
+impl fmt::Debug for Records<'_> {
+    /// Report the unread byte count, never captured values or identifiers.
+    ///
+    /// A summary must expose only storage size or unread length.
+    /// See [`scratch_debug_omits_payloads`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+    ///
+    /// # Errors
+    ///
+    /// Returns any error writing this summary to `f`.
+    #[inline]
+    fn fmt(
+        &self,
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        f.debug_struct("Records")
+            .field("bytes_len", &self.bytes.len())
+            .finish_non_exhaustive()
+    }
+}
 #[cfg(test)]
 /// Borrowed nested scans retain framing checks and complete capture relationship admission.
 mod borrowed_lookup_tests {
     use super::*;
+    use crate::discovery::{Advertisement, Fault, InfoValue, Input, Request};
 
     /// Borrowed and owned projections reject every truncated declaration with the same error.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the fixture observations or expected admission decisions change.
     #[test]
     fn borrowed_gatt_fields_match_full_parser_and_share_envelope_errors() {
         for bytes in [
@@ -1954,30 +3482,42 @@ mod borrowed_lookup_tests {
             &[2, 10, 0, 1, 0, 2, 0, 3, 0, 2, 2, 0x29, 0x2A][..],
         ] {
             for length in 0..=bytes.len() {
-                let input = &bytes[..length];
+                let input = bytes.split_at(length).0;
                 let owned = read_record(&mut Reader { bytes: input });
                 let borrowed = record_body(&mut Reader { bytes: input }).and_then(|(tag, body)| {
                     if tag == 1 {
-                        service_ref(body).map(|r| (r.start, r.end, 0, r.uuid))
+                        service_ref(body).map(|row| (row.start, row.end, 0, row.uuid))
                     } else {
-                        characteristic_ref(body).map(|r| (r.service_start, r.declaration, r.handle, r.uuid))
+                        characteristic_ref(body).map(|row| (row.service_start, row.declaration, row.handle, row.uuid))
                     }
                 });
-                match (owned, borrowed) {
-                    (Ok(Record::Service(a)), Ok((start, end, _, uuid))) => {
-                        assert_eq!((a.start, a.end), (start, end));
-                        assert_eq!(Some(a.uuid), Uuid::from_wire(uuid));
+                let projection = owned.map(|record| {
+                    match record {
+                        Record::Service(parsed) => Some((parsed.start, parsed.end, 0, Some(parsed.uuid))),
+                        Record::Characteristic(parsed) => {
+                            Some((
+                                parsed.service_start,
+                                parsed.declaration,
+                                parsed.handle,
+                                Some(parsed.uuid),
+                            ))
+                        }
+                        Record::Descriptor(_)
+                        | Record::Value(_)
+                        | Record::Collection(_)
+                        | Record::CollectionEnvelope(_) => None,
                     }
-                    (Ok(Record::Characteristic(a)), Ok((service, declaration, handle, uuid))) => {
-                        assert_eq!(
-                            (a.service_start, a.declaration, a.handle),
-                            (service, declaration, handle)
-                        );
-                        assert_eq!(Some(a.uuid), Uuid::from_wire(uuid));
-                    }
-                    (Err(a), Err(b)) => assert_eq!(a, b),
-                    _ => panic!("projection changed parser admission at length {length}"),
-                }
+                });
+                assert_eq!(
+                    projection.is_ok(),
+                    length == bytes.len(),
+                    "only complete declarations are admitted"
+                );
+                assert_eq!(
+                    projection,
+                    borrowed.map(|(start, end, handle, uuid)| Some((start, end, handle, Uuid::from_wire(uuid)))),
+                    "parser disagreement at byte {length}"
+                );
             }
         }
         // Skipped tags still require a complete envelope, then the iterator stops on error.
@@ -2003,53 +3543,66 @@ mod borrowed_lookup_tests {
 
     /// Returns a synthetic inspection started at 11 ms with one DIS service and a readable characteristic.
     ///
-    /// # Panics
+    /// The selected peer starts inspection at 11 ms.
+    /// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
     ///
-    /// Panics if the click fails to select the advertised peer at revision two, the start time differs,
-    /// or the fixed service and characteristic cannot be decoded and stored.
-    fn probe() -> Probe {
-        let mut p = Probe::new();
+    /// # Errors
+    ///
+    /// Rejects an unexpected request, timestamp, invalid UUID or a full inventory.
+    fn probe() -> Result<Probe, CaptureError> {
+        let mut probe = Probe::new();
         let peer = Peer {
             address: [1; 6],
             random: false,
         };
-        p.catalog
+        probe
+            .catalog
             .observe(Advertisement::new(peer, ReportKind::Connectable, -50, &[], 10));
-        assert_eq!(
-            p.input(Input::Click, 11),
-            Some(Request {
+        if probe.input(Input::Click, 11)
+            != Some(Request {
                 revision: 2,
                 action: Action::Inspect(peer),
             })
-        );
-        assert_eq!(p.inspection.started_at_ms, Some(11));
-        p.inspection
+            || probe.inspection.started_at_ms != Some(11)
+        {
+            return Err(CaptureError::InvalidState);
+        }
+        probe
+            .inspection
             .services
             .push(Service {
                 start: 1,
                 end: 20,
-                uuid: Uuid::from_wire(&[0x0A, 0x18]).unwrap(),
+                uuid: Uuid::from_wire(&[0x0A, 0x18]).ok_or(CaptureError::InvalidData)?,
             })
-            .unwrap();
-        p.inspection
+            .map_err(|_overflow| CaptureError::TooLarge)?;
+        probe
+            .inspection
             .characteristics
             .push(Characteristic {
                 service_start: 1,
                 declaration: 2,
                 handle: 3,
                 properties: 2,
-                uuid: Uuid::from_wire(&[0x29, 0x2A]).unwrap(),
+                uuid: Uuid::from_wire(&[0x29, 0x2A]).ok_or(CaptureError::InvalidData)?,
             })
-            .unwrap();
-        p
+            .map_err(|_overflow| CaptureError::TooLarge)?;
+        Ok(probe)
     }
 
-    /// Encodes untrusted `p` with valid CRCs, then runs complete production decoding.
+    /// Encodes untrusted `probe` with valid CRCs, then runs complete production decoding.
     /// Returns semantic/format errors without relying on the live model to reject invalid rows first.
-    fn admitted(p: &Probe) -> Result<(), CaptureError> {
+    ///
+    /// Duplicate services fail even when the checksums are valid.
+    /// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+    ///
+    /// # Errors
+    ///
+    /// Propagates encoding or admission failures for the supplied inspection.
+    fn admitted(probe: &Probe) -> Result<(), CaptureError> {
         let mut bytes = [0; PAYLOAD_MAX];
         let len = encode_bytes(
-            p,
+            probe,
             BuildIdentity {
                 source_digest: [1; 32],
                 cpu_hz: 150_000_000,
@@ -2060,39 +3613,232 @@ mod borrowed_lookup_tests {
             12,
             &mut bytes,
         )?;
-        decode(&bytes[..len]).map(|_| ())
+        decode(bytes.get(..len).ok_or(CaptureError::Truncated)?).map(|_| ())
+    }
+
+    /// Returns the admission result after applying `edit` to a fresh inspection.
+    ///
+    /// Changing the parent to service 99 triggers a relationship failure.
+    /// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture.rs).
+    ///
+    /// # Errors
+    ///
+    /// Reports setup or edit failures before attempting admission.
+    fn edited(edit: impl FnOnce(&mut Probe) -> Result<(), CaptureError>) -> Result<(), CaptureError> {
+        let mut sample = probe()?;
+        edit(&mut sample)?;
+        admitted(&sample)
+    }
+
+    /// Checks the exact byte order, optional presence flags and header of a bounded record.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a fixed-width field, rejection or remaining length differs from the wire fixture.
+    #[test]
+    fn bounded_record_fields() {
+        let mut output = [0; 31];
+        let mut writer = Writer {
+            bytes: &mut output,
+            pos: 0,
+            measuring: false,
+        };
+        let result = writer.record(4, |row| {
+            row.opt_u8(Some(0xAB))?;
+            row.opt_u32(Some(0x1234_5678))?;
+            row.opt_u64(Some(0x0102_0304_0506_0708))?;
+            write_reason(row, Some(FailureReason::Att(5)))?;
+            write_pair(row, Some((1, 20)))?;
+            row.opt_u8(None)?;
+            row.opt_u32(None)?;
+            row.opt_u64(None)?;
+            write_reason(row, None)
+        });
+        assert_eq!(result, Ok(()));
+        assert_eq!(writer.u8(1), Err(CaptureError::BufferTooSmall));
+        assert_eq!(writer.pos, 31);
+        assert_eq!(
+            output,
+            [
+                4, 28, 0, 1, 0xAB, 1, 0x78, 0x56, 0x34, 0x12, 1, 8, 7, 6, 5, 4, 3, 2, 1, 7, 5, 1, 1, 0, 20, 0, 0, 0, 0,
+                0, 0
+            ]
+        );
+        let mut reader = Reader { bytes: &output };
+        assert_eq!(reader.u8(), Ok(4));
+        assert_eq!(reader.u16(), Ok(28));
+        assert_eq!(reader.opt_u8(), Ok(Some(0xAB)));
+        assert_eq!(reader.opt_u32(), Ok(Some(0x1234_5678)));
+        assert_eq!(reader.opt_u64(), Ok(Some(0x0102_0304_0506_0708)));
+        assert_eq!(read_reason(&mut reader), Ok(Some(FailureReason::Att(5))));
+        assert_eq!(read_pair(&mut reader), Ok(Some((1, 20))));
+        assert_eq!(reader.opt_u8(), Ok(None));
+        assert_eq!(reader.opt_u32(), Ok(None));
+        assert_eq!(reader.opt_u64(), Ok(None));
+        assert_eq!(read_reason(&mut reader), Ok(None));
+        assert_eq!(reader.take(1), Err(CaptureError::Truncated));
+        assert_eq!(reader.bytes, []);
+        assert_eq!(
+            read_reason(&mut Reader { bytes: &[1, 5] }),
+            Err(CaptureError::InvalidData)
+        );
+        assert_eq!(
+            read_pair(&mut Reader { bytes: &[1, 1, 0] }),
+            Err(CaptureError::Truncated)
+        );
+    }
+
+    /// Checks the stable code points of all five independent enumeration tables.
+    ///
+    /// # Panics
+    ///
+    /// Panics on shifted encodings or if an unassigned code is accepted.
+    #[test]
+    fn stable_capture_codes() {
+        assert_eq!(phase_code(RadioPhase::Fault), 7);
+        assert_eq!(read_phase(7), Ok(RadioPhase::Fault));
+        assert_eq!(read_phase(8), Err(CaptureError::InvalidData));
+        assert_eq!(error_code(ProbeError::InvalidPeer), 9);
+        assert_eq!(read_error(9), Ok(ProbeError::InvalidPeer));
+        assert_eq!(read_error(10), Err(CaptureError::InvalidData));
+        assert_eq!(stage_code(FailureStage::Inspection), 8);
+        assert_eq!(read_stage(8), Ok(FailureStage::Inspection));
+        assert_eq!(read_stage(9), Err(CaptureError::InvalidData));
+        assert_eq!(kind_code(ReportKind::Other), 3);
+        assert_eq!(read_kind(3), Ok(ReportKind::Other));
+        assert_eq!(read_kind(4), Err(CaptureError::InvalidData));
+        assert_eq!(result_code(ReadResult::Error), 3);
+        assert_eq!(read_result(3), Ok(ReadResult::Error));
+        assert_eq!(read_result(4), Err(CaptureError::InvalidData));
+    }
+
+    /// Diagnostic formatting must not publish the retained bytes of a record or a decoder.
+    ///
+    /// # Panics
+    ///
+    /// Panics on formatting errors, an unexpected byte count or raw data exposure.
+    #[test]
+    fn scratch_debug_omits_payloads() {
+        use core::fmt::Write as _;
+
+        use heapless::String;
+        let mut message = String::<128>::new();
+        let records = Records { bytes: b"sensitive" };
+        assert_eq!(write!(&mut message, "{records:?}"), Ok(()));
+        assert_eq!(message.as_str(), "Records { bytes_len: 9, .. }");
+        message.clear();
+        let decoder = Decoder::default();
+        assert_eq!(write!(&mut message, "{decoder:?}"), Ok(()));
+        assert!(message.starts_with("Decoder { storage_bytes: "));
+        assert!(message.ends_with(", .. }"));
+    }
+
+    /// Every signed radio octet retains its two's-complement meaning, including invalid RSSI.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a signed boundary or absent measurement changes meaning.
+    #[test]
+    fn signed_measurement_boundaries() {
+        for dbm in i8::MIN..=i8::MAX {
+            let [octet] = dbm.to_le_bytes();
+            let mut reader = Reader { bytes: &[1, octet] };
+            let expected = if (-127..=20).contains(&dbm) {
+                Ok(Some(dbm))
+            } else {
+                Err(CaptureError::InvalidData)
+            };
+            assert_eq!(read_rssi(&mut reader), expected, "RSSI {dbm} dBm");
+            assert_eq!(reader.bytes, []);
+        }
+        assert_eq!(read_rssi(&mut Reader { bytes: &[0] }), Ok(None));
+        assert_eq!(read_rssi(&mut Reader { bytes: &[1] }), Err(CaptureError::Truncated));
+    }
+
+    /// The one-based first-fault octet must remain consistent with the bit mask.
+    ///
+    /// # Panics
+    ///
+    /// Panics if any defined latch fails full encoding and readback.
+    #[test]
+    fn first_fault_wire_codes() {
+        for fault in Fault::ALL {
+            let result = edited(|sample| {
+                sample.fault_latch = FaultLatch::single(fault);
+                Ok(())
+            });
+            assert_eq!(result, Ok(()), "fault {fault:?}");
+        }
     }
 
     /// Narrow repeated scans still reject duplicate, crossing and missing-parent relationships.
+    ///
+    /// # Panics
+    ///
+    /// Panics if setup fails or the admission outcome changes.
     #[test]
     fn borrowed_relationship_scans_keep_nonlocal_rejections() {
-        let mut p = probe();
-        assert_eq!(admitted(&p), Ok(()));
-        p.inspection.services.push(p.inspection.services[0]).unwrap();
-        assert_eq!(admitted(&p), Err(CaptureError::Relationships));
-        let mut p = probe();
-        p.inspection.characteristics[0].service_start = 99;
-        assert_eq!(admitted(&p), Err(CaptureError::Relationships));
-        let mut p = probe();
-        p.inspection
-            .characteristics
-            .push(Characteristic {
-                declaration: 4,
-                handle: 5,
-                ..p.inspection.characteristics[0]
-            })
-            .unwrap();
-        p.inspection
-            .descriptors
-            .push(Descriptor {
-                service_start: 1,
-                characteristic_handle: 3,
-                handle: 5,
-                uuid: Uuid::from_wire(&[1, 0x29]).unwrap(),
-            })
-            .unwrap();
-        assert_eq!(admitted(&p), Err(CaptureError::Relationships));
-        let mut p = probe();
+        assert_eq!(
+            probe().as_ref().map(|sample| sample.inspection.started_at_ms),
+            Ok(Some(11))
+        );
+        assert_eq!(probe().and_then(|sample| admitted(&sample)), Ok(()));
+        assert_eq!(
+            edited(|duplicate| {
+                let first = *duplicate
+                    .inspection
+                    .services
+                    .first()
+                    .ok_or(CaptureError::InvalidState)?;
+                duplicate
+                    .inspection
+                    .services
+                    .push(first)
+                    .map_err(|_full| CaptureError::TooLarge)
+            }),
+            Err(CaptureError::Relationships)
+        );
+        assert_eq!(
+            edited(|missing| {
+                missing
+                    .inspection
+                    .characteristics
+                    .first_mut()
+                    .ok_or(CaptureError::InvalidState)?
+                    .service_start = 99;
+                Ok(())
+            }),
+            Err(CaptureError::Relationships)
+        );
+        assert_eq!(
+            edited(|crossing| {
+                let first = *crossing
+                    .inspection
+                    .characteristics
+                    .first()
+                    .ok_or(CaptureError::InvalidState)?;
+                crossing
+                    .inspection
+                    .characteristics
+                    .push(Characteristic {
+                        declaration: 4,
+                        handle: 5,
+                        ..first
+                    })
+                    .map_err(|_full| CaptureError::TooLarge)?;
+                crossing
+                    .inspection
+                    .descriptors
+                    .push(Descriptor {
+                        service_start: 1,
+                        characteristic_handle: 3,
+                        handle: 5,
+                        uuid: Uuid::from_wire(&[1, 0x29]).ok_or(CaptureError::InvalidData)?,
+                    })
+                    .map_err(|_full| CaptureError::TooLarge)
+            }),
+            Err(CaptureError::Relationships)
+        );
         let value = InfoValue {
             service_start: 1,
             handle: 3,
@@ -2102,45 +3848,20 @@ mod borrowed_lookup_tests {
             failure: None,
             elapsed_ms: 0,
         };
-        p.inspection.values.push(value).unwrap();
-        assert_eq!(admitted(&p), Ok(()));
-        p.inspection.values.push(value).unwrap();
-        assert_eq!(admitted(&p), Err(CaptureError::Relationships));
-    }
-}
-
-impl core::fmt::Debug for Decoder {
-    /// Report scratch capacity without exposing metadata left by a failed decode.
-    ///
-    /// # Errors
-    ///
-    /// Returns any error writing this summary to `formatter`.
-    #[inline]
-    fn fmt(
-        &self,
-        formatter: &mut core::fmt::Formatter<'_>,
-    ) -> core::fmt::Result {
-        formatter
-            .debug_struct("Decoder")
-            .field("storage_bytes", &size_of::<CaptureMetadata>())
-            .finish_non_exhaustive()
-    }
-}
-
-impl core::fmt::Debug for Records<'_> {
-    /// Report the unread byte count, never captured values or identifiers.
-    ///
-    /// # Errors
-    ///
-    /// Returns any error writing this summary to `formatter`.
-    #[inline]
-    fn fmt(
-        &self,
-        formatter: &mut core::fmt::Formatter<'_>,
-    ) -> core::fmt::Result {
-        formatter
-            .debug_struct("Records")
-            .field("bytes_len", &self.bytes.len())
-            .finish_non_exhaustive()
+        let add_value = |sample: &mut Probe| {
+            sample
+                .inspection
+                .values
+                .push(value)
+                .map_err(|_full| CaptureError::TooLarge)
+        };
+        assert_eq!(edited(add_value), Ok(()));
+        assert_eq!(
+            edited(|sample| {
+                add_value(sample)?;
+                add_value(sample)
+            }),
+            Err(CaptureError::Relationships)
+        );
     }
 }
