@@ -12,15 +12,27 @@
 #![doc(test(attr(deny(warnings))))]
 #![deny(unsafe_code)]
 //! Export shared RGB565 scene samples for visual inspection, without image crates.
+use std::env::args_os;
+use std::fs::{create_dir_all, write};
+use std::io::{Error, ErrorKind};
+use std::path::PathBuf;
+
 use dashboard_core::display::{FrameBuffer, St7789Renderer};
-use dashboard_core::startup::*;
+use dashboard_core::startup::{Phase, StartupFacts, StartupProfile, StartupTheme, draw};
 use dashboard_core::vehicle_status::VehicleStatus;
 /// Writes four landscape RGB565 samples for each procedural theme into the first
 /// CLI argument's directory, creating it if necessary and replacing matching files.
-/// Panics for a missing argument or filesystem failure; performs no device I/O.
-fn main() {
-    let directory = std::env::args().nth(1).expect("output directory");
-    std::fs::create_dir_all(&directory).unwrap();
+///
+/// # Errors
+/// Returns invalid input for a missing or empty directory and propagates
+/// directory or frame write failures. Earlier frame files may remain.
+fn main() -> Result<(), Error> {
+    let directory = args_os()
+        .nth(1)
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "expected output directory"))?;
+    create_dir_all(&directory)?;
     let mut frame = Box::new(FrameBuffer::new());
     for (index, theme) in StartupTheme::ALL.into_iter().enumerate() {
         for (sample, time) in [0, 350, 1200, 1999].into_iter().enumerate() {
@@ -40,7 +52,8 @@ fn main() {
                     configured_sources: 0,
                 },
             );
-            std::fs::write(format!("{directory}/{index}-{sample}.rgb565"), &frame[..]).unwrap();
+            write(directory.join(format!("{index}-{sample}.rgb565")), frame.as_slice())?;
         }
     }
+    Ok(())
 }
