@@ -28,7 +28,15 @@ alongside severity text and treats generated messages as data. The store
 holds up to 512 events. **Copy filtered JSONL** and **Download filtered JSONL**
 export up to 2 MiB.
 
-The browser developer console belongs to the browser. It cannot write directly into the PowerShell terminal running Trunk. Native helper job output has its own bounded stream and is separate from browser editing events. Enable **Forward Warn/Error context to local helper terminal** in Diagnostics after connecting the helper. This opt-in lasts only for the current browser session. It sends approved code/category/severity plus workspace, event sequence, client elapsed time and the accepted revision at event capture. Browser console lines include workspace/revision too; the stored event's local message remains available for correlation. The relay never sends messages, subjects, configuration, artwork or capability URLs in its body.
+Use [combined serving](setup-tools.md#studio-console) to see approved browser
+diagnostics beside Trunk output, or run the helper in a second terminal.
+Plain Trunk receives no browser events. Enable **Forward Warn/Error context
+to local helper terminal** in Diagnostics after connecting the helper.
+This session-only opt-in sends approved code/category/severity plus workspace,
+sequence, client elapsed time and accepted revision at capture. Browser
+console lines include workspace and revision too. The relay never sends
+messages, subjects, configuration, artwork or capability URLs. After a
+disconnect, inspect the browser history locally.
 
 The relay owns one request slot, a 16-record queue and a two-second target
 for aborting a stalled request. Both ends allow up to 10 records per rolling

@@ -161,6 +161,25 @@ has no connected helper or admitted firmware and performs no device operation.
 
 Connect the local helper, check prerequisites, choose options and build an immutable accepted snapshot. Artifact identity includes dashboard, startup and converted artwork. Changed edits make a previous artifact different; logs and retained outcomes explain failures. A ready artifact is not proof of a flashed or running board.
 
+### Follow a local job
+
+These are real Studio release views with synthetic helper responses in Edge.
+The compiler failure, dropped output and disconnection are test cases.
+No device was connected. The [progress guide](building.md#reading-progress-and-recovering-from-failure)
+explains stage timing, cancellation and reconnection.
+
+| Two stages passed, compiler active | Compilation failed, validation skipped |
+| --- | --- |
+| [![Running build with two completed stages](../images/gallery/studio/job-progress.png)](../images/gallery/studio/job-progress.png) | [![Failed stage, reason and incomplete output](../images/gallery/studio/job-failed.png)](../images/gallery/studio/job-failed.png) |
+
+**Job logs** show the original stream and advisory severity.
+
+![Job output by event sequence, time, stage and source](../images/gallery/studio/job-log.png)
+
+**Diagnostics** retains the local context when the helper goes away.
+
+![Job failure and interrupted monitoring in the event log](../images/gallery/studio/job-events.png)
+
 ### Inspect actual clock results
 
 [![Studio comparing requested and actual SPI with the selected toolchain](../images/gallery/studio/options.jpg)](../images/gallery/studio/options.jpg)

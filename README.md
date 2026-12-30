@@ -54,10 +54,12 @@ FPS remain unverified.
 ./configurator/Studio.ps1 -Serve
 ```
 
-4. Open `http://127.0.0.1:8080`. Leave that terminal running. For **Build & Flash**,
-   open a second terminal in the same repository and run
-   `./configurator/Studio.ps1 -Helper`, then connect from the workspace. Neither
-   setup nor connection flashes a device. Stop each foreground process with Ctrl+C.
+4. Open `http://127.0.0.1:8080`. For **Build & Flash**, add `-IncludeHelper` to
+   the Serve command above to see web server and helper logs in one terminal.
+   If the editor is already running, open a second terminal and run
+   `./configurator/Studio.ps1 -Helper`. Connect explicitly from the workspace.
+   Setup and connection leave devices untouched. Wait for any write and verification
+   to finish before stopping the foreground services with Ctrl+C.
 
 After a tool update, repeat **Setup** and **Check** to refresh the repository-local
 Trunk, wasm-bindgen, Binaryen, [dashboard-tools](docs/validation/host-tools.md)
@@ -352,7 +354,13 @@ sample. Numeric companions work at every size; gauge companions need 2×1 or 2×
 
 ## Build & Flash from Studio
 
-In a second terminal, run `./configurator/Studio.ps1 -Helper`. Open **Build & Flash**,
+Start both services together after [Setup and Check](docs/configurator/setup-tools.md).
+
+```powershell
+./configurator/Studio.ps1 -Serve -IncludeHelper
+```
+
+Open **Build & Flash**,
 connect the helper and check prerequisites. Choose **Demo · synthetic engine values**
 or **BLE prototype · wireless adapter**. Select a named profile or validated
 custom clocks, and inspect the actual frequencies and
@@ -361,6 +369,14 @@ new build; changes after a build mark its firmware as different. Identity includ
 startup and converted artwork as well as dashboard configuration. Requested clocks
 may differ from actual PLL/divider results; inspect CPU, peripheral and SPI values.
 Payload-only transfer estimates do not measure physical display FPS.
+
+**Computer & devices** shows the job ID prefix, active stage, stages passed,
+last measured activity and completed stage durations. Use **Job logs** to
+match a failure to its stage, stream and sequence. A disconnect preserves
+the last known result. Reconnect to check the native job before retrying.
+See [progress and log examples](docs/configurator/gallery.md#follow-a-local-job).
+
+[![Studio monitoring a simulated build with two of four stages passed](docs/images/gallery/studio/job-progress.png)](docs/configurator/gallery.md#follow-a-local-job)
 
 [![Checked stock Demo UF2 and matching project hashes in Build and Flash](docs/images/gallery/studio/admission.jpg)](docs/configurator/gallery.md#build-and-flash)
 
@@ -1085,9 +1101,11 @@ Studio **Diagnostics** provides filtered browser events and console output.
 Its optional terminal relay forwards new warning/error context to the connected
 helper: severity, approved event code, workspace, sequence, timing and accepted
 revision. Raw messages, configuration and artwork remain in the browser. Terminal
-output uses colours when supported; bounded queues may drop context under load
-without blocking builds or flashing. The UI reports those drops. The ordinary
-Trunk terminal cannot receive browser events by itself.
+output uses colours when supported. The UI reports relay drops under load.
+For one console use `-Serve -IncludeHelper`, connect in **Build & Flash** and
+enable **Forward Warn/Error context** in Diagnostics. Plain `-Serve` shows
+the launcher, Trunk builds, reloads and server errors. See the
+[console guide](docs/configurator/setup-tools.md#studio-console).
 
 ### Diagnostics, warnings and ECU evidence
 

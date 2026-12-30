@@ -65,6 +65,36 @@ For browser-to-helper use, serve Studio on `http://127.0.0.1:8080` or
 port 8765 and accepts those two origins. A different `-Port` can serve the editor,
 but does not change the helper's origin allowlist.
 
+## Studio console
+
+| PowerShell invocation after Setup | What appears in this terminal |
+| --- | --- |
+| `./configurator/Studio.ps1 -Serve` | Launcher checks, Trunk builds, listener, rebuild and error messages |
+| `./configurator/Studio.ps1 -Helper` | Native job and HTTP diagnostics in a separate terminal |
+| `./configurator/Studio.ps1 -Serve -IncludeHelper` | Both streams together on the standard ports |
+
+Wait for Trunk to confirm the build and listener. The launcher checks its
+source-bound runner, Trunk 0.22.3, wasm-bindgen 0.2.131, Binaryen 134.a and
+the Wasm target before compilation. A missing or stale installation requires
+explicit `-Setup`. Redirected launcher lines use plain text. The level, stage,
+PowerShell PID and elapsed milliseconds identify the failing step. Tool output
+has its own clock and format. Keep local compiler output private when it includes
+paths. Set `NO_COLOR` or `TERM=dumb` for plain diagnostics. Trunk also honors
+[its log filter](https://github.com/trunk-rs/trunk/blob/v0.22.3/src/main.rs).
+If build messages are missing, check `RUST_LOG` in the launching terminal.
+
+Combined mode explicitly enables the helper. Reserve ports 8080 and 8765 on
+the local PC. It rejects an occupied listener and never stops another server.
+The [Windows Job Object](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects)
+owns only the Trunk tree. Ctrl+C or Trunk exit starts normal helper shutdown,
+including worker cancellation and join. Wait for any ongoing flash and
+verification before stopping either service. An interrupted write needs
+inspection. The helper never resumes it automatically.
+
+**Build & Flash → Connect local helper** is still required. For browser events,
+enable the [session-only Diagnostics relay](ecu-reference.md#diagnostic-context-while-researching).
+The static editor has no implicit forwarding or USB access.
+
 ## Linux: editor and development checks
 
 Linux support is deliberately partial. A modern browser can edit an already

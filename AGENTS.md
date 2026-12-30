@@ -172,7 +172,9 @@ combinations, native/Wasm/ARM contracts, scripts and linked firmware images;
 the table is a starting point, not a replacement for those gates.
 
 From the repository root, Studio uses `./configurator/Studio.ps1 -Setup`, then
-`-Check` and `-Serve`. Run `-Helper` separately for Build & Flash. Setup explicitly
+`-Check` and `-Serve`. For Build & Flash run `-Helper` separately or
+`-Serve -IncludeHelper` on port 8080. Keep client connection and diagnostic
+forwarding explicit in both modes. Setup explicitly
 installs prerequisites; PowerShell 7.2+, rustup and the
 MSVC/SDK prerequisites must be installed first. A browser-only page cannot run Cargo. See
 [setup](docs/configurator/setup-tools.md) and [building](docs/configurator/building.md).

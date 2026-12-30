@@ -397,8 +397,9 @@ observation is not a minimum RAM requirement or a browser memory measurement.
 
 ### Connect the existing Studio to native prerequisite jobs
 
-In a separate PowerShell terminal, run `./configurator/Studio.ps1 -Helper` after
-explicit Setup, or run `studio-helper.exe serve --repo <absolute repository>`.
+Use [combined serving](setup-tools.md#studio-console) or run
+`./configurator/Studio.ps1 -Helper` in a separate terminal after explicit Setup.
+The standalone executable takes `studio-helper.exe serve --repo <absolute repository>`.
 The helper binds only `127.0.0.1:8765`. An occupied port fails without terminating
 any listener. Keep the static Studio at port 8080 and use its explicit Connect
 button. The helper does not host a second editor or start work on connect.
@@ -425,6 +426,35 @@ Only one job runs at once; a concurrent request gets 409. Cancellation interrupt
 the current read-only probe, joins its owned processes, and then closes the job.
 The latest check report includes detailed prerequisites and setup actions; job
 logs contain the start marker and sanitized report records on completion.
+
+### Reading progress and recovering from failure
+
+**Computer & devices** shows a [segment per stage](gallery.md#follow-a-local-job)
+in protocol order. Each segment has equal width. The count includes only
+successful stages. **Last activity** is the latest observed stage or event
+timestamp relative to the job start. A quiet compiler can leave that value
+unchanged. Completed stages show elapsed milliseconds when both endpoints
+are available and the helper clock is reliable. Studio reports a terminal
+outcome after consuming the final log page. Skipped stages retain reasons.
+
+Polling waits 800 ms between requests. A 15-second browser request deadline
+ends observation and retires pending selections. It cannot stop native work.
+Reconnect to review a **Last known** snapshot. Cancellation waits for a safe
+boundary. A cancel queued during a poll is consumed by that poll even when
+the job closes first. A sealed job with unread pages cannot be replaced by
+a new operation while its final records are arriving.
+If the worker cannot prove cleanup, Studio reads through the last available
+page and stops monitoring. The result remains unconfirmed. Inspect the helper
+terminal and the device before explicitly restarting the helper.
+
+**Download logs** includes the selected summary, stage reasons, retained
+events, severity, stream, sequence, relative milliseconds and available
+progress units. It also works when there are no events. Inspect known
+output losses separately from omitted history. A zero count of known losses
+cannot establish completeness after a pipe failure. Event colours reflect
+explicit tool prefixes or structured levels. Stderr alone can contain normal
+progress. Use job outcome and write evidence to decide what happened.
+Local job exports can include paths and process text. Review before sharing.
 
 There are at most 32 HTTP connection tasks, each with 10-second header/body and
 30-second total connection deadlines, 16 KiB headers, 64 header fields, no HTTP
