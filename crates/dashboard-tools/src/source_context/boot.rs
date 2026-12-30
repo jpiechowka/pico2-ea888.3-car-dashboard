@@ -1,19 +1,18 @@
 //! Recognize two matched, reviewed first-boot source pairs.
 //!
-//! This deliberately small
-//! grammar never expands macros and cannot prove ownership or compiler input closure.
+//! This deliberately small grammar never expands macros and cannot prove ownership or compiler input closure.
 //! Only simple [cooked strings](https://doc.rust-lang.org/reference/tokens.html)
 //! and line comments may hide delimiters in this subset.
 use regex::Regex;
 
 /// Reviewed current executor dispatch, including the busy failure path.
-const CURRENT: &str = include_str!("current-main.txt");
+const CURRENT: &str = include_str!("current-main.json");
 /// Reviewed current private configuration and one-time initialization.
-const PRIVATE: &str = include_str!("current-private.txt");
+const PRIVATE: &str = include_str!("current-private.json");
 /// Historical pre-migration executor dispatch for replay.
-const LEGACY: &str = include_str!("legacy-main.txt");
+const LEGACY: &str = include_str!("legacy-main.json");
 /// Private module paired exclusively with the historical entry point.
-const ORIGINAL: &str = include_str!("legacy-private.txt");
+const ORIGINAL: &str = include_str!("legacy-private.json");
 
 /// Return borrowed tokens for the entire bounded `text`. Literal and comment bodies
 /// cannot supply declaration fragments. Match one anchored token per iteration.
@@ -94,8 +93,20 @@ fn declaration(
         .ok_or_else(|| "boot position overflow".into())
 }
 
+/// Return the exact reviewed tokens stored as JSON `data`, without lexing the reference with the candidate lexer.
+///
+/// # Errors
+/// Return a contract error for a malformed or empty reference.
+fn reviewed_tokens(data: &str) -> Result<Vec<String>, String> {
+    let values: Vec<String> = serde_json::from_str(data).map_err(|error| format!("reviewed boot tokens: {error}"))?;
+    if values.is_empty() || values.iter().any(String::is_empty) {
+        return Err("empty reviewed token sequence".into());
+    }
+    Ok(values)
+}
+
 /// Return success for a reviewed combination of `entry` entrypoint and `config` module.
-/// The text fixtures are frozen token streams, independent of the installed checkout.
+/// Frozen JSON arrays contain data only. Compare complete tokens, including the reviewed reason strings.
 ///
 /// # Errors
 /// Reject altered attributes, unmatched versions, ambiguous dispatch or suffix changes.
@@ -112,10 +123,10 @@ pub(super) fn recognize(
     if main.windows(2).filter(|pair| *pair == ["fn", "main"]).count() != 1 {
         return Err("ambiguous boot entrypoint".into());
     }
-    let legacy = private == tokens(ORIGINAL, &lexer)?;
+    let legacy = private == reviewed_tokens(ORIGINAL)?;
     let (reviewed, imports) = if legacy {
         (LEGACY, "use embassy_executor::{Executor, Spawner};")
-    } else if private == tokens(PRIVATE, &lexer)? {
+    } else if private == reviewed_tokens(PRIVATE)? {
         (
             CURRENT,
             "use embassy_executor::{Executor, SpawnError, SpawnToken, Spawner};",
@@ -127,7 +138,8 @@ pub(super) fn recognize(
     if main.windows(2).filter(|pair| *pair == ["fn", "spawn_owner"]).count() != usize::from(!legacy) {
         return Err("unexpected boot task launcher count".into());
     }
-    let stop = declaration(&main, &tokens(reviewed, &lexer)?)?;
+    let reference = reviewed_tokens(reviewed)?;
+    let stop = declaration(&main, &reference.iter().map(String::as_str).collect::<Vec<_>>())?;
     match main.get(stop).copied() {
         None
         | Some(

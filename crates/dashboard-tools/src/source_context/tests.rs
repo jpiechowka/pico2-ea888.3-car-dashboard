@@ -104,10 +104,15 @@ fn rejects_forgery() -> Result<(), String> {
 fn boot_declarations() -> Result<(), String> {
     let current = include_str!("../../../../firmware/pico2/src/main.rs");
     let config = include_str!("../../../../firmware/pico2/src/view_config.rs");
-    let old = include_str!("legacy-private.txt");
+    let private = serde_json::from_str::<Vec<String>>(include_str!("legacy-private.json"))
+        .checked()?
+        .join(" ");
+    let old = private.as_str();
     let historical = format!(
         "mod view_config; use embassy_executor::{{Executor, Spawner}}; {}",
-        include_str!("legacy-main.txt")
+        serde_json::from_str::<Vec<String>>(include_str!("legacy-main.json"))
+            .checked()?
+            .join(" ")
     );
     boot::recognize(&historical, old)?;
     boot::recognize(
@@ -116,6 +121,14 @@ fn boot_declarations() -> Result<(), String> {
     )?;
     check!(boot::recognize(&historical, config).is_err());
     check!(boot::recognize(current, old).is_err());
+    check!(
+        boot::recognize(
+            &current.replace("The Embassy entrypoint retains", "Altered reason"),
+            config
+        )
+        .is_err()
+    );
+    check!(boot::recognize(current, &config.replace("parent visibility", "other visibility")).is_err());
     for bad in [
         "fn main() {}",
         "fn spawn_owner(){}",

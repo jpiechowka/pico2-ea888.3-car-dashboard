@@ -111,7 +111,7 @@ function Install-StudioDashboardTools {
     [void][IO.Directory]::CreateDirectory($stage)
     try {
         $source = Get-StudioSourceIdentity $Repository
-        Invoke-StudioBootstrap -Repository $Repository -Executable $Cargo -Arguments "+$Toolchain build --locked --package dashboard-tools --target-dir `"$stage`""
+        Invoke-StudioBootstrap -Repository $Repository -Executable $Cargo -CommandLine "+$Toolchain build --locked --package dashboard-tools --target-dir `"$stage`""
         if ($source -cne (Get-StudioSourceIdentity $Repository)) { throw 'Studio tool inputs changed during compilation.' }
         $built = Join-Path $stage 'debug/dashboard-tools.exe'
         Assert-StudioOrdinaryPath $built

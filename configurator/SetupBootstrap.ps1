@@ -156,7 +156,7 @@ function Invoke-StudioBootstrap {
     param(
         [Parameter(Mandatory)][string]$Repository,
         [Parameter(Mandatory)][string]$Executable,
-        [Parameter(Mandatory)][string]$Arguments,
+        [Parameter(Mandatory)][string]$CommandLine,
         [ValidateRange(1,1800)][int]$Timeout = 1800,
         [ValidateRange(0,8388608)][int]$StreamLimit = 8388608
     )
@@ -173,7 +173,7 @@ function Invoke-StudioBootstrap {
         $retained = @(0,0)
         $closed = @($false,$false)
         $clock = [Diagnostics.Stopwatch]::StartNew()
-        $child = [DashboardSetup.Bootstrap]::new($Executable, $Arguments, $Repository, $pipes[0], $pipes[1])
+        $child = [DashboardSetup.Bootstrap]::new($Executable, $CommandLine, $Repository, $pipes[0], $pipes[1])
         while ($true) {
             $advanced = $false
             foreach ($index in 0,1) {
