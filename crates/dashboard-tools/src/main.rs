@@ -16,13 +16,17 @@ extern crate alloc;
 #[cfg(test)]
 #[path = "../../dashboard-config/tests/support/checks.rs"]
 pub mod checks;
+pub mod dashboard_stack;
 pub mod evidence;
 pub mod files;
 pub mod frames;
 pub mod gallery;
 pub mod image;
 pub mod log;
+pub mod practical;
 pub mod probe;
+pub mod source_context;
+pub mod telemetry;
 
 use alloc::collections::BTreeMap;
 use core::array::from_fn;
@@ -62,8 +66,9 @@ fn version() -> Result<(), String> {
 
 /// Static usage keeps user input, paths and flags out of error labels.
 const USAGE: &str = "usage: dashboard-tools --version | gallery startup|probe|widgets SOURCE DEST | probe-image ELF \
-                     INPUTS --result FILE | image ELF [OPTIONS] | provenance (hal|radio) VENDOR_ROOT | exec [OPTIONS] \
-                     -- PROGRAM ARGS...";
+                     INPUTS --result FILE | dashboard-image ELF --source-context SOURCE --result FILE [--config EAV] \
+                     | artifact CAPTURE INPUTS UF2 | telemetry CAPTURE --output JSON | image ELF [OPTIONS] | \
+                     provenance (hal|radio) VENDOR_ROOT | exec [OPTIONS] -- PROGRAM ARGS...";
 
 /// Return a bounded provenance report for the single vendor tree specified by `args`.
 ///
@@ -94,6 +99,9 @@ fn run(
     args: &[OsString],
 ) -> Result<ExitCode, String> {
     match command {
+        "telemetry" => telemetry::run(args)?,
+        "dashboard-image" => practical::run(args)?,
+        "artifact" => practical::artifact(args)?,
         "gallery" => gallery::run(args)?,
         "image" => image::run(args)?,
         "probe-image" => probe::run(args)?,
@@ -121,6 +129,9 @@ fn main() -> ExitCode {
     let mut args = args_os().skip(1);
     let command = args.next();
     let tool = match command.as_deref().and_then(OsStr::to_str) {
+        Some("telemetry") => "telemetry",
+        Some("dashboard-image") => "dashboard-image",
+        Some("artifact") => "artifact",
         Some("gallery") => "gallery",
         Some("image") => "image",
         Some("probe-image") => "probe-image",

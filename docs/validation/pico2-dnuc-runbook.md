@@ -320,11 +320,18 @@ Keep the display on Dashboard. Capture at least 120 seconds: exclude the initial
 boot window and retain at least three complete later 30-second windows. Use
 separate captures for stationary controls, repeated input and the serial/full
 comparison. End after a complete export, using Ctrl+C. A reboot starts a new
-file; do not join boot-relative clocks into one run.
+file. Keep boot-relative clocks separate. Resolve the capture directory before
+switching from `firmware/` to the repository root for the offline host tool.
 
 ```powershell
-python ../host/scripts/parse_telemetry.py "$validationDir/rtt-boot01.txt" --output "$validationDir/telemetry-boot01.json"
-if ($LASTEXITCODE -ne 0) { throw 'Capture is incomplete or invalid; retain it and capture a new run' }
+$captureDir = (Resolve-Path -LiteralPath $validationDir -ErrorAction Stop).Path
+Push-Location -LiteralPath .. -ErrorAction Stop
+try {
+    cargo run --locked -p dashboard-tools -- telemetry "$captureDir/rtt-boot01.txt" --output "$captureDir/telemetry-boot01.json"
+    if ($LASTEXITCODE -ne 0) { throw 'Retain the incomplete or invalid capture and collect a new run' }
+} finally {
+    Pop-Location
+}
 ```
 
 Require complete groups, inspect errors/rejections/sequence gaps and record the

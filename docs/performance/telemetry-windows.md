@@ -94,8 +94,9 @@ above; it is not exercised by these short benchmark workloads.
 
 ## Versioned export and collector
 
-RTT writes are nonblocking and may lose data. The shared Rust encoder is also
-used by the host fixture; Python tests parse that producer's actual output.
+RTT writes are nonblocking and may lose data. The [collector tests](../../crates/dashboard-tools/src/telemetry/tests.rs)
+parse the [host fixture](../../host/examples/telemetry_fixture.rs) through the
+same production encoder used by the firmware.
 
 ```text
 FRAME2,seq,start_us,end_us,frames,payload_bytes,active_cycles,rejected
@@ -131,12 +132,20 @@ producer row's availability semantics; it does not authenticate the image or
 replace its ELF/source receipt. JSON `null`, numeric zero and a missing/rejected
 group carry different meanings and must remain distinct in later analysis.
 
-From `host`:
+Run the [offline Rust collector](../../crates/dashboard-tools/src/telemetry.rs)
+and its producer checks from the repository root.
 
 ```powershell
-python scripts/parse_telemetry.py capture.txt --output capture.json
-python scripts/test_telemetry_export.py
+cargo run --locked -p dashboard-tools -- telemetry capture.txt --output capture.json
+cargo test --locked -p dashboard-tools telemetry
 ```
+
+Keep the UTF-8 capture and JSON at distinct paths. Choose an existing output
+directory. A capture read error or invalid UTF-8 leaves the previous report
+untouched. For rejected telemetry, the command still publishes the partial
+JSON and exits unsuccessfully. Its stderr summary gives accepted counts, gaps
+and errors without echoing private input. Inspect `errors` for line numbers
+and reasons. A null line number identifies an end-of-capture error.
 
 The collector requires matching headers/end markers, complete unique rows,
 legal counts/bounds, monotonic sequences/clocks and lifetime counters. Corrupt

@@ -135,7 +135,7 @@ overflow and absent cycle fields remain checked before mutation/publication.
 An empty window has real zero totals and no quantiles. The valid zero/unknown
 distinction survives JSON export. See
 [telemetry contract](../performance/telemetry-windows.md) and
-[collector](../../host/scripts/parse_telemetry.py).
+[current Rust collector](../../crates/dashboard-tools/src/telemetry.rs).
 
 ## Probe evidence, fault and capture values
 

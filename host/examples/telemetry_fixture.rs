@@ -11,7 +11,7 @@
 #![cfg_attr(doc, deny(rustdoc::missing_doc_code_examples))]
 #![doc(test(attr(deny(warnings))))]
 #![deny(unsafe_code)]
-//! Actual production aggregation and encoding, decoded by the Python contract.
+//! Actual production aggregation and encoding, decoded by the Rust telemetry collector tests.
 #[path = "../../crates/dashboard-config/tests/support/checks.rs"]
 pub mod fixture_checks;
 use dashboard_host_validation::diagnostics::CanFrame;

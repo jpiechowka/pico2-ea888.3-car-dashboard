@@ -14,6 +14,7 @@ dashboard-config = { path = "../dashboard-config" }
 dashboard-provenance = { path = "../dashboard-provenance" }
 dashboard-config-tools = { path = "../dashboard-config-tools" }
 
+regex = "=1.13.2"
 gif = "=0.14.2"
 png = { version = "=0.18.1", git = "https://github.com/image-rs/image-png", rev = "b2f10c6a7e3127d4aaf231f3eae731a33e6eb0bc" }
 serde = { version = "=1.0.230", features = ["derive"] }

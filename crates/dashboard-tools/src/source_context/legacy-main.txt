@@ -1,0 +1,1 @@
+# [ embassy_executor :: main ] async fn main ( spawner : Spawner ) { let configuration = view_config :: initialize ( ) ; spawner . spawn ( dashboard_task ( spawner , configuration ) . unwrap ( ) ) ; }

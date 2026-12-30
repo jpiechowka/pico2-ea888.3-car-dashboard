@@ -750,7 +750,7 @@ cargo test --locked --no-default-features
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --benches
 python scripts/test_benchmark_comparison.py
-python scripts/test_telemetry_export.py
+cargo test --locked --manifest-path ../Cargo.toml -p dashboard-tools telemetry
 ```
 
 The [benchmark policy](docs/performance/benchmark-policy.md) describes frozen

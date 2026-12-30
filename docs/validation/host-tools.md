@@ -17,6 +17,19 @@ Use fresh output directories for review. A failed conversion before publication
 leaves earlier files untouched. An interrupted group of final replacements can
 leave a mixture of generations. Regenerate and verify the whole set together.
 
+## Telemetry
+
+```text
+cargo run --locked -p dashboard-tools -- telemetry capture.txt --output capture.json
+cargo test --locked -p dashboard-tools telemetry
+```
+
+Use one UTF-8 RTT capture per boot. The [collector](../performance/telemetry-windows.md#versioned-export-and-collector)
+checks interleaved frame and diagnostic groups, retains unavailable cycles as
+JSON null and reports sequence gaps separately. A malformed record produces
+a nonzero exit with a JSON report containing usable groups and errors. Keep
+the original capture for review. These are software timing observations.
+
 ## Program bytes
 
 ```text
@@ -35,6 +48,31 @@ for procedural startup. [Match the exact sections](../configurator/building.md#r
 to their accepted inputs. The lockout mutation command changes only in-memory
 copies. A passing subset cannot authorize a flash or replace the [complete
 image checks](../performance/memory-layout.md).
+
+### Dashboard stack and download verification
+
+Use a saved dashboard capture and the accepted input directory from the same
+build. Choose a new result filename. Each line is a separate offline check.
+
+```text
+cargo run --locked -p dashboard-tools -- dashboard-image CAPTURE/pico2.elf --source-context CAPTURE/source-context.json --result checked.json --config INPUTS/dashboard.eav
+cargo run --locked -p dashboard-tools -- artifact CAPTURE INPUTS program.uf2
+```
+
+[Practical admission](../../crates/dashboard-tools/src/practical.rs) reads the
+original captured source pair and matches its boot declarations, build options,
+digest and executable. It checks linked configuration, memory boundaries,
+[conservative stack paths](../../crates/dashboard-tools/src/dashboard_stack.rs)
+and lockout code. The optional EAV adds exact equality with the accepted bytes.
+The [source contract](../../crates/dashboard-tools/src/source_context.rs) covers
+two files. It cannot prove which inputs the compiler consumed.
+
+The second command recomputes those checks, compares the complete saved receipt,
+attempt name, manifest and startup inputs, and verifies all UF2 bytes. Keep the
+original attempt directory name. Redirect stdout for the machine JSON. Any
+nonzero exit invalidates the result. A successful report still has
+`hardware_qualified=false`, `complete_instruction_proof=false` and
+`flash_ready=false`. Retain the original evidence for replay.
 
 ### Probe, identity and collector
 

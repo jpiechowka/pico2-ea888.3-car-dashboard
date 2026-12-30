@@ -139,7 +139,7 @@ pub(crate) fn linked_startup(
 /// # Errors
 /// Reject legacy, malformed,
 /// noncanonical or otherwise invalid bytes using the firmware's shared decoder.
-pub(super) fn orientation(eav: &[u8]) -> Result<Orientation, String> {
+pub(crate) fn orientation(eav: &[u8]) -> Result<Orientation, String> {
     if eav.get(4..6) != Some(VERSION.to_le_bytes().as_slice()) {
         return Err("linked EAV schema mismatch".into());
     }
@@ -152,7 +152,7 @@ pub(super) fn orientation(eav: &[u8]) -> Result<Orientation, String> {
 ///
 /// # Errors
 /// Fail on malformed inputs, missing or surplus custom data, or mismatched geometry.
-pub(super) fn validate_startup(
+pub(crate) fn validate_startup(
     default: Orientation,
     profile: &[u8],
     asset: &[u8],
