@@ -4,7 +4,7 @@
 //! integer phases and small opaque fills keep rendering independent of earlier frames.
 //! All local offsets are under 320 pixels. No scratch image or allocation is required.
 use embedded_graphics::mono_font::MonoTextStyle;
-use embedded_graphics::mono_font::ascii::FONT_10X20;
+use embedded_graphics::mono_font::ascii::{FONT_8X13_BOLD, FONT_10X20};
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{Circle, Line, PrimitiveStyle, Rectangle, Triangle};
@@ -26,10 +26,134 @@ const BLUE: Rgb565 = Rgb565::new(1, 18, 30);
 const ICE: Rgb565 = Rgb565::new(3, 54, 31);
 /// Warm danger markings on the illustrated dial, independent of dashboard alerts.
 const RED: Rgb565 = Rgb565::new(30, 5, 6);
+/// Flat apricot ink for the runner's muzzle and arms.
+const PEACH: Rgb565 = Rgb565::new(31, 43, 17);
 /// Amber shadow.
 const AMBER: Rgb565 = Rgb565::new(31, 29, 0);
 /// Flat gold face.
 const LEMON: Rgb565 = Rgb565::new(31, 53, 5);
+
+/// Near and far limbs use different tones to make crossing poses readable.
+#[derive(Clone, Copy)]
+struct Kit {
+    /// Leg ink.
+    leg: Rgb565,
+    /// Bare arm fill.
+    arm: Rgb565,
+    /// Trainer upper.
+    shoe: Rgb565,
+    /// Cuff, sole, stripe and glove fill.
+    cloth: Rgb565,
+}
+/// Saturated foreground colours.
+const NEAR: Kit = Kit {
+    leg: BLUE,
+    arm: PEACH,
+    shoe: RED,
+    cloth: PAPER,
+};
+/// Muted depth colours keep the same silhouette on the opposite half-cycle.
+const FAR: Kit = Kit {
+    leg: Rgb565::new(1, 10, 20),
+    arm: Rgb565::new(26, 31, 13),
+    shoe: Rgb565::new(21, 3, 7),
+    cloth: MIST,
+};
+
+/// One of eight 50 ms interval boundaries for the near leg and opposing arm motion.
+/// Local pixel offsets use the same origin as the torso. The far side follows 200 ms later.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Stride {
+    /// Knee relative to the illustration origin.
+    knee: (i16, i16),
+    /// Ankle at the trainer's heel.
+    ankle: (i16, i16),
+    /// Clockwise shoe rotation in 1/120 turns from horizontal.
+    pitch: i16,
+    /// Elbow bends opposite the knee.
+    elbow: (i16, i16),
+    /// Glove centre at the end of the forearm.
+    hand: (i16, i16),
+}
+
+/// Return a linearly interpolated pose for nonnegative `ms` at either limb.
+/// Time wraps at 400 ms. Positions are bounded by the neighbouring keys, even across the seam.
+fn stride(ms: i16) -> Stride {
+    /// Reach, contact, weight, release, kick, tuck, passing and drive in local pixels.
+    const KEYS: [Stride; 8] = [
+        Stride {
+            knee: (25, 36),
+            ankle: (52, 59),
+            pitch: -5,
+            elbow: (-40, 20),
+            hand: (-81, -2),
+        },
+        Stride {
+            knee: (22, 48),
+            ankle: (28, 73),
+            pitch: 0,
+            elbow: (-43, 22),
+            hand: (-79, 10),
+        },
+        Stride {
+            knee: (10, 60),
+            ankle: (-10, 73),
+            pitch: 0,
+            elbow: (-34, 33),
+            hand: (-11, 35),
+        },
+        Stride {
+            knee: (-28, 62),
+            ankle: (-47, 62),
+            pitch: 9,
+            elbow: (30, 32),
+            hand: (72, 32),
+        },
+        Stride {
+            knee: (-41, 55),
+            ankle: (-67, 33),
+            pitch: 19,
+            elbow: (39, 31),
+            hand: (84, 5),
+        },
+        Stride {
+            knee: (-26, 59),
+            ankle: (-57, 40),
+            pitch: 22,
+            elbow: (36, 36),
+            hand: (82, 15),
+        },
+        Stride {
+            knee: (3, 55),
+            ankle: (-48, 47),
+            pitch: 15,
+            elbow: (3, 44),
+            hand: (42, 42),
+        },
+        Stride {
+            knee: (25, 46),
+            ankle: (3, 60),
+            pitch: 4,
+            elbow: (-42, 29),
+            hand: (-72, 10),
+        },
+    ];
+    let phase = ms.rem_euclid(400);
+    let index = usize::from(phase.strict_div(50).cast_unsigned());
+    // Modulo keeps both reads in range. The eight explicit keys include the wrap destination.
+    let [first, second] =
+        [index, index.strict_add(1).rem_euclid(KEYS.len())].map(|key| KEYS.get(key).copied().unwrap_or(KEYS[0]));
+    let mix =
+        |start: i16, end: i16| start.strict_add(end.strict_sub(start).strict_mul(phase.rem_euclid(50)).strict_div(50));
+    let point = |from: (i16, i16), to: (i16, i16)| (mix(from.0, to.0), mix(from.1, to.1));
+    Stride {
+        knee: point(first.knee, second.knee),
+        ankle: point(first.ankle, second.ankle),
+        pitch: mix(first.pitch, second.pitch),
+        elbow: point(first.elbow, second.elbow),
+        hand: point(first.hand, second.hand),
+    }
+}
 
 /// A borrowed drawing surface. Orientation determines the origin, lettering and spacing.
 struct Poster<'draw, 'frame> {
@@ -206,13 +330,13 @@ impl Poster<'_, '_> {
 
     /// Draw a slanted motorsport wordmark from uppercase `letters` at `top` in native pixels.
     /// The horizontal/vertical pitch `scale` controls tracking and cap height independently.
-    /// The second pass leaves a coloured `shadow` under the ink, including inside counters.
+    /// Draw the shadow first then the face using the (face, shadow) pair in `inks`.
     fn word(
         &mut self,
         letters: &[u8],
         top: i16,
         scale: (i16, i16),
-        shadow: Rgb565,
+        inks: (Rgb565, Rgb565),
     ) {
         let (sx, sy) = scale;
         let advance = |glyph| {
@@ -228,7 +352,7 @@ impl Poster<'_, '_> {
             .strict_sub(sx);
         let height = sy.strict_mul(7);
         let start = total.strict_add(height.strict_div(4)).strict_neg().strict_div(2);
-        for (dy, colour) in [(3, shadow), (0, INK)] {
+        for (dy, colour) in [(sy.strict_sub(1).min(3), inks.1), (0, inks.0)] {
             let mut x = start;
             for &glyph in letters {
                 let mut row = 0_i16;
@@ -278,7 +402,7 @@ impl Poster<'_, '_> {
         } else {
             (-107, (wide, 5))
         };
-        self.word(title, top, scale, shadow);
+        self.word(title, top, scale, (INK, shadow));
     }
 
     /// Clear five warrants from right to left by 1,100 ms. At cycle time `ms`, the cruiser
@@ -504,223 +628,326 @@ impl Poster<'_, '_> {
         }
     }
 
-    /// Animate the project's blue speedster at cycle `ms`. Arms oppose the planted foot,
-    /// both shoes lift during flight and the road meets the soles at contact.
+    /// Draw the project's deadpan runner at cycle time `ms` (0..2000).
+    ///
+    /// The limbs exchange poses halfway through each stride. The still and end frame
+    /// both show flight. Separate paint passes let the near arm cross the chest.
+    /// See [run cycle poses](https://www.animationmentor.com/blog/animating-dynamic-run-cycles/).
     fn runner(
         &mut self,
         ms: i16,
     ) {
         self.title(b"GOTTA GO FAST", 4, 3, BLUE);
-        let y = i16::from(self.tall);
-        let bounce = travel(ms.strict_add(100), 200, 4);
-        let body = (7, y.strict_add(3).strict_sub(bounce));
-        let stride = rim((0, 0), 34, ms.strict_mul(3).strict_div(10).strict_add(30));
-        let step = stride.0;
-        let swing = step.strict_div(2);
-        // Parallel wakes travel to the left behind the silhouette and never cross the title.
-        for (i, base) in [-35_i16, -17, 0, 20, 39].into_iter().enumerate() {
-            let Ok(n) = i16::try_from(i) else { return };
-            let phase = ms.strict_add(n.strict_mul(144)).rem_euclid(400);
-            let x = -44_i16;
-            let left = x.strict_sub(phase.strict_div(6));
-            self.stroke(
-                (left, base),
-                (left.strict_add(30), base),
-                3,
-                if n == 1 { BLUE } else { ICE },
-            );
-            self.stroke(
-                (left, base.strict_add(5)),
-                (left.strict_add(14), base.strict_add(5)),
-                1,
-                STEEL,
-            );
-        }
-        self.bar((-87, 69), (176, 3), INK);
-        self.bar((-55, 72), (111, 2), MIST);
-        self.bar((-102, 69), (9, 3), INK);
-        self.bar((94, 69), (9, 3), INK);
-        for side in [-1_i16, 1] {
-            let knee = (side.strict_mul(swing).strict_add(9), 44_i16.strict_sub(bounce));
-            let lift = side.strict_mul(stride.1).max(0).strict_div(2).strict_add(bounce);
-            let shoe = (side.strict_mul(step).strict_sub(7), 59_i16.strict_sub(lift));
-            for (width, colour) in [(12, INK), (6, BLUE)] {
-                self.stroke(shift(body, (-8, 28)), knee, width, colour);
-                self.stroke(knee, shoe, width, colour);
-            }
-            self.shoe(shoe);
-        }
-        for side in [-1_i16, 1] {
-            let hand = (
-                side.strict_mul(46).strict_sub(swing.strict_div(2)),
-                22_i16.strict_add(side.strict_mul(swing).strict_div(3)),
-            );
-            self.stroke(shift(body, (-6, 19)), hand, 8, INK);
-            self.disc(hand, 11, INK);
-            self.disc(hand, 8, PAPER);
-            self.disc(shift(hand, (0, 3)), 5, MIST);
-            self.stroke(shift(hand, (-4, -2)), shift(hand, (1, 0)), 2, INK);
-        }
-        self.disc(shift(body, (-7, 21)), 20, INK);
-        self.disc(shift(body, (-7, 21)), 16, BLUE);
-        self.disc(shift(body, (-4, 22)), 10, AMBER);
-        self.disc(shift(body, (-2, 20)), 8, LEMON);
-        self.speedster(shift(body, (3, -18)));
-        self.caption("CLUTCH WELL DONE", RED);
+        let rise = travel(ms, 200, 8);
+        let hip = (-11, 41_i16.strict_add(rise));
+        let shoulder = shift(hip, (9, -26));
+        let near = stride(ms);
+        let far = stride(ms.strict_add(200));
+        self.road(ms);
+        self.glove(shoulder, far, FAR);
+        self.leg(hip, far, FAR);
+        self.leg(hip, near, NEAR);
+        self.disc(shift(hip, (1, -10)), 22, INK);
+        self.disc(shift(hip, (1, -10)), 19, BLUE);
+        self.disc(shift(hip, (8, -11)), 12, PEACH);
+        self.glove(shoulder, near, NEAR);
+        self.speedster(shift(hip, (30, -57)), (875..950).contains(&ms));
     }
 
-    /// Layer the original runner's jagged profile, highlights and crooked stare around `head`.
+    /// Leftward speed lines, shadow and moving road dashes within the paper margins at `ms`.
+    fn road(
+        &mut self,
+        ms: i16,
+    ) {
+        let extent = if self.tall { 106_i16 } else { 135 };
+        let track = extent.strict_mul(2);
+        self.bar((extent.strict_neg(), 85), (track.cast_unsigned(), 3), INK);
+        self.bar((-59, 82), (112, 3), MIST);
+        // Clip each moving dash at the road boundaries instead of wrapping a full bar.
+        let scroll = ms.rem_euclid(400).strict_mul(3).strict_div(5);
+        for lane in 0_i16..=7 {
+            let at = lane.strict_mul(80).strict_sub(scroll).strict_sub(173);
+            let left = at.max(extent.strict_neg());
+            let right = at.strict_add(27).min(extent);
+            if right > left {
+                self.bar((left, 91), (right.strict_sub(left).cast_unsigned(), 3), AMBER);
+            }
+        }
+        // Portrait leaves only a narrow wake behind the heel. Keep moving lines clear
+        // of the glove and taper the bottom pair instead of passing through the leg.
+        for (row, offset) in [(-37, 0_i16), (-21, 240), (63, 320)] {
+            let phase = ms.strict_add(offset).rem_euclid(400);
+            let (x, length) = if self.tall {
+                (
+                    (-99_i16).strict_sub(phase.strict_div(36)),
+                    if row == 63 { 10_u16 } else { 23 },
+                )
+            } else {
+                (
+                    (-114_i16).strict_sub(phase.strict_div(18)),
+                    if row == 63 { 29_u16 } else { 37 },
+                )
+            };
+            self.bar((x, row), (length, 2), ICE);
+            self.bar((x.strict_add(8), row.strict_add(5)), (length.strict_sub(5), 1), BLUE);
+        }
+    }
+
+    /// Draw the arm from `shoulder` through the elbow to the glove in `pose`, shaded by `kit`.
+    fn glove(
+        &mut self,
+        shoulder: (i16, i16),
+        pose: Stride,
+        kit: Kit,
+    ) {
+        for (width, colour) in [(8, INK), (4, kit.arm)] {
+            self.stroke(shoulder, pose.elbow, width, colour);
+            self.disc(pose.elbow, if width == 8 { 3 } else { 1 }, colour);
+            self.stroke(pose.elbow, pose.hand, width, colour);
+        }
+        let hand = pose.hand;
+        let thumb = shift(hand, (-6, -5));
+        self.disc(hand, 9, INK);
+        self.disc(thumb, 6, INK);
+        self.disc(hand, 7, kit.cloth);
+        self.disc(thumb, 3, kit.cloth);
+        self.stroke(shift(hand, (0, 1)), shift(hand, (6, 3)), 2, STEEL);
+        self.stroke(shift(hand, (1, -3)), shift(hand, (7, -1)), 2, STEEL);
+    }
+
+    /// Join the `hip` to a moving ankle through `pose`, using the corresponding `kit`.
+    fn leg(
+        &mut self,
+        hip: (i16, i16),
+        pose: Stride,
+        kit: Kit,
+    ) {
+        for (width, ink) in [(10, INK), (6, kit.leg)] {
+            self.stroke(hip, pose.knee, width, ink);
+            self.disc(pose.knee, if width == 10 { 4 } else { 2 }, ink);
+            self.stroke(pose.knee, pose.ankle, width, ink);
+        }
+        self.shoe(pose, kit);
+    }
+
+    /// Rotate the trainer and strap in `kit` colours around the ankle of `pose`.
+    /// The signed fixed-point direction is scaled by 64. Products fit in 16 bits.
+    fn shoe(
+        &mut self,
+        pose: Stride,
+        kit: Kit,
+    ) {
+        let (cos, sin) = rim((0, 0), 64, pose.pitch.strict_add(30));
+        let local = |x: i16, y: i16| {
+            shift(
+                pose.ankle,
+                (
+                    cos.strict_mul(x).strict_sub(sin.strict_mul(y)).strict_div(64),
+                    sin.strict_mul(x).strict_add(cos.strict_mul(y)).strict_div(64),
+                ),
+            )
+        };
+        let edge = [
+            local(-9, -7),
+            local(3, -9),
+            local(20, -4),
+            local(26, 3),
+            local(26, 11),
+            local(-10, 11),
+            local(-9, -7),
+        ];
+        self.patch(local(6, 1), &edge, kit.shoe, 3);
+        self.stroke(local(-7, 7), local(23, 7), 3, kit.cloth);
+        self.stroke(local(11, -4), local(6, 5), 6, kit.cloth);
+        self.stroke(local(-6, -9), local(4, -9), 6, INK);
+        self.stroke(local(-5, -9), local(3, -9), 3, kit.cloth);
+    }
+
+    /// Fill a closed, star-shaped outline `path` around an interior `anchor` with `fill`.
+    /// Vertices are supplied in perimeter order with the first repeated. Ink the perimeter
+    /// only after the fan is complete so shared corners keep a consistent `width` in pixels.
+    fn patch(
+        &mut self,
+        anchor: (i16, i16),
+        path: &[(i16, i16)],
+        fill: Rgb565,
+        width: u32,
+    ) {
+        for &[start, end] in path.array_windows::<2>() {
+            self.facet(anchor, start, end, fill);
+        }
+        for &[start, end] in path.array_windows::<2>() {
+            self.stroke(start, end, width, INK);
+        }
+    }
+
+    /// Carry forward the original runner's uneven silhouette and tiny, unfocused pupils.
+    /// The face stays rigid about `head` apart from the single `blink` per cycle.
     fn speedster(
         &mut self,
         head: (i16, i16),
+        blink: bool,
     ) {
         let local = |x, y| shift(head, (x, y));
-        for (x, y) in [(-63_i16, -32_i16), (-74, -9), (-63, 20)] {
-            self.facet(
-                local(x, y),
-                local(-13, y.strict_sub(6)),
-                local(-8, y.strict_add(21)),
-                INK,
-            );
-            self.facet(
-                local(x.strict_add(12), y.strict_add(2)),
-                local(-15, y),
-                local(-14, y.strict_add(16)),
-                BLUE,
-            );
+        let outline = [
+            local(39, 5),
+            local(37, -16),
+            local(31, -26),
+            local(15, -34),
+            local(4, -34),
+            local(-6, -43),
+            local(-11, -33),
+            local(-30, -31),
+            local(-69, -41),
+            local(-49, -21),
+            local(-84, -10),
+            local(-47, -3),
+            local(-74, 15),
+            local(-33, 13),
+            local(-46, 31),
+            local(-11, 25),
+            local(3, 34),
+            local(20, 35),
+            local(33, 28),
+            local(39, 5),
+        ];
+        self.patch(head, &outline, BLUE, 4);
+        self.facet(local(-8, -28), local(-5, -38), local(1, -30), PEACH);
+        self.facet(local(-67, -10), local(-34, -14), local(-42, -9), ICE);
+        self.facet(local(-48, 9), local(-27, 4), local(-18, 10), ICE);
+        let muzzle = [
+            local(-5, 17),
+            local(6, 7),
+            local(28, 4),
+            local(42, 8),
+            local(45, 18),
+            local(35, 28),
+            local(21, 32),
+            local(4, 31),
+            local(-4, 25),
+            local(-5, 17),
+        ];
+        self.patch(local(17, 21), &muzzle, PEACH, 3);
+        if blink {
+            self.stroke(local(-12, -4), local(6, -2), 3, INK);
+            self.stroke(local(12, -5), local(31, -9), 3, INK);
+        } else {
+            self.disc(local(-1, -5), 14, PAPER);
+            self.disc(local(19, -10), 15, PAPER);
+            self.disc(local(3, -2), 3, INK);
+            self.disc(local(19, -15), 3, INK);
         }
-        self.disc(head, 35, INK);
-        self.disc(head, 31, BLUE);
-        self.disc(local(0, -5), 25, ICE);
-        self.disc(local(-3, 0), 27, BLUE);
-        self.facet(local(-26, -22), local(-16, -42), local(-2, -24), INK);
-        self.facet(local(-20, -24), local(-15, -35), local(-8, -24), LEMON);
-        for (x, y, radius) in [(-4_i16, -6_i16, 14_u16), (16, -10, 15)] {
-            self.disc(local(x, y), radius, INK);
-            self.disc(local(x, y), radius.strict_sub(2), PAPER);
-            // The nearer white overlaps the rear eye. Keep its pupil clear of that edge.
-            let pupil = x.strict_add(if x < 0 { 1 } else { 5 });
-            self.disc(local(pupil, y.strict_sub(1)), 5, INK);
-            self.disc(local(pupil.strict_add(1), y.strict_sub(3)), 1, PAPER);
-        }
-        self.disc(local(12, 18), 19, INK);
-        self.disc(local(12, 18), 16, AMBER);
-        self.disc(local(13, 15), 14, LEMON);
-        self.disc(local(32, 7), 7, INK);
-        self.disc(local(34, 5), 2, PAPER);
-        self.stroke(local(4, 21), local(20, 16), 3, INK);
-        self.stroke(local(19, 15), local(23, 18), 2, INK);
+        self.disc(local(40, 5), 7, INK);
+        self.stroke(local(7, 23), local(29, 16), 3, INK);
+        self.stroke(local(28, 15), local(31, 19), 2, INK);
     }
 
-    /// Place a red racing shoe, stripe, sole and cuff at ankle `at` in native pixels.
-    fn shoe(
-        &mut self,
-        at: (i16, i16),
-    ) {
-        self.disc(at, 10, INK);
-        self.disc(shift(at, (18, 1)), 9, INK);
-        self.bar(shift(at, (0, -8)), (20, 19), INK);
-        self.disc(at, 7, RED);
-        self.disc(shift(at, (18, 1)), 6, RED);
-        self.bar(shift(at, (0, -5)), (19, 11), RED);
-        self.stroke(shift(at, (10, -5)), shift(at, (5, 5)), 5, PAPER);
-        self.bar(shift(at, (-5, 5)), (28, 2), PAPER);
-    }
-
-    /// Paint only the visible upper arcs around `hub`, one span per half-ring and row.
-    /// Skip rows outside each radius before taking the square root of at most 9,216.
-    fn bezel(
-        &mut self,
-        hub: (i16, i16),
-    ) {
-        for y in -96_i16..=24 {
-            let mut inside = 0_i16;
-            for (radius, colour) in [
-                (75_i16, INK),
-                (79, SLATE),
-                (85, INK),
-                (88, PAPER),
-                (92, STEEL),
-                (96, INK),
-            ] {
-                if y < radius.strict_neg() {
-                    continue;
-                }
-                let half = radius.strict_mul(radius).strict_sub(y.strict_mul(y)).isqrt();
-                let next = half.strict_add(1);
-                if inside == 0 {
-                    self.bar(
-                        shift(hub, (half.strict_neg(), y)),
-                        (next.strict_add(half).cast_unsigned(), 1),
-                        colour,
-                    );
-                } else {
-                    let span = next.strict_sub(inside).cast_unsigned();
-                    self.bar(shift(hub, (half.strict_neg(), y)), (span, 1), colour);
-                    self.bar(shift(hub, (inside, y)), (span, 1), colour);
-                }
-                inside = next;
-            }
-        }
-    }
-
-    /// Draw an unnumbered boost dial at cycle `ms`. The overshooting pointer and
-    /// red wedge are decoration only. No acquisition state enters the splash.
+    /// Set the three-line question above a round vacuum/boost gauge.
+    ///
+    /// `ms` selects the illustrated throttle cycle only. No acquisition values enter this scene.
+    /// [Boost dial reference](https://www.stackltd.com/instruments.html).
     fn boost(
         &mut self,
         ms: i16,
     ) {
-        self.title(b"BOOST BRO", 5, 4, RED);
-        let hub = (0, if self.tall { 36 } else { 40 });
-        let local = |x, y| shift(hub, (x, y));
-        // Retain a flat bezel below the hub. Its cut line stays above the caption.
-        self.bezel(hub);
-        for step in (16_i16..30).step_by(2) {
-            self.facet(hub, rim(hub, 84, step), rim(hub, 84, step.strict_add(2)), RED);
-        }
-        self.disc(hub, 59, INK);
-        self.bar(local(-98, 24), (197, 74), PAPER);
-        self.bar(local(-95, 21), (191, 4), INK);
-        for step in -30_i16..=30 {
-            let major = step.rem_euclid(5) == 0;
-            let inside = if major { 62 } else { 73 };
-            let colour = if !major && step >= 16 { INK } else { PAPER };
-            self.stroke(
-                rim(hub, inside, step),
-                rim(hub, 78, step),
-                if major { 3 } else { 2 },
-                colour,
-            );
-        }
-        for (label, x) in [("HOW", -52), ("MUCH?", 51)] {
-            let Ok(_cursor) = Text::with_alignment(
-                label,
-                self.point(local(x, 16)),
-                MonoTextStyle::new(&FONT_10X20, PAPER),
-                Alignment::Center,
-            )
-            .draw(self.target);
-        }
+        let (intro, main, kicker, centre) = if self.tall {
+            (-135, -112, -61, 46)
+        } else {
+            (-110, -90, -53, 38)
+        };
+        self.word(b"HOW MUCH", intro, (3, 2), (INK, MIST));
+        self.word(b"BOOST", main, if self.tall { (7, 6) } else { (7, 4) }, (INK, RED));
+        self.word(b"BRO?", kicker, (4, 3), (RED, INK));
+        let hub = (0, centre);
+        let radius = if self.tall { 69_i16 } else { 56 };
+        self.pressure_dial(hub, radius);
         let angle = sweep(ms);
-        let tip = rim(hub, 73, angle);
-        self.stroke(hub, tip, 8, INK);
-        self.stroke(rim(hub, -15, angle), tip, 5, RED);
-        self.stroke(hub, tip, 1, LEMON);
-        self.disc(hub, 14, STEEL);
-        self.disc(hub, 11, PAPER);
-        self.disc(hub, 8, INK);
-        self.disc(hub, 4, RED);
-        self.caption(
-            if angle < 16 {
-                "FACTORY SETTINGS"
-            } else {
-                "WARRANTY.EXE DIED"
-            },
+        let tip = rim(hub, radius.strict_sub(29), angle);
+        // Keep the tip inside the scale numerals, with the short tail clear of the unit.
+        self.facet(
+            rim(hub, 3, angle.strict_sub(30)),
+            rim(hub, 3, angle.strict_add(30)),
+            tip,
             RED,
         );
+        self.stroke(rim(hub, -10, angle), tip, 2, RED);
+        self.disc(hub, 5, INK);
+        self.disc(hub, 3, STEEL);
+        self.disc(shift(hub, (-1, -1)), 1, PAPER);
     }
 
-    /// Animate an uneven grin and a floating miniature turbo at cycle `ms`.
+    /// Draw a white dial at `hub` with pixel `radius` 56 or 69. The 270° scale spans
+    /// −1 to +2 bar. Each tick is 0.1 bar, with blue on the vacuum side only.
+    fn pressure_dial(
+        &mut self,
+        hub: (i16, i16),
+        radius: i16,
+    ) {
+        let edge = if self.tall { 106_i16 } else { 124 };
+        for sign in [-1_i16, 1] {
+            let from = radius.strict_add(10).strict_mul(sign);
+            self.stroke(
+                shift(hub, (from, -5)),
+                shift(hub, (from.strict_add(sign.strict_mul(13)), -5)),
+                2,
+                RED,
+            );
+            let to = edge.strict_mul(sign);
+            self.stroke(shift(hub, (from, 0)), shift(hub, (to, 0)), 2, MIST);
+        }
+        let bezel = radius.cast_unsigned();
+        self.disc(shift(hub, (1, 2)), bezel, MIST);
+        for (inset, colour) in [(0_u16, INK), (3, STEEL), (5, INK), (7, PAPER)] {
+            self.disc(hub, bezel.strict_sub(inset), colour);
+        }
+        // Break up the metal rim with two short specular arcs.
+        for start in [-18_i16, 36] {
+            for step in start..start.strict_add(13) {
+                let arc = radius.strict_sub(4);
+                self.stroke(rim(hub, arc, step), rim(hub, arc, step.strict_add(1)), 1, PAPER);
+            }
+        }
+        let ring = radius.strict_sub(24);
+        for step in -45_i16..=45 {
+            let tint = if step < -15 { BLUE } else { INK };
+            if step < 45 {
+                self.stroke(rim(hub, ring, step), rim(hub, ring, step.strict_add(1)), 2, tint);
+            }
+            if step.rem_euclid(3) == 0 {
+                let major = step.rem_euclid(15) == 0;
+                let extent = if major { 6 } else { 3 };
+                self.stroke(
+                    rim(hub, ring, step),
+                    rim(hub, ring.strict_sub(extent), step),
+                    if major { 3 } else { 1 },
+                    tint,
+                );
+            }
+        }
+        for (step, mark) in [(-45, "-1"), (-15, "0"), (15, "1"), (45, "2")] {
+            let pos = rim(hub, radius.strict_sub(14), step);
+            self.small_type(shift(pos, (0, 4)), mark, if step < -15 { BLUE } else { INK });
+        }
+        self.small_type(shift(hub, (0, ring)), "bar", INK);
+    }
+
+    /// Centre the static gauge `mark` at local `baseline` in `colour`, in the native 8×13 font.
+    fn small_type(
+        &mut self,
+        baseline: (i16, i16),
+        mark: &str,
+        colour: Rgb565,
+    ) {
+        let Ok(_cursor) = Text::with_alignment(
+            mark,
+            self.point(baseline),
+            MonoTextStyle::new(&FONT_8X13_BOLD, colour),
+            Alignment::Center,
+        )
+        .draw(self.target);
+    }
+
+    /// Animate the uneven grin and a floating miniature turbo at cycle `ms`.
     /// Drool grows, separates and falls once per second, independent of render cadence.
     fn brainlet(
         &mut self,
@@ -850,8 +1077,10 @@ impl Poster<'_, '_> {
 /// The space advances separately. Unused glyphs produce no ink.
 const fn letter(code: u8) -> [u8; 7] {
     match code {
+        b'?' => [30, 3, 3, 6, 12, 0, 12],
         b'A' => [14, 27, 27, 31, 27, 27, 27],
         b'B' => [30, 27, 27, 30, 27, 27, 30],
+        b'C' => [15, 24, 24, 24, 24, 24, 15],
         b'D' => [30, 27, 27, 27, 27, 27, 30],
         b'E' => [31, 24, 24, 30, 24, 24, 31],
         b'F' => [31, 24, 24, 30, 24, 24, 24],
@@ -865,19 +1094,110 @@ const fn letter(code: u8) -> [u8; 7] {
         b'S' => [15, 24, 24, 14, 3, 3, 30],
         b'T' => [31, 6, 6, 6, 6, 6, 6],
         b'U' => [27, 27, 27, 27, 27, 27, 14],
+        b'W' => [27, 27, 27, 21, 21, 31, 10],
         b'Z' => [31, 3, 6, 12, 24, 24, 31],
         _ => [0; 7],
     }
 }
 
-/// Return the synthetic pointer angle in 1/120 turns at cycle `ms` (0..2000).
-/// Piecewise-linear ramps hit the stop, spring back and overshoot once before settling.
-const fn sweep(ms: i16) -> i16 {
-    match ms {
-        0..=799 => ms.strict_mul(7).strict_div(100).strict_sub(28),
-        800..=949 => 28_i16.strict_sub(ms.strict_sub(800).strict_div(15)),
-        950..=1099 => 18_i16.strict_add(ms.strict_sub(950).strict_div(25)),
-        1100..=1249 => 24_i16.strict_sub(ms.strict_sub(1100).strict_div(50)),
-        _ => 21,
+/// Return the decorative pressure needle in 1/120 turns for a cycle time `ms` in 0..2000.
+///
+/// Lift into vacuum, cross zero, spool, then settle after a short overshoot.
+/// The last and first poses coincide. Interpolation products stay below 32,768.
+fn sweep(ms: i16) -> i16 {
+    /// Time in ms and angular stops. The scale endpoints are −45 and +45.
+    const STOPS: [(i16, i16); 10] = [
+        (0, 26),
+        (100, 22),
+        (300, -33),
+        (450, -36),
+        (600, -15),
+        (750, -6),
+        (1000, 42),
+        (1100, 22),
+        (1200, 29),
+        (1350, 26),
+    ];
+    for &[(start, from), (end, to)] in STOPS.array_windows::<2>() {
+        if ms < end {
+            return from.strict_add(
+                ms.strict_sub(start)
+                    .strict_mul(to.strict_sub(from))
+                    .strict_div(end.strict_sub(start)),
+            );
+        }
+    }
+    26
+}
+
+#[cfg(test)]
+mod tests {
+    //! Motion and glyph contracts for the two full-height compositions.
+    use super::{letter, stride, sweep};
+
+    /// Require visible ink for every literal used by the wordmark renderer.
+    ///
+    /// # Panics
+    /// Panics if a letter falls through to the space glyph or exceeds five bits.
+    #[test]
+    fn headings_have_complete_glyphs() {
+        for &code in b"AEZAKMISUTUTUGOTTAGOFASTHOWMUCHBOOSTBRO?OOGABOOGA" {
+            let rows = letter(code);
+            assert!(rows.iter().any(|&row| row != 0), "blank glyph {code}");
+            assert!(rows.iter().all(|&row| row < 32), "oversize glyph {code}");
+        }
+        assert_eq!(letter(b' '), [0; 7], "word break");
+    }
+
+    /// Check every pressure sweep position, including the seam and the low and high stops.
+    ///
+    /// # Panics
+    /// Panics on discontinuity, scale overflow, missing vacuum or an incorrect zero crossing.
+    #[test]
+    fn pressure_curve_stays_on_the_dial() {
+        let mut previous = sweep(1999);
+        let mut lowest = previous;
+        let mut highest = previous;
+        for ms in 0..2000 {
+            let angle = sweep(ms);
+            assert!((-45..=45).contains(&angle), "outside the 270 degree scale at {ms} ms");
+            assert!(previous.abs_diff(angle) <= 1, "needle jump at {ms} ms");
+            previous = angle;
+            lowest = lowest.min(angle);
+            highest = highest.max(angle);
+        }
+        assert!(lowest < -30 && highest > 30, "must visit vacuum and boost");
+        assert_eq!(sweep(600), -15, "zero is one third of the way along the scale");
+        assert_eq!(sweep(0), sweep(1999), "seam");
+    }
+
+    /// Both held times must give a flight pose. Require continuous ankles, a flat planted
+    /// shoe at contact and a different silhouette for each half of a stride.
+    ///
+    /// # Panics
+    /// Panics if the limbs jump, the cycle fails to wrap or the feet collapse at a hold.
+    #[test]
+    fn stride_keys_cover_the_whole_cycle() {
+        for ms in 0_i16..2000 {
+            let near = stride(ms);
+            let opposite = stride(ms.strict_add(200));
+            let next = stride(ms.strict_add(1));
+            assert_eq!(near, stride(ms.strict_add(400)), "repeat at {ms} ms");
+            assert_ne!(near.ankle, opposite.ankle, "merged ankles at {ms} ms");
+            assert!(
+                near.ankle.0.abs_diff(next.ankle.0) <= 2 && near.ankle.1.abs_diff(next.ankle.1) <= 1,
+                "ankle jump at {ms} ms"
+            );
+        }
+        for ms in [0_i16, 1200, 1999] {
+            let reach = stride(ms);
+            let kick = stride(ms.strict_add(200));
+            assert!(reach.ankle.0 > 45 && kick.ankle.0 < -55, "short stride at {ms} ms");
+            assert!(reach.ankle.1 < 65 && kick.ankle.1 < 42, "grounded at {ms} ms");
+        }
+        for ms in 50..=100 {
+            let shoe = stride(ms);
+            assert_eq!((shoe.ankle.1, shoe.pitch), (73, 0), "contact at {ms} ms");
+        }
     }
 }

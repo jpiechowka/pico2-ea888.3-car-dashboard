@@ -11,8 +11,8 @@
   "source_hash_line_endings": "LF",
   "source_sha256": {
     "crates/dashboard-config/src/startup.rs": "80dca04a820cd73e1ce8d7a89530350b1de49f438b72edfaa6e9b4b02e300aca",
-    "crates/dashboard-core/src/boot_sequence/scene.rs": "c06ddfc3b7c2db18aa6746c3e70534afd73308797ddc8a496bc2c9387d555d7a",
-    "crates/dashboard-core/src/boot_sequence/scene/art.rs": "af799d78c6247e500fcfd2cbe32b2339dae286d70d019b33ac251a4cc0fef92a",
+    "crates/dashboard-core/src/boot_sequence/scene.rs": "94d53a5e5253cd0ef81dc4cd9b3c223d0a49678d496149232a967a39ca9405f7",
+    "crates/dashboard-core/src/boot_sequence/scene/art.rs": "8fb51a097357a0d9d6acd69870c337595d572c95e3b51febd0c870eb14e92af1",
     "host/examples/startup_gallery.rs": "257c95ee804fd29feb7a5912670ceaee8d23cbf16f27e4ed6ae01c23edc5b624"
   },
   "captures": [
@@ -31,26 +31,26 @@
     {
       "theme": "boost-bro",
       "geometry": "Landscape",
-      "png_sha256": "02c7b42dd35b7bd10a814bfedf0adab79aa7619bf83a1c9f07bdcb32239f7374",
-      "gif_sha256": "c49b34c8ecf06043a6fb499ae02257229b7c67ea3b1be475db52f57ff683de5f"
+      "png_sha256": "56969020418ef5c36bc44213ba744126fa0f5de5ba3ede4b750444c3ca870f13",
+      "gif_sha256": "bccc42b42a3bf8da5cf983c789eae0b948b1464ecc05d22e98b5948310e3e3e4"
     },
     {
       "theme": "boost-bro",
       "geometry": "Portrait",
-      "png_sha256": "ac99433ed31660145048f7db740ab1582b324f5956d7bb95aed17ff41fd10907",
-      "gif_sha256": "62cac558b6140c3639119612e8478644a0111ce1e10d282bee066c11ca6651e6"
+      "png_sha256": "0fb9850e4ba6e3b368fd7f8feabe4288d095cc8bc7053ecd8d440c9918330aa9",
+      "gif_sha256": "6f8d937b364f7ee2e3f27e65016776db3a89c8f2dfec6a5679e96e2ae8764655"
     },
     {
       "theme": "sanic",
       "geometry": "Landscape",
-      "png_sha256": "2f52980bd912dcb4944b98f377fc606be38ed3c3856ae136c0a9555a431fb756",
-      "gif_sha256": "92450c496ce2f11c05b7e3679423060f0716020ccc11959e4dd02df9137853a3"
+      "png_sha256": "cdbc1a69fbc6c080f52a98229d4b387fbdb02a01d92e27b10b8dfe0cce493443",
+      "gif_sha256": "f955c826f30751a7ffcefefa724f986f8b4c92e0dc155326eee89662d7e1a611"
     },
     {
       "theme": "sanic",
       "geometry": "Portrait",
-      "png_sha256": "a1135686a595498c3bd8cfc790c174226ca42f69edde55d7f6ac945213259f88",
-      "gif_sha256": "768dccce0ba1875934e5688df18dcf0a338f6564250ea8b58430c40c56a0332b"
+      "png_sha256": "1f12dd67b1294a97e190d13601928bf27b6ec1af047e1e193646a28826920ec9",
+      "gif_sha256": "6895bac34982d4b7e59f255fd7ab07fefe030121b12d5a84ed0cbdf73e6af346"
     },
     {
       "theme": "turbo",

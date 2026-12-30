@@ -121,33 +121,102 @@ mod tests {
         Ok(())
     }
 
-    /// The title and punchline remain separated from moving art and the recovery footer in both layouts.
+    /// Return the native bands where `theme` expects ink and the rows reserved for white
+    /// space in `geometry`. The two taller scenes replace the caption with a road or dial.
+    const fn bands(
+        theme: StartupTheme,
+        geometry: Geometry,
+    ) -> (&'static [(usize, usize)], &'static [usize]) {
+        match (theme, geometry) {
+            (StartupTheme::Sanic, Geometry::Landscape) => {
+                (&[(10, 48), (57, 190), (202, 205), (208, 211)], &[52, 206, 215])
+            }
+            (StartupTheme::Sanic, Geometry::Portrait) => {
+                (&[(23, 68), (89, 218), (234, 237), (240, 243)], &[72, 238, 265])
+            }
+            (StartupTheme::BoostBro, Geometry::Landscape) => {
+                (
+                    &[(7, 22), (27, 58), (64, 87), (99, 108), (204, 214)],
+                    &[24, 60, 93, 215],
+                )
+            }
+            (StartupTheme::BoostBro, Geometry::Portrait) => {
+                (
+                    &[(14, 29), (37, 82), (88, 111), (126, 135), (257, 267)],
+                    &[33, 84, 118, 269],
+                )
+            }
+            (_, Geometry::Landscape) => (&[(10, 52), (194, 215)], &[52, 192, 215]),
+            (_, Geometry::Portrait) => (&[(23, 72), (235, 265)], &[72, 233, 265]),
+        }
+    }
+
+    /// Keep each title, subject, caption or road separated from the recovery footer in both layouts.
     ///
     /// # Errors
-    /// Return the first collapsed title, missing caption, touching band or incorrect still.
+    /// Return the first missing line, invaded gutter or incorrect reduced-motion still.
     #[test]
     fn native_layout_keeps_titles_and_captions_clear() -> Result<(), String> {
         for geometry in Geometry::ALL {
             let width = usize::from(geometry.width());
-            let (top, gap, caption, floor) = match geometry {
-                Geometry::Landscape => (10, 52, 194, 215),
-                Geometry::Portrait => (23, 72, 235, 265),
-            };
             for theme in StartupTheme::ALL {
+                let (ink, gaps) = bands(theme, geometry);
                 let reference = render(theme, geometry, 1200, true, false);
                 check!(reference.0 == render(theme, geometry, u64::MAX, false, true).0);
-                for time in (0..2000).step_by(50) {
+                for time in (0..2000).step_by(50).chain([1999]) {
                     let frame = render(theme, geometry, time, true, false);
                     let pixels = frame.0.as_chunks::<2>().0;
                     let band = |start: usize, end: usize| pixels.get(start * width..end * width).checked();
-                    check!(band(top, gap)?.iter().any(|pixel| *pixel != [255, 255]));
-                    check!(band(caption, floor)?.iter().any(|pixel| *pixel != [255, 255]));
-                    for row in [gap, caption - 2, floor] {
+                    for &(top, end) in ink {
+                        check!(
+                            band(top, end)?.iter().any(|pixel| *pixel != [255, 255]),
+                            "{theme:?} {geometry:?} missing ink in {top}..{end} at {time}"
+                        );
+                    }
+                    for &row in gaps {
                         check!(
                             band(row, row + 1)?.iter().all(|pixel| *pixel == [255, 255]),
                             "{theme:?} {geometry:?} at {time} entered gutter {row}"
                         );
                     }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The needle may cross graduations but cannot obscure a numeral, the bar unit or any
+    /// part of the three-line question. The sampled sweep includes zero and the overshoot.
+    ///
+    /// # Errors
+    /// Return the first off-scale pixel change or absent motion in a native layout.
+    #[test]
+    fn boost_sweep_preserves_labels_and_dial() -> Result<(), String> {
+        for geometry in Geometry::ALL {
+            let width = usize::from(geometry.width());
+            let (hub_y, limit, unit) = match geometry {
+                Geometry::Landscape => (155_usize, 29_usize, 178_usize),
+                Geometry::Portrait => (195_usize, 42_usize, 231_usize),
+            };
+            let reference = render(StartupTheme::BoostBro, geometry, 0, true, false);
+            let pixels = reference.0.as_chunks::<2>().0;
+            for time in (0..2000).step_by(25).chain([1999]) {
+                let image = render(StartupTheme::BoostBro, geometry, time, true, false);
+                let mut changed = false;
+                for (idx, (old, new)) in pixels.iter().zip(image.0.as_chunks::<2>().0).enumerate() {
+                    if old != new {
+                        let dx = idx.rem_euclid(width).abs_diff(width.strict_div(2));
+                        let row = idx.strict_div(width);
+                        let dy = row.abs_diff(hub_y);
+                        check!(
+                            dx * dx + dy * dy <= limit * limit && (row < unit || dx > 12),
+                            "needle obscures dial at {time} ms in {geometry:?}, offset {idx}"
+                        );
+                        changed = true;
+                    }
+                }
+                if matches!(time, 450 | 600 | 850 | 1000 | 1200) {
+                    check!(changed, "missing needle motion at {time} ms in {geometry:?}");
                 }
             }
         }
