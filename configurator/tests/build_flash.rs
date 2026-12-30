@@ -12,10 +12,12 @@
 #![doc(test(attr(deny(warnings))))]
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Build-option normalization, frozen recipes and Windows script boundary regressions.
-/// Shared failure diagnostics for checked fixture operations and comparisons.
 #[cfg(test)]
-#[path = "../../crates/dashboard-config/tests/support/checks.rs"]
-pub mod fixture_checks;
+#[path = "../../crates/dashboard-config/tests/support/fixtures.rs"]
+mod fixtures;
+#[cfg(test)]
+#[path = "../../crates/dashboard-config/tests/support/mod.rs"]
+pub mod support;
 
 #[cfg(test)]
 mod tests {
@@ -47,7 +49,7 @@ mod tests {
     #[cfg(windows)]
     use dashboard_helper_protocol::{Mode, Optimization};
 
-    use super::fixture_checks::{Checked as _, check, check_eq};
+    use super::support::{Checked as _, check, check_eq};
 
     #[test]
     /// Every named profile uses shared actual divisors and Expert gating; unknown names preserve the previous
@@ -421,6 +423,9 @@ finally {
     /// Returns a valid red landscape RLE asset with synthetic PNG-signature original identity;
     /// source is not a decodable PNG. Fixture CRC/recipe admission failures return errors.
     ///
+    /// Only converted bytes reach the exported script. See
+    /// [`recipe_freezes_converted_asset_and_never_embeds_original`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/build_flash.rs).
+    ///
     /// # Errors
     /// Returns the first fixture error or mismatch with the expected observations.
     fn artwork() -> Result<Arc<Artwork>, String> {
@@ -530,6 +535,9 @@ finally {
     impl Drop for Cleanup {
         /// Remove the fixture tree. Report unexpected cleanup failures without
         /// panicking a second time during unwinding.
+        ///
+        /// Both successful and rejected exports share this temporary checkout. See
+        /// [`powershell_recipe_preserves_configuration_flags_and_failure_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/build_flash.rs).
         fn drop(&mut self) {
             if let Err(error) = fs::remove_dir_all(&self.0) {
                 assert!(
@@ -541,6 +549,9 @@ finally {
     }
     #[cfg(windows)]
     /// Prepare a vehicle selection with custom clocks and non-default flags.
+    ///
+    /// Verify the actual wrapper receives every clock and flag in
+    /// [`powershell_recipe_preserves_configuration_flags_and_failure_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/build_flash.rs).
     ///
     /// # Errors
     /// Returns a rejected clock selection.
@@ -562,6 +573,9 @@ finally {
     }
     #[cfg(windows)]
     /// Compare the exported bytes and environment in `dir` against `recipe` and `art`.
+    ///
+    /// Record the assets at the PowerShell boundary before checking restoration. See
+    /// [`powershell_recipe_preserves_configuration_flags_and_failure_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/build_flash.rs).
     ///
     /// # Errors
     /// Returns I/O, JSON, toolchain, flag or byte mismatches.
