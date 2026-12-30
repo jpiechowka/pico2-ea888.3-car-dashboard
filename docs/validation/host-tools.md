@@ -209,6 +209,16 @@ so only parse stdout as the requested command's result. Check exit status before
 consuming any file or stream. An I/O error after publication does not roll back
 an earlier completed rename.
 
+## Source audit
+
+Run `cargo run --locked -p dashboard-tools -- suppressions` from the repository
+root. The [scanner](../../crates/dashboard-tools/src/suppressions.rs) checks
+the Git inventory, inherited settings, generated fragments, trusted vendor
+identities and registered exceptions. It parses Python source with Ruff's
+Rust parser without executing the files. To investigate a single file, use
+`suppressions --source PATH`. That mode lacks whole-repository approval
+context and cannot stand in for the repository gate.
+
 ## Verification
 
 Run the two native packages together on Windows and Linux.

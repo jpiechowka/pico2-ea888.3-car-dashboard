@@ -1,0 +1,571 @@
+[
+  {
+    "path": "src/lib.rs",
+    "source": "#[cfg(any())]\n#[allow(dead_code)]\nfn f() {}",
+    "pattern": "allow attribute",
+    "line": 2
+  },
+  {
+    "path": "tests/deep.rs",
+    "source": "# /* one /* nested */ */ ! [cfg_attr(never,\n cfg_attr(test,\n r#allow /*why*/ (unused))) ]",
+    "pattern": "allow attribute",
+    "line": 3
+  },
+  {
+    "path": "benches/test.rs",
+    "source": "#![doc(test(attr(allow(unused))))]",
+    "pattern": "allow attribute",
+    "line": 1
+  },
+  {
+    "path": "build.rs",
+    "source": "#[warn(clippy::pedantic)]",
+    "pattern": "warn attribute",
+    "line": 1
+  },
+  {
+    "path": "src/lib.rs",
+    "source": "#[cfg_attr(doc, warn(missing_docs))]",
+    "pattern": "warn attribute",
+    "line": 1
+  },
+  {
+    "path": "src/lib.rs",
+    "source": "#![cfg_attr(doc, deny(clippy::pedantic))]"
+  },
+  {
+    "path": "src/lib.rs",
+    "source": "// #[allow(unused)]\n/* nested /* #[expect(unknown)] */ #[warn(unused)] */\n/// A literal `#[allow(dead_code)]` is prose.\nfn validate<'a>(input: &'a str) -> &'a str {\n    let c = '\\'';\n    let bytes = br###\" #[allow(dead_code)] \"## \"###;\n    let example = r#\"#[expect(dead_code)]\"#;\n    let command = c\"quoted \\\"#[warn(unsafe_code)]\\\"\";\n    let msg = \"/* #[allow(unused)]\";\n    Some(input).expect(msg)\n}"
+  },
+  {
+    "path": "src/lib.rs",
+    "source": "const S: &str = r###\"# [allow(unused)]\"###;\n#[allow(unused)]",
+    "pattern": "allow attribute",
+    "line": 2
+  },
+  {
+    "path": "lib.rs",
+    "source": "/* /* */ #[allow(unused)]",
+    "invalid": "unterminated Rust block comment"
+  },
+  {
+    "path": "lib.rs",
+    "source": "r###\"x\"## #[allow(unused)]",
+    "invalid": "unterminated Rust raw string"
+  },
+  {
+    "path": "lib.rs",
+    "source": "\"unterminated",
+    "invalid": "unterminated Rust string"
+  },
+  {
+    "path": "lib.rs",
+    "source": "#[cfg(test)",
+    "invalid": "unterminated Rust attribute"
+  },
+  {
+    "path": "crate.rs",
+    "source": "macro_rules! gen { () => { #[allow(dead_code)] fn f() {} } }",
+    "pattern": "allow attribute",
+    "line": 1
+  },
+  {
+    "path": "crate.rs",
+    "source": "emit!(expect(clippy::unwrap_used));",
+    "pattern": "expect meta argument",
+    "line": 1
+  },
+  {
+    "path": "crate.rs",
+    "source": "quote! { #![allow(deprecated)] }",
+    "pattern": "allow attribute",
+    "line": 1
+  },
+  {
+    "path": "crate.rs",
+    "source": "macro_rules! make { ($level:ident) => { #[$level(unused)] fn f() {} } }",
+    "pattern": "computed attribute name",
+    "line": 1
+  },
+  {
+    "path": "crate.rs",
+    "source": "macro_rules! pass { (#[$a:meta]) => { #[$a] fn f() {} } } pass!(#[inline]);"
+  },
+  {
+    "path": "crate.rs",
+    "source": "#[cfg(any(test, not(clippy)))]",
+    "pattern": "Clippy-only cfg",
+    "line": 1
+  },
+  {
+    "path": "crate.rs",
+    "source": "if cfg!(clippy) { return; }",
+    "pattern": "Clippy-only cfg expression",
+    "line": 1
+  },
+  {
+    "path": "crate.rs",
+    "source": "#[cfg(feature = \"cargo-clippy\")]",
+    "pattern": "Clippy-only cfg",
+    "line": 1
+  },
+  {
+    "path": "crate.rs",
+    "source": "#[cfg_attr(test, doc(hidden))]",
+    "pattern": "hidden documentation",
+    "line": 1
+  },
+  {
+    "path": "crate.rs",
+    "source": "#[cfg_attr(any(), rustfmt::skip)]",
+    "pattern": "formatting skip",
+    "line": 1
+  },
+  {
+    "path": "crate.rs",
+    "source": "#[ignore]",
+    "pattern": "ignored test",
+    "line": 1
+  },
+  {
+    "path": "crate.rs",
+    "source": "#[cfg_attr(foo, ignore)]",
+    "pattern": "ignored test",
+    "line": 1
+  },
+  {
+    "path": "crate.rs",
+    "source": "fn expect(x: bool) -> bool { x } fn main() { expect(true); }"
+  },
+  {
+    "path": "crate.rs",
+    "source": "let x = cfg!(test); let clippy = x;"
+  },
+  {
+    "path": "generated.inc",
+    "source": "#[cfg_attr(never,\n allow(unused))]",
+    "pattern": "allow attribute",
+    "line": 2
+  },
+  {
+    "path": "ci.yaml",
+    "source": "run: |\n  cat > src.rs <<'RUST'\n  #[cfg_attr(unix,\n     allow(unused))]\n  RUST",
+    "pattern": "generated forbidden allow",
+    "line": 4
+  },
+  {
+    "path": "ci.sh",
+    "source": "echo \"#[allow(unused)]\" > foo.rs",
+    "pattern": "generated forbidden allow",
+    "line": 1
+  },
+  {
+    "path": "cmd.sh",
+    "source": "cargo clippy -- --cap''-lints=warn",
+    "pattern": "flag --cap-lints",
+    "line": 1
+  },
+  {
+    "path": "cmd.sh",
+    "source": "cargo test --config 'build.warnings=\"allow\"'",
+    "pattern": "weakened build.warnings",
+    "line": 1
+  },
+  {
+    "path": "args.py",
+    "source": "env = {'RUSTC_WRAPPER':'wrap'}\nchild(args, env=env)",
+    "pattern": "external tool override",
+    "line": 1
+  },
+  {
+    "path": "args.py",
+    "source": "os.putenv('RUSTC_BOOTSTRAP', '1')",
+    "pattern": "external tool override",
+    "line": 1
+  },
+  {
+    "path": "test.py",
+    "source": "assert original == {'RUSTC':'untrusted'}"
+  },
+  {
+    "path": "ci.yml",
+    "source": "run: cargo clippy -- -D warnings # Avoid -A warnings"
+  },
+  {
+    "path": "lib.rs",
+    "source": "#[expect(unused)] fn clean() {}",
+    "pattern": "forbidden expect",
+    "line": 1
+  },
+  {
+    "path": "lib.rs",
+    "source": "#[expect(clippy::unwrap_used, reason = \"bug\")] fn f() {}",
+    "pattern": "no registered Clippy exceptions",
+    "line": 1
+  },
+  {
+    "path": "lib.rs",
+    "source": "// CLIPPY-FP X1 — test evidence\n#[expect(clippy::unwrap_used)] fn f() {}",
+    "pattern": "forbidden expect",
+    "line": 2
+  },
+  {
+    "path": "lib.rs",
+    "source": "// CLIPPY-FP XX1 — tested\n// Evidence test\n#[expect(clippy::unwrap_used, reason=\"XX1 — local\")] fn f() {}",
+    "pattern": "no registered Clippy exceptions",
+    "line": 3
+  },
+  {
+    "path": "lib.rs",
+    "source": "#![expect(clippy::all)]",
+    "pattern": "forbidden expect",
+    "line": 1
+  },
+  {
+    "path": "lib.rs",
+    "source": "#[expect(clippy::unwrap_used)] mod tests {}",
+    "pattern": "forbidden expect",
+    "line": 1
+  },
+  {
+    "path": "lib.rs",
+    "source": "#[expect(clippy::unwrap_used)] fn f() { Some(1).unwrap(); Some(2).unwrap(); }",
+    "pattern": "no registered Clippy exceptions",
+    "line": 1
+  },
+  {
+    "path": "lib.rs",
+    "source": "#[cfg_attr(any(), expect(clippy::all))]",
+    "pattern": "forbidden expect",
+    "line": 1
+  },
+  {
+    "path": "LINT_POLICY.md",
+    "source": "Approved Clippy exceptions: reviewed sites only"
+  },
+  {
+    "path": "LINT_POLICY.md",
+    "source": "Approved Clippy exceptions: reviewed sites only\nCLIPPY-FP XX1",
+    "pattern": "stale Clippy",
+    "line": 2
+  },
+  {
+    "path": "LINT_POLICY.md",
+    "source": "Approved Clippy exceptions: 1",
+    "pattern": "reviewed exception registry",
+    "line": 1
+  },
+  {
+    "path": "LINT_POLICY.md",
+    "source": "Approved Clippy exceptions: reviewed sites only\nApproved Clippy exceptions: reviewed sites only",
+    "pattern": "reviewed exception registry",
+    "line": 1
+  },
+  {
+    "path": "README.md",
+    "source": "```rust\n# #![allow(dead_code)]\n```",
+    "pattern": "allow attribute",
+    "line": 2
+  },
+  {
+    "path": "guide.md",
+    "source": "~~~no_run\n##[allow(unused)]\n~~~",
+    "pattern": "allow attribute",
+    "line": 2
+  },
+  {
+    "path": "guide.md",
+    "source": "    #[allow(dead_code)]\n    fn f() {}",
+    "pattern": "allow attribute",
+    "line": 1
+  },
+  {
+    "path": "lib.rs",
+    "source": "//! ```\n//! #![allow(unused)]\n//! ```",
+    "pattern": "allow attribute",
+    "line": 2
+  },
+  {
+    "path": "lib.rs",
+    "source": "/**\n * ~~~rust\n * #[warn(unused)]\n * ~~~\n */",
+    "pattern": "warn attribute",
+    "line": 3
+  },
+  {
+    "path": "lib.rs",
+    "source": "#[doc = \"```rust\\n#[allow(dead_code)]\\n```\"]",
+    "pattern": "allow attribute",
+    "line": 2
+  },
+  {
+    "path": "lib.rs",
+    "source": "/// ```rust,ignore\n/// main();\n/// ```",
+    "pattern": "ignored doctest",
+    "line": 1
+  },
+  {
+    "path": "doc.md",
+    "source": "```rs\n#![allow(unused)]\n```",
+    "pattern": "allow attribute",
+    "line": 2
+  },
+  {
+    "path": "doc.md",
+    "source": "```text\n#[allow(unused)]\n```\n\n`#[expect(unused)]`"
+  },
+  {
+    "path": "lib.rs",
+    "source": "/// ```rust\n/// let a = \"#[allow(dead_code)]\";\n/// ```"
+  },
+  {
+    "path": "lib.rs",
+    "source": "#[doc = \"```rust\"]\n#[doc = \"let a = 1;\"]\n#[doc = \"```\"]"
+  },
+  {
+    "path": "doc.md",
+    "source": "```rust\nlet a = 1;",
+    "invalid": "unclosed Markdown fence"
+  },
+  {
+    "path": "template.rs.in",
+    "source": "#![cfg_attr(foo, allow(unused))]",
+    "pattern": "allow attribute",
+    "line": 1
+  },
+  {
+    "path": "source.rs.j2",
+    "source": "#[allow(\n dead_code)]",
+    "pattern": "allow attribute",
+    "line": 1
+  },
+  {
+    "path": "build.rs",
+    "source": "fs::write(out, \"\\x23[allow(unused)]\");",
+    "pattern": "generated forbidden allow",
+    "line": 1
+  },
+  {
+    "path": "lib.rs",
+    "source": "out.push_str(r#\"#[expect(unused)]\"#);",
+    "pattern": "generated forbidden expect",
+    "line": 1
+  },
+  {
+    "path": "lib.rs",
+    "source": "out.push_str(concat!(\"#[al\", \"low(unused)]\"));",
+    "pattern": "generated forbidden allow",
+    "line": 1
+  },
+  {
+    "path": "generator.py",
+    "source": "path.write_text(\"\\x23[allow(dead_code)]\")",
+    "pattern": "generated forbidden allow",
+    "line": 1
+  },
+  {
+    "path": "generator.py",
+    "source": "CODE = \"#[allow(unused)]\"\nout.write(CODE)",
+    "pattern": "generated forbidden allow",
+    "line": 1
+  },
+  {
+    "path": "tests.py",
+    "source": "assert \"ok\" != \"#[allow(dead_code)]\""
+  },
+  {
+    "path": "Cargo.toml",
+    "source": "workspace.lints.rust.unused='allow'",
+    "pattern": "rust.unused: invalid level",
+    "line": 1
+  },
+  {
+    "path": "Cargo.toml",
+    "source": "[lints.\"clippy\"]\nall={level=\"warn\",priority=-1}",
+    "pattern": "clippy.all: invalid level",
+    "line": 1
+  },
+  {
+    "path": "Cargo.toml",
+    "source": "lints.workspace=false",
+    "pattern": "disabled workspace",
+    "line": 1
+  },
+  {
+    "path": "Cargo.toml",
+    "source": "lints.cargo.manual_readme='allow'",
+    "pattern": "cargo.manual_readme",
+    "line": 1
+  },
+  {
+    "path": ".cargo/config",
+    "source": "target.\"cfg(unix)\".rustflags=[\"-A\",\"warnings\"]",
+    "pattern": "forbidden flag -A",
+    "line": 1
+  },
+  {
+    "path": ".cargo/config.toml",
+    "source": "alias.review = \"clippy -- --cap-lints=warn\"",
+    "pattern": "flag --cap-lints",
+    "line": 1
+  },
+  {
+    "path": ".cargo/config.toml",
+    "source": "build.warnings=\"allow\"",
+    "pattern": "weakened build.warnings",
+    "line": 1
+  },
+  {
+    "path": ".cargo/config.toml",
+    "source": "build.rustc-wrapper=\"override\"",
+    "pattern": "external tool override",
+    "line": 1
+  },
+  {
+    "path": ".cargo/config.toml",
+    "source": "env.RUSTFLAGS={value=\"-Awarnings\", force=true}",
+    "pattern": "RUSTFLAGS",
+    "line": 1
+  },
+  {
+    "path": ".clippy.toml",
+    "source": "allow-unwrap-in-tests=true",
+    "pattern": "unreviewed Clippy",
+    "line": 1
+  },
+  {
+    "path": "clippy.toml",
+    "source": "too-many-arguments-threshold=200",
+    "pattern": "unreviewed Clippy",
+    "line": 1
+  },
+  {
+    "path": "rustfmt.toml",
+    "source": "ignore=[\"src\"]",
+    "pattern": "formatting exclusion",
+    "line": 1
+  },
+  {
+    "path": "rustfmt.toml",
+    "source": "format_code_in_doc_comments=false",
+    "pattern": "disabled formatting",
+    "line": 1
+  },
+  {
+    "path": "Cargo.toml",
+    "source": "lints.rust.warnings='deny'\nlints.clippy.all={level='forbid'}"
+  },
+  {
+    "path": ".cargo/config",
+    "source": "build.rustflags=[\"-C\", \"target-cpu=cortex-m33\", \"-Dwarnings\"]"
+  },
+  {
+    "path": "ci.yml",
+    "source": "run: cargo clippy -- --force-warn=clippy::all",
+    "pattern": "flag --force-warn",
+    "line": 1
+  },
+  {
+    "path": "ci.yml",
+    "source": "env:\n  RUSTDOCFLAGS: '--allow missing_docs'",
+    "pattern": "flag --allow",
+    "line": 2
+  },
+  {
+    "path": "run.sh",
+    "source": "cargo check --exclude mylib",
+    "pattern": "flag --exclude",
+    "line": 1
+  },
+  {
+    "path": "build.ps1.in",
+    "source": "$env:RUSTFLAGS = '-Aunused'",
+    "pattern": "flag -A",
+    "line": 1
+  },
+  {
+    "path": "args.py",
+    "source": "cmd = [\"rustc\", \"-A\", \"warnings\"]",
+    "pattern": "flag -A",
+    "line": 1
+  },
+  {
+    "path": "args.py",
+    "source": "os.environ[\"RUSTFLAGS\"] = \"--cap-\" + \"lints=warn\"",
+    "pattern": "flag --cap-lints",
+    "line": 1
+  },
+  {
+    "path": "args.py",
+    "source": "os.environ[\"RUSTC_WRAPPER\"] = \"shadow\"",
+    "pattern": "external tool override",
+    "line": 1
+  },
+  {
+    "path": "wrapper.rs",
+    "source": "cmd.args([\"rustc\", \"-W\", \"warnings\"]);",
+    "pattern": "flag -W",
+    "line": 1
+  },
+  {
+    "path": "ci.yml",
+    "source": "run: \"$tools/llvm-nm\" -A --defined-only \"$archive\""
+  },
+  {
+    "path": "run.sh",
+    "source": "rustc -W help\nclippy-driver -W help\ncargo clippy -- -D warnings"
+  },
+  {
+    "path": "setup.ps1",
+    "source": "Get-FileHash -Algorithm SHA256 $path"
+  },
+  {
+    "path": "tool.py",
+    "source": "run_bounded([\"rustc\", \"-W\", \"help\"])"
+  },
+  {
+    "path": "ci.yml",
+    "source": "-Z crate-attr=allow(warnings)",
+    "pattern": "forbidden flag -Z crate-attr=",
+    "line": 1
+  },
+  {
+    "path": "ci.yml",
+    "source": "cargo test --skip regression",
+    "pattern": "forbidden flag --skip",
+    "line": 1
+  },
+  {
+    "path": "ci.yml",
+    "source": "run: cargo test --ex\\\nclude hidden",
+    "pattern": "forbidden flag --exclude",
+    "line": 1
+  },
+  {
+    "path": "ci.ps1",
+    "source": "Get-FileHash -Algorithm SHA256 -AllowFailure\nAdd-Type -AssemblyName System.IO"
+  },
+  {
+    "path": "ci.ps1",
+    "source": "Run -Arguments value",
+    "pattern": "forbidden flag -A",
+    "line": 1
+  },
+  {
+    "path": "README.md",
+    "source": "> ````rust\n> # #![allow(unused)]\n> ````",
+    "pattern": "allow attribute",
+    "line": 2
+  },
+  {
+    "path": "lib.rs",
+    "source": "#[doc = concat!(\"```rust\\n\", \"#[warn(unused)]\\n\", \"```\")]",
+    "pattern": "warn attribute",
+    "line": 2
+  },
+  {
+    "path": "config.toml",
+    "source": "build.rustflags=[\"@patch\"]",
+    "pattern": "opaque compiler response file",
+    "line": 1
+  }
+]
