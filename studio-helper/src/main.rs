@@ -49,8 +49,9 @@ fn main() -> ExitCode {
 
 /// Parse `args` after `serve` and return the server status. Write failures to `errors`.
 ///
-/// An omitted repository uses the current directory. Explicit paths must be
-/// absolute. Syntax errors return 2, cleanup failures 70 and other failures 1.
+/// An omitted repository uses the current directory for standalone serving only.
+/// Combined serving requires `--with-editor --repo <absolute path>`.
+/// Syntax errors return 2, cleanup failures 70 and other failures 1.
 ///
 /// A relative path returns status 2 before binding a listener in
 /// [`serve_status`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/main.rs).
@@ -64,18 +65,34 @@ fn serve<Writer>(
 where
     Writer: Write,
 {
-    let mut options = args.iter();
+    let (editor, remaining) = match args.split_first() {
+        Some((flag, rest)) if flag == "--with-editor" => (true, rest),
+        _ => (false, args),
+    };
+    let mut options = remaining.iter();
     let repo = match (options.next(), options.next(), options.next()) {
-        (None, None, None) => {
+        (None, None, None) if !editor => {
             match env::current_dir() {
                 Ok(repo) => repo,
                 Err(error) => return report(errors, &error.to_string(), 1),
             }
         }
         (Some(flag), Some(path), None) if flag == "--repo" && Path::new(path).is_absolute() => path.into(),
+        _ if editor => {
+            return report(
+                errors,
+                "Usage: studio-helper serve --with-editor --repo <absolute repository>",
+                2,
+            );
+        }
         _ => return report(errors, "Usage: studio-helper serve [--repo <absolute repository>]", 2),
     };
-    match server::serve(repo) {
+    let result = if editor {
+        server::serve_with_editor(repo)
+    } else {
+        server::serve(repo)
+    };
+    match result {
         Ok(()) => Ok(ExitCode::SUCCESS),
         Err(error) => report(errors, &error, if error.starts_with("cleanup fatal:") { 70 } else { 1 }),
     }
@@ -120,6 +137,19 @@ mod tests {
         }
         if output != b"Usage: studio-helper serve [--repo <absolute repository>]\n" {
             return Err("usage changed");
+        }
+        for args in [
+            vec!["--with-editor"],
+            vec!["--with-editor", "--repo", "relative"],
+            vec!["--with-editor", "--port", "80"],
+        ] {
+            output.clear();
+            let result = serve(&args.into_iter().map(OsString::from).collect::<Vec<_>>(), &mut output);
+            if !matches!(result, Ok(status) if status == ExitCode::from(2))
+                || !output.starts_with(b"Usage: studio-helper serve --with-editor --repo")
+            {
+                return Err("combined mode requires a fixed invocation and absolute root");
+            }
         }
         let mut closed: &mut [u8] = &mut [];
         let result = report(&mut closed, "cleanup fatal: fixture", 70);

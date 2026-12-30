@@ -1,4 +1,28 @@
 # Explicit Setup support. Dot-sourcing declares functions and performs no I/O.
+# Render only fixed launcher messages and validated scalar fields. Never pass
+# request data, environment dumps, paths or tool output as event text.
+function Format-StudioEvent {
+    param(
+        [ValidateSet('INFO','OK','WARN','ERROR')][string]$Level,
+        [ValidatePattern('^[a-z.-]+$')][string]$Stage,
+        [long]$ElapsedMs, [string]$Message, [bool]$Color
+    )
+    $number = @{ INFO = 36; OK = 32; WARN = 33; ERROR = 31 }[$Level]
+    $tag = if ($Color) { "`e[1;${number}m$Level`e[0m" } else { $Level }
+    "$tag studio/$Stage pid=$PID +${ElapsedMs}ms $Message"
+}
+
+function Test-StudioColor {
+    param([bool]$Redirected, [bool]$VirtualTerminal, [bool]$Disabled, [string]$Terminal)
+    -not $Redirected -and $VirtualTerminal -and -not $Disabled -and $Terminal -ne 'dumb'
+}
+
+function Write-StudioEvent {
+    param([string]$Level, [string]$Stage, [Diagnostics.Stopwatch]$Clock, [string]$Message)
+    $color = Test-StudioColor ([Console]::IsErrorRedirected) $Host.UI.SupportsVirtualTerminal (Test-Path Env:NO_COLOR) $env:TERM
+    [Console]::Error.WriteLine((Format-StudioEvent $Level $Stage $Clock.ElapsedMilliseconds $Message $color))
+}
+
 function Assert-StudioOrdinaryPath {
     param([string]$Path)
     if ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::ReparsePoint) {

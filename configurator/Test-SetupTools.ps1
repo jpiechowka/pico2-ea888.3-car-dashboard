@@ -26,6 +26,19 @@ if ($BootstrapFixture) {
 }
 . (Join-Path $PSScriptRoot 'SetupTools.ps1')
 . (Join-Path $PSScriptRoot 'SetupBootstrap.ps1')
+if (-not (Test-StudioColor $false $true $false 'xterm') -or
+    (Test-StudioColor $true $true $false 'xterm') -or
+    (Test-StudioColor $false $false $false 'xterm') -or
+    (Test-StudioColor $false $true $true 'xterm') -or
+    (Test-StudioColor $false $true $false 'dumb')) { throw 'Launcher colour policy changed' }
+foreach ($level in 'INFO','OK','WARN','ERROR') {
+    $plain = Format-StudioEvent $level 'serve.test' 37 'fixture' $false
+    $ansi = Format-StudioEvent $level 'serve.test' 37 'fixture' $true
+    if ($plain -cne "$level studio/serve.test pid=$PID +37ms fixture" -or
+        $ansi -ceq $plain -or ($ansi -replace '\x1b\[[0-9;]+m','') -cne $plain) {
+        throw "Unexpected launcher metadata for $level"
+    }
+}
 # The stock Windows shell must fail before setup probes or installs tools.
 $legacyShell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
 $originalPath = $env:PATH
@@ -55,6 +68,20 @@ try {
 if (-not $missingRustup) { throw 'Cold Setup did not reject missing rustup before installation' }
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $pwsh = (Get-Process -Id $PID).Path
+foreach ($options in @(@('-IncludeHelper'),@('-Serve','-IncludeHelper','-Port','9797'))) {
+    $failure = (& $pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Studio.ps1') @options 2>&1) -join ' '
+    if ($LASTEXITCODE -eq 0 -or $failure -notlike '*Use -Serve -IncludeHelper on port 8080*') {
+        throw "Combined console started without the approved port and Serve switch: $failure"
+    }
+}
+# Force a predictable offline failure before launching Trunk. Never bind a port.
+$probeOutput = try {
+    $env:PATH = ''
+    & $pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Studio.ps1') -Serve -Port 8787 2>&1
+} finally { $env:PATH = $originalPath }
+if ($LASTEXITCODE -eq 0 -or ($probeOutput -join ' ') -cnotmatch 'INFO studio/preflight .*mode=Serve .*ERROR studio/preflight ') {
+    throw 'Missing staged Serve failure context'
+}
 # The bootstrap owns both child pipes before the pinned Rust binary exists.
 Invoke-StudioBootstrap $repo $env:ComSpec '/d /q /c echo abcd' -StreamLimit 6
 foreach ($case in @(

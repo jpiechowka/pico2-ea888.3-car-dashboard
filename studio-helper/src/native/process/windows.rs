@@ -53,6 +53,39 @@ impl Drop for Job {
     }
 }
 impl Job {
+    /// Return the child for `command` in this kill-on-close Job. The child cannot run before assignment.
+    ///
+    /// # Errors
+    /// Report attribute or process creation failure. No fallback to unowned execution.
+    /// See [`descendant_is_observed_and_joined`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process/windows.rs).
+    fn spawn(
+        &self,
+        command: &mut Command,
+    ) -> io::Result<Child> {
+        let attribute = usize::try_from(PROC_THREAD_ATTRIBUTE_JOB_LIST).map_err(io::Error::other)?;
+        // The non-inheritable Job handle and array outlive attribute list and spawn.
+        // JOB_LIST assigns ownership during CreateProcess, before any child code executes.
+        let jobs = [self.0];
+        let attributes = ProcThreadAttributeList::build().attribute(attribute, &jobs).finish()?;
+        command.spawn_with_attributes(&attributes)
+    }
+
+    /// Stop the tree and reap `child` once the active count reaches zero.
+    ///
+    /// # Errors
+    /// Return cleanup failure if termination, accounting or reaping is unproven.
+    /// See [`descendant_is_observed_and_joined`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process/windows.rs).
+    fn finish(
+        &self,
+        child: &mut Child,
+    ) -> Result<(), Failure> {
+        self.terminate_and_join()?;
+        child
+            .wait()
+            .map(|_| ())
+            .map_err(|error| Failure::new(FailureKind::Cleanup, format!("cleanup fatal: {error}")))
+    }
+
     /// Returns a new unnamed kill-on-close Job.
     ///
     /// # Errors
@@ -299,6 +332,48 @@ pub(super) fn run(
 ) -> Result<Output, Failure> {
     run_stream(path, args, cwd, timeout, limit, &mut |_, _| {})
 }
+/// Run the preflighted Trunk server under a separate owned Job for the lifetime of `serve`.
+///
+/// The launcher chooses `repo`. Arguments and loopback address are fixed. Inherited
+/// output avoids a pipe, reader or unbounded buffer. No device process joins this Job.
+///
+/// # Errors
+/// Return launch, service or cleanup errors. Unwinding closes the Job without a join.
+/// See [Windows Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects).
+pub(in super::super) fn with_editor(
+    repo: &Path,
+    serve: impl FnOnce(&mut Child) -> Result<(), String>,
+) -> Result<(), String> {
+    let job = Job::new().map_err(|error| format!("Editor process ownership unavailable: {error}"))?;
+    let mut command = Command::new(repo.join("target/configurator-tools/bin/trunk.exe"));
+    let child = job.spawn(
+        command
+            .current_dir(repo.join("configurator"))
+            .args([
+                "serve",
+                "--release",
+                "--locked",
+                "--offline",
+                "--address",
+                "127.0.0.1",
+                "--port",
+                "8080",
+            ])
+            .env("RUSTUP_AUTO_INSTALL", "0")
+            .stdin(Stdio::null())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit()),
+    );
+    let mut editor = child.map_err(|error| format!("Trunk launch failed: {error}"))?;
+    let outcome = serve(&mut editor);
+    if let Err(failure) = job.finish(&mut editor) {
+        return Err(format!(
+            "cleanup fatal: editor process ownership unconfirmed ({failure}). Helper result: {outcome:?}"
+        ));
+    }
+    outcome
+}
+
 /// Launches fixed `path`/`args` in `cwd` hidden, with null stdin and owned piped output under `timeout` and raw `limit`
 /// per stream.
 ///
@@ -327,28 +402,21 @@ pub(super) fn run_stream(
     let io_failure = |error: io::Error| Failure::new(FailureKind::Io, error.to_string());
     let mut out = Pipe::new(false)?;
     let mut err = Pipe::new(true)?;
-    let attribute = usize::try_from(PROC_THREAD_ATTRIBUTE_JOB_LIST)
-        .map_err(|error| Failure::new(FailureKind::Io, error.to_string()))?;
     let job = Job::new().map_err(io_failure)?;
-    // The non-inheritable Job handle and array outlive attribute list and spawn.
-    // JOB_LIST assigns ownership during CreateProcess, before any child code executes.
-    let jobs = [job.0];
-    let attributes = ProcThreadAttributeList::build()
-        .attribute(attribute, &jobs)
-        .finish()
-        .map_err(io_failure)?;
     let mut command = Command::new(path);
-    let mut child = command
-        .args(args)
-        .current_dir(cwd)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .creation_flags(CREATE_NO_WINDOW)
-        .env("RUSTUP_AUTO_INSTALL", "0")
-        .env("NO_COLOR", "true")
-        .env("CARGO_NET_OFFLINE", "true")
-        .spawn_with_attributes(&attributes)
+    let mut child = job
+        .spawn(
+            command
+                .args(args)
+                .current_dir(cwd)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .creation_flags(CREATE_NO_WINDOW)
+                .env("RUSTUP_AUTO_INSTALL", "0")
+                .env("NO_COLOR", "true")
+                .env("CARGO_NET_OFFLINE", "true"),
+        )
         .map_err(io_failure)?;
     let start = Instant::now();
     let supervised = (|| {
@@ -386,12 +454,7 @@ pub(super) fn run_stream(
         }
     })();
     // Always close the entire tree and reap the direct child, including pipe errors.
-    let cleanup = job.terminate_and_join().and_then(|()| {
-        child
-            .wait()
-            .map(|_| ())
-            .map_err(|error| Failure::new(FailureKind::Cleanup, format!("cleanup fatal: {error}")))
-    });
+    let cleanup = job.finish(&mut child);
     let result = match cleanup {
         Ok(()) => supervised,
         Err(failure) => Err(failure),

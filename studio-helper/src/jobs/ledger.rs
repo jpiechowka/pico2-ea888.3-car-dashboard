@@ -52,6 +52,7 @@ use dashboard_helper_protocol::{
     PollRequest,
     RawExit,
     SessionId,
+    Source,
     StageId,
     StageState,
     StageSummary,
@@ -1830,6 +1831,9 @@ impl Job {
             text,
             progress,
         } = input;
+        // Classify once before splitting a long line. The selected level affects the
+        // serialized envelope budget, never stage transitions or tool admission.
+        let level = observed_level(source, &text);
         let mut remaining = text.as_str();
         let mut first = true;
         while first || !remaining.is_empty() {
@@ -1849,7 +1853,7 @@ impl Job {
                 elapsed_ms: self.elapsed(),
                 stage,
                 kind: if progress { EventKind::Progress } else { EventKind::Log },
-                level: Level::Info,
+                level,
                 source,
                 text: Text::new("")?,
                 progress: None,
@@ -1881,6 +1885,43 @@ impl Job {
         Ok(())
     }
 }
+/// Return advisory severity for a framed, bounded `text` record from `source`.
+///
+/// Stderr also carries ordinary Cargo progress. Only recognize explicit diagnostics,
+/// including structured dashboard-tools records. Malformed JSON stays plain text.
+///
+/// [`advisory_levels`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/jobs/ledger.rs)
+/// checks misleading substrings, split errors and stderr progress.
+fn observed_level(
+    source: Source,
+    text: &str,
+) -> Level {
+    let line = text.trim_start();
+    if source == Source::Internal {
+        return match line.split_ascii_whitespace().next() {
+            Some("[failed]" | "[incompatible]" | "[unsupported]" | "[missing]" | "ERROR") => Level::Error,
+            Some("[unknown]" | "WARN") => Level::Warning,
+            _ => Level::Info,
+        };
+    }
+    if line.starts_with('{')
+        && let Ok(record) = serde_json::from_str::<serde_json::Value>(line)
+    {
+        return match record.get("level").and_then(serde_json::Value::as_str) {
+            Some("ERROR") => Level::Error,
+            Some("WARN") => Level::Warning,
+            _ => Level::Info,
+        };
+    }
+    if line.starts_with("error:") || line.starts_with("error[") || line.starts_with("fatal:") {
+        Level::Error
+    } else if line.starts_with("warning:") || line.starts_with("warning[") {
+        Level::Warning
+    } else {
+        Level::Info
+    }
+}
+
 /// Returns the UTF-8 prefix length of `text` whose JSON string contents fit `budget` escaped bytes, excluding
 /// surrounding quotes.
 ///
@@ -1968,10 +2009,74 @@ pub struct OutputClosure {
 #[cfg(test)]
 /// Sequence and loss-counter boundary tests with control closure independent of event capacity.
 mod tests {
-    use dashboard_helper_protocol::{ProbeStage, Source};
+    use dashboard_helper_protocol::ProbeStage;
 
     use super::*;
     use crate::fixture_checks::{Checked as _, check, check_eq};
+    /// Round-trip framed records through the bounded producer and consumer.
+    ///
+    /// # Errors
+    /// Return the first unexpected level, fragment or state change.
+    #[test]
+    fn advisory_levels() -> Result<(), String> {
+        let mut store = JobStore::new(SessionId::new("a".repeat(32)).checked()?);
+        let id = JobId::new("b".repeat(32)).checked()?;
+        let opened = store.start(id.clone(), OperationKind::Build, None).checked()?;
+        let stage = StageId::Firmware(FirmwareStage::Compilation);
+        let mut expected = Vec::new();
+        for (source, text, level) in [
+            (Source::Stderr, "   Compiling test", Level::Info),
+            (Source::Stderr, "warning: unresolved", Level::Warning),
+            (Source::Stdout, "notice contains error:", Level::Info),
+            (Source::Stderr, r#"{"level":"ERROR","tool":"exec"}"#, Level::Error),
+            (Source::Stdout, r#"{"message":"ERROR","level":"WARN"}"#, Level::Warning),
+            (Source::Stderr, r#"{"level":"ERROR","#, Level::Info),
+            (Source::Internal, "[missing] tool", Level::Error),
+            (Source::Internal, "[passed] tool: error: old", Level::Info),
+            (Source::Internal, "WARN cancelled", Level::Warning),
+        ] {
+            store
+                .append(
+                    &id,
+                    LogInput {
+                        stage,
+                        source,
+                        text: text.into(),
+                        progress: false,
+                    },
+                )
+                .checked()?;
+            expected.push(level);
+        }
+        let long = format!("error[E0123]: {}", "x".repeat(999));
+        store
+            .append(
+                &id,
+                LogInput {
+                    stage,
+                    source: Source::Stderr,
+                    text: long.clone(),
+                    progress: false,
+                },
+            )
+            .checked()?;
+        let batch = store.poll(&id, PollRequest { after: 0, limit: 128 }).checked()?;
+        check!(batch.records.len() >= expected.len().saturating_add(2));
+        let message = batch
+            .records
+            .iter()
+            .skip(expected.len())
+            .map(|entry| entry.text.as_str())
+            .collect::<String>();
+        check_eq!(message, long);
+        expected.resize(batch.records.len(), Level::Error);
+        check_eq!(
+            batch.records.iter().map(|entry| entry.level).collect::<Vec<_>>(),
+            expected
+        );
+        check_eq!(batch.summary.stages, opened.stages);
+        Ok(())
+    }
     #[test]
     /// Exhausted event sequences stop emission while stage transitions and proven final closure still work.
     /// Returns unit on exact sequence and immutable closure checks.

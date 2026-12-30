@@ -9,7 +9,7 @@ use dashboard_helper_protocol::{Error, PollRequest};
 use serde_json::{Value, json};
 use tokio::time::{Instant, timeout_at};
 
-use super::ORIGINS;
+use super::{ORIGINS, terminal};
 /// Returns the sole UTF-8 value named `name` in `headers`, or `None` when missing,
 /// non-text or repeated. Security-sensitive callers must treat absence as rejection.
 ///
@@ -103,6 +103,29 @@ pub(super) fn error(
     code: &str,
     origin: Option<&str>,
 ) -> Response<Body> {
+    // Keep requests, URIs and authorization headers out of diagnostics. Only
+    // server-defined, bounded error codes may cross the terminal boundary.
+    let reason = if code.len() <= 64 && code.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_') {
+        code
+    } else {
+        "RequestRejected"
+    };
+    let hint = match status {
+        StatusCode::FORBIDDEN => "Check loopback origin on port 8080 and reconnect",
+        StatusCode::CONFLICT => "Refresh job and storage state before retrying",
+        StatusCode::GONE => "Retained identity expired. Reconnect",
+        StatusCode::SERVICE_UNAVAILABLE => "Check helper ownership and shutdown state",
+        _ => "Review operation and protocol version",
+    };
+    terminal::record(
+        if status.is_server_error() {
+            terminal::Tone::Error
+        } else {
+            terminal::Tone::Warning
+        },
+        "http.rejected",
+        &format!("status={} reason={reason} {hint}", status.as_u16()),
+    );
     response(status, &json!({"error":code}), origin)
 }
 /// Return the response for a job-store `failure` and admitted `origin`.

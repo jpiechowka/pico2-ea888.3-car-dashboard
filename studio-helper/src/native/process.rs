@@ -280,6 +280,8 @@ pub(super) struct Output {
 }
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+pub(super) use self::windows::with_editor;
 thread_local! {
     /// Optional enclosing deadline for sequential short probes on this worker thread.
     static PROBE_DEADLINE: Cell<Option<(Instant, Duration)>> = const { Cell::new(None) };

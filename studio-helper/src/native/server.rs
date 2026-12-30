@@ -23,6 +23,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use core::time::Duration;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
+use std::process::Child;
 use std::sync::Mutex;
 
 use axum::Router;
@@ -652,6 +653,11 @@ fn cached(
                     // Keep the worker owner until the signal and receipt are both
                     // published. The next install resets the same global latch.
                     process::request_cancel();
+                    terminal::record(
+                        terminal::Tone::Warning,
+                        "job.cancel_requested",
+                        &format!("job={} waiting for safe shutdown", id.as_str()),
+                    );
                     to_value(current(&inner.jobs, &id)?)
                 }
                 _ => return Err(Error::NotFoundOrUnavailable),
@@ -714,7 +720,38 @@ fn download(
 /// );
 /// ```
 #[inline]
-pub fn serve(mut repo: PathBuf) -> Result<(), String> {
+pub fn serve(repo: PathBuf) -> Result<(), String> { launch(repo, false) }
+
+/// Serve the helper and the fixed Trunk editor in one Windows console for `repo`.
+///
+/// Use the explicit launcher after tool preflight. Existing origin and capability
+/// checks apply. The two editor origins are trusted even if a different local
+/// program binds them. Stopping either service starts normal helper shutdown.
+///
+/// # Errors
+/// Return an unsupported host, invalid checkout, listener, worker or editor failure.
+///
+/// # Examples
+///
+/// ```rust
+/// use studio_helper::server::serve_with_editor;
+/// let result = serve_with_editor("invalid\0root".into());
+/// assert!(
+///     result.is_err(),
+///     "reject invalid roots before starting Trunk"
+/// );
+/// ```
+#[inline]
+pub fn serve_with_editor(repo: PathBuf) -> Result<(), String> { launch(repo, true) }
+
+/// Return success after serving `repo` on an admitted host. Only `editor` mode can launch Trunk.
+///
+/// # Errors
+/// Propagate all startup and shutdown errors. See [`serve`] and [`serve_with_editor`].
+fn launch(
+    mut repo: PathBuf,
+    editor: bool,
+) -> Result<(), String> {
     let (supported, host_info) = host::host();
     if !supported {
         return Err(format!("Unsupported native host: {host_info}"));
@@ -727,33 +764,71 @@ pub fn serve(mut repo: PathBuf) -> Result<(), String> {
         return Err("Helper requires its own runtime".into());
     }
     let state = State::new(repo)?;
-    Builder::new_current_thread()
+    let runtime = Builder::new_current_thread()
         .enable_all()
         .build()
-        .map_err(|failure| failure.to_string())?
-        .block_on(serve_async(state))
+        .map_err(|failure| failure.to_string())?;
+    let listener = runtime.block_on(bind(editor))?;
+    if editor {
+        #[cfg(windows)]
+        return process::with_editor(&state.repo, |child| {
+            runtime.block_on(session(Arc::clone(&state), listener, Some(child)))
+        });
+        #[cfg(not(windows))]
+        return Err("The editor launcher requires Windows".into());
+    }
+    runtime.block_on(session(state, listener, None))
 }
 
-/// Listen for `state` on loopback with at most 32 connections and a single worker.
-///
-/// Headers are limited to 64 and 16 KiB, with 10 s for headers and 30 s
-/// total per connection. Only an authenticated request can start work.
-/// See [`connect_is_explicit_and_does_not_start_jobs`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
+/// Bind the helper first and check editor port availability in combined `editor` mode.
 ///
 /// # Errors
-/// Return listener, reporting, signal, connection task, worker or cleanup failures.
-/// Aborting a connection cannot abort an already running blocking operation.
+/// Return a bind error without touching any existing listener. See [`serve_with_editor`].
 ///
 /// # Panics
 /// Requires the Tokio I/O, signal and timer drivers installed by [`serve`].
-async fn serve_async(state: Arc<State>) -> Result<(), String> {
+async fn bind(editor: bool) -> Result<TcpListener, String> {
     let listener = TcpListener::bind(AUTHORITY)
         .await
         .map_err(|failure| format!("Could not bind {AUTHORITY}: {failure}"))?;
+    if editor {
+        // This is an availability probe, never authentication of an origin.
+        drop(
+            TcpListener::bind("127.0.0.1:8080")
+                .await
+                .map_err(|error| format!("Studio port 8080 unavailable: {error}"))?,
+        );
+    }
+    Ok(listener)
+}
+
+/// Serve requests on `listener` using `state` until Ctrl+C, failure or owned `editor` exit.
+///
+/// Up to 32 connections, 64 headers, 16 KiB, 10 s for headers and 30 s total per connection.
+/// Aborting a connection cannot abort the single worker. Only authenticated requests can start work.
+/// See [`connect_is_explicit_and_does_not_start_jobs`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
+///
+/// # Errors
+/// Return reporting, child, connection or shutdown failures. See [`serve`].
+///
+/// # Panics
+/// Requires the Tokio I/O, signal and timer drivers installed by [`serve`].
+async fn session(
+    state: Arc<State>,
+    listener: TcpListener,
+    mut editor: Option<&mut Child>,
+) -> Result<(), String> {
+    let (label, reset) = if terminal::use_color() {
+        ("\x1b[1;32m", "\x1b[0m")
+    } else {
+        ("", "")
+    };
+    // The owned HTTP test client checks the first stderr line for its
+    // exact loopback prefix before sending requests. Keep the prefix plain.
     writeln!(
         io::stderr(),
-        "Studio helper listening at http://{AUTHORITY}; use Studio's Connect button on port 8080. No operation starts \
-         on connect."
+        "Studio helper listening at http://{AUTHORITY}; {label}OK helper.listen{reset} Connect from Studio on port \
+         8080. No operation starts on connect."
     )
     .map_err(|failure| failure.to_string())?;
     let router = Router::new().fallback({
@@ -764,6 +839,23 @@ async fn serve_async(state: Arc<State>) -> Result<(), String> {
     let mut connections = JoinSet::new();
     let mut failure = None;
     loop {
+        if let Some(child) = editor.as_deref_mut() {
+            match child.try_wait() {
+                Ok(None) => {}
+                Ok(Some(status)) => {
+                    if !status.success() {
+                        failure = Some(format!(
+                            "Trunk stopped ({status}). Check build and listener diagnostics."
+                        ));
+                    }
+                    break;
+                }
+                Err(error) => {
+                    failure = Some(format!("Cannot observe Trunk: {error}"));
+                    break;
+                }
+            }
+        }
         tokio::select! {
             result=ctrl_c()=>{
                 if let Err(signal)=result {failure=Some(signal.to_string());}
@@ -778,7 +870,11 @@ async fn serve_async(state: Arc<State>) -> Result<(), String> {
                     Ok(connected)=>connected,
                     Err(reason)=>{failure=Some(reason.to_string());break;}
                 };
-                let Ok(permit)=Arc::clone(&permits).try_acquire_owned() else{drop(socket);continue;};
+                let Ok(permit)=Arc::clone(&permits).try_acquire_owned() else{
+                    drop(socket);
+                    terminal::record(terminal::Tone::Warning,"http.busy","Connection limit reached (32). Socket dropped before dispatch.");
+                    continue;
+                };
                 let service=TowerToHyperService::new(router.clone());
                 drop(connections.spawn(async move {
                     let _permit=permit;

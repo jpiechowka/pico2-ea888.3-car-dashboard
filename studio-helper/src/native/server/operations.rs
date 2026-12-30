@@ -36,6 +36,7 @@ use super::super::build_input::{self, AcceptedInput};
 use super::super::build_storage::{self, Reservation};
 use super::super::diagnostics::summary;
 use super::super::process::{self, FailureKind, ProcessContext, ScratchBudget};
+use super::super::terminal::Tone;
 use super::super::{device_inspection, devices, flash, flash_cleanup, host, prerequisites, random_hex, terminal};
 use super::{Inner, State};
 use crate::jobs::JobStore;
@@ -116,12 +117,63 @@ fn install(
     work: impl FnOnce(Worker<'_>) -> Result<(), Error> + Send + 'static,
 ) -> JobSummary {
     let id = admitted.job_id.clone();
+    terminal::record(
+        Tone::Info,
+        "job.admitted",
+        &format!(
+            "job={} operation={:?} stages={}",
+            id.as_str(),
+            admitted.operation,
+            admitted.stages.len()
+        ),
+    );
     process::reset_cancel();
     inner.worker = Some(spawn_worker(state, permit, move |session| {
-        work(Worker::new(session, &id))
+        work(Worker::new(session, &id))?;
+        // Observation cannot change a completed job or manufacture an ownership fault.
+        match owner(session).and_then(|data| current(&data.jobs, &id)) {
+            Ok(job) => report_completion(&job),
+            Err(error) => terminal::event(true, id.as_str(), &format!("Final summary unavailable: {error}")),
+        }
+        Ok(())
     }));
     drop(inner);
     admitted
+}
+
+/// Publish only typed facts from the completed `job`.
+///
+/// Never forward tool text,
+/// device IDs, paths, request bodies or authorization fields. A failed stage
+/// and incomplete output remain distinct even if no event survived retention.
+///
+/// See [`build_rejects_stale_token_and_closes_prerequisite_failure_without_artifact`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
+fn report_completion(job: &JobSummary) {
+    let last = job.stages.iter().rev().find(|step| step.started_ms.is_some());
+    let tone = match job.terminal_cause {
+        Some(TerminalCause::Succeeded) if job.events_closed && !job.output_incomplete => Tone::Success,
+        Some(TerminalCause::Succeeded | TerminalCause::Cancelled) if job.events_closed => Tone::Warning,
+        _ => Tone::Error,
+    };
+    terminal::record(
+        tone,
+        "job.outcome",
+        &format!(
+            "job={} operation={:?} cause={:?} closed={} last_stage={:?} stage_end_ms={:?} write={:?} exit={:?} \
+             incomplete={} dropped_chunks={} dropped_bytes={}",
+            job.job_id.as_str(),
+            job.operation,
+            job.terminal_cause,
+            job.events_closed,
+            last.map(|step| step.stage),
+            last.and_then(|step| step.ended_ms),
+            job.write_outcome,
+            job.raw_exit.as_ref().map(|exit| exit.interpreted_i32),
+            job.output_incomplete,
+            job.output_dropped_chunks,
+            job.output_dropped_bytes
+        ),
+    );
 }
 
 /// Append a UTF-8 prefix of `line` to `bytes` within `limit` minus a 512-byte footer reserve.
@@ -257,7 +309,7 @@ impl<'job> Worker<'job> {
         }
     }
 
-    /// Publish `status` for firmware `stage` after logging the transition attempt.
+    /// Publish `status` for firmware `stage`. Report a transition only after ledger acceptance.
     ///
     /// A cancelled next stage never starts work. See
     /// [`cancellation_before_stage_admission_closes_without_starting_work`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/operations.rs).
@@ -289,7 +341,13 @@ impl<'job> Worker<'job> {
             }
         }
         drop(data);
-        result.map_err(|error| error.to_string())
+        result.map_err(|error| error.to_string())?;
+        terminal::record(
+            Tone::Info,
+            "job.stage",
+            &format!("job={} stage={stage:?} state={status:?}", self.id.as_str()),
+        );
+        Ok(())
     }
 
     /// Try to append sanitized `text` from `stderr` or stdout to `stage` without blocking a pipe.
@@ -351,7 +409,11 @@ impl<'job> Worker<'job> {
                 inspection.reason = summary("Inspection cancelled; no device qualification retained");
             }
             let complete = inspection.complete;
-            let text = inspection.reason.as_str().to_owned();
+            let text = if complete {
+                inspection.reason.as_str().to_owned()
+            } else {
+                format!("WARN {}", inspection.reason.as_str())
+            };
             data.inspections.extend([(inspection.device_id.clone(), inspection)]);
             let detection = StageId::Probe(ProbeStage::DeviceDetection);
             data.jobs.append(
@@ -370,7 +432,8 @@ impl<'job> Worker<'job> {
             data.inspections.clear();
             let complete = scan.complete;
             let text = format!(
-                "{} BOOTSEL descriptor candidates. {}",
+                "{}{} BOOTSEL descriptor candidates. {}",
+                if complete { "" } else { "WARN " },
                 scan.devices.len(),
                 scan.reason.as_str()
             );
@@ -414,11 +477,6 @@ impl<'job> Worker<'job> {
                 )),
             )
         };
-        terminal::event(
-            status == StageState::Failed,
-            self.id.as_str(),
-            &format!("{stage:?}: {status:?}"),
-        );
         inner.jobs.transition(self.id, stage, status, reason)?;
         inner.jobs.finish(self.id, cause, process.closure(0, 0), None, None)
     }
@@ -442,14 +500,7 @@ impl<'job> Worker<'job> {
             return Err("Unsupported native host".into());
         }
         let converter = artifacts::converter(process, &self.state.repo)?;
-        let advance = |step, status| {
-            terminal::event(
-                false,
-                self.id.as_str(),
-                &format!("{:?}: {status:?}", StageId::Firmware(step)),
-            );
-            self.transition(step, status)
-        };
+        let advance = |step, status| self.transition(step, status);
         advance(*stage, StageState::Succeeded)?;
         *stage = FirmwareStage::Snapshot;
         advance(*stage, StageState::Running)?;
@@ -545,7 +596,6 @@ impl<'job> Worker<'job> {
                 )
             }
             Err(message) => {
-                terminal::event(true, self.id.as_str(), &message);
                 if cancelled {
                     (
                         StageState::Cancelled,
@@ -593,10 +643,7 @@ impl<'job> Worker<'job> {
         let execution = flash::run(
             &mut process,
             operation,
-            &mut |stage, status| {
-                terminal::event(false, self.id.as_str(), &format!("{stage:?}: {status:?}"));
-                self.transition(stage, status)
-            },
+            &mut |stage, status| self.transition(stage, status),
             &mut |stage, stderr, text| {
                 self.log(StageId::Firmware(stage), stderr, text, &mut lost);
             },
@@ -618,14 +665,13 @@ impl<'job> Worker<'job> {
                 )
             }
             Err(failure) => {
-                terminal::event(true, self.id.as_str(), &failure.reason);
                 if let Some(running) = job.stages.iter().find(|entry| entry.state == StageState::Running) {
                     data.jobs.append(
                         self.id,
                         LogInput {
                             stage: running.stage,
                             source: Source::Internal,
-                            text: summary::<512>(&failure.reason).as_str().to_owned(),
+                            text: format!("ERROR {}", summary::<512>(&failure.reason).as_str()),
                             progress: false,
                         },
                     )?;
@@ -688,7 +734,7 @@ impl<'job> Worker<'job> {
                 )
             } else {
                 format!(
-                    "Could not remove record {}; earlier removals are retained.",
+                    "ERROR Could not remove record {}; earlier removals are retained.",
                     attempt.as_str()
                 )
             };
@@ -802,15 +848,6 @@ pub(super) async fn start_check(
         OperationKind::PrerequisiteCheck
     };
     let result = inner.jobs.start(id.clone(), operation, None)?;
-    terminal::event(
-        false,
-        id.as_str(),
-        if device_scan {
-            "Device descriptor scan started"
-        } else {
-            "Prerequisite check started"
-        },
-    );
     let probe = StageId::Probe(if device_scan {
         ProbeStage::DeviceDetection
     } else {
@@ -872,7 +909,6 @@ pub(super) async fn start_build(
     let mut inner = idle(&state).await?;
     let id = JobId::new(random_hex::<16>().map_err(|_failure| Error::InvalidState)?)?;
     let result = inner.jobs.start(id.clone(), OperationKind::Build, request.retry_of)?;
-    terminal::event(false, id.as_str(), "Accepted project build started");
     let prerequisite = StageId::Firmware(FirmwareStage::Prerequisites);
     inner.jobs.transition(&id, prerequisite, StageState::Running, None)?;
     Ok(install(&state, inner, permit, result, move |worker| {

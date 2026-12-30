@@ -140,6 +140,10 @@ codes! {
     BuildFailed=>"build.recipe_failed",
     /// Helper request failed or returned an unusable response.
     HelperFailed=>"helper.request_failed",
+    /// Validated job evidence indicates a failed operation, deadline or unproven cleanup.
+    HelperJobFailed=>"helper.job_failed",
+    /// A native job reported cancellation or incomplete output.
+    HelperJobWarning=>"helper.job_warning",
     /// Preset content failed admission.
     PresetRejected=>"presets.rejected",
     /// Preset storage could not be read.
