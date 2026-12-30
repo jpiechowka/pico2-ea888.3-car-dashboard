@@ -60,8 +60,8 @@
     "src/security_manager/pairing/util.rs": "92cb2e1c2a33540357faf8b1531663e87b1076989be553d5e9106f5230f96303"
   },
   "modified": {
-    "Cargo.lock": "1cf055de5eaca3bfb3d6ba5ee39fd132edff6c6bb9c4dad6d4c1e28c9ff625a7",
-    "Cargo.toml": "ec680d7ef7a38a07e5180736c2b28fa8581f1ff649dddf8c515242e00adce7f0",
+    "Cargo.lock": "fc72b9ecad3ebdfb2fddaa855b736036d9a4c158c356e4037f8a88a98741791c",
+    "Cargo.toml": "5c8b089e414812031449fcf9286336966cb26fcba32dbf4dae4a5bec4d557948",
     "LOCAL_PATCHES.md": "8ffa433d233dcc48f1f7b9a5809be7ac36eb9f8f7f88ecee685839d551ab0346",
     "build.rs": "2d391717df038db15296146c4b4727aefa7b395092ed5938b412a0b817258bec",
     "gen_config.py": "a8c9bd0e08244f7ee9aa19b22883e92e7b6745fd292ebcecdb07d57df15aff2c",
@@ -113,7 +113,7 @@
     "src/security_manager/pairing/legacy_peripheral.rs": "a3091b57504f1387dbd63f0ed5ddbc7434ab988fd44548e371092540cb60f8a8",
     "src/security_manager/pairing/mod.rs": "4caa64e1d1dd64a671973a6aaa96a842cff1fcecaf316c3583d96ac02771fdbb",
     "src/security_manager/pairing/peripheral.rs": "b119705009fa0c13146b4249e70782a7433351be4f606821b4789215f984f01c",
-    "src/security_manager/pairing/util.rs": "3010b6171fb0b835d6df655c022accb42cb58ac0fdd28d58f67747415c518a16",
+    "src/security_manager/pairing/util.rs": "4b6d7262fafbc1980f8195c610d21862f40de097e2a3a81220c0b9a17c373aa5",
     "src/security_manager/types.rs": "0850dff19079be9ccba184a4946186571e32005f0198ee62749fc55faa647290",
     "src/types/capabilities.rs": "06ba1e07b6fb5e56116a3c2f27aa00c71a9daf2a4ca2af7b4f58495f975810a9",
     "src/types/gatt_traits.rs": "b29f1e49fa8630ec98dc5c256bf145fa6ba4d47de2d9c30130dee0136b56877f",

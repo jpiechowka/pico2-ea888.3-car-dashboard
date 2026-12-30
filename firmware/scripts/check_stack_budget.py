@@ -342,7 +342,7 @@ _DECEMBER_DEBUG = frozenset(
 # owners. Count it once at its actual address even when that owner is not
 # dashboard_config. Require a reviewed complete owner tuple in b/h/t/u order.
 _PRIMITIVE_FORMAT = re.compile(
-    r"_RNvXs1g_NtCs_4core3fmtR([bhtu])NtB6_5Debug3fmtCs_(5pico2|12trouble_host|14dashboard_core|16dashboard_config)"
+    r"_RNvXs1g_NtCs_4core3fmtR([bhtu])NtB6_5Debug3fmtCs_(5pico2|12trouble_host|14dashboard_core|16dashboard_config|9const_oid)"
 )
 _PRIMITIVE_BOUNDS = {"b": (38, 0), "h": (288, 32), "t": (272, 32), "u": (16, 0)}
 # ConfigError and ValidationError also reference these four formatting
@@ -359,6 +359,7 @@ _FORMAT_OWNERS = {
     "12trouble_host": "r",
     "14dashboard_core": "c",
     "16dashboard_config": "d",
+    "9const_oid": "o",
 }
 # Separate archive paths and hosted LTO can select different copies even
 # for one backend. Each tuple still requires all four exact specializations
@@ -539,7 +540,7 @@ def _owner_startup_header(image: InspectableImage, sizes: FrameSizes, config: st
     return True
 
 
-def _check_configuration_text(elf: InspectableImage) -> None:
+def _check_configuration_text(elf: InspectableImage, *, formatter_targets: bool = False) -> None:
     """Bind the reviewed symbols to distinct file-backed Thumb bodies in executable flash."""
     text = elf.named.get(".text")
     if text is None:
@@ -585,6 +586,13 @@ def _check_configuration_text(elf: InspectableImage) -> None:
             or "5pico2" + _PUBLISH in name
             or ("8RxRunner" in name and "9run_inner" in name)
             or _PRIMITIVE_TAG.search(name)
+            or (
+                formatter_targets
+                and (
+                    re.sub(r"Cs[A-Za-z0-9]+_", "Cs_", name) in _TARGETS.values()
+                    or "9const_oid4arcs" in name
+                )
+            )
             or "dashboard_config" in name
             or "9from_utf8" in name
             or re.sub(r"Cs[A-Za-z0-9]+_", "Cs_", name).split(".", 1)[0] in _SHARED_DEBUG_FRAMES
@@ -1225,13 +1233,68 @@ def _check_paired_emitters(
             raise AssertionError("missing formatter radio owner")
         boundary(runner, rx)
         emitters["r"] = trouble[0].removesuffix("4host")
+        if "o" in owners:
+            # The u8 Debug copy can be emitted by const-oid after updating
+            # Trouble. Bind it to the same crate as the actual arcs iterator.
+            issuer = _oid_issuer(functions)
+            boundary(
+                f"_RNvXs_Nt{issuer}4arcsNtB4_4ArcsNtNtNtNt{core[0]}4iter6traits8iterator8Iterator4next",
+                (304, 32),
+            )
+            emitters["o"] = issuer
     for tag, owner in zip("bhtu", owners, strict=True):
         expected_name = f"_RNvXs1g_Nt{core[0]}3fmtR{tag}NtB6_5Debug3fmt{emitters[owner]}"
         require(expected_name in functions, "primitive formatter emitter differs: " + tag)
 
 
-# Windows M33 disassembly of the four core Debug adapters. Only named
-# instruction sites are normalized, for diagnostics, never for admission.
+def _oid_issuer(functions: FunctionTable) -> str:
+    """Identify a single const-oid issuer across the whole linked image."""
+    issuers = {
+        match[0] for name in functions for match in re.finditer(r"Cs[A-Za-z0-9]+_9const_oid", name)
+    }
+    require(len(issuers) == 1, "missing or ambiguous const-oid formatter issuer")
+    return next(iter(issuers))
+
+
+# Nine hosted links of c06a4a95 moved the unit adapter to dashboard-core.
+# Permit that exact tuple only for the five observed recipes. Retain the
+# paired emitter and frame checks. Additionally verify the complete four
+# bodies, including relocated call targets and referenced format literals.
+_HOSTED_RECIPES = frozenset(
+    {
+        ("local", False, False),
+        ("local", False, True),
+        ("longan-rx12", False, True),
+        ("ble-obd", False, True),
+        ("ble-obd", True, True),
+    }
+)
+
+
+def _requires_fingerprint(recipe: tuple[str, bool, bool], owners: str) -> bool:
+    """Only these observed recipes admit the extra placement with verified code and data."""
+    return (
+        (owners == "dddc" and recipe in _HOSTED_RECIPES)
+        or (owners == "popp" and recipe == ("ble-obd", False, True))
+        or (owners == "dodd" and recipe == ("ble-obd", True, True))
+    )
+
+
+_FORMAT_HASHES = {
+    "b": "b4572aca1b1530287e95bbd28007d3ca5691ecdaa1e21ce6df6626a58a74b99d",
+    "h": "91f3ccf8dec8fd1fdd2748d80bf3f4d885b5c214d4b1df18c92bf83d2559ea9f",
+    "t": "60c02adcbb304acce761b7e5466f0253200bc00449024a398a3790e20ac8f702",
+    "u": "c8e00e742060d6857b193d98656460e57c71a9e52d508a37207403798919c7d2",
+}
+_HEX_LOWER = b"0123456789abcdef"
+_HEX_UPPER = b"0123456789ABCDEF"
+_LITERALS = {
+    "b": (b"true", b"false"),
+    "h": ("".join(f"{n:02}" for n in range(100)).encode("ascii"), _HEX_LOWER, _HEX_UPPER, b"0x"),
+    "t": (_HEX_LOWER, _HEX_UPPER, b"0x"),
+    "u": (b"()",),
+}
+_TARGET_FRAMES = {"pad": (460, 40), "integral": (488, 64), "display": (190, 32)}
 _MOVES = {
     "b": ((10, 14), (24, 28)),
     "h": ((20, 26), (66, 74), (102, 110), (246, 250)),
@@ -1251,35 +1314,146 @@ _TARGETS = {
 }
 
 
-def _formatter_digest(tag: str, address: int, raw: bytes, targets: Mapping[str, int]) -> str:
-    """Fingerprint a fixed-size Thumb body without publishing its contents or constants."""
+@dataclass(frozen=True)
+class FormatterFingerprint:
+    """Bounded diagnostic text plus validated, still unqualified relocation evidence."""
+
+    detail: str
+    digest: str | None = None
+    references: tuple[int, ...] = ()
+
+
+def _formatter_digest(
+    tag: str, address: int, raw: bytes, targets: Mapping[str, int]
+) -> FormatterFingerprint:
+    """Normalize only reviewed MOVW/MOVT pairs and exact Thumb branch destinations."""
     require(len(raw) == _PRIMITIVE_BOUNDS[tag][0], "wrong formatter diagnostic extent")
     normalized = bytearray(raw)
     details = [
         f"{tag}@{address:08x}/{len(raw)}/{_PRIMITIVE_BOUNDS[tag][1]} sha256={hashlib.sha256(raw).hexdigest()}"
     ]
+    references = []
     for lower, upper in _MOVES[tag]:
         register = raw[lower + 3] & 15
-        for offset, opcode in ((lower, 0xF240), (upper, 0xF2C0)):
+        value = 0
+        for offset, opcode, shift in ((lower, 0xF240, 0), (upper, 0xF2C0, 16)):
             first, second = struct.unpack_from("<HH", raw, offset)
             if first & 0xFBF0 != opcode or second & 0x8F00 != register << 8:
-                return details[0] + f" unknown-move@{offset}"
+                return FormatterFingerprint(details[0] + f" unknown-move@{offset}")
+            # Thumb-2 immediate imm4:i:imm3:imm8. Keep the register in the digest.
+            immediate = (
+                ((first & 15) << 12)
+                | ((first & 0x400) << 1)
+                | ((second & 0x7000) >> 4)
+                | (second & 255)
+            )
+            value |= immediate << shift
             struct.pack_into("<HH", normalized, offset, opcode, register << 8)
+        references.append(value)
     for offset, callee in _BRANCHES[tag]:
         target = targets.get(callee)
         if target is None:
-            return details[0] + f" unknown-target@{offset}"
+            return FormatterFingerprint(details[0] + f" unknown-target@{offset}")
         delta = target - address - offset - 4
         # The same bounded Thumb displacement as the snapshot tail, with
         # BL for pad_integral_slow and B.W for the two tail-call targets.
         opcode = 0xF800 if callee == "integral" else 0xB800
         expected = (0xF000 | ((delta >> 12) & 0x7FF), opcode | ((delta >> 1) & 0x7FF))
-        if not -(1 << 21) <= delta < 1 << 21 or struct.unpack_from("<HH", raw, offset) != expected:
-            return details[0] + f" unknown-branch@{offset}"
+        if (
+            delta & 1
+            or not -(1 << 21) <= delta < 1 << 21
+            or struct.unpack_from("<HH", raw, offset) != expected
+        ):
+            return FormatterFingerprint(details[0] + f" unknown-branch@{offset}")
         struct.pack_into("<HH", normalized, offset, 0xF000, opcode)
         details.append(f"+{offset}->{callee}@{target:08x}")
-    details.append("normalized=" + hashlib.sha256(normalized).hexdigest())
-    return " ".join(details)
+    digest = hashlib.sha256(normalized).hexdigest()
+    details.append("normalized=" + digest)
+    return FormatterFingerprint(" ".join(details), digest, tuple(references))
+
+
+def _formatter_bodies(
+    image: InspectableImage, primitives: Mapping[str, str], sizes: FrameSizes | None
+) -> dict[str, FormatterFingerprint]:
+    """Collect fixed-size formatter evidence. Admission also requires exact callee frames."""
+    _check_configuration_text(image, formatter_targets=sizes is not None)
+    text = image.named[".text"]
+    referenced = {
+        match[0]
+        for name in primitives.values()
+        if (match := re.search(r"Cs[A-Za-z0-9]+_4core", name))
+    }
+    targets: dict[str, int] = {}
+    for name, (entry, width, index) in image.functions.items():
+        identity = re.sub(r"Cs[A-Za-z0-9]+_", "Cs_", name)
+        for role, expected in _TARGETS.items():
+            if identity == expected:
+                require(role not in targets and entry & 1, "ambiguous formatter diagnostic target")
+                address = entry & ~1
+                if sizes is not None:
+                    require(
+                        len(referenced) == 1
+                        and name == expected.replace("Cs_4core", next(iter(referenced)))
+                        and 0 < index < len(image.sections)
+                        and image.sections[index] == text
+                        and text[3] <= address < address + width <= text[3] + text[5]
+                        and (width, sizes.get(address)) == _TARGET_FRAMES[role],
+                        "formatter call target changed",
+                    )
+                targets[role] = address
+    return {
+        tag: _formatter_digest(
+            tag,
+            image.functions[primitives[tag]][0] & ~1,
+            image.function_bytes(primitives[tag]),
+            targets,
+        )
+        for tag in "bhtu"
+    }
+
+
+def _verify_hosted_formatters(
+    image: InspectableImage, primitives: Mapping[str, str], sizes: FrameSizes
+) -> None:
+    """Check code and literals for the reviewed split placements on any host."""
+    data = image.named.get(".rodata")
+    if data is None:
+        raise AssertionError("missing formatter constants")
+    _, kind, flags, base, offset, length, *_ = data
+    require(
+        kind == 1
+        and flags == 0x32
+        and 0 <= offset
+        and 0x10000000 <= base < base + length <= 0x101FE000
+        and offset + length <= len(image.data),
+        "invalid formatter constants",
+    )
+    loads = [
+        (start, virtual, physical, file_size, mode)
+        for tag, start, virtual, physical, file_size, memory_size, mode, _ in image.segments
+        if tag == 1 and virtual < base + length and base < virtual + memory_size
+    ]
+    require(len(loads) == 1, "ambiguous formatter constants")
+    start, virtual, physical, file_size, mode = loads[0]
+    require(
+        mode == 4
+        and physical == virtual <= base
+        and offset == start + base - virtual
+        and offset + length <= start + file_size,
+        "unmapped formatter constants",
+    )
+    bodies = _formatter_bodies(image, primitives, sizes)
+    require(bodies.keys() == _FORMAT_HASHES.keys(), "missing formatter fingerprints")
+    for tag, fingerprint in bodies.items():
+        require(fingerprint.digest == _FORMAT_HASHES[tag], "changed formatter instructions: " + tag)
+        for address, expected in zip(fingerprint.references, _LITERALS[tag], strict=True):
+            at = offset + address - base
+            require(
+                base <= address
+                and address + len(expected) <= base + length
+                and image.data[at : at + len(expected)] == expected,
+                "changed formatter reference: " + tag,
+            )
 
 
 def _formatter_evidence(image: InspectableImage, primitives: Mapping[str, str]) -> str:
@@ -1294,23 +1468,8 @@ def _formatter_evidence(image: InspectableImage, primitives: Mapping[str, str]) 
         )
     ):
         return ""
-    _check_configuration_text(image)
-    targets: dict[str, int] = {}
-    for name, (entry, _, _) in image.functions.items():
-        identity = re.sub(r"Cs[A-Za-z0-9]+_", "Cs_", name)
-        for role, expected in _TARGETS.items():
-            if identity == expected and entry & 1:
-                require(role not in targets, "ambiguous formatter diagnostic target")
-                targets[role] = entry & ~1
     return "".join(
-        "\n"
-        + _formatter_digest(
-            tag,
-            image.functions[primitives[tag]][0] & ~1,
-            image.function_bytes(primitives[tag]),
-            targets,
-        )
-        for tag in "bhtu"
+        "\n" + item.detail for item in _formatter_bodies(image, primitives, None).values()
     )
 
 
@@ -1450,13 +1609,19 @@ def _december_configuration_frames(
             benchmark == (batch is not None), "captured features disagree with linked benchmark"
         )
         if split:
-            if owners not in _OWNER_PLACEMENTS.get((backend, benchmark, frame_trace), ()):
+            recipe = (backend, benchmark, frame_trace)
+            if _requires_fingerprint(recipe, owners):
+                if image is None or image.functions != functions:
+                    raise AssertionError("missing paired formatter image")
+                _verify_hosted_formatters(image, primitives, sizes)
+            elif owners not in _OWNER_PLACEMENTS.get(recipe, ()):
                 placement_error = (
                     f"unreviewed split dashboard formatter placement: backend={backend} "
                     f"benchmark={benchmark} trace={frame_trace} owners={owners}"
                 )
                 require(
-                    "?" not in owners and ("r" not in owners or backend == "ble-obd"),
+                    "?" not in owners
+                    and (not set("ro").intersection(owners) or backend == "ble-obd"),
                     placement_error,
                 )
             paired = True

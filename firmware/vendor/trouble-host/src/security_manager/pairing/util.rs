@@ -150,10 +150,10 @@ pub fn make_pairing_random<P: PacketPool>(nonce: &Nonce) -> Result<TxPacket<P>, 
 /// Returns Pairing Public Key with `public_key` as little-endian X followed by Y, without a SEC1 tag.
 /// Allocation failure and undersized-pool panics follow [`prepare_packet`]; no curve validation occurs.
 pub fn make_public_key_packet<P: PacketPool>(public_key: &PublicKey) -> Result<TxPacket<P>, Error> {
-    let mut x = [0u8; 32];
-    let mut y = [0u8; 32];
-    x.copy_from_slice(public_key.x.as_be_bytes());
-    y.copy_from_slice(public_key.y.as_be_bytes());
+    // Both agreement backends use the same fixed-width P-256 representation on the wire.
+    // Preserve leading zeroes, including when a coordinate has a zero high byte.
+    let mut x = p256::FieldBytes::from(*public_key.x.as_be_bytes());
+    let mut y = p256::FieldBytes::from(*public_key.y.as_be_bytes());
     x.reverse();
     y.reverse();
     let mut packet = prepare_packet(Command::PairingPublicKey)?;
@@ -248,6 +248,35 @@ pub fn make_identity_address_information_packet<P: PacketPool>(addr: &Address) -
 mod tests {
     use super::*;
     use crate::security_manager::types::{AuthReq, BondingFlag};
+
+    /// The common encoder preserves both 32-byte coordinates and the five-byte packet header.
+    /// This is a byte-order test and the synthetic input has no point-validity requirement.
+    ///
+    /// # Errors
+    /// Returns any failure to allocate or prepare the test packet.
+    ///
+    /// # Panics
+    /// Fails if field width, byte order, header or payload changes.
+    #[test]
+    fn public_key_packet_keeps_each_coordinate_and_leading_zeroes() -> Result<(), Error> {
+        use crate::security_manager::pairing::tests::HeaplessPool;
+
+        let mut wire = [0u8; 64];
+        for (byte, value) in wire.iter_mut().zip(1u8..=64) {
+            *byte = value;
+        }
+        wire[31] = 0;
+        wire[63] = 0;
+        let key = PublicKey::from_bytes(&wire);
+        assert_eq!(key.x.as_be_bytes()[0..3], [0, 31, 30]);
+        assert_eq!(key.y.as_be_bytes()[0..3], [0, 63, 62]);
+        let packet = make_public_key_packet::<HeaplessPool>(&key)?;
+        assert_eq!(packet.command(), Command::PairingPublicKey);
+        assert_eq!(packet.total_size(), 69);
+        assert_eq!(&packet.packet.as_ref()[..5], &[65, 0, 6, 0, 12]);
+        assert_eq!(packet.payload(), wire);
+        Ok(())
+    }
 
     #[cfg(feature = "legacy-pairing")]
     #[test]

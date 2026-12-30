@@ -5,9 +5,36 @@ records measurement semantics and the images checked on that date. Dated tables 
 remain evidence for their exact earlier artifacts. See the [December migration
 measurements](../validation/strict-nightly-2026-12-27.md#sample-and-probe-compatibility)
 for the current diagnostic changes and the difference between linked bounds
-and stack-pointer observations. The [latest Windows source-bound checks](../validation/strict-nightly-2026-12-27.md#linked-image-checks)
+and stack-pointer observations. The [earlier Windows source-bound checks](../validation/strict-nightly-2026-12-27.md#linked-image-checks)
 include the four dashboard configurations and the six stock and 280/70
 utility images. All figures below remain specific to the indicated images.
+
+## Split dashboard formatter evidence
+
+The [December checks](../validation/strict-nightly-2026-12-27.md#parallel-ci-and-dependency-recheck)
+include the task split, two sync versions and the linked logging layout.
+LLVM can retain one copy of each primitive Debug formatter under a different
+crate identity. [Hosted measurements](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/actions/runs/52651652496)
+confirmed nine rejected builds with matching branch destinations by role,
+widths, frames and normalized code. Four tags in `b/h/t/u` order identify
+the selected bool, u8, u16 and unit copies.
+
+The extra `dddc` layout requires three dashboard-config emitters and the
+dashboard-core unit emitter. It applies only to local with or without frame
+tracing, traced wired, traced BLE and traced BLE benchmark. The Windows
+`popp` and `dodd` layouts select the const-oid u8 emitter in ordinary
+traced BLE and traced BLE benchmark respectively. Require its exact crate
+and iterator. Every added layout must pass all the checks for its recipe,
+including the matching publisher and linked call boundaries.
+
+The [checker](../../firmware/scripts/check_stack_budget.py) verifies the four
+bodies against reviewed SHA-256 values after decoding relocation fields.
+It checks MOVW/MOVT destinations against the referenced format strings and
+digit tables in mapped read-only flash. Calls and tails must reach unique
+mapped functions from the same core crate, with matching lengths and frames.
+A fingerprint alone cannot establish admission. Unknown placements still
+fail. The public CI diagnostics print fixed-field fingerprints only, without
+dumping firmware bytes. No change to memory limits or allocation policy.
 
 ## Current linker conventions
 

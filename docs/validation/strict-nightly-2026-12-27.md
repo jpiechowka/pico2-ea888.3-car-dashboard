@@ -1185,3 +1185,23 @@ the current import token, even when the editor stamp is unchanged.
   including the configurator binary on Wasm. Hidden projection methods,
   expanded examples and private execution receipts still need full release
   verification. Ordinary CI cannot certify all feature combinations.
+
+### Hosted follow-up
+
+The [transition push](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/actions/runs/52650733930)
+rejected changes to the previous controls as expected. The
+[next run](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/actions/runs/52651652496)
+accepted the unchanged policy and skipped the two release jobs. It passed
+31 jobs and exposed nine unreviewed [linker placements](../performance/memory-layout.md#split-dashboard-formatter-evidence)
+and a retained [vendor dependency problem](../dependencies/p256-security-2026-11-02.md#shared-coordinate-encoding).
+
+The [UART compiler fixtures](../../firmware/scripts/check_uart_api.py)
+now provide a documented, compile-only entry and the nightly feature gates.
+Two positive controls cover construction and conversion. Six negative cases
+must fail solely for their intended lifetime, Send or Sync violation.
+The updated shared packet encoder passed 338 and 355 Windows tests in the
+two security configurations. Discovery-only passed 277 and its incompatible
+feature combination was rejected. Three updated Windows BLE dashboard links
+passed the practical checks and 952 negative controls. The source visitor
+reported 26,400 items in 792 files and zero uncovered structural contracts.
+The full release matrix and hardware checks remain separate.

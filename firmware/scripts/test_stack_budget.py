@@ -633,6 +633,59 @@ class StackBudget(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError, "frame trace"):
                     read(wrong, enabled)
 
+    def test_formatter_issuer_and_feature_pairs_are_exact(self) -> None:
+        from itertools import product
+        from check_stack_budget import _requires_fingerprint, _oid_issuer
+
+        reviewed = {
+            ("local", False, False, "dddc"),
+            ("local", False, True, "dddc"),
+            ("longan-rx12", False, True, "dddc"),
+            ("ble-obd", False, True, "dddc"),
+            ("ble-obd", True, True, "dddc"),
+            ("ble-obd", False, True, "popp"),
+            ("ble-obd", True, True, "dodd"),
+        }
+        actual = {
+            (backend, bench, trace, "".join(tags))
+            for backend, bench, trace, tags in product(
+                ("local", "longan-rx12", "ble-obd", "unknown"),
+                (False, True),
+                (False, True),
+                product("pcdor", repeat=4),
+            )
+            if _requires_fingerprint((backend, bench, trace), "".join(tags))
+        }
+        self.assertEqual(actual, reviewed)
+        names = {"aCsABC_9const_oid": (0x101, 4, 1), "bCsABC_9const_oid": (0x201, 4, 1)}
+        self.assertEqual(_oid_issuer(names), "CsABC_9const_oid")
+        with self.assertRaisesRegex(AssertionError, "ambiguous const-oid"):
+            _oid_issuer(names | {"otherCsDEF_9const_oid": (0x301, 4, 1)})
+        with self.assertRaisesRegex(AssertionError, "missing"):
+            _oid_issuer({})
+
+    def test_formatter_branch_targets_cannot_have_overlapping_aliases(self) -> None:
+        from check_stack_budget import _check_configuration_text, _TARGETS
+        from image_test_support import ImageFixture
+
+        image = ImageFixture(data=bytes(1024))
+        text = (0, 1, 6, 0x10000000, 0, 1024, 0, 0, 4, 0)
+        image.sections = [text, text]
+        image.named = {".text": text}
+        image.segments = [(1, 0, 0x10000000, 0x10000000, 1024, 1024, 5, 4)]
+        for name in _TARGETS.values():
+            image.functions = {name: (0x10000011, 12, 1)}
+            _check_configuration_text(image, formatter_targets=True)
+            for address in (0x1000000F, 0x10000011, 0x10000013):
+                image.functions["other"] = (address, 4, 1)
+                with (
+                    self.subTest(target=name, entry=address),
+                    self.assertRaisesRegex(AssertionError, "overlapping|mapped configuration"),
+                ):
+                    _check_configuration_text(image, formatter_targets=True)
+            image.functions["other"] = (0x1000001D, 4, 1)
+            _check_configuration_text(image, formatter_targets=True)
+
     def test_formatter_diagnostic_normalizes_only_reviewed_relocations(self) -> None:
         """Known M33 instructions and tail destination must match before normalization."""
         from check_stack_budget import _formatter_digest
@@ -640,27 +693,82 @@ class StackBudget(unittest.TestCase):
         raw = bytes.fromhex("084647f6ac31c1f211010222f8f740bb")
         targets = {"pad": 0x10089B44}
         detail = _formatter_digest("u", 0x100914B4, raw, targets)
-        self.assertIn("+12->pad@10089b44", detail)
-        self.assertIn(
-            "normalized=c8e00e742060d6857b193d98656460e57c71a9e52d508a37207403798919c7d2", detail
+        self.assertIn("+12->pad@10089b44", detail.detail)
+        self.assertEqual(
+            "c8e00e742060d6857b193d98656460e57c71a9e52d508a37207403798919c7d2", detail.digest
         )
-        self.assertNotIn(raw.hex(), detail)
+        self.assertNotIn(raw.hex(), detail.detail)
         moved = bytearray(raw)
         moved[4] ^= 1
         other = _formatter_digest("u", 0x100914B4, bytes(moved), targets)
         self.assertNotEqual(detail, other)
-        self.assertEqual(detail.split("normalized=")[1], other.split("normalized=")[1])
+        self.assertEqual(detail.digest, other.digest)
+        self.assertNotEqual(detail.references, other.references)
+        self.assertEqual(detail.references, (0x10117BAC,))
+        self.assertIsNone(_formatter_digest("u", 0x100914B4, raw, {"pad": 0x10089B45}).digest)
+        self.assertIsNone(_formatter_digest("u", 0x100914B4, raw, {}).digest)
+        self.assertNotEqual(
+            detail.digest, _formatter_digest("u", 0x100914B4, b"\x00" + raw[1:], targets).digest
+        )
         for offset in (3, 7, 12, 15):
             altered = bytearray(raw)
             altered[offset] ^= 1
             self.assertNotIn(
-                "normalized=", _formatter_digest("u", 0x100914B4, bytes(altered), targets)
+                "normalized=", _formatter_digest("u", 0x100914B4, bytes(altered), targets).detail
             )
         self.assertNotIn(
-            "normalized=", _formatter_digest("u", 0x100914B4, raw, {"pad": 0x10089B46})
+            "normalized=", _formatter_digest("u", 0x100914B4, raw, {"pad": 0x10089B46}).detail
         )
         with self.assertRaises(AssertionError):
             _formatter_digest("u", 0x100914B4, raw + b"private", targets)
+
+    def test_formatter_references_are_checked_after_normalization(self) -> None:
+        """A changed address can keep the code hash but must still reach the right literal."""
+        from check_stack_budget import (
+            _verify_hosted_formatters,
+            _formatter_digest,
+            _FORMAT_HASHES,
+            _LITERALS,
+            FormatterFingerprint,
+        )
+        from image_test_support import ImageFixture
+
+        raw = bytes.fromhex("084647f6ac31c1f211010222f8f740bb")
+        base = 0x10117BAC
+        data = bytearray()
+        bodies: dict[str, FormatterFingerprint] = {}
+        for tag in "ubht":
+            addresses = []
+            for literal in _LITERALS[tag]:
+                addresses.append(base + len(data))
+                data.extend(literal)
+            bodies[tag] = FormatterFingerprint("", _FORMAT_HASHES[tag], tuple(addresses))
+        bodies["u"] = _formatter_digest("u", 0x100914B4, raw, {"pad": 0x10089B44})
+        image = ImageFixture(data=bytes(data))
+        section = (0, 1, 0x32, base, 0, len(data), 0, 0, 4, 0)
+        image.named = {".rodata": section}
+        load = (1, 0, base, base, len(data), len(data), 4, 4)
+        image.segments = [load]
+        with patch("check_stack_budget._formatter_bodies", return_value=bodies):
+            _verify_hosted_formatters(image, {}, {})
+            for tag, original in list(bodies.items()):
+                for i, address in enumerate(original.references):
+                    with self.subTest(tag=tag, ref=i):
+                        bad = list(original.references)
+                        bad[i] = address + 1
+                        bodies[tag] = FormatterFingerprint("", original.digest, tuple(bad))
+                        with self.assertRaisesRegex(AssertionError, "changed formatter reference"):
+                            _verify_hosted_formatters(image, {}, {})
+                bodies[tag] = FormatterFingerprint("", None, original.references)
+                with self.assertRaisesRegex(AssertionError, "changed formatter instructions"):
+                    _verify_hosted_formatters(image, {}, {})
+                bodies[tag] = original
+            image.segments = [load, load]
+            with self.assertRaisesRegex(AssertionError, "ambiguous formatter constants"):
+                _verify_hosted_formatters(image, {}, {})
+            image.segments = [(1, 0, base, base + 4, len(data), len(data), 4, 4)]
+            with self.assertRaisesRegex(AssertionError, "unmapped formatter constants"):
+                _verify_hosted_formatters(image, {}, {})
 
     def test_formatter_fingerprints_require_public_linux_workflow_and_mapped_text(self) -> None:
         """No local, fork, other workflow or non-text evidence reaches public diagnostics."""
