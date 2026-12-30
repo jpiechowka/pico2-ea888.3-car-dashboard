@@ -113,7 +113,7 @@ fn validate<'a>(input: &'a str) -> &'a str {
         self.clean("test.py", "assert original == {'RUSTC':'untrusted'}")
         self.clean("ci.yml", "run: cargo clippy -- -D warnings # Avoid -A warnings")
 
-    def test_expectations_are_closed_until_reviewed_revalidation_exists(self) -> None:
+    def test_unregistered_expectations_are_closed(self) -> None:
         self.reject("lib.rs", "#[expect(unused)] fn clean() {}", "forbidden expect")
         self.reject(
             "lib.rs",
@@ -134,7 +134,7 @@ fn validate<'a>(input: &'a str) -> &'a str {
         )
         self.reject("lib.rs", "#![expect(clippy::all)]", "forbidden expect")
         self.reject("lib.rs", "#[expect(clippy::unwrap_used)] mod tests {}", "forbidden expect")
-        # With an empty registry even an attribute hiding two reports is barred.
+        # A local attribute cannot discharge reports without its matching record.
         self.reject(
             "lib.rs",
             "#[expect(clippy::unwrap_used)] fn f() { Some(1).unwrap(); Some(2).unwrap(); }",
@@ -142,12 +142,72 @@ fn validate<'a>(input: &'a str) -> &'a str {
         )
         self.reject("lib.rs", "#[cfg_attr(any(), expect(clippy::all))]", "forbidden expect")
 
-    def test_registry_rejects_stale_records_and_nonzero_counts(self) -> None:
+    def test_reviewed_site_is_exact_and_consumed_once(self) -> None:
+        name = "firmware/pico2/src/view_config.rs"
+        path = guard.ROOT / name
+        before = path.read_text(encoding="utf-8")
+        rows = list(guard.site_entries(name, before))
+        self.assertEqual(len(rows), 2)
+        reviewed = {row.split()[1]: row for _, row in rows}
+        self.assertEqual({key: guard.approvals(guard.ROOT)[key] for key in reviewed}, reviewed)
+        for text in (before, before.replace("\n", "\r\n")):
+            remaining = reviewed.copy()
+            issues = list(guard.inspect(path, text))
+            self.assertEqual(guard.review_sites(name, text, issues, remaining), [])
+            self.assertEqual(remaining, {})
+        for altered in (
+            before.replace("CLIPPY-LOCAL", "reviewed", 1),
+            before.replace("reason =", "wrong =", 1),
+            before.replace("clippy::", "clippy::pedantic,clippy::", 1),
+            before.replace("D001", "D002", 1),
+            before.replace("pub(super)", "pub", 1),
+            before + "\nmod child {}",
+            before + "\n// CLIPPY-LOCAL A001 - orphaned rationale",
+        ):
+            with self.subTest(altered=altered), self.assertRaises(ValueError):
+                guard.review_sites(
+                    name, altered, list(guard.inspect(path, altered)), reviewed.copy()
+                )
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            issues = list(guard.inspect(path, before))
+            guard.review_sites(name, before, issues * 2, reviewed.copy())
+
+    def test_registry_rejects_wrong_groups_paths_and_repetition(self) -> None:
+        row = guard.approvals(guard.ROOT)["D001"]
+        registry = Path("docs/validation/rust-lint-inventory.json")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / registry).parent.mkdir(parents=True)
+            (root / registry).write_bytes((guard.ROOT / registry).read_bytes())
+            policy = root / "LINT_POLICY.md"
+            for altered in (
+                row + "\n" + row,
+                row.replace("src/", "src/../"),
+                row[:-2],
+                *(
+                    row.replace("redundant_pub_crate", lint)
+                    for lint in (
+                        "all",
+                        "missing_docs",
+                        "future_not_send_typo",
+                        "doc_markdown",
+                        "multiple_crate_versions",
+                        "cargo_common_metadata",
+                    )
+                ),
+            ):
+                policy.write_text(guard.REGISTRY + "\n" + altered, encoding="utf-8")
+                with self.subTest(altered=altered), self.assertRaises(ValueError):
+                    guard.approvals(root)
+
+    def test_registry_rejects_stale_records_and_legacy_counts(self) -> None:
         self.clean("LINT_POLICY.md", guard.REGISTRY)
         self.reject("LINT_POLICY.md", guard.REGISTRY + "\nCLIPPY-FP XX1", "stale Clippy", 2)
-        self.reject("LINT_POLICY.md", "Approved Clippy exceptions: 1", "empty exception registry")
         self.reject(
-            "LINT_POLICY.md", guard.REGISTRY + "\n" + guard.REGISTRY, "empty exception registry"
+            "LINT_POLICY.md", "Approved Clippy exceptions: 1", "reviewed exception registry"
+        )
+        self.reject(
+            "LINT_POLICY.md", guard.REGISTRY + "\n" + guard.REGISTRY, "reviewed exception registry"
         )
 
     def test_doctests_hidden_lines_comments_and_literal_doc_attributes(self) -> None:

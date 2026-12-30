@@ -34,15 +34,26 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_time::{Instant, Timer};
 
+pub(crate) use self::radio_owner::probe_radio_task;
 use crate::bridge::Control as UiInput;
 use crate::{bridge, maintenance, metrics, radio, ui};
 
-#[embassy_executor::task]
-/// Owns radio `resources` on core0 indefinitely, measuring actual owner polls.
-/// Radio failures retain the bus owner until watchdog recovery; never cancel it.
-pub(crate) async fn probe_radio_task(resources: radio::Resources) {
-    let mut owner = pin!(radio::run(resources));
-    metrics::measure(0, poll_fn(|cx| radio::poll_owner(owner.as_mut(), cx))).await;
+// CLIPPY-LOCAL P004 — The bus and host share one executor.
+#[expect(
+    clippy::future_not_send,
+    reason = "The CYW runner owns core0-local ioctl state"
+)]
+/// Runs the radio on the same core as its host stack.
+mod radio_owner {
+    use super::{metrics, pin, poll_fn, radio};
+
+    #[embassy_executor::task]
+    /// Owns radio `resources` on core0 indefinitely, measuring actual owner polls.
+    /// Radio failures retain the bus owner until watchdog recovery; never cancel it.
+    pub(crate) async fn probe_radio_task(resources: radio::Resources) {
+        let mut owner = pin!(radio::run(resources));
+        metrics::measure(0, poll_fn(|cx| radio::poll_owner(owner.as_mut(), cx))).await;
+    }
 }
 
 #[embassy_executor::task]
@@ -81,7 +92,7 @@ async fn display_loop(
     let mut display = St7789Flusher::new(spi, Output::new(dc, Level::Low), Output::new(cs, Level::High));
     bridge::DISPLAY_ACTIVE.store(true, Ordering::SeqCst);
     if display.init().await.is_err() {
-        defmt::error!("Probe display init failed; watchdog recovery");
+        probe_log!(error, "Probe display init failed; watchdog recovery");
         bridge::DISPLAY_FATAL.store(true, Ordering::Relaxed);
         pending::<()>().await;
     }
@@ -94,7 +105,7 @@ async fn display_loop(
             .await
             .is_err()
         {
-            defmt::error!("Probe display transfer failed; buffer quarantined");
+            probe_log!(error, "Probe display transfer failed; buffer quarantined");
             bridge::DISPLAY_FATAL.store(true, Ordering::Relaxed);
             pending::<()>().await;
         }
@@ -207,7 +218,7 @@ async fn encoder_loop(mut bus: I2c<'static, I2C0, I2cAsync>) -> ! {
                 button = DebouncedButton::new();
                 connected = true;
                 bridge::ENCODER_CONNECTED.store(true, Ordering::Relaxed);
-                defmt::info!("Probe encoder connected");
+                probe_log!(info, "Probe encoder connected");
             }
             if let Some(delta) = seesaw::read_delta(&mut bus).await?
                 && delta != 0_i32
@@ -224,7 +235,7 @@ async fn encoder_loop(mut bus: I2c<'static, I2C0, I2cAsync>) -> ! {
         if result.is_err() {
             bridge::STATUS.encoder_failed(connected);
             if connected {
-                defmt::warn!("Probe encoder lost; onboard controls remain");
+                probe_log!(warn, "Probe encoder lost; onboard controls remain");
             }
             connected = false;
             bridge::ENCODER_CONNECTED.store(false, Ordering::Relaxed);
@@ -308,7 +319,7 @@ async fn probe_supervisor_task_run() -> ! {
             } else {
                 RecoveryCause::RadioStalled
             });
-            defmt::error!(
+            probe_log!(error,
                 "Probe watchdog recovery: progress_ok={} progress_fault={=str} radio_alive={} radio_ready={} \
                  radio_fatal={} display_fatal={} requested={}",
                 progress_result.is_ok(),
@@ -343,7 +354,7 @@ async fn probe_supervisor_task_run() -> ! {
             };
             if let Err(error) = result {
                 watchdog.record_failure(error.into());
-                defmt::error!("probe.flash health {=str}; watchdog recovery", error.label());
+                probe_log!(error, "probe.flash health {=str}; watchdog recovery", error.label());
                 failed = true;
             }
             if !failed && monitor.feeding_allowed() {

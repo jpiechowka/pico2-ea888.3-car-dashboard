@@ -3,12 +3,13 @@
 Read tracked and new non-ignored files independent of Cargo target selection.
 The Rust lexer keeps macro bodies and inactive cfg branches. It does not expand
 procedural macros or execute generators. Their generated artifacts need the
-same checks in the build matrix. The exception registry is intentionally empty.
+same checks in the build matrix. Only the checked-in site registry admits local expectations.
 """
 
 import ast
 from collections.abc import Iterator, Mapping
 import hashlib
+import json
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -22,7 +23,8 @@ from owned_process import run_bounded
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE_LIMIT = 4 * 1024 * 1024
-REGISTRY = "Approved Clippy exceptions: 0"
+REGISTRY = "Approved Clippy exceptions: reviewed sites only"
+EXPECT_ERROR = "forbidden expect attribute (no registered Clippy exceptions for this site)"
 
 
 class Finding(NamedTuple):
@@ -174,7 +176,7 @@ def attributes(tokens: list[Token], words: list[str]) -> Iterator[Finding]:
                 if name in levels and (after == ["("] or n == 0):
                     message = f"forbidden {name} attribute"
                     if name == "expect":
-                        message += " (no registered Clippy exceptions)"
+                        message = EXPECT_ERROR
                 elif meta[0] in {"cfg", "cfg_attr"} and (
                     (name == "clippy" and after != [":"])
                     or (
@@ -625,7 +627,7 @@ def inspect(path: Path, text: str) -> Iterator[Finding]:
             text.splitlines().count(REGISTRY) != 1
             or len(re.findall(r"(?i)Approved Clippy exceptions", text)) != 1
         ):
-            yield Finding(1, "expected exactly one empty exception registry")
+            yield Finding(1, "expected exactly one reviewed exception registry")
         for line, row in enumerate(text.splitlines(), 1):
             if re.search(r"\bCLIPPY-FP\b", row, re.IGNORECASE):
                 yield Finding(line, "stale Clippy exception record")
@@ -743,10 +745,95 @@ VENDOR_DIGESTS = {
 }
 
 
-def check_files(root: Path, files: set[Path]) -> Iterator[str]:
+# Only registered Rust attributes with exact owner, reason and source shape may
+# discharge a finding. Rustc/Clippy still diagnose unfulfilled expectations.
+_SITE = re.compile(
+    r"(?m)^[ \t]*// CLIPPY-LOCAL ([A-Z][0-9]{3}) (?:—|-) ([^\n]{12,})\n"
+    r"[ \t]*#\[(?:cfg_attr\(\s*(filter_(?:pico2|ngm_identity|ngm_collector|ble_probe)_(?:info|warn|error)),\s*)?"
+    r"expect\(\s*clippy::(\w+),\s*reason\s*=\s*\"([^\"\n]{12,})\"\s*,?\s*\)\s*(?(3)\))\]"
+)
+_ENTRY = re.compile(
+    r"^\| ([A-Z][0-9]{3}) \| \x60([\w./-]+\.rs)\x60 \| \x60(\w+)\x60 \| ([0-9a-f]{64}) \|$"
+)
+_ENTRY_PREFIX = re.compile(r"^\| [A-Z][0-9]{3} \|")
+
+
+def site_entries(name: str, text: str) -> Iterator[tuple[int, str]]:
+    """Bind the marker, reason and scope to one exact reviewed source file."""
+    # Hashing the complete file prevents widening a wrapper, adding a second
+    # diagnostic inside it, or changing the cfg while keeping an old reason.
+    text = text.replace("\r\n", "\n")
+    checksum = hashlib.sha256(text.encode()).hexdigest()
+    if text.count("CLIPPY-LOCAL") != len(_SITE.findall(text)):
+        raise ValueError(f"{name}: malformed or orphaned Clippy review marker")
+    for match in _SITE.finditer(text):
+        ident, rationale, gate, lint, reason = match.groups()
+        if any(len(part.strip()) < 12 for part in (rationale, reason)):
+            raise ValueError(f"{ident}: missing Clippy rationale or reason")
+        if bool(gate) != (lint == "missing_asserts_for_indexing"):
+            raise ValueError(f"{ident}: only level-specific defmt blocks are conditional")
+        start = text.index("#[", match.end(2), match.end())
+        offset = text.index("expect(", start, match.end())
+        yield (
+            text.count("\n", 0, offset) + 1,
+            f"| {ident} | {chr(96)}{name}{chr(96)} | {chr(96)}{lint}{chr(96)} | {checksum} |",
+        )
+
+
+def approvals(root: Path) -> dict[str, str]:
+    """Admit only reviewed exact lint names under the frozen nursery/restriction policy."""
+    entries: dict[str, str] = {}
+    rules = json.loads(
+        (root / "docs/validation/rust-lint-inventory.json").read_text(encoding="utf-8")
+    )["tools"]["clippy"]
+    for row in (root / "LINT_POLICY.md").read_text(encoding="utf-8").splitlines():
+        if not _ENTRY_PREFIX.match(row):
+            continue
+        match = _ENTRY.fullmatch(row)
+        if not match:
+            raise ValueError("malformed Clippy review row")
+        ident, path, lint, _ = match.groups()
+        rule = rules.get(lint)
+        if (
+            ident in entries
+            or not rule
+            or rule["level"] != "deny"
+            or rule["groups"] not in (["nursery"], ["restriction"])
+            or not path.startswith(
+                ("firmware/ble-probe/src/", "firmware/pico2/src/", "configurator/src/")
+            )
+            or ".." in path.split("/")
+        ):
+            raise ValueError(f"{ident}: unexpected Clippy review scope")
+        entries[ident] = row
+    if not entries:
+        raise ValueError("missing reviewed Clippy sites")
+    return entries
+
+
+def review_sites(
+    name: str, text: str, issues: list[Finding], remaining: dict[str, str]
+) -> list[Finding]:
+    """Consume each registered source site exactly once, preserving unrelated diagnostics."""
+    for line, entry in site_entries(name, text):
+        ident = entry.split(" | ")[0].removeprefix("| ")
+        if remaining.get(ident) != entry:
+            raise ValueError(f"{ident}: unreviewed expectation or changed owner")
+        hits = [issue for issue in issues if issue.line == line and issue.message == EXPECT_ERROR]
+        if len(hits) != 1:
+            raise ValueError(f"{ident}: missing or ambiguous expectation")
+        issues.remove(hits[0])
+        del remaining[ident]
+    return issues
+
+
+def check_files(
+    root: Path, files: set[Path], reviewed: dict[str, str] | None = None
+) -> Iterator[str]:
     """Report each site, including every candidate when a vendor digest changes."""
     if root / "LINT_POLICY.md" not in files:
         yield "LINT_POLICY.md: missing exception registry"
+    remaining = dict(reviewed or {})
     records: dict[str, list[str]] = {}
     hashes = {crate: hashlib.sha256() for crate in VENDOR_DIGESTS}
     for path in sorted(files, key=lambda p: p.as_posix()):
@@ -759,6 +846,8 @@ def check_files(root: Path, files: set[Path]) -> Iterator[str]:
                 raise ValueError("source exceeds 4 MiB")
             text = data.decode("utf-8-sig").replace("\r\n", "\n")
             issues = list(inspect(path, text))
+            if internal and name.endswith(".rs") and "CLIPPY-LOCAL" in text:
+                issues = review_sites(name, text, issues, remaining)
         except (OSError, ValueError, SyntaxError, AttributeError, TypeError) as error:
             yield f"{name}: audit failed: {error if internal else type(error).__name__}"
             continue
@@ -772,6 +861,8 @@ def check_files(root: Path, files: set[Path]) -> Iterator[str]:
             records.setdefault(crate, []).extend(entries)
         else:
             yield from entries
+    for ident in sorted(remaining):
+        yield f"{ident}: stale registered Clippy expectation"
     for crate, expected in VENDOR_DIGESTS.items():
         if hashes[crate].hexdigest() != expected and (root / "firmware/vendor" / crate).exists():
             yield f"firmware/vendor/{crate}: upstream attribute evidence changed"
@@ -791,7 +882,10 @@ def audit(root: Path) -> list[str]:
     if result.returncode:
         raise ValueError("cannot enumerate suppression audit inputs")
     files = inventory(root, result.stdout)
-    return [*environment(os.environ), *check_files(root, files | inherited(root, files))]
+    return [
+        *environment(os.environ),
+        *check_files(root, files | inherited(root, files), approvals(root)),
+    ]
 
 
 def main() -> int:
@@ -801,7 +895,7 @@ def main() -> int:
         print(error, file=sys.stderr)
     if errors:
         return 1
-    print("Rust suppression audit passed. Approved Clippy exceptions: 0")
+    print(f"Rust suppression audit passed. Reviewed sites: {len(approvals(ROOT))}")
     return 0
 
 

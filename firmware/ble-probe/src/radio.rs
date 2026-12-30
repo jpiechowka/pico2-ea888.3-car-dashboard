@@ -99,14 +99,14 @@ pub(crate) async fn state(
         RadioPhase::Fault => "fault",
     };
     if error == ProbeError::None {
-        defmt::info!(
+        probe_log!(info,
             "probe.radio phase={} revision={} at_ms={}",
             stage,
             revision,
             Instant::now().as_millis()
         );
     } else {
-        defmt::warn!(
+        probe_log!(warn,
             "probe.radio phase={} revision={} error={} at_ms={}",
             stage,
             revision,
@@ -133,6 +133,11 @@ pub(crate) async fn fault(error: ProbeError) -> ! {
 /// Latches fatal radio visibility before reliable publication can wait for queue capacity.
 /// The caller must retain the operation/resource owners and enter the terminal fault path.
 pub(crate) fn latch_fault() { bridge::latch_radio_fault(); }
+// CLIPPY-LOCAL P010 — The bus and host share one executor.
+#[expect(
+    clippy::future_not_send,
+    reason = "The core0 bus runner retains CYW ioctl state across DMA waits"
+)]
 /// Consumes core0 radio `resources`, initializes CYW and joins the permanent bus
 /// runner with host work. Never returns/cancels DMA; fatal host outcomes retain
 /// this bus owner.
@@ -152,7 +157,7 @@ pub(crate) async fn run(resources: Resources) -> ! {
     let (Some(divider), Some(bus_hz)) = (pio_divider(system_hz), radio_bus_hz(system_hz)) else {
         fault(ProbeError::Transport).await;
     };
-    defmt::info!("Probe BLE PIO divider {}; GSPI {} Hz", divider, bus_hz);
+    probe_log!(info, "Probe BLE PIO divider {}; GSPI {} Hz", divider, bus_hz);
     let spi = cyw43_pio::PioSpi::new(
         &mut pio.common,
         pio.sm0,
@@ -184,6 +189,11 @@ pub(crate) async fn run(resources: Resources) -> ! {
     // Both owners diverge. Neither may be dropped to recover the other.
     join(bus, protocol).await.0
 }
+// CLIPPY-LOCAL P011 — The bus and host share one executor.
+#[expect(
+    clippy::future_not_send,
+    reason = "The core0 host owns a Bluetooth driver with Cell state"
+)]
 /// Never returns: builds the bounded no-pairing host around `driver` and runs operation
 /// supervision forever.
 ///
@@ -218,7 +228,7 @@ async fn host(driver: BtDriver<'static>) -> ! {
     };
     match outcome {
         Either::First(result) => {
-            defmt::warn!("Probe HCI runner stopped: {:?}", result);
+            probe_log!(warn, "Probe HCI runner stopped: {:?}", result);
             if let Some(revision) = active_inspection.get() {
                 let reason = result.err().map_or(FailureReason::Disconnected, failure_reason);
                 failed(revision, InspectionFailure::new(FailureStage::ClientTask, reason)).await;
@@ -236,6 +246,11 @@ async fn host(driver: BtDriver<'static>) -> ! {
         Either::Second(never) => never,
     }
 }
+// CLIPPY-LOCAL P012 — The bus and host share one executor.
+#[expect(
+    clippy::future_not_send,
+    reason = "Scanning retains the core0 host with RefCell metrics"
+)]
 /// Never returns: runs latest explicit UI operations on `stack`, setting `reports` only during
 /// an acknowledged scan and tracking `active_inspection` for host-failure evidence.
 ///
@@ -322,7 +337,7 @@ pub(crate) async fn failed(
     revision: u32,
     failure: InspectionFailure,
 ) {
-    defmt::warn!(
+    probe_log!(warn,
         "probe.failure revision={} stage={} reason={} code={:?} range={:?} last_accepted={:?} elapsed_ms={:?}",
         revision,
         failure.stage.label(),
@@ -420,6 +435,11 @@ pub(crate) async fn att<T, E>(
     })
 }
 
+// CLIPPY-LOCAL P013 — The bus and host share one executor.
+#[expect(
+    clippy::future_not_send,
+    reason = "Link queries borrow the core0 connection manager state"
+)]
 /// Publishes local `connection` parameters under `revision`, retaining supplied
 /// `connected_at_ms`/`connect_elapsed_ms`.
 ///
@@ -446,6 +466,11 @@ pub(crate) async fn link_info(
     })
     .await;
 }
+// CLIPPY-LOCAL P014 — The bus and host share one executor.
+#[expect(
+    clippy::future_not_send,
+    reason = "Event polling retains the core0 host with RefCell metrics"
+)]
 /// Consumes events from `connection`, rejects parameter-change requests through
 /// `stack`, and returns the first disconnect or event-operation failure.
 ///
@@ -524,6 +549,11 @@ impl InventoryClient
     /// Locked-client service handle retaining bounded range/UUID metadata.
     type Service = ServiceHandle;
 
+    // CLIPPY-LOCAL P015 — The bus and host share one executor.
+    #[expect(
+        clippy::future_not_send,
+        reason = "Discovery borrows the core0 GATT client service cache"
+    )]
     /// Discovers directly into `output`, clearing it on first poll. Returns unit
     /// after complete discovery or a mapped host failure; failed/canceled output
     /// may retain an unpublished prefix. Inventory publishes only after success.
@@ -534,6 +564,11 @@ impl InventoryClient
         GattClient::services_into(self, output).await.map_err(failure_reason)
     }
 
+    // CLIPPY-LOCAL P016 — The bus and host share one executor.
+    #[expect(
+        clippy::future_not_send,
+        reason = "Type reads borrow the core0 GATT client service cache"
+    )]
     /// Enumerates `uuid` in inclusive `start`..=`end` through the locked client,
     /// invoking `callback` on ordered validated tuples. Returns callback-break
     /// Some or normal None, preserving exact bounded host failure classification.
@@ -549,6 +584,11 @@ impl InventoryClient
             .map_err(failure_reason)
     }
 
+    // CLIPPY-LOCAL P017 — The bus and host share one executor.
+    #[expect(
+        clippy::future_not_send,
+        reason = "Handle enumeration borrows the core0 GATT client service cache"
+    )]
     /// Enumerates inclusive `start`..=`end`, invoking `callback` for each
     /// validated handle/UUID. Returns Some on callback break, None at normal end,
     /// or a mapped host error; accepted callback prefixes are not rolled back.
@@ -563,6 +603,11 @@ impl InventoryClient
             .map_err(failure_reason)
     }
 
+    // CLIPPY-LOCAL P018 — The bus and host share one executor.
+    #[expect(
+        clippy::future_not_send,
+        reason = "Attribute reads borrow the core0 GATT client service cache"
+    )]
     /// Reads `handle` into `bytes`; returns copied count no greater than its
     /// capacity or mapped host failure. Locked-client blobs preserve bounded copies.
     async fn read_handle(

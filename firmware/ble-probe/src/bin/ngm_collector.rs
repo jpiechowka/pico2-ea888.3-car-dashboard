@@ -16,6 +16,32 @@
 #![no_std]
 #![no_main]
 
+/// Emit a single defmt record, matching this binary's enabled filter levels.
+/// The logger retains its original call-site module path, severity and arguments.
+macro_rules! probe_log {
+    (error, $($argument:tt)*) => {{
+        // CLIPPY-LOCAL L017 — Defmt guards the module path before indexing.
+        #[cfg_attr(filter_ngm_collector_error, expect(clippy::missing_asserts_for_indexing, reason = "The generated defmt path check first bounds the prefix"))]
+        {
+            defmt::error!($($argument)*);
+        }
+    }};
+    (warn, $($argument:tt)*) => {{
+        // CLIPPY-LOCAL L018 — Defmt guards the module path before indexing.
+        #[cfg_attr(filter_ngm_collector_warn, expect(clippy::missing_asserts_for_indexing, reason = "The generated defmt path check first bounds the prefix"))]
+        {
+            defmt::warn!($($argument)*);
+        }
+    }};
+    (info, $($argument:tt)*) => {{
+        // CLIPPY-LOCAL L019 — Defmt guards the module path before indexing.
+        #[cfg_attr(filter_ngm_collector_info, expect(clippy::missing_asserts_for_indexing, reason = "The generated defmt path check first bounds the prefix"))]
+        {
+            defmt::info!($($argument)*);
+        }
+    }};
+}
+
 include!("../application.rs");
 include!("../ngm_modules.rs");
 use defmt_rtt as _;
@@ -43,7 +69,17 @@ static INFO: [binary_info::EntryAddr; 4] = [
 /// Linked discriminator 2 identifies the only image that accepts confirmed Collect requests.
 pub static BLE_PROBE_TOOL_KIND: u8 = TOOL_KIND.discriminator();
 
-#[embassy_executor::main]
-/// Initializes owners using `spawner`; boot scans only. Returns after owner launch.
-/// Shared initialization panics on invalid hardware ownership or missing image feature.
-async fn main(spawner: Spawner) { run(spawner); }
+// CLIPPY-LOCAL P003 — Only the boot executor starts collector owners.
+#[expect(
+    clippy::future_not_send,
+    reason = "The collector boots with the local core0 Embassy Spawner"
+)]
+/// Starts this image on the core0 thread executor.
+mod boot {
+    use super::{Spawner, run};
+
+    #[embassy_executor::main]
+    /// Initializes owners using `spawner`; boot scans only. Returns after owner launch.
+    /// Shared initialization panics on invalid hardware ownership or missing image feature.
+    async fn main(spawner: Spawner) { run(spawner); }
+}

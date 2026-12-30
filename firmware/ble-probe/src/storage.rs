@@ -157,19 +157,19 @@ fn error(error: &journal::Error<Error>) -> ui::UiError {
             ui::UiError::Corrupt
         }
         journal::Error::Storage(Error::Flash(cause)) => {
-            defmt::warn!("probe.capture flash {:?}", cause);
+            probe_log!(warn, "probe.capture flash {:?}", cause);
             ui::UiError::Storage
         }
         journal::Error::Storage(Error::Maintenance(maintenance::Error::Drain)) => {
-            defmt::warn!("probe.capture display drain deadline");
+            probe_log!(warn, "probe.capture display drain deadline");
             ui::UiError::Storage
         }
         journal::Error::Storage(Error::Maintenance(maintenance::Error::Gate(reason))) => {
-            defmt::warn!("probe.capture maintenance gate {=str}", reason.label());
+            probe_log!(warn, "probe.capture maintenance gate {=str}", reason.label());
             ui::UiError::Storage
         }
         journal::Error::Storage(Error::Maintenance(maintenance::Error::Operation(reason))) => {
-            defmt::warn!("probe.capture maintenance write {:?}", reason);
+            probe_log!(warn, "probe.capture maintenance write {:?}", reason);
             ui::UiError::Storage
         }
         journal::Error::InvalidSlot

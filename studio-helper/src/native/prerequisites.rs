@@ -572,8 +572,8 @@ fn managed_tools(
 ) {
     let tools = repo.join("target/configurator-tools/bin");
     for (id, file, expected) in [
-        ("trunk", "trunk.exe", "trunk 0.21.14"),
-        ("wasm_bindgen", "wasm-bindgen.exe", "wasm-bindgen 0.2.129"),
+        ("trunk", "trunk.exe", "trunk 0.22.3"),
+        ("wasm_bindgen", "wasm-bindgen.exe", "wasm-bindgen 0.2.131"),
     ] {
         let path = tools.join(file);
         version(
@@ -596,8 +596,8 @@ fn managed_tools(
         Version {
             id: "wasm_opt",
             args: &["--version"],
-            expected: "wasm-opt version 133 (version_133)",
-            setup: "Run configurator/Studio.ps1 -Setup to install pinned Binaryen version_133",
+            expected: "wasm-opt version 134 (version_134.a)",
+            setup: "Run configurator/Studio.ps1 -Setup to install pinned Binaryen version_134.a",
         },
         optimizer.is_file().then_some(optimizer.as_path()),
         repo,

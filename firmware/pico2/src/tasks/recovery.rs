@@ -1,6 +1,9 @@
 //! Independent progress supervision and finite maintenance watchdog tickets.
+use core::future;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+#[cfg(feature = "ble-obd")]
+use dashboard_pico2::ble::runtime::Liveness;
 #[cfg(feature = "ble-obd")]
 use dashboard_pico2::health::reset::RecoveryCause;
 use dashboard_pico2::health::{MaintenanceTicket, Progress, ProgressMonitor};
@@ -10,6 +13,7 @@ use embassy_time::{Instant, Timer};
 
 use super::COMPLETED_FRAMES;
 use crate::drivers::watchdog::RecoveryWatchdog;
+use crate::tasks;
 
 // These are independent liveness counters, not a coherent sensor snapshot or
 // buffer-ownership protocol. Wrap is allowed; the monitor tests for change.
@@ -48,17 +52,28 @@ static REQUEST: Channel<CriticalSectionRawMutex, Request, 1> = Channel::new();
 static REPLY: Channel<CriticalSectionRawMutex, Reply, 1> = Channel::new();
 
 /// Returns the sole maintenance ticket after the supervisor admits the request.
-/// Panics on overlapping requests or a mismatched reply. Do not cancel the wait:
-/// an unconsumed grant leaves feeding suspended until hardware recovery.
+///
+/// Panics on overlapping requests or a mismatched reply. Do not cancel the wait: an unconsumed grant
+/// leaves feeding suspended until hardware recovery.
+///
+/// # Panics
+/// Overlapping requests or a mismatched reply violate the sole-client protocol.
 pub(crate) async fn begin_maintenance() -> MaintenanceTicket {
     assert!(REQUEST.try_send(Request::Begin).is_ok(), "overlapping watchdog request");
     let Reply::Begun(ticket) = REPLY.receive().await else {
-        panic!("wrong watchdog reply")
+        // CLIPPY-LOCAL D041 — The watchdog reply must match the outstanding request.
+        #[expect(clippy::panic, reason = "An unmatched grant cannot become a fresh watchdog ticket.")]
+        {
+            panic!("wrong watchdog reply")
+        }
     };
     ticket
 }
 /// Moves `ticket` back to the supervisor and waits until it validates completion.
 /// Panics on concurrent requests or a mismatched reply; do not cancel this exchange.
+///
+/// # Panics
+/// An overlapping request or a reply other than Ended violates the sole-client protocol.
 pub(crate) async fn end_maintenance(ticket: MaintenanceTicket) {
     assert!(
         REQUEST.try_send(Request::End(ticket)).is_ok(),
@@ -76,19 +91,23 @@ fn progress() -> Progress {
         input: INPUT_PROGRESS.load(Ordering::Relaxed),
         completed: COMPLETED_FRAMES.load(Ordering::Relaxed),
         display_pending: DISPLAY_PENDING.load(Ordering::Relaxed),
-        submitted: crate::tasks::BUFFER_SWAPS.load(Ordering::Relaxed),
+        submitted: tasks::BUFFER_SWAPS.load(Ordering::Relaxed),
     }
 }
 
 #[embassy_executor::task]
 /// Owns `watchdog` indefinitely and checks progress every 50 ms of executor time.
-/// A latched fault records retained evidence and stops feeding without releasing
-/// other owners. Maintenance gets one entry feed and no feed until validated end.
-/// Hardware reset still depends on the reference clock; this task never returns.
-pub(crate) async fn recovery_task(mut watchdog: RecoveryWatchdog) {
+///
+/// A latched fault records retained evidence and stops feeding without releasing other owners.
+/// Maintenance gets one entry feed and no feed until validated end. Hardware reset still depends on the
+/// reference clock; this task never returns.
+///
+/// # Panics
+/// A pending unconsumed reply prevents handing a ticket back to the sole maintenance client.
+pub(crate) async fn recovery_task(mut watchdog: RecoveryWatchdog) -> ! {
     let mut monitor = ProgressMonitor::new(Instant::now().as_millis(), progress());
     #[cfg(feature = "ble-obd")]
-    let mut radio = dashboard_pico2::ble::runtime::Liveness::new(Instant::now().as_millis());
+    let mut radio = Liveness::new(Instant::now().as_millis());
     loop {
         let now = Instant::now().as_millis();
         let current = progress();
@@ -106,7 +125,7 @@ pub(crate) async fn recovery_task(mut watchdog: RecoveryWatchdog) {
                 RecoveryCause::RadioStalled
             });
             crate::log_fault!("BLE owner failed or stalled; watchdog recovery");
-            core::future::pending::<()>().await;
+            future::pending::<()>().await;
         }
         let result = monitor.observe(now, current).and_then(|()| {
             match REQUEST.try_receive() {
@@ -134,7 +153,7 @@ pub(crate) async fn recovery_task(mut watchdog: RecoveryWatchdog) {
             // Retain all owners and stop feeding. The watchdog is configured to
             // reset both cores and peripherals without executor/IRQ progress.
             // This still depends on clk_ref and needs physical fault injection.
-            core::future::pending::<()>().await;
+            future::pending::<()>().await;
         }
         if monitor.feeding_allowed() {
             watchdog.feed();

@@ -38,6 +38,11 @@ use crate::radio::{
 use crate::session::inspect_with_events;
 use crate::standard_cleanup::finish_cleanup;
 
+// CLIPPY-LOCAL P019 — The probe keeps connection ownership through cleanup.
+#[expect(
+    clippy::future_not_send,
+    reason = "Disconnect cleanup retains the core0 host with RefCell metrics"
+)]
 /// Waits up to five seconds for `stack` connections to become idle, publishes
 /// terminal evidence for `revision` from optional `connection`, then clears
 /// `active_inspection`.
@@ -73,6 +78,11 @@ async fn cleanup(
     }
 }
 
+// CLIPPY-LOCAL P020 — The probe keeps connection ownership through cleanup.
+#[expect(
+    clippy::future_not_send,
+    reason = "Peer inspection borrows the core0 central and its local host"
+)]
 /// Connects `central` only to selected `peer` for `request` on `stack`, with
 /// `active_inspection` retained until acknowledged cleanup.
 ///
@@ -98,7 +108,7 @@ pub(crate) async fn inspect_peer(
     };
     // The pinned connect operation has been dropped before cleanup can wait.
     let Either::Second(attempt) = connected else {
-        defmt::info!("probe.radio stage=connect-canceled revision={}", request.revision);
+        probe_log!(info, "probe.radio stage=connect-canceled revision={}", request.revision);
         cleanup(stack, request.revision, None, active_inspection).await;
         return;
     };
@@ -206,7 +216,7 @@ async fn publish_outcome(
 ) {
     let error = match outcome {
         None => {
-            defmt::info!("probe.radio stage=inspect-canceled revision={}", revision);
+            probe_log!(info, "probe.radio stage=inspect-canceled revision={}", revision);
             return;
         }
         Some(Err((_, error))) => error,
@@ -222,6 +232,11 @@ async fn publish_outcome(
     state(revision, RadioPhase::Paused, error).await;
 }
 
+// CLIPPY-LOCAL P021 — The probe keeps connection ownership through cleanup.
+#[expect(
+    clippy::future_not_send,
+    reason = "Inventory retains the core0 stack and its local host state"
+)]
 /// Starts a GATT client on `stack`/`connection` while connection events remain
 /// polled, then enumerates under `revision`.
 ///

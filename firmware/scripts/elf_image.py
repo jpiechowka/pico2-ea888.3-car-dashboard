@@ -194,7 +194,9 @@ class ElfImage:
                 if alignment > 1:
                     require(offset % alignment == virtual % alignment, "ELF load congruence")
 
-    def function_bytes(self, name: str) -> bytes:
+    # Detached images bind these same readers to immutable copies of the metadata.
+    def function_bytes(self: InspectableImage, name: str) -> bytes:
+        """Return the named function's bytes after checking its file-backed extent."""
         value, size, index = self.functions[name]
         section = self.sections[index]
         address = value & ~1
@@ -206,6 +208,7 @@ class ElfImage:
         require(len(result) == size)
         return result
 
-    def section_bytes(self, name: str) -> bytes:
+    def section_bytes(self: InspectableImage, name: str) -> bytes:
+        """Return the named section's slice from this image's original or detached bytes."""
         section = self.named[name]
         return self.data[section[4] : section[4] + section[5]]

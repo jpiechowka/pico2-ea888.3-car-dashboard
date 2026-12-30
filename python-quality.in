@@ -1,4 +1,4 @@
 # Quality tools and the gallery's typed image dependency. Other scripts use stdlib.
-ruff==0.17.1
-mypy==2.4.0
+ruff==0.17.8
+mypy==2.5.0
 pillow==13.0.0

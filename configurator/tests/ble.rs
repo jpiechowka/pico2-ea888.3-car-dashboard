@@ -12,195 +12,226 @@
 #![doc(test(attr(deny(warnings))))]
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! BLE editor admission and synthetic adapter-parser regressions; no radio or ECU traffic.
+/// Shared failure diagnostics for checked fixture operations and comparisons.
+#[cfg(test)]
+#[path = "../../crates/dashboard-config/tests/support/checks.rs"]
+pub mod fixture_checks;
 
-use dashboard_configurator::ble::*;
-use dashboard_configurator::config::*;
-use dashboard_configurator::editor::*;
-use dashboard_configurator::field_registry::*;
+#[cfg(test)]
+mod tests {
+    //! BLE editor admission and synthetic adapter-parser regressions; no radio or ECU traffic.
+    use dashboard_config_tools::project::{ExportMode, Project};
+    use dashboard_configurator::ble::*;
+    use dashboard_configurator::ble_simulator::BleSimulator;
+    use dashboard_configurator::config::*;
+    use dashboard_configurator::editor::*;
+    use dashboard_configurator::field_registry::*;
 
-#[test]
-/// Only six colon-separated hexadecimal octets parse, with uppercase display and no whitespace/sign substitutions.
-fn address_is_strict_display_order() {
-    let address = [0xC1, 2, 3, 4, 5, 6];
-    assert_eq!(parse_address("c1:02:03:04:05:06"), Some(address));
-    assert_eq!(format_address(address), "C1:02:03:04:05:06");
-    for bad in [
-        "",
-        "C1:02:03:04:05",
-        "C1-02-03-04-05-06",
-        " C1:02:03:04:05:06",
-        "ZZ:02:03:04:05:06",
-        "é:02:03:04:05:06",
-        "+1:02:03:04:05:06",
-    ] {
-        assert_eq!(parse_address(bad), None);
+    use super::fixture_checks::{Checked as _, check, check_eq};
+
+    #[test]
+    /// Only six colon-separated hexadecimal octets parse, with uppercase display and no whitespace/sign substitutions.
+    ///
+    /// # Errors
+    /// Returns the first fixture error or mismatch with the expected observations.
+    fn address_is_strict_display_order() -> Result<(), String> {
+        let address = [0xC1, 2, 3, 4, 5, 6];
+        check_eq!(parse_address("c1:02:03:04:05:06"), Some(address));
+        check_eq!(format_address(address), "C1:02:03:04:05:06");
+        for bad in [
+            "",
+            "C1:02:03:04:05",
+            "C1-02-03-04-05-06",
+            " C1:02:03:04:05:06",
+            "ZZ:02:03:04:05:06",
+            "\u{e9}:02:03:04:05:06",
+            "+1:02:03:04:05:06",
+        ] {
+            check_eq!(parse_address(bad), None);
+        }
+
+        Ok(())
     }
-}
-#[test]
-/// Enabling without a valid peer retains an invalid draft; address repair admits one undoable configuration.
-///
-/// # Errors
-/// Returns a default configuration or editor identity error during fixture setup.
-fn rejected_enable_is_repairable_and_one_undo_transaction() -> Result<(), EditorError> {
-    let mut editor = Editor::try_default()?;
-    let original = editor.export_binary().unwrap();
-    let mut ble = editor.preview().config().ble;
-    ble.enabled = true;
-    assert!(editor.apply(Edit::SetBle(ble)).is_err());
-    assert!(editor.has_invalid_draft());
-    assert!(editor.export_binary().is_err());
-    assert!(!editor.preview().config().ble.enabled);
-    assert!(editor.editing_config().ble.enabled);
-    let targets = Registry::error_targets(&editor);
-    assert!(
-        targets
-            .iter()
-            .any(|t| t.path == "/ble/peer/address" && t.field.is_some())
-    );
-    assert_eq!(
-        editor.set_raw(
-            editor.field_token(),
-            RawField::Ble(BleField::Address),
-            "C1:02:03:04:05:06".into(),
-        ),
-        Ok(editor.revision())
-    );
-    assert!(!editor.has_invalid_draft());
-    assert!(editor.preview().config().ble.enabled);
-    let accepted = editor.export_binary().unwrap();
-    assert_ne!(original, accepted);
-    assert_eq!(editor.undo(), Ok(editor.revision()));
-    assert_eq!(editor.export_binary().unwrap(), original);
-    assert_eq!(editor.redo(), Ok(editor.revision()));
-    assert_eq!(editor.export_binary().unwrap(), accepted);
-    Ok(())
-}
-#[test]
-/// Repairing a peer or disabling BLE cannot silently discard a separate invalid timing draft.
-///
-/// # Errors
-/// Returns a default configuration or editor identity error during fixture setup.
-fn malformed_peer_and_timing_survive_other_repairs_and_disable() -> Result<(), EditorError> {
-    let mut e = Editor::try_default()?;
-    let initial = e.accepted_config_key();
-    assert_eq!(
-        e.set_raw(e.field_token(), RawField::Ble(BleField::Address), "bad".into()),
-        Ok(e.revision())
-    );
-    assert_eq!(
-        e.set_raw(e.field_token(), RawField::Ble(BleField::PollGap), "999".into()),
-        Ok(e.revision())
-    );
-    assert_eq!(
-        e.set_raw(
-            e.field_token(),
-            RawField::Ble(BleField::Address),
-            "C1:02:03:04:05:06".into(),
-        ),
-        Ok(e.revision())
-    );
-    assert!(e.has_invalid_draft());
-    assert_eq!(e.accepted_config_key(), initial);
-    assert!(e.apply(Edit::SetBle(BleSettings::DEFAULT)).is_err());
-    assert!(e.has_invalid_draft());
-    assert_eq!(
-        e.set_raw(e.field_token(), RawField::Ble(BleField::PollGap), "10".into()),
-        Ok(e.revision())
-    );
-    assert!(!e.has_invalid_draft());
-    assert_eq!(e.preview().config().ble.poll_gap_ms, 10);
-    Ok(())
-}
-#[test]
-/// BLE fields are registry-searchable and complete projects preserve profile, peer address/type and settings.
-///
-/// # Errors
-/// Returns a default configuration or editor identity error during fixture setup.
-fn ble_fields_are_searchable_and_project_round_trip_preserves_selection() -> Result<(), EditorError> {
-    let mut e = Editor::try_default()?;
-    let ble = BleSettings {
-        enabled: true,
-        profile: BleProfile::ObdLinkCx,
-        peer: BlePeer {
-            address: [0xC1, 2, 3, 4, 5, 6],
-            kind: BleAddressKind::RandomStatic,
-        },
-        ..BleSettings::DEFAULT
-    };
-    assert_eq!(e.apply(Edit::SetBle(ble)), Ok(e.revision()));
-    assert!(Registry::search(&e, "BLE").unwrap().results.len() >= 4);
-    let project = e.accepted_project().unwrap();
-    let bytes = project
-        .encode(dashboard_config_tools::project::ExportMode::Complete)
-        .unwrap();
-    let decoded = dashboard_config_tools::project::Project::decode(&bytes).unwrap();
-    assert_eq!(decode(decoded.dashboard_bytes()).unwrap().config().ble, ble);
-    Ok(())
-}
-
-/// Returns a synthetic enabled simulator for `profile` with a fixed random-static peer; creates no radio connection.
-fn simulator(profile: BleProfile) -> dashboard_configurator::ble_simulator::BleSimulator {
-    dashboard_configurator::ble_simulator::BleSimulator::new(BleSettings {
-        enabled: true,
-        profile,
-        peer: BlePeer {
-            address: [0xC1, 2, 3, 4, 5, 6],
-            kind: BleAddressKind::RandomStatic,
-        },
-        ..BleSettings::DEFAULT
-    })
-}
-#[test]
-/// MC+/CX reach adapter-ready while TestPeer is synthetic-ready; fragmented replies share the parser and latency
-/// accounting.
-fn simulator_uses_profile_gate_and_fragmented_shared_parser() {
-    use dashboard_core::ble::link::LinkState;
-    for (profile, state) in [
-        (BleProfile::VlinkerMcPlus, LinkState::AdapterReady),
-        (BleProfile::ObdLinkCx, LinkState::AdapterReady),
-        (BleProfile::TestPeer, LinkState::SyntheticReady),
-    ] {
-        let mut sim = simulator(profile);
-        sim.connect().unwrap();
-        assert_eq!(sim.snapshot().state, state);
-        assert_eq!(sim.snapshot().completed_transactions, 13);
-        sim.begin_reply().unwrap();
-        assert!(sim.busy());
-        sim.complete_fragmented().unwrap();
-        assert!(!sim.busy());
-        assert_eq!(sim.snapshot().completed_transactions, 14);
-        assert_eq!(sim.snapshot().last_latency_ms, Some(3));
+    #[test]
+    /// Enabling without a valid peer retains an invalid draft; address repair admits one undoable configuration.
+    ///
+    /// # Errors
+    /// Returns the first editor operation failure or mismatch with the expected state.
+    fn rejected_enable_is_repairable_and_one_undo_transaction() -> Result<(), String> {
+        let mut editor = Editor::try_default().checked()?;
+        let original = editor.export_binary().checked()?;
+        let mut ble = editor.preview().config().ble;
+        ble.enabled = true;
+        check!(editor.apply(Edit::SetBle(ble)).is_err());
+        check!(editor.has_invalid_draft());
+        check!(editor.export_binary().is_err());
+        check!(!editor.preview().config().ble.enabled);
+        check!(editor.editing_config().ble.enabled);
+        let targets = Registry::error_targets(&editor);
+        check!(
+            targets
+                .iter()
+                .any(|target| target.path == "/ble/peer/address" && target.field.is_some())
+        );
+        check_eq!(
+            editor.set_raw(
+                editor.field_token(),
+                RawField::Ble(BleField::Address),
+                "C1:02:03:04:05:06".into(),
+            ),
+            Ok(editor.revision())
+        );
+        check!(!editor.has_invalid_draft());
+        check!(editor.preview().config().ble.enabled);
+        let accepted = editor.export_binary().checked()?;
+        check!(original != accepted);
+        check_eq!(editor.undo(), Ok(editor.revision()));
+        check_eq!(editor.export_binary().checked()?, original);
+        check_eq!(editor.redo(), Ok(editor.revision()));
+        check_eq!(editor.export_binary().checked()?, accepted);
+        Ok(())
     }
-}
-#[test]
-/// Notification loss/timeout disconnect and retire streams; old epochs cannot finish a newly active transaction.
-fn simulator_faults_retire_stream_and_old_epochs_cannot_complete_new_work() {
-    use dashboard_core::ble::session::Error;
-    let mut sim = simulator(BleProfile::TestPeer);
-    sim.connect().unwrap();
-    sim.begin_reply().unwrap();
-    assert_eq!(sim.lose_notification(), Err(Error::NotificationLoss));
-    assert!(!sim.connected());
-    assert!(!sim.busy());
-    assert_eq!(sim.snapshot().last_latency_ms, None);
-    sim.connect().unwrap();
-    assert_eq!(sim.snapshot().epoch, 2);
-    sim.begin_reply().unwrap();
-    assert_eq!(sim.stale_reply(), Err(Error::Epoch));
-    assert!(sim.busy());
-    sim.complete_fragmented().unwrap();
-    sim.begin_reply().unwrap();
-    assert_eq!(sim.expire_reply(), Err(Error::Timeout));
-    assert!(!sim.connected());
-    sim.connect().unwrap();
-    sim.disconnect();
-    assert!(!sim.connected());
-}
-#[test]
-/// Disabled default settings deny synthetic connection without incrementing completed transactions.
-fn simulator_disabled_default_never_starts_a_session() {
-    let mut sim = dashboard_configurator::ble_simulator::BleSimulator::new(BleSettings::DEFAULT);
-    assert!(sim.connect().is_err());
-    assert_eq!(sim.snapshot().completed_transactions, 0);
-    assert!(!sim.connected());
+    #[test]
+    /// Repairing a peer or disabling BLE cannot silently discard a separate invalid timing draft.
+    ///
+    /// # Errors
+    /// Returns the first editor operation failure or mismatch with the expected state.
+    fn malformed_peer_and_timing_survive_other_repairs_and_disable() -> Result<(), String> {
+        let mut editor = Editor::try_default().checked()?;
+        let initial = editor.accepted_config_key();
+        check_eq!(
+            editor.set_raw(editor.field_token(), RawField::Ble(BleField::Address), "bad".into()),
+            Ok(editor.revision())
+        );
+        check_eq!(
+            editor.set_raw(editor.field_token(), RawField::Ble(BleField::PollGap), "999".into()),
+            Ok(editor.revision())
+        );
+        check_eq!(
+            editor.set_raw(
+                editor.field_token(),
+                RawField::Ble(BleField::Address),
+                "C1:02:03:04:05:06".into(),
+            ),
+            Ok(editor.revision())
+        );
+        check!(editor.has_invalid_draft());
+        check_eq!(editor.accepted_config_key(), initial);
+        check!(editor.apply(Edit::SetBle(BleSettings::DEFAULT)).is_err());
+        check!(editor.has_invalid_draft());
+        check_eq!(
+            editor.set_raw(editor.field_token(), RawField::Ble(BleField::PollGap), "10".into()),
+            Ok(editor.revision())
+        );
+        check!(!editor.has_invalid_draft());
+        check_eq!(editor.preview().config().ble.poll_gap_ms, 10);
+        Ok(())
+    }
+    #[test]
+    /// BLE fields are registry-searchable and complete projects preserve profile, peer address/type and settings.
+    ///
+    /// # Errors
+    /// Returns the first editor operation failure or mismatch with the expected state.
+    fn ble_fields_are_searchable_and_project_round_trip_preserves_selection() -> Result<(), String> {
+        let mut editor = Editor::try_default().checked()?;
+        let ble = BleSettings {
+            enabled: true,
+            profile: BleProfile::ObdLinkCx,
+            peer: BlePeer {
+                address: [0xC1, 2, 3, 4, 5, 6],
+                kind: BleAddressKind::RandomStatic,
+            },
+            ..BleSettings::DEFAULT
+        };
+        check_eq!(editor.apply(Edit::SetBle(ble)), Ok(editor.revision()));
+        check!(Registry::search(&editor, "BLE").checked()?.results.len() >= 4);
+        let project = editor.accepted_project().checked()?;
+        let bytes = project.encode(ExportMode::Complete).checked()?;
+        let decoded = Project::decode(&bytes).checked()?;
+        check_eq!(decode(decoded.dashboard_bytes()).checked()?.config().ble, ble);
+        Ok(())
+    }
+
+    /// Returns a synthetic enabled simulator for `profile` with a fixed random-static peer; creates no radio
+    /// connection.
+    fn simulator(profile: BleProfile) -> BleSimulator {
+        BleSimulator::new(BleSettings {
+            enabled: true,
+            profile,
+            peer: BlePeer {
+                address: [0xC1, 2, 3, 4, 5, 6],
+                kind: BleAddressKind::RandomStatic,
+            },
+            ..BleSettings::DEFAULT
+        })
+    }
+    #[test]
+    /// MC+/CX reach adapter-ready while `TestPeer` is synthetic-ready; fragmented replies share the parser and latency
+    /// accounting.
+    ///
+    /// # Errors
+    /// Returns the first fixture error or mismatch with the expected observations.
+    fn simulator_uses_profile_gate_and_fragmented_shared_parser() -> Result<(), String> {
+        use dashboard_core::ble::link::LinkState;
+        for (profile, state) in [
+            (BleProfile::VlinkerMcPlus, LinkState::AdapterReady),
+            (BleProfile::ObdLinkCx, LinkState::AdapterReady),
+            (BleProfile::TestPeer, LinkState::SyntheticReady),
+        ] {
+            let mut sim = simulator(profile);
+            sim.connect().checked()?;
+            check_eq!(sim.snapshot().state, state);
+            check_eq!(sim.snapshot().completed_transactions, 13);
+            sim.begin_reply().checked()?;
+            check!(sim.busy());
+            sim.complete_fragmented().checked()?;
+            check!(!sim.busy());
+            check_eq!(sim.snapshot().completed_transactions, 14);
+            check_eq!(sim.snapshot().last_latency_ms, Some(3));
+        }
+
+        Ok(())
+    }
+    #[test]
+    /// Notification loss/timeout disconnect and retire streams; old epochs cannot finish a newly active transaction.
+    ///
+    /// # Errors
+    /// Returns the first fixture error or mismatch with the expected observations.
+    fn simulator_faults_retire_stream_and_old_epochs_cannot_complete_new_work() -> Result<(), String> {
+        use dashboard_core::ble::session::Error;
+        let mut sim = simulator(BleProfile::TestPeer);
+        sim.connect().checked()?;
+        sim.begin_reply().checked()?;
+        check_eq!(sim.lose_notification(), Err(Error::NotificationLoss));
+        check!(!sim.connected());
+        check!(!sim.busy());
+        check_eq!(sim.snapshot().last_latency_ms, None);
+        sim.connect().checked()?;
+        check_eq!(sim.snapshot().epoch, 2);
+        sim.begin_reply().checked()?;
+        check_eq!(sim.stale_reply(), Err(Error::Epoch));
+        check!(sim.busy());
+        sim.complete_fragmented().checked()?;
+        sim.begin_reply().checked()?;
+        check_eq!(sim.expire_reply(), Err(Error::Timeout));
+        check!(!sim.connected());
+        sim.connect().checked()?;
+        sim.disconnect();
+        check!(!sim.connected());
+
+        Ok(())
+    }
+    #[test]
+    /// Disabled default settings deny synthetic connection without incrementing completed transactions.
+    ///
+    /// # Errors
+    /// Returns the first fixture error or mismatch with the expected observations.
+    fn simulator_disabled_default_never_starts_a_session() -> Result<(), String> {
+        let mut sim = BleSimulator::new(BleSettings::DEFAULT);
+        check!(sim.connect().is_err());
+        check_eq!(sim.snapshot().completed_transactions, 0);
+        check!(!sim.connected());
+
+        Ok(())
+    }
 }

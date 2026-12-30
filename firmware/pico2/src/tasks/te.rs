@@ -18,9 +18,9 @@ pub(crate) static TE_OBSERVATIONS: Mutex<CriticalSectionRawMutex, RefCell<TeObse
 pub(crate) fn mark_maintenance_gap() { TE_OBSERVATIONS.lock(|edges| edges.borrow_mut().mark_gap()); }
 
 #[embassy_executor::task]
-/// Owns `pin` on core0 indefinitely, awaiting rising edges and recording wake-time
-/// microseconds. Never cancel/switch the live waiter to manufacture an interval.
-pub(crate) async fn observe_te(mut pin: Input<'static>) {
+/// Owns `pin` on core0 and never returns. Records rising-edge wake times in microseconds.
+/// Never cancel or switch the live waiter to manufacture an interval.
+pub(crate) async fn observe_te(mut pin: Input<'static>) -> ! {
     loop {
         // Keep one core0 waiter; the reviewed HAL disarms its originating IRQ
         // bank on Drop. This observer never cancels or switches trigger type.
@@ -41,11 +41,11 @@ pub(crate) async fn observe_te(mut pin: Input<'static>) {
 /// Snapshot before logging so RTT cannot extend the ring's critical section.
 pub(crate) fn log_status() {
     let now = Instant::now().as_micros();
-    let (interval, age) = TE_OBSERVATIONS.lock(|edges| {
-        let edges = edges.borrow();
-        (edges.latest_interval_us(), edges.age_us(now))
+    let timing = TE_OBSERVATIONS.lock(|edges| {
+        let history = edges.borrow();
+        (history.latest_interval_us(), history.age_us(now))
     });
-    match (interval, age) {
+    match timing {
         (Some(interval), Some(age)) => crate::log_info!("TE obs={}us age={}us", interval, age),
         _ => crate::log_info!("TE: waiting for two observations"),
     }

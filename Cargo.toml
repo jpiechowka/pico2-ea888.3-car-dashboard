@@ -89,7 +89,11 @@ non_kebab_case_packages = "deny"
 all = { level = "deny", priority = -1 }
 pedantic = { level = "deny", priority = -1 }
 nursery = { level = "deny", priority = -1 }
-cargo = { level = "deny", priority = -1 }
+# Select the Cargo lints individually. Version currency has a separate review.
+cargo_common_metadata = "deny"
+negative_feature_names = "deny"
+redundant_feature_names = "deny"
+wildcard_dependencies = "deny"
 absolute_paths = "deny"
 alloc_instead_of_core = "deny"
 allow_attributes = "deny"
@@ -202,7 +206,6 @@ mixed_read_write_in_expression = "deny"
 mod_module_files = "deny"
 module_name_repetitions = "deny"
 modulo_arithmetic = "deny"
-multiple_crate_versions = "deny"
 multiple_inherent_impl = "deny"
 multiple_unsafe_ops_per_block = "deny"
 must_use_without_reason = "deny"

@@ -3,13 +3,13 @@
 **Acceptance is blocked.** This offline migration started from
 `c1a546d5de90587d35e45785bd261b241568a4eb`. Do not use its build output
 for a flash. No hardware runs, adapter operations, ECU commands or slot writes
-formed part of the migration. See the [latest Windows results](#windows-root-and-image-recheck)
+formed part of the migration. See the [latest Windows results](#parallel-ci-and-dependency-recheck)
 for the current scope and remaining failures.
 
 ## Reproduce the checks
 
 1. Follow the [root setup](../../README.md#firmware-build-and-validation)
-   on a native Windows x64 MSVC host. Run `python host/scripts/verify_rust.py`
+   on a native Windows x64 MSVC host. For release verification run `python host/scripts/verify_rust.py`
    from the root. The [standing rules](../../AGENTS.md) were committed first,
    in `440152b0`. The [policy](../../LINT_POLICY.md) and
    [inventory](rust-lint-inventory.json) define the required levels, incompatibilities,
@@ -1092,3 +1092,96 @@ physical stack high-water, power or timing. Recheck every new image.
 Run `python host/scripts/verify_rust.py` from the repository root for full
 verification. Release acceptance remains blocked. No exemption, resource
 ceiling change or workflow change was introduced in this pass.
+
+## Parallel CI and dependency recheck
+
+30 December 2026. This section supersedes earlier dependency and push-check
+instructions. It records Windows tests and cross-builds, without hardware access.
+
+### Where the time went
+
+The [previous master run](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/actions/runs/52334634097)
+spent 21,612 seconds in the Windows verification job before cancellation,
+including setup. The longest other job lasted 294 seconds. The verifier
+reported 4,450 of 49,516 steps. The dashboard alone accounts for
+2,560 feature selections × two profiles × nine commands = 46,080.
+These are inner commands on the runner. They include independent compiler,
+link, rustdoc and expanded-example invocations. Adjacent log timestamps
+attribute roughly four hours of the partial run to generated API documentation
+and example checks, seven minutes to ordinary doctests and ten minutes to
+Clippy. These are elapsed-time estimates, with shared dependencies and
+process startup included. They do not measure the cost of individual lints.
+
+### Workflow and proof boundaries
+
+- Pushes and PRs use `verify_rust.py --quick`. The six selected jobs cover
+  all five formats and shared workspace Clippy. Policy continuity, inventory,
+  suppression audit, control tests, compiler probes and the ABI check remain.
+  Independent [CI jobs](../../.github/workflows/ci.yml) cover the other native
+  and target Clippy selections, documentation, tests, browser, interpreters,
+  Miri, drivers, artifact checks and image profiles. A failure in a matrix
+  member leaves the other members running. Only superseded PR runs auto-cancel.
+- A [published release](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#release)
+  or manual dispatch selects all 31 prerequisites. A publish event verifies
+  an existing release. Dispatch on the candidate before publishing if
+  pre-publication evidence is needed. The workflow never publishes a release.
+- [Partitioning](../../host/scripts/rust_release.py) schedules 49,515 steps
+  exactly once across 128 shards of 383–390 commands, preserving all 48
+  native/cross example relationships. The final job checks the exact file set,
+  commit, attempt, plan and toolchain, rereads result records and compressed
+  original example reports, then runs the final Markdown harness. Rerun all
+  jobs together following a failed attempt. Runner concurrency, queue time
+  and [hosted job limits](https://docs.github.com/en/actions/reference/limits)
+  still apply. The plan was checked locally, including 101 archived job
+  results and 16 receipt tests. A partial Markdown corpus was rejected.
+  No complete distributed release run is claimed.
+- The [lint policy](../../LINT_POLICY.md) keeps the current owner-approved
+  Clippy selection. The site registry covers 52 dashboard, 40 probe and
+  383 browser sites. In a separate Wasm replay without those browser
+  expectations, all 1,120 diagnostics mapped to reviewed sites, including
+  830 generated HTML paths. Multiple generated tokens can share one source
+  expression. Compiler enforcement and the source guard remain separate.
+  Firmware review covered the actual executor contexts, hardware ownership,
+  fixed resources and logging enabled, disabled and filtered by module.
+- A policy-changing push is expected to fail the preceding-revision check.
+  Review the protected changes separately. Keep the check active on the
+  next revision and verify that it accepts the unchanged controls.
+
+### Windows results and limitations
+
+[Dependency review](../dependencies/upgrade-2026-12-30.md) covers the active
+locks, historical vendor locks, CLI tools and Python. The source visitor now
+recognizes restricted trait syntax preserved as opaque tokens by Syn 3.
+The helper tests exercise the same observer as the five snapshot examples,
+including source tampering. Browser conversion checks bound input before
+copying and propagate serialization failures. Late worker callbacks require
+the current import token, even when the editor stamp is unchanged.
+
+- Native all-feature root 2,747 passes, host 949 in each outline and 152
+  benchmark smokes, Studio 1,243, helper 154 plus 73 doctests. Strict Clippy
+  passed on the checked native paths and both Wasm feature selections.
+  All twelve optimized browser groups passed in Edge at 1440×1000 and
+  760×1000. Ruff, formatting and strict Mypy passed for 190 Python files
+  on Windows 3.11 and 3.15. One short-path test skipped without an 8.3 alias.
+- The [dashboard runtime](../../firmware/pico2/src/runtime.rs) separates
+  setup, presentation, handoff and completion from the local task loop.
+  The checker accounts for outlined frames, formatter placement, separate
+  synchronization owners and exact logging records. All 14 normal dashboard
+  release selections passed Windows image and RAM lockout checks alongside
+  1,706 rejection cases. The smallest measured static headroom was 66,632
+  bytes against 65,536 required. The traced wired constructor had 384 bytes
+  above its required reserve. These checks used shared compilation outputs
+  and a reviewed checker update. They do not authorize a flash.
+- The six stock/280 utility ELFs and the standard probe with collector features
+  all passed layout checks including the reserved 98,304 bytes. Non-radio
+  frame totals for standard, identity, collector and mixed standard were
+  12,076, 11,284, 11,716 and 12,196 bytes respectively, against 12,288.
+  These are linked frame sums. Physical stack use and actual capture survival
+  on the device require separate evidence.
+- **Release remains blocked.** One debug BLE ELF measured 36,513,976 bytes
+  against a 33,554,432-byte input bound. Removing debug data in an exploratory
+  copy still left ambiguous function symbols. Neither the reader nor profile
+  was relaxed. Same-name Cargo documentation collisions remain visible,
+  including the configurator binary on Wasm. Hidden projection methods,
+  expanded examples and private execution receipts still need full release
+  verification. Ordinary CI cannot certify all feature combinations.

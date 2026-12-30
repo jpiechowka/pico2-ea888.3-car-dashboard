@@ -12,6 +12,9 @@
 #![doc(test(attr(deny(warnings))))]
 #![deny(unsafe_code, unused_crate_dependencies)]
 //! Probe-only linker reservation and optional immutable source-identity generation.
+#[path = "../pico2/defmt_checks.rs"]
+pub mod defmt_checks;
+
 use core::str;
 use std::env::{self, VarError};
 use std::fs;
@@ -33,6 +36,11 @@ fn main() -> io::Result<()> {
         return Err(Error::new(ErrorKind::InvalidInput, "invalid OUT_DIR"));
     }
     let out = PathBuf::from(&path);
+    defmt_checks::configure(
+        io::stdout(),
+        &["ble_probe", "ngm_identity", "ngm_collector"],
+        &env::var("DEFMT_LOG").unwrap_or_default(),
+    )?;
     let digest = source_digest(env::var("BLE_PROBE_SOURCE_DIGEST"))?;
     let bytes = digest.unwrap_or_default();
     fs::write(out.join("memory.x"), include_bytes!("memory.x"))?;

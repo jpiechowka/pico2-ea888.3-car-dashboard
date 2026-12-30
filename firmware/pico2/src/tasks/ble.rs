@@ -1,7 +1,17 @@
 //! Core0 owns radio DMA, HCI and GATT. Only bounded status leaves this task.
+use core::convert::Infallible;
+use core::future;
+
+use cyw43::bluetooth;
+use dashboard_pico2::ble::session::Error;
+use dashboard_pico2::ble::{link, runtime};
+use dashboard_pico2::maintenance;
+use embassy_rp::clocks;
+
+use crate::profiling;
 #[path = "ble_error.rs"]
 /// Compact host-runner error formatting preserving HCI/decode distinctions.
-mod ble_error;
+pub mod runner_error;
 
 use core::cell::Cell;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -62,7 +72,7 @@ pub(crate) struct Resources {
 }
 
 /// Returns one coherent link snapshot without accessing hardware or sensor samples.
-pub(crate) fn snapshot() -> LinkSnapshot { STATUS.lock(Cell::get) }
+pub(crate) fn snapshot() -> LinkSnapshot { STATUS.lock(|cell| cell.get()) }
 
 /// Updates `state` and optional `fault` coherently, clearing latency on faults.
 /// Logs only changed state/fault pairs after releasing the lock; keeps epoch and
@@ -83,20 +93,15 @@ fn publish(
         changed.then_some(next.epoch)
     });
     if let Some(epoch) = changed {
-        dashboard_pico2::ble::link::log_transition(
-            &crate::profiling::LOGS,
-            Instant::now().as_millis(),
-            state,
-            fault,
-            epoch,
-        );
+        link::log_transition(&profiling::LOGS, Instant::now().as_millis(), state, fault, epoch);
     }
 }
 
 /// Called only after CYW PIO commands returned, or before radio initialization.
-/// GPIO25 is SIO-controlled CS. PIO owns GPIO24/29, never a flash DMA channel.
-/// Returns whether CS is high and DMA1 idle with its expected self-chain setting
-/// after startup; caller must already be at a completed bus boundary.
+///
+/// GPIO25 is SIO-controlled CS. PIO owns GPIO24/29, never a flash DMA channel. Returns whether CS is
+/// high and DMA1 idle with its expected self-chain setting after startup; caller must already be at a
+/// completed bus boundary.
 pub(crate) fn bus_idle() -> bool {
     pac::SIO.gpio_out(0).value().read() & (1 << 25) != 0
         && !pac::DMA.ch(1).ctrl_trig().read().busy()
@@ -104,21 +109,30 @@ pub(crate) fn bus_idle() -> bool {
 }
 
 /// Publishes radio progress, then parks/resumes the latest maintenance request.
-/// `last_resume` suppresses repeats; each new request advances the checked park
-/// generation before acknowledgement, invalidating live sessions even on rejected
-/// saves. Never cancel here; exhaustion panics and IRQs stay available while parked.
+///
+/// `last_resume` suppresses repeats; each new request advances the checked park generation before
+/// acknowledgement, invalidating live sessions even on rejected saves. Never cancel here; exhaustion
+/// panics and IRQs stay available while parked.
+///
+/// # Panics
+/// An exhausted park generation cannot safely invalidate another session.
 async fn boundary(last_resume: &mut Option<Request>) {
     super::advance_owned(&PROGRESS);
     let Some(current) = super::maintenance::command() else {
         return;
     };
     let request = match current {
-        MaintenanceCommand::Park(r) | MaintenanceCommand::Resume(r) => r,
+        MaintenanceCommand::Park(identity) | MaintenanceCommand::Resume(identity) => identity,
     };
     if *last_resume == Some(request) {
         return;
     }
     // Invalidate every session spanning the pause, including rejected saves.
+    // CLIPPY-LOCAL D031 — Parking invalidates every earlier session.
+    #[expect(
+        clippy::expect_used,
+        reason = "Generation reuse could authorize a stale session after parking."
+    )]
     let generation = PARK_GENERATION
         .load(Ordering::Relaxed)
         .checked_add(1)
@@ -128,11 +142,9 @@ async fn boundary(last_resume: &mut Option<Request>) {
         let timely = Instant::now()
             .as_millis()
             .checked_sub(request.started_ms())
-            .is_some_and(|ms| ms <= dashboard_pico2::maintenance::PREPARE_MS);
-        if bus_idle() && super::maintenance::interrupt_ready() {
+            .is_some_and(|ms| ms <= maintenance::PREPARE_MS);
+        if (bus_idle() && super::maintenance::interrupt_ready()) || !timely {
             super::maintenance::acknowledge(MaintenanceCommand::Park(request), Owner::Radio, timely);
-        } else if !timely {
-            super::maintenance::acknowledge(MaintenanceCommand::Park(request), Owner::Radio, false);
         }
         Timer::after_millis(1).await;
     }
@@ -148,72 +160,120 @@ async fn wait_park(generation: u32) {
     }
 }
 
-#[embassy_executor::task]
-/// Owns `resources` under immutable `settings` for the application lifetime.
-/// Disabled settings retain pins and join maintenance without initializing CYW;
-/// enabled settings join permanent bus/host owners. Never cancel DMA or the radio
-/// runner. Unsupported clock or allocation invariants panic for watchdog recovery.
-pub(crate) async fn radio_task(
-    settings: BleSettings,
-    resources: Resources,
-) {
-    let power = Output::new(resources.power, Level::Low);
-    let cs = Output::new(resources.cs, Level::High);
+/// Participates in maintenance without starting a radio transfer. Never returns.
+async fn disabled() -> ! {
     let mut last_resume = None;
-    if !settings.enabled {
-        // Retain disabled owners and still participate in flash coordination.
-        let _pins = (power, cs);
-        loop {
-            boundary(&mut last_resume).await;
-            Timer::after_millis(10).await;
-        }
+    loop {
+        boundary(&mut last_resume).await;
+        Timer::after_millis(10).await;
     }
-    publish(LinkState::Starting, None);
-    let mut pio = embassy_rp::pio::Pio::new(resources.pio, crate::Irqs);
-    let divider = dashboard_pico2::ble::runtime::pio_divider(embassy_rp::clocks::clk_sys_freq())
-        .expect("unsupported radio clock");
-    crate::log_info!(
-        "BLE PIO divider {}; GSPI {} Hz",
-        divider,
-        dashboard_pico2::ble::runtime::radio_bus_hz(embassy_rp::clocks::clk_sys_freq()).unwrap()
-    );
-    let spi = cyw43_pio::PioSpi::new(
-        &mut pio.common,
-        pio.sm0,
-        divider.into(),
-        pio.irq0,
-        cs,
-        resources.data,
-        resources.clock,
-        embassy_rp::dma::Channel::new(resources.dma, crate::Irqs),
-    );
-    RADIO_STARTED.store(true, Ordering::Relaxed);
-    /// One-time CYW protocol and ring state retained by the permanent bus runner.
-    static STATE: StaticCell<cyw43::State> = StaticCell::new();
-    let (_wifi, driver, _control, runner) = cyw43::new_with_bluetooth(
-        STATE.init_with(cyw43::State::new),
-        power,
-        spi,
-        cyw43::aligned_bytes!("../../../vendor/cyw43-firmware/43439A0.bin"),
-        cyw43::aligned_bytes!("../../../vendor/cyw43-firmware/43439A0_btfw.bin"),
-        cyw43::aligned_bytes!("../../../vendor/cyw43-firmware/nvram_rp2040.bin"),
-    )
-    .await;
-    // Never cancel the radio runner. HCI errors leave it alive for safe park and
-    // status reporting; only the hardware watchdog may reset a stalled DMA owner.
-    join(
-        runner.run_with_boundary(async || boundary(&mut last_resume).await),
-        host(driver, settings),
-    )
-    .await;
+}
+
+pub(crate) use self::owner::radio_task;
+// CLIPPY-LOCAL D006 — Embassy emits two functions for this single owner.
+#[expect(
+    clippy::future_not_send,
+    reason = "Core0 retains the CYW ioctl cell across bus operations"
+)]
+/// Local executor task and its generated allocation entrypoint.
+pub mod owner {
+    use super::{
+        BleSettings,
+        Level,
+        LinkState,
+        Ordering,
+        Output,
+        RADIO_STARTED,
+        Resources,
+        StaticCell,
+        boundary,
+        clocks,
+        disabled,
+        host,
+        join,
+        publish,
+        runtime,
+    };
+    #[embassy_executor::task]
+    /// Owns `resources` under immutable `settings` for the application lifetime.
+    ///
+    /// Disabled settings retain pins and join maintenance without initializing CYW; enabled settings join
+    /// permanent bus/host owners. Never cancel DMA or the radio runner. Unsupported clock or allocation
+    /// invariants panic for watchdog recovery.
+    ///
+    /// # Panics
+    /// An unsupported radio clock or repeated state allocation prevents radio initialization.
+    pub(crate) async fn radio_task(
+        settings: BleSettings,
+        resources: Resources,
+    ) {
+        /// One-time CYW protocol and ring state retained by the permanent bus runner.
+        static STATE: StaticCell<cyw43::State> = StaticCell::new();
+        let power = Output::new(resources.power, Level::Low);
+        let cs = Output::new(resources.cs, Level::High);
+        let mut last_resume = None;
+        if !settings.enabled {
+            // Retain disabled owners and still participate in flash coordination.
+            let _pins = (power, cs);
+            disabled().await;
+        }
+        publish(LinkState::Starting, None);
+        let mut pio = embassy_rp::pio::Pio::new(resources.pio, crate::Irqs);
+        // CLIPPY-LOCAL D032 — Only an admitted radio divider may initialize PIO.
+        #[expect(
+            clippy::expect_used,
+            reason = "An unsupported divider must halt with the radio pins retained."
+        )]
+        let divider = runtime::pio_divider(clocks::clk_sys_freq()).expect("unsupported radio clock");
+        // CLIPPY-LOCAL D033 — Radio status must show the actual GSPI frequency.
+        #[expect(
+            clippy::expect_used,
+            reason = "A missing bus rate cannot be logged as successful radio initialization."
+        )]
+        let bus_hz = runtime::radio_bus_hz(clocks::clk_sys_freq()).expect("unsupported radio bus clock");
+        crate::log_info!("BLE PIO divider {}; GSPI {} Hz", divider, bus_hz);
+        let spi = cyw43_pio::PioSpi::new(
+            &mut pio.common,
+            pio.sm0,
+            divider.into(),
+            pio.irq0,
+            cs,
+            resources.data,
+            resources.clock,
+            embassy_rp::dma::Channel::new(resources.dma, crate::Irqs),
+        );
+        RADIO_STARTED.store(true, Ordering::Relaxed);
+        let (_wifi, driver, _control, runner) = cyw43::new_with_bluetooth(
+            STATE.init_with(cyw43::State::new),
+            power,
+            spi,
+            cyw43::aligned_bytes!("../../../vendor/cyw43-firmware/43439A0.bin"),
+            cyw43::aligned_bytes!("../../../vendor/cyw43-firmware/43439A0_btfw.bin"),
+            cyw43::aligned_bytes!("../../../vendor/cyw43-firmware/nvram_rp2040.bin"),
+        )
+        .await;
+        // Never cancel the radio runner. HCI errors leave it alive for safe park and
+        // status reporting; only the hardware watchdog may reset a stalled DMA owner.
+        join(
+            runner.run_with_boundary(async || boundary(&mut last_resume).await),
+            host(driver, settings),
+        )
+        .await;
+    }
 }
 
 /// Builds the bounded pairing-capable host around `driver` using `settings`.
-/// Runs connection policy alongside HCI; terminal lifecycle faults retain HCI for
-/// disconnect cleanup, and stopped/stalled cleanup latches fatal recovery.
-/// Never returns normally or restarts a failed host in place.
+///
+/// Runs connection policy alongside HCI; terminal lifecycle faults retain HCI for disconnect cleanup,
+/// and stopped/stalled cleanup latches fatal recovery. Never returns normally or restarts a failed host
+/// in place.
+// CLIPPY-LOCAL D007 — Only the radio owner polls this operation.
+#[expect(
+    clippy::future_not_send,
+    reason = "CYW Bluetooth driver retains the core0 ioctl cell"
+)]
 async fn host(
-    driver: cyw43::bluetooth::BtDriver<'static>,
+    driver: bluetooth::BtDriver<'static>,
     settings: BleSettings,
 ) {
     /// One connection, two channels and one volatile bond slot for the host.
@@ -241,39 +301,34 @@ async fn host(
             crate::log_fault!("BLE controller cleanup stalled; watchdog recovery");
             FATAL.store(true, Ordering::Relaxed);
         }
-        core::future::pending::<()>().await;
+        future::pending::<Infallible>().await
     };
     match select(runner.run(), lifecycle).await {
-        Either::First(result) => crate::log_fault!("{}", ble_error::RunnerFault(&result)),
-        Either::Second(()) => unreachable!(),
+        Either::First(result) => crate::log_fault!("{}", runner_error::RunnerFault(&result)),
+        Either::Second(never) => match never {},
     }
     publish(LinkState::Fault, Some(LinkFault::Transport));
     FATAL.store(true, Ordering::Relaxed);
-    core::future::pending::<()>().await;
+    future::pending::<()>().await;
 }
 
-/// Runs selected-peer connection epochs on `stack` using `settings`, invalidating
-/// sessions on park and requiring actual disconnect/idle before another attempt.
-/// Returns a terminal fault when reconnect is disabled, cleanup fails or epoch
-/// space exhausts. Automatic retries back off 1..10 seconds; they never qualify
-/// ECU measurements or persist volatile bonds.
-async fn connections(
-    stack: &Stack<'_, ExternalController<cyw43::bluetooth::BtDriver<'static>, HOST_COMMANDS>, DefaultPacketPool>,
-    settings: BleSettings,
-) -> LinkFault {
+/// Returns the selected `settings` address converted from display order to HCI order.
+fn peer_address(settings: BleSettings) -> Address {
     let mut address = settings.peer.address;
     address.reverse(); // Config/display order is opposite the HCI wire order.
-    let peer = Address::new(
+    Address::new(
         match settings.peer.kind {
             BleAddressKind::Public => AddrKind::PUBLIC,
             BleAddressKind::RandomStatic => AddrKind::RANDOM,
         },
         BdAddr::new(address),
-    );
-    let peers = [peer];
-    let connect = ConnectConfig {
+    )
+}
+/// Returns the bounded scan and connection policy restricted to `peers`.
+fn connect_config(peers: &[Address; 1]) -> ConnectConfig<'_> {
+    ConnectConfig {
         scan_config: ScanConfig {
-            filter_accept_list: &peers,
+            filter_accept_list: peers,
             interval: Duration::from_millis(100),
             window: Duration::from_millis(50),
             ..Default::default()
@@ -286,22 +341,41 @@ async fn connections(
             max_event_length: Duration::from_millis(0),
             supervision_timeout: Duration::from_secs(4),
         },
-    };
-    let mode = if settings.profile == BleProfile::TestPeer {
-        Mode::SyntheticPeer
-    } else {
-        Mode::AdapterOnly
-    };
+    }
+}
+/// Returns synthetic mode only for the explicit test `profile`.
+const fn session_mode(profile: BleProfile) -> Mode {
+    match profile {
+        BleProfile::TestPeer => Mode::SyntheticPeer,
+        BleProfile::VlinkerMcPlus | BleProfile::ObdLinkCx => Mode::AdapterOnly,
+    }
+}
+/// Runs selected-peer connection epochs on `stack` using `settings`, invalidating sessions on park and
+/// requiring actual disconnect/idle before another attempt.
+///
+/// Returns a terminal fault when reconnect is disabled, cleanup fails or epoch space exhausts.
+/// Automatic retries back off 1..10 seconds; they never qualify ECU measurements or persist volatile
+/// bonds.
+// CLIPPY-LOCAL D008 — Only the radio owner polls this operation.
+#[expect(clippy::future_not_send, reason = "Peer selection borrows the core0 Trouble stack")]
+async fn connections(
+    stack: &Stack<'_, ExternalController<bluetooth::BtDriver<'static>, HOST_COMMANDS>, DefaultPacketPool>,
+    settings: BleSettings,
+) -> LinkFault {
+    let peer = peer_address(settings);
+    let peers = [peer];
+    let connect = connect_config(&peers);
+    let mode = session_mode(settings.profile);
     let mut session = Session::new(mode);
     let mut central = stack.central();
     let mut epoch = 0_u64;
     let mut backoff_ms = 1000;
     loop {
         let generation = PARK_GENERATION.load(Ordering::Relaxed);
-        let Some(next) = epoch.checked_add(1) else {
+        let Some(next_epoch) = epoch.checked_add(1) else {
             return LinkFault::Exhausted;
         };
-        epoch = next;
+        epoch = next_epoch;
         STATUS.lock(|cell| {
             let mut next = cell.get();
             next.epoch = epoch;
@@ -348,16 +422,10 @@ async fn connections(
                 {
                     return LinkFault::Transport;
                 }
-                let reason = connection.disconnect_reason().map(|code| code.into_inner());
+                let reason = connection.disconnect_reason().map(u8::from);
                 let local_error = connection.local_disconnect_error().is_some();
-                dashboard_pico2::ble::link::log_disconnect(
-                    &crate::profiling::LOGS,
-                    Instant::now().as_millis(),
-                    epoch,
-                    reason,
-                    local_error,
-                );
-                dashboard_pico2::ble::link::closed_fault(
+                link::log_disconnect(&profiling::LOGS, Instant::now().as_millis(), epoch, reason, local_error);
+                link::closed_fault(
                     PARK_GENERATION.load(Ordering::Relaxed) != generation,
                     match outcome {
                         Either::First(()) => None,
@@ -382,28 +450,34 @@ async fn connections(
             FATAL.store(true, Ordering::Relaxed);
             return LinkFault::Transport;
         }
-        if fault.is_none() {
+        let Some(cause) = fault else {
             publish(LinkState::Maintenance, None);
             while super::maintenance::command().is_some() {
                 Timer::after_millis(1).await;
             }
             continue;
-        }
+        };
         if !settings.auto_reconnect {
-            return fault.unwrap();
+            return cause;
         }
         publish(LinkState::Backoff, fault);
         Timer::after_millis(backoff_ms).await;
-        backoff_ms = (backoff_ms * 2).min(10_000);
+        backoff_ms = backoff_ms.strict_mul(2).min(10_000);
     }
 }
 
-/// Services `connection` on `stack` using `settings`, mutable parser `session`,
-/// current `epoch` and flash `generation`. CX requires encryption before discovery;
-/// event processing remains active during security/MTU/setup. Returns the first
-/// terminal link fault and drops losing client work for caller-owned disconnect.
+/// Services `connection` on `stack` using `settings`, mutable parser `session`, current `epoch` and
+/// flash `generation`.
+///
+/// CX requires encryption before discovery; event processing remains active during security/MTU/setup.
+/// Returns the first terminal link fault and drops losing client work for caller-owned disconnect.
+// CLIPPY-LOCAL D009 — Only the radio owner polls this operation.
+#[expect(
+    clippy::future_not_send,
+    reason = "Security and GATT use the local connection manager"
+)]
 async fn connected(
-    stack: &Stack<'_, ExternalController<cyw43::bluetooth::BtDriver<'static>, HOST_COMMANDS>, DefaultPacketPool>,
+    stack: &Stack<'_, ExternalController<bluetooth::BtDriver<'static>, HOST_COMMANDS>, DefaultPacketPool>,
     connection: &Connection<'_, DefaultPacketPool>,
     settings: BleSettings,
     session: &mut Session,
@@ -413,19 +487,23 @@ async fn connected(
     let service = async {
         if settings.profile == BleProfile::ObdLinkCx {
             publish(LinkState::Securing, None);
-            connection.set_bondable(true).map_err(|_| LinkFault::Security)?;
+            connection
+                .set_bondable(true)
+                .map_err(|_security_error| LinkFault::Security)?;
             if !connection
                 .security_level()
-                .map_err(|_| LinkFault::Security)?
+                .map_err(|_security_error| LinkFault::Security)?
                 .encrypted()
             {
-                connection.request_security().map_err(|_| LinkFault::Security)?;
+                connection
+                    .request_security()
+                    .map_err(|_security_error| LinkFault::Security)?;
             }
             with_timeout(Duration::from_millis(u64::from(settings.connect_timeout_ms)), async {
                 loop {
                     if connection
                         .security_level()
-                        .map_err(|_| LinkFault::Security)?
+                        .map_err(|_security_error| LinkFault::Security)?
                         .encrypted()
                     {
                         // The linked stack excludes legacy pairing. LE Secure
@@ -436,7 +514,7 @@ async fn connected(
                 }
             })
             .await
-            .map_err(|_| LinkFault::Security)??;
+            .map_err(|_security_error| LinkFault::Security)??;
         }
         publish(LinkState::Discovering, None);
         let client = with_timeout(
@@ -444,8 +522,8 @@ async fn connected(
             GattClient::<_, _, SERVICE_LIMIT>::new(stack, connection),
         )
         .await
-        .map_err(|_| LinkFault::Timeout)?
-        .map_err(|_| LinkFault::Discovery)?;
+        .map_err(|_timeout_error| LinkFault::Timeout)?
+        .map_err(|_discovery_error| LinkFault::Discovery)?;
         match select(
             client.task(),
             serial(&client, connection, settings, session, epoch, generation),
@@ -457,28 +535,34 @@ async fn connected(
         }
     };
     match select(connection_events(stack, connection), service).await {
-        Either::First(fault) => fault,
-        Either::Second(Err(fault)) => fault,
+        Either::First(fault) | Either::Second(Err(fault)) => fault,
         Either::Second(Ok(())) => LinkFault::Transport,
     }
 }
 
 /// Consumes `connection` events using `stack`, returning transport/security faults.
-/// Stores successful bonds only in RAM; rejects user-interaction pairing and
-/// parameter requests outside zero latency and <=50 ms maximum interval.
+///
+/// Stores successful bonds only in RAM; rejects user-interaction pairing and parameter requests outside
+/// zero latency and <=50 ms maximum interval.
+// CLIPPY-LOCAL D010 — Only the radio owner polls this operation.
+#[expect(clippy::future_not_send, reason = "Event polling borrows local connection state")]
 async fn connection_events(
-    stack: &Stack<'_, ExternalController<cyw43::bluetooth::BtDriver<'static>, HOST_COMMANDS>, DefaultPacketPool>,
+    stack: &Stack<'_, ExternalController<bluetooth::BtDriver<'static>, HOST_COMMANDS>, DefaultPacketPool>,
     connection: &Connection<'_, DefaultPacketPool>,
 ) -> LinkFault {
     loop {
         match connection.next().await {
-            ConnectionEvent::Disconnected { .. } => return LinkFault::Transport,
-            ConnectionEvent::PairingFailed(_) | ConnectionEvent::BondLost => return LinkFault::Security,
-            ConnectionEvent::PassKeyInput
+            ConnectionEvent::Disconnected { reason: _ } => return LinkFault::Transport,
+            ConnectionEvent::PairingFailed(_)
+            | ConnectionEvent::BondLost
+            | ConnectionEvent::PassKeyInput
             | ConnectionEvent::PassKeyConfirm(_)
             | ConnectionEvent::PassKeyDisplay(_)
             | ConnectionEvent::OobRequest => return LinkFault::Security,
-            ConnectionEvent::PairingComplete { bond: Some(bond), .. } => {
+            ConnectionEvent::PairingComplete {
+                bond: Some(bond),
+                security_level: _,
+            } => {
                 if stack.add_bond_information(bond).is_err() {
                     return LinkFault::Security;
                 }
@@ -486,21 +570,22 @@ async fn connection_events(
             ConnectionEvent::RequestConnectionParams(request) => {
                 // Preserve the latency budget instead of accepting arbitrary
                 // long peripheral latency. Rejected peers may disconnect.
-                if request.params().is_valid()
+                let response = if request.params().is_valid()
                     && request.params().max_latency == 0
                     && request.params().max_connection_interval <= Duration::from_millis(50)
                 {
-                    if request.accept(None, stack).await.is_err() {
-                        return LinkFault::Transport;
-                    }
-                } else if request.reject(stack).await.is_err() {
+                    request.accept(None, stack).await
+                } else {
+                    request.reject(stack).await
+                };
+                if response.is_err() {
                     return LinkFault::Transport;
                 }
             }
             ConnectionEvent::ConnectionParamsUpdated {
                 conn_interval,
                 peripheral_latency,
-                ..
+                supervision_timeout: _,
             } => {
                 crate::log_info!(
                     "BLE interval {} us, latency {}",
@@ -508,14 +593,47 @@ async fn connection_events(
                     peripheral_latency
                 );
             }
-            _ => {}
+            ConnectionEvent::PairingComplete {
+                bond: None,
+                security_level: _,
+            }
+            | ConnectionEvent::PhyUpdated { tx_phy: _, rx_phy: _ }
+            | ConnectionEvent::SubratingParamsUpdated {
+                subrate_factor: _,
+                peripheral_latency: _,
+                continuation_number: _,
+                supervision_timeout: _,
+            }
+            | ConnectionEvent::DataLengthUpdated {
+                max_tx_octets: _,
+                max_tx_time: _,
+                max_rx_octets: _,
+                max_rx_time: _,
+            }
+            | ConnectionEvent::FrameSpaceUpdated {
+                frame_space: _,
+                initiator: _,
+                phys: _,
+                spacing_types: _,
+            }
+            | ConnectionEvent::ConnectionRateChanged {
+                conn_interval: _,
+                subrate_factor: _,
+                peripheral_latency: _,
+                continuation_number: _,
+                supervision_timeout: _,
+            }
+            | ConnectionEvent::Encrypted {
+                security_level: _,
+                bond: _,
+            } => {}
         }
     }
 }
 
-/// Returns service, RX-notify and TX-write UUIDs for `profile`; TestPeer uses a
+/// Returns service, RX-notify and TX-write UUIDs for `profile`; `TestPeer` uses a
 /// distinct private 128-bit namespace and cannot select a real adapter service.
-fn uuids(profile: BleProfile) -> (Uuid, Uuid, Uuid) {
+const fn uuids(profile: BleProfile) -> (Uuid, Uuid, Uuid) {
     match profile {
         BleProfile::VlinkerMcPlus => {
             (
@@ -545,16 +663,22 @@ fn uuids(profile: BleProfile) -> (Uuid, Uuid, Uuid) {
     }
 }
 
-/// Discovers one profile service through `client` on `connection`, validates
-/// properties from `settings`, then runs `session` under `epoch`/`generation`.
-/// Returns discovery/security/protocol/transport failure; normal operation loops
-/// forever. MC+/CX send initialization and periodic identity only; TestPeer reads
-/// synthetic PID5 without publishing vehicle channels. Notifications are subscribed
-/// only after the exact profile's RX/TX properties pass admission.
+/// Discovers one profile service through `client` on `connection`, validates properties from
+/// `settings`, then runs `session` under `epoch`/`generation`.
+///
+/// Returns discovery/security/protocol/transport failure; normal operation loops forever. MC+/CX send
+/// initialization and periodic identity only; `TestPeer` reads synthetic PID5 without publishing
+/// vehicle channels. Notifications are subscribed only after the exact profile's RX/TX properties pass
+/// admission.
+///
+/// # Errors
+/// Returns discovery, security, timeout, transport or protocol failures, including loss and stale generations.
+// CLIPPY-LOCAL D011 — Only the radio owner polls this operation.
+#[expect(clippy::future_not_send, reason = "Discovery borrows the local GATT cache")]
 async fn serial<'stack>(
     client: &GattClient<
         'stack,
-        ExternalController<cyw43::bluetooth::BtDriver<'static>, HOST_COMMANDS>,
+        ExternalController<bluetooth::BtDriver<'static>, HOST_COMMANDS>,
         DefaultPacketPool,
         SERVICE_LIMIT,
     >,
@@ -564,23 +688,23 @@ async fn serial<'stack>(
     epoch: u64,
     generation: u32,
 ) -> Result<(), LinkFault> {
-    let (service, rx, tx) = uuids(settings.profile);
+    let (service, rx_uuid, tx_uuid) = uuids(settings.profile);
     let discovery = async {
         let services = client
             .services_by_uuid(&service)
             .await
-            .map_err(|_| LinkFault::Discovery)?;
-        if services.len() != 1 {
+            .map_err(|_discovery_error| LinkFault::Discovery)?;
+        let Ok(singleton) = <&[_; 1]>::try_from(services.as_slice()) else {
             return Err(LinkFault::Discovery);
-        }
+        };
         let rx = client
-            .characteristic_by_uuid::<[u8]>(&services[0], &rx)
+            .characteristic_by_uuid::<[u8]>(&singleton[0], &rx_uuid)
             .await
-            .map_err(|_| LinkFault::Discovery)?;
+            .map_err(|_discovery_error| LinkFault::Discovery)?;
         let tx = client
-            .characteristic_by_uuid::<[u8]>(&services[0], &tx)
+            .characteristic_by_uuid::<[u8]>(&singleton[0], &tx_uuid)
             .await
-            .map_err(|_| LinkFault::Discovery)?;
+            .map_err(|_discovery_error| LinkFault::Discovery)?;
         let mode = write_mode(
             settings.profile,
             rx.props.any(&[CharacteristicProp::Notify]),
@@ -588,12 +712,15 @@ async fn serial<'stack>(
             tx.props.any(&[CharacteristicProp::WriteWithoutResponse]),
         )
         .ok_or(LinkFault::Discovery)?;
-        let listener = client.subscribe(&rx, false).await.map_err(|_| LinkFault::Discovery)?;
+        let listener = client
+            .subscribe(&rx, false)
+            .await
+            .map_err(|_discovery_error| LinkFault::Discovery)?;
         Ok((tx, listener, mode))
     };
     let (tx, listener, mode) = with_timeout(Duration::from_millis(u64::from(settings.connect_timeout_ms)), discovery)
         .await
-        .map_err(|_| LinkFault::Timeout)??;
+        .map_err(|_timeout_error| LinkFault::Timeout)??;
     session
         .connect(epoch, Instant::now().as_millis())
         .map_err(LinkFault::Protocol)?;
@@ -642,26 +769,26 @@ async fn serial<'stack>(
 }
 
 /// One connected ELM/test-peer stream with generation, sequence and parser admission.
-struct Serial<'a, 'stack> {
+struct Serial<'client, 'stack> {
     /// Borrowed live GATT client whose runner is concurrently polled.
-    client: &'a GattClient<
+    client: &'client GattClient<
         'stack,
-        ExternalController<cyw43::bluetooth::BtDriver<'static>, HOST_COMMANDS>,
+        ExternalController<bluetooth::BtDriver<'static>, HOST_COMMANDS>,
         DefaultPacketPool,
         SERVICE_LIMIT,
     >,
     /// Connection checked before each transaction/chunk/notification acceptance.
-    connection: &'a Connection<'stack, DefaultPacketPool>,
+    connection: &'client Connection<'stack, DefaultPacketPool>,
     /// Profile-qualified write characteristic; never restored from saved handles.
     tx: Characteristic<[u8]>,
     /// Profile-admitted ATT write request or command mode.
     mode: WriteMode,
     /// Bounded RX notification subscription with explicit lost-message reporting.
-    listener: NotificationListener<'a, 244>,
+    listener: NotificationListener<'client, 244>,
     /// Immutable profile/deadline/poll-gap configuration for this connection.
     settings: BleSettings,
     /// Exclusive transaction parser; invalidated before connection replacement.
-    session: &'a mut Session,
+    session: &'client mut Session,
     /// Checked connection identity attached to every parser notification.
     epoch: u64,
     /// Flash-park generation captured when this stream was created.
@@ -672,6 +799,9 @@ struct Serial<'a, 'stack> {
 impl Serial<'_, '_> {
     /// Returns success only for the current park generation, connected bearer
     /// and (for CX) retained encryption; otherwise returns Transport/Security.
+    ///
+    /// # Errors
+    /// Rejects changed park generations or missing required encryption.
     fn admission(&self) -> Result<(), LinkFault> {
         if PARK_GENERATION.load(Ordering::Relaxed) != self.generation {
             return Err(LinkFault::Transport);
@@ -683,7 +813,7 @@ impl Serial<'_, '_> {
             && !self
                 .connection
                 .security_level()
-                .map_err(|_| LinkFault::Security)?
+                .map_err(|_security_error| LinkFault::Security)?
                 .encrypted()
         {
             return Err(LinkFault::Security);
@@ -694,12 +824,15 @@ impl Serial<'_, '_> {
     /// Admits `notification`, accounting reported queue losses and checked
     /// sequence before feeding the parser. Returns a matched completion, None for
     /// an incomplete response, or generation/security/loss/protocol failure.
+    ///
+    /// # Errors
+    /// Reports admission, notification loss, sequence exhaustion or parser failures.
     fn receive(
         &mut self,
         notification: Result<Notification<244>, u64>,
     ) -> Result<Option<Completion>, LinkFault> {
         self.admission()?;
-        let notification = notification.map_err(|count| {
+        let packet = notification.map_err(|count| {
             STATUS.lock(|cell| {
                 let mut next = cell.get();
                 next.lost_notifications = next.lost_notifications.saturating_add(count);
@@ -709,29 +842,34 @@ impl Serial<'_, '_> {
         })?;
         self.sequence = self.sequence.checked_add(1).ok_or(LinkFault::Exhausted)?;
         self.session
-            .notify(
-                self.epoch,
-                self.sequence,
-                notification.as_ref(),
-                Instant::now().as_millis(),
-            )
+            .notify(self.epoch, self.sequence, packet.as_ref(), Instant::now().as_millis())
             .map_err(LinkFault::Protocol)
     }
 
     /// Waits `ms` milliseconds while consuming notifications through admission.
     /// Returns success at deadline or first receive fault; does not open another
     /// transaction, and yields after each notification to bound cooperative work.
+    ///
+    /// # Errors
+    /// Rejects deadline overflow, admission failure, notification loss or an unsolicited completion.
+    // CLIPPY-LOCAL D012 — Only the radio owner polls this operation.
+    #[expect(
+        clippy::future_not_send,
+        reason = "Idle notification checks retain the core0 listener"
+    )]
     async fn gap(
         &mut self,
         ms: u64,
     ) -> Result<(), LinkFault> {
-        let deadline = Instant::now() + Duration::from_millis(ms);
+        let deadline = Instant::now()
+            .checked_add(Duration::from_millis(ms))
+            .ok_or(LinkFault::Clock)?;
         loop {
             match select(Timer::at(deadline), self.listener.next_checked()).await {
                 Either::First(()) => return Ok(()),
                 Either::Second(notification) => {
                     if self.receive(notification)?.is_some() {
-                        return Err(LinkFault::Protocol(dashboard_pico2::ble::session::Error::Unexpected));
+                        return Err(LinkFault::Protocol(Error::Unexpected));
                     }
                 }
             }
@@ -743,6 +881,14 @@ impl Serial<'_, '_> {
     /// Sends <=20-byte chunks under one response deadline, then awaits the exact
     /// parser completion. Returns admission/loss/transport/protocol/timeout faults;
     /// partial writes cannot be retried on this stream, so caller disconnects it.
+    ///
+    /// # Errors
+    /// Reports admission, loss, timeout, transport and parser errors without retrying a partial write.
+    // CLIPPY-LOCAL D013 — Only the radio owner polls this operation.
+    #[expect(
+        clippy::future_not_send,
+        reason = "The transaction owns a listener tied to the local GATT client"
+    )]
     async fn transact(
         &mut self,
         command: Command,
@@ -750,14 +896,14 @@ impl Serial<'_, '_> {
         self.admission()?;
         // Reject queued unsolicited responses before opening a new transaction.
         // Inspect at most the four queued notifications, then fail closed on more.
-        for index in 0..=4 {
-            match select(self.listener.next_checked(), core::future::ready(())).await {
+        for index in 0_u8..=4 {
+            match select(self.listener.next_checked(), future::ready(())).await {
                 Either::First(notification) => {
                     if index == 4 {
                         return Err(LinkFault::NotificationLoss);
                     }
                     if self.receive(notification)?.is_some() {
-                        return Err(LinkFault::Protocol(dashboard_pico2::ble::session::Error::Unexpected));
+                        return Err(LinkFault::Protocol(Error::Unexpected));
                     }
                 }
                 Either::Second(()) => break,
@@ -782,7 +928,7 @@ impl Serial<'_, '_> {
                     WriteMode::Request => self.client.write_characteristic(&self.tx, chunk).await,
                     WriteMode::Command => self.client.write_characteristic_without_response(&self.tx, chunk).await,
                 }
-                .map_err(|_| LinkFault::Transport)?;
+                .map_err(|_transport_error| LinkFault::Transport)?;
             }
             self.admission()?;
             self.session
@@ -796,24 +942,33 @@ impl Serial<'_, '_> {
                 }
             }
         };
-        with_timeout(timeout, operation).await.map_err(|_| LinkFault::Timeout)?
+        with_timeout(timeout, operation)
+            .await
+            .map_err(|_timeout_error| LinkFault::Timeout)?
     }
 }
 
 /// Validates `done` response class and records checked transaction count/latency.
-/// Returns protocol, exhausted-counter or clock-conversion failure without
-/// publishing sensor values. Session completion guarantees ordered millisecond times.
+///
+/// Returns protocol, exhausted-counter or clock-conversion failure without publishing sensor values.
+/// Session completion guarantees ordered millisecond times.
+///
+/// # Errors
+/// Rejects the wrong response class, counter exhaustion or unrepresentable latency.
 fn completed(done: &Completion) -> Result<(), LinkFault> {
     if !matches!(
         done.response,
         Response::Ok | Response::Identity(_) | Response::Diagnostic(_)
     ) {
-        return Err(LinkFault::Protocol(dashboard_pico2::ble::session::Error::Reply));
+        return Err(LinkFault::Protocol(Error::Reply));
     }
     STATUS.lock(|cell| {
         let mut next = cell.get();
         next.completed_transactions = next.completed_transactions.checked_add(1).ok_or(LinkFault::Exhausted)?;
-        next.last_latency_ms = Some(u32::try_from(done.completed_ms - done.started_ms).map_err(|_| LinkFault::Clock)?);
+        next.last_latency_ms = Some(
+            u32::try_from(done.completed_ms.checked_sub(done.started_ms).ok_or(LinkFault::Clock)?)
+                .map_err(|_clock_error| LinkFault::Clock)?,
+        );
         cell.set(next);
         Ok(())
     })

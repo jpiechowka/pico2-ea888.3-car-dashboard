@@ -13,6 +13,11 @@
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Firmware control wiring source guards plus shared dispatcher/LED completion regressions.
 
+/// Run the actual build-script filter selection tests on Windows and CI hosts.
+#[cfg(test)]
+#[path = "../../firmware/pico2/defmt_checks.rs"]
+pub mod defmt_checks;
+
 /// Shared assertions and checked extraction retain the caller and observed error.
 #[cfg(test)]
 #[path = "../../crates/dashboard-config/tests/support/checks.rs"]
@@ -166,10 +171,21 @@ mod tests {
     /// Returns an error on an unexpected session owner or a timestamp sampled in the wrong order.
     #[test]
     fn firmware_owns_one_session_and_samples_time_after_encoder_batch() -> Result<(), String> {
-        let source = include_str!("../../firmware/pico2/src/main.rs");
-        check!(source.contains("let mut session = ControlSession::new"));
+        let main = include_str!("../../firmware/pico2/src/main.rs");
+        let source = include_str!("../../firmware/pico2/src/runtime.rs");
+        check_eq!(source.matches("ControlSession::new(").count(), 1);
+        check!(!main.contains("ControlSession::new("));
+        check!(!main.contains("process_buttons("));
         check!(!source.contains("process_buttons("));
-        let pressed = source.find("let pressed = [btn_a.is_low()").checked()?;
+        let pressed = source.find("let pressed = [").checked()?;
+        check!(
+            source
+                .get(pressed..)
+                .checked()?
+                .trim_start_matches("let pressed = [")
+                .trim_start()
+                .starts_with("self.btn_a.is_low()")
+        );
         let batch = source
             .get(pressed..)
             .checked()?
@@ -189,10 +205,14 @@ mod tests {
             source
                 .split_whitespace()
                 .collect::<String>()
-                .matches("session.backlight_mut().frame_completed(")
+                .matches("session.backlight_mut().frame_completed(expected,")
                 .count(),
-            2
+            1
         );
+        // Both transfer modes commit the same matching completion exactly once.
+        check_eq!(main.matches("state.complete(").count(), 2);
+        check!(main.contains("state.complete(expected).await"));
+        check!(main.contains("state.complete(token).await"));
         Ok(())
     }
 
@@ -352,11 +372,28 @@ mod tests {
     /// Whitespace and trailing commas are immaterial. A comment or another
     /// binding with the same generic type must never satisfy this guard.
     fn warning_channel_is_bounded(source: &str) -> bool {
-        use syn::{GenericArgument, Item, PathArguments, Type};
+        use syn::{GenericArgument, Item, PathArguments, Type, UseTree};
 
         let Ok(file) = syn::parse_file(source) else {
             return false;
         };
+        // The channel now uses the imported module. A same-named local
+        // module or a renamed import cannot establish the payload identity.
+        let imported = file.items.iter().any(|item| {
+            let Item::Use(import) = item.clone() else { return false };
+            let UseTree::Path(path) = import.tree else {
+                return false;
+            };
+            let UseTree::Group(group) = *path.tree else {
+                return false;
+            };
+            import.attrs.is_empty()
+                && path.ident == "dashboard_pico2"
+                && group
+                    .items
+                    .into_iter()
+                    .any(|member| matches!(member, UseTree::Name(name) if name.ident == "warning_state"))
+        });
         let mut channels = file.items.into_iter().filter_map(|item| {
             let Item::Static(declaration) = item else { return None };
             (declaration.ident == "WARNING_COMMANDS").then_some(declaration)
@@ -395,12 +432,11 @@ mod tests {
             && mutex.path.is_ident("CriticalSectionRawMutex")
             && command.qself.is_none()
             && command.path.leading_colon.is_none()
-            && ["dashboard_pico2", "warning_state", "WarningCommand"]
-                .iter()
-                .all(|expected| {
-                    path.next()
-                        .is_some_and(|part| part.ident == *expected && part.arguments.is_none())
-                })
+            && imported
+            && ["warning_state", "WarningCommand"].iter().all(|expected| {
+                path.next()
+                    .is_some_and(|part| part.ident == *expected && part.arguments.is_none())
+            })
             && path.next().is_none()
             && matches!(&capacity.lit, syn::Lit::Int(n) if n.suffix().is_empty() && n.base10_digits() == "1")
     }
@@ -411,14 +447,17 @@ mod tests {
     /// Fails if the guard accepts comments or an incorrectly sized queue.
     #[test]
     fn warning_channel_rejects_misleading_source_and_wrong_capacity() {
-        let source = "static WARNING_COMMANDS: Channel<CriticalSectionRawMutex, \
-                      dashboard_pico2::warning_state::WarningCommand, 1> = Channel::new();";
+        let source = "use dashboard_pico2::{warning_state}; static WARNING_COMMANDS: Channel<CriticalSectionRawMutex, \
+                      warning_state::WarningCommand, 1> = Channel::new();";
         assert!(warning_channel_is_bounded(source));
         for rejected in [
             format!("// {source}"),
             format!("{source}\n{source}"),
             source.replace(", 1>", ", 2>"),
             source.replace("WarningCommand", "Other"),
+            source.replace("dashboard_pico2", "other"),
+            source.replace("{warning_state}", "{other as warning_state}"),
+            source.replace("use dashboard_pico2::{warning_state}; ", ""),
             source.replace("CriticalSectionRawMutex", "NoopRawMutex"),
             source.replace("static ", "static mut "),
             source.replace("WARNING_COMMANDS", "REPLACEMENT"),
@@ -599,12 +638,16 @@ mod tests {
             "verify the warning command declaration"
         );
         check!(acquisition.contains("RESET_STATISTICS: Signal<CriticalSectionRawMutex, u64>"));
+        check!(main.find("state.observe(&mut streams)").checked()? < main.find("state.scene(&observation").checked()?);
+        let runtime = include_str!("../../firmware/pico2/src/runtime.rs");
+        check!(runtime.find("self.controls();").checked()? < runtime.find("self.accept(streams);").checked()?);
+        let (controls, accept) = runtime.split_once("fn accept(").checked()?;
+        check!(controls.contains("request_presented(self.led_presentation.warning())"));
         check!(
-            main.find("request_presented(led_presentation.warning())").checked()?
-                < main.find("measurement_receiver.try_changed()").checked()?
+            accept.find("measurement_receiver.try_changed()").checked()?
+                < accept.find("warning_requests.observe(&self.measurements)").checked()?
         );
-        check!(main.contains("warning_requests.observe(&measurements)"));
-        check!(main.contains("WARNING_COMMANDS.try_send(command)"));
+        check!(accept.contains("WARNING_COMMANDS.try_send(command)"));
         check!(!service.contains("self.session.tick(now)"));
         check!(!service.contains("self.session.poll(now)"));
         check!(

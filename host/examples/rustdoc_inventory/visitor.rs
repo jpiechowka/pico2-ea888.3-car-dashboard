@@ -40,8 +40,8 @@ pub(crate) fn inspect_source(source: &str) -> syn::Result<Vec<Entry>> {
 
 /// Return the inventory AST for `source`, preserving comments and identifier spans.
 ///
-/// Syn 2 does not parse the pinned nightly's top-level `pub impl(self) trait`.
-/// Parse that exact prefix separately. The declaration, supertraits, methods and
+/// Syn 3 preserves a top-level `pub impl(self) trait` as opaque tokens.
+/// Parse that exact prefix separately so the visitor still sees its methods. The declaration, supertraits, methods and
 /// their bodies still go through Syn. Rustc enforces the implementation boundary.
 ///
 /// # Errors
@@ -50,7 +50,11 @@ pub(crate) fn inspect_source(source: &str) -> syn::Result<Vec<Entry>> {
 /// tokens. Never skip a declaration to recover from a parser error.
 pub(crate) fn parse_source(source: &str) -> syn::Result<syn::File> {
     let ordinary = syn::parse_file(source);
-    if ordinary.is_ok() || !source.contains("impl") {
+    if !source.contains("impl")
+        || ordinary
+            .as_ref()
+            .is_ok_and(|file| !file.items.iter().any(|item| matches!(item, Item::Verbatim(_))))
+    {
         return ordinary;
     }
     let restricted = |input: ParseStream<'_>| {
@@ -77,11 +81,16 @@ pub(crate) fn parse_source(source: &str) -> syn::Result<syn::File> {
                 input.advance_to(&lookahead);
                 items.push(Item::Trait(declaration));
             } else {
-                items.push(input.parse()?);
+                let item = input.parse()?;
+                if matches!(item, Item::Verbatim(_)) {
+                    return Err(lookahead.error("unsupported opaque item in documentation inventory"));
+                }
+                items.push(item);
             }
         }
         Ok(syn::File {
             shebang: None,
+            frontmatter: None,
             attrs,
             items,
         })
@@ -183,7 +192,7 @@ impl Inventory {
             {
                 missing.push("returns".into());
             }
-            if function.unsafety.is_some() && !docs.contains("# Safety") {
+            if matches!(function.safety, syn::Safety::Unsafe(_)) && !docs.contains("# Safety") {
                 missing.push("safety".into());
             }
         }
@@ -594,6 +603,7 @@ mod tests {
                 .any(|item| item.name == "Handle::get" && !item.missing.is_empty())
         );
         for invalid in [
+            "pub impl(super) trait H {}",
             "pub impl(self x) trait H {}",
             "pub impl(self) trait H { fn bad; }",
             "pub impl(self) trait H {} fn",

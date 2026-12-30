@@ -9,8 +9,11 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import rust_abi
+import rust_examples
+import rust_matrix as matrix
 import rust_policy as policy
-from verify_rust import base_revision
+from verify_rust import base_revision, selected_checks
 
 
 @contextmanager
@@ -41,6 +44,29 @@ class Controls(unittest.TestCase):
         finally:
             path.write_bytes(before)
         policy.policy(root)
+
+    def test_quick_keeps_formatting_and_shared_clippy_only(self) -> None:
+        host = "x86_64-pc-windows-msvc"
+
+        def job(action: str, directory: str = ".") -> matrix.Job:
+            return matrix.Job(
+                directory, "workspace", host, "default", "dev", action, (), {}, "build"
+            )
+
+        quick = [job("fmt", cwd) for cwd in matrix.WORKSPACES] + [job("clippy")]
+        preflight = [*quick, job("doctest"), job("doc-private-lib")]
+        jobs = [*preflight, job("markdown"), job("clippy", "host")]
+        self.assertEqual(selected_checks(jobs, host, "quick"), quick)
+        for name in ("full", "preflight"):
+            self.assertEqual(selected_checks(jobs, host, name), preflight)
+        for missing in quick:
+            with (
+                self.subTest(missing=missing),
+                self.assertRaisesRegex(ValueError, "incomplete push"),
+            ):
+                selected_checks([j for j in jobs if j != missing], host, "quick")
+        with self.assertRaisesRegex(ValueError, "unknown verification"):
+            selected_checks(jobs, host, "other")
 
     def test_missing_standing_section_and_regenerated_policy(self) -> None:
         with candidate() as root:
@@ -75,6 +101,37 @@ class Controls(unittest.TestCase):
                 policy.policy(root)
             for name in ("Cargo.toml", policy.INVENTORY):
                 shutil.copyfile(policy.ROOT / name, root / name)
+
+    def test_cargo_checks_are_identical_across_wrappers(self) -> None:
+        registry = policy.load_registry(policy.ROOT)
+        selected = {
+            name
+            for name, row in registry["clippy"].items()
+            if "cargo" in policy.list_of_names(row["groups"]) and row["level"] == "deny"
+        }
+        self.assertEqual(selected, set(rust_examples.CARGO_CHECKS))
+        self.assertEqual(len(selected), 4)
+        retired = {"cargo", "multiple_crate_versions"}
+        for host in (False, True):
+            table = policy.tables(registry, host=host)["clippy"]
+            self.assertFalse(retired.intersection(table))
+            self.assertTrue(all(table.get(key) == "deny" for key in selected))
+        for flags in (
+            rust_examples.lint_args({"manifest_path": str(rust_abi.MANIFEST)}, rust_abi.HOST),
+            rust_abi.lint_flags(rust_abi.MANIFEST.read_bytes())["clippy"],
+        ):
+            self.assertTrue(all(f"-Dclippy::{key}" in flags for key in selected))
+            self.assertFalse(any(f"-Dclippy::{key}" in flags for key in retired))
+        with candidate() as root:
+            for key in selected:
+                self.mutate(root, "Cargo.toml", f'{key} = "deny"', "", f"clippy.{key}")
+            self.mutate(
+                root,
+                "Cargo.toml",
+                "[workspace.lints.clippy]",
+                '[workspace.lints.clippy]\ncargo = "deny"',
+                "changed lint levels",
+            )
 
     def test_inheritance_root_gates_and_group_removal(self) -> None:
         with candidate() as root:

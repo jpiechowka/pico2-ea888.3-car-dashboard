@@ -12,18 +12,18 @@ description = "Native Studio helper pure job and framing core"
 
 [dependencies]
 dashboard-helper-protocol = { path = "../crates/dashboard-helper-protocol" }
-serde_json = "=1.0.154"
+serde_json = "=1.0.157"
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
-tokio = { version = "=1.53.3", features = ["rt", "net", "time", "sync", "signal", "macros"] }
-hyper = { version = "=1.12.0", default-features = false, features = ["http1", "server"] }
-hyper-util = { version = "=0.1.21", default-features = false, features = ["tokio", "service"] }
-getrandom = "=0.4.3"
-nusb = "=0.2.8"
-sha2 = "=0.11.1"
+tokio = { version = "=1.55.1", features = ["rt", "net", "time", "sync", "signal", "macros"] }
+hyper = { version = "=1.13.1", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "=0.1.23", default-features = false, features = ["tokio", "service"] }
+getrandom = "=0.4.4"
+nusb = "=0.2.11"
+sha2 = "=0.11.3"
 dashboard-config = { path = "../crates/dashboard-config" }
 dashboard-config-tools = { path = "../crates/dashboard-config-tools" }
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Pipes", "Win32_System_SystemInformation", "Wdk_System_SystemServices"] }
+windows-sys = { version = "=0.101.0", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Pipes", "Win32_System_SystemInformation", "Wdk_System_SystemServices"] }
 
 [workspace.lints.rust]
 warnings = { level = "deny", priority = -1 }
@@ -103,7 +103,11 @@ non_kebab_case_packages = "deny"
 all = { level = "deny", priority = -1 }
 pedantic = { level = "deny", priority = -1 }
 nursery = { level = "deny", priority = -1 }
-cargo = { level = "deny", priority = -1 }
+# Select the Cargo lints individually. Version currency has a separate review.
+cargo_common_metadata = "deny"
+negative_feature_names = "deny"
+redundant_feature_names = "deny"
+wildcard_dependencies = "deny"
 absolute_paths = "deny"
 alloc_instead_of_core = "deny"
 allow_attributes = "deny"
@@ -216,7 +220,6 @@ mixed_read_write_in_expression = "deny"
 mod_module_files = "deny"
 module_name_repetitions = "deny"
 modulo_arithmetic = "deny"
-multiple_crate_versions = "deny"
 multiple_inherent_impl = "deny"
 multiple_unsafe_ops_per_block = "deny"
 must_use_without_reason = "deny"

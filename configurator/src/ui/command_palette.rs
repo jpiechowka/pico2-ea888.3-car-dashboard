@@ -1,5 +1,6 @@
 //! Native modal and fixed typed command adapters; Studio owns focus lifetime.
 use dashboard_configurator::field_registry::SearchQuery;
+use dashboard_configurator::json_input::JsonDraft;
 use dashboard_configurator::workspace::{
     CommandEffect,
     ExportFormat,
@@ -10,8 +11,64 @@ use dashboard_configurator::workspace::{
     dispatch_with_appearance,
     shortcut_action,
 };
+use js_sys::Reflect;
+use leptos::{ev, html};
 
-use super::*;
+use super::{
+    AnimationFrameRequestHandle,
+    AppearanceOffer,
+    AppearanceRequest,
+    AppearanceSession,
+    AriaAttributes as _,
+    ClassAttribute as _,
+    CollectView as _,
+    Command,
+    Editor,
+    EditorError,
+    EditorStamp,
+    ElementChild as _,
+    FieldTarget,
+    Get as _,
+    GetUntracked as _,
+    GetValue as _,
+    GlobalAttributes as _,
+    GroupId,
+    InspectionTarget,
+    IntoAny as _,
+    IntoView,
+    IsDisposed as _,
+    JsCast as _,
+    JsonDraftHandle,
+    LocalStorage,
+    NodeRef,
+    NodeRefAttribute as _,
+    OnAttribute as _,
+    PresetError,
+    PropAttribute as _,
+    Registry,
+    RwSignal,
+    Set as _,
+    SetValue as _,
+    StoredValue,
+    TargetOwner,
+    Ui,
+    Update as _,
+    UpdateValue as _,
+    With as _,
+    WithUntracked as _,
+    Workspace,
+    WorkspaceState,
+    browser_warning,
+    component,
+    controls,
+    io,
+    json_editor,
+    on_cleanup,
+    request_animation_frame_with_handle,
+    view,
+    window_event_listener,
+    workspaces,
+};
 
 #[derive(Default)]
 /// Single browser animation-frame owner plus nonreused focus request identity.
@@ -23,8 +80,8 @@ pub(super) struct FocusState {
 }
 /// Invalidates pending focus authority in `ui` and cancels its owned frame, if any;
 /// disposed state is ignored so cleanup can safely run after teardown.
-pub(super) fn cancel_focus(ui: Ui) {
-    let _ = ui.focus.try_update(|state| {
+pub(super) fn cancel_focus(ui: &Ui) {
+    ui.focus.update(|state| {
         state.requests.cancel();
         if let Some(frame) = state.frame.take() {
             frame.cancel();
@@ -60,27 +117,29 @@ fn focus(element: &web_sys::HtmlElement) {
         .is_err()
     {
         browser_warning("Browser focus unavailable");
-    };
+    }
 }
 /// Focuses `ui`'s active workspace tab if state and element still exist.
-pub(super) fn focus_tab(ui: Ui) {
+pub(super) fn focus_tab(ui: &Ui) {
     if let Some(active) = ui.workspace.try_with_untracked(WorkspaceState::active)
         && let Some(tab) = element(&format!("studio-tab-{}", active.id()))
     {
         focus(&tab);
     }
 }
-/// Replaces `ui`'s pending focus with next-frame inspection of `target` in `workspace`.
-/// Optional `field` selects an editable DOM destination only after fresh authority checks;
-/// pending JSON opens its editor and unavailable controls fall back to read-only detail.
-/// Stale/lifetime/workspace changes abandon the callback; scheduling/exhaustion reports a notice.
+/// Replaces `handles`' pending focus with next-frame inspection of `target` in `workspace`.
+///
+/// Optional `field` selects an editable DOM destination only after fresh authority checks; pending JSON
+/// opens its editor and unavailable controls fall back to read-only detail. Stale/lifetime/workspace changes
+/// abandon the callback; scheduling/exhaustion reports a notice.
 fn schedule_inspection(
-    ui: Ui,
+    handles: &Ui,
     target: InspectionTarget,
     field: Option<FieldTarget>,
     workspace: Workspace,
 ) {
-    cancel_focus(ui);
+    let ui = *handles;
+    cancel_focus(&ui);
     let mut issued = None;
     ui.focus.update(|state| issued = state.requests.issue());
     let Some(token) = issued else {
@@ -95,37 +154,35 @@ fn schedule_inspection(
         {
             return;
         }
-        let _ = ui.focus.try_update(|state| state.frame = None);
-        let resolved = ui.editor.try_with_untracked(|e| e.inspect(target));
+        ui.focus.update(|state| state.frame = None);
+        let resolved = ui.editor.try_with_untracked(|editor| editor.inspect(target));
         let Some(Ok(inspection)) = resolved else {
             if !ui.notice.is_disposed() {
                 ui.notice.set("Field changed; refresh commands and results".into());
-            };
+            }
             return;
         };
-        let id = field.and_then(|f| {
+        let id = field.and_then(|target_field| {
             ui.editor
-                .try_with_untracked(|e| {
-                    Registry::resolve(e, f)
+                .try_with_untracked(|editor| {
+                    Registry::resolve(editor, target_field)
                         .ok()
-                        .filter(|_| inspection.id_lookup_unambiguous && !e.has_pending_json())
-                        .map(|r| r.dom_id)
+                        .filter(|_| inspection.id_lookup_unambiguous && !editor.has_pending_json())
+                        .map(|resolved_field| resolved_field.dom_id)
                 })
                 .flatten()
         });
         let destination = id.as_deref().and_then(element);
-        let destination = destination.filter(|node| !node.has_attribute("disabled"));
+        let visible_destination = destination.filter(|node| !node.has_attribute("disabled"));
         if ui.editor.try_with_untracked(Editor::has_pending_json) == Some(true) {
-            json_editor::open(ui);
+            json_editor::open(&ui);
             return;
         }
-        if let Some(node) = destination {
+        if let Some(node) = visible_destination {
             let mut parent = node.parent_element();
             while let Some(ancestor) = parent {
-                if ancestor.tag_name() == "DETAILS" {
-                    if ancestor.set_attribute("open", "").is_err() {
-                        browser_warning("Could not open settings group");
-                    };
+                if ancestor.tag_name() == "DETAILS" && ancestor.set_attribute("open", "").is_err() {
+                    browser_warning("Could not open settings group");
                 }
                 parent = ancestor.parent_element();
             }
@@ -139,22 +196,22 @@ fn schedule_inspection(
             focus(&detail);
         }
     });
-    match result {
-        Ok(frame) => ui.focus.update(|state| state.frame = Some(frame)),
-        Err(_) => {
-            cancel_focus(ui);
-            ui.notice.set("The browser could not schedule field focus".into());
-        }
+    if let Ok(frame) = result {
+        ui.focus.update(|state| state.frame = Some(frame));
+    } else {
+        cancel_focus(&ui);
+        ui.notice.set("The browser could not schedule field focus".into());
     }
 }
 
-/// Schedules `ui`'s JSON textarea focus for exact draft `handle`; newer focus requests,
+/// Schedules `handles`' JSON textarea focus for exact draft `handle`; newer focus requests,
 /// draft replacement or leaving Diagnostics invalidate it. Scheduling failure shows a notice.
 pub(super) fn focus_json(
-    ui: Ui,
+    handles: &Ui,
     handle: JsonDraftHandle,
 ) {
-    cancel_focus(ui);
+    let ui = *handles;
+    cancel_focus(&ui);
     let mut issued = None;
     ui.focus.update(|state| issued = state.requests.issue());
     let Some(token) = issued else {
@@ -166,12 +223,12 @@ pub(super) fn focus_json(
             || ui.workspace.try_with_untracked(WorkspaceState::active) != Some(Workspace::Diagnostics)
             || ui
                 .editor
-                .try_with_untracked(|editor| editor.json_draft().map(|d| d.handle()))
+                .try_with_untracked(|editor| editor.json_draft().map(JsonDraft::handle))
                 != Some(Some(handle))
         {
             return;
         }
-        let _ = ui.focus.try_update(|state| state.frame = None);
+        ui.focus.update(|state| state.frame = None);
         if let Some(node) = element("studio-json-text").filter(usable) {
             focus(&node);
             node.scroll_into_view();
@@ -180,57 +237,58 @@ pub(super) fn focus_json(
         Ok(frame) => ui.focus.update(|state| state.frame = Some(frame)),
         Err(_) => {
             ui.notice
-                .set("The browser could not focus JSON; use its visible editor".into())
+                .set("The browser could not focus JSON; use its visible editor".into());
         }
     }
 }
-/// Reveals static region `id` in `ui` after `workspace` has rendered. A newer request
-/// or workspace switch cancels authority; missing/unusable elements are ignored and
+/// Reveals static region `id` in `handles` after `workspace` has rendered.
+///
+/// A newer request or workspace switch cancels authority; missing/unusable elements are ignored and
 /// scheduling/identity exhaustion reports a notice.
 pub(super) fn focus_region(
-    ui: Ui,
+    handles: &Ui,
     workspace: Workspace,
     id: &'static str,
 ) {
-    cancel_focus(ui);
+    let ui = *handles;
+    cancel_focus(&ui);
     let mut issued = None;
     ui.focus.update(|state| issued = state.requests.issue());
     let Some(token) = issued else {
         ui.notice.set("Focus identity exhausted; reopen Studio".into());
         return;
     };
-    match request_animation_frame_with_handle(move || {
+    if let Ok(frame) = request_animation_frame_with_handle(move || {
         if ui.focus.try_with_untracked(|state| state.requests.is_current(token)) != Some(true)
             || ui.workspace.try_with_untracked(WorkspaceState::active) != Some(workspace)
         {
             return;
         }
-        let _ = ui.focus.try_update(|state| state.frame = None);
+        ui.focus.update(|state| state.frame = None);
         if let Some(node) = element(id).filter(usable) {
             focus(&node);
             node.scroll_into_view();
         }
     }) {
-        Ok(frame) => ui.focus.update(|state| state.frame = Some(frame)),
-        Err(_) => {
-            cancel_focus(ui);
-            ui.notice.set("The browser could not focus the requested panel".into());
-        }
+        ui.focus.update(|state| state.frame = Some(frame));
+    } else {
+        cancel_focus(&ui);
+        ui.notice.set("The browser could not focus the requested panel".into());
     }
 }
 /// Resolves `target` in `ui`, opens its workspace/group and schedules inspection focus.
 /// Stale targets only show a notice; successful channel inspection updates the source-channel tab.
 pub(super) fn inspect(
-    ui: Ui,
+    ui: &Ui,
     target: FieldTarget,
 ) {
-    let resolved = ui.editor.with_untracked(|e| Registry::resolve(e, target));
+    let resolved = ui.editor.with_untracked(|editor| Registry::resolve(editor, target));
     match resolved {
         Ok(field) => {
             ui.inspection.set(Some(target));
             ui.error_inspection.set(Some(target.inspection()));
-            if let TargetOwner::Channel(c) = target.owner() {
-                ui.source_channel.set(c);
+            if let TargetOwner::Channel(channel) = target.owner() {
+                ui.source_channel.set(channel);
             }
             workspaces::open(ui, field.workspace, field.group);
             schedule_inspection(ui, target.inspection(), Some(target), field.workspace);
@@ -239,17 +297,21 @@ pub(super) fn inspect(
     }
 }
 /// Opens exact `target` in `ui`'s Diagnostics workspace after validating its authority.
-/// Existing JSON is focused preferentially; otherwise schedules read-only detail.
-/// Rejected locations show a notice without changing inspection state.
+///
+/// Existing JSON is focused preferentially; otherwise schedules read-only detail. Rejected locations show a
+/// notice without changing inspection state.
 pub(super) fn inspect_location(
-    ui: Ui,
+    ui: &Ui,
     target: InspectionTarget,
 ) {
-    if ui.editor.with_untracked(|e| e.inspect(target).is_ok()) {
+    if ui.editor.with_untracked(|editor| editor.inspect(target).is_ok()) {
         ui.inspection.set(None);
         ui.error_inspection.set(Some(target));
         workspaces::open(ui, Workspace::Diagnostics, GroupId::Files);
-        if let Some(handle) = ui.editor.with_untracked(|e| e.json_draft().map(|d| d.handle())) {
+        if let Some(handle) = ui
+            .editor
+            .with_untracked(|editor| editor.json_draft().map(JsonDraft::handle))
+        {
             focus_json(ui, handle);
             return;
         }
@@ -258,28 +320,30 @@ pub(super) fn inspect_location(
         ui.notice.set("Field changed; refresh commands and results".into());
     }
 }
-/// Schedules focus for `request` in `ui` only while its appearance session, editor
-/// authority and Views workspace remain current; opens containing disclosure groups.
+/// Schedules focus for `request` in `handles` only while its appearance session, editor authority and Views
+/// workspace remain current; opens containing disclosure groups.
+///
 /// New focus requests cancel it and scheduling/exhaustion failures report a notice.
 fn schedule_appearance(
-    ui: Ui,
+    handles: &Ui,
     request: AppearanceRequest,
 ) {
-    cancel_focus(ui);
+    let ui = *handles;
+    cancel_focus(&ui);
     let mut issued = None;
     ui.focus.update(|state| issued = state.requests.issue());
     let Some(token) = issued else {
         ui.notice.set("Focus identity exhausted; reopen Studio".into());
         return;
     };
-    match request_animation_frame_with_handle(move || {
+    if let Ok(frame) = request_animation_frame_with_handle(move || {
         if ui.focus.try_with_untracked(|state| state.requests.is_current(token)) != Some(true)
             || ui.workspace.try_with_untracked(WorkspaceState::active) != Some(Workspace::Views)
             || ui.appearance.try_with_untracked(AppearanceSession::request) != Some(Some(request))
         {
             return;
         }
-        let _ = ui.focus.try_update(|state| state.frame = None);
+        ui.focus.update(|state| state.frame = None);
         if ui
             .editor
             .try_with_untracked(|editor| editor.appearance_preview(request).is_ok())
@@ -290,10 +354,8 @@ fn schedule_appearance(
         if let Some(node) = element("studio-appearance-preview") {
             let mut parent = node.parent_element();
             while let Some(ancestor) = parent {
-                if ancestor.tag_name() == "DETAILS" {
-                    if ancestor.set_attribute("open", "").is_err() {
-                        browser_warning("Could not open settings group");
-                    };
+                if ancestor.tag_name() == "DETAILS" && ancestor.set_attribute("open", "").is_err() {
+                    browser_warning("Could not open settings group");
                 }
                 parent = ancestor.parent_element();
             }
@@ -303,33 +365,34 @@ fn schedule_appearance(
             }
         }
     }) {
-        Ok(frame) => ui.focus.update(|state| state.frame = Some(frame)),
-        Err(_) => {
-            cancel_focus(ui);
-            ui.notice.set("The browser could not schedule appearance focus".into());
-        }
+        ui.focus.update(|state| state.frame = Some(frame));
+    } else {
+        cancel_focus(&ui);
+        ui.notice.set("The browser could not schedule appearance focus".into());
     }
 }
 /// Returns the current appearance source offer in `ui` bound to caller-captured `stamp`.
 /// The offer must still be validated before dispatch; this function does not apply it.
 pub(super) fn offer(
-    ui: Ui,
+    ui: &Ui,
     stamp: EditorStamp,
 ) -> AppearanceOffer {
     ui.appearance
         .with(|session| ui.editor.with(|editor| session.offer(editor, stamp)))
 }
-/// Closes `request` in `ui` only with matching `captured` appearance authority, then
-/// schedules return focus to its surviving scope control/source/tab. Stale closure
-/// reports a notice; later editor/session/workspace changes invalidate return focus.
+/// Closes `request` in `handles` only with matching `captured` appearance authority, then schedules return
+/// focus to its surviving scope control/source/tab.
+///
+/// Stale closure reports a notice; later editor/session/workspace changes invalidate return focus.
 pub(super) fn close_appearance(
-    ui: Ui,
+    handles: &Ui,
     request: AppearanceRequest,
-    captured: AppearanceOffer,
+    captured: &AppearanceOffer,
 ) {
+    let ui = *handles;
     let mut closed = Err(PresetError::Stale);
     ui.appearance
-        .update(|session| closed = session.close_preview(request, captured));
+        .update(|session| closed = session.close_preview(request, *captured));
     let scope = match closed {
         Ok(scope) => scope,
         Err(error) => {
@@ -340,16 +403,16 @@ pub(super) fn close_appearance(
     // Reuse Studio's one focus request/RAF owner after the confirmation's
     // controls disappear. The destination is a fixed surviving scope control
     // for both visible-control and palette invocation.
-    cancel_focus(ui);
+    cancel_focus(&ui);
     let stamp = ui.editor.with_untracked(Editor::stamp);
-    let returned = offer(ui, stamp);
+    let returned = offer(&ui, stamp);
     let mut issued = None;
     ui.focus.update(|state| issued = state.requests.issue());
     let Some(token) = issued else {
         ui.notice.set("Focus identity exhausted; reopen Studio".into());
         return;
     };
-    match request_animation_frame_with_handle(move || {
+    if let Ok(frame) = request_animation_frame_with_handle(move || {
         if ui.focus.try_with_untracked(|state| state.requests.is_current(token)) != Some(true)
             || ui.workspace.try_with_untracked(WorkspaceState::active) != Some(Workspace::Views)
             || ui.editor.try_with_untracked(Editor::stamp) != Some(stamp)
@@ -360,7 +423,7 @@ pub(super) fn close_appearance(
         {
             return;
         }
-        let _ = ui.focus.try_update(|state| state.frame = None);
+        ui.focus.update(|state| state.frame = None);
         if let Some(node) = element(scope.preview_control_id())
             .filter(usable)
             .or_else(|| element("studio-appearance-source").filter(usable))
@@ -368,50 +431,54 @@ pub(super) fn close_appearance(
             focus(&node);
             node.scroll_into_view();
         } else {
-            focus_tab(ui);
+            focus_tab(&ui);
         }
     }) {
-        Ok(frame) => ui.focus.update(|state| state.frame = Some(frame)),
-        Err(_) => {
-            cancel_focus(ui);
-            ui.notice.set("The browser could not return appearance focus".into());
-        }
+        ui.focus.update(|state| state.frame = Some(frame));
+    } else {
+        cancel_focus(&ui);
+        ui.notice.set("The browser could not return appearance focus".into());
     }
 }
-/// Returns a blocking reason for `command` in `ui` at `stamp` with appearance `offer`,
-/// or `None` when dispatch is currently allowed. Appearance application additionally
-/// requires the session offer to remain current.
+/// Returns a blocking reason for `command` in `ui` at `stamp` with appearance `offer`, or `None` when
+/// dispatch is currently allowed.
+///
+/// Appearance application additionally requires the session offer to remain current.
 pub(super) fn availability(
-    ui: Ui,
+    ui: &Ui,
     command: Command,
     stamp: EditorStamp,
-    offer: AppearanceOffer,
+    offer: &AppearanceOffer,
 ) -> Option<&'static str> {
-    if matches!(command, Command::ApplyAppearance(_)) && !ui.appearance.with(|session| session.is_current(offer)) {
+    if matches!(command, Command::ApplyAppearance(_)) && !ui.appearance.with(|session| session.is_current(*offer)) {
         return Some("Appearance source changed; refresh this action");
     }
     ui.editor
-        .with(|editor| command.availability_with_appearance(editor, stamp, Some(offer)))
+        .with(|editor| command.availability_with_appearance(editor, stamp, Some(*offer)))
 }
 /// Captures fresh editor/source authority in `ui` and dispatches `command`; returns
 /// whether dispatch and any appearance staging succeeded, not async export completion.
 pub(super) fn execute_current(
-    ui: Ui,
+    ui: &Ui,
     command: Command,
 ) -> bool {
     let stamp = ui.editor.with_untracked(Editor::stamp);
-    execute(ui, command, stamp, offer(ui, stamp))
+    execute(ui, command, stamp, &offer(ui, stamp))
 }
 
 /// Executes `command` in `ui` only with current `stamp` and appearance `offer`.
-/// Returns false with a notice on admission/dispatch/staging failure; true means the
-/// effect was dispatched, not that asynchronous export succeeded. Rejected commands
-/// preserve import/pointer/draft state. Panics if Ui::run stops invoking its closure synchronously.
+///
+/// Returns false with a notice on admission/dispatch/staging failure; true means the effect was dispatched,
+/// not that asynchronous export succeeded. Rejected commands preserve import/pointer/draft state. A missing
+/// dispatch outcome fails closed.
+///
+/// # Panics
+/// Debug builds assert that the editor admission and synchronous command outcome agree.
 pub(super) fn execute(
-    ui: Ui,
+    ui: &Ui,
     command: Command,
     stamp: EditorStamp,
-    offer: AppearanceOffer,
+    offer: &AppearanceOffer,
 ) -> bool {
     if let Some(reason) = availability(ui, command, stamp, offer) {
         ui.notice.set(reason.into());
@@ -422,14 +489,22 @@ pub(super) fn execute(
     let mut workspace = ui.workspace.get_untracked();
     let mut outcome = None;
     let admitted = ui.run(|editor| {
-        let result = dispatch_with_appearance(editor, &mut workspace, command, stamp, Some(offer));
+        let result = dispatch_with_appearance(editor, &mut workspace, command, stamp, Some(*offer));
         let revision = editor.revision();
         let ok = result.is_ok();
         outcome = Some(result);
         if ok { Ok(revision) } else { Err(EditorError::StaleToken) }
     });
-    debug_assert_eq!(admitted, outcome.as_ref().is_some_and(Result::is_ok));
-    match outcome.expect("synchronous command dispatch") {
+    debug_assert_eq!(
+        admitted,
+        outcome.as_ref().is_some_and(Result::is_ok),
+        "command admission must match dispatch success"
+    );
+    let Some(dispatched) = outcome else {
+        ui.notice.set("Command could not be dispatched.".into());
+        return false;
+    };
+    match dispatched {
         Ok(effect) => {
             match effect {
                 CommandEffect::CopiedAppearance(snapshot) => {
@@ -442,7 +517,7 @@ pub(super) fn execute(
                 }
                 CommandEffect::PreviewAppearance(request) => {
                     let mut result = Ok(());
-                    ui.appearance.update(|session| result = session.stage(request, offer));
+                    ui.appearance.update(|session| result = session.stage(request, *offer));
                     if let Err(error) = result {
                         ui.notice.set(error.message().into());
                         return false;
@@ -450,7 +525,7 @@ pub(super) fn execute(
                     workspaces::open(ui, Workspace::Views, GroupId::Appearance);
                     schedule_appearance(ui, request);
                 }
-                CommandEffect::Navigate(w) => workspaces::activate(ui, w),
+                CommandEffect::Navigate(destination_workspace) => workspaces::activate(ui, destination_workspace),
                 CommandEffect::Inspect(target) => inspect(ui, target),
                 CommandEffect::Changed => {}
                 CommandEffect::Export(format) => io::export(ui, format == ExportFormat::Json),
@@ -468,7 +543,10 @@ pub(super) fn execute(
 /// Returns whether `event` targets an input/select/textarea or inherited editable HTML.
 /// Missing/non-element targets conservatively suppress editing shortcuts.
 fn editable(event: &web_sys::KeyboardEvent) -> bool {
-    let Some(target) = event.target().and_then(|e| e.dyn_into::<web_sys::Element>().ok()) else {
+    let Some(target) = event
+        .target()
+        .and_then(|element| element.dyn_into::<web_sys::Element>().ok())
+    else {
         return true;
     };
     if target.closest("input, textarea, select").ok().flatten().is_some() {
@@ -485,12 +563,13 @@ fn editable(event: &web_sys::KeyboardEvent) -> bool {
     false
 }
 /// Returns `input`'s value only if its JS length is at most 128 UTF-16 code units;
-/// reflection/type/conversion failures return `None`. The query model separately
-/// enforces 128 UTF-8 bytes after this preallocation bound.
+/// reflection/type/conversion failures return `None`.
+///
+/// The query model separately enforces 128 UTF-8 bytes after this preallocation bound.
 fn search_text(input: &web_sys::HtmlInputElement) -> Option<String> {
     // Check JS string length before copying it into Rust. A paste of arbitrary
     // size is rejected without allocating that entire DOM value in the model.
-    let value = js_sys::Reflect::get(input.as_ref(), &"value".into()).ok()?;
+    let value = Reflect::get(input.as_ref(), &"value".into()).ok()?;
     if !value.is_string() {
         return None;
     }
@@ -505,9 +584,9 @@ fn search_text(input: &web_sys::HtmlInputElement) -> Option<String> {
 /// Owner-local native modal, checked session lifetime and return-focus destination.
 struct Palette {
     /// Native dialog element, absent until mounted or after teardown.
-    dialog: NodeRef<leptos::html::Dialog>,
+    dialog: NodeRef<html::Dialog>,
     /// Bounded query input focused after successful modal opening.
-    search: NodeRef<leptos::html::Input>,
+    search: NodeRef<html::Input>,
     /// Studio-owned open state used to ignore duplicate queued native close events.
     active: RwSignal<bool>,
     /// Checked modal session issuer; exhaustion prevents reopening.
@@ -518,10 +597,8 @@ struct Palette {
 impl Palette {
     /// Returns the mounted native dialog, or `None` after disposal or type mismatch.
     fn native(self) -> Option<web_sys::HtmlDialogElement> {
-        self.dialog
-            .try_get_untracked()
-            .flatten()
-            .and_then(|node| (*node).clone().dyn_into().ok())
+        let node = self.dialog.try_get_untracked().flatten()?;
+        (*node).clone().dyn_into().ok()
     }
 
     /// Opens the modal for `ui` once, cancelling pending field focus and remembering
@@ -529,7 +606,7 @@ impl Palette {
     /// reports a notice; successful opening focuses the search input if mounted.
     fn open(
         self,
-        ui: Ui,
+        ui: &Ui,
     ) {
         if self.active.get_untracked() {
             return;
@@ -539,7 +616,7 @@ impl Palette {
             return;
         };
         let mut session = None;
-        self.sessions.update_value(|s| session = s.issue());
+        self.sessions.update_value(|palette| session = palette.issue());
         if session.is_none() {
             ui.notice.set("Command dialog identity exhausted".into());
             return;
@@ -547,24 +624,21 @@ impl Palette {
         cancel_focus(ui);
         self.invoker.set_value(
             web_sys::window()
-                .and_then(|w| w.document())
-                .and_then(|d| d.active_element())
-                .and_then(|e| e.dyn_into().ok()),
+                .and_then(|window| window.document())
+                .and_then(|document| document.active_element())
+                .and_then(|element| element.dyn_into().ok()),
         );
-        match dialog.show_modal() {
-            Ok(()) => {
-                self.active.set(true);
-                if let Some(search) = self.search.get_untracked() {
-                    if search.focus().is_err() {
-                        browser_warning("Browser focus unavailable");
-                    };
-                }
+        if dialog.show_modal().is_ok() {
+            self.active.set(true);
+            if let Some(search) = self.search.get_untracked()
+                && search.focus().is_err()
+            {
+                browser_warning("Browser focus unavailable");
             }
-            Err(_) => {
-                self.sessions.update_value(FocusRequests::cancel);
-                self.invoker.set_value(None);
-                ui.notice.set("The browser could not open the command dialog".into());
-            }
+        } else {
+            self.sessions.update_value(FocusRequests::cancel);
+            self.invoker.set_value(None);
+            ui.notice.set("The browser could not open the command dialog".into());
         }
     }
 
@@ -572,7 +646,7 @@ impl Palette {
     /// a usable invoker or active workspace tab. Duplicate native close events do nothing.
     fn close(
         self,
-        ui: Ui,
+        ui: &Ui,
     ) {
         // Native close events are queued: a duplicate close after activation
         // must not cancel the new Studio-owned destination focus request.
@@ -587,130 +661,177 @@ impl Palette {
         }
         let invoker = self.invoker.get_value();
         self.invoker.set_value(None);
-        if let Some(invoker) = invoker.filter(usable) {
-            focus(&invoker);
+        if let Some(previous_focus) = invoker.filter(usable) {
+            focus(&previous_focus);
         } else {
             focus_tab(ui);
         }
     }
 }
 
-/// Returns `ui`'s native modal command/field search and installs keyboard shortcuts.
-/// Queries retain their last valid value above 128 UTF-8 bytes; commands/field results
-/// capture authority and revalidate on activation. Cleanup removes the listener,
-/// cancels owned focus and closes the modal without dispatching editor actions.
-#[component]
-fn CommandPalette(
-    /// Shared registry navigation, command authority and deferred-focus owner.
-    ui: Ui
-) -> impl IntoView {
-    let palette = Palette {
-        dialog: NodeRef::new(),
-        search: NodeRef::new(),
-        active: RwSignal::new(false),
-        sessions: StoredValue::new(FocusRequests::default()),
-        invoker: StoredValue::new_local(None),
-    };
-    let query = RwSignal::new(String::new());
-    let bounded_query = StoredValue::new(SearchQuery::default());
-    let query_notice = RwSignal::new(String::new());
-    let listener = window_event_listener(leptos::ev::keydown, move |event| {
-        if event.default_prevented() {
-            return;
-        }
-        let Some(action) = shortcut_action(
-            &event.key(),
-            ShortcutModifiers {
-                primary: event.ctrl_key() || event.meta_key(),
-                shift: event.shift_key(),
-                alt: event.alt_key(),
-            },
-            ShortcutContext {
-                repeat: event.repeat(),
-                composing: event.is_composing(),
-                editable: editable(&event),
-            },
-        ) else {
-            return;
+/// Private `CommandPalette` builder and its mount call.
+// CLIPPY-LOCAL V192 — CommandPalette has both inherent and Leptos trait builder methods.
+#[expect(
+    clippy::same_name_method,
+    reason = "CommandPalette has both inherent and Leptos trait builder methods"
+)]
+// CLIPPY-LOCAL V193 — TypedBuilder emits an uninhabited missing-prop marker for CommandPalette.
+#[expect(
+    clippy::empty_enums,
+    reason = "TypedBuilder emits an uninhabited missing-prop marker for CommandPalette"
+)]
+// CLIPPY-LOCAL V194 — Leptos rebinds the CommandPalette props while unpacking the generated builder.
+#[expect(
+    clippy::shadow_reuse,
+    reason = "Leptos rebinds the CommandPalette props while unpacking the generated builder"
+)]
+mod command_palette_view {
+    use super::*;
+    /// Returns `ui`'s native modal command/field search and installs keyboard shortcuts.
+    /// Queries retain their last valid value above 128 UTF-8 bytes; commands/field results
+    /// capture authority and revalidate on activation. Cleanup removes the listener,
+    /// cancels owned focus and closes the modal without dispatching editor actions.
+    #[component]
+    fn CommandPalette(
+        /// Shared registry navigation, command authority and deferred-focus owner.
+        ui: Ui
+    ) -> impl IntoView {
+        let palette = Palette {
+            dialog: NodeRef::new(),
+            search: NodeRef::new(),
+            active: RwSignal::new(false),
+            sessions: StoredValue::new(FocusRequests::default()),
+            invoker: StoredValue::new_local(None),
         };
-        if action == ShortcutAction::Palette {
-            event.prevent_default();
-            palette.open(ui);
-        } else if !palette.active.get_untracked() {
-            let command = if action == ShortcutAction::Undo {
-                Command::Undo
-            } else {
-                Command::Redo
-            };
-            let stamp = ui.editor.with_untracked(Editor::stamp);
-            if ui.editor.with_untracked(|e| command.availability(e, stamp).is_none()) {
-                event.prevent_default();
-                ui.confirm_feedback(execute(ui, command, stamp, offer(ui, stamp)));
+        let query = RwSignal::new(String::new());
+        let bounded_query = StoredValue::new(SearchQuery::default());
+        let query_notice = RwSignal::new(String::new());
+        let listener = window_event_listener(ev::keydown, move |event| {
+            if event.default_prevented() {
+                return;
             }
+            let Some(action) = shortcut_action(
+                &event.key(),
+                ShortcutModifiers {
+                    primary: event.ctrl_key() || event.meta_key(),
+                    shift: event.shift_key(),
+                    alt: event.alt_key(),
+                },
+                ShortcutContext {
+                    repeat: event.repeat(),
+                    composing: event.is_composing(),
+                    editable: editable(&event),
+                },
+            ) else {
+                return;
+            };
+            if action == ShortcutAction::Palette {
+                event.prevent_default();
+                palette.open(&ui);
+                return;
+            }
+            if !palette.active.get_untracked() {
+                let command = if action == ShortcutAction::Undo {
+                    Command::Undo
+                } else {
+                    Command::Redo
+                };
+                let stamp = ui.editor.with_untracked(Editor::stamp);
+                if ui
+                    .editor
+                    .with_untracked(|editor| command.availability(editor, stamp).is_none())
+                {
+                    event.prevent_default();
+                    ui.confirm_feedback(execute(&ui, command, stamp, &offer(&ui, stamp)));
+                }
+            }
+        });
+        on_cleanup(move || {
+            listener.remove();
+            cancel_focus(&ui);
+            palette.sessions.update_value(FocusRequests::cancel);
+            if let Some(dialog) = palette.native() {
+                dialog.close();
+            }
+        });
+        // CLIPPY-LOCAL V013 — The view macro qualifies its generated HTML paths.
+        #[expect(
+            clippy::absolute_paths,
+            reason = "Leptos emits absolute element constructors for CommandPalette (7 tags)"
+        )]
+        {
+            view! {
+                    <button id="studio-command-launcher" aria-haspopup="dialog" aria-controls="studio-command-dialog" on:click=move |_|palette.open(&ui)>"Find / Commands"<small>"Ctrl / ⌘ K"</small></button>
+                    <dialog node_ref=palette.dialog id="studio-command-dialog" class="command-dialog" aria-labelledby="studio-command-title"
+                        on:cancel=move |event: web_sys::Event|{event.prevent_default();palette.close(&ui);}
+                        on:close=move |_|{if palette.native().is_none_or(|dialog|!dialog.open()){palette.close(&ui);}}
+                        on:keydown=move |event|{if event.key()=="Escape"{event.stop_propagation();}}>
+                        <div class="command-heading"><h2 id="studio-command-title">"Find settings and commands"</h2><button aria-label="Close command palette" on:click=move |_|palette.close(&ui)>"\u{d7} Close"</button></div>
+                        <label for="studio-command-search">"Search fields, labels, sensors or actions"</label>
+                        <input node_ref=palette.search id="studio-command-search" type="search" autocomplete="off" autofocus=true
+                            prop:value=move ||query.get() on:input=move |_| {
+                                let text=palette.search.get_untracked().and_then(|input|search_text(&input));
+                                if let Some(candidate)=text && bounded_query.try_update_value(|current|current.set(&candidate).is_ok())==Some(true) {
+                                    query.set(candidate);
+                                    query_notice.set(String::new());
+                                }
+                                else {if let Some(search)=palette.search.get_untracked(){search.set_value(&query.get_untracked());}query_notice.set("Search is limited to 128 UTF-8 bytes; previous query retained".into());}
+                            }/>
+                        <p role="status" hidden=move ||query_notice.get().is_empty()>{move ||query_notice.get()}</p>
+                        <div class="command-results">
+                            <h3>"Commands"</h3>
+                            {move || {
+                                let search_filter=query.get().to_lowercase();
+                                ui.editor.with(|editor| {
+                                    let stamp=editor.stamp();
+                                    Command::inventory(editor).into_iter().filter(|command|search_filter.split_whitespace().all(|token|command.label().to_lowercase().contains(token)))
+                                        .map(|command| {let source=offer(&ui,stamp); {
+            // CLIPPY-LOCAL V014 — The view macro qualifies its generated HTML paths.
+            #[expect(clippy::absolute_paths, reason = "Leptos emits absolute element constructors for CommandPalette (3 tags)")]
+            { view!{<button class="command-result" disabled=move ||availability(&ui,command,stamp,&source).is_some()
+                                            on:click=move |_|{if availability(&ui,command,stamp,&source).is_none(){palette.close(&ui);ui.confirm_feedback(execute(&ui,command,stamp,&source));}else{ui.notice.set("Command changed; refresh commands and results".into());}}>
+                                            <span>{command.label()}</span><small>{move ||availability(&ui,command,stamp,&source).unwrap_or("Ready")}</small></button>} }
+            }}).collect_view()
+                                })
+                            }}
+                            <h3>"Settings"</h3>
+                            {move ||ui.editor.with(|editor| {
+                                match Registry::search(editor,&query.get()) {
+                                    Ok(page)=> {
+                                        let stamp=editor.stamp();
+                                        let omitted=page.omitted;
+                                        let rows=page.results.into_iter().map(|target| {
+                                            let descriptor=Registry::descriptor(target.key());
+                                            let context=Registry::search_context(editor,target).unwrap_or_else(|_|"Field changed".into());
+                                            let reason=Registry::resolve(editor,target).ok().and_then(|resolved|resolved.capability.reason()).unwrap_or("Inspect setting");
+                                            // CLIPPY-LOCAL V015 — The view macro qualifies its generated HTML paths.
+            #[expect(clippy::absolute_paths, reason = "Leptos emits absolute element constructors for CommandPalette (4 tags)")]
+            { view!{<button class="command-result" disabled=move ||ui.editor.with(|candidate_editor|Command::Find(target).availability(candidate_editor,stamp).is_some())
+                                                on:click=move |_|{palette.close(&ui);ui.confirm_feedback(execute(&ui,Command::Find(target),stamp,&offer(&ui,stamp)));}>
+                                                <span>{descriptor.label}</span><small>{format!("{} / {} · {context}",descriptor.workspace.label(),descriptor.group.label())}</small><small>{reason}</small></button>} }
+                                        }).collect_view();
+                                        {
+            // CLIPPY-LOCAL V016 — The view macro qualifies its generated HTML paths.
+            #[expect(clippy::absolute_paths, reason = "Leptos emits absolute element constructors for CommandPalette (2 tags)")]
+            { view!{<div>{rows}<p class="hint">{if omitted>0{format!("{omitted} more settings; refine the search")}else{"All matching settings shown".into()}}</p></div>} }
+            }.into_any()
+                                    },
+                                    Err(_)=>{
+            // CLIPPY-LOCAL V017 — The view macro qualifies its generated HTML paths.
+            #[expect(clippy::absolute_paths, reason = "Leptos emits absolute element constructors for CommandPalette (1 tag)")]
+            { view!{<p>"Fields changed; refresh the search"</p>} }
+            }.into_any(),
+                                }
+                            })}
+                        </div>
+                    </dialog>
+                }
         }
-    });
-    on_cleanup(move || {
-        listener.remove();
-        cancel_focus(ui);
-        palette.sessions.update_value(FocusRequests::cancel);
-        if let Some(dialog) = palette.native() {
-            dialog.close();
-        }
-    });
-    view! {
-        <button id="studio-command-launcher" aria-haspopup="dialog" aria-controls="studio-command-dialog" on:click=move |_|palette.open(ui)>"Find / Commands"<small>"Ctrl / ⌘ K"</small></button>
-        <dialog node_ref=palette.dialog id="studio-command-dialog" class="command-dialog" aria-labelledby="studio-command-title"
-            on:cancel=move |event: web_sys::Event|{event.prevent_default();palette.close(ui);}
-            on:close=move |_|{if palette.native().is_none_or(|d|!d.open()){palette.close(ui);}}
-            on:keydown=move |event|{if event.key()=="Escape"{event.stop_propagation();}}>
-            <div class="command-heading"><h2 id="studio-command-title">"Find settings and commands"</h2><button aria-label="Close command palette" on:click=move |_|palette.close(ui)>"× Close"</button></div>
-            <label for="studio-command-search">"Search fields, labels, sensors or actions"</label>
-            <input node_ref=palette.search id="studio-command-search" type="search" autocomplete="off" autofocus=true
-                prop:value=move ||query.get() on:input=move |_| {
-                    let text=palette.search.get_untracked().and_then(|input|search_text(&input));
-                    let mut accepted=false;
-                    if let Some(ref text)=text { bounded_query.update_value(|q|accepted=q.set(text).is_ok()); }
-                    if accepted {query.set(text.expect("accepted bounded query"));query_notice.set(String::new());}
-                    else {if let Some(search)=palette.search.get_untracked(){search.set_value(&query.get_untracked());}query_notice.set("Search is limited to 128 UTF-8 bytes; previous query retained".into());}
-                }/>
-            <p role="status" hidden=move ||query_notice.get().is_empty()>{move ||query_notice.get()}</p>
-            <div class="command-results">
-                <h3>"Commands"</h3>
-                {move || {
-                    let query=query.get().to_lowercase();
-                    ui.editor.with(|editor| {
-                        let stamp=editor.stamp();
-                        Command::inventory(editor).into_iter().filter(|command|query.split_whitespace().all(|token|command.label().to_lowercase().contains(token)))
-                            .map(|command| {let source=offer(ui,stamp); view!{<button class="command-result" disabled=move ||availability(ui,command,stamp,source).is_some()
-                                on:click=move |_|{if availability(ui,command,stamp,source).is_none(){palette.close(ui);ui.confirm_feedback(execute(ui,command,stamp,source));}else{ui.notice.set("Command changed; refresh commands and results".into());}}>
-                                <span>{command.label()}</span><small>{move ||availability(ui,command,stamp,source).unwrap_or("Ready")}</small></button>}}).collect_view()
-                    })
-                }}
-                <h3>"Settings"</h3>
-                {move ||ui.editor.with(|editor| {
-                    match Registry::search(editor,&query.get()) {
-                        Ok(page)=> {
-                            let stamp=editor.stamp();
-                            let omitted=page.omitted;
-                            let rows=page.results.into_iter().map(|target| {
-                                let descriptor=Registry::descriptor(target.key());
-                                let context=Registry::search_context(editor,target).unwrap_or_else(|_|"Field changed".into());
-                                let reason=Registry::resolve(editor,target).ok().and_then(|r|r.capability.reason()).unwrap_or("Inspect setting");
-                                view!{<button class="command-result" disabled=move ||ui.editor.with(|e|Command::Find(target).availability(e,stamp).is_some())
-                                    on:click=move |_|{palette.close(ui);ui.confirm_feedback(execute(ui,Command::Find(target),stamp,offer(ui,stamp)));}>
-                                    <span>{descriptor.label}</span><small>{format!("{} / {} · {context}",descriptor.workspace.label(),descriptor.group.label())}</small><small>{reason}</small></button>}
-                            }).collect_view();
-                            view!{<div>{rows}<p class="hint">{if omitted>0{format!("{omitted} more settings; refine the search")}else{"All matching settings shown".into()}}</p></div>}.into_any()
-                        },
-                        Err(_)=>view!{<p>"Fields changed; refresh the search"</p>}.into_any(),
-                    }
-                })}
-            </div>
-        </dialog>
+    }
+
+    /// Return the `CommandPalette` view with `ui` bound to this mount.
+    pub(in super::super) fn command_palette(ui: &Ui) -> impl IntoView + use<> {
+        view! { <CommandPalette ui=*ui/> }
     }
 }
-
-/// Return the CommandPalette view with `ui` bound to this mount.
-pub(super) fn command_palette(ui: Ui) -> impl IntoView {
-    view! { <CommandPalette ui/> }
-}
+pub(super) use self::command_palette_view::command_palette;

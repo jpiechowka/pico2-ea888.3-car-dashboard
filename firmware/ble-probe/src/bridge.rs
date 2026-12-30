@@ -99,7 +99,7 @@ pub(crate) fn frame_presented(
     PRESENTED_PROMPT.lock(|cell| cell.set(prompt_id.map(|id| (id, at_ms))));
 }
 /// Returns the latest exact completed prompt instance and boot-relative milliseconds.
-pub(crate) fn presented_prompt() -> Option<(u32, u64)> { PRESENTED_PROMPT.lock(Cell::get) }
+pub(crate) fn presented_prompt() -> Option<(u32, u64)> { PRESENTED_PROMPT.lock(|cell| cell.get()) }
 /// Wrapping complete-radio-bus-boundary progress sequence.
 pub(crate) static RADIO_PROGRESS: AtomicU32 = AtomicU32::new(0);
 /// Wrapping useful UI-loop progress sequence, independent of rendered frames.

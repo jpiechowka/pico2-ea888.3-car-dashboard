@@ -13,6 +13,9 @@
 #![deny(unsafe_code)]
 //! Browser Studio entry point; native execution only explains the build workflow.
 #[cfg(target_arch = "wasm32")]
+extern crate alloc;
+
+#[cfg(target_arch = "wasm32")]
 /// Leptos browser adapters for the shared editor and synthetic renderer.
 mod ui;
 

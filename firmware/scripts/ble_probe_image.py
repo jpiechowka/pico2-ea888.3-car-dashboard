@@ -49,6 +49,7 @@ FILES = (
     "firmware/pico2/Cargo.toml",
     "firmware/pico2/build.rs",
     "firmware/pico2/build_support.rs",
+    "firmware/pico2/defmt_checks.rs",
     "firmware/pico2/memory.x",
     "firmware/pico2/rp235x_riscv.x",
 )

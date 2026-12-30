@@ -3169,6 +3169,37 @@ class ActualDecodedSources(unittest.TestCase):
 
 
 class SourceStructuralReuse(unittest.TestCase):
+    def test_detached_byte_readers_preserve_mapped_image_contract(self) -> None:
+        from config_structural import _FrozenElf
+        from elf_image import MappedImage, Section
+
+        # A two-byte Thumb function starts two bytes into a four-byte section.
+        section: Section = (0, 1, 0, 0x1000, 1, 4, 0, 0, 2, 0)
+        functions = {"body": (0x1003, 2, 0), "overrun": (0x1003, 3, 0)}
+        image: MappedImage = _FrozenElf(
+            {
+                "data": b"@ABCD!",
+                "sections": [section],
+                "named": {".text": section},
+                "functions": functions,
+                "mapping_symbols": [("$t", 0x1000, 0)],
+                "segments": [],
+                "section_entries": [(0, ".text", section)],
+                "symbol_entries": [],
+                "symbols": {"body": 0x1003},
+            }
+        )
+        functions.clear()
+        self.assertEqual(image.section_bytes(".text"), b"ABCD")
+        self.assertEqual(image.function_bytes("body"), b"CD")
+        self.assertEqual(image.mapping_symbols, (("$t", 0x1000, 0),))
+        with self.assertRaises(AssertionError):
+            image.function_bytes("overrun")
+        with self.assertRaises(KeyError):
+            image.section_bytes(".missing")
+        with self.assertRaises(AttributeError):
+            _FrozenElf({}).function_bytes("body")
+
     @staticmethod
     def fixture() -> tuple[DiagnosticFixture, dict[int, Instruction], str]:
         from config_source_children import CHANNEL_SOURCE

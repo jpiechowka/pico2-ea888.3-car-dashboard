@@ -45,12 +45,13 @@ class ProbeChecks(unittest.TestCase):
     def test_all_gates_and_group_only_cases_are_covered(self) -> None:
         selected = {code for case in probes.cases() for code in case.expected}
         self.assertTrue(set(probes.GROUPS).issubset(selected))
-        self.assertEqual(set(probes.GROUPS.values()), {"all", "cargo", "pedantic", "nursery"})
+        self.assertEqual(set(probes.GROUPS.values()), {"all", "pedantic", "nursery"})
         for codes in rust_examples.GATES.values():
             self.assertTrue(selected.issuperset(codes))
         self.assertTrue(
             {
                 "rustdoc::missing_doc_code_examples",
+                "clippy::cargo_common_metadata",
                 "cargo::manual_readme",
                 "cargo::missing_lints_inheritance",
                 "clippy::missing_safety_doc",

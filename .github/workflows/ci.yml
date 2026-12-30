@@ -1,17 +1,31 @@
 name: CI
 
 on:
+  release:
+    types: [published]
+  workflow_dispatch:
   push:
     branches: [master, main, codex/strict-nightly]
   pull_request:
     branches: [master, main]
+
+# Superseded PR runs can stop. Never cancel a release, manual check or master push.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   strict-nightly:
-    name: Strict Rust policy and full matrix
+    name: Rust policy, controls and shared Clippy
+    timeout-minutes: 30
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
     runs-on: windows-latest
     permissions:
       contents: read
@@ -20,7 +34,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@v7.0.0
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: '3.11'
       - uses: dtolnay/rust-toolchain@master
@@ -31,11 +45,15 @@ jobs:
       - name: Verify the candidate against the preceding policy
         shell: bash
         env:
-          RUST_POLICY_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          RUST_POLICY_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'origin/master' }}
         run: |
           set -euo pipefail
-          if [[ "$RUST_POLICY_BASE" == 0000000000000000000000000000000000000000 ]]; then
+          if [[ "$RUST_POLICY_BASE" == 0000000000000000000000000000000000000000 || "$RUST_POLICY_BASE" == origin/master ]]; then
             export RUST_POLICY_BASE="$(git rev-parse origin/master)"
+            # A dispatch or release at the branch tip must still prove continuity.
+            if [[ "$RUST_POLICY_BASE" == "$GITHUB_SHA" ]]; then
+              export RUST_POLICY_BASE="$(git rev-parse "${GITHUB_SHA}^")"
+            fi
           fi
           # Check the gate itself before running any candidate Python. A future
           # protection change needs independent base review. This first parent
@@ -47,7 +65,77 @@ jobs:
               host/scripts/benchmark_environment.py host/scripts/owned_process.py \
               firmware/scripts/script_values.py docs/validation/rust-lint-inventory.json
           fi
-          python host/scripts/verify_rust.py
+          if [[ "$GITHUB_EVENT_NAME" == release || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            python host/scripts/verify_rust.py --preflight
+          else
+            python host/scripts/verify_rust.py --quick
+          fi
+      - name: Plan release partitions after all prerequisites pass
+        id: plan
+        if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          set -euo pipefail
+          shards="$(python host/scripts/rust_release.py --list)"
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
+
+  release-matrix:
+    name: Release shard ${{ matrix.shard }}
+    needs: strict-nightly
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    strategy:
+      # Failures block release verification. Preserve independent diagnostics from every shard.
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.strict-nightly.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.11'
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-12-27
+          components: clippy,rustfmt,llvm-tools-preview
+          targets: thumbv8m.main-none-eabihf,thumbv6m-none-eabi,wasm32-unknown-unknown
+      - run: python host/scripts/rust_release.py --shard ${{ matrix.shard }}
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-check-${{ github.run_attempt }}-${{ matrix.shard }}
+          path: target/release-receipts/*.json
+          if-no-files-found: error
+          retention-days: 7
+
+  release-verify:
+    name: Verify release coverage and Markdown
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    needs: [strict-nightly, release-matrix]
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.11'
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-12-27
+          components: clippy,rustfmt,llvm-tools-preview
+          targets: thumbv8m.main-none-eabihf,thumbv6m-none-eabi,wasm32-unknown-unknown
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: release-check-${{ github.run_attempt }}-*
+          merge-multiple: true
+          path: target/release-receipts
+      - run: python host/scripts/rust_release.py --merge
 
   python-quality:
     name: Python quality (${{ matrix.os }}, ${{ matrix.python }})
@@ -59,7 +147,7 @@ jobs:
         python: ['3.11', '3.15']
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-python@v7.0.0
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: ${{ matrix.python }}
           cache: pip
@@ -124,7 +212,7 @@ jobs:
         run: cargo fmt --all --check
 
   portable:
-    name: Shared core native and no_std targets
+    name: Core tests and portable targets
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -133,7 +221,7 @@ jobs:
           toolchain: nightly-2026-12-27
           components: clippy
           targets: thumbv8m.main-none-eabihf,wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2.9.2
+      - uses: Swatinem/rust-cache@v2.9.3
       - name: Shared unit contracts and both outlines
         run: |
           cargo test --locked -p dashboard-core
@@ -143,6 +231,18 @@ jobs:
         run: |
           cargo check --locked -p dashboard-core --target thumbv8m.main-none-eabihf
           cargo check --locked -p dashboard-core --target wasm32-unknown-unknown
+
+  shared-contracts:
+    name: Configuration, tools and protocol contracts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-12-27
+          components: clippy
+          targets: thumbv8m.main-none-eabihf,wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2.9.3
       - name: Bounded configuration contracts
         run: |
           cargo test --locked -p dashboard-config
@@ -181,6 +281,17 @@ jobs:
           cargo check --locked -p dashboard-helper-protocol --target wasm32-unknown-unknown
           cargo clippy --locked -p dashboard-helper-protocol --target wasm32-unknown-unknown -- -D warnings
 
+  shared-docs:
+    name: Shared Rust documentation and examples
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-12-27
+          components: clippy
+          targets: thumbv8m.main-none-eabihf,wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2.9.3
       - name: Strict shared Rust documentation
         env:
           RUSTDOCFLAGS: -D warnings
@@ -206,7 +317,7 @@ jobs:
         with:
           toolchain: nightly-2026-12-27
           components: clippy,rustfmt
-      - uses: Swatinem/rust-cache@v2.9.2
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: studio-helper
       - run: cargo fmt --all --check
@@ -244,7 +355,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   configurator:
-    name: Configurator state and WebAssembly
+    name: Configurator state and native tests
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -256,20 +367,31 @@ jobs:
           toolchain: nightly-2026-12-27
           components: clippy,rustfmt
           targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2.9.2
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: configurator
       - run: cargo fmt --all --check
       - run: cargo test --locked
       - run: cargo clippy --locked --all-targets -- -D warnings
+
+  web-clippy:
+    name: WebAssembly Clippy and documentation
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: configurator
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-12-27
+          components: clippy,rustfmt
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: configurator
       - run: cargo check --locked --target wasm32-unknown-unknown
       - run: cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
-      - name: Build production browser assets
-        env:
-          NO_COLOR: 'true'
-        run: |
-          cargo install trunk --version 0.21.14 --locked
-          trunk build --release --locked
       - name: Strict browser harness Clippy
         run: cargo clippy --locked --target wasm32-unknown-unknown --features browser-tests -- -D warnings
       - name: Strict Studio native and browser documentation
@@ -280,6 +402,39 @@ jobs:
           cargo doc --locked --bins --no-deps --document-private-items --target-dir target/rustdoc-bins
           cargo doc --locked --lib --features browser-tests --target wasm32-unknown-unknown --no-deps --document-private-items
           cargo doc --locked --bins --features browser-tests --target wasm32-unknown-unknown --no-deps --document-private-items --target-dir target/rustdoc-bins
+
+  web-browser:
+    name: Browser builds and failure scenarios
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: configurator
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-12-27
+          components: clippy,rustfmt
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: configurator
+      - name: Build production browser assets
+        env:
+          NO_COLOR: 'true'
+        run: |
+          # Verify the official binary instead of rebuilding Trunk on each clean runner.
+          set -euo pipefail
+          archive="$RUNNER_TEMP/trunk.tar.gz"
+          curl --retry 3 --fail --location --silent --show-error \
+            https://github.com/trunk-rs/trunk/releases/download/v0.22.3/trunk-x86_64-unknown-linux-gnu.tar.gz -o "$archive"
+          echo "755255661b7742c87dcf7f966d71c5b0b36cc45ab937305f3a5d297c46f5e797  $archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/trunk-bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/trunk-bin" trunk
+          export PATH="$RUNNER_TEMP/trunk-bin:$PATH"
+          echo "$RUNNER_TEMP/trunk-bin" >> "$GITHUB_PATH"
+          trunk --version
+          trunk build --release --locked
       - name: Browser process cleanup contracts
         run: python3 -m unittest discover -s scripts -p 'test_browser_process.py'
       - name: Browser storage, worker, transport and rendering failures
@@ -305,7 +460,7 @@ jobs:
         with:
           toolchain: nightly-2026-12-27
           components: clippy
-      - uses: Swatinem/rust-cache@v2.9.2
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: host
       - name: Host contracts
@@ -321,6 +476,66 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --locked --lib --examples --no-deps --document-private-items
         working-directory: host
+
+      - name: Full outline contracts
+        run: cargo test --locked --no-default-features
+        working-directory: host
+      - name: Host Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+        working-directory: host
+      - name: Benchmark smoke
+        run: cargo test --locked --benches
+        working-directory: host
+      - name: Benchmark comparison contracts
+        run: python3 scripts/test_benchmark_comparison.py
+        working-directory: host
+      - name: Telemetry collector and producer contracts
+        run: python3 scripts/test_telemetry_export.py
+        working-directory: host
+
+  image-contracts:
+    name: Image admission and snapshot regressions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-12-27
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          cache-targets: 'false'
+          prefix-key: image-contracts-downloads
+      - name: Target artifact capture contracts
+        run: |
+          cargo fetch --locked --manifest-path ../Cargo.toml
+          python3 scripts/test_target_capture.py
+          python3 scripts/test_practical_image.py
+          python3 -O scripts/test_practical_image.py
+          python3 scripts/test_clock_profiles.py
+          python3 -m unittest discover -s scripts -p test_config_stack.py -k FirstBootSourceContract
+          python3 -O -m unittest discover -s scripts -p test_config_stack.py -k FirstBootSourceContract
+          python3 scripts/test_stack_budget.py
+          python3 -O scripts/test_stack_budget.py
+          python3 -O scripts/test_validation_policy.py
+        working-directory: firmware
+      - name: Experimental snapshot regressions
+        run: |
+          python3 -B -m unittest test_config_sources.SourcePhaseSnapshot test_phase_comparison
+          python3 -B -O -m unittest test_config_sources.SourcePhaseSnapshot test_phase_comparison
+        working-directory: firmware/scripts
+
+  vendor-radio:
+    name: Radio source, driver and security contracts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-12-27
+          components: clippy
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: host
       - name: Verify vendored HAL source
         run: |
           cargo build --locked --release -p dashboard-provenance
@@ -367,38 +582,6 @@ jobs:
           cargo doc --locked --manifest-path firmware/vendor/trouble-host/Cargo.toml --target x86_64-unknown-linux-gnu --lib --no-default-features --features peripheral,extended-advertising,gatt,derive,central,default-packet-pool,security,att-queued-writes,l2cap-sdu-reassembly-optimization,connection-params-update --no-deps --document-private-items
           cargo doc --locked --manifest-path firmware/vendor/trouble-host/Cargo.toml --target x86_64-unknown-linux-gnu --lib --no-default-features --features central,gatt,scan,discovery-no-security,default-packet-pool --no-deps --document-private-items
           cargo doc --locked --manifest-path firmware/vendor/trouble-host/Cargo.toml --target x86_64-unknown-linux-gnu --lib --no-default-features --features peripheral,gatt,default-packet-pool --no-deps --document-private-items
-      - name: Target artifact capture contracts
-        run: |
-          cargo fetch --locked --manifest-path ../Cargo.toml
-          python3 scripts/test_target_capture.py
-          python3 scripts/test_practical_image.py
-          python3 -O scripts/test_practical_image.py
-          python3 scripts/test_clock_profiles.py
-          python3 scripts/test_stack_budget.py
-          python3 -O scripts/test_stack_budget.py
-          python3 -O scripts/test_validation_policy.py
-        working-directory: firmware
-      - name: Experimental snapshot regressions
-        run: |
-          python3 -B -m unittest test_config_sources.SourcePhaseSnapshot test_phase_comparison
-          python3 -B -O -m unittest test_config_sources.SourcePhaseSnapshot test_phase_comparison
-        working-directory: firmware/scripts
-      - name: Full outline contracts
-        run: cargo test --locked --no-default-features
-        working-directory: host
-      - name: Host Clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
-        working-directory: host
-      - name: Benchmark smoke
-        run: cargo test --locked --benches
-        working-directory: host
-      - name: Benchmark comparison contracts
-        run: python3 scripts/test_benchmark_comparison.py
-        working-directory: host
-      - name: Telemetry collector and producer contracts
-        run: python3 scripts/test_telemetry_export.py
-        working-directory: host
-
   vendor-hal:
     name: HAL contracts (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -419,7 +602,7 @@ jobs:
           targets: thumbv6m-none-eabi
       - name: Verify the ARMv6-M compile-only fixture and artifact selector
         run: python host/scripts/test_rust_abi.py
-      - uses: Swatinem/rust-cache@v2.9.2
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: firmware/vendor/embassy-rp
       - name: Native register and timer contracts
@@ -475,7 +658,7 @@ jobs:
         with:
           toolchain: nightly-2026-12-27
           components: miri, rust-src
-      - uses: Swatinem/rust-cache@v2.9.2
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: firmware/vendor/trouble-host
       - name: Live packet leases across allocation and release
@@ -501,7 +684,7 @@ jobs:
           toolchain: nightly-2026-12-27
           components: clippy
           targets: thumbv8m.main-none-eabihf
-      - uses: Swatinem/rust-cache@v2.9.2
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: firmware
       - name: Fetch locked firmware dependencies
@@ -570,6 +753,7 @@ jobs:
       CAPTURE_NAME: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.profile }}
       CAPTURE_ROOT: firmware/target/bench-captures
     strategy:
+      fail-fast: false
       matrix:
         include:
           - profile: stock
@@ -620,7 +804,7 @@ jobs:
         with:
           toolchain: nightly-2026-12-27
           targets: thumbv8m.main-none-eabihf
-      - uses: Swatinem/rust-cache@v2.9.2
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: firmware
           # Each capture intentionally builds in a fresh directory. Cache downloads,
@@ -650,6 +834,7 @@ jobs:
       DEFMT_LOG: info,trouble_host=warn,cyw43=warn,cyw43_pio=warn
       CARGO_PROFILE_RELEASE_STRIP: none
     strategy:
+      fail-fast: false
       matrix:
         include:
           - profile: stock
@@ -680,7 +865,7 @@ jobs:
           toolchain: nightly-2026-12-27
           components: clippy
           targets: thumbv8m.main-none-eabihf
-      - uses: Swatinem/rust-cache@v2.9.2
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: firmware
       - name: Strict utility Clippy

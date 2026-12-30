@@ -148,7 +148,7 @@ pub(crate) enum Error<E> {
 /// A mismatched reply cannot prove a ticket was granted, so explicitly request reset.
 async fn stop_storage(error: GateError) -> ! {
     bridge::RESET_REQUESTED.store(true, Ordering::Release);
-    defmt::error!("probe.flash barrier failed {=str}; watchdog recovery", error.label());
+    probe_log!(error, "probe.flash barrier failed {=str}; watchdog recovery", error.label());
     pending().await
 }
 
@@ -196,7 +196,7 @@ pub(crate) async fn run<E>(operation: impl FnOnce(Request) -> Result<(), E>) -> 
             Ok(true) => break,
             Ok(false) => Timer::after_millis(1).await,
             Err(error) => {
-                defmt::error!("probe.flash resume failed {=str}; watchdog recovery", error.label());
+                probe_log!(error, "probe.flash resume failed {=str}; watchdog recovery", error.label());
                 pending::<()>().await;
             }
         }

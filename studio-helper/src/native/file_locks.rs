@@ -251,7 +251,8 @@ impl DeleteFile {
                 FileDispositionInfo,
                 SetFileInformationByHandle,
             };
-            let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+            // FILE_DISPOSITION_INFO uses a one-byte Windows BOOLEAN.
+            let info = FILE_DISPOSITION_INFO { DeleteFile: 1_u8 };
             // SAFETY: self owns a live DELETE-capable handle; the matching structure
             // and byte size remain valid throughout this synchronous Win32 call.
             if unsafe {

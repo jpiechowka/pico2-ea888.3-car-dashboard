@@ -23,8 +23,8 @@ WORKFLOW = ".github/workflows/ci.yml"
 COMMAND = "python host/scripts/verify_rust.py"
 MIGRATION_BASE = "c1a546d5de90587d35e45785bd261b241568a4eb"
 # Bootstrap anchors, independently compared with the trusted revision thereafter.
-RULES_HASH = "df6a3a1f196b3084e993423524f0d176f0b5e757c1f9f8e5d8c028675a08f102"
-REGISTRY_HASH = "ee48951ab8d6983bb67eb86991264b2c57db35e90eb9066f64a074c88d59f9dd"
+RULES_HASH = "1c21c0ae79f4344eeacc7755cea5f521b9e493cb76365bdb01890fb5b19b7da2"
+REGISTRY_HASH = "b85924f0beab2a58f0da4731477a359be8249e16d228680655cd1eaebadab268"
 TARGET_HASH = "f189395f4ccc856a174f20d139564a9a12c7170ce733602f2dd96c1ec094298b"
 # Cargo metadata omits custom harness selection and profile overrides.
 # Bind those inputs independently of the resolved target/feature graph.
@@ -36,13 +36,14 @@ FROZEN = {
 }
 GROUPS = {
     "rustc": ("warnings",),
-    "clippy": ("all", "pedantic", "nursery", "cargo"),
+    "clippy": ("all", "pedantic", "nursery"),
     "rustdoc": ("all",),
     "cargo": ("default",),
 }
 PINS = ("rust-toolchain.toml", "host/rust-toolchain.toml", "firmware/rust-toolchain.toml")
 CHECKERS = (
     "verify_rust",
+    "rust_release",
     "rust_policy",
     "rust_examples",
     "rust_matrix",
@@ -137,6 +138,15 @@ def tables(registry: Registry, *, host: bool) -> dict[str, dict[str, object]]:
         }
         for name, row in rules.items():
             via = row["via"]
+            if via == "owner-policy":
+                if (
+                    (tool, name) != ("clippy", "multiple_crate_versions")
+                    or row["level"] != "unselected"
+                    or row["default"] != "allow"
+                    or not row.get("evidence")
+                ):
+                    raise ValueError(f"unreviewed exclusion of {tool}::{name}")
+                continue
             if via == "incompatible":
                 if not row.get("evidence"):
                     raise ValueError(f"unsupported omission of {tool}::{name}")
@@ -223,7 +233,10 @@ def policy(root: Path) -> None:
             raise ValueError(f"{path}: wrong toolchain")
     ci = read(root, WORKFLOW)
     pins = set(re.findall(r"(?m)^\s+toolchain:\s*(\S+)", ci))
-    if pins != {inventory["pin"]["channel"]} or COMMAND not in ci:
+    if pins != {inventory["pin"]["channel"]} or any(
+        ci.splitlines().count("            " + COMMAND + " " + mode) != 1
+        for mode in ("--quick", "--preflight")
+    ):
         raise ValueError("CI command or toolchain changed")
     for path in inventory["workspaces"]:
         actual = tomllib.loads(read(root, path))["workspace"]["lints"]

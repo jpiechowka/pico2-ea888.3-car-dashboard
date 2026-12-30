@@ -98,6 +98,11 @@ impl Clock for Monotonic {
 impl flow::VendorClient
     for &GattClient<'_, ExternalController<BtDriver<'static>, HOST_COMMANDS>, DefaultPacketPool, SERVICE_LIMIT>
 {
+    // CLIPPY-LOCAL P022 — The selected link belongs to the radio task.
+    #[expect(
+        clippy::future_not_send,
+        reason = "Vendor reads borrow the core0 GATT client service cache"
+    )]
     /// Reads fresh `handle` into bounded `bytes`; returns copied length or exact classified error.
     /// Full output is conservatively marked truncated by the portable flow.
     ///
@@ -178,6 +183,11 @@ impl Transport for IdentityChannel<'_, '_, '_> {
     /// Complete pool-owned SDU, with no intermediate copied receive buffer.
     type Sdu = Sdu<<DefaultPacketPool as PacketPool>::Packet>;
 
+    // CLIPPY-LOCAL P023 — The selected link belongs to the radio task.
+    #[expect(
+        clippy::future_not_send,
+        reason = "Opening the INFO channel borrows the core0 host stack"
+    )]
     /// Open only the configured candidate 129 and return observed local and peer limits.
     ///
     /// # Errors
@@ -211,6 +221,11 @@ impl Transport for IdentityChannel<'_, '_, '_> {
         Ok(parameters)
     }
 
+    // CLIPPY-LOCAL P024 — The selected link belongs to the radio task.
+    #[expect(
+        clippy::future_not_send,
+        reason = "INFO submission retains the channel tied to the core0 stack"
+    )]
     /// Submits the four INFO bytes in `request` as one SDU, returning local completion only.
     ///
     /// # Errors
@@ -234,6 +249,11 @@ impl Transport for IdentityChannel<'_, '_, '_> {
             .map_err(|error| transport_error(error, true))
     }
 
+    // CLIPPY-LOCAL P025 — The selected link belongs to the radio task.
+    #[expect(
+        clippy::future_not_send,
+        reason = "INFO reception retains the channel tied to the core0 stack"
+    )]
     /// Returns one owned complete SDU, released by the flow before cross-core publication waits.
     ///
     /// # Errors
@@ -272,6 +292,11 @@ impl collection_flow::Transport for IdentityChannel<'_, '_, '_> {
         Ok(packet)
     }
 
+    // CLIPPY-LOCAL P026 — The selected link belongs to the radio task.
+    #[expect(
+        clippy::future_not_send,
+        reason = "Collection sends borrow the channel tied to the core0 stack"
+    )]
     /// Validates affine `request` against live `session`, bridge generation and `clock`
     /// immediately before submission. Local completion is recorded before returning even
     /// when late; cancellation retains possible partial effects and never retries bytes.
@@ -300,6 +325,11 @@ impl collection_flow::Transport for IdentityChannel<'_, '_, '_> {
         session.sent(request.token(), clock.now_ms())
     }
 
+    // CLIPPY-LOCAL P027 — The selected link belongs to the radio task.
+    #[expect(
+        clippy::future_not_send,
+        reason = "Collection receives borrow the channel tied to the core0 stack"
+    )]
     /// Receives one packet on the same INFO channel; flow drops it before publication.
     /// Returns the owned SDU.
     ///
@@ -344,6 +374,11 @@ fn emit(
     })
 }
 
+// CLIPPY-LOCAL P028 — The selected link belongs to the radio task.
+#[expect(
+    clippy::future_not_send,
+    reason = "Selected peer inspection borrows the core0 stack and central"
+)]
 /// Runs one selected `peer` for `request` on `stack`/`central`, retaining `active_inspection`
 /// through cleanup and terminal publication.
 ///
@@ -453,6 +488,11 @@ pub(crate) async fn inspect_peer(
     .await;
 }
 
+// CLIPPY-LOCAL P029 — The selected link belongs to the radio task.
+#[expect(
+    clippy::future_not_send,
+    reason = "Connected work retains the core0 stack during inventory"
+)]
 /// Runs fresh inventory and INFO on `stack`/`connection`, publishing under `revision`.
 ///
 /// `connected_at_ms`/`connect_elapsed_ms` preserve actual timing and `mtu_ready` records
@@ -557,6 +597,11 @@ async fn connected_work(
     .await
 }
 
+// CLIPPY-LOCAL P030 — The selected link belongs to the radio task.
+#[expect(
+    clippy::future_not_send,
+    reason = "Cleanup retains the core0 host through link teardown"
+)]
 /// Stops optional `connection` on `stack` and flushes retained `attempt` publication
 /// under `revision`, then waits for normal idle within its cleanup
 /// deadline.
@@ -723,6 +768,11 @@ async fn report_before_close(
         );
     }
 }
+// CLIPPY-LOCAL P031 — The selected link belongs to the radio task.
+#[expect(
+    clippy::future_not_send,
+    reason = "Link supervision borrows the core0 host and connection"
+)]
 /// Supervise admitted `connection` on `stack` under `revision` and return the capacity flag.
 ///
 /// Check the exact `selected` address, retaining timing since `connect_started`.

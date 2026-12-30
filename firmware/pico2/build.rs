@@ -14,9 +14,10 @@
 //! Build-time admission and immutable snapshots for clocks, configuration and artwork.
 //! Cargo environment paths are read on the host; this script never flashes hardware.
 
-use std::io;
+use std::{env, io};
 
 pub mod build_support;
+pub mod defmt_checks;
 
 /// Return the result of the bounded worker shared with host build admission tests.
 ///
@@ -28,4 +29,7 @@ pub mod build_support;
 /// # Panics
 ///
 /// Resume an unexpected worker panic after joining the worker thread.
-fn main() -> io::Result<()> { build_support::admit() }
+fn main() -> io::Result<()> {
+    defmt_checks::configure(io::stdout(), &["pico2"], &env::var("DEFMT_LOG").unwrap_or_default())?;
+    build_support::admit()
+}

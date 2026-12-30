@@ -1,5 +1,4 @@
 //! Core1 model and two affine byte/framebuffer leases. Flash is owned by core0.
-use core::cell::Cell;
 use core::sync::atomic::Ordering;
 
 use dashboard_core::ble::runtime::radio_bus_hz;
@@ -60,7 +59,7 @@ pub(crate) async fn probe_ui_task_run() -> ! {
         let now = snapshot.at_us.div_euclid(1_000);
         if fps.sample(snapshot.at_us, snapshot.completed).is_err() {
             bridge::STATUS.record(Fault::Timing);
-            defmt::warn!("probe.metrics completion timeline reset");
+            probe_log!(warn, "probe.metrics completion timeline reset");
             fps = CompletionRate::new(snapshot.at_us, snapshot.completed);
         }
         model.state_mut().diagnostics.fps = fps.latest(snapshot.at_us);
@@ -235,7 +234,7 @@ fn update(
     // The controls above can revoke scan admission for an older generation.
     bridge::STATUS.drain(model, &bridge::REPORTS);
     model.state_mut().dropped_reports = bridge::DROPPED_REPORTS.load(Ordering::Relaxed);
-    model.state_mut().scan_diagnostics = bridge::SCAN_DIAGNOSTICS.lock(Cell::get);
+    model.state_mut().scan_diagnostics = bridge::SCAN_DIAGNOSTICS.lock(|cell| cell.get());
     model.state_mut().malformed_reports = model.state().scan_diagnostics.total;
     model.state_mut().encoder_connected = bridge::ENCODER_CONNECTED.load(Ordering::Relaxed);
     bridge::STATUS.publish(model, captures);
@@ -352,7 +351,7 @@ fn action_apply(
                     (id, operation, true)
                 }
                 Err(error) => {
-                    defmt::warn!("probe.capture encode {=str}", error.label());
+                    probe_log!(warn, "probe.capture encode {=str}", error.label());
                     bridge::STATUS.capture_complete(captures, id, &cap::Completion::failed(cap::UiError::Changed));
                     return;
                 }

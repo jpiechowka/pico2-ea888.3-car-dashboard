@@ -15,13 +15,17 @@
 use dashboard_configurator::ecu_reference::ENTRIES;
 /// Writes the fixed catalogue and current binding metadata as Markdown to stdout.
 /// Panics if stdout cannot be written; does not fetch evidence or alter project state.
-fn main() {
+///
+/// # Errors
+/// Returns serialization failures or a non-text binding identifier.
+fn main() -> Result<(), String> {
     println!(
         "# ECU signal and research catalogue\n\nGenerated from `configurator/src/ecu_reference.rs`. Research reviewed \
          15 October 2026. No live qualification is established. Formulas are documentary text, never executable \
          decoders.\n"
     );
-    for (entry_index, entry) in ENTRIES.iter().enumerate() {
+    let mut entries = ENTRIES.iter().peekable();
+    while let Some(entry) = entries.next() {
         println!(
             "<a id=\"{}\"></a>\n\n## {}\n\n**{} · {}**\n\nApplicability: {}\n\n{}\n\nUnits: {}\n\nDocumentary \
              decoding/scaling: `{}`\n",
@@ -35,7 +39,11 @@ fn main() {
             entry.formula
         );
         if let Some(id) = entry.definition {
-            println!("Dashboard binding: `{id:?}`. Live qualification remains required.\n");
+            let encoded = serde_json::to_value(id).map_err(|error| error.to_string())?;
+            let name = encoded
+                .as_str()
+                .ok_or_else(|| "expected text binding identifier".to_owned())?;
+            println!("Dashboard binding: `{name}`. Live qualification remains required.\n");
         }
         if let Some(binding) = entry.binding() {
             println!(
@@ -44,11 +52,12 @@ fn main() {
                 binding.request, binding.decoder, binding.interpretation, binding.availability
             );
         }
-        for (index, url) in entry.references.iter().enumerate() {
-            println!("- [Source {}]({})", index + 1, url);
+        for (index, url) in (1_usize..).zip(entry.references) {
+            println!("- [Source {index}]({url})");
         }
-        if entry_index + 1 < ENTRIES.len() {
+        if entries.peek().is_some() {
             println!();
         }
     }
+    Ok(())
 }

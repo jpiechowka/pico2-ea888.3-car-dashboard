@@ -1,16 +1,27 @@
 //! Capacity-one ownership handoff between renderer and the sole SPI/DMA owner.
+//!
 //! Receive deadlines quarantine lifecycle state; they never cancel bus work.
+use core::cell;
 use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 use dashboard_pico2::display::pipeline::{FrameLease, FrameLifecycle, FrameRequest, FrameToken};
+#[cfg(feature = "frame-trace")]
+use dashboard_pico2::display::telemetry;
 use dashboard_pico2::display::telemetry::FrameTrace;
 use dashboard_pico2::display::transfer::{PanelState, flush_oriented_plan};
+#[cfg(feature = "frame-trace")]
+use dashboard_pico2::display::window;
+use dashboard_pico2::input_trace;
 use dashboard_pico2::view_config::Orientation;
+use embassy_sync::blocking_mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
+#[cfg(feature = "frame-trace")]
+use embassy_sync::watch;
 use embassy_time::{Duration, Instant, with_timeout};
 
 use crate::drivers::St7789Flusher;
+use crate::peripherals;
 
 /// Affine frame requests; a queued request owns its framebuffer until completion.
 pub(crate) static FLUSH_REQUESTS: Channel<CriticalSectionRawMutex, FrameRequest<'static>, 1> = Channel::new();
@@ -29,15 +40,13 @@ pub(crate) static FLUSH_BUFFER_IDX: AtomicUsize = AtomicUsize::new(usize::MAX);
 /// Wrapping count of successful HAL transfer completions, not panel refreshes.
 pub(crate) static COMPLETED_FRAMES: AtomicU32 = AtomicU32::new(0);
 /// Coherent input-counter snapshot read under a short cross-core critical section.
-pub(crate) static INPUT_COUNTS: embassy_sync::blocking_mutex::Mutex<
-    CriticalSectionRawMutex,
-    core::cell::Cell<dashboard_pico2::input_trace::InputCounters>,
-> = embassy_sync::blocking_mutex::Mutex::new(core::cell::Cell::new(dashboard_pico2::input_trace::InputCounters::ZERO));
+pub(crate) static INPUT_COUNTS: blocking_mutex::Mutex<CriticalSectionRawMutex, cell::Cell<input_trace::InputCounters>> =
+    blocking_mutex::Mutex::new(cell::Cell::new(input_trace::InputCounters::ZERO));
 
 /// Publishes `counts` after replacing encoder drop/discard fields with queue totals.
 /// The whole snapshot is replaced atomically under the counter mutex.
-pub(crate) fn publish_input_counts(mut counts: dashboard_pico2::input_trace::InputCounters) {
-    let (dropped, discarded) = crate::peripherals::ENCODER_EVENTS.counters();
+pub(crate) fn publish_input_counts(mut counts: input_trace::InputCounters) {
+    let (dropped, discarded) = peripherals::ENCODER_EVENTS.counters();
     counts.encoder_dropped = u64::from(dropped);
     counts.encoder_discarded = u64::from(discarded);
     INPUT_COUNTS.lock(|slot| slot.set(counts));
@@ -45,24 +54,18 @@ pub(crate) fn publish_input_counts(mut counts: dashboard_pico2::input_trace::Inp
 
 #[cfg(feature = "frame-trace")]
 /// Bounded history of successful frame timings, protected against cross-core reads.
-pub(crate) static FRAME_TRACES: embassy_sync::blocking_mutex::Mutex<
+pub(crate) static FRAME_TRACES: blocking_mutex::Mutex<
     CriticalSectionRawMutex,
-    core::cell::RefCell<dashboard_pico2::display::telemetry::TraceRing<64>>,
-> = embassy_sync::blocking_mutex::Mutex::new(core::cell::RefCell::new(
-    dashboard_pico2::display::telemetry::TraceRing::new(),
-));
+    cell::RefCell<telemetry::TraceRing<64>>,
+> = blocking_mutex::Mutex::new(cell::RefCell::new(telemetry::TraceRing::new()));
 
 #[cfg(feature = "frame-trace")]
 /// One-time storage for the flusher's boot-relative aggregate window accumulator.
-static FRAME_WINDOW: static_cell::ConstStaticCell<dashboard_pico2::display::window::FrameWindow> =
-    static_cell::ConstStaticCell::new(dashboard_pico2::display::window::FrameWindow::new(0));
+static FRAME_WINDOW: static_cell::ConstStaticCell<window::FrameWindow> =
+    static_cell::ConstStaticCell::new(window::FrameWindow::new(0));
 #[cfg(feature = "frame-trace")]
 /// Latest completed telemetry window; the single UI receiver may skip older reports.
-pub(crate) static FRAME_WINDOWS: embassy_sync::watch::Watch<
-    CriticalSectionRawMutex,
-    dashboard_pico2::display::window::WindowReport,
-    1,
-> = embassy_sync::watch::Watch::new();
+pub(crate) static FRAME_WINDOWS: watch::Watch<CriticalSectionRawMutex, window::WindowReport, 1> = watch::Watch::new();
 
 /// Acknowledgement emitted only after polling the real payload future.
 struct Started {
@@ -92,64 +95,86 @@ pub(crate) struct CompletedFrame {
 /// Maximum channel-acknowledgement delay; does not bound synchronous HAL waits.
 const PROGRESS_DEADLINE: Duration = Duration::from_millis(250);
 
-/// Waits for an armed start matching `expected` and moves `lifecycle` to InFlight.
-/// On timeout, wrong token or failed start, quarantines the expected lease and
-/// panics; no buffer is returned and the separately spawned bus task is retained.
+/// Waits for an armed start matching `expected` and moves `lifecycle` to `InFlight`.
+///
+/// On timeout, wrong token or failed start, quarantines the expected lease and panics; no buffer is
+/// returned and the separately spawned bus task is retained.
+///
+/// # Panics
+/// A failed or mismatched start quarantines the lease. Invalid lifecycle transitions also stop the owner.
 pub(crate) async fn wait_started(
     lifecycle: &mut FrameLifecycle,
     expected: FrameToken,
 ) {
     match with_timeout(PROGRESS_DEADLINE, FLUSH_STARTED.receive()).await {
         Ok(Started { token, armed: true }) if token == expected => {
-            lifecycle.started(token).expect("invalid frame start");
+            assert_eq!(lifecycle.started(token), Ok(()), "invalid frame start");
         }
         _ => {
-            lifecycle.quarantine(expected).expect("invalid start quarantine");
+            assert_eq!(lifecycle.quarantine(expected), Ok(()), "invalid start quarantine");
             crate::log_fault!("Display start failed");
-            panic!("display did not start the requested frame");
+            // CLIPPY-LOCAL D039 — An unarmed transfer must stop after quarantine.
+            #[expect(
+                clippy::panic,
+                reason = "Quarantine must retain the active DMA owner until hardware recovery."
+            )]
+            {
+                panic!("display did not start the requested frame");
+            }
         }
     }
 }
 
 /// Returns a recycled lease and trace only for matching successful `expected`.
-/// Updates `lifecycle` to complete; a wrong/missing/error result quarantines it
-/// and panics. A receive timeout cancels no SPI/DMA future.
+///
+/// Updates `lifecycle` to complete; a wrong/missing/error result quarantines it and panics. A receive
+/// timeout cancels no SPI/DMA future.
+///
+/// # Panics
+/// A failed or mismatched completion quarantines the lease. Invalid lifecycle transitions also stop the owner.
 pub(crate) async fn wait_completed(
     lifecycle: &mut FrameLifecycle,
     expected: FrameToken,
 ) -> CompletedFrame {
-    let completion = match FLUSH_COMPLETED.try_receive() {
-        Ok(completed) => Ok(completed),
-        Err(_) => {
-            super::advance_owned(&BUFFER_WAITS);
-            with_timeout(PROGRESS_DEADLINE, FLUSH_COMPLETED.receive()).await
-        }
+    let completion = if let Ok(completed) = FLUSH_COMPLETED.try_receive() {
+        Ok(completed)
+    } else {
+        super::advance_owned(&BUFFER_WAITS);
+        with_timeout(PROGRESS_DEADLINE, FLUSH_COMPLETED.receive()).await
     };
     match completion {
         Ok(Completion {
             request,
             trace: Some(trace),
         }) if request.token() == expected && trace.token() == expected => {
-            lifecycle.complete(expected).expect("invalid frame completion");
+            assert_eq!(lifecycle.complete(expected), Ok(()), "invalid frame completion");
             CompletedFrame {
                 lease: request.into_lease(),
                 trace,
             }
         }
         _ => {
-            lifecycle.quarantine(expected).expect("invalid completion quarantine");
+            assert_eq!(lifecycle.quarantine(expected), Ok(()), "invalid completion quarantine");
             crate::log_fault!("Display completion failed");
-            panic!("display did not complete the requested frame");
+            // CLIPPY-LOCAL D040 — A failed transfer remains owned by the display task.
+            #[expect(clippy::panic, reason = "A stale completion cannot release a quarantined frame.")]
+            {
+                panic!("display did not complete the requested frame");
+            }
         }
     }
 }
 
 #[embassy_executor::task]
-/// Runs the sole initialized `flusher` indefinitely, consuming affine requests.
-/// Acknowledges the first payload poll and publishes success only after HAL idle.
-/// Panics on full acknowledgement channels, invalid timing or stale trace data;
-/// callers must never cancel this task while it owns a request or bus operation.
-pub(crate) async fn display_flush_task(flusher: &'static mut St7789Flusher<'static>) {
+/// Consumes affine requests on the sole initialized `flusher` and never returns.
+///
+/// Acknowledges the first payload poll and publishes success only after HAL idle. Panics on full
+/// acknowledgement channels, invalid timing or stale trace data; callers must never cancel this task
+/// while it owns a request or bus operation.
+///
+/// # Panics
+/// Full acknowledgement channels, failed timing checks or stale trace publication violate the transfer contract.
+pub(crate) async fn display_flush_task(flusher: &'static mut St7789Flusher<'static>) -> ! {
     // init() has completed before this sole bus owner starts. Successful HAL
     // writes include SPI idle, so no extra delay or DMA cancellation is needed.
     let mut panel_state = PanelState::initialized(Orientation::Landscape);
@@ -163,9 +188,8 @@ pub(crate) async fn display_flush_task(flusher: &'static mut St7789Flusher<'stat
             FRAME_WINDOWS.sender().send(report);
         }
         #[cfg(feature = "frame-trace")]
-        let request = match with_timeout(Duration::from_secs(1), FLUSH_REQUESTS.receive()).await {
-            Ok(request) => request,
-            Err(_) => continue,
+        let Ok(request) = with_timeout(Duration::from_secs(1), FLUSH_REQUESTS.receive()).await else {
+            continue;
         };
         #[cfg(not(feature = "frame-trace"))]
         let request = FLUSH_REQUESTS.receive().await;
@@ -193,32 +217,43 @@ pub(crate) async fn display_flush_task(flusher: &'static mut St7789Flusher<'stat
                 "unconsumed failed start"
             );
         }
-        let trace = if result.is_ok() {
+        let trace = result.is_ok().then(|| {
             FLUSH_BUFFER_IDX.store(usize::MAX, Ordering::Relaxed);
+            // CLIPPY-LOCAL D037 — Only the first payload poll proves a transfer start.
+            #[expect(
+                clippy::expect_used,
+                reason = "A successful transfer without its start marker must retain the lease."
+            )]
+            let started = started_us.expect("missing payload start");
+            // CLIPPY-LOCAL D038 — Only a checked frame trace may accompany a successful lease return.
+            #[expect(
+                clippy::expect_used,
+                reason = "An incoherent transfer cannot release the frame as completed."
+            )]
             let trace = FrameTrace::finish(
                 token,
                 request.trace(),
-                started_us.expect("missing payload start"),
+                started,
                 Instant::now().as_micros(),
-                request.plan().bytes() as u32,
+                u32::from_le_bytes(request.plan().bytes().to_le_bytes()),
             )
             .expect("invalid completed frame timing");
             #[cfg(feature = "frame-trace")]
             FRAME_TRACES.lock(|ring| assert!(ring.borrow_mut().push(trace), "stale frame trace"));
             super::advance_owned(&COMPLETED_FRAMES);
-            Some(trace)
-        } else {
-            None
-        };
+            trace
+        });
         assert!(
             FLUSH_COMPLETED.try_send(Completion { request, trace }).is_ok(),
             "unconsumed frame completion"
         );
         #[cfg(feature = "frame-trace")]
-        if let Some(trace) = trace {
+        if let Some(completed_trace) = trace {
             // Telemetry rejection is counted, never a reason to release or
             // cancel DMA. Only successful HAL completions reach this point.
-            let _ = window.record(trace);
+            if window.record(completed_trace).is_err() {
+                // The accumulator retained its rejection count for the next export.
+            }
         }
     }
 }

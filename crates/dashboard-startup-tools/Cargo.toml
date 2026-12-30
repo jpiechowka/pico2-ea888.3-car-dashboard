@@ -14,7 +14,7 @@ gif = "=0.14.2"
 # Upstream #682 rejects incomplete PLTE entries before palette expansion.
 # #710 drops the unused miniz_oxide 0.8 edge. Requalify the next registry release.
 png = { version = "=0.18.1", git = "https://github.com/image-rs/image-png", rev = "b2f10c6a7e3127d4aaf231f3eae731a33e6eb0bc" }
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 
 [lints]
 workspace = true

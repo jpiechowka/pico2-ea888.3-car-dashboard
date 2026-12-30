@@ -633,6 +633,291 @@ class StackBudget(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError, "frame trace"):
                     read(wrong, enabled)
 
+    def test_owner_runtime_requires_matching_modules_and_all_outlined_children(self) -> None:
+        """Replay the split traced demo, including both core1 launch frames."""
+        from check_stack_budget import _owner_frames
+
+        runtime = "_RNCNvMs1_NtCsPanel_5pico27runtimeNtB7_7Runtime"
+        launch = "CsPanel_5pico27runtime18launch_acquisition0"
+        body = (
+            "CsPanel_5pico25owner21___dashboard_task_task36___dashboard_task_task_inner_function0"
+        )
+        poll = "_RNvMs1_NtCsExec_16embassy_executor3rawINtB5_11TaskStorageNCNvNvNt"
+        symbols = (
+            (runtime + "8complete0B9_", 2940, 656),
+            (runtime + "9draw_page0B9_", 25598, 2744),
+            ("_RNCNvNt" + launch + "B5_", 30, 24),
+            (
+                "_RINvNvNtCsRp_10embassy_rp9multicore11spawn_core113core1_startupNCNvNt"
+                + launch
+                + "EB1e_",
+                142,
+                40,
+            ),
+            ("_RNCNvNvNt" + body + "B7_", 88054, 7848),
+            (poll + body + "E4pollB18_", 34, 16),
+            (
+                "_RINvMNtNtCsExec_16embassy_executor3raw4utilINtB3_10UninitCellNCNvNvNt"
+                + body
+                + "E14write_in_placeNCNvB1a_14dashboard_task0EB1c_",
+                38,
+                0,
+            ),
+        )
+        functions: dict[str, tuple[int, int, int]] = {}
+        sizes: dict[int, int] = {}
+        for i, (name, width, frame) in enumerate(symbols):
+            address = 0x10000000 + 0x20000 * i
+            functions[name] = (address | 1, width, 3)
+            sizes[address] = frame
+        self.assertEqual(_owner_frames(functions, sizes, "local"), (3400, 64))
+        for name, (entry, length, section) in functions.items():
+            omitted = functions.copy()
+            del omitted[name]
+            for bad in (
+                omitted,
+                functions | {name + ".1": (0x10100001, length, section)},
+                omitted | {name + ".1": functions[name]},
+                omitted | {name.replace("CsPanel_", "CsOther_"): functions[name]},
+                functions | {name: (entry - 1, length, section)},
+                functions | {name: (entry, 0, section)},
+                functions | {name: (entry, length + 1, section)},
+            ):
+                with self.subTest(name=name), self.assertRaises(AssertionError):
+                    _owner_frames(bad, sizes | {0x10100000: sizes[entry - 1]}, "local")
+            incomplete = sizes.copy()
+            del incomplete[entry - 1]
+            with self.subTest(missing=name), self.assertRaises(AssertionError):
+                _owner_frames(functions, incomplete, "local")
+            if "runtime" in name:
+                with self.subTest(growth=name), self.assertRaises(AssertionError):
+                    _owner_frames(functions, sizes | {entry - 1: sizes[entry - 1] + 8}, "local")
+        for backend in ("ble-obd", "longan-rx12"):
+            with self.subTest(backend=backend), self.assertRaises(AssertionError):
+                _owner_frames(functions, sizes, backend)
+
+    def test_owner_header_references_only_the_exact_linked_asset(self) -> None:
+        """Replay the 22-byte leaf, reject changed loads, payloads or stack evidence."""
+        from check_stack_budget import _owner_startup_header
+        from image_test_support import ImageFixture
+
+        cfg = "CsConfig_16dashboard_config"
+        name = f"_RNvMNt{cfg}13startup_assetNtB2_5Asset6header"
+        payload = (
+            Path(__file__).resolve().parents[2]
+            / "crates/dashboard-config/tests/fixtures/red-landscape-v1.easa"
+        ).read_bytes() + b"\0"
+        leaf = bytes.fromhex("45f62861c1f208014ff47d72c0e90012002101727047")
+        section = (0, 1, 0x200002, 0x10085E28, len(leaf), len(payload), 0, 0, 4, 0)
+        text = (0, 1, 6, 0x10000140, 0, len(leaf), 0, 0, 4, 0)
+        image = ImageFixture(
+            data=leaf + payload,
+            sections=[text, text, section],
+            named={".startup_asset": section},
+            functions={name: (0x10000141, len(leaf), 1)},
+            symbol_entries=[("DASHBOARD_STARTUP_ASSET", section[3], len(payload), 17, 2)],
+        )
+        sizes = {0x10000140: 0}
+        self.assertTrue(_owner_startup_header(image, sizes, cfg))
+        for index in (*range(len(leaf)), len(leaf), len(leaf) + len(payload) - 1):
+            changed = bytearray(leaf + payload)
+            changed[index] ^= 1
+            image.data = bytes(changed)
+            with self.subTest(index=index), self.assertRaises(AssertionError):
+                _owner_startup_header(image, sizes, cfg)
+        image.data = leaf + payload
+        for wrong in ({}, {0x10000140: 8}):
+            with self.assertRaises(AssertionError):
+                _owner_startup_header(image, wrong, cfg)
+        with self.assertRaises(AssertionError):
+            _owner_startup_header(image, sizes, "CsOther_16dashboard_config")
+        image.symbol_entries *= 2
+        with self.assertRaises(AssertionError):
+            _owner_startup_header(image, sizes, cfg)
+        image.symbol_entries.clear()
+        with self.assertRaises(AssertionError):
+            _owner_startup_header(image, sizes, cfg)
+
+    def test_owner_radio_keeps_poll_and_rx_together(self) -> None:
+        """Only matching full radio sets survive the module move and logging changes."""
+        from check_stack_budget import _check_owner_transport
+
+        # Measured Windows ordinary BLE bodies, using the original v0 crate disambiguators.
+        symbols = (
+            (
+                "_RINvMNtNtCs2VVN4GPvtMg_16embassy_executor3raw4utilINtB3_10UninitCellNCNvNvNt"
+                "NtNtCsase60g0afHD_5pico25tasks3ble5owner17___radio_task_task32___radio_task_t"
+                "ask_inner_function0E14write_in_placeNCNvB1a_10radio_task0EB1g_",
+                60,
+                88,
+            ),
+            (
+                "_RNCINvMs7_NtCs6Qc3n9GRUAj_12trouble_host4hostINtB8_8RxRunnerINtNtCs9id6CKV19"
+                "ZL_6bt_hci10controller18ExternalControllerNtNtCsanbvQcqwOf1_5cyw439bluetooth8"
+                "BtDriverKj5_EINtNtBa_11packet_pool16StaticPacketPoolNtNtNtCseKbSfRerVT8_12emb"
+                "assy_sync14blocking_mutex3raw23CriticalSectionRawMutexKjfb_Kj8_EE9run_innerNt"
+                "B8_12DummyHandlerE0Csase60g0afHD_5pico2",
+                14796,
+                928,
+            ),
+            (
+                "_RNvMs1_NtCs2VVN4GPvtMg_16embassy_executor3rawINtB5_11TaskStorageNCNvNvNtNtNt"
+                "Csase60g0afHD_5pico25tasks3ble5owner17___radio_task_task32___radio_task_task_"
+                "inner_function0E4pollB1c_",
+                4382,
+                776,
+            ),
+            (
+                "_RNvMNtCsdEWyWw7spGN_15embassy_futures4joinINtB2_9MaybeDoneNCINvMs0_NtCsanbvQ"
+                "cqwOf1_5cyw436runnerINtB13_6RunnerINtNtB15_3spi6SpiBusNtNtCsjr1zwrrZVcu_10emb"
+                "assy_rp4gpio6OutputINtCs59uo0liHJSK_9cyw43_pio6PioSpiNtNtB28_11peripherals4PI"
+                "O0Kj0_EEE17run_with_boundaryNCNCNvNvNtNtNtCsase60g0afHD_5pico25tasks3ble5owne"
+                "r17___radio_task_task32___radio_task_task_inner_function00E0E11take_outputB4m"
+                "_",
+                50,
+                8,
+            ),
+            (
+                "_RNvXs5_NtCsdEWyWw7spGN_15embassy_futures4joinINtB5_4JoinNCINvMs0_NtCsanbvQcq"
+                "wOf1_5cyw436runnerINtB11_6RunnerINtNtB13_3spi6SpiBusNtNtCsjr1zwrrZVcu_10embas"
+                "sy_rp4gpio6OutputINtCs59uo0liHJSK_9cyw43_pio6PioSpiNtNtB26_11peripherals4PIO0"
+                "Kj0_EEE17run_with_boundaryNCNCNvNvNtNtNtCsase60g0afHD_5pico25tasks3ble5owner1"
+                "7___radio_task_task32___radio_task_task_inner_function00E0NCNvB4g_4host0ENtNt"
+                "NtCsaeW3OrKzK5s_4core6future6future6Future4pollB4k_",
+                16464,
+                3496,
+            ),
+        )
+        functions: dict[str, tuple[int, int, int]] = {}
+        sizes: dict[int, int] = {}
+        for i, (name, width, frame) in enumerate(symbols):
+            address = 0x10000000 + 0x10000 * i
+            functions[name] = (address | 1, width, 3)
+            sizes[address] = frame
+        debug = ((16464, 3496), (14796, 928))
+        filtered = ((16364, 3496), (14452, 880))
+        _check_owner_transport(functions, sizes, "ble-obd", debug)
+        for marker in functions:
+            entry, length, section = functions[marker]
+            remaining = functions.copy()
+            del remaining[marker]
+            for bad in (
+                remaining,
+                remaining | {marker + ".1": functions[marker]},
+                functions | {marker + ".1": (0x10100001, length, section)},
+                functions | {marker: (entry - 1, length, section)},
+                functions | {marker: (entry, length - 2, section)},
+            ):
+                with self.subTest(marker=marker), self.assertRaises(AssertionError):
+                    _check_owner_transport(bad, sizes, "ble-obd", debug)
+            with self.assertRaises(AssertionError):
+                _check_owner_transport(
+                    functions, sizes | {entry - 1: sizes[entry - 1] + 8}, "ble-obd", debug
+                )
+        for mode in range(8):
+            modified = functions.copy()
+            measured = sizes.copy()
+            for bit, token, (width, frame) in (
+                (1, "4Join", filtered[0]),
+                (2, "8RxRunner", filtered[1]),
+            ):
+                if mode & bit:
+                    (role,) = [name for name in modified if token in name]
+                    entry, _, section = modified[role]
+                    modified[role] = (entry, width, section)
+                    measured[entry - 1] = frame
+            evidence = filtered if mode & 4 else debug
+            with self.subTest(mode=mode):
+                if mode in (0, 7):
+                    _check_owner_transport(modified, measured, "ble-obd", evidence)
+                else:
+                    with self.assertRaises(AssertionError):
+                        _check_owner_transport(modified, measured, "ble-obd", evidence)
+        for unsupported in (None, ((15812, 3480), (14796, 928)), ((15428, 3488), (14452, 880))):
+            with self.assertRaises(AssertionError):
+                _check_owner_transport(functions, sizes, "ble-obd", unsupported)
+
+    def test_owner_sync_families_keep_distinct_rx_and_watch_evidence(self) -> None:
+        """Independent identities include every width, frame and generic instantiation."""
+        from check_stack_budget import _sync_families
+
+        radio = "8RxRunnerCsRadio_12embassy_sync14blocking_mutex"
+        watch = "CsApp_12embassy_sync5watch5Watch"
+        sizes = {0x100: 928, 0x200: 40, 0x300: 8}
+        functions = {radio: (0x101, 100, 1), watch: (0x201, 60, 1)}
+        expected = _sync_families(functions, sizes)
+        self.assertNotEqual(*expected)
+        for bad in (
+            {radio: functions[radio]},
+            {watch: functions[watch]},
+            functions | {"CsThird_12embassy_sync": (0x301, 8, 1)},
+            functions | {"CsRadio_12embassy_sync5watch5Watch": (0x301, 8, 1)},
+            functions | {"CsApp_12embassy_sync8RxRunner": (0x301, 8, 1)},
+            functions | {"Cs_12embassy_sync": (0x301, 8, 1)},
+            functions | {radio + watch: (0x301, 8, 1)},
+            functions | {radio: (0x100, 100, 1)},
+            functions | {radio: (0x101, 101, 1)},
+        ):
+            with self.subTest(bad=bad), self.assertRaises(AssertionError):
+                _sync_families(bad, sizes)
+        with self.assertRaises(AssertionError):
+            _sync_families(functions, {0x100: 928})
+        for owner in (radio, watch):
+            entry, width, section = functions[owner]
+            self.assertNotEqual(
+                _sync_families(functions | {owner: (entry, width + 2, section)}, sizes), expected
+            )
+            self.assertNotEqual(_sync_families(functions, sizes | {entry - 1: 8}), expected)
+            self.assertNotEqual(
+                _sync_families(functions | {owner + ".copy": (0x301, 8, 1)}, sizes), expected
+            )
+
+    def test_owner_local_telemetry_rejects_replaced_or_overlapping_slots(self) -> None:
+        """A traced local image cannot stand in for a wired or untraced dashboard."""
+        from check_stack_budget import _owner_reports
+        from image_test_support import ImageFixture
+
+        section = (0, 1, 0x200000, 0, 0, 20, 0, 0, 1, 0)
+        image = ImageFixture(data=bytes(20), section_entries=[(1, ".defmt", section)])
+        info = (
+            '{"package":"dashboard-pico2","tag":"defmt_info","data":"{}",'
+            '"disambiguator":"11862103497780467113","crate_name":"pico2"}'
+        )
+        error = (
+            '{"package":"dashboard-pico2","tag":"defmt_error","data":"Frame telemetry encoding failed",'
+            '"disambiguator":"1760726815946113460","crate_name":"pico2"}'
+        )
+        reports = [(info, 4, 1, 17, 1), (error, 5, 1, 17, 1)]
+        image.symbol_entries = reports
+        _owner_reports(image, "local", True)
+        for backend, traced in (("local", False), ("longan-rx12", True)):
+            with self.assertRaises(AssertionError):
+                _owner_reports(image, backend, traced)
+        for broken in (
+            reports[:-1],
+            reports * 2,
+            reports + [("alias", 3, 2, 17, 1)],
+            [(info + "x", 4, 1, 17, 1), reports[1]],
+            [(info, 5, 1, 17, 1), (error, 4, 1, 17, 1)],
+        ):
+            image.symbol_entries = broken
+            with self.assertRaises(AssertionError):
+                _owner_reports(image, "local", True)
+
+    def test_radio_owner_spellings_cannot_be_mixed(self) -> None:
+        """An original owner cannot supply any missing split-owner markers."""
+        from check_stack_budget import _configuration_backend
+
+        old = "5pico25tasks3ble17___radio_task_task"
+        new = "5pico25tasks3ble5owner17___radio_task_task"
+        wired = "5pico27drivers6longan12HardwarePort"
+        for marker in (old, new):
+            self.assertEqual(_configuration_backend({marker: (1, 2, 1)}), "ble-obd")
+            with self.assertRaisesRegex(AssertionError, "mixed dashboard transport"):
+                _configuration_backend({marker: (1, 2, 1), wired: (3, 2, 1)})
+        with self.assertRaisesRegex(AssertionError, "mixed BLE task ownership"):
+            _configuration_backend({old: (1, 2, 1), new: (3, 2, 1)})
+
     def test_radio_trace_recipe_matches_both_report_slots(self) -> None:
         """Replay the eight measured combinations and reject contradictory trace evidence."""
         from check_stack_budget import _radio_log_identity
@@ -703,6 +988,36 @@ class StackBudget(unittest.TestCase):
                         image.symbol_entries = reports + mixed
                         with self.assertRaisesRegex(AssertionError, "unreviewed frame"):
                             _radio_log_identity(image, frame_trace=True)
+                    owner = "5pico25tasks3ble5owner17___radio_task_task"
+                    normal = ("10386803724127510863", "10012134528989247119")
+                    benchmark = ("18250425644482095743", "16890353987558132625")
+                    accepted, other = (benchmark, normal) if bench else (normal, benchmark)
+                    split_pair = [
+                        (extras[0][0].replace(info_id, accepted[0]), info, 1, 17, 1),
+                        (extras[1][0].replace(error_id, accepted[1]), error, 1, 17, 1),
+                    ]
+                    image.symbol_entries = reports + split_pair
+                    with self.assertRaisesRegex(AssertionError, "unreviewed frame"):
+                        _radio_log_identity(image, frame_trace=True)
+                    image.functions[owner] = (513, 2, 1)
+                    self.assertEqual(
+                        _radio_log_identity(image, frame_trace=True),
+                        ((16464, 3496), (14796, 928)) if debug else ((16364, 3496), (14452, 880)),
+                    )
+                    for mismatched in (
+                        new_pair,
+                        extras,
+                        [split_pair[0], new_pair[1]],
+                        [new_pair[0], split_pair[1]],
+                        [
+                            (extras[0][0].replace(info_id, other[0]), info, 1, 17, 1),
+                            (extras[1][0].replace(error_id, other[1]), error, 1, 17, 1),
+                        ],
+                    ):
+                        image.symbol_entries = reports + mismatched
+                        with self.assertRaisesRegex(AssertionError, "unreviewed frame"):
+                            _radio_log_identity(image, frame_trace=True)
+                    del image.functions[owner]
                     image.symbol_entries = saved
                 for mutation in (
                     reports + [(extras[0][0].replace(info_id, "123"), info, 1, 17, 1), extras[1]],

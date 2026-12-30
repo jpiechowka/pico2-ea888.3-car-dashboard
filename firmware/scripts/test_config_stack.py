@@ -12181,6 +12181,32 @@ class FirstBootSourceContract(unittest.TestCase):
         root = Path(__file__).resolve().parents[1] / "pico2" / "src"
         return {name: (root / name).read_bytes() for name in ("main.rs", "view_config.rs")}
 
+    def test_boot_generations_remain_disjoint(self) -> None:
+        from config_boot_source import _LEGACY_BOOT, _LEGACY_PRIVATE, first_boot_source_contract
+
+        old = {
+            "main.rs": b"use embassy_executor::{Executor, Spawner}; mod view_config; "
+            + _LEGACY_BOOT.encode(),
+            "view_config.rs": _LEGACY_PRIVATE.encode(),
+        }
+        self.assertEqual(
+            first_boot_source_contract(old)["ordered_boot_operations"],
+            ("initialize", "enqueue_Dashboard"),
+        )
+        for name in old:
+            with self.subTest(name=name), self.assertRaises(AssertionError):
+                first_boot_source_contract({**self.sources(), name: old[name]})
+        for altered in (b"#[cfg(any())] ", b"mod nested { "):
+            with self.subTest(prefix=altered), self.assertRaises(AssertionError):
+                first_boot_source_contract(
+                    {
+                        **old,
+                        "main.rs": old["main.rs"].replace(
+                            b"#[embassy_executor", altered + b"#[embassy_executor"
+                        ),
+                    }
+                )
+
     def test_exact_current_private_module_and_synchronous_boot_contract(self) -> None:
         from config_boot_source import first_boot_source_contract
 
@@ -12247,9 +12273,16 @@ class FirstBootSourceContract(unittest.TestCase):
         for old, new in (
             ("mod view_config;", '#[path="other.rs"] mod view_config;'),
             ("mod view_config;", "pub mod view_config;"),
+            ("mod boot {", "pub mod boot {"),
+            ("Err(SpawnError::Busy) => false", "Err(SpawnError::Busy) => true"),
+            ("spawner.spawn(token);", "drop(token);"),
+            ("spawn_owner(spawner, dashboard_task", "spawn_owner(spawner, other_task"),
             ("#[embassy_executor::main]", '#[cfg(feature="other")] #[embassy_executor::main]'),
             ("#[embassy_executor::main]", "#[embassy_executor::main(pool_size=2)]"),
-            ("use embassy_executor::{Executor, Spawner};", "use other::{Executor, Spawner};"),
+            (
+                "use embassy_executor::{Executor, SpawnError, SpawnToken, Spawner};",
+                "use other::{Executor, Spawner};",
+            ),
         ):
             documents = self.sources()
             text = documents["main.rs"].decode()
@@ -12275,8 +12308,8 @@ class FirstBootSourceContract(unittest.TestCase):
                 )
             elif target == "executor_import":
                 main = main.replace(
-                    "use embassy_executor::{Executor, Spawner};",
-                    "mod hidden { const X: u8=0; use embassy_executor::{Executor, Spawner}; } use hidden::*;",
+                    "use embassy_executor::{Executor, SpawnError, SpawnToken, Spawner};",
+                    "mod hidden { const X: u8=0; use embassy_executor::{Executor, SpawnError, SpawnToken, Spawner}; } use hidden::*;",
                 )
             else:
                 begin = main.index("#[embassy_executor::main]")
@@ -12343,7 +12376,7 @@ class FirstBootSourceContract(unittest.TestCase):
             documents = self.sources()
             text = documents["main.rs"].decode()
             if target == "import":
-                old = "use embassy_executor::{Executor, Spawner};"
+                old = "use embassy_executor::{Executor, SpawnError, SpawnToken, Spawner};"
                 fake = old
                 replacement = "use other::{Executor, Spawner};"
             else:

@@ -8,7 +8,8 @@ use embassy_rp::i2c::{Async, I2c};
 use embassy_rp::peripherals::I2C0;
 use embassy_time::{Instant, Timer};
 
-use crate::log_info;
+use crate::tasks::maintenance;
+use crate::{log_info, tasks};
 
 /// Accumulated encoder rotation delta since the main loop last consumed it.
 /// Positive = clockwise, negative = counter-clockwise.
@@ -19,7 +20,7 @@ pub(crate) static ENCODER_EVENTS: EncoderEvents = EncoderEvents::new();
 pub(crate) static ENCODER_CONNECTED: AtomicBool = AtomicBool::new(false);
 
 /// Async task that polls the seesaw encoder at ~50Hz and publishes
-/// rotation deltas and button press events with coherent software timestamps.
+/// rotation deltas and button press events with coherent software timestamps. Never returns.
 ///
 /// This task runs on Core 0 and should be spawned after display init
 /// is complete so encoder events don't fire during boot.
@@ -28,7 +29,7 @@ pub(crate) static ENCODER_CONNECTED: AtomicBool = AtomicBool::new(false);
 /// Maintenance resumes reinitialize the device and consume unobserved motion.
 /// Never cancel live I2C: stalled hardware remains owned until watchdog recovery.
 #[embassy_executor::task]
-pub(crate) async fn encoder_task(mut i2c: I2c<'static, I2C0, Async>) {
+pub(crate) async fn encoder_task(mut i2c: I2c<'static, I2C0, Async>) -> ! {
     // Small delay to let the seesaw boot after power-up
     Timer::after_millis(50).await;
 
@@ -37,7 +38,7 @@ pub(crate) async fn encoder_task(mut i2c: I2c<'static, I2C0, Async>) {
     let mut reported_error = false;
     let mut last_resume = None;
     loop {
-        if crate::tasks::maintenance::input_boundary(&mut last_resume).await {
+        if maintenance::input_boundary(&mut last_resume).await {
             button = DebouncedButton::new();
             ENCODER_EVENTS.clear();
             // Reinitialization consumes motion accumulated while unobserved.
@@ -51,17 +52,17 @@ pub(crate) async fn encoder_task(mut i2c: I2c<'static, I2C0, Async>) {
             if !connected {
                 init_encoder(&mut i2c).await?;
                 // Consume stale motion from before startup/reconnect.
-                let _ = read_delta(&mut i2c).await?;
+                let _stale_delta = read_delta(&mut i2c).await?;
                 button = DebouncedButton::new();
                 connected = true;
                 ENCODER_CONNECTED.store(true, Ordering::Relaxed);
                 reported_error = false;
                 log_info!("Encoder connected");
             }
-            let delta = read_delta(&mut i2c).await?;
+            let motion = read_delta(&mut i2c).await?;
             let delta_at = Instant::now().as_micros();
             let pressed = read_button(&mut i2c).await?;
-            if let Some(delta) = delta {
+            if let Some(delta) = motion {
                 ENCODER_EVENTS.publish_delta_at(delta, delta_at);
             } else {
                 ENCODER_EVENTS.drop_event();
@@ -77,7 +78,7 @@ pub(crate) async fn encoder_task(mut i2c: I2c<'static, I2C0, Async>) {
             Ok::<(), EncoderError>(())
         }
         .await;
-        crate::tasks::advance_owned(&crate::tasks::recovery::INPUT_PROGRESS);
+        tasks::advance_owned(&tasks::recovery::INPUT_PROGRESS);
         if let Err(error) = result {
             connected = false;
             ENCODER_CONNECTED.store(false, Ordering::Relaxed);
@@ -85,7 +86,9 @@ pub(crate) async fn encoder_task(mut i2c: I2c<'static, I2C0, Async>) {
             if !reported_error {
                 match error {
                     EncoderError::Bus(cause) => crate::log_fault!("Encoder bus: {:?}", cause),
-                    _ => crate::log_fault!("Encoder unavailable: {:?}", error),
+                    EncoderError::Identity | EncoderError::Length => {
+                        crate::log_fault!("Encoder unavailable: {:?}", error);
+                    }
                 }
                 reported_error = true;
             }

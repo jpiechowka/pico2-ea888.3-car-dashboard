@@ -1,79 +1,141 @@
 //! Deterministic maximum-size valid EASA fixture; generated outside timed work.
-use std::sync::Arc;
+extern crate alloc;
+use dashboard_config::startup_asset::{
+    Asset,
+    ENTRY_BYTES,
+    FRAME_BYTES,
+    HEADER_BYTES,
+    HEIGHT,
+    MAGIC,
+    MAX_ASSET_BYTES,
+    VERSION,
+    WIDTH,
+    asset_crc32,
+    crc32,
+};
+use dashboard_config_tools::project;
 
-use dashboard_config::startup_asset::*;
-use dashboard_config_tools::project as p;
+use self::alloc::sync::Arc;
+use crate::fixture_checks::{Checked as _, check_eq};
 
-/// Returns a valid maximum-size four-frame EASA with recipe `label` and distinct source
-/// identity `original_tag`, externalized without browser storage. The seven-byte GIF-like
-/// source is identity evidence only, not a decodable original. Panics on fixture drift.
-pub(super) fn artwork(
-    label: &str,
-    original_tag: u8,
-) -> Arc<p::Artwork> {
-    let mut payloads = vec![
+/// Build the last frame with 15,844 four-byte packets, none crossing a scanline.
+///
+/// # Errors
+/// Returns an error if the scanline width no longer fits the packet encoding.
+fn compressed_frame() -> Result<Vec<u8>, String> {
+    let width = u16::try_from(WIDTH).checked()?;
+    let mut compressed = Vec::new();
+    for row in 0..HEIGHT {
+        let singletons = if row < 4 { 66_u16 } else { 65 };
+        for packet in 0..=singletons {
+            let count = if packet == singletons {
+                width.checked_sub(singletons).checked()?
+            } else {
+                1
+            };
+            compressed.extend_from_slice(&(0x8000 | count.checked_sub(1).checked()?).to_le_bytes());
+            compressed.extend_from_slice(&packet.to_be_bytes());
+        }
+    }
+    Ok(compressed)
+}
+
+/// Encode four frames at 50 ms intervals and check the full asset before externalization.
+///
+/// # Errors
+/// Returns unrepresentable offsets, invalid checksums, size drift or rejected frame data.
+fn encoded_asset() -> Result<Vec<u8>, String> {
+    let frames = [
         vec![0x12; FRAME_BYTES],
         vec![0x34; FRAME_BYTES],
         vec![0x56; FRAME_BYTES],
+        compressed_frame()?,
     ];
-    let mut compressed = Vec::new();
-    // 15,844 four-byte run packets; each packet stays within its scanline.
-    for row in 0..HEIGHT {
-        let packets = 66 + usize::from(row < 4);
-        for packet in 0..packets {
-            let count = if packet + 1 == packets { WIDTH - packets + 1 } else { 1 };
-            compressed.extend_from_slice(&(0x8000 | (count as u16 - 1)).to_le_bytes());
-            compressed.extend_from_slice(&(packet as u16).to_be_bytes());
-        }
-    }
-    payloads.push(compressed);
     let mut bytes = vec![0; HEADER_BYTES + ENTRY_BYTES * 4];
-    bytes[..8].copy_from_slice(MAGIC);
-    bytes[8..10].copy_from_slice(&VERSION.to_le_bytes());
-    bytes[10..12].copy_from_slice(&(HEADER_BYTES as u16).to_le_bytes());
-    bytes[12..16].copy_from_slice(&(MAX_ASSET_BYTES as u32).to_le_bytes());
-    bytes[16..18].copy_from_slice(&(WIDTH as u16).to_le_bytes());
-    bytes[18..20].copy_from_slice(&(HEIGHT as u16).to_le_bytes());
-    bytes[20..22].copy_from_slice(&4u16.to_le_bytes());
-    bytes[24..28].copy_from_slice(&200u32.to_le_bytes());
-    for (index, payload) in payloads.into_iter().enumerate() {
-        let at = HEADER_BYTES + index * ENTRY_BYTES;
-        let offset = bytes.len() as u32;
-        bytes[at..at + 4].copy_from_slice(&((index as u32 + 1) * 50).to_le_bytes());
-        bytes[at + 4..at + 8].copy_from_slice(&offset.to_le_bytes());
-        bytes[at + 8..at + 12].copy_from_slice(&(payload.len() as u32).to_le_bytes());
-        bytes[at + 12..at + 16].copy_from_slice(&crc32(&payload).to_le_bytes());
-        bytes[at + 16] = u8::from(index == 3);
+    bytes.get_mut(..8).checked()?.copy_from_slice(MAGIC);
+    bytes.get_mut(8..10).checked()?.copy_from_slice(&VERSION.to_le_bytes());
+    bytes
+        .get_mut(10..12)
+        .checked()?
+        .copy_from_slice(&u16::try_from(HEADER_BYTES).checked()?.to_le_bytes());
+    bytes
+        .get_mut(12..16)
+        .checked()?
+        .copy_from_slice(&u32::try_from(MAX_ASSET_BYTES).checked()?.to_le_bytes());
+    bytes
+        .get_mut(16..18)
+        .checked()?
+        .copy_from_slice(&u16::try_from(WIDTH).checked()?.to_le_bytes());
+    bytes
+        .get_mut(18..20)
+        .checked()?
+        .copy_from_slice(&u16::try_from(HEIGHT).checked()?.to_le_bytes());
+    bytes.get_mut(20..22).checked()?.copy_from_slice(&4_u16.to_le_bytes());
+    bytes.get_mut(24..28).checked()?.copy_from_slice(&200_u32.to_le_bytes());
+    for (index, (payload, end_ms)) in frames.into_iter().zip([50_u32, 100, 150, 200]).enumerate() {
+        let offset = u32::try_from(bytes.len()).checked()?;
+        let entry = bytes
+            .get_mut(HEADER_BYTES..)
+            .checked()?
+            .as_chunks_mut::<ENTRY_BYTES>()
+            .0
+            .get_mut(index)
+            .checked()?;
+        entry.get_mut(..4).checked()?.copy_from_slice(&end_ms.to_le_bytes());
+        entry.get_mut(4..8).checked()?.copy_from_slice(&offset.to_le_bytes());
+        entry
+            .get_mut(8..12)
+            .checked()?
+            .copy_from_slice(&u32::try_from(payload.len()).checked()?.to_le_bytes());
+        entry
+            .get_mut(12..16)
+            .checked()?
+            .copy_from_slice(&crc32(&payload).to_le_bytes());
+        *entry.get_mut(16).checked()? = u8::from(index == 3);
         bytes.extend_from_slice(&payload);
     }
-    assert_eq!(bytes.len(), MAX_ASSET_BYTES);
-    let crc = asset_crc32(&bytes).unwrap();
-    bytes[28..32].copy_from_slice(&crc.to_le_bytes());
-    assert_eq!(Asset::parse(&bytes).map(Asset::frame_count), Ok(4));
+    check_eq!(bytes.len(), MAX_ASSET_BYTES);
+    let crc = asset_crc32(&bytes).checked()?;
+    bytes.get_mut(28..32).checked()?.copy_from_slice(&crc.to_le_bytes());
+    check_eq!(Asset::parse(&bytes).map(Asset::frame_count), Ok(4));
+    Ok(bytes)
+}
+
+/// Return maximum-size external artwork with recipe `label` and source identity `original_tag`.
+///
+/// The seven-byte GIF-like source records identity only and cannot be decoded.
+///
+/// # Errors
+/// Returns malformed frame data, recipe rejection or an invalid source reference.
+pub(super) fn artwork(
+    label: &str,
+    original_tag: u8,
+) -> Result<Arc<project::Artwork>, String> {
+    let bytes = encoded_asset()?;
     let source: Arc<[u8]> = Arc::from([b"GIF89a".as_slice(), &[original_tag]].concat());
-    let recipe = p::Recipe {
+    let recipe = project::Recipe {
         geometry: dashboard_config::Geometry::Landscape,
         version: 2,
-        converter: p::CONVERTER.into(),
+        converter: project::CONVERTER.into(),
         label: label.into(),
-        source_kind: p::SourceKind::Gif,
-        source_sha256: p::digest(&source),
-        source_length: source.len() as u32,
+        source_kind: project::SourceKind::Gif,
+        source_sha256: project::digest(&source),
+        source_length: u32::try_from(source.len()).checked()?,
         original_included: true,
-        asset_sha256: p::digest(&bytes),
-        fit: p::Fit::Contain,
+        asset_sha256: project::digest(&bytes),
+        fit: project::Fit::Contain,
         matte_rgb: [0; 3],
         sample_fps: 20,
         trim_start_ms: 0,
         trim_end_ms: 200,
         sheet: None,
-        gif_background: p::GifBackground::Logical,
+        gif_background: project::GifBackground::Logical,
     };
-    let art = p::Artwork::new(bytes.into(), recipe, Some(source.clone())).unwrap();
-    Arc::new(
+    let art = project::Artwork::new(bytes.into(), recipe, Some(Arc::clone(&source))).checked()?;
+    Ok(Arc::new(
         art.externalized(Arc::new(
-            p::OriginalReference::new(p::digest(&source), source.len()).unwrap(),
+            project::OriginalReference::new(project::digest(&source), source.len()).checked()?,
         ))
-        .unwrap(),
-    )
+        .checked()?,
+    ))
 }

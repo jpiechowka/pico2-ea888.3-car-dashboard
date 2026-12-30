@@ -104,13 +104,13 @@ function Install-StudioReleaseTools {
     $installLock = Open-StudioSetupLock (Join-Path $toolRoot 'install.lock')
     try {
     [IO.Directory]::CreateDirectory($stage) | Out-Null
-    $binaryen = Join-Path $toolRoot 'binaryen-version_133-x86_64-windows.tar.gz'
-    Get-StudioReleaseArchive -Uri 'https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-windows.tar.gz' -Sha256 '17a2cbeac6b5693c5fbafab3838d3c65fd9c1eb38b05f5baec6c657e8c84995b' -Path $binaryen
+    $binaryen = Join-Path $toolRoot 'binaryen-version_134.a-x86_64-windows.tar.gz'
+    Get-StudioReleaseArchive -Uri 'https://github.com/WebAssembly/binaryen/releases/download/version_134.a/binaryen-version_134.a-x86_64-windows.tar.gz' -Sha256 'ef0abc38c2ff255e767709ee8796597bfb728f3eb5715eed9041b6398ac7ed16' -Path $binaryen
     # Only the named member is extracted; no archive paths are used as destinations.
-    Invoke-StudioSetupProcess $Repository @('tar','-xzf',$binaryen,'-C',$stage,'binaryen-version_133/bin/wasm-opt.exe')
-    $optimizer = Join-Path $stage 'binaryen-version_133/bin/wasm-opt.exe'
+    Invoke-StudioSetupProcess $Repository @('tar','-xzf',$binaryen,'-C',$stage,'binaryen-version_134.a/bin/wasm-opt.exe')
+    $optimizer = Join-Path $stage 'binaryen-version_134.a/bin/wasm-opt.exe'
     $version = Invoke-StudioSetupProcess $Repository @($optimizer,'--version')
-    if (($version -join "`n").Trim() -ne 'wasm-opt version 133 (version_133)') { throw 'Extracted Binaryen version mismatch' }
+    if (($version -join "`n").Trim() -ne 'wasm-opt version 134 (version_134.a)') { throw 'Extracted Binaryen version mismatch' }
 
     $picotool = Join-Path $toolRoot 'picotool-2.3.1-x64-win.zip'
     Get-StudioReleaseArchive -Uri 'https://github.com/raspberrypi/pico-sdk-tools/releases/download/v2.3.1-0/picotool-2.3.1-x64-win.zip' -Sha256 '68730be0813f8f35be2cca147cf7f1572662d5dcf0f5ba468e02a6dd9e85db2b' -Path $picotool
@@ -130,7 +130,7 @@ function Install-StudioReleaseTools {
     # the two executable versions are not a filesystem transaction.
     Publish-StudioTool $optimizer (Join-Path $bin 'wasm-opt.exe')
     Publish-StudioTool $stagedPico (Join-Path $picoBin 'picotool.exe')
-    Write-Host 'Installed SHA256-verified official Binaryen 133 and picotool 2.3.1. No USB operation was performed.'
+    Write-Host 'Installed SHA256-verified official Binaryen 134.a and picotool 2.3.1. No USB operation was performed.'
     } finally {
         # This exact GUID directory was created here under the checked tool root.
         try {

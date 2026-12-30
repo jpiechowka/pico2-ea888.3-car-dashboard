@@ -4,11 +4,34 @@ The standing rules in [AGENTS.md](AGENTS.md) apply to all first-party sources,
 including examples, generated code, tests, build scripts and firmware tools.
 A failing check blocks acceptance. No hardware run is part of verification.
 
-Approved Clippy exceptions: 0
+Approved Clippy exceptions: reviewed sites only
 
-No expectation is authorized. A new one requires the complete three-part proof,
-independent review, site-specific evidence and an executable unsuppressed replay
-in the same change. The guard rejects every expectation while the registry is empty.
+The owner permits local expectations for individual **nursery or restriction**
+diagnostics. These are engineering decisions. No claim of a Clippy false
+positive is implied. Keep each attribute on the narrowest applicable expression
+or item with an adjacent `CLIPPY-LOCAL` ID, explanation and specific reason.
+Review a changed owner in context before updating its SHA-256. Do not blanket
+a crate, generated tree, lint group or build with an exemption. The [guard](host/scripts/rust_suppressions.py)
+matches each [registered site](#registered-sites) once against the pinned
+inventory and full LF-normalized source. Rust's [unfulfilled expectations](https://doc.rust-lang.org/reference/attributes/diagnostics.html#the-expect-attribute)
+remain errors when Clippy runs the applicable configuration. Delete the
+attribute and row as soon as the trigger goes away.
+
+## Push checks and release verification
+
+- For development use `python host/scripts/verify_rust.py --quick`. It checks
+  policy continuity, inventory, sources, negative controls, ABI, five format
+  checks and shared Clippy. [CI](.github/workflows/ci.yml) runs the other
+  native, browser, firmware, driver, Python and image checks in parallel.
+- A published release or manual dispatch runs the same independent jobs and
+  the full verification plan. `--preflight` checks the shared prerequisites
+  first. Then 128 Windows jobs partition the plan, preserving native execution
+  evidence for cross builds. A final job validates all receipts and tests the
+  collected Markdown. Rerun **all** jobs together after a failure. Receipts
+  cannot cross commits, workflow runs or attempts.
+- Publication triggers verification after the release exists. Dispatch manually
+  on the intended commit to verify before publishing. Partial modes cannot
+  certify a release. Local full verification uses the command below.
 
 ## Frozen scope
 
@@ -33,15 +56,19 @@ The five graphs use Edition 2024. The retained upstream graphs also use
 | --- | ---: | --- |
 | [rustc](https://github.com/rust-lang/rust/blob/087137af9877bea8fb2762d1d50d3930e220acb5/compiler/rustc_lint/src/lib.rs) | 258 | 62 opt-ins, 142 warn, 54 deny. Includes the special warnings entry. |
 | [rustdoc](https://github.com/rust-lang/rust/blob/087137af9877bea8fb2762d1d50d3930e220acb5/src/librustdoc/lint.rs) | 14 | All 13 group members plus the separately gated missing-example lint. |
-| [Clippy](https://github.com/rust-lang/rust/blob/087137af9877bea8fb2762d1d50d3930e220acb5/src/tools/clippy/clippy_lints/src/declared_lints.rs) | 842 | All 499 default, 149 pedantic, 52 nursery and 5 cargo members. Review all 137 restrictions individually. |
+| [Clippy](https://github.com/rust-lang/rust/blob/087137af9877bea8fb2762d1d50d3930e220acb5/src/tools/clippy/clippy_lints/src/declared_lints.rs) | 842 | All 499 default, 149 pedantic, 52 nursery and four of five cargo members. Review all 137 restrictions individually. |
 | [Cargo](https://github.com/rust-lang/cargo/blob/02e765c49a633093da82bc47b357e958fe0e7137/src/diagnostics/rules/mod.rs) | 16 | 15 public, one test-only. Require kebab-case packages and features. Keep the externally used host executable `ble_probe_captures`. |
 
 ### Decisions before remediation
 
 - `clippy::all` is an [alias of default](https://github.com/rust-lang/rust/blob/087137af9877bea8fb2762d1d50d3930e220acb5/src/tools/clippy/declare_clippy_lint/src/lib.rs#L46-L72).
-  Both names select the same 499 rules. All 112 requested individual
-  Clippy keys exist on this pin. The four complete groups are mandatory,
-  including multiple crate versions. The [Cargo lints](https://doc.rust-lang.org/nightly/cargo/reference/lints.html)
+  Both names select the same 499 rules. Use the complete default,
+  pedantic and nursery groups. The 115 explicit keys include
+  `cargo_common_metadata`, `negative_feature_names`, `redundant_feature_names`
+  and `wildcard_dependencies`. The owner removed the duplicate-version rule.
+  Retain its inventory entry solely for toolchain drift detection. Selecting
+  the Cargo group would turn it back on. Check [dependency currency](docs/dependencies/upgrade-2026-12-30.md)
+  separately. The [Cargo lints](https://doc.rust-lang.org/nightly/cargo/reference/lints.html)
   are separate. Do not select contradictory snake-case rules or Cargo's
   [internal test fixture](https://github.com/rust-lang/cargo/blob/02e765c49a633093da82bc47b357e958fe0e7137/src/diagnostics/rules/im_a_teapot.rs).
 - Match compiler names against [the opt-ins](https://doc.rust-lang.org/nightly/rustc/lints/listing/allowed-by-default.html)
@@ -95,3 +122,500 @@ and Clippy must now report any unresolved diagnostics. The vendor comparison
 checks origin and owner, since moving an attribute to a different function
 can leave a count unchanged. A source scan cannot establish what arbitrary
 generators emit. Check build outputs and expanded APIs too.
+
+## Scope of the local decisions
+
+Review the adjacent Rust comments and reasons before changing an owner.
+The following families describe the pinned build and are subject to the same
+source, compiler and feature checks on the next change.
+
+| IDs | Why the diagnostic is local | Recheck and removal |
+| --- | --- | --- |
+| D001–D042 | Dashboard boot visibility, local Embassy tasks, two wire discriminants and fail-stop resource invariants | Review private boot ownership, actual generated task, representation and watchdog recovery. Remove when the invariant or expansion changes. |
+| P001–P031 | Probe, identity and collector futures retain local peripherals, references or spawners | Verify per-core executor affinity and disconnect or cancellation ownership for all three binaries. Do not mark the underlying resources Send. |
+| L001–L019 | Defmt generates a guarded module-path index for enabled messages | Retest off, default and module-specific filters against [the pinned macro](docs/performance/logging.md). Delete when the generated index no longer triggers the check. |
+| W001–W044 | Browser promises and callbacks remain local to the originating JavaScript environment. Two visibility annotations keep the mount boundary private. | Review cancellation, expiry, mount visibility and worker replies in both Wasm configurations. |
+| V001–V339 | Leptos and TypedBuilder generate paths, prop bindings, builders and required-prop markers. One expression can expand to several tag paths. | Recheck each expansion with the locked dependencies and both browser feature selections. Remove the local attribute when the expansion changes or has no remaining hit. |
+
+[Verification evidence](docs/validation/strict-nightly-2026-12-27.md#parallel-ci-and-dependency-recheck)
+records the independent review, compiled configurations and residual limits.
+
+## Registered sites
+
+| ID | Owner | Clippy lint | Reviewed owner SHA-256 (LF) |
+| --- | --- | --- | --- |
+| D001 | `firmware/pico2/src/view_config.rs` | `redundant_pub_crate` | 687a8c4708cd4f6919dfb56eacd37ca0c5dd1de0915cc2b60e8a1a58752fb16b |
+| D002 | `firmware/pico2/src/view_config.rs` | `redundant_pub_crate` | 687a8c4708cd4f6919dfb56eacd37ca0c5dd1de0915cc2b60e8a1a58752fb16b |
+| D003 | `firmware/pico2/src/main.rs` | `future_not_send` | 42d1ecd0a9b1dc86d2c57dfc03402bf84f2c46abceecb7d145001ca6871063a2 |
+| D004 | `firmware/pico2/src/main.rs` | `future_not_send` | 42d1ecd0a9b1dc86d2c57dfc03402bf84f2c46abceecb7d145001ca6871063a2 |
+| D005 | `firmware/pico2/src/tasks/acquisition.rs` | `future_not_send` | bb7d57af4798fc1c584767c74e63d90b975276c5c7af430f1fa1664628579f50 |
+| D006 | `firmware/pico2/src/tasks/ble.rs` | `future_not_send` | 1afddaa1c82342915339a5e2eec72256e24d0b158a1c6ca049b02e8c3d30c81f |
+| D007 | `firmware/pico2/src/tasks/ble.rs` | `future_not_send` | 1afddaa1c82342915339a5e2eec72256e24d0b158a1c6ca049b02e8c3d30c81f |
+| D008 | `firmware/pico2/src/tasks/ble.rs` | `future_not_send` | 1afddaa1c82342915339a5e2eec72256e24d0b158a1c6ca049b02e8c3d30c81f |
+| D009 | `firmware/pico2/src/tasks/ble.rs` | `future_not_send` | 1afddaa1c82342915339a5e2eec72256e24d0b158a1c6ca049b02e8c3d30c81f |
+| D010 | `firmware/pico2/src/tasks/ble.rs` | `future_not_send` | 1afddaa1c82342915339a5e2eec72256e24d0b158a1c6ca049b02e8c3d30c81f |
+| D011 | `firmware/pico2/src/tasks/ble.rs` | `future_not_send` | 1afddaa1c82342915339a5e2eec72256e24d0b158a1c6ca049b02e8c3d30c81f |
+| D012 | `firmware/pico2/src/tasks/ble.rs` | `future_not_send` | 1afddaa1c82342915339a5e2eec72256e24d0b158a1c6ca049b02e8c3d30c81f |
+| D013 | `firmware/pico2/src/tasks/ble.rs` | `future_not_send` | 1afddaa1c82342915339a5e2eec72256e24d0b158a1c6ca049b02e8c3d30c81f |
+| D014 | `firmware/pico2/src/profiling/target_bench.rs` | `as_conversions` | b0b2feb90956c6fd7bf66899c0155c39ffcf7ed4c12aecdb724eb819c8b42af2 |
+| D015 | `firmware/pico2/src/profiling/target_bench.rs` | `as_conversions` | b0b2feb90956c6fd7bf66899c0155c39ffcf7ed4c12aecdb724eb819c8b42af2 |
+| D016 | `firmware/pico2/src/runtime.rs` | `expect_used` | c2cc525d9e130dfd5f55fcaee1cd78e1a55bbcc56f467ad9c16116d692f402fb |
+| D017 | `firmware/pico2/src/runtime.rs` | `expect_used` | c2cc525d9e130dfd5f55fcaee1cd78e1a55bbcc56f467ad9c16116d692f402fb |
+| D018 | `firmware/pico2/src/runtime.rs` | `expect_used` | c2cc525d9e130dfd5f55fcaee1cd78e1a55bbcc56f467ad9c16116d692f402fb |
+| D019 | `firmware/pico2/src/runtime.rs` | `expect_used` | c2cc525d9e130dfd5f55fcaee1cd78e1a55bbcc56f467ad9c16116d692f402fb |
+| D020 | `firmware/pico2/src/runtime.rs` | `expect_used` | c2cc525d9e130dfd5f55fcaee1cd78e1a55bbcc56f467ad9c16116d692f402fb |
+| D021 | `firmware/pico2/src/runtime.rs` | `expect_used` | c2cc525d9e130dfd5f55fcaee1cd78e1a55bbcc56f467ad9c16116d692f402fb |
+| D022 | `firmware/pico2/src/runtime.rs` | `expect_used` | c2cc525d9e130dfd5f55fcaee1cd78e1a55bbcc56f467ad9c16116d692f402fb |
+| D023 | `firmware/pico2/src/runtime.rs` | `expect_used` | c2cc525d9e130dfd5f55fcaee1cd78e1a55bbcc56f467ad9c16116d692f402fb |
+| D024 | `firmware/pico2/src/runtime.rs` | `expect_used` | c2cc525d9e130dfd5f55fcaee1cd78e1a55bbcc56f467ad9c16116d692f402fb |
+| D025 | `firmware/pico2/src/runtime.rs` | `expect_used` | c2cc525d9e130dfd5f55fcaee1cd78e1a55bbcc56f467ad9c16116d692f402fb |
+| D026 | `firmware/pico2/src/runtime.rs` | `expect_used` | c2cc525d9e130dfd5f55fcaee1cd78e1a55bbcc56f467ad9c16116d692f402fb |
+| D027 | `firmware/pico2/src/runtime.rs` | `expect_used` | c2cc525d9e130dfd5f55fcaee1cd78e1a55bbcc56f467ad9c16116d692f402fb |
+| D028 | `firmware/pico2/src/runtime.rs` | `expect_used` | c2cc525d9e130dfd5f55fcaee1cd78e1a55bbcc56f467ad9c16116d692f402fb |
+| D029 | `firmware/pico2/src/main.rs` | `expect_used` | 42d1ecd0a9b1dc86d2c57dfc03402bf84f2c46abceecb7d145001ca6871063a2 |
+| D030 | `firmware/pico2/src/runtime.rs` | `expect_used` | c2cc525d9e130dfd5f55fcaee1cd78e1a55bbcc56f467ad9c16116d692f402fb |
+| D031 | `firmware/pico2/src/tasks/ble.rs` | `expect_used` | 1afddaa1c82342915339a5e2eec72256e24d0b158a1c6ca049b02e8c3d30c81f |
+| D032 | `firmware/pico2/src/tasks/ble.rs` | `expect_used` | 1afddaa1c82342915339a5e2eec72256e24d0b158a1c6ca049b02e8c3d30c81f |
+| D033 | `firmware/pico2/src/tasks/ble.rs` | `expect_used` | 1afddaa1c82342915339a5e2eec72256e24d0b158a1c6ca049b02e8c3d30c81f |
+| D034 | `firmware/pico2/src/tasks/acquisition.rs` | `expect_used` | bb7d57af4798fc1c584767c74e63d90b975276c5c7af430f1fa1664628579f50 |
+| D035 | `firmware/pico2/src/tasks/acquisition.rs` | `expect_used` | bb7d57af4798fc1c584767c74e63d90b975276c5c7af430f1fa1664628579f50 |
+| D036 | `firmware/pico2/src/tasks/maintenance.rs` | `expect_used` | 2680564a07e5e49bbaa8e616b7cbc794360c7ec4bc5af8a3adbc97f70e2f5556 |
+| D037 | `firmware/pico2/src/tasks/flush.rs` | `expect_used` | 9b255841a827e0df13ed490a7bf46e618578f50bcac180d16d7be7b4d6c1bcae |
+| D038 | `firmware/pico2/src/tasks/flush.rs` | `expect_used` | 9b255841a827e0df13ed490a7bf46e618578f50bcac180d16d7be7b4d6c1bcae |
+| D039 | `firmware/pico2/src/tasks/flush.rs` | `panic` | 9b255841a827e0df13ed490a7bf46e618578f50bcac180d16d7be7b4d6c1bcae |
+| D040 | `firmware/pico2/src/tasks/flush.rs` | `panic` | 9b255841a827e0df13ed490a7bf46e618578f50bcac180d16d7be7b4d6c1bcae |
+| D041 | `firmware/pico2/src/tasks/recovery.rs` | `panic` | f6fca5d909602c58ba5d4dfaa18918d78920411b64665a91205558d4cb9e170e |
+| D042 | `firmware/pico2/src/tasks/acquisition.rs` | `future_not_send` | bb7d57af4798fc1c584767c74e63d90b975276c5c7af430f1fa1664628579f50 |
+| L001 | `firmware/pico2/src/profiling/target_bench.rs` | `missing_asserts_for_indexing` | b0b2feb90956c6fd7bf66899c0155c39ffcf7ed4c12aecdb724eb819c8b42af2 |
+| L002 | `firmware/pico2/src/profiling/target_bench.rs` | `missing_asserts_for_indexing` | b0b2feb90956c6fd7bf66899c0155c39ffcf7ed4c12aecdb724eb819c8b42af2 |
+| L003 | `firmware/pico2/src/profiling/target_bench.rs` | `missing_asserts_for_indexing` | b0b2feb90956c6fd7bf66899c0155c39ffcf7ed4c12aecdb724eb819c8b42af2 |
+| L004 | `firmware/pico2/src/profiling/target_bench.rs` | `missing_asserts_for_indexing` | b0b2feb90956c6fd7bf66899c0155c39ffcf7ed4c12aecdb724eb819c8b42af2 |
+| L005 | `firmware/pico2/src/profiling/target_bench.rs` | `missing_asserts_for_indexing` | b0b2feb90956c6fd7bf66899c0155c39ffcf7ed4c12aecdb724eb819c8b42af2 |
+| L006 | `firmware/pico2/src/profiling/target_bench.rs` | `missing_asserts_for_indexing` | b0b2feb90956c6fd7bf66899c0155c39ffcf7ed4c12aecdb724eb819c8b42af2 |
+| L007 | `firmware/pico2/src/profiling/telemetry_export.rs` | `missing_asserts_for_indexing` | f192c544c0789da834636caa21ff714c0671c7ecccaeb98d113a4a1f1f5f723f |
+| L008 | `firmware/pico2/src/profiling/telemetry_export.rs` | `missing_asserts_for_indexing` | f192c544c0789da834636caa21ff714c0671c7ecccaeb98d113a4a1f1f5f723f |
+| L009 | `firmware/pico2/src/profiling/telemetry_export.rs` | `missing_asserts_for_indexing` | f192c544c0789da834636caa21ff714c0671c7ecccaeb98d113a4a1f1f5f723f |
+| L010 | `firmware/pico2/src/profiling/telemetry_export.rs` | `missing_asserts_for_indexing` | f192c544c0789da834636caa21ff714c0671c7ecccaeb98d113a4a1f1f5f723f |
+| L011 | `firmware/ble-probe/src/main.rs` | `missing_asserts_for_indexing` | 7e975ba1c8cfd202fb7e08c85c0cd26b25b8690bf5ad6cb7d4724f3cece31761 |
+| L012 | `firmware/ble-probe/src/main.rs` | `missing_asserts_for_indexing` | 7e975ba1c8cfd202fb7e08c85c0cd26b25b8690bf5ad6cb7d4724f3cece31761 |
+| L013 | `firmware/ble-probe/src/main.rs` | `missing_asserts_for_indexing` | 7e975ba1c8cfd202fb7e08c85c0cd26b25b8690bf5ad6cb7d4724f3cece31761 |
+| L014 | `firmware/ble-probe/src/bin/ngm_identity.rs` | `missing_asserts_for_indexing` | c49a305f6a6c6705ff1be57d1e940369baddab723b9d032fe7950d8ecd600bd3 |
+| L015 | `firmware/ble-probe/src/bin/ngm_identity.rs` | `missing_asserts_for_indexing` | c49a305f6a6c6705ff1be57d1e940369baddab723b9d032fe7950d8ecd600bd3 |
+| L016 | `firmware/ble-probe/src/bin/ngm_identity.rs` | `missing_asserts_for_indexing` | c49a305f6a6c6705ff1be57d1e940369baddab723b9d032fe7950d8ecd600bd3 |
+| L017 | `firmware/ble-probe/src/bin/ngm_collector.rs` | `missing_asserts_for_indexing` | a1d74099d74c4e207e3c36188f301a577a1fa1f51a3a2d8777dd1300b167b4e8 |
+| L018 | `firmware/ble-probe/src/bin/ngm_collector.rs` | `missing_asserts_for_indexing` | a1d74099d74c4e207e3c36188f301a577a1fa1f51a3a2d8777dd1300b167b4e8 |
+| L019 | `firmware/ble-probe/src/bin/ngm_collector.rs` | `missing_asserts_for_indexing` | a1d74099d74c4e207e3c36188f301a577a1fa1f51a3a2d8777dd1300b167b4e8 |
+| P001 | `firmware/ble-probe/src/main.rs` | `future_not_send` | 7e975ba1c8cfd202fb7e08c85c0cd26b25b8690bf5ad6cb7d4724f3cece31761 |
+| P002 | `firmware/ble-probe/src/bin/ngm_identity.rs` | `future_not_send` | c49a305f6a6c6705ff1be57d1e940369baddab723b9d032fe7950d8ecd600bd3 |
+| P003 | `firmware/ble-probe/src/bin/ngm_collector.rs` | `future_not_send` | a1d74099d74c4e207e3c36188f301a577a1fa1f51a3a2d8777dd1300b167b4e8 |
+| P004 | `firmware/ble-probe/src/tasks.rs` | `future_not_send` | 4d4d2e630ea92f46969b478fe4eee6a35393feb3e33c2e755534e8f7dd585ae3 |
+| P005 | `firmware/ble-probe/src/usb.rs` | `future_not_send` | a33289ce6f08457483685b97e8b9e83ecc1e57d6c46a095f678cdabe4a951b1c |
+| P006 | `firmware/ble-probe/src/usb.rs` | `future_not_send` | a33289ce6f08457483685b97e8b9e83ecc1e57d6c46a095f678cdabe4a951b1c |
+| P007 | `firmware/ble-probe/src/usb.rs` | `future_not_send` | a33289ce6f08457483685b97e8b9e83ecc1e57d6c46a095f678cdabe4a951b1c |
+| P008 | `firmware/ble-probe/src/usb.rs` | `future_not_send` | a33289ce6f08457483685b97e8b9e83ecc1e57d6c46a095f678cdabe4a951b1c |
+| P009 | `firmware/ble-probe/src/usb.rs` | `future_not_send` | a33289ce6f08457483685b97e8b9e83ecc1e57d6c46a095f678cdabe4a951b1c |
+| P010 | `firmware/ble-probe/src/radio.rs` | `future_not_send` | 26ad9886a28303664c9b2d3a4379204c97b4366e667ecae4d443254c9cc78416 |
+| P011 | `firmware/ble-probe/src/radio.rs` | `future_not_send` | 26ad9886a28303664c9b2d3a4379204c97b4366e667ecae4d443254c9cc78416 |
+| P012 | `firmware/ble-probe/src/radio.rs` | `future_not_send` | 26ad9886a28303664c9b2d3a4379204c97b4366e667ecae4d443254c9cc78416 |
+| P013 | `firmware/ble-probe/src/radio.rs` | `future_not_send` | 26ad9886a28303664c9b2d3a4379204c97b4366e667ecae4d443254c9cc78416 |
+| P014 | `firmware/ble-probe/src/radio.rs` | `future_not_send` | 26ad9886a28303664c9b2d3a4379204c97b4366e667ecae4d443254c9cc78416 |
+| P015 | `firmware/ble-probe/src/radio.rs` | `future_not_send` | 26ad9886a28303664c9b2d3a4379204c97b4366e667ecae4d443254c9cc78416 |
+| P016 | `firmware/ble-probe/src/radio.rs` | `future_not_send` | 26ad9886a28303664c9b2d3a4379204c97b4366e667ecae4d443254c9cc78416 |
+| P017 | `firmware/ble-probe/src/radio.rs` | `future_not_send` | 26ad9886a28303664c9b2d3a4379204c97b4366e667ecae4d443254c9cc78416 |
+| P018 | `firmware/ble-probe/src/radio.rs` | `future_not_send` | 26ad9886a28303664c9b2d3a4379204c97b4366e667ecae4d443254c9cc78416 |
+| P019 | `firmware/ble-probe/src/standard_radio.rs` | `future_not_send` | ff9ac561918c73dbb24f0b0a80a9b195cd37f9609c8d95bafa486155e3f4d07a |
+| P020 | `firmware/ble-probe/src/standard_radio.rs` | `future_not_send` | ff9ac561918c73dbb24f0b0a80a9b195cd37f9609c8d95bafa486155e3f4d07a |
+| P021 | `firmware/ble-probe/src/standard_radio.rs` | `future_not_send` | ff9ac561918c73dbb24f0b0a80a9b195cd37f9609c8d95bafa486155e3f4d07a |
+| P022 | `firmware/ble-probe/src/identity_radio.rs` | `future_not_send` | 21c3d0501c7b7e229bd9adf4d34781a7a71940f927346788150bd8d94e809af3 |
+| P023 | `firmware/ble-probe/src/identity_radio.rs` | `future_not_send` | 21c3d0501c7b7e229bd9adf4d34781a7a71940f927346788150bd8d94e809af3 |
+| P024 | `firmware/ble-probe/src/identity_radio.rs` | `future_not_send` | 21c3d0501c7b7e229bd9adf4d34781a7a71940f927346788150bd8d94e809af3 |
+| P025 | `firmware/ble-probe/src/identity_radio.rs` | `future_not_send` | 21c3d0501c7b7e229bd9adf4d34781a7a71940f927346788150bd8d94e809af3 |
+| P026 | `firmware/ble-probe/src/identity_radio.rs` | `future_not_send` | 21c3d0501c7b7e229bd9adf4d34781a7a71940f927346788150bd8d94e809af3 |
+| P027 | `firmware/ble-probe/src/identity_radio.rs` | `future_not_send` | 21c3d0501c7b7e229bd9adf4d34781a7a71940f927346788150bd8d94e809af3 |
+| P028 | `firmware/ble-probe/src/identity_radio.rs` | `future_not_send` | 21c3d0501c7b7e229bd9adf4d34781a7a71940f927346788150bd8d94e809af3 |
+| P029 | `firmware/ble-probe/src/identity_radio.rs` | `future_not_send` | 21c3d0501c7b7e229bd9adf4d34781a7a71940f927346788150bd8d94e809af3 |
+| P030 | `firmware/ble-probe/src/identity_radio.rs` | `future_not_send` | 21c3d0501c7b7e229bd9adf4d34781a7a71940f927346788150bd8d94e809af3 |
+| P031 | `firmware/ble-probe/src/identity_radio.rs` | `future_not_send` | 21c3d0501c7b7e229bd9adf4d34781a7a71940f927346788150bd8d94e809af3 |
+| V001 | `configurator/src/ui/advanced.rs` | `absolute_paths` | 50d0e0e72e083df5acfd5b259726e4aed655af472fc8cb1aa4976f327723530e |
+| V002 | `configurator/src/ui/advanced.rs` | `absolute_paths` | 50d0e0e72e083df5acfd5b259726e4aed655af472fc8cb1aa4976f327723530e |
+| V003 | `configurator/src/ui/advanced.rs` | `absolute_paths` | 50d0e0e72e083df5acfd5b259726e4aed655af472fc8cb1aa4976f327723530e |
+| V004 | `configurator/src/ui/advanced.rs` | `absolute_paths` | 50d0e0e72e083df5acfd5b259726e4aed655af472fc8cb1aa4976f327723530e |
+| V005 | `configurator/src/ui/advanced.rs` | `absolute_paths` | 50d0e0e72e083df5acfd5b259726e4aed655af472fc8cb1aa4976f327723530e |
+| V006 | `configurator/src/ui/ble.rs` | `absolute_paths` | c4fffa12d4eaa2d4dc775176747c6dbaf1b5abdcb6d3f8e11e66ac5c7cfbb17d |
+| V007 | `configurator/src/ui/ble.rs` | `absolute_paths` | c4fffa12d4eaa2d4dc775176747c6dbaf1b5abdcb6d3f8e11e66ac5c7cfbb17d |
+| V008 | `configurator/src/ui/build_flash.rs` | `absolute_paths` | f018ce60f82e8f5055b04ed5aed6abfbbe1d0097e6de1214d51447759c9d7be0 |
+| V009 | `configurator/src/ui/build_flash.rs` | `absolute_paths` | f018ce60f82e8f5055b04ed5aed6abfbbe1d0097e6de1214d51447759c9d7be0 |
+| V010 | `configurator/src/ui/build_flash.rs` | `absolute_paths` | f018ce60f82e8f5055b04ed5aed6abfbbe1d0097e6de1214d51447759c9d7be0 |
+| V011 | `configurator/src/ui/build_flash.rs` | `absolute_paths` | f018ce60f82e8f5055b04ed5aed6abfbbe1d0097e6de1214d51447759c9d7be0 |
+| V012 | `configurator/src/ui/build_flash.rs` | `absolute_paths` | f018ce60f82e8f5055b04ed5aed6abfbbe1d0097e6de1214d51447759c9d7be0 |
+| V013 | `configurator/src/ui/command_palette.rs` | `absolute_paths` | 2ac8caf1ac55c78b3fbe7ebbe8ec3de0d100f203a30c9529014c1995046a562d |
+| V014 | `configurator/src/ui/command_palette.rs` | `absolute_paths` | 2ac8caf1ac55c78b3fbe7ebbe8ec3de0d100f203a30c9529014c1995046a562d |
+| V015 | `configurator/src/ui/command_palette.rs` | `absolute_paths` | 2ac8caf1ac55c78b3fbe7ebbe8ec3de0d100f203a30c9529014c1995046a562d |
+| V016 | `configurator/src/ui/command_palette.rs` | `absolute_paths` | 2ac8caf1ac55c78b3fbe7ebbe8ec3de0d100f203a30c9529014c1995046a562d |
+| V017 | `configurator/src/ui/command_palette.rs` | `absolute_paths` | 2ac8caf1ac55c78b3fbe7ebbe8ec3de0d100f203a30c9529014c1995046a562d |
+| V018 | `configurator/src/ui/controls.rs` | `absolute_paths` | 45b0f284bf5a69841db62d0f59d3c2d6e0b8a28473e0cae441e67cf201d00184 |
+| V019 | `configurator/src/ui/controls.rs` | `absolute_paths` | 45b0f284bf5a69841db62d0f59d3c2d6e0b8a28473e0cae441e67cf201d00184 |
+| V020 | `configurator/src/ui/controls.rs` | `absolute_paths` | 45b0f284bf5a69841db62d0f59d3c2d6e0b8a28473e0cae441e67cf201d00184 |
+| V021 | `configurator/src/ui/controls.rs` | `absolute_paths` | 45b0f284bf5a69841db62d0f59d3c2d6e0b8a28473e0cae441e67cf201d00184 |
+| V022 | `configurator/src/ui/controls.rs` | `absolute_paths` | 45b0f284bf5a69841db62d0f59d3c2d6e0b8a28473e0cae441e67cf201d00184 |
+| V023 | `configurator/src/ui/controls.rs` | `absolute_paths` | 45b0f284bf5a69841db62d0f59d3c2d6e0b8a28473e0cae441e67cf201d00184 |
+| V024 | `configurator/src/ui/controls.rs` | `absolute_paths` | 45b0f284bf5a69841db62d0f59d3c2d6e0b8a28473e0cae441e67cf201d00184 |
+| V025 | `configurator/src/ui/ecu_reference.rs` | `absolute_paths` | a9a4b9f039cfd727cad4070e1c49b6b38d0827c1fdc868420352c3f7f7f774e7 |
+| V026 | `configurator/src/ui/ecu_reference.rs` | `absolute_paths` | a9a4b9f039cfd727cad4070e1c49b6b38d0827c1fdc868420352c3f7f7f774e7 |
+| V027 | `configurator/src/ui/ecu_reference.rs` | `absolute_paths` | a9a4b9f039cfd727cad4070e1c49b6b38d0827c1fdc868420352c3f7f7f774e7 |
+| V028 | `configurator/src/ui/ecu_reference.rs` | `absolute_paths` | a9a4b9f039cfd727cad4070e1c49b6b38d0827c1fdc868420352c3f7f7f774e7 |
+| V029 | `configurator/src/ui/ecu_reference.rs` | `absolute_paths` | a9a4b9f039cfd727cad4070e1c49b6b38d0827c1fdc868420352c3f7f7f774e7 |
+| V030 | `configurator/src/ui/ecu_reference.rs` | `absolute_paths` | a9a4b9f039cfd727cad4070e1c49b6b38d0827c1fdc868420352c3f7f7f774e7 |
+| V031 | `configurator/src/ui/ecu_reference.rs` | `absolute_paths` | a9a4b9f039cfd727cad4070e1c49b6b38d0827c1fdc868420352c3f7f7f774e7 |
+| V032 | `configurator/src/ui/event_log.rs` | `absolute_paths` | 36c5a4d243245efd76874a8a7befac74ef2fa779f457bbd6933ea31183558a96 |
+| V033 | `configurator/src/ui/event_log.rs` | `absolute_paths` | 36c5a4d243245efd76874a8a7befac74ef2fa779f457bbd6933ea31183558a96 |
+| V034 | `configurator/src/ui/event_log.rs` | `absolute_paths` | 36c5a4d243245efd76874a8a7befac74ef2fa779f457bbd6933ea31183558a96 |
+| V035 | `configurator/src/ui/event_log.rs` | `absolute_paths` | 36c5a4d243245efd76874a8a7befac74ef2fa779f457bbd6933ea31183558a96 |
+| V036 | `configurator/src/ui/fields.rs` | `absolute_paths` | 2c90300b0245425968f373b6a99987a741aef09226026a137b90b9ef1446b991 |
+| V037 | `configurator/src/ui/fields.rs` | `absolute_paths` | 2c90300b0245425968f373b6a99987a741aef09226026a137b90b9ef1446b991 |
+| V038 | `configurator/src/ui/fields.rs` | `absolute_paths` | 2c90300b0245425968f373b6a99987a741aef09226026a137b90b9ef1446b991 |
+| V039 | `configurator/src/ui/fields.rs` | `absolute_paths` | 2c90300b0245425968f373b6a99987a741aef09226026a137b90b9ef1446b991 |
+| V040 | `configurator/src/ui/fields.rs` | `absolute_paths` | 2c90300b0245425968f373b6a99987a741aef09226026a137b90b9ef1446b991 |
+| V041 | `configurator/src/ui/fields.rs` | `absolute_paths` | 2c90300b0245425968f373b6a99987a741aef09226026a137b90b9ef1446b991 |
+| V042 | `configurator/src/ui/fields.rs` | `absolute_paths` | 2c90300b0245425968f373b6a99987a741aef09226026a137b90b9ef1446b991 |
+| V043 | `configurator/src/ui/fields.rs` | `absolute_paths` | 2c90300b0245425968f373b6a99987a741aef09226026a137b90b9ef1446b991 |
+| V044 | `configurator/src/ui/helper/artifacts.rs` | `absolute_paths` | 729d38e73d7fba19b380f443fd6afd137e29f3015045f095f6f2dd880164b2a4 |
+| V045 | `configurator/src/ui/helper/artifacts.rs` | `absolute_paths` | 729d38e73d7fba19b380f443fd6afd137e29f3015045f095f6f2dd880164b2a4 |
+| V046 | `configurator/src/ui/helper/devices.rs` | `absolute_paths` | 4a58963f830f7f49159e4b9caccb64c1356d96e7ce0250030ad850a29a83227f |
+| V047 | `configurator/src/ui/helper/devices.rs` | `absolute_paths` | 4a58963f830f7f49159e4b9caccb64c1356d96e7ce0250030ad850a29a83227f |
+| V048 | `configurator/src/ui/helper/devices.rs` | `absolute_paths` | 4a58963f830f7f49159e4b9caccb64c1356d96e7ce0250030ad850a29a83227f |
+| V049 | `configurator/src/ui/helper/devices.rs` | `absolute_paths` | 4a58963f830f7f49159e4b9caccb64c1356d96e7ce0250030ad850a29a83227f |
+| V050 | `configurator/src/ui/helper/history.rs` | `absolute_paths` | 492f8b137ecfe5a98d843326c62b9ea4b0a8744ccd44de182daa1de150723a47 |
+| V051 | `configurator/src/ui/helper/history.rs` | `absolute_paths` | 492f8b137ecfe5a98d843326c62b9ea4b0a8744ccd44de182daa1de150723a47 |
+| V052 | `configurator/src/ui/helper/history.rs` | `absolute_paths` | 492f8b137ecfe5a98d843326c62b9ea4b0a8744ccd44de182daa1de150723a47 |
+| V053 | `configurator/src/ui/helper/history.rs` | `absolute_paths` | 492f8b137ecfe5a98d843326c62b9ea4b0a8744ccd44de182daa1de150723a47 |
+| V054 | `configurator/src/ui/helper/prerequisites.rs` | `absolute_paths` | da5c54f4114b25f5985a9f6197a83e897692972aee7f8cf54735692506baadbf |
+| V055 | `configurator/src/ui/helper/prerequisites.rs` | `absolute_paths` | da5c54f4114b25f5985a9f6197a83e897692972aee7f8cf54735692506baadbf |
+| V056 | `configurator/src/ui/helper/prerequisites.rs` | `absolute_paths` | da5c54f4114b25f5985a9f6197a83e897692972aee7f8cf54735692506baadbf |
+| V057 | `configurator/src/ui/helper/prerequisites.rs` | `absolute_paths` | da5c54f4114b25f5985a9f6197a83e897692972aee7f8cf54735692506baadbf |
+| V058 | `configurator/src/ui/helper/storage.rs` | `absolute_paths` | 429b552618e52d44655ab8a831b8dd3ed3340571b459c08dfcd9bb2f71005582 |
+| V059 | `configurator/src/ui/helper/storage.rs` | `absolute_paths` | 429b552618e52d44655ab8a831b8dd3ed3340571b459c08dfcd9bb2f71005582 |
+| V060 | `configurator/src/ui/helper/storage.rs` | `absolute_paths` | 429b552618e52d44655ab8a831b8dd3ed3340571b459c08dfcd9bb2f71005582 |
+| V061 | `configurator/src/ui/helper/storage.rs` | `absolute_paths` | 429b552618e52d44655ab8a831b8dd3ed3340571b459c08dfcd9bb2f71005582 |
+| V062 | `configurator/src/ui/helper/storage.rs` | `absolute_paths` | 429b552618e52d44655ab8a831b8dd3ed3340571b459c08dfcd9bb2f71005582 |
+| V063 | `configurator/src/ui/helper/storage.rs` | `absolute_paths` | 429b552618e52d44655ab8a831b8dd3ed3340571b459c08dfcd9bb2f71005582 |
+| V064 | `configurator/src/ui/helper.rs` | `absolute_paths` | 4010aa168611d421f86870a9b91fafa6c3c552ea2fed6626121c249d342b34ca |
+| V065 | `configurator/src/ui/helper.rs` | `absolute_paths` | 4010aa168611d421f86870a9b91fafa6c3c552ea2fed6626121c249d342b34ca |
+| V066 | `configurator/src/ui/helper.rs` | `absolute_paths` | 4010aa168611d421f86870a9b91fafa6c3c552ea2fed6626121c249d342b34ca |
+| V067 | `configurator/src/ui/helper.rs` | `absolute_paths` | 4010aa168611d421f86870a9b91fafa6c3c552ea2fed6626121c249d342b34ca |
+| V068 | `configurator/src/ui/helper.rs` | `absolute_paths` | 4010aa168611d421f86870a9b91fafa6c3c552ea2fed6626121c249d342b34ca |
+| V069 | `configurator/src/ui/inspector.rs` | `absolute_paths` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V070 | `configurator/src/ui/inspector.rs` | `absolute_paths` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V071 | `configurator/src/ui/inspector.rs` | `absolute_paths` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V072 | `configurator/src/ui/inspector.rs` | `absolute_paths` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V073 | `configurator/src/ui/inspector.rs` | `absolute_paths` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V074 | `configurator/src/ui/inspector.rs` | `absolute_paths` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V075 | `configurator/src/ui/inspector.rs` | `absolute_paths` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V076 | `configurator/src/ui/inspector.rs` | `absolute_paths` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V077 | `configurator/src/ui/inspector.rs` | `absolute_paths` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V078 | `configurator/src/ui/inspector.rs` | `absolute_paths` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V079 | `configurator/src/ui/inspector.rs` | `absolute_paths` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V080 | `configurator/src/ui/inspector.rs` | `absolute_paths` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V081 | `configurator/src/ui/inspector.rs` | `absolute_paths` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V082 | `configurator/src/ui/inspector.rs` | `absolute_paths` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V083 | `configurator/src/ui/inspector.rs` | `absolute_paths` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V084 | `configurator/src/ui/inspector.rs` | `absolute_paths` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V085 | `configurator/src/ui/inspector.rs` | `absolute_paths` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V086 | `configurator/src/ui/io.rs` | `absolute_paths` | c8b4b5f39ed1777a4d7ad21f425d0707b98b45b6770eb59fbaba118d2cfb26f4 |
+| V087 | `configurator/src/ui/json_editor.rs` | `absolute_paths` | 0d050b0fab5a93026a3654778570e2e420f080fd36f25c55b59e2e2ffd23c693 |
+| V088 | `configurator/src/ui/json_editor.rs` | `absolute_paths` | 0d050b0fab5a93026a3654778570e2e420f080fd36f25c55b59e2e2ffd23c693 |
+| V089 | `configurator/src/ui/json_editor.rs` | `absolute_paths` | 0d050b0fab5a93026a3654778570e2e420f080fd36f25c55b59e2e2ffd23c693 |
+| V090 | `configurator/src/ui/led.rs` | `absolute_paths` | ccad5b114b0a1515db808eda3419e489692877aee2179d7844df80f2299ad439 |
+| V091 | `configurator/src/ui/led.rs` | `absolute_paths` | ccad5b114b0a1515db808eda3419e489692877aee2179d7844df80f2299ad439 |
+| V092 | `configurator/src/ui/metrics.rs` | `absolute_paths` | d4f749774df53ba550ac71f65c963e1ededf9a67c76b8fb678c8650de84b6933 |
+| V093 | `configurator/src/ui/orientation.rs` | `absolute_paths` | 8795621f0c01f4147acd22a1c1736d48f46ce9dc28362b2a81f608a4cca720ac |
+| V094 | `configurator/src/ui/orientation.rs` | `absolute_paths` | 8795621f0c01f4147acd22a1c1736d48f46ce9dc28362b2a81f608a4cca720ac |
+| V095 | `configurator/src/ui/orientation.rs` | `absolute_paths` | 8795621f0c01f4147acd22a1c1736d48f46ce9dc28362b2a81f608a4cca720ac |
+| V096 | `configurator/src/ui/orientation.rs` | `absolute_paths` | 8795621f0c01f4147acd22a1c1736d48f46ce9dc28362b2a81f608a4cca720ac |
+| V097 | `configurator/src/ui/orientation.rs` | `absolute_paths` | 8795621f0c01f4147acd22a1c1736d48f46ce9dc28362b2a81f608a4cca720ac |
+| V098 | `configurator/src/ui/orientation.rs` | `absolute_paths` | 8795621f0c01f4147acd22a1c1736d48f46ce9dc28362b2a81f608a4cca720ac |
+| V099 | `configurator/src/ui/relay.rs` | `absolute_paths` | bb65d037fa2dd7484325960bea78643e1b536b07881e375adfc267641518f1d8 |
+| V100 | `configurator/src/ui/resources.rs` | `absolute_paths` | 9f35cad2691baa716315b2adb7d2425486149df037637070fe1330aefedd4369 |
+| V101 | `configurator/src/ui/resources.rs` | `absolute_paths` | 9f35cad2691baa716315b2adb7d2425486149df037637070fe1330aefedd4369 |
+| V102 | `configurator/src/ui/resources.rs` | `absolute_paths` | 9f35cad2691baa716315b2adb7d2425486149df037637070fe1330aefedd4369 |
+| V103 | `configurator/src/ui/resources.rs` | `absolute_paths` | 9f35cad2691baa716315b2adb7d2425486149df037637070fe1330aefedd4369 |
+| V104 | `configurator/src/ui/resources.rs` | `absolute_paths` | 9f35cad2691baa716315b2adb7d2425486149df037637070fe1330aefedd4369 |
+| V105 | `configurator/src/ui/resources.rs` | `absolute_paths` | 9f35cad2691baa716315b2adb7d2425486149df037637070fe1330aefedd4369 |
+| V106 | `configurator/src/ui/resources.rs` | `absolute_paths` | 9f35cad2691baa716315b2adb7d2425486149df037637070fe1330aefedd4369 |
+| V107 | `configurator/src/ui/resources.rs` | `absolute_paths` | 9f35cad2691baa716315b2adb7d2425486149df037637070fe1330aefedd4369 |
+| V108 | `configurator/src/ui/simulation.rs` | `absolute_paths` | 957d34236386d960c37fa383eb1f7a6e486f5c1040dc0054bbb93dda860f2412 |
+| V109 | `configurator/src/ui/simulation.rs` | `absolute_paths` | 957d34236386d960c37fa383eb1f7a6e486f5c1040dc0054bbb93dda860f2412 |
+| V110 | `configurator/src/ui/simulation.rs` | `absolute_paths` | 957d34236386d960c37fa383eb1f7a6e486f5c1040dc0054bbb93dda860f2412 |
+| V111 | `configurator/src/ui/simulation.rs` | `absolute_paths` | 957d34236386d960c37fa383eb1f7a6e486f5c1040dc0054bbb93dda860f2412 |
+| V112 | `configurator/src/ui/simulation.rs` | `absolute_paths` | 957d34236386d960c37fa383eb1f7a6e486f5c1040dc0054bbb93dda860f2412 |
+| V113 | `configurator/src/ui/simulation.rs` | `absolute_paths` | 957d34236386d960c37fa383eb1f7a6e486f5c1040dc0054bbb93dda860f2412 |
+| V114 | `configurator/src/ui/simulation.rs` | `absolute_paths` | 957d34236386d960c37fa383eb1f7a6e486f5c1040dc0054bbb93dda860f2412 |
+| V115 | `configurator/src/ui/simulation.rs` | `absolute_paths` | 957d34236386d960c37fa383eb1f7a6e486f5c1040dc0054bbb93dda860f2412 |
+| V116 | `configurator/src/ui/stage.rs` | `absolute_paths` | afb8c4e4f094d732498a37a8dbe0fa875f7076e9c4a2dc59e7ce2860a56688b3 |
+| V117 | `configurator/src/ui/stage.rs` | `absolute_paths` | afb8c4e4f094d732498a37a8dbe0fa875f7076e9c4a2dc59e7ce2860a56688b3 |
+| V118 | `configurator/src/ui/stage.rs` | `absolute_paths` | afb8c4e4f094d732498a37a8dbe0fa875f7076e9c4a2dc59e7ce2860a56688b3 |
+| V119 | `configurator/src/ui/stage.rs` | `absolute_paths` | afb8c4e4f094d732498a37a8dbe0fa875f7076e9c4a2dc59e7ce2860a56688b3 |
+| V120 | `configurator/src/ui/stage.rs` | `absolute_paths` | afb8c4e4f094d732498a37a8dbe0fa875f7076e9c4a2dc59e7ce2860a56688b3 |
+| V121 | `configurator/src/ui/stage.rs` | `absolute_paths` | afb8c4e4f094d732498a37a8dbe0fa875f7076e9c4a2dc59e7ce2860a56688b3 |
+| V122 | `configurator/src/ui/startup.rs` | `absolute_paths` | 6d8d280b8689ec3cc165160947f533987ee158320e7e7eb81335a14772c46a33 |
+| V123 | `configurator/src/ui/startup.rs` | `absolute_paths` | 6d8d280b8689ec3cc165160947f533987ee158320e7e7eb81335a14772c46a33 |
+| V124 | `configurator/src/ui/startup.rs` | `absolute_paths` | 6d8d280b8689ec3cc165160947f533987ee158320e7e7eb81335a14772c46a33 |
+| V125 | `configurator/src/ui/startup.rs` | `absolute_paths` | 6d8d280b8689ec3cc165160947f533987ee158320e7e7eb81335a14772c46a33 |
+| V126 | `configurator/src/ui/startup.rs` | `absolute_paths` | 6d8d280b8689ec3cc165160947f533987ee158320e7e7eb81335a14772c46a33 |
+| V127 | `configurator/src/ui/startup_artwork.rs` | `absolute_paths` | b4a9550e4763beaec0834d5d7811988b4fb31afa11455db765bacbb0df66e947 |
+| V128 | `configurator/src/ui/startup_artwork.rs` | `absolute_paths` | b4a9550e4763beaec0834d5d7811988b4fb31afa11455db765bacbb0df66e947 |
+| V129 | `configurator/src/ui/widget_menu.rs` | `absolute_paths` | a967282bf0e380572880d38bf925ee446ce6ca1e2544709d0c70d8028ce71f40 |
+| V130 | `configurator/src/ui/widget_menu.rs` | `absolute_paths` | a967282bf0e380572880d38bf925ee446ce6ca1e2544709d0c70d8028ce71f40 |
+| V131 | `configurator/src/ui/widget_menu.rs` | `absolute_paths` | a967282bf0e380572880d38bf925ee446ce6ca1e2544709d0c70d8028ce71f40 |
+| V132 | `configurator/src/ui/widget_menu.rs` | `absolute_paths` | a967282bf0e380572880d38bf925ee446ce6ca1e2544709d0c70d8028ce71f40 |
+| V133 | `configurator/src/ui/workspaces.rs` | `absolute_paths` | 4d5a123c50cf932dd45a44d2dd9571fa57887da04afc218443d9a1a190a1bc04 |
+| V134 | `configurator/src/ui/workspaces.rs` | `absolute_paths` | 4d5a123c50cf932dd45a44d2dd9571fa57887da04afc218443d9a1a190a1bc04 |
+| V135 | `configurator/src/ui/workspaces.rs` | `absolute_paths` | 4d5a123c50cf932dd45a44d2dd9571fa57887da04afc218443d9a1a190a1bc04 |
+| V136 | `configurator/src/ui/workspaces.rs` | `absolute_paths` | 4d5a123c50cf932dd45a44d2dd9571fa57887da04afc218443d9a1a190a1bc04 |
+| V137 | `configurator/src/ui/workspaces.rs` | `absolute_paths` | 4d5a123c50cf932dd45a44d2dd9571fa57887da04afc218443d9a1a190a1bc04 |
+| V138 | `configurator/src/ui/workspaces.rs` | `absolute_paths` | 4d5a123c50cf932dd45a44d2dd9571fa57887da04afc218443d9a1a190a1bc04 |
+| V139 | `configurator/src/ui/workspaces.rs` | `absolute_paths` | 4d5a123c50cf932dd45a44d2dd9571fa57887da04afc218443d9a1a190a1bc04 |
+| V140 | `configurator/src/ui.rs` | `absolute_paths` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V141 | `configurator/src/ui.rs` | `absolute_paths` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V142 | `configurator/src/ui.rs` | `absolute_paths` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V143 | `configurator/src/ui.rs` | `absolute_paths` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V144 | `configurator/src/ui.rs` | `absolute_paths` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V145 | `configurator/src/ui.rs` | `absolute_paths` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V146 | `configurator/src/ui.rs` | `absolute_paths` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V147 | `configurator/src/ui.rs` | `absolute_paths` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V148 | `configurator/src/ui.rs` | `absolute_paths` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V149 | `configurator/src/ui.rs` | `absolute_paths` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V150 | `configurator/src/ui.rs` | `absolute_paths` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V151 | `configurator/src/ui.rs` | `absolute_paths` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V152 | `configurator/src/ui.rs` | `absolute_paths` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V153 | `configurator/src/ui.rs` | `absolute_paths` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V154 | `configurator/src/ui.rs` | `absolute_paths` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V155 | `configurator/src/ui.rs` | `same_name_method` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V156 | `configurator/src/ui.rs` | `same_name_method` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V157 | `configurator/src/ui.rs` | `empty_enums` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V158 | `configurator/src/ui.rs` | `shadow_reuse` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V159 | `configurator/src/ui/advanced.rs` | `same_name_method` | 50d0e0e72e083df5acfd5b259726e4aed655af472fc8cb1aa4976f327723530e |
+| V160 | `configurator/src/ui/advanced.rs` | `empty_enums` | 50d0e0e72e083df5acfd5b259726e4aed655af472fc8cb1aa4976f327723530e |
+| V161 | `configurator/src/ui/advanced.rs` | `shadow_reuse` | 50d0e0e72e083df5acfd5b259726e4aed655af472fc8cb1aa4976f327723530e |
+| V162 | `configurator/src/ui/advanced.rs` | `same_name_method` | 50d0e0e72e083df5acfd5b259726e4aed655af472fc8cb1aa4976f327723530e |
+| V163 | `configurator/src/ui/advanced.rs` | `empty_enums` | 50d0e0e72e083df5acfd5b259726e4aed655af472fc8cb1aa4976f327723530e |
+| V164 | `configurator/src/ui/advanced.rs` | `shadow_reuse` | 50d0e0e72e083df5acfd5b259726e4aed655af472fc8cb1aa4976f327723530e |
+| V165 | `configurator/src/ui/advanced.rs` | `same_name_method` | 50d0e0e72e083df5acfd5b259726e4aed655af472fc8cb1aa4976f327723530e |
+| V166 | `configurator/src/ui/advanced.rs` | `empty_enums` | 50d0e0e72e083df5acfd5b259726e4aed655af472fc8cb1aa4976f327723530e |
+| V167 | `configurator/src/ui/advanced.rs` | `shadow_reuse` | 50d0e0e72e083df5acfd5b259726e4aed655af472fc8cb1aa4976f327723530e |
+| V168 | `configurator/src/ui/advanced.rs` | `same_name_method` | 50d0e0e72e083df5acfd5b259726e4aed655af472fc8cb1aa4976f327723530e |
+| V169 | `configurator/src/ui/advanced.rs` | `empty_enums` | 50d0e0e72e083df5acfd5b259726e4aed655af472fc8cb1aa4976f327723530e |
+| V170 | `configurator/src/ui/advanced.rs` | `shadow_reuse` | 50d0e0e72e083df5acfd5b259726e4aed655af472fc8cb1aa4976f327723530e |
+| V171 | `configurator/src/ui/advanced.rs` | `same_name_method` | 50d0e0e72e083df5acfd5b259726e4aed655af472fc8cb1aa4976f327723530e |
+| V172 | `configurator/src/ui/advanced.rs` | `empty_enums` | 50d0e0e72e083df5acfd5b259726e4aed655af472fc8cb1aa4976f327723530e |
+| V173 | `configurator/src/ui/advanced.rs` | `shadow_reuse` | 50d0e0e72e083df5acfd5b259726e4aed655af472fc8cb1aa4976f327723530e |
+| V174 | `configurator/src/ui/advanced.rs` | `same_name_method` | 50d0e0e72e083df5acfd5b259726e4aed655af472fc8cb1aa4976f327723530e |
+| V175 | `configurator/src/ui/advanced.rs` | `empty_enums` | 50d0e0e72e083df5acfd5b259726e4aed655af472fc8cb1aa4976f327723530e |
+| V176 | `configurator/src/ui/advanced.rs` | `shadow_reuse` | 50d0e0e72e083df5acfd5b259726e4aed655af472fc8cb1aa4976f327723530e |
+| V177 | `configurator/src/ui/ble.rs` | `same_name_method` | c4fffa12d4eaa2d4dc775176747c6dbaf1b5abdcb6d3f8e11e66ac5c7cfbb17d |
+| V178 | `configurator/src/ui/ble.rs` | `empty_enums` | c4fffa12d4eaa2d4dc775176747c6dbaf1b5abdcb6d3f8e11e66ac5c7cfbb17d |
+| V179 | `configurator/src/ui/ble.rs` | `shadow_reuse` | c4fffa12d4eaa2d4dc775176747c6dbaf1b5abdcb6d3f8e11e66ac5c7cfbb17d |
+| V180 | `configurator/src/ui/ble.rs` | `same_name_method` | c4fffa12d4eaa2d4dc775176747c6dbaf1b5abdcb6d3f8e11e66ac5c7cfbb17d |
+| V181 | `configurator/src/ui/ble.rs` | `empty_enums` | c4fffa12d4eaa2d4dc775176747c6dbaf1b5abdcb6d3f8e11e66ac5c7cfbb17d |
+| V182 | `configurator/src/ui/ble.rs` | `shadow_reuse` | c4fffa12d4eaa2d4dc775176747c6dbaf1b5abdcb6d3f8e11e66ac5c7cfbb17d |
+| V183 | `configurator/src/ui/build_flash.rs` | `same_name_method` | f018ce60f82e8f5055b04ed5aed6abfbbe1d0097e6de1214d51447759c9d7be0 |
+| V184 | `configurator/src/ui/build_flash.rs` | `empty_enums` | f018ce60f82e8f5055b04ed5aed6abfbbe1d0097e6de1214d51447759c9d7be0 |
+| V185 | `configurator/src/ui/build_flash.rs` | `shadow_reuse` | f018ce60f82e8f5055b04ed5aed6abfbbe1d0097e6de1214d51447759c9d7be0 |
+| V186 | `configurator/src/ui/build_flash.rs` | `same_name_method` | f018ce60f82e8f5055b04ed5aed6abfbbe1d0097e6de1214d51447759c9d7be0 |
+| V187 | `configurator/src/ui/build_flash.rs` | `empty_enums` | f018ce60f82e8f5055b04ed5aed6abfbbe1d0097e6de1214d51447759c9d7be0 |
+| V188 | `configurator/src/ui/build_flash.rs` | `shadow_reuse` | f018ce60f82e8f5055b04ed5aed6abfbbe1d0097e6de1214d51447759c9d7be0 |
+| V189 | `configurator/src/ui/build_flash.rs` | `same_name_method` | f018ce60f82e8f5055b04ed5aed6abfbbe1d0097e6de1214d51447759c9d7be0 |
+| V190 | `configurator/src/ui/build_flash.rs` | `empty_enums` | f018ce60f82e8f5055b04ed5aed6abfbbe1d0097e6de1214d51447759c9d7be0 |
+| V191 | `configurator/src/ui/build_flash.rs` | `shadow_reuse` | f018ce60f82e8f5055b04ed5aed6abfbbe1d0097e6de1214d51447759c9d7be0 |
+| V192 | `configurator/src/ui/command_palette.rs` | `same_name_method` | 2ac8caf1ac55c78b3fbe7ebbe8ec3de0d100f203a30c9529014c1995046a562d |
+| V193 | `configurator/src/ui/command_palette.rs` | `empty_enums` | 2ac8caf1ac55c78b3fbe7ebbe8ec3de0d100f203a30c9529014c1995046a562d |
+| V194 | `configurator/src/ui/command_palette.rs` | `shadow_reuse` | 2ac8caf1ac55c78b3fbe7ebbe8ec3de0d100f203a30c9529014c1995046a562d |
+| V195 | `configurator/src/ui/controls.rs` | `same_name_method` | 45b0f284bf5a69841db62d0f59d3c2d6e0b8a28473e0cae441e67cf201d00184 |
+| V196 | `configurator/src/ui/controls.rs` | `empty_enums` | 45b0f284bf5a69841db62d0f59d3c2d6e0b8a28473e0cae441e67cf201d00184 |
+| V197 | `configurator/src/ui/controls.rs` | `shadow_reuse` | 45b0f284bf5a69841db62d0f59d3c2d6e0b8a28473e0cae441e67cf201d00184 |
+| V198 | `configurator/src/ui/controls.rs` | `same_name_method` | 45b0f284bf5a69841db62d0f59d3c2d6e0b8a28473e0cae441e67cf201d00184 |
+| V199 | `configurator/src/ui/controls.rs` | `empty_enums` | 45b0f284bf5a69841db62d0f59d3c2d6e0b8a28473e0cae441e67cf201d00184 |
+| V200 | `configurator/src/ui/controls.rs` | `shadow_reuse` | 45b0f284bf5a69841db62d0f59d3c2d6e0b8a28473e0cae441e67cf201d00184 |
+| V201 | `configurator/src/ui/controls.rs` | `same_name_method` | 45b0f284bf5a69841db62d0f59d3c2d6e0b8a28473e0cae441e67cf201d00184 |
+| V202 | `configurator/src/ui/controls.rs` | `empty_enums` | 45b0f284bf5a69841db62d0f59d3c2d6e0b8a28473e0cae441e67cf201d00184 |
+| V203 | `configurator/src/ui/controls.rs` | `shadow_reuse` | 45b0f284bf5a69841db62d0f59d3c2d6e0b8a28473e0cae441e67cf201d00184 |
+| V204 | `configurator/src/ui/controls.rs` | `same_name_method` | 45b0f284bf5a69841db62d0f59d3c2d6e0b8a28473e0cae441e67cf201d00184 |
+| V205 | `configurator/src/ui/controls.rs` | `empty_enums` | 45b0f284bf5a69841db62d0f59d3c2d6e0b8a28473e0cae441e67cf201d00184 |
+| V206 | `configurator/src/ui/controls.rs` | `shadow_reuse` | 45b0f284bf5a69841db62d0f59d3c2d6e0b8a28473e0cae441e67cf201d00184 |
+| V207 | `configurator/src/ui/ecu_reference.rs` | `same_name_method` | a9a4b9f039cfd727cad4070e1c49b6b38d0827c1fdc868420352c3f7f7f774e7 |
+| V208 | `configurator/src/ui/ecu_reference.rs` | `empty_enums` | a9a4b9f039cfd727cad4070e1c49b6b38d0827c1fdc868420352c3f7f7f774e7 |
+| V209 | `configurator/src/ui/ecu_reference.rs` | `shadow_reuse` | a9a4b9f039cfd727cad4070e1c49b6b38d0827c1fdc868420352c3f7f7f774e7 |
+| V210 | `configurator/src/ui/event_log.rs` | `same_name_method` | 36c5a4d243245efd76874a8a7befac74ef2fa779f457bbd6933ea31183558a96 |
+| V211 | `configurator/src/ui/event_log.rs` | `empty_enums` | 36c5a4d243245efd76874a8a7befac74ef2fa779f457bbd6933ea31183558a96 |
+| V212 | `configurator/src/ui/event_log.rs` | `shadow_reuse` | 36c5a4d243245efd76874a8a7befac74ef2fa779f457bbd6933ea31183558a96 |
+| V213 | `configurator/src/ui/fields.rs` | `same_name_method` | 2c90300b0245425968f373b6a99987a741aef09226026a137b90b9ef1446b991 |
+| V214 | `configurator/src/ui/fields.rs` | `empty_enums` | 2c90300b0245425968f373b6a99987a741aef09226026a137b90b9ef1446b991 |
+| V215 | `configurator/src/ui/fields.rs` | `shadow_reuse` | 2c90300b0245425968f373b6a99987a741aef09226026a137b90b9ef1446b991 |
+| V216 | `configurator/src/ui/helper/artifacts.rs` | `same_name_method` | 729d38e73d7fba19b380f443fd6afd137e29f3015045f095f6f2dd880164b2a4 |
+| V217 | `configurator/src/ui/helper/artifacts.rs` | `empty_enums` | 729d38e73d7fba19b380f443fd6afd137e29f3015045f095f6f2dd880164b2a4 |
+| V218 | `configurator/src/ui/helper/artifacts.rs` | `shadow_reuse` | 729d38e73d7fba19b380f443fd6afd137e29f3015045f095f6f2dd880164b2a4 |
+| V219 | `configurator/src/ui/helper/devices.rs` | `same_name_method` | 4a58963f830f7f49159e4b9caccb64c1356d96e7ce0250030ad850a29a83227f |
+| V220 | `configurator/src/ui/helper/devices.rs` | `empty_enums` | 4a58963f830f7f49159e4b9caccb64c1356d96e7ce0250030ad850a29a83227f |
+| V221 | `configurator/src/ui/helper/devices.rs` | `shadow_reuse` | 4a58963f830f7f49159e4b9caccb64c1356d96e7ce0250030ad850a29a83227f |
+| V222 | `configurator/src/ui/helper/history.rs` | `same_name_method` | 492f8b137ecfe5a98d843326c62b9ea4b0a8744ccd44de182daa1de150723a47 |
+| V223 | `configurator/src/ui/helper/history.rs` | `empty_enums` | 492f8b137ecfe5a98d843326c62b9ea4b0a8744ccd44de182daa1de150723a47 |
+| V224 | `configurator/src/ui/helper/history.rs` | `shadow_reuse` | 492f8b137ecfe5a98d843326c62b9ea4b0a8744ccd44de182daa1de150723a47 |
+| V225 | `configurator/src/ui/helper/prerequisites.rs` | `same_name_method` | da5c54f4114b25f5985a9f6197a83e897692972aee7f8cf54735692506baadbf |
+| V226 | `configurator/src/ui/helper/prerequisites.rs` | `empty_enums` | da5c54f4114b25f5985a9f6197a83e897692972aee7f8cf54735692506baadbf |
+| V227 | `configurator/src/ui/helper/prerequisites.rs` | `shadow_reuse` | da5c54f4114b25f5985a9f6197a83e897692972aee7f8cf54735692506baadbf |
+| V228 | `configurator/src/ui/helper/storage.rs` | `same_name_method` | 429b552618e52d44655ab8a831b8dd3ed3340571b459c08dfcd9bb2f71005582 |
+| V229 | `configurator/src/ui/helper/storage.rs` | `empty_enums` | 429b552618e52d44655ab8a831b8dd3ed3340571b459c08dfcd9bb2f71005582 |
+| V230 | `configurator/src/ui/helper/storage.rs` | `shadow_reuse` | 429b552618e52d44655ab8a831b8dd3ed3340571b459c08dfcd9bb2f71005582 |
+| V231 | `configurator/src/ui/helper.rs` | `same_name_method` | 4010aa168611d421f86870a9b91fafa6c3c552ea2fed6626121c249d342b34ca |
+| V232 | `configurator/src/ui/helper.rs` | `empty_enums` | 4010aa168611d421f86870a9b91fafa6c3c552ea2fed6626121c249d342b34ca |
+| V233 | `configurator/src/ui/helper.rs` | `shadow_reuse` | 4010aa168611d421f86870a9b91fafa6c3c552ea2fed6626121c249d342b34ca |
+| V234 | `configurator/src/ui/inspector.rs` | `same_name_method` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V235 | `configurator/src/ui/inspector.rs` | `empty_enums` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V236 | `configurator/src/ui/inspector.rs` | `shadow_reuse` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V237 | `configurator/src/ui/inspector.rs` | `same_name_method` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V238 | `configurator/src/ui/inspector.rs` | `empty_enums` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V239 | `configurator/src/ui/inspector.rs` | `shadow_reuse` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V240 | `configurator/src/ui/inspector.rs` | `same_name_method` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V241 | `configurator/src/ui/inspector.rs` | `empty_enums` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V242 | `configurator/src/ui/inspector.rs` | `shadow_reuse` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V243 | `configurator/src/ui/inspector.rs` | `same_name_method` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V244 | `configurator/src/ui/inspector.rs` | `empty_enums` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V245 | `configurator/src/ui/inspector.rs` | `shadow_reuse` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V246 | `configurator/src/ui/inspector.rs` | `same_name_method` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V247 | `configurator/src/ui/inspector.rs` | `empty_enums` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V248 | `configurator/src/ui/inspector.rs` | `shadow_reuse` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V249 | `configurator/src/ui/inspector.rs` | `same_name_method` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V250 | `configurator/src/ui/inspector.rs` | `empty_enums` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V251 | `configurator/src/ui/inspector.rs` | `shadow_reuse` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V252 | `configurator/src/ui/inspector.rs` | `same_name_method` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V253 | `configurator/src/ui/inspector.rs` | `empty_enums` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V254 | `configurator/src/ui/inspector.rs` | `shadow_reuse` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V255 | `configurator/src/ui/inspector.rs` | `same_name_method` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V256 | `configurator/src/ui/inspector.rs` | `empty_enums` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V257 | `configurator/src/ui/inspector.rs` | `shadow_reuse` | 0b6a20c68c2cbb0abe7cb9e6a9ae8dbfe97983b4312a7383c7f643ee80bc1646 |
+| V258 | `configurator/src/ui/io.rs` | `same_name_method` | c8b4b5f39ed1777a4d7ad21f425d0707b98b45b6770eb59fbaba118d2cfb26f4 |
+| V259 | `configurator/src/ui/io.rs` | `empty_enums` | c8b4b5f39ed1777a4d7ad21f425d0707b98b45b6770eb59fbaba118d2cfb26f4 |
+| V260 | `configurator/src/ui/io.rs` | `shadow_reuse` | c8b4b5f39ed1777a4d7ad21f425d0707b98b45b6770eb59fbaba118d2cfb26f4 |
+| V261 | `configurator/src/ui/json_editor.rs` | `same_name_method` | 0d050b0fab5a93026a3654778570e2e420f080fd36f25c55b59e2e2ffd23c693 |
+| V262 | `configurator/src/ui/json_editor.rs` | `empty_enums` | 0d050b0fab5a93026a3654778570e2e420f080fd36f25c55b59e2e2ffd23c693 |
+| V263 | `configurator/src/ui/json_editor.rs` | `shadow_reuse` | 0d050b0fab5a93026a3654778570e2e420f080fd36f25c55b59e2e2ffd23c693 |
+| V264 | `configurator/src/ui/led.rs` | `same_name_method` | ccad5b114b0a1515db808eda3419e489692877aee2179d7844df80f2299ad439 |
+| V265 | `configurator/src/ui/led.rs` | `empty_enums` | ccad5b114b0a1515db808eda3419e489692877aee2179d7844df80f2299ad439 |
+| V266 | `configurator/src/ui/led.rs` | `shadow_reuse` | ccad5b114b0a1515db808eda3419e489692877aee2179d7844df80f2299ad439 |
+| V267 | `configurator/src/ui/led.rs` | `same_name_method` | ccad5b114b0a1515db808eda3419e489692877aee2179d7844df80f2299ad439 |
+| V268 | `configurator/src/ui/led.rs` | `empty_enums` | ccad5b114b0a1515db808eda3419e489692877aee2179d7844df80f2299ad439 |
+| V269 | `configurator/src/ui/led.rs` | `shadow_reuse` | ccad5b114b0a1515db808eda3419e489692877aee2179d7844df80f2299ad439 |
+| V270 | `configurator/src/ui/metrics.rs` | `same_name_method` | d4f749774df53ba550ac71f65c963e1ededf9a67c76b8fb678c8650de84b6933 |
+| V271 | `configurator/src/ui/metrics.rs` | `empty_enums` | d4f749774df53ba550ac71f65c963e1ededf9a67c76b8fb678c8650de84b6933 |
+| V272 | `configurator/src/ui/metrics.rs` | `shadow_reuse` | d4f749774df53ba550ac71f65c963e1ededf9a67c76b8fb678c8650de84b6933 |
+| V273 | `configurator/src/ui/orientation.rs` | `same_name_method` | 8795621f0c01f4147acd22a1c1736d48f46ce9dc28362b2a81f608a4cca720ac |
+| V274 | `configurator/src/ui/orientation.rs` | `empty_enums` | 8795621f0c01f4147acd22a1c1736d48f46ce9dc28362b2a81f608a4cca720ac |
+| V275 | `configurator/src/ui/orientation.rs` | `shadow_reuse` | 8795621f0c01f4147acd22a1c1736d48f46ce9dc28362b2a81f608a4cca720ac |
+| V276 | `configurator/src/ui/relay.rs` | `same_name_method` | bb65d037fa2dd7484325960bea78643e1b536b07881e375adfc267641518f1d8 |
+| V277 | `configurator/src/ui/relay.rs` | `empty_enums` | bb65d037fa2dd7484325960bea78643e1b536b07881e375adfc267641518f1d8 |
+| V278 | `configurator/src/ui/relay.rs` | `shadow_reuse` | bb65d037fa2dd7484325960bea78643e1b536b07881e375adfc267641518f1d8 |
+| V279 | `configurator/src/ui/resources.rs` | `same_name_method` | 9f35cad2691baa716315b2adb7d2425486149df037637070fe1330aefedd4369 |
+| V280 | `configurator/src/ui/resources.rs` | `empty_enums` | 9f35cad2691baa716315b2adb7d2425486149df037637070fe1330aefedd4369 |
+| V281 | `configurator/src/ui/resources.rs` | `shadow_reuse` | 9f35cad2691baa716315b2adb7d2425486149df037637070fe1330aefedd4369 |
+| V282 | `configurator/src/ui/simulation.rs` | `same_name_method` | 957d34236386d960c37fa383eb1f7a6e486f5c1040dc0054bbb93dda860f2412 |
+| V283 | `configurator/src/ui/simulation.rs` | `empty_enums` | 957d34236386d960c37fa383eb1f7a6e486f5c1040dc0054bbb93dda860f2412 |
+| V284 | `configurator/src/ui/simulation.rs` | `shadow_reuse` | 957d34236386d960c37fa383eb1f7a6e486f5c1040dc0054bbb93dda860f2412 |
+| V285 | `configurator/src/ui/stage.rs` | `same_name_method` | afb8c4e4f094d732498a37a8dbe0fa875f7076e9c4a2dc59e7ce2860a56688b3 |
+| V286 | `configurator/src/ui/stage.rs` | `empty_enums` | afb8c4e4f094d732498a37a8dbe0fa875f7076e9c4a2dc59e7ce2860a56688b3 |
+| V287 | `configurator/src/ui/stage.rs` | `shadow_reuse` | afb8c4e4f094d732498a37a8dbe0fa875f7076e9c4a2dc59e7ce2860a56688b3 |
+| V288 | `configurator/src/ui/stage.rs` | `same_name_method` | afb8c4e4f094d732498a37a8dbe0fa875f7076e9c4a2dc59e7ce2860a56688b3 |
+| V289 | `configurator/src/ui/stage.rs` | `empty_enums` | afb8c4e4f094d732498a37a8dbe0fa875f7076e9c4a2dc59e7ce2860a56688b3 |
+| V290 | `configurator/src/ui/stage.rs` | `shadow_reuse` | afb8c4e4f094d732498a37a8dbe0fa875f7076e9c4a2dc59e7ce2860a56688b3 |
+| V291 | `configurator/src/ui/startup.rs` | `same_name_method` | 6d8d280b8689ec3cc165160947f533987ee158320e7e7eb81335a14772c46a33 |
+| V292 | `configurator/src/ui/startup.rs` | `empty_enums` | 6d8d280b8689ec3cc165160947f533987ee158320e7e7eb81335a14772c46a33 |
+| V293 | `configurator/src/ui/startup.rs` | `shadow_reuse` | 6d8d280b8689ec3cc165160947f533987ee158320e7e7eb81335a14772c46a33 |
+| V294 | `configurator/src/ui/startup.rs` | `same_name_method` | 6d8d280b8689ec3cc165160947f533987ee158320e7e7eb81335a14772c46a33 |
+| V295 | `configurator/src/ui/startup.rs` | `empty_enums` | 6d8d280b8689ec3cc165160947f533987ee158320e7e7eb81335a14772c46a33 |
+| V296 | `configurator/src/ui/startup.rs` | `shadow_reuse` | 6d8d280b8689ec3cc165160947f533987ee158320e7e7eb81335a14772c46a33 |
+| V297 | `configurator/src/ui/startup.rs` | `same_name_method` | 6d8d280b8689ec3cc165160947f533987ee158320e7e7eb81335a14772c46a33 |
+| V298 | `configurator/src/ui/startup.rs` | `empty_enums` | 6d8d280b8689ec3cc165160947f533987ee158320e7e7eb81335a14772c46a33 |
+| V299 | `configurator/src/ui/startup.rs` | `shadow_reuse` | 6d8d280b8689ec3cc165160947f533987ee158320e7e7eb81335a14772c46a33 |
+| V300 | `configurator/src/ui/startup_artwork.rs` | `same_name_method` | b4a9550e4763beaec0834d5d7811988b4fb31afa11455db765bacbb0df66e947 |
+| V301 | `configurator/src/ui/startup_artwork.rs` | `empty_enums` | b4a9550e4763beaec0834d5d7811988b4fb31afa11455db765bacbb0df66e947 |
+| V302 | `configurator/src/ui/startup_artwork.rs` | `shadow_reuse` | b4a9550e4763beaec0834d5d7811988b4fb31afa11455db765bacbb0df66e947 |
+| V303 | `configurator/src/ui/startup_artwork.rs` | `same_name_method` | b4a9550e4763beaec0834d5d7811988b4fb31afa11455db765bacbb0df66e947 |
+| V304 | `configurator/src/ui/startup_artwork.rs` | `empty_enums` | b4a9550e4763beaec0834d5d7811988b4fb31afa11455db765bacbb0df66e947 |
+| V305 | `configurator/src/ui/startup_artwork.rs` | `shadow_reuse` | b4a9550e4763beaec0834d5d7811988b4fb31afa11455db765bacbb0df66e947 |
+| V306 | `configurator/src/ui/widget_menu.rs` | `same_name_method` | a967282bf0e380572880d38bf925ee446ce6ca1e2544709d0c70d8028ce71f40 |
+| V307 | `configurator/src/ui/widget_menu.rs` | `empty_enums` | a967282bf0e380572880d38bf925ee446ce6ca1e2544709d0c70d8028ce71f40 |
+| V308 | `configurator/src/ui/widget_menu.rs` | `shadow_reuse` | a967282bf0e380572880d38bf925ee446ce6ca1e2544709d0c70d8028ce71f40 |
+| V309 | `configurator/src/ui/widget_menu.rs` | `same_name_method` | a967282bf0e380572880d38bf925ee446ce6ca1e2544709d0c70d8028ce71f40 |
+| V310 | `configurator/src/ui/widget_menu.rs` | `empty_enums` | a967282bf0e380572880d38bf925ee446ce6ca1e2544709d0c70d8028ce71f40 |
+| V311 | `configurator/src/ui/widget_menu.rs` | `shadow_reuse` | a967282bf0e380572880d38bf925ee446ce6ca1e2544709d0c70d8028ce71f40 |
+| V312 | `configurator/src/ui/workspaces.rs` | `same_name_method` | 4d5a123c50cf932dd45a44d2dd9571fa57887da04afc218443d9a1a190a1bc04 |
+| V313 | `configurator/src/ui/workspaces.rs` | `empty_enums` | 4d5a123c50cf932dd45a44d2dd9571fa57887da04afc218443d9a1a190a1bc04 |
+| V314 | `configurator/src/ui/workspaces.rs` | `shadow_reuse` | 4d5a123c50cf932dd45a44d2dd9571fa57887da04afc218443d9a1a190a1bc04 |
+| V315 | `configurator/src/ui/workspaces.rs` | `same_name_method` | 4d5a123c50cf932dd45a44d2dd9571fa57887da04afc218443d9a1a190a1bc04 |
+| V316 | `configurator/src/ui/workspaces.rs` | `empty_enums` | 4d5a123c50cf932dd45a44d2dd9571fa57887da04afc218443d9a1a190a1bc04 |
+| V317 | `configurator/src/ui/workspaces.rs` | `shadow_reuse` | 4d5a123c50cf932dd45a44d2dd9571fa57887da04afc218443d9a1a190a1bc04 |
+| V318 | `configurator/src/ui/workspaces.rs` | `same_name_method` | 4d5a123c50cf932dd45a44d2dd9571fa57887da04afc218443d9a1a190a1bc04 |
+| V319 | `configurator/src/ui/workspaces.rs` | `empty_enums` | 4d5a123c50cf932dd45a44d2dd9571fa57887da04afc218443d9a1a190a1bc04 |
+| V320 | `configurator/src/ui/workspaces.rs` | `shadow_reuse` | 4d5a123c50cf932dd45a44d2dd9571fa57887da04afc218443d9a1a190a1bc04 |
+| V321 | `configurator/src/ui/workspaces.rs` | `same_name_method` | 4d5a123c50cf932dd45a44d2dd9571fa57887da04afc218443d9a1a190a1bc04 |
+| V322 | `configurator/src/ui/workspaces.rs` | `empty_enums` | 4d5a123c50cf932dd45a44d2dd9571fa57887da04afc218443d9a1a190a1bc04 |
+| V323 | `configurator/src/ui/workspaces.rs` | `shadow_reuse` | 4d5a123c50cf932dd45a44d2dd9571fa57887da04afc218443d9a1a190a1bc04 |
+| V324 | `configurator/src/ui.rs` | `same_name_method` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V325 | `configurator/src/ui.rs` | `empty_enums` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V326 | `configurator/src/ui.rs` | `shadow_reuse` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V327 | `configurator/src/ui.rs` | `impl_trait_in_params` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V328 | `configurator/src/ui.rs` | `same_name_method` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V329 | `configurator/src/ui.rs` | `empty_enums` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V330 | `configurator/src/ui.rs` | `shadow_reuse` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V331 | `configurator/src/ui.rs` | `same_name_method` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V332 | `configurator/src/ui.rs` | `empty_enums` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V333 | `configurator/src/ui.rs` | `shadow_reuse` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V334 | `configurator/src/ui.rs` | `same_name_method` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V335 | `configurator/src/ui.rs` | `empty_enums` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V336 | `configurator/src/ui.rs` | `shadow_reuse` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V337 | `configurator/src/ui.rs` | `same_name_method` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V338 | `configurator/src/ui.rs` | `empty_enums` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| V339 | `configurator/src/ui.rs` | `shadow_reuse` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| W001 | `configurator/src/ui/helper/transport.rs` | `future_not_send` | b912844003e2ab316a5624ee3291fa6558254e76184603cffa7d20bbb57517aa |
+| W002 | `configurator/src/ui/helper.rs` | `future_not_send` | 4010aa168611d421f86870a9b91fafa6c3c552ea2fed6626121c249d342b34ca |
+| W003 | `configurator/src/ui/helper.rs` | `future_not_send` | 4010aa168611d421f86870a9b91fafa6c3c552ea2fed6626121c249d342b34ca |
+| W004 | `configurator/src/ui/helper.rs` | `future_not_send` | 4010aa168611d421f86870a9b91fafa6c3c552ea2fed6626121c249d342b34ca |
+| W005 | `configurator/src/ui/idb.rs` | `future_not_send` | 7c5878e43b6c3e6867fd2cb6d446839e4880d24b2e4ab6eb6fac770e403688bd |
+| W006 | `configurator/src/ui/idb.rs` | `future_not_send` | 7c5878e43b6c3e6867fd2cb6d446839e4880d24b2e4ab6eb6fac770e403688bd |
+| W007 | `configurator/src/ui/idb.rs` | `future_not_send` | 7c5878e43b6c3e6867fd2cb6d446839e4880d24b2e4ab6eb6fac770e403688bd |
+| W008 | `configurator/src/ui/idb.rs` | `future_not_send` | 7c5878e43b6c3e6867fd2cb6d446839e4880d24b2e4ab6eb6fac770e403688bd |
+| W009 | `configurator/src/ui/originals.rs` | `future_not_send` | 4f07bde27f10ee2ced6dd0f79b78ebc22e0dcd11422e9842621f23b54b31430d |
+| W010 | `configurator/src/ui/originals.rs` | `future_not_send` | 4f07bde27f10ee2ced6dd0f79b78ebc22e0dcd11422e9842621f23b54b31430d |
+| W011 | `configurator/src/ui/originals.rs` | `future_not_send` | 4f07bde27f10ee2ced6dd0f79b78ebc22e0dcd11422e9842621f23b54b31430d |
+| W012 | `configurator/src/ui/originals.rs` | `future_not_send` | 4f07bde27f10ee2ced6dd0f79b78ebc22e0dcd11422e9842621f23b54b31430d |
+| W013 | `configurator/src/ui/originals.rs` | `future_not_send` | 4f07bde27f10ee2ced6dd0f79b78ebc22e0dcd11422e9842621f23b54b31430d |
+| W014 | `configurator/src/ui/originals.rs` | `future_not_send` | 4f07bde27f10ee2ced6dd0f79b78ebc22e0dcd11422e9842621f23b54b31430d |
+| W015 | `configurator/src/ui/originals.rs` | `future_not_send` | 4f07bde27f10ee2ced6dd0f79b78ebc22e0dcd11422e9842621f23b54b31430d |
+| W016 | `configurator/src/ui/originals.rs` | `future_not_send` | 4f07bde27f10ee2ced6dd0f79b78ebc22e0dcd11422e9842621f23b54b31430d |
+| W017 | `configurator/src/ui/originals.rs` | `future_not_send` | 4f07bde27f10ee2ced6dd0f79b78ebc22e0dcd11422e9842621f23b54b31430d |
+| W018 | `configurator/src/ui/originals.rs` | `future_not_send` | 4f07bde27f10ee2ced6dd0f79b78ebc22e0dcd11422e9842621f23b54b31430d |
+| W019 | `configurator/src/ui/originals.rs` | `future_not_send` | 4f07bde27f10ee2ced6dd0f79b78ebc22e0dcd11422e9842621f23b54b31430d |
+| W020 | `configurator/src/ui/originals.rs` | `future_not_send` | 4f07bde27f10ee2ced6dd0f79b78ebc22e0dcd11422e9842621f23b54b31430d |
+| W021 | `configurator/src/ui/project_io.rs` | `future_not_send` | e3690465367cbd9a99956d1f6fe31e974703893249e3a9e8873b592cae3e05db |
+| W022 | `configurator/src/ui/project_io.rs` | `future_not_send` | e3690465367cbd9a99956d1f6fe31e974703893249e3a9e8873b592cae3e05db |
+| W023 | `configurator/src/ui/startup_artwork.rs` | `future_not_send` | b4a9550e4763beaec0834d5d7811988b4fb31afa11455db765bacbb0df66e947 |
+| W024 | `configurator/src/ui/browser_tests.rs` | `future_not_send` | 5f82b217609e362bf62f44f21045900f335f6356a25b897a782e86659a076508 |
+| W025 | `configurator/src/ui/browser_tests.rs` | `future_not_send` | 5f82b217609e362bf62f44f21045900f335f6356a25b897a782e86659a076508 |
+| W026 | `configurator/src/ui/browser_tests.rs` | `future_not_send` | 5f82b217609e362bf62f44f21045900f335f6356a25b897a782e86659a076508 |
+| W027 | `configurator/src/ui/browser_tests.rs` | `future_not_send` | 5f82b217609e362bf62f44f21045900f335f6356a25b897a782e86659a076508 |
+| W028 | `configurator/src/ui/browser_tests.rs` | `future_not_send` | 5f82b217609e362bf62f44f21045900f335f6356a25b897a782e86659a076508 |
+| W029 | `configurator/src/ui/browser_tests.rs` | `future_not_send` | 5f82b217609e362bf62f44f21045900f335f6356a25b897a782e86659a076508 |
+| W030 | `configurator/src/ui/browser_tests.rs` | `future_not_send` | 5f82b217609e362bf62f44f21045900f335f6356a25b897a782e86659a076508 |
+| W031 | `configurator/src/ui/ble_browser_tests.rs` | `future_not_send` | 79bc6a934f92d17863b4f75c089058d7a1af507cc1cdb148f0c95b749ed419ee |
+| W032 | `configurator/src/ui/ble_browser_tests.rs` | `future_not_send` | 79bc6a934f92d17863b4f75c089058d7a1af507cc1cdb148f0c95b749ed419ee |
+| W033 | `configurator/src/ui/ble_browser_tests.rs` | `future_not_send` | 79bc6a934f92d17863b4f75c089058d7a1af507cc1cdb148f0c95b749ed419ee |
+| W034 | `configurator/src/ui/ble_browser_tests.rs` | `future_not_send` | 79bc6a934f92d17863b4f75c089058d7a1af507cc1cdb148f0c95b749ed419ee |
+| W035 | `configurator/src/ui/ble_browser_tests.rs` | `future_not_send` | 79bc6a934f92d17863b4f75c089058d7a1af507cc1cdb148f0c95b749ed419ee |
+| W036 | `configurator/src/ui/ble_browser_tests.rs` | `future_not_send` | 79bc6a934f92d17863b4f75c089058d7a1af507cc1cdb148f0c95b749ed419ee |
+| W037 | `configurator/src/ui/originals.rs` | `future_not_send` | 4f07bde27f10ee2ced6dd0f79b78ebc22e0dcd11422e9842621f23b54b31430d |
+| W038 | `configurator/src/ui/project_io.rs` | `future_not_send` | e3690465367cbd9a99956d1f6fe31e974703893249e3a9e8873b592cae3e05db |
+| W039 | `configurator/src/ui/browser_tests.rs` | `future_not_send` | 5f82b217609e362bf62f44f21045900f335f6356a25b897a782e86659a076508 |
+| W040 | `configurator/src/ui/browser_tests.rs` | `future_not_send` | 5f82b217609e362bf62f44f21045900f335f6356a25b897a782e86659a076508 |
+| W041 | `configurator/src/ui/startup_artwork.rs` | `future_not_send` | b4a9550e4763beaec0834d5d7811988b4fb31afa11455db765bacbb0df66e947 |
+| W042 | `configurator/src/ui/browser_tests.rs` | `future_not_send` | 5f82b217609e362bf62f44f21045900f335f6356a25b897a782e86659a076508 |
+| W043 | `configurator/src/ui.rs` | `redundant_pub_crate` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |
+| W044 | `configurator/src/ui.rs` | `redundant_pub_crate` | b7470a4f4f351027143608a2e502c4d07f7ad982e3fbbdb3cdda747272be0d9f |

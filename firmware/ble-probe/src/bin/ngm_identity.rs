@@ -19,6 +19,32 @@
 #![no_std]
 #![no_main]
 
+/// Emit a single defmt record, matching this binary's enabled filter levels.
+/// The logger retains its original call-site module path, severity and arguments.
+macro_rules! probe_log {
+    (error, $($argument:tt)*) => {{
+        // CLIPPY-LOCAL L014 — Defmt guards the module path before indexing.
+        #[cfg_attr(filter_ngm_identity_error, expect(clippy::missing_asserts_for_indexing, reason = "The generated defmt path check first bounds the prefix"))]
+        {
+            defmt::error!($($argument)*);
+        }
+    }};
+    (warn, $($argument:tt)*) => {{
+        // CLIPPY-LOCAL L015 — Defmt guards the module path before indexing.
+        #[cfg_attr(filter_ngm_identity_warn, expect(clippy::missing_asserts_for_indexing, reason = "The generated defmt path check first bounds the prefix"))]
+        {
+            defmt::warn!($($argument)*);
+        }
+    }};
+    (info, $($argument:tt)*) => {{
+        // CLIPPY-LOCAL L016 — Defmt guards the module path before indexing.
+        #[cfg_attr(filter_ngm_identity_info, expect(clippy::missing_asserts_for_indexing, reason = "The generated defmt path check first bounds the prefix"))]
+        {
+            defmt::info!($($argument)*);
+        }
+    }};
+}
+
 include!("../application.rs");
 include!("../ngm_modules.rs");
 use defmt_rtt as _;
@@ -46,8 +72,18 @@ static INFO: [binary_info::EntryAddr; 4] = [
 /// Linked utility discriminator: one identifies the explicit NGM identity image.
 pub static BLE_PROBE_TOOL_KIND: u8 = TOOL_KIND.discriminator();
 
-#[embassy_executor::main]
-/// Starts shared owners with `spawner` and the fixed identity policy; boot scans
-/// without inspecting a peer. Returns after initialization. Shared initialization
-/// panics on ownership failure; identity transport requires explicit selected-peer input.
-async fn main(spawner: Spawner) { run(spawner); }
+// CLIPPY-LOCAL P002 — Only the boot executor starts INFO owners.
+#[expect(
+    clippy::future_not_send,
+    reason = "The INFO image boots with the local core0 Embassy Spawner"
+)]
+/// Starts this image on the core0 thread executor.
+mod boot {
+    use super::{Spawner, run};
+
+    #[embassy_executor::main]
+    /// Starts shared owners with `spawner` and the fixed identity policy; boot scans
+    /// without inspecting a peer. Returns after initialization. Shared initialization
+    /// panics on ownership failure; identity transport requires explicit selected-peer input.
+    async fn main(spawner: Spawner) { run(spawner); }
+}

@@ -1727,8 +1727,6 @@ mod tests {
     /// # Errors
     /// Returns an error for lost generation, lost error context or post-stop publication.
     fn report_callback() -> Result<(), String> {
-        use core::cell::Cell;
-
         use bt_hci::FromHciBytes as _;
         use bt_hci::param::LeAdvReports;
         use trouble_host::prelude::EventHandler as _;
@@ -1745,7 +1743,7 @@ mod tests {
             matches!(bridge::REPORTS.try_receive(), Ok(Event::Report {revision: 14,report}) if report.data.as_slice() == [2,1,6])
         );
         sink.on_adv_report_data(LeAdvReports::from_hci_bytes_complete(&[1, 0]).checked()?);
-        let counters = bridge::SCAN_DIAGNOSTICS.lock(Cell::get);
+        let counters = bridge::SCAN_DIAGNOSTICS.lock(|cell| cell.get());
         check_eq!(counters.total, 1);
         check_eq!(counters.last.checked()?.revision, 14);
         check_eq!(bridge::STATUS.error_latch(), ErrorLatch::ScanOnly);

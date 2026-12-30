@@ -19,6 +19,32 @@
 #![no_std]
 #![no_main]
 
+/// Emit a single defmt record, matching this binary's enabled filter levels.
+/// The logger retains its original call-site module path, severity and arguments.
+macro_rules! probe_log {
+    (error, $($argument:tt)*) => {{
+        // CLIPPY-LOCAL L011 — Defmt guards the module path before indexing.
+        #[cfg_attr(filter_ble_probe_error, expect(clippy::missing_asserts_for_indexing, reason = "The generated defmt path check first bounds the prefix"))]
+        {
+            defmt::error!($($argument)*);
+        }
+    }};
+    (warn, $($argument:tt)*) => {{
+        // CLIPPY-LOCAL L012 — Defmt guards the module path before indexing.
+        #[cfg_attr(filter_ble_probe_warn, expect(clippy::missing_asserts_for_indexing, reason = "The generated defmt path check first bounds the prefix"))]
+        {
+            defmt::warn!($($argument)*);
+        }
+    }};
+    (info, $($argument:tt)*) => {{
+        // CLIPPY-LOCAL L013 — Defmt guards the module path before indexing.
+        #[cfg_attr(filter_ble_probe_info, expect(clippy::missing_asserts_for_indexing, reason = "The generated defmt path check first bounds the prefix"))]
+        {
+            defmt::info!($($argument)*);
+        }
+    }};
+}
+
 include!("application.rs");
 use defmt_rtt as _;
 use panic_probe as _;
@@ -48,8 +74,18 @@ static INFO: [binary_info::EntryAddr; 4] = [
 /// Linked utility discriminator: zero is the standard-only probe, regardless of features.
 pub static BLE_PROBE_TOOL_KIND: u8 = TOOL_KIND.discriminator();
 
-#[embassy_executor::main]
-/// Starts shared owners with `spawner` and the fixed standard-only policy.
-/// Returns after initialization; shared owners run indefinitely. Panics if the
-/// one-time hardware/task initialization fails. Never selects identity by feature.
-async fn main(spawner: Spawner) { run(spawner); }
+// CLIPPY-LOCAL P001 — Only the boot executor starts standard probe owners.
+#[expect(
+    clippy::future_not_send,
+    reason = "The standard probe boots with the local core0 Embassy Spawner"
+)]
+/// Starts this image on the core0 thread executor.
+mod boot {
+    use super::{Spawner, run};
+
+    #[embassy_executor::main]
+    /// Starts shared owners with `spawner` and the fixed standard-only policy.
+    /// Returns after initialization; shared owners run indefinitely. Panics if the
+    /// one-time hardware/task initialization fails. Never selects identity by feature.
+    async fn main(spawner: Spawner) { run(spawner); }
+}

@@ -112,83 +112,106 @@ pub(crate) fn start(
     // structs through task constructors duplicates them on the boot stack.
     let cdc = CDC.init_with(|| CdcAcmClass::new(&mut builder, STATE.init(State::new()), 64));
     let device = DEVICE.init_with(|| builder.build());
-    crate::spawn_owner(spawner, probe_usb_device_task(device));
-    crate::spawn_owner(spawner, probe_usb_capture_task(cdc));
+    crate::spawn_owner(spawner, device_owner::probe_usb_device_task(device));
+    crate::spawn_owner(spawner, capture_owner::probe_usb_capture_task(cdc));
 }
-#[embassy_executor::task]
-/// Runs exclusive `device` protocol/handler service forever with core0 work
-/// instrumentation; USB session callbacks remain on this same cooperative core.
-async fn probe_usb_device_task(device: &'static mut UsbDevice<'static, Driver<'static, USB>>) {
-    metrics::measure(0, pin!(device.run())).await;
+// CLIPPY-LOCAL P005 — USB handlers and endpoint waits stay on one executor.
+#[expect(
+    clippy::future_not_send,
+    reason = "The core0 USB device owns handler trait objects without Send"
+)]
+/// Owns USB handlers on the core0 executor.
+mod device_owner {
+    use super::{Driver, USB, UsbDevice, metrics, pin};
+
+    #[embassy_executor::task]
+    /// Runs exclusive `device` protocol/handler service forever with core0 work
+    /// instrumentation; USB session callbacks remain on this same cooperative core.
+    pub(super) async fn probe_usb_device_task(device: &'static mut UsbDevice<'static, Driver<'static, USB>>) {
+        metrics::measure(0, pin!(device.run())).await;
+    }
 }
-#[embassy_executor::task]
-/// Owns `cdc` and its affine export/directory buffers indefinitely.
-///
-/// Parses bounded read-only requests per USB epoch; read inactivity resets parser after five seconds.
-/// Failed transmission waits for a fresh bus generation before any new response,
-/// preventing stale DPRAM bytes from being appended to a later session.
-async fn probe_usb_capture_task(cdc: &'static mut CdcAcmClass<'static, Driver<'static, USB>>) {
-    /// USB-only 8192-byte lease, separate from the UI capture allocation.
-    static BYTES: StaticCell<storage::Payload> = StaticCell::new();
-    /// USB-owned snapshot lease; storage borrows it only for a directory refresh.
-    static DIRECTORY: StaticCell<storage::Directory> = StaticCell::new();
-    let mut bytes = Some(BYTES.init_with(storage::Payload::new));
-    let mut directory = Some(DIRECTORY.init_with(|| storage::Directory([Ok(None); 4])));
-    let mut serve = async move || -> ! {
-        let mut parser = RequestParser::new();
-        let mut packet = [0; 64];
-        loop {
-            cdc.wait_connection().await;
-            let Some(epoch) = SESSION.current() else {
-                Timer::after_millis(20).await;
-                continue;
-            };
-            parser.reset();
-            while same_session(epoch) {
-                let count = match with_timeout(
-                    Duration::from_secs(5),
-                    SESSION.guard(epoch, cdc.read_packet(&mut packet)),
-                )
-                .await
-                {
-                    Ok(Ok(Ok(length))) => length,
-                    Ok(Ok(Err(EndpointError::BufferOverflow))) => {
-                        STATUS.usb_failed(same_session(epoch));
-                        break;
-                    }
-                    Ok(_) => break,
-                    Err(_) => {
-                        parser.reset();
-                        continue;
-                    }
-                };
-                if !same_session(epoch) {
-                    break;
-                }
-                let mut failed = false;
-                let Some(received) = packet.get(..count) else {
-                    STATUS.usb_failed(same_session(epoch));
-                    break;
-                };
-                for &byte in received {
-                    if let Some(request) = parser.feed(byte)
-                        && respond(cdc, epoch, request, &mut bytes, &mut directory).await.is_err()
-                    {
-                        STATUS.usb_failed(same_session(epoch));
-                        failed = true;
-                        break;
-                    }
-                }
-                if failed {
-                    break;
-                }
-            }
-            // A timed-out IN packet may remain in USB DPRAM. A fresh bus reset /
-            // configuration clears it; never append a new response to old bytes.
-            SESSION.changed(epoch).await;
-        }
+// CLIPPY-LOCAL P006 — USB handlers and endpoint waits stay on one executor.
+#[expect(
+    clippy::future_not_send,
+    reason = "The core0 CDC task owns a RefCell-backed waker"
+)]
+/// Owns the CDC class and its outstanding endpoint waits.
+mod capture_owner {
+    use super::{
+        CdcAcmClass, Driver, Duration, EndpointError, RequestParser, SESSION, STATUS, StaticCell, Timer, USB,
+        metrics, pin, respond, same_session, storage, with_timeout,
     };
-    metrics::measure(0, pin!(serve())).await;
+
+    #[embassy_executor::task]
+    /// Owns `cdc` and its affine export/directory buffers indefinitely.
+    ///
+    /// Parses bounded read-only requests per USB epoch; read inactivity resets parser after five seconds.
+    /// Failed transmission waits for a fresh bus generation before any new response,
+    /// preventing stale DPRAM bytes from being appended to a later session.
+    pub(super) async fn probe_usb_capture_task(cdc: &'static mut CdcAcmClass<'static, Driver<'static, USB>>) {
+        /// USB-only 8192-byte lease, separate from the UI capture allocation.
+        static BYTES: StaticCell<storage::Payload> = StaticCell::new();
+        /// USB-owned snapshot lease; storage borrows it only for a directory refresh.
+        static DIRECTORY: StaticCell<storage::Directory> = StaticCell::new();
+        let mut bytes = Some(BYTES.init_with(storage::Payload::new));
+        let mut directory = Some(DIRECTORY.init_with(|| storage::Directory([Ok(None); 4])));
+        let mut serve = async move || -> ! {
+            let mut parser = RequestParser::new();
+            let mut packet = [0; 64];
+            loop {
+                cdc.wait_connection().await;
+                let Some(epoch) = SESSION.current() else {
+                    Timer::after_millis(20).await;
+                    continue;
+                };
+                parser.reset();
+                while same_session(epoch) {
+                    let count = match with_timeout(
+                        Duration::from_secs(5),
+                        SESSION.guard(epoch, cdc.read_packet(&mut packet)),
+                    )
+                    .await
+                    {
+                        Ok(Ok(Ok(length))) => length,
+                        Ok(Ok(Err(EndpointError::BufferOverflow))) => {
+                            STATUS.usb_failed(same_session(epoch));
+                            break;
+                        }
+                        Ok(_) => break,
+                        Err(_) => {
+                            parser.reset();
+                            continue;
+                        }
+                    };
+                    if !same_session(epoch) {
+                        break;
+                    }
+                    let mut failed = false;
+                    let Some(received) = packet.get(..count) else {
+                        STATUS.usb_failed(same_session(epoch));
+                        break;
+                    };
+                    for &byte in received {
+                        if let Some(request) = parser.feed(byte)
+                            && respond(cdc, epoch, request, &mut bytes, &mut directory).await.is_err()
+                        {
+                            STATUS.usb_failed(same_session(epoch));
+                            failed = true;
+                            break;
+                        }
+                    }
+                    if failed {
+                        break;
+                    }
+                }
+                // A timed-out IN packet may remain in USB DPRAM. A fresh bus reset /
+                // configuration clears it; never append a new response to old bytes.
+                SESSION.changed(epoch).await;
+            }
+        };
+        metrics::measure(0, pin!(serve())).await;
+    }
 }
 /// Returns whether `epoch` still names the configured unexhausted USB session.
 fn same_session(epoch: Epoch) -> bool { SESSION.matches(epoch) }
@@ -210,6 +233,11 @@ const fn status(error: UiError) -> FrameStatus {
         | UiError::Exhausted => FrameStatus::StorageError,
     }
 }
+// CLIPPY-LOCAL P007 — USB handlers and endpoint waits stay on one executor.
+#[expect(
+    clippy::future_not_send,
+    reason = "Replies borrow the core0 CDC class and its local waker"
+)]
 /// Returns success after sending the response to `request` and its end marker on `cdc` in `epoch`. Only the
 /// read-only storage owner receives the `bytes` and `directory` leases.
 ///
@@ -293,6 +321,11 @@ async fn respond(
     }
     frame(cdc, epoch, FrameKind::End, FrameStatus::Ok, None, 0, &[]).await
 }
+// CLIPPY-LOCAL P008 — USB handlers and endpoint waits stay on one executor.
+#[expect(
+    clippy::future_not_send,
+    reason = "Frame writes retain the core0 CDC class across packets"
+)]
 /// Returns success after sending `kind`, `status`, `slot`, `generation` and `payload` as one frame on `cdc`
 /// for `epoch`.
 ///
@@ -324,6 +357,11 @@ async fn frame(
     }
     Ok(())
 }
+// CLIPPY-LOCAL P009 — USB handlers and endpoint waits stay on one executor.
+#[expect(
+    clippy::future_not_send,
+    reason = "Packet submission waits on the CDC class local waker"
+)]
 /// Returns success when `cdc` accepts one packet from `bytes` under `epoch` in a race with a two-second
 /// timeout.
 ///

@@ -128,9 +128,9 @@ fn run(spawner: Spawner) {
     let mut flash = CheckedFlash::new(peripherals.FLASH, Region::Captures);
     if let Err(error) = flash.qualify() {
         bridge::STATUS.record(status::Fault::Storage);
-        defmt::warn!("probe.capture unavailable: {:?}", error);
+        probe_log!(warn, "probe.capture unavailable: {:?}", error);
     }
-    defmt::info!(
+    probe_log!(info,
         "Probe boot: CPU={} SPI request={} reset={} tool={=str} inspect={=str}",
         clk_sys_freq(),
         REQUESTED_SPI_HZ,

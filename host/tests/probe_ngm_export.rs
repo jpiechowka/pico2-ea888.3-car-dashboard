@@ -580,8 +580,6 @@ mod tests {
                 serial_number: None,
                 manufacturer: None,
                 product: Some(product.into()),
-                location: Some(serialport::Location::new("USBROOT(0)".into(), vec![2])),
-                interface: Some(0),
             }),
         }
     }

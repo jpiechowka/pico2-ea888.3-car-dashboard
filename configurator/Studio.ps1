@@ -57,18 +57,18 @@ try {
         $setupLock = Open-StudioSetupLock (Join-Path $toolRoot 'setup.lock')
         Write-Host "Explicit setup: $toolchain, ARM/Wasm targets, LLVM tools, pinned editor CLIs and the prerequisite checker. Downloads may occur."
         Invoke-StudioSetupProcess $repoRoot @('rustup','toolchain','install',$toolchain,'--profile','minimal','--component','llvm-tools-preview','--component','rustfmt','--component','clippy','--target','thumbv8m.main-none-eabihf','--target','wasm32-unknown-unknown') -Timeout 1800 -Stream
-        Invoke-StudioSetupProcess $repoRoot @('cargo',"+$toolchain",'install','trunk','--version','0.21.14','--locked','--root',$toolRoot) -Timeout 1800 -Stream
-        Invoke-StudioSetupProcess $repoRoot @('cargo',"+$toolchain",'install','wasm-bindgen-cli','--version','0.2.129','--locked','--root',$toolRoot) -Timeout 1800 -Stream
+        Invoke-StudioSetupProcess $repoRoot @('cargo',"+$toolchain",'install','trunk','--version','0.22.3','--locked','--root',$toolRoot) -Timeout 1800 -Stream
+        Invoke-StudioSetupProcess $repoRoot @('cargo',"+$toolchain",'install','wasm-bindgen-cli','--version','0.2.131','--locked','--root',$toolRoot) -Timeout 1800 -Stream
         Install-StudioReleaseTools -Repository $repoRoot
         Invoke-StudioSetupProcess $repoRoot @('cargo',"+$toolchain",'build','--manifest-path',(Join-Path $repoRoot 'studio-helper/Cargo.toml'),'--locked','--target-dir',$helperRoot) -Timeout 1800 -Stream
         Invoke-StudioSetupProcess $repoRoot @('cargo',"+$toolchain",'fetch','--manifest-path',(Join-Path $repoRoot 'configurator/Cargo.toml'),'--locked') -Timeout 1800 -Stream
-        Write-Host 'Setup installed the pinned Rust/editor tools, Binaryen 133 and picotool 2.3.1. MSVC/SDK may still require the manual steps listed by Check.'
+        Write-Host 'Setup installed the pinned Rust/editor tools, Binaryen 134.a and picotool 2.3.1. MSVC/SDK may still require the manual steps listed by Check.'
         Invoke-StudioSetupProcess $repoRoot @($helperExecutable,'check','--repo',$repoRoot) -Stream -AllowFailure
         exit $LASTEXITCODE
     }
     if (-not (Test-Path -LiteralPath $trunk -PathType Leaf)) { throw 'Trunk is missing. Run .\configurator\Studio.ps1 -Setup explicitly first.' }
     $version = & $trunk --version
-    if ($LASTEXITCODE -ne 0 -or $version.Trim() -ne 'trunk 0.21.14') { throw 'Expected Trunk 0.21.14 in target/configurator-tools/bin. Run -Setup.' }
+    if ($LASTEXITCODE -ne 0 -or $version.Trim() -ne 'trunk 0.22.3') { throw 'Expected Trunk 0.22.3 in target/configurator-tools/bin. Run -Setup.' }
     $targets = & rustup target list --installed --toolchain $toolchain
     if ($LASTEXITCODE -ne 0 -or $targets -notcontains 'wasm32-unknown-unknown') { throw 'Pinned Wasm target is missing. Run -Setup.' }
     # Existing static editor build/serve workflow. No implicit rustup/cargo installation.

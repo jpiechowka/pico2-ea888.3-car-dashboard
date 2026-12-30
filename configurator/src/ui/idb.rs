@@ -1,9 +1,20 @@
 //! IndexedDB event ownership. Request success is not a committed write.
+//!
 //! See the [IndexedDB lifecycle](https://www.w3.org/TR/IndexedDB-3/#transaction-lifetime)
 //! working draft; complete acknowledges browser commit, not strict durability without a hint.
-use std::cell::{Cell, RefCell};
-use std::ops::Deref;
-use std::rc::Rc;
+use alloc::rc::Rc;
+#[cfg(feature = "browser-tests")]
+use alloc::sync::Arc;
+#[cfg(feature = "browser-tests")]
+use alloc::sync::Weak;
+#[cfg(feature = "browser-tests")]
+use alloc::task::Wake;
+use core::cell::{Cell, RefCell};
+use core::ops::Deref;
+#[cfg(feature = "browser-tests")]
+use core::sync::atomic::AtomicBool;
+#[cfg(feature = "browser-tests")]
+use core::sync::atomic::Ordering;
 
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
@@ -41,18 +52,21 @@ impl Deadline {
     /// Installs `callback` after browser delay `ms` milliseconds and returns its guard.
     /// Missing window or timer installation failure returns a JS error; normal browser
     /// clamping/scheduling applies, so this is not a real-time deadline.
+    ///
+    /// # Errors
+    /// Fail when the window is unavailable or refuses to schedule the timer.
     pub(super) fn new(
         ms: i32,
         callback: impl FnMut() + 'static,
     ) -> Result<Self, JsValue> {
         let window = web_sys::window().ok_or(JsValue::NULL)?;
-        let callback = Closure::<dyn FnMut()>::new(callback);
+        let handler = Closure::<dyn FnMut()>::new(callback);
         let handle =
-            window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.as_ref().unchecked_ref(), ms)?;
+            window.set_timeout_with_callback_and_timeout_and_arguments_0(handler.as_ref().unchecked_ref(), ms)?;
         Ok(Self {
             window,
             handle,
-            _callback: callback,
+            _callback: handler,
         })
     }
 
@@ -80,7 +94,7 @@ impl Drop for CallerPromise {
             .is_err()
         {
             super::browser_warning("Browser callback unavailable");
-        };
+        }
     }
 }
 /// Owns both callback properties of one request; callers must not replace them concurrently.
@@ -99,11 +113,20 @@ impl Drop for RequestEvents {
         self.request.set_onerror(None);
     }
 }
-/// Returns `request`'s JS result or native/scheduling/timeout error. Poll before its
-/// terminal event; this replaces success/error properties. A 10-second timer attempts
-/// transaction abort before rejection. Dropping the future detaches callbacks and
-/// rejects its waiter, but does not itself abort the request. Intended for reads;
-/// request success does not acknowledge transaction commit.
+/// Returns `request`'s JS result or native/scheduling/timeout error.
+///
+/// Poll before its terminal event; this replaces success/error properties. A 10-second timer attempts
+/// transaction abort before rejection. Dropping the future detaches callbacks and rejects its waiter, but
+/// does not itself abort the request. Intended for reads; request success does not acknowledge transaction
+/// commit.
+///
+/// # Errors
+/// Return native request, scheduling and timeout failures to the caller.
+// CLIPPY-LOCAL W005 — IndexedDB request handlers retain local JS callbacks until settlement.
+#[expect(
+    clippy::future_not_send,
+    reason = "IndexedDB request handlers retain local JS callbacks until settlement"
+)]
 pub(super) async fn request(request: &web_sys::IdbRequest) -> Result<JsValue, JsValue> {
     let mut events = None;
     let mut deadline = None;
@@ -117,22 +140,26 @@ pub(super) async fn request(request: &web_sys::IdbRequest) -> Result<JsValue, Js
                 Ok(value) => {
                     if resolve.call1(&JsValue::NULL, &value).is_err() {
                         super::browser_warning("Browser callback unavailable");
-                    };
+                    }
                 }
                 Err(error) => {
                     if failure.call1(&JsValue::NULL, &error).is_err() {
                         super::browser_warning("Browser callback unavailable");
-                    };
+                    }
                 }
             }
         });
-        let req = request.clone();
-        let failure = reject.clone();
+        let failed_request = request.clone();
+        let reject_request = reject.clone();
         let error = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
-            let error = req.error().ok().flatten().map(JsValue::from).unwrap_or(JsValue::NULL);
-            if failure.call1(&JsValue::NULL, &error).is_err() {
+            let error = failed_request
+                .error()
+                .ok()
+                .flatten()
+                .map_or(JsValue::NULL, JsValue::from);
+            if reject_request.call1(&JsValue::NULL, &error).is_err() {
                 super::browser_warning("Browser callback unavailable");
-            };
+            }
         });
         request.set_onsuccess(Some(success.as_ref().unchecked_ref()));
         request.set_onerror(Some(error.as_ref().unchecked_ref()));
@@ -141,27 +168,27 @@ pub(super) async fn request(request: &web_sys::IdbRequest) -> Result<JsValue, Js
             _success: success,
             _error: error,
         });
-        let req = request.clone();
-        let failure = reject.clone();
+        let timed_request = request.clone();
+        let reject_timeout = reject;
         deadline = Some(Deadline::new(DEADLINE_MS, move || {
-            if let Some(tx) = req.transaction() {
-                if tx.abort().is_err() {
-                    super::browser_warning("Browser transaction abort unavailable");
-                };
+            if let Some(tx) = timed_request.transaction()
+                && tx.abort().is_err()
+            {
+                super::browser_warning("Browser transaction abort unavailable");
             }
-            if failure
+            if reject_timeout
                 .call1(&JsValue::NULL, &"Browser storage read timed out".into())
                 .is_err()
             {
                 super::browser_warning("Browser callback unavailable");
-            };
+            }
         }));
     });
-    let promise = JsFuture::from(promise);
+    let completion = JsFuture::from(promise);
     let _cancellation = cancellation;
     let _deadline = deadline.ok_or(JsValue::NULL)??;
     let _events = events;
-    promise.await
+    completion.await
 }
 
 /// Connections close on every return/cancellation path and yield to schema upgrades.
@@ -225,10 +252,10 @@ impl Drop for OpenCaller {
     /// Retires publication and attempts to abort an active upgrade.
     fn drop(&mut self) {
         self.0.retire();
-        if let Some(tx) = self.1.transaction() {
-            if tx.abort().is_err() {
-                super::browser_warning("Browser transaction abort unavailable");
-            };
+        if let Some(tx) = self.1.transaction()
+            && tx.abort().is_err()
+        {
+            super::browser_warning("Browser transaction abort unavailable");
         }
     }
 }
@@ -251,11 +278,141 @@ impl Drop for OpenEvents {
         OPEN_PENDING.with(|pending| pending.set(false));
     }
 }
+/// Return a callback that creates missing stores for `open` while `state` is live.
+///
+/// A failed upgrade retires the caller and invokes `reject` after attempting rollback.
+fn upgrade_handler(
+    open: &web_sys::IdbOpenDbRequest,
+    state: &Rc<OpenState>,
+    reject: &js_sys::Function,
+) -> Closure<dyn FnMut(web_sys::Event)> {
+    let req = open.clone();
+    let upgrade_state = Rc::clone(state);
+    let failure = reject.clone();
+    Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
+        if upgrade_state.retired.get() {
+            if let Some(tx) = req.transaction()
+                && tx.abort().is_err()
+            {
+                super::browser_warning("Browser transaction abort unavailable");
+            }
+            return;
+        }
+        let result = req
+            .result()
+            .and_then(JsCast::dyn_into::<web_sys::IdbDatabase>)
+            .and_then(|db| {
+                for name in [PROJECTS, ORIGINALS, PINS] {
+                    if !db.object_store_names().contains(name) {
+                        drop(db.create_object_store(name)?);
+                    }
+                }
+                Ok(())
+            });
+        if let Err(error) = result {
+            upgrade_state.retire();
+            if let Some(tx) = req.transaction()
+                && tx.abort().is_err()
+            {
+                super::browser_warning("Browser transaction abort unavailable");
+            }
+            if failure.call1(&JsValue::NULL, &error).is_err() {
+                super::browser_warning("Browser callback unavailable");
+            }
+        }
+    })
+}
+
+/// Install callbacks on `open` for `state` and return their owner.
+///
+/// `resolve` and `reject` settle the caller. Only native success or error signals
+/// `terminal_resolve`, so dropping the caller cannot discard a late open result.
+fn install_open_handlers(
+    open: &web_sys::IdbOpenDbRequest,
+    state: &Rc<OpenState>,
+    resolve: js_sys::Function,
+    reject: &js_sys::Function,
+    terminal_resolve: &js_sys::Function,
+) -> OpenEvents {
+    let req = open.clone();
+    let success_state = Rc::clone(state);
+    let finish = terminal_resolve.clone();
+    let failure = reject.clone();
+    let success = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
+        match req.result().and_then(JsCast::dyn_into::<web_sys::IdbDatabase>) {
+            Ok(db) if success_state.retired.get() => db.close(),
+            Ok(db) => {
+                *success_state.result.borrow_mut() = Some(db);
+                if resolve.call0(&JsValue::NULL).is_err() {
+                    super::browser_warning("Browser callback unavailable");
+                }
+            }
+            Err(error) => {
+                if failure.call1(&JsValue::NULL, &error).is_err() {
+                    super::browser_warning("Browser callback unavailable");
+                }
+            }
+        }
+        if finish.call0(&JsValue::NULL).is_err() {
+            super::browser_warning("Browser callback unavailable");
+        }
+    });
+    let reject_open = reject.clone();
+    let failed_open = open.clone();
+    let finish_failure = terminal_resolve.clone();
+    let error = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
+        let error = failed_open.error().ok().flatten().map_or(JsValue::NULL, JsValue::from);
+        if reject_open.call1(&JsValue::NULL, &error).is_err() {
+            super::browser_warning("Browser callback unavailable");
+        }
+        if finish_failure.call0(&JsValue::NULL).is_err() {
+            super::browser_warning("Browser callback unavailable");
+        }
+    });
+    let upgrade = upgrade_handler(open, state, reject);
+    let failure_state = Rc::clone(state);
+    let reject_blocked = reject.clone();
+    let blocked = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
+        failure_state.retire();
+        if reject_blocked
+            .call1(
+                &JsValue::NULL,
+                &"Browser storage upgrade blocked; close older Studio tabs and retry".into(),
+            )
+            .is_err()
+        {
+            super::browser_warning("Browser callback unavailable");
+        }
+    });
+    open.set_onsuccess(Some(success.as_ref().unchecked_ref()));
+    open.set_onerror(Some(error.as_ref().unchecked_ref()));
+    open.set_onupgradeneeded(Some(upgrade.as_ref().unchecked_ref()));
+    open.set_onblocked(Some(blocked.as_ref().unchecked_ref()));
+    OpenEvents {
+        open: open.clone(),
+        _request: RequestEvents {
+            request: open.clone().unchecked_into(),
+            _success: success,
+            _error: error,
+        },
+        _upgrade: upgrade,
+        _blocked: blocked,
+    }
+}
+
 /// Returns a version-2 connection guard, creating missing stores during upgrade.
-/// Errors cover unavailable IDB, pending opens, blocked upgrades, native failure and
-/// a 10-second timeout. Cancellation retires publication; a detached observer closes
-/// late success/aborts late upgrade and holds the single-open slot until a terminal
-/// event. Existing stores/data are never deleted.
+///
+/// Errors cover unavailable IDB, pending opens, blocked upgrades, native failure and a 10-second timeout.
+/// Cancellation retires publication; a detached observer closes late success/aborts late upgrade and holds
+/// the single-open slot until a terminal event. Existing stores/data are never deleted.
+///
+/// # Errors
+/// Fail on unavailable storage, a pending open, blocked upgrade, native error or timeout.
+// CLIPPY-LOCAL W006 — Open handlers own this tab's IndexedDB upgrade state.
+#[expect(
+    clippy::future_not_send,
+    reason = "Open handlers own this tab's IndexedDB upgrade state"
+)]
 pub(super) async fn database() -> Result<Database, JsValue> {
     if OPEN_PENDING.with(Cell::get) {
         return Err(
@@ -269,122 +426,25 @@ pub(super) async fn database() -> Result<Database, JsValue> {
     let open = factory.open_with_u32(DATABASE, 2)?;
     OPEN_PENDING.with(|pending| pending.set(true));
     let state = Rc::new(OpenState::default());
-    let caller = OpenCaller(state.clone(), open.clone());
+    let caller = OpenCaller(Rc::clone(&state), open.clone());
     let mut terminal_resolve = None;
     let terminal = js_sys::Promise::new(&mut |resolve, _| terminal_resolve = Some(resolve));
-    let terminal_resolve = terminal_resolve.ok_or(JsValue::NULL)?;
+    let finish_open = terminal_resolve.ok_or(JsValue::NULL)?;
     let mut events = None;
     let mut deadline = None;
     let mut cancellation = None;
     let response = js_sys::Promise::new(&mut |resolve, reject| {
         cancellation = Some(CallerPromise(reject.clone()));
+        events = Some(install_open_handlers(&open, &state, resolve, &reject, &finish_open));
+        let timeout_state = Rc::clone(&state);
         let req = open.clone();
-        let s = state.clone();
-        let finish = terminal_resolve.clone();
-        let failure = reject.clone();
-        let success = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
-            match req.result().and_then(|value| value.dyn_into::<web_sys::IdbDatabase>()) {
-                Ok(db) if s.retired.get() => db.close(),
-                Ok(db) => {
-                    *s.result.borrow_mut() = Some(db);
-                    if resolve.call0(&JsValue::NULL).is_err() {
-                        super::browser_warning("Browser callback unavailable");
-                    };
-                }
-                Err(error) => {
-                    if failure.call1(&JsValue::NULL, &error).is_err() {
-                        super::browser_warning("Browser callback unavailable");
-                    };
-                }
-            }
-            if finish.call0(&JsValue::NULL).is_err() {
-                super::browser_warning("Browser callback unavailable");
-            };
-        });
-        let failure = reject.clone();
-        let req = open.clone();
-        let finish = terminal_resolve.clone();
-        let error = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
-            let error = req.error().ok().flatten().map(JsValue::from).unwrap_or(JsValue::NULL);
-            if failure.call1(&JsValue::NULL, &error).is_err() {
-                super::browser_warning("Browser callback unavailable");
-            };
-            if finish.call0(&JsValue::NULL).is_err() {
-                super::browser_warning("Browser callback unavailable");
-            };
-        });
-        let req = open.clone();
-        let s = state.clone();
-        let failure = reject.clone();
-        let upgrade = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
-            if s.retired.get() {
-                if let Some(tx) = req.transaction() {
-                    if tx.abort().is_err() {
-                        super::browser_warning("Browser transaction abort unavailable");
-                    };
-                }
-                return;
-            }
-            let result = req
-                .result()
-                .and_then(|value| value.dyn_into::<web_sys::IdbDatabase>())
-                .and_then(|db| {
-                    for name in [PROJECTS, ORIGINALS, PINS] {
-                        if !db.object_store_names().contains(name) {
-                            drop(db.create_object_store(name)?);
-                        }
-                    }
-                    Ok(())
-                });
-            if let Err(error) = result {
-                s.retire();
-                if let Some(tx) = req.transaction() {
-                    if tx.abort().is_err() {
-                        super::browser_warning("Browser transaction abort unavailable");
-                    };
-                }
-                if failure.call1(&JsValue::NULL, &error).is_err() {
-                    super::browser_warning("Browser callback unavailable");
-                };
-            }
-        });
-        let s = state.clone();
-        let failure = reject.clone();
-        let blocked = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
-            s.retire();
-            if failure
-                .call1(
-                    &JsValue::NULL,
-                    &"Browser storage upgrade blocked; close older Studio tabs and retry".into(),
-                )
-                .is_err()
-            {
-                super::browser_warning("Browser callback unavailable");
-            };
-        });
-        open.set_onsuccess(Some(success.as_ref().unchecked_ref()));
-        open.set_onerror(Some(error.as_ref().unchecked_ref()));
-        open.set_onupgradeneeded(Some(upgrade.as_ref().unchecked_ref()));
-        open.set_onblocked(Some(blocked.as_ref().unchecked_ref()));
-        events = Some(OpenEvents {
-            open: open.clone(),
-            _request: RequestEvents {
-                request: open.clone().unchecked_into(),
-                _success: success,
-                _error: error,
-            },
-            _upgrade: upgrade,
-            _blocked: blocked,
-        });
-        let s = state.clone();
-        let req = open.clone();
-        let failure = reject.clone();
+        let failure = reject;
         deadline = Some(Deadline::new(DEADLINE_MS, move || {
-            s.retire();
-            if let Some(tx) = req.transaction() {
-                if tx.abort().is_err() {
-                    super::browser_warning("Browser transaction abort unavailable");
-                };
+            timeout_state.retire();
+            if let Some(tx) = req.transaction()
+                && tx.abort().is_err()
+            {
+                super::browser_warning("Browser transaction abort unavailable");
             }
             if failure
                 .call1(
@@ -394,23 +454,23 @@ pub(super) async fn database() -> Result<Database, JsValue> {
                 .is_err()
             {
                 super::browser_warning("Browser callback unavailable");
-            };
+            }
         }));
     });
-    let response = JsFuture::from(response);
+    let reply = JsFuture::from(response);
     let _cancellation = cancellation;
     // Open requests have no cancel API. The cleanup task owns its listeners until
     // a terminal event even when the caller times out or drops its future.
     wasm_bindgen_futures::spawn_local(async move {
         let _events = events;
         if JsFuture::from(terminal).await.is_err() {
-            super::browser_warning("Database listener retirement failed")
-        };
+            super::browser_warning("Database listener retirement failed");
+        }
     });
     let _deadline = deadline.ok_or(JsValue::NULL)??;
-    if !response.await?.is_undefined() {
+    if !reply.await?.is_undefined() {
         return Err("Unexpected browser completion payload".into());
-    };
+    }
     let db = state.result.borrow_mut().take().ok_or(JsValue::NULL)?;
     drop(caller);
     Ok(Database::new(db))
@@ -430,21 +490,27 @@ struct TransactionEvents {
 impl Drop for TransactionEvents {
     /// Attempts abort before terminal acknowledgement, then detaches both listeners.
     fn drop(&mut self) {
-        if !self.finished.get() {
-            if self.tx.abort().is_err() {
-                super::browser_warning("Browser transaction abort unavailable");
-            };
+        if !self.finished.get() && self.tx.abort().is_err() {
+            super::browser_warning("Browser transaction abort unavailable");
         }
         self.tx.set_oncomplete(None);
         self.tx.set_onabort(None);
     }
 }
 /// Register in the task that enqueues writes; only complete acknowledges a commit.
-/// Returns success on `tx` complete, or a JS error on abort/scheduling/timeout failure.
-/// Poll before native dispatch; this replaces complete/abort properties. A 10-second
-/// timeout attempts abort and reports unknown outcome if it fails. Cancellation also
-/// attempts abort and detaches listeners; an already committing transaction may finish,
-/// so errors alone never prove rollback.
+///
+/// Returns success on `tx` complete, or a JS error on abort/scheduling/timeout failure. Poll before native
+/// dispatch; this replaces complete/abort properties. A 10-second timeout attempts abort and reports unknown
+/// outcome if it fails. Cancellation also attempts abort and detaches listeners; an already committing
+/// transaction may finish, so errors alone never prove rollback.
+///
+/// # Errors
+/// Fail on abort, timer setup error or timeout. A failed abort can leave the outcome unknown.
+// CLIPPY-LOCAL W007 — Transaction commit and rollback handlers belong to the IndexedDB event loop.
+#[expect(
+    clippy::future_not_send,
+    reason = "Transaction commit and rollback handlers belong to the IndexedDB event loop"
+)]
 pub(super) async fn settled(tx: &web_sys::IdbTransaction) -> Result<(), JsValue> {
     let finished = Rc::new(Cell::new(false));
     let mut events = None;
@@ -452,34 +518,34 @@ pub(super) async fn settled(tx: &web_sys::IdbTransaction) -> Result<(), JsValue>
     let mut cancellation = None;
     let promise = js_sys::Promise::new(&mut |resolve, reject| {
         cancellation = Some(CallerPromise(reject.clone()));
-        let done = finished.clone();
+        let done = Rc::clone(&finished);
         let complete = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
             done.set(true);
             if resolve.call0(&JsValue::NULL).is_err() {
                 super::browser_warning("Browser callback unavailable");
-            };
+            }
         });
-        let done = finished.clone();
+        let aborted = Rc::clone(&finished);
         let failure = reject.clone();
         let abort = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
-            done.set(true);
+            aborted.set(true);
             if failure
                 .call1(&JsValue::NULL, &"Browser storage transaction aborted".into())
                 .is_err()
             {
                 super::browser_warning("Browser callback unavailable");
-            };
+            }
         });
         tx.set_oncomplete(Some(complete.as_ref().unchecked_ref()));
         tx.set_onabort(Some(abort.as_ref().unchecked_ref()));
         events = Some(TransactionEvents {
             tx: tx.clone(),
-            finished: finished.clone(),
+            finished: Rc::clone(&finished),
             _complete: complete,
             _abort: abort,
         });
         let transaction = tx.clone();
-        let failure = reject.clone();
+        let reject_deadline = reject;
         deadline = Some(Deadline::new(DEADLINE_MS, move || {
             // A committing transaction cannot be aborted. Never acknowledge it
             // from a deadline: report an unknown outcome and let IDB serialize
@@ -489,56 +555,111 @@ pub(super) async fn settled(tx: &web_sys::IdbTransaction) -> Result<(), JsValue>
             } else {
                 "Browser storage commit outcome is unknown; reload before replacing stored work"
             };
-            if failure.call1(&JsValue::NULL, &message.into()).is_err() {
+            if reject_deadline.call1(&JsValue::NULL, &message.into()).is_err() {
                 super::browser_warning("Browser callback unavailable");
-            };
+            }
         }));
     });
-    let promise = JsFuture::from(promise);
+    let settlement = JsFuture::from(promise);
     let _cancellation = cancellation;
     let _events = events;
     let _deadline = deadline.ok_or(JsValue::NULL)??;
-    promise.await.map(|_| ())
+    settlement.await.map(|_| ())
 }
 
 #[cfg(feature = "browser-tests")]
-/// Returns success after blocked-upgrade, cancellation/listener-release and rollback
-/// regressions; JS failures return errors and setup assumptions may panic. Destructively
-/// resets the current origin's Studio database; use only an isolated browser test origin.
+/// A pending `IndexedDB` operation must not wake its owner before the first event turn.
+struct CancelWake {
+    /// Set on any wake during the initial synchronous poll.
+    notified: AtomicBool,
+}
+
+#[cfg(feature = "browser-tests")]
+impl Wake for CancelWake {
+    /// Record a wake without scheduling another poll of the cancellation fixture.
+    fn wake(self: Arc<Self>) { self.notified.store(true, Ordering::Relaxed); }
+}
+
+#[cfg(feature = "browser-tests")]
+/// Poll `future` once, drop it pending and return a weak witness for retained waiters.
+///
+/// # Errors
+/// Reject completion or a wake before the browser can dispatch a native event.
+fn cancel_pending<Operation>(future: Operation) -> Result<Weak<CancelWake>, JsValue>
+where
+    Operation: Future,
+{
+    use core::task::{Context, Waker};
+
+    let owner = Arc::new(CancelWake {
+        notified: AtomicBool::new(false),
+    });
+    let released = Arc::downgrade(&owner);
+    let waker = Waker::from(Arc::clone(&owner));
+    let mut context = Context::from_waker(&waker);
+    let mut pending = Box::pin(future);
+    if pending.as_mut().poll(&mut context).is_ready() {
+        return Err("storage wait completed before event dispatch".into());
+    }
+    if owner.notified.load(Ordering::Relaxed) {
+        return Err("storage waiter woke before event dispatch".into());
+    }
+    drop(pending);
+    Ok(released)
+}
+
+#[cfg(feature = "browser-tests")]
+/// Returns success after blocked-upgrade, cancellation/listener-release and rollback regressions; JS and
+/// setup failures return errors.
+///
+/// Destructively resets the current origin's Studio database; use only an isolated browser test origin.
+///
+/// # Errors
+/// Return browser errors or a failed upgrade, cancellation or rollback check.
+// CLIPPY-LOCAL W008 — The rollback fixture holds a live IndexedDB connection across timer yields.
+#[expect(
+    clippy::future_not_send,
+    reason = "The rollback fixture holds a live IndexedDB connection across timer yields"
+)]
 pub(super) async fn browser_cases() -> Result<(), JsValue> {
     use super::browser_tests::{tick, until};
-    let factory = web_sys::window().unwrap().indexed_db()?.unwrap();
+    let factory = web_sys::window()
+        .ok_or("Missing test window")?
+        .indexed_db()?
+        .ok_or("IndexedDB unavailable")?;
     if !request(factory.delete_database(DATABASE)?.unchecked_ref())
         .await?
         .is_undefined()
     {
         return Err("Unexpected browser completion payload".into());
-    };
+    }
     let old = factory.open_with_u32(DATABASE, 1)?;
     let blocker = request(old.unchecked_ref()).await?.dyn_into::<web_sys::IdbDatabase>()?;
     let outcome = Rc::new(RefCell::new(None));
-    let result = outcome.clone();
+    let result = Rc::clone(&outcome);
     wasm_bindgen_futures::spawn_local(async move {
         *result.borrow_mut() = Some(database().await);
     });
-    for _ in 0..50 {
+    for _ in 0_i32..50_i32 {
         if outcome.borrow().is_some() {
             break;
         }
-        tick().await;
+        tick().await?;
     }
     let failed_promptly = outcome.borrow().as_ref().is_some_and(Result::is_err);
     blocker.close();
-    until(|| outcome.borrow().is_some()).await;
+    until(|| outcome.borrow().is_some()).await?;
     if let Some(Ok(db)) = outcome.borrow_mut().take() {
         db.close();
     }
     if !failed_promptly {
         return Err("blocked database open never reported a recoverable failure".into());
     }
-    tick().await;
-    let old = factory.open_with_u32(DATABASE, 1)?;
-    let unchanged = request(old.unchecked_ref()).await?.dyn_into::<web_sys::IdbDatabase>()?;
+    tick().await?;
+    let reopened = factory.open_with_u32(DATABASE, 1)?;
+    let unchanged = request(reopened.unchecked_ref())
+        .await?
+        .dyn_into::<web_sys::IdbDatabase>()?;
     unchanged.close();
     let repaired = database().await?;
     for store in [PROJECTS, ORIGINALS, PINS] {
@@ -549,38 +670,18 @@ pub(super) async fn browser_cases() -> Result<(), JsValue> {
     // Drop suspended futures before IDB dispatches their completion events.
     // The callback properties must detach synchronously and an unacknowledged
     // write must roll back, so a later task cannot publish it.
-    /// Owned no-op wake target; Weak references detect leaked Promise waiter state.
-    struct CancelWake;
-    impl std::task::Wake for CancelWake {
-        /// Consumes the owning wake notification without scheduling test work.
-        fn wake(self: std::sync::Arc<Self>) {}
-    }
-    /// Polls `future` once and drops it pending, returning a weak wake-owner witness;
-    /// errors if it completed before native event dispatch.
-    fn cancel_pending(future: impl Future) -> Result<std::sync::Weak<CancelWake>, JsValue> {
-        let owner = std::sync::Arc::new(CancelWake);
-        let released = std::sync::Arc::downgrade(&owner);
-        let waker = std::task::Waker::from(owner);
-        let mut context = std::task::Context::from_waker(&waker);
-        let mut pending = Box::pin(future);
-        if !pending.as_mut().poll(&mut context).is_pending() {
-            return Err("storage wait completed before event dispatch".into());
-        }
-        drop(pending);
-        Ok(released)
-    }
-    tick().await;
+    tick().await?;
     let released_open = cancel_pending(database())?;
-    tick().await;
+    tick().await?;
     let open_retained = released_open.upgrade().is_some();
-    until(|| !OPEN_PENDING.with(Cell::get)).await;
+    until(|| !OPEN_PENDING.with(Cell::get)).await?;
     let read_tx = repaired.transaction_with_str(PROJECTS)?;
     let read = read_tx.object_store(PROJECTS)?.get(&"cancelled".into())?;
     let released_read = cancel_pending(request(&read))?;
     if read.onsuccess().is_some() || read.onerror().is_some() {
         return Err("cancelled read retained callbacks".into());
     }
-    tick().await;
+    tick().await?;
     let read_retained = released_read.upgrade().is_some();
     let tx = repaired.transaction_with_str_and_mode(PROJECTS, web_sys::IdbTransactionMode::Readwrite)?;
     drop(
@@ -591,7 +692,7 @@ pub(super) async fn browser_cases() -> Result<(), JsValue> {
     if tx.oncomplete().is_some() || tx.onabort().is_some() {
         return Err("cancelled transaction retained callbacks".into());
     }
-    tick().await;
+    tick().await?;
     let write_retained = released_write.upgrade().is_some();
     if open_retained || read_retained || write_retained {
         return Err(format!(
@@ -599,8 +700,8 @@ pub(super) async fn browser_cases() -> Result<(), JsValue> {
         )
         .into());
     }
-    let read_tx = repaired.transaction_with_str(PROJECTS)?;
-    if !request(&read_tx.object_store(PROJECTS)?.get(&"cancelled".into())?)
+    let rollback_tx = repaired.transaction_with_str(PROJECTS)?;
+    if !request(&rollback_tx.object_store(PROJECTS)?.get(&"cancelled".into())?)
         .await?
         .is_undefined()
     {

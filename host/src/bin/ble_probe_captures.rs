@@ -330,8 +330,6 @@ mod tests {
                 product: Some(USB_PRODUCT.into()),
                 serial_number: None,
                 manufacturer: None,
-                location: None,
-                interface: None,
             }),
         };
         for ports in [

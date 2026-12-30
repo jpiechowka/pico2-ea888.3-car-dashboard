@@ -12,28 +12,28 @@ pub(crate) use self::hardware::RgbLed;
 
 #[cfg(target_arch = "arm")]
 /// ARM-only PWM ownership; host callers can exercise the shared compare calculation.
-mod hardware {
+pub mod hardware {
     use embassy_rp::Peri;
     use embassy_rp::peripherals::{PIN_26, PIN_27, PIN_28, PWM_SLICE5, PWM_SLICE6};
     use embassy_rp::pwm::{Config, Pwm};
 
-    use super::*;
+    use super::{LedDuty, compares};
 
     /// Kept in Core0's dashboard future for the application lifetime. Off never
     /// disables/drops a slice (Drop reconnects pads with pull-down).
-    pub(crate) struct RgbLed<'d> {
+    pub(crate) struct RgbLed<'pins> {
         /// Slice5 A/B outputs for active-low GP26 red and GP27 green.
-        red_green: Pwm<'d>,
+        red_green: Pwm<'pins>,
         /// Slice6 A output for active-low GP28 blue.
-        blue: Pwm<'d>,
+        blue: Pwm<'pins>,
         /// Last applied red/green/blue compares, suppressing redundant reconfiguration.
         applied: [u16; 3],
     }
-    /// Returns enabled, inverted PWM with TOP 9999 and divider 1; `a` and `b`
+    /// Returns enabled, inverted PWM with TOP 9999 and divider 1. `compare_a` and `compare_b`
     /// are already-clamped light-duty compares supplied by this module.
     fn config(
-        a: u16,
-        b: u16,
+        compare_a: u16,
+        compare_b: u16,
     ) -> Config {
         let mut config = Config::default();
         config.top = 9999;
@@ -42,20 +42,20 @@ mod hardware {
         config.invert_b = true;
         config.phase_correct = false;
         config.enable = true;
-        config.compare_a = a;
-        config.compare_b = b;
+        config.compare_a = compare_a;
+        config.compare_b = compare_b;
         config
     }
-    impl<'d> RgbLed<'d> {
+    impl<'pins> RgbLed<'pins> {
         /// Consumes `slice5` with `red`/`green` pins and `slice6` with `blue`.
         /// Returns an all-off owner; pin mux release follows inverted zero-duty
         /// configuration in the locked HAL. Keep it alive even while LEDs are off.
         pub(crate) fn new(
-            slice5: Peri<'d, PWM_SLICE5>,
-            red: Peri<'d, PIN_26>,
-            green: Peri<'d, PIN_27>,
-            slice6: Peri<'d, PWM_SLICE6>,
-            blue: Peri<'d, PIN_28>,
+            slice5: Peri<'pins, PWM_SLICE5>,
+            red: Peri<'pins, PIN_26>,
+            green: Peri<'pins, PIN_27>,
+            slice6: Peri<'pins, PWM_SLICE6>,
+            blue: Peri<'pins, PIN_28>,
         ) -> Self {
             // Locked HAL configures zero compares + inversion before function4
             // and RP235x pad isolation release. Both constructors receive zero light-duty compares.

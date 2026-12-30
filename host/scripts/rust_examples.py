@@ -36,6 +36,13 @@ COMMIT = "087137af9877bea8fb2762d1d50d3930e220acb5"
 ARM = "thumbv8m.main-none-eabihf"
 MAX_BYTES = 64 * 1024 * 1024
 Record = dict[str, object]
+# The Cargo group also enables the retired duplicate-version check.
+CARGO_CHECKS = (
+    "cargo_common_metadata",
+    "negative_feature_names",
+    "redundant_feature_names",
+    "wildcard_dependencies",
+)
 # Keep each gate next to its lint. The pinned compiler diagnoses unused
 # features if the corresponding deny is absent from the actual invocation.
 GATES = {
@@ -1055,7 +1062,7 @@ def artifacts(events: Sequence[Record], package: Record, selected: Record) -> Re
 
 
 def lint_args(package: Record, workspace: Path) -> list[str]:
-    """Carry inherited policy and all four Clippy groups into extracted examples."""
+    """Carry inherited policy and the reviewed Clippy selection into extracted examples."""
     manifest = Path(string_value(package["manifest_path"], "missing package manifest"))
     lints = tomllib.loads(manifest.read_text(encoding="utf-8")).get("lints", {})
     if lints.get("workspace"):
@@ -1067,7 +1074,7 @@ def lint_args(package: Record, workspace: Path) -> list[str]:
         "-Dclippy::all",
         "-Dclippy::default",
         "-Dclippy::pedantic",
-        "-Dclippy::cargo",
+        *(f"-Dclippy::{key}" for key in CARGO_CHECKS),
         "-Dclippy::nursery",
     }
     flags.update("-D" + lint for group in GATES.values() for lint in group)
@@ -1513,28 +1520,44 @@ def compare(prior: Record, current: Record) -> list[str]:
     return [f"reduced coverage for {' '.join(key)} by {n}" for key, n in sorted(losses.items())]
 
 
+def verified_snippets(path: Path) -> set[tuple[str, str, str]]:
+    """Extract only actually exercised examples with checked code and display identities."""
+    document = object_fields(json.loads(read_bounded(path)), "invalid coverage report")
+    if document["pin"] != PIN or document["errors"] or document.get("edition") != "2024":
+        raise ValueError(f"{path}: incomplete or mismatched example report")
+    matched: set[tuple[str, str, str]] = set()
+    for case in array_items(document["tests"], "missing test report"):
+        test = object_fields(case, "invalid test receipt")
+        if (
+            test["clippy"] is True
+            and test["discovered"] is True
+            and test["result"] in {"executed", "compile_fail"}
+        ):
+            matched.add(
+                (
+                    string_value(test["compiled_sha256"], "missing compiled hash"),
+                    string_value(test["displayed_sha256"], "missing display hash"),
+                    string_value(test["info"], "missing fence info"),
+                )
+            )
+    return matched
+
+
 def markdown(tools: Tools, reports: Path, report: Record, errors: list[str]) -> None:
     """Require external Rust to share exact source with a successful checked example."""
     matched: set[tuple[str, str, str]] = set()
     for path in sorted(reports.glob("*.json")):
-        document = object_fields(json.loads(read_bounded(path)), "invalid coverage report")
-        if document["pin"] != PIN or document["errors"] or document.get("edition") != "2024":
-            errors.append(f"{path}: incomplete or mismatched example report")
-            continue
-        for case in array_items(document["tests"], "missing test report"):
-            test = object_fields(case, "invalid test receipt")
-            if (
-                test["clippy"] is True
-                and test["discovered"] is True
-                and test["result"] in {"executed", "compile_fail"}
-            ):
-                matched.add(
-                    (
-                        string_value(test["compiled_sha256"], "missing compiled hash"),
-                        string_value(test["displayed_sha256"], "missing display hash"),
-                        string_value(test["info"], "missing fence info"),
-                    )
-                )
+        try:
+            matched.update(verified_snippets(path))
+        except ValueError as exc:
+            errors.append(str(exc))
+    check_markdown(tools, matched, report, errors)
+
+
+def check_markdown(
+    tools: Tools, matched: set[tuple[str, str, str]], report: Record, errors: list[str]
+) -> None:
+    """Apply identical Markdown validation to serial or merged release evidence."""
     if not matched:
         errors.append("no successful example receipts available for Markdown")
     files = tools.run(

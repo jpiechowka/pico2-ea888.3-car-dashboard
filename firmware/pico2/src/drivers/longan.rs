@@ -4,10 +4,10 @@ use core::task::{Context, Poll};
 
 use dashboard_pico2::config::vehicle::{BAUD, RX_BYTES, TX_BYTES};
 use dashboard_pico2::diagnostics::service::{IoError, Port};
-use embassy_rp::Peri;
 use embassy_rp::peripherals::{PIN_0, PIN_1, UART0};
 use embassy_rp::uart::{BufferedInterruptHandler, BufferedUart, Config, Error};
-use embedded_io_async::{Read, Write};
+use embassy_rp::{Peri, pac};
+use embedded_io_async::{Read as _, Write as _};
 use static_cell::ConstStaticCell;
 
 embassy_rp::bind_interrupts!(
@@ -39,8 +39,11 @@ pub(crate) struct HardwarePort(
 impl HardwarePort {
     /// Consumes `resources` on core1 and returns an 8N1 port at configured BAUD
     /// without inversion or flow control. Panics on another core or repeated ring take.
+    ///
+    /// # Panics
+    /// Only core1 may claim the one-time buffered UART storage.
     pub(crate) fn new(resources: Resources) -> Self {
-        assert_eq!(embassy_rp::pac::SIO.cpuid().read(), 1, "UART must initialize on core1");
+        assert_eq!(pac::SIO.cpuid().read(), 1, "UART must initialize on core1");
         let mut config = Config::default();
         config.baudrate = BAUD; // 8N1, no inversion or RTS/CTS
         Self(BufferedUart::new(
@@ -56,7 +59,7 @@ impl HardwarePort {
 }
 
 /// Returns the matching receive fault for `error`; unclassified HAL errors map to Other.
-fn error(error: Error) -> IoError {
+const fn error(error: Error) -> IoError {
     match error {
         Error::Overrun => IoError::Overrun,
         Error::Framing => IoError::Framing,
@@ -77,7 +80,7 @@ impl Port for HardwarePort {
         // Source-reviewed HAL: Pending has copied zero bytes; cancellation
         // retains only its task waker, never this local slice. Generic IO traits
         // alone do not guarantee this property. Never use read_exact/write_all.
-        pin!(self.0.read(bytes)).poll(cx).map(|r| r.map_err(error))
+        pin!(self.0.read(bytes)).poll(cx).map(|result| result.map_err(error))
     }
 
     /// Polls with `cx` to queue a prefix of `bytes`; returns accepted length or
@@ -87,7 +90,7 @@ impl Port for HardwarePort {
         cx: &mut Context<'_>,
         bytes: &[u8],
     ) -> Poll<Result<usize, IoError>> {
-        pin!(self.0.write(bytes)).poll(cx).map(|r| r.map_err(error))
+        pin!(self.0.write(bytes)).poll(cx).map(|result| result.map_err(error))
     }
 
     /// Polls with `cx` until the software TX ring, hardware FIFO and shifter drain.
@@ -96,7 +99,7 @@ impl Port for HardwarePort {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Poll<Result<(), IoError>> {
-        pin!(self.0.flush()).poll(cx).map(|r| r.map_err(error))
+        pin!(self.0.flush()).poll(cx).map(|result| result.map_err(error))
     }
 
     /// Returns the live UART BUSY flag, independent of software ring occupancy.

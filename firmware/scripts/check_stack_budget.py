@@ -377,9 +377,165 @@ _REVIEWED_OWNERS = {
 
 _PUBLISH = "5tasks11acquisition16publish_snapshot"
 _BLE_TASK = "5pico25tasks3ble17___radio_task_task"
+_BLE_OWNER_TASK = "5pico25tasks3ble5owner17___radio_task_task"
+_BLE_TASKS = (_BLE_TASK, _BLE_OWNER_TASK)
 _LONGAN_PORT = "5pico27drivers6longan12HardwarePort"
 _BATCH = "12target_bench5batch"
 _PRIMITIVE_TAG = re.compile(r"4core3fmtR[bhtu]NtB6_5Debug3fmt")
+
+
+# The split dashboard emits two async children and moves both core1 launch
+# frames out of the dashboard task's mangled namespace. Bind the complete
+# reviewed families before counting their frames on their respective cores.
+_OWNER_TASK = "5pico25owner21___dashboard_task_task36___dashboard_task_task_inner_function0"
+_RUNTIME = "5pico27runtime"
+_STARTUP_HEADER = "_RNvMNtCs_16dashboard_config13startup_assetNtB2_5Asset6header"
+_OWNER_INDICATORS = (
+    "5pico25owner",
+    "5pico24boot21_____embassy_main_task",
+    "5pico25tasks11acquisition5owner",
+    _RUNTIME,
+    _BLE_OWNER_TASK,
+)
+_STORE = "_RINvMNtNtCs_16embassy_executor3raw4utilINtB3_10UninitCellNCNvNvNt"
+_POLL = "_RNvMs1_NtCs_16embassy_executor3rawINtB5_11TaskStorageNCNvNvNt"
+_DASHBOARD_BODY = "_RNCNvNvNtCs_" + _OWNER_TASK + "B7_"
+
+
+def _split_dashboard(functions: FunctionTable) -> bool:
+    """Recognize the new owner independently of any one task or helper."""
+    return any(token in name for name in functions for token in _OWNER_INDICATORS)
+
+
+def _reviewed_frames(
+    functions: FunctionTable,
+    sizes: FrameSizes,
+    selected: list[str],
+    expected: Mapping[str, tuple[int, int] | None],
+) -> dict[str, int]:
+    """Bind each normalized body to one concrete crate, Thumb entry and stack record."""
+    actual: dict[str, int] = {}
+    ranges = []
+    for symbol in selected:
+        normalized = re.sub(r"Cs[A-Za-z0-9]+_", "Cs_", symbol)
+        require(
+            "Cs_" not in symbol and normalized in expected and normalized not in actual,
+            "unreviewed or duplicate owner boundary: " + symbol,
+        )
+        entry, length, _ = functions[symbol]
+        address = entry & ~1
+        frame = sizes.get(address)
+        if not (
+            type(entry) is int
+            and type(length) is int
+            and type(frame) is int
+            and 0 <= frame <= 0xFFFFFFFF
+            and address > 0
+            and entry & 1
+            and length > 0
+            and length % 2 == 0
+            and (expected[normalized] is None or (length, frame) == expected[normalized])
+        ):
+            raise AssertionError("changed owner boundary: " + symbol)
+        ranges.append((address, address + length))
+        actual[normalized] = frame
+    require(actual.keys() == expected.keys(), "missing owner boundaries")
+    end = 0
+    for start, stop in sorted(ranges):
+        require(start >= end, "overlapping owner boundaries")
+        end = stop
+    return actual
+
+
+def _owner_frames(functions: FunctionTable, sizes: FrameSizes, backend: str) -> tuple[int, int]:
+    """Return additional dashboard and core1 bytes, preserving both child allowances."""
+    runtime = "_RNCNvMs1_NtCs_5pico27runtimeNtB7_7Runtime"
+    launch = "Cs_5pico27runtime18launch_acquisition0"
+    start = "_RINvNvNtCs_10embassy_rp9multicore11spawn_core113core1_startupNCNvNt"
+    dashboard = {
+        runtime + "8complete0B9_": (2940, 656),
+        runtime + "9draw_page0B9_": (25578 if backend == "ble-obd" else 25598, 2744),
+    }
+    wired = backend == "longan-rx12"
+    core1 = {
+        "_RNCNvNt" + launch + "B5_": (18, 8) if wired else (30, 24),
+        start + launch + "EB1e_": (142, 24 if wired else 40),
+    }
+    # The task body varies with compile-time options. Its live stack size is
+    # always charged by task_frames, including the separate TaskStorage poll.
+    body = [n for n in functions if re.sub(r"Cs[A-Za-z0-9]+_", "Cs_", n) == _DASHBOARD_BODY]
+    require(len(body) == 1, "missing or ambiguous owner dashboard task")
+    entry, _, _ = functions[body[0]]
+    frame = sizes.get(entry & ~1)
+    if type(frame) is not int or frame <= 0 or frame % 8:
+        raise AssertionError("invalid owner dashboard stack metadata")
+    task: dict[str, tuple[int, int] | None] = {
+        _DASHBOARD_BODY: None,
+        _POLL + "Cs_" + _OWNER_TASK + "E4pollB18_": (34, 16),
+        _STORE + "Cs_" + _OWNER_TASK + "E14write_in_placeNCNvB1a_14dashboard_task0EB1c_": (38, 0),
+    }
+    selected = [n for n in functions if _RUNTIME in n or "dashboard_task_task" in n]
+    for crate in ("5pico2", "16embassy_executor", "10embassy_rp"):
+        owners = {
+            match[0] for n in functions for match in re.finditer(r"Cs[A-Za-z0-9]+_" + crate, n)
+        }
+        require(len(owners) == 1, "ambiguous dashboard owner crate: " + crate)
+    actual = _reviewed_frames(functions, sizes, selected, dashboard | core1 | task)
+    return sum(actual[n] for n in dashboard), sum(actual[n] for n in core1)
+
+
+def _owner_startup_header(image: InspectableImage, sizes: FrameSizes, config: str) -> bool:
+    """Bind the outlined leaf to the linked custom asset, never an ordinary build."""
+    assets = [row for row in image.symbol_entries if row[0] == "DASHBOARD_STARTUP_ASSET"]
+    require(len(assets) == 1, "missing or ambiguous owner startup asset")
+    _, address, length, info, section_index = assets[0]
+    require(
+        info == 17 and 0 < section_index < len(image.sections),
+        "invalid owner startup asset symbol",
+    )
+    section = image.sections[section_index]
+    require(
+        section == image.named.get(".startup_asset")
+        and section[1:4] == (1, 0x200002, address)
+        and section[5] == length
+        and section[4] + length <= len(image.data),
+        "invalid owner startup asset mapping",
+    )
+    start = section[4] + address - section[3]
+    payload = image.data[start : start + length]
+    if length == 1:
+        require(payload == b"\0", "invalid empty owner startup asset")
+        return False
+
+    # This reviewed 1012-byte EASSET fixture is followed by the sentinel.
+    # Its leaf materializes the asset address with Thumb MOVW/MOVT, writes
+    # the slice and success tag, then returns directly without a stack frame.
+    name = _STARTUP_HEADER.replace("Cs_16dashboard_config", config)
+    require(
+        length == 1013
+        and hashlib.sha256(payload).hexdigest()
+        == "8778a2a59ce3bfd9959d1f62b5e534a4dc4a6ddd2d43e0b9d604ab006d4852b6"
+        and name in image.functions,
+        "unreviewed or missing owner startup header",
+    )
+    entry, width, _ = image.functions[name]
+
+    def move(opcode: int, value: int) -> bytes:
+        return struct.pack(
+            "<HH",
+            opcode | ((value >> 12) & 15) | ((value >> 1) & 0x400),
+            0x100 | ((value & 0x700) << 4) | (value & 0xFF),
+        )
+
+    require(
+        (width, sizes.get(entry & ~1)) == (22, 0)
+        and image.function_bytes(name)
+        == move(0xF240, address)
+        + move(0xF2C0, address >> 16)
+        + bytes.fromhex("4ff47d72c0e90012002101727047"),
+        "changed owner startup header",
+    )
+    return True
 
 
 def _check_configuration_text(elf: InspectableImage) -> None:
@@ -411,6 +567,7 @@ def _check_configuration_text(elf: InspectableImage) -> None:
     )
     # Include other function extents in the sweep to detect aliases and
     # partial overlaps, without requiring disjoint unrelated runtime aliases.
+    split = _split_dashboard(elf.functions)
     end = selected_end = 0
     for name, (entry, size, index) in sorted(elf.functions.items(), key=lambda item: item[1][0]):
         start = entry & ~1
@@ -418,7 +575,10 @@ def _check_configuration_text(elf: InspectableImage) -> None:
         if (
             _BATCH in name
             or "10microbench8workload" in name
-            or _BLE_TASK in name
+            or any(task in name for task in _BLE_TASKS)
+            or any(indicator in name for indicator in _OWNER_INDICATORS)
+            or "12HardwarePort" in name
+            or ("12embassy_sync" in name and split)
             or _LONGAN_PORT in name
             or _STATE_SNAPSHOT in name
             or "5pico2" + _PUBLISH in name
@@ -440,9 +600,16 @@ def _check_configuration_text(elf: InspectableImage) -> None:
         end = max(end, start + size)
 
 
+def _ble_owner(functions: FunctionTable) -> str | None:
+    """Identify one old or single-task module spelling, never a mixture."""
+    found = {marker for marker in _BLE_TASKS if any(marker in name for name in functions)}
+    require(len(found) <= 1, "mixed BLE task ownership")
+    return next(iter(found), None)
+
+
 def _configuration_backend(functions: FunctionTable) -> str:
     """Distinguish linked transports independently of the optional Debug adapters."""
-    ble = any(_BLE_TASK in name for name in functions)
+    ble = _ble_owner(functions) is not None
     longan = any(_LONGAN_PORT in name for name in functions)
     require(not (ble and longan), "mixed dashboard transport markers")
     return "ble-obd" if ble else "longan-rx12" if longan else "local"
@@ -568,6 +735,8 @@ _JOIN_POLL = "00E0NCNvB4e_4host0ENtNtNtCs_4core6future6future6Future4pollB4i_"
 RadioFrames: TypeAlias = tuple[tuple[int, int], tuple[int, int]]
 _FILTERED_RADIO = ((15428, 3488), (14452, 880))
 _DEBUG_RADIO = ((15812, 3480), (14796, 928))
+_OWNER_DEBUG_RADIO = ((16464, 3496), (14796, 928))
+_OWNER_FILTERED_RADIO = ((16364, 3496), (14452, 880))
 # Each row also binds the two frame telemetry slots, or their absence.
 # Tracing off removes the info record before the warning group and the
 # error after it. The benchmark contributes its own independent records.
@@ -632,6 +801,76 @@ _TRACE_PREFIXES = (
 )
 
 
+# Keep the owner-module expansion separate from all archived emitters.
+_OWNER_TRACE_IDS: dict[bool, tuple[tuple[str, str], ...]] = {
+    False: (("10386803724127510863", "10012134528989247119"),),
+    True: (("18250425644482095743", "16890353987558132625"),),
+}
+# The stock and 280/70 radio traces retained different u8 emitters.
+# Local clock variants also moved all four adapters together to dashboard_config.
+# After the bitflags 2.13.3 update, traced ordinary BLE emitted drdd, the
+# benchmark prpp and traced wired pppp. All placements still require the
+# matching crates, widths, frames and report slots independently.
+_OWNER_PLACEMENTS = {
+    ("local", False, False): ("pppp", "dddd"),
+    ("local", False, True): ("pppp", "dddd"),
+    ("longan-rx12", False, False): ("pppp",),
+    ("longan-rx12", False, True): ("dddd", "pppp"),
+    ("ble-obd", False, False): ("pppp",),
+    ("ble-obd", False, True): ("prpp", "pppp", "drdd"),
+    ("ble-obd", True, True): ("pppp", "prpp"),
+}
+
+
+_OWNER_REPORTS = {
+    # (section length, ordered dashboard reports starting at slot four).
+    ("local", False): (17, ()),
+    ("longan-rx12", False): (23, ()),
+    ("local", True): (
+        20,
+        (
+            (_TRACE_PREFIXES[0], "11862103497780467113"),
+            (_TRACE_PREFIXES[1], "1760726815946113460"),
+        ),
+    ),
+    ("longan-rx12", True): (
+        28,
+        (
+            (_TRACE_PREFIXES[0], "14449491467741692754"),
+            (_TRACE_PREFIXES[0], "9318206599648348695"),
+            (
+                '{"package":"dashboard-pico2","tag":"defmt_error","data":"Diagnostic telemetry encoding failed",',
+                "13956385749444097022",
+            ),
+            (_TRACE_PREFIXES[1], "8004848170569098329"),
+        ),
+    ),
+}
+
+
+def _owner_reports(image: InspectableImage, backend: str, traced: bool) -> None:
+    """Bind the non-radio owner to its exact report set, including Longan diagnostics."""
+    index, base, length = _report_section(image)
+    expected_length, records = _OWNER_REPORTS[backend, traced]
+    require(base == 0 and length == expected_length, "unexpected owner report section")
+    expected = [
+        (prefix + '"disambiguator":"' + token + '","crate_name":"pico2"}', slot, 1, 17, index)
+        for slot, (prefix, token) in enumerate(records, 4)
+    ]
+    linked = [
+        row
+        for row in image.symbol_entries
+        if row[0].startswith('{"package":"dashboard-pico2"')
+        or "telemetry encoding failed" in row[0]
+        or (
+            row[4] == index
+            and row[2]
+            and any(row[1] <= slot < row[1] + row[2] for _, slot, _, _, _ in expected)
+        )
+    ]
+    require(sorted(linked) == sorted(expected), "unreviewed or overlapping owner reports")
+
+
 def _check_frame_reports(
     elf: InspectableImage, index: int, benchmark: bool, positions: tuple[int, ...]
 ) -> None:
@@ -644,6 +883,7 @@ def _check_frame_reports(
     require(len(records) == len(positions), "unexpected frame telemetry report count")
     if not positions:
         return
+    pairs = _OWNER_TRACE_IDS if _ble_owner(elf.functions) == _BLE_OWNER_TASK else _TRACE_IDS
     names = []
     for (name, value, width, info, section), expected in zip(
         sorted(records, key=lambda row: row[1]), positions, strict=True
@@ -660,7 +900,7 @@ def _check_frame_reports(
                 prefix + '"disambiguator":"' + token + '","crate_name":"pico2"}'
                 for prefix, token in zip(_TRACE_PREFIXES, pair, strict=True)
             ]
-            for pair in _TRACE_IDS[benchmark]
+            for pair in pairs[benchmark]
         ),
         "unreviewed frame telemetry symbols",
     )
@@ -713,6 +953,11 @@ def _radio_log_identity(elf: InspectableImage, *, frame_trace: bool) -> RadioFra
     layout, positions = result
     require(bool(positions) == frame_trace, "frame trace does not match linked radio logs")
     _check_frame_reports(elf, index, benchmark, positions)
+    if _ble_owner(elf.functions) == _BLE_OWNER_TASK:
+        if layout == _FILTERED_RADIO and frame_trace:
+            return _OWNER_FILTERED_RADIO
+        require(layout == _DEBUG_RADIO, "unreviewed split radio logging layout")
+        return _OWNER_DEBUG_RADIO
     return layout
 
 
@@ -733,6 +978,129 @@ _LONGAN_MARKERS = {
 }
 
 
+# The owner module changes both the Rust v0 back-references and the
+# generated poll bodies. These are a separate family, not interchangeable
+# substitutions in a legacy link.
+_OWNER_RADIO = "NtNtCs_" + _BLE_OWNER_TASK + "32___radio_task_task_inner_function0"
+_OWNER_JOIN = (
+    "_RNvXs5_NtCs_15embassy_futures4joinINtB5_4JoinNCINvMs0_NtCs_5cyw436runner"
+    "INtB11_6RunnerINtNtB13_3spi6SpiBusNtNtCs_10embassy_rp4gpio6OutputINtCs_9cyw43_pio"
+    "6PioSpiNtNtB26_11peripherals4PIO0Kj0_EEE17run_with_boundaryNCNCNvNvNt"
+    + _OWNER_RADIO
+    + "0E0NCNvB4g_4host0ENtNtNtCs_4core6future6future6Future4pollB4k_"
+)
+_OWNER_RX = (
+    "_RNCINvMs7_NtCs_12trouble_host4hostINtB8_8RxRunnerINtNtCs_6bt_hci10controller"
+    "18ExternalControllerNtNtCs_5cyw439bluetooth8BtDriverKj5_EINtNtBa_11packet_pool"
+    "16StaticPacketPoolNtNtNtCs_12embassy_sync14blocking_mutex3raw23CriticalSectionRawMutex"
+    "Kjfb_Kj8_EE9run_innerNtB8_12DummyHandlerE0Cs_5pico2"
+)
+_OWNER_OUTPUT = (
+    "_RNvMNtCs_15embassy_futures4joinINtB2_9MaybeDoneNCINvMs0_NtCs_5cyw436runner"
+    "INtB13_6RunnerINtNtB15_3spi6SpiBusNtNtCs_10embassy_rp4gpio6OutputINtCs_9cyw43_pio"
+    "6PioSpiNtNtB28_11peripherals4PIO0Kj0_EEE17run_with_boundaryNCNCNvNvNt"
+    + _OWNER_RADIO
+    + "0E0E11take_outputB4m_"
+)
+
+
+# With owner modules, the vendored radio uses embassy-sync 0.8 while
+# dashboard watches use 0.9. Never accept two arbitrary crates or mix their
+# generic instantiations. Hash each complete sorted (symbol, width, frame)
+# inventory independently, with only Rust v0 crate disambiguators normalized.
+_SYNC_CRATE = re.compile(r"Cs[A-Za-z0-9]{1,11}_12embassy_sync")
+_SYNC_RADIO: dict[RadioFrames, str] = {
+    _OWNER_DEBUG_RADIO: "647627b99ecdf6f25bd870d9350f36f96d885f7266f624061648b6c4b1d4771a",
+    _OWNER_FILTERED_RADIO: "18973872db650c14a2d8356ffffb69cbb960dc48fb6bc0ddd11c9872f987b93c",
+}
+_SYNC_DASHBOARD = {
+    False: "51ce6acca142a435e9e846f8dd5dd893f4c4a26fb13e720be60573282fe89a1b",
+    True: "e03a94212cff5ea731d9591c340b8310e5292a661e412b4dcc0ab95c1933b3f7",
+}
+
+
+def _sync_families(functions: FunctionTable, sizes: FrameSizes) -> tuple[str, str]:
+    """Return radio and dashboard identities, requiring two separate owners."""
+    groups: dict[str, list[tuple[str, int, int]]] = {}
+    runner: set[str] = set()
+    watch: set[str] = set()
+    for symbol, (entry, length, _) in functions.items():
+        if "12embassy_sync" not in symbol:
+            continue
+        identifiers = _SYNC_CRATE.findall(symbol)
+        frame = sizes.get(entry & ~1)
+        if not (
+            len(identifiers) == symbol.count("12embassy_sync") == 1
+            and symbol.isascii()
+            and symbol.isprintable()
+            and "Cs_" not in symbol
+            and entry > 1
+            and entry & 1
+            and length > 0
+            and length % 2 == 0
+            and type(frame) is int
+            and 0 <= frame <= 0xFFFFFFFF
+        ):
+            raise AssertionError("invalid owner sync boundary")
+        owner = identifiers[0]
+        if "8RxRunner" in symbol:
+            runner.add(owner)
+        if "5Watch" in symbol:
+            watch.add(owner)
+        # A u64 disambiguator is at most eleven base-62 digits. Longer
+        # matches can accidentally consume real name components such as CsLock.
+        normalized = re.sub(r"Cs[A-Za-z0-9]{1,11}_", "Cs_", symbol)
+        groups.setdefault(owner, []).append((normalized, length, frame))
+    require(
+        len(groups) == 2 and len(runner) == len(watch) == 1 and runner != watch,
+        "ambiguous radio or dashboard sync owner",
+    )
+
+    def identity(owner: str) -> str:
+        lines = "\n".join(f"{n}:{width}:{frame}" for n, width, frame in sorted(groups[owner]))
+        return hashlib.sha256(lines.encode("ascii")).hexdigest()
+
+    return identity(next(iter(runner))), identity(next(iter(watch)))
+
+
+def _check_owner_transport(
+    functions: FunctionTable, sizes: FrameSizes, backend: str, radio_frames_pair: RadioFrames | None
+) -> None:
+    """Bind the owner-specific poll, Join, completion and runner or the exact wired family."""
+    if backend == "ble-obd":
+        require(_ble_owner(functions) == _BLE_OWNER_TASK, "missing split radio owner")
+        if radio_frames_pair is None or radio_frames_pair not in _SYNC_RADIO:
+            raise AssertionError("unreviewed split radio logging layout")
+        expected = {
+            _STORE + _OWNER_RADIO + "E14write_in_placeNCNvB1a_10radio_task0EB1g_": (60, 88),
+            _POLL + _OWNER_RADIO + "E4pollB1c_": (4382, 776),
+            _OWNER_JOIN: radio_frames_pair[0],
+            _OWNER_OUTPUT: (50, 8),
+            _OWNER_RX: radio_frames_pair[1],
+        }
+        selected = [
+            n
+            for n in functions
+            if "radio_task_task" in n or ("8RxRunner" in n and "9run_inner" in n)
+        ]
+    else:
+        vehicle = "_RNvMs0_NtNtCs_14dashboard_core11diagnostics7serviceINtB5_7VehicleNtNtNtCs_"
+        prepared = (
+            "_RNvMs_NtNtCs_14dashboard_core11diagnostics7serviceINtB4_15PreparedVehicleNtNtNtCs_"
+        )
+        expected = {
+            (prepared if key == "E8assembleB1q_" else vehicle) + _LONGAN_PORT + key: frame
+            for key, frame in _LONGAN_MARKERS.items()
+        }
+        expected[vehicle + _LONGAN_PORT + "E8transmitB1i_"] = (1096, 136)
+        expected[
+            "_RNvXs_NtNtCs_5pico27drivers6longanNtB4_12HardwarePortNtNtNtCs_14dashboard_core"
+            "11diagnostics7service4Port10poll_flush"
+        ] = (198, 24)
+        selected = [n for n in functions if "12HardwarePort" in n]
+    _reviewed_frames(functions, sizes, selected, expected)
+
+
 def _check_paired_emitters(
     functions: FunctionTable,
     sizes: FrameSizes,
@@ -740,6 +1108,8 @@ def _check_paired_emitters(
     owners: str,
     batch: str | None,
     radio_frames_pair: RadioFrames | None,
+    *,
+    frame_trace: bool = False,
 ) -> None:
     """Bind b/h/t/u copies to the linked publisher, backend and library crates."""
     snapshots = [m for name in functions if (m := _snapshot_owner(name))]
@@ -769,9 +1139,11 @@ def _check_paired_emitters(
             [n for n in functions if "10microbench8workload" in n] == [workload],
             "benchmark workload differs",
         )
-        # Current prpp emits an extra checked-add failure branch. Its own
+        # Current prpp and split-owner benchmarks emit a checked-add failure branch. Its own
         # frame remains 656 bytes. Keep the 3736-byte legacy and drdc checks.
-        current = owners == "prpp" and snapshot["module"] == "12measurements"
+        current = (owners == "prpp" or _split_dashboard(functions)) and snapshot[
+            "module"
+        ] == "12measurements"
         boundary(workload, (3776 if current else 3736, 656))
     boundary(f"_RNvMs2_Nt{config}8validateNtB5_15ValidatedConfig12validate_ref", (10770, 280))
     core = [
@@ -783,8 +1155,29 @@ def _check_paired_emitters(
     boundary(f"_RNvNtNt{core[0]}3str8converts9from_utf8", (550, 32))
 
     radio = backend == "ble-obd"
-    if backend != "local":
-        marker = _BLE_TASK if radio else _LONGAN_PORT
+    if backend != "local" and _split_dashboard(functions):
+        require(
+            all(dashboard in n for n in functions if "12HardwarePort" in n),
+            "different Longan owner",
+        )
+        require(
+            all(core[0] in n for n in functions if _BLE_OWNER_TASK in n and "4Join" in n),
+            "different Join core",
+        )
+        _check_owner_transport(functions, sizes, backend, radio_frames_pair)
+        if radio:
+            if radio_frames_pair is None:
+                raise AssertionError("missing split radio logging evidence")
+            rx = radio_frames_pair[1]
+            require(
+                _sync_families(functions, sizes)
+                == (_SYNC_RADIO[radio_frames_pair], _SYNC_DASHBOARD[frame_trace]),
+                "unreviewed radio sync identities",
+            )
+    elif backend != "local":
+        marker = _ble_owner(functions) if radio else _LONGAN_PORT
+        if marker is None:
+            raise AssertionError("missing BLE task owner")
         # A standalone function-table replay has no independent report evidence.
         # It can check the original filtered fixture only. Every ELF admission
         # supplies its own image and must match its actual logging identity.
@@ -818,6 +1211,9 @@ def _check_paired_emitters(
             "10embassy_rp",
             "9cyw43_pio",
         ):
+            if crate == "12embassy_sync" and _split_dashboard(functions):
+                # The two complete disjoint sync inventories were verified above.
+                continue
             ids = {m[0] for n in functions for m in re.finditer(r"Cs[A-Za-z0-9]+_" + crate, n)}
             require(len(ids) == 1, "ambiguous radio crate: " + crate)
         runners = [n for n in functions if "8RxRunner" in n and "9run_inner" in n]
@@ -913,9 +1309,18 @@ def _december_configuration_frames(
             require(sizes[address] <= 32, "config assertion adapter growth")
         if "13startup_asset6u16_at" in identity:
             require(sizes[address] <= 8, "config startup reader growth")
+    split = _split_dashboard(functions)
+    required = _DECEMBER_CONFIG
+    if split:
+        if context is None or image is None:
+            raise AssertionError("missing split dashboard recipe or image")
+        require(measurements_owner, "missing split dashboard measurements owner")
+        snapshot = next(match for n in functions if (match := _snapshot_owner(n)))
+        if _owner_startup_header(image, sizes, snapshot["config"]):
+            required = required | {_STARTUP_HEADER}
     require(
-        identities == _DECEMBER_CONFIG,
-        f"unreviewed or missing config helpers: {sorted(identities ^ _DECEMBER_CONFIG)}",
+        identities == required,
+        f"unreviewed or missing config helpers: {sorted(identities ^ required)}",
     )
     backend = _configuration_backend(functions)
     require(shared == _SHARED_DEBUG_FRAMES.keys(), "missing shared config formatter")
@@ -948,7 +1353,7 @@ def _december_configuration_frames(
     radio_evidence = None
     if context is not None:
         captured_backend, benchmark, frame_trace = context.dashboard_recipe(
-            require_benchmark_flag=shared_bench or paired
+            require_benchmark_flag=shared_bench or paired or split
         )
         require(
             captured_backend == backend, "captured features disagree with linked dashboard backend"
@@ -956,6 +1361,14 @@ def _december_configuration_frames(
         require(
             benchmark == (batch is not None), "captured features disagree with linked benchmark"
         )
+        if split:
+            require(
+                owners in _OWNER_PLACEMENTS.get((backend, benchmark, frame_trace), ()),
+                "unreviewed split dashboard formatter placement",
+            )
+            if image is not None and backend != "ble-obd":
+                _owner_reports(image, backend, frame_trace)
+            paired = True
         if backend == "ble-obd" and image is not None:
             radio_evidence = _radio_log_identity(image, frame_trace=frame_trace)
         if batch is not None:
@@ -985,7 +1398,9 @@ def _december_configuration_frames(
     # Require exact Join/RX widths and frames for that measurements-era
     # placement, too. Legacy acquisition builds include a different Join body.
     if context is not None and (paired or (captured_ordinary and measurements_owner)):
-        _check_paired_emitters(functions, sizes, backend, owners, batch, radio_evidence)
+        _check_paired_emitters(
+            functions, sizes, backend, owners, batch, radio_evidence, frame_trace=frame_trace
+        )
     require(
         owners in _REVIEWED_OWNERS[profile]
         or captured_ordinary
@@ -1567,6 +1982,21 @@ def check(elf: InspectableImage, headroom: int, source_context: object = None) -
     boot_poll = task("embassy_main_task")
     dashboard = task("dashboard_task_task")
     acquisition = task("acquisition_task_task")
+    split = _split_dashboard(elf.functions)
+    if _current_validator(elf.functions) and type(source_context) is SourceContext:
+        require(
+            split == (b"pub mod runtime;" in source_context.documents()["main.rs"]),
+            "dashboard ownership disagrees with source",
+        )
+    if split:
+        require(_current_validator(elf.functions), "missing split dashboard validator")
+        # Drawing and completion are siblings. Charge both above the existing
+        # allowance. The startup and launch closures are resident on core1.
+        rendering, launch = _owner_frames(
+            elf.functions, sizes, _configuration_backend(elf.functions)
+        )
+        dashboard += rendering
+        acquisition += launch
     initializer = selected(lambda n: "view_config" in n and "initialize" in n, True)
     configuration = configuration_frames(elf.functions, sizes, context=source_context, image=elf)
     constructor = constructor_frames(elf.functions, sizes)

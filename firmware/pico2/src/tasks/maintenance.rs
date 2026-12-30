@@ -1,8 +1,10 @@
 //! One main-loop initiator. Never cancel `run`: it retains the health permit
 //! until every linked owner acknowledges resumption, including rejected saves.
 use core::cell::RefCell;
+use core::future;
 
 use dashboard_pico2::maintenance::{Command, Gate, Owner, Request};
+use dashboard_pico2::{flash_guard, maintenance};
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_time::{Instant, Timer};
@@ -29,26 +31,27 @@ pub(crate) fn acknowledge(
 }
 
 /// Returns whether this core is in thread mode with all interrupt masks clear.
-pub(crate) fn interrupt_ready() -> bool { dashboard_pico2::flash_guard::interrupt_ready() }
+pub(crate) fn interrupt_ready() -> bool { flash_guard::interrupt_ready() }
 
 /// Returns whether core1 can receive its secure FIFO lockout interrupt.
-pub(crate) fn core1_ready() -> bool { dashboard_pico2::flash_guard::core1_ready() }
+pub(crate) fn core1_ready() -> bool { flash_guard::core1_ready() }
 
 /// Returns whether I2C0 has no active transaction or buffered RX/TX data.
-pub(crate) fn i2c_idle() -> bool { dashboard_pico2::flash_guard::i2c_idle() }
+pub(crate) fn i2c_idle() -> bool { flash_guard::i2c_idle() }
 
-/// Called only between complete encoder iterations. In particular an error
-/// return need not imply STOP has finished. Observe idle without cancelling IO.
-/// `last_resume` suppresses duplicate handling of a completed request and is
-/// updated before Resume acknowledgement. Returns `true` after processing a
-/// maintenance request (caller must reset input state), or `false` if none is new.
-/// Do not cancel while parked: the initiator waits for the matching owner reply.
+/// Called only between complete encoder iterations.
+///
+/// In particular an error return need not imply STOP has finished. Observe idle without cancelling IO.
+/// `last_resume` suppresses duplicate handling of a completed request and is updated before Resume
+/// acknowledgement. Returns `true` after processing a maintenance request (caller must reset input
+/// state), or `false` if none is new. Do not cancel while parked: the initiator waits for the matching
+/// owner reply.
 pub(crate) async fn input_boundary(last_resume: &mut Option<Request>) -> bool {
     let Some(current) = command() else {
         return false;
     };
     let request = match current {
-        Command::Park(r) | Command::Resume(r) => r,
+        Command::Park(identity) | Command::Resume(identity) => identity,
     };
     if *last_resume == Some(request) {
         return false;
@@ -57,11 +60,9 @@ pub(crate) async fn input_boundary(last_resume: &mut Option<Request>) -> bool {
         let now = Instant::now().as_millis();
         let valid_time = now
             .checked_sub(request.started_ms())
-            .is_some_and(|ms| ms <= dashboard_pico2::maintenance::PREPARE_MS);
-        if i2c_idle() && interrupt_ready() {
+            .is_some_and(|ms| ms <= maintenance::PREPARE_MS);
+        if (i2c_idle() && interrupt_ready()) || !valid_time {
             acknowledge(Command::Park(request), Owner::Input, valid_time);
-        } else if !valid_time {
-            acknowledge(Command::Park(request), Owner::Input, false);
         }
         Timer::after_millis(1).await;
     }
@@ -77,7 +78,7 @@ pub(crate) enum SaveError<E> {
     /// Barrier, phase, or elapsed-time checks prevented a valid operation.
     Preparation(
         /// Shared gate rejection, including post-operation expiry.
-        dashboard_pico2::maintenance::Error,
+        maintenance::Error,
     ),
     /// The operation ran under its permit and returned an error.
     Operation(
@@ -92,13 +93,25 @@ pub(crate) fn writing(request: Request) -> bool {
     GATE.lock(|gate| gate.borrow_mut().writing(request, Instant::now().as_millis()).is_ok())
 }
 
-/// Parks all owners, invokes synchronous `operation` once with the admitted
-/// request, then waits for every Resume acknowledgement before returning its
-/// result. Preparation/elapsed-time errors supersede an operation error.
-/// Never cancel this future: it retains the watchdog ticket through restoration.
-/// Resume failure waits forever without feeding; protocol violations panic.
+/// Parks all owners, invokes synchronous `operation` once with the admitted request, then waits for
+/// every Resume acknowledgement before returning its result.
+///
+/// Preparation/elapsed-time errors supersede an operation error. Never cancel this future: it retains
+/// the watchdog ticket through restoration. Resume failure waits forever without feeding; protocol
+/// violations panic.
+///
+/// # Panics
+/// Overlapping owners, a lost permission or a missed finish deadline violate the barrier protocol.
+///
+/// # Errors
+/// Returns the preparation or expiry failure, or the operation error after restoration.
 pub(crate) async fn run<E>(operation: impl FnOnce(Request) -> Result<(), E>) -> Result<(), SaveError<E>> {
     let ticket = super::recovery::begin_maintenance().await;
+    // CLIPPY-LOCAL D036 — The watchdog grant must be paired with exactly one gate request.
+    #[expect(
+        clippy::expect_used,
+        reason = "A lost maintenance grant must stop with the watchdog ticket retained."
+    )]
     let request = GATE
         .lock(|gate| gate.borrow_mut().begin(&ticket))
         .expect("overlapping maintenance");
@@ -124,8 +137,11 @@ pub(crate) async fn run<E>(operation: impl FnOnce(Request) -> Result<(), E>) -> 
     // waiter may already have a pending edge from the IRQ-masked interval.
     #[cfg(feature = "te-trace")]
     super::te::mark_maintenance_gap();
-    GATE.lock(|gate| gate.borrow_mut().release(request))
-        .expect("lost maintenance owner");
+    assert_eq!(
+        GATE.lock(|gate| gate.borrow_mut().release(request)),
+        Ok(()),
+        "lost maintenance owner"
+    );
     loop {
         match GATE.lock(|gate| gate.borrow_mut().resumed(Instant::now().as_millis())) {
             Ok(true) => break,
@@ -134,12 +150,15 @@ pub(crate) async fn run<E>(operation: impl FnOnce(Request) -> Result<(), E>) -> 
                 crate::log_fault!("Resume: {}", error.label());
                 // Retain the permit. No new feed; the hardware watchdog is the
                 // bound when an owner cannot resume or the total budget expires.
-                core::future::pending::<()>().await;
+                future::pending::<()>().await;
             }
         }
     }
-    GATE.lock(|gate| gate.borrow_mut().finish(request, Instant::now().as_millis()))
-        .expect("expired maintenance");
+    assert_eq!(
+        GATE.lock(|gate| gate.borrow_mut().finish(request, Instant::now().as_millis())),
+        Ok(()),
+        "expired maintenance"
+    );
     super::recovery::end_maintenance(ticket).await;
     result
 }

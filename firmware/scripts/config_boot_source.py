@@ -17,7 +17,7 @@ import re
 from typing import TypedDict
 from validation import require
 
-_PRIVATE = """
+_LEGACY_PRIVATE = """
 use dashboard_pico2::view_config::{BootConfig, ConfigSlot};
 use static_cell::ConstStaticCell;
 static CONFIGURATION: ConstStaticCell<ConfigSlot> = ConstStaticCell::new(ConfigSlot::new());
@@ -30,13 +30,107 @@ pub(super) const SHA256: &str = env!("DASHBOARD_CONFIG_SHA256");
 #[inline(never)]
 pub(super) fn initialize() -> &'static BootConfig { CONFIGURATION.take().load_at_boot(&DASHBOARD_EMBEDDED_CONFIG) }
 """
-_BOOT = """
+_LEGACY_BOOT = """
+#[embassy_executor::main]
 async fn main(spawner: Spawner) {
     let configuration = view_config::initialize();
     spawner.spawn(dashboard_task(spawner, configuration).unwrap());
 }
 """
-_ATTRIBUTE = ("#", "[", "embassy_executor", "::", "main", "]")
+
+# These are matching tokens, never Rust emitted into a build. Match all attributes
+# along with the exact source contract, including the reviewed reason strings.
+_PRIVATE_PARTS = (
+    """
+use dashboard_pico2::view_config::{BootConfig, ConfigSlot};
+use static_cell::ConstStaticCell;
+static CONFIGURATION: ConstStaticCell<ConfigSlot> = ConstStaticCell::new(ConfigSlot::new());
+#[used]
+#[unsafe(no_mangle)]
+#[unsafe(link_section = ".dashboard_config")]
+static DASHBOARD_EMBEDDED_CONFIG: [u8; include_bytes!(concat!(env!("OUT_DIR"), "/dashboard.eav")).len()] =
+*include_bytes!(concat!(env!("OUT_DIR"), "/dashboard.eav"));
+""",
+    (
+        "#",
+        "[",
+        "expect",
+        "(",
+        "clippy",
+        "::",
+        "redundant_pub_crate",
+        ",",
+        "reason",
+        "=",
+        '"The boot source contract requires explicit parent visibility for the digest"',
+        ")",
+        "]",
+    ),
+    """
+pub(super) const SHA256: &str = env!("DASHBOARD_CONFIG_SHA256");
+#[inline(never)]
+""",
+    (
+        "#",
+        "[",
+        "expect",
+        "(",
+        "clippy",
+        "::",
+        "redundant_pub_crate",
+        ",",
+        "reason",
+        "=",
+        '"The boot source contract requires explicit parent visibility for initialization"',
+        ")",
+        "]",
+    ),
+    """
+pub(super) fn initialize() -> &'static BootConfig { CONFIGURATION.take().load_at_boot(&DASHBOARD_EMBEDDED_CONFIG) }
+""",
+)
+_BOOT_PARTS = (
+    """
+fn spawn_owner<S>(
+spawner: Spawner,
+task: Result<SpawnToken<S>, SpawnError>,
+) {
+let started = match task {
+Ok(token) => {
+spawner.spawn(token);
+true
+}
+Err(SpawnError::Busy) => false,
+};
+assert!(started, "dashboard owner task already started");
+}
+""",
+    (
+        "#",
+        "[",
+        "expect",
+        "(",
+        "clippy",
+        "::",
+        "future_not_send",
+        ",",
+        "reason",
+        "=",
+        '"The Embassy entrypoint retains the core0 Spawner"',
+        ")",
+        "]",
+    ),
+    """
+mod boot {
+use super::{Spawner, dashboard_task, spawn_owner, view_config};
+#[embassy_executor::main]
+async fn main(spawner: Spawner) {
+let configuration = view_config::initialize();
+spawn_owner(spawner, dashboard_task(spawner, configuration));
+}
+}
+""",
+)
 _TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|[0-9]+|::|->|[^\s]")
 _LIFETIME = re.compile(r"'[A-Za-z_][A-Za-z0-9_]*")
 
@@ -137,6 +231,15 @@ def _tokens(raw: object) -> tuple[str, ...]:
     return tuple(tokens)
 
 
+def _contract(parts: tuple[str | tuple[str, ...], ...]) -> tuple[str, ...]:
+    """Compose the reviewed token subsequences without normalizing actual input."""
+    return tuple(
+        token
+        for part in parts
+        for token in (_tokens(part.encode()) if isinstance(part, str) else part)
+    )
+
+
 def _occurrences(tokens: tuple[str, ...], part: tuple[str, ...]) -> tuple[int, ...]:
     return tuple(i for i in range(len(tokens) - len(part) + 1) if tokens[i : i + len(part)] == part)
 
@@ -154,8 +257,8 @@ def _top_level(tokens: tuple[str, ...], index: int) -> bool:
     return not stack
 
 
-def _top_declaration(tokens: tuple[str, ...], text: str) -> int:
-    part = _tokens(text.encode())
+def _top_declaration(tokens: tuple[str, ...], text: str | tuple[str, ...]) -> int:
+    part = _tokens(text.encode()) if isinstance(text, str) else text
     indices = _occurrences(tokens, part)
     require(len(indices) == 1, "source declaration is missing or ambiguous")
     index = indices[0]
@@ -181,29 +284,25 @@ def first_boot_source_contract(documents: object) -> BootSourceContract:
         raise AssertionError("first-boot source members are missing or include an undeclared input")
     private = _tokens(documents["view_config.rs"])
     main = _tokens(documents["main.rs"])
-    require(
-        private == _tokens(_PRIVATE.encode()),
-        "private Config module changes declaration/take/escape/return semantics",
-    )
     _top_declaration(main, "mod view_config;")
-    _top_declaration(main, "use embassy_executor::{Executor, Spawner};")
     require(len(_occurrences(main, ("fn", "main"))) == 1, "Boot source has another main definition")
-    indices = _occurrences(main, ("async", "fn", "main", "("))
-    require(len(indices) == 1, "Boot source has no unique synchronous generated main")
-    index = indices[0]
-    begin = index - len(_ATTRIBUTE)
-    require(
-        begin >= 0
-        and _top_level(main, begin)
-        and main[begin:index] == _ATTRIBUTE
-        and (begin == 0 or main[begin - 1] not in ("]", "pub")),
-        "Boot main attributes differ or have an additional conditional prefix",
-    )
-    expected = _tokens(_BOOT.encode())
-    require(
-        main[index : index + len(expected)] == expected,
-        "Boot main adds an escape/await/call or changes initialization order",
-    )
+    # Keep historical captures readable without admitting a mixture of the
+    # old private module and new entrypoint, or the inverse.
+    if private == _tokens(_LEGACY_PRIVATE.encode()):
+        _top_declaration(main, "use embassy_executor::{Executor, Spawner};")
+        require(not _occurrences(main, ("fn", "spawn_owner")), "unexpected legacy boot helper")
+        expected = _tokens(_LEGACY_BOOT.encode())
+    else:
+        require(
+            private == _contract(_PRIVATE_PARTS),
+            "private Config module changes declaration/take/escape/return semantics",
+        )
+        _top_declaration(main, "use embassy_executor::{Executor, SpawnError, SpawnToken, Spawner};")
+        require(
+            len(_occurrences(main, ("fn", "spawn_owner"))) == 1, "ambiguous boot enqueue helper"
+        )
+        expected = _contract(_BOOT_PARTS)
+    index = _top_declaration(main, expected)
     require(
         index + len(expected) == len(main)
         or main[index + len(expected)]

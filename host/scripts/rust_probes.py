@@ -339,7 +339,6 @@ GROUPS = {
     "clippy::let_and_return": "all",
     "clippy::unreadable_literal": "pedantic",
     "clippy::missing_const_for_fn": "nursery",
-    "clippy::cargo_common_metadata": "cargo",
 }
 
 
@@ -357,14 +356,14 @@ def source_cases() -> dict[str, str]:
 
 
 def source_checks(directory: Path, header: str) -> list[dict[str, object]]:
-    """Apply the same token pass to disposable files under the zero-exception policy."""
+    """Apply the same token pass to disposable files with no registered sites in the fixture."""
     rows: list[dict[str, object]] = []
     path = directory / "fixture/src/lib.rs"
     for label, bad in source_cases().items():
         expected = (
             "forbidden allow attribute"
             if label == "forbidden allow"
-            else ("forbidden expect attribute (no registered Clippy exceptions)")
+            else rust_suppressions.EXPECT_ERROR
         )
         for phase in ("control", "mutation", "restored"):
             body = bad if phase == "mutation" else DOCUMENTED
@@ -430,6 +429,9 @@ def prepare(directory: Path, inputs: Mapping[str, bytes]) -> str:
     for gate, codes in rust_examples.GATES.items():
         if gate not in header or not required.issuperset(codes):
             raise ValueError(f"unexercised gate {gate}")
+    for key in rust_examples.CARGO_CHECKS:
+        if lints["clippy"].get(key) != "deny" or inventory["tools"]["clippy"][key]["via"] != key:
+            raise ValueError(f"missing individual Cargo check {key}")
     for code, group in GROUPS.items():
         key = code.split("::")[1]
         entry = inventory["tools"]["clippy"][key]

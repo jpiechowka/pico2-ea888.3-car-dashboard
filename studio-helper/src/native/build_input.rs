@@ -256,12 +256,29 @@ impl AcceptedInput {
         })
     }
 }
+/// Returns the snapshot observer documentation shared by the opaque handle and its accessors.
+///
+/// The Windows fixture [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_input.rs)
+/// runs the same observer on the held files and on a changed inventory.
+macro_rules! frozen_example {
+    () => {
+        concat!(
+            "\n# Examples\n\nOnly the reservation owner can supply a live handle. The linked Windows test runs ",
+            "this check before freezing, after freezing and after an unexpected source file appears.\n\n",
+            "```\nuse studio_helper::build_input::FrozenInput;\n\n",
+            include_str!("frozen_observation.rs"),
+            "\nassert!(inspect_snapshot(None).is_none(), \"no verification without a reservation\");\n```"
+        )
+    };
+}
+
 /// Owned source/input snapshot retained against Windows writes/relocation and verified by content inventory.
 ///
 /// Only the helper's reservation owner can create this handle. External
 /// callers cannot construct it or obtain it from a public operation.
 /// The executable [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs)
 /// uses a two-member Cargo workspace to verify the retained sources.
+#[doc = frozen_example!()]
 pub struct FrozenInput {
     /// Source/input file and ancestor handles retained for this snapshot's lifetime.
     _locks: Vec<fs::File>,
@@ -302,6 +319,7 @@ impl FrozenInput {
     ///
     /// Cargo can load both workspace members from this path. See
     /// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
+    #[doc = frozen_example!()]
     #[inline]
     #[must_use = "use the frozen source location"]
     pub fn source_root(&self) -> &Path { &self.source }
@@ -310,6 +328,7 @@ impl FrozenInput {
     ///
     /// The attempt owns the admission report under `input`. See
     /// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
+    #[doc = frozen_example!()]
     #[inline]
     #[must_use = "use the reserved attempt location"]
     pub fn attempt_root(&self) -> &Path { &self.attempt }
@@ -318,6 +337,7 @@ impl FrozenInput {
     ///
     /// The digest matches the exact serialized manifest bytes. See
     /// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
+    #[doc = frozen_example!()]
     #[inline]
     #[must_use = "compare the source identity"]
     pub fn source_digest(&self) -> &str { &self.source_digest }
@@ -330,6 +350,7 @@ impl FrozenInput {
     ///
     /// Adding an unlisted file to `crates` invalidates verification. See
     /// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
+    #[doc = frozen_example!()]
     #[inline]
     pub fn verify(&self) -> Result<(), String> {
         let current = inventory(&self.source)?;
@@ -970,6 +991,9 @@ mod tests {
     use super::{AcceptedInput, FrozenInput, ProcessContext, UploadedProject, capture, digest, freeze_at};
     use crate::fixture_checks::{Checked as _, check, check_eq};
 
+    // Execute the same observer shown in the public docs with real, privately held inputs.
+    include!("frozen_observation.rs");
+
     /// Even an internal change to the response must never rebind the admitted bytes.
     ///
     /// # Errors
@@ -1090,7 +1114,9 @@ mod tests {
         write_workspace(&repo)?;
         let mut reservation = reserve(&repo).checked()?;
         let input = AcceptedInput::from_request(&request()?).checked()?;
+        check_eq!(inspect_snapshot(None), None);
         let frozen = freeze_at(&repo, &input, reservation.path()).checked()?;
+        check_eq!(inspect_snapshot(Some(&frozen)), Some(Ok(())));
         check_eq!(
             format!("{frozen:?}"),
             format!(
@@ -1181,6 +1207,10 @@ mod tests {
         );
         let extra = frozen.source_root().join("crates/extra.txt");
         fs::write(&extra, b"new unlisted file").checked()?;
+        check_eq!(
+            inspect_snapshot(Some(frozen)),
+            Some(Err("Frozen source inventory changed".to_owned()))
+        );
         let mut observed = false;
         let error = capture(&mut ProcessContext::default(), frozen, &mut |_, _| observed = true)
             .err()

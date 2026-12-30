@@ -560,8 +560,6 @@ mod tests {
                 serial_number: None,
                 manufacturer: None,
                 product: product.map(str::to_owned),
-                location: None,
-                interface: None,
             }),
         }
     }

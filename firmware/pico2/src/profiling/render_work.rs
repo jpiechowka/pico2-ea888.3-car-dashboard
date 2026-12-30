@@ -1,4 +1,5 @@
 //! DWT work accumulation excluding cooperative UI yield intervals.
+use dashboard_pico2::{cpu_cycles, cpu_math};
 use embassy_time::Instant;
 
 /// UI segments include IRQ cycles but exclude executor work during yields.
@@ -17,7 +18,7 @@ impl RenderWork {
     /// unavailable core0 counter starts with no valid result.
     pub(crate) fn new(cpu_hz: u32) -> Self {
         Self {
-            total: dashboard_pico2::cpu_cycles::available(0).then_some(0),
+            total: cpu_cycles::available(0).then_some(0),
             started: Instant::now(),
             cycle_start: super::read(),
             cpu_hz,
@@ -28,16 +29,11 @@ impl RenderWork {
     /// entire measurement on bad time/wrap/frequency or sum overflow.
     fn pause(&mut self) {
         let end = super::read();
-        let cycles = dashboard_pico2::cpu_math::checked_segment(
-            self.cpu_hz,
-            self.cycle_start,
-            end,
-            self.started.elapsed().as_micros(),
-        );
+        let cycles = cpu_math::checked_segment(self.cpu_hz, self.cycle_start, end, self.started.elapsed().as_micros());
         self.total = self
             .total
             .zip(cycles)
-            .and_then(|(total, cycles)| total.checked_add(cycles));
+            .and_then(|(total, segment)| total.checked_add(segment));
     }
 
     /// Ends the current segment, cooperatively yields, then starts a fresh one.

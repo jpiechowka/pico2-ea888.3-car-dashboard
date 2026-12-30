@@ -20,7 +20,7 @@ import tempfile
 import tomllib
 
 from owned_process import run_bounded
-from rust_examples import blocks, discover, read_bounded
+from rust_examples import CARGO_CHECKS, blocks, discover, read_bounded
 from rust_matrix import environment, toolchain
 from rust_suppressions import lex
 from script_values import array_items, object_fields, string_value
@@ -190,7 +190,7 @@ def lint_flags(manifest: bytes) -> dict[str, list[str]]:
     tables = data["workspace"]["lints"]
     required = {
         "rust": {"warnings", "missing_docs", "unsafe_op_in_unsafe_fn"},
-        "clippy": {"all", "cargo", "pedantic", "nursery"},
+        "clippy": {"all", "pedantic", "nursery", *CARGO_CHECKS},
         "rustdoc": {"all", "missing_doc_code_examples"},
     }
     result: dict[str, list[str]] = {}

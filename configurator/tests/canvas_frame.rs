@@ -12,153 +12,200 @@
 #![doc(test(attr(deny(warnings))))]
 #![deny(clippy::print_stderr, clippy::print_stdout, unsafe_code)]
 //! Pixel-publication authority across scene, draft, geometry and editor identity changes.
-use dashboard_configurator::canvas_frame::{CanvasFrame, PreviewMode, PublishedCanvas};
-use dashboard_configurator::config::*;
-use dashboard_configurator::editor::*;
+/// Shared failure diagnostics for checked fixture operations and comparisons.
+#[cfg(test)]
+#[path = "../../crates/dashboard-config/tests/support/checks.rs"]
+pub mod fixture_checks;
 
-/// Returns `e`'s selected view identity in `mode`; panics if the fixture loses its view.
-fn frame(
-    e: &Editor,
-    mode: PreviewMode,
-) -> CanvasFrame {
-    CanvasFrame::capture(
-        e,
-        mode,
-        e.editing_config()
-            .view_orientation(e.selection().view)
-            .unwrap()
-            .geometry(),
-    )
-}
-/// Return a valid two-view editor; panic on fixture capacity or validation drift.
-fn editor() -> Editor {
-    let mut c = default_config();
-    c.views
-        .push(View {
-            id: 2,
-            name: "Second".try_into().unwrap(),
-            orientation: None,
-        })
-        .unwrap();
-    Editor::new(c).unwrap()
-}
+#[cfg(test)]
+mod tests {
+    //! Pixel-publication authority across scene, draft, geometry and editor identity changes.
+    use dashboard_configurator::canvas_frame::{CanvasFrame, PreviewMode, PublishedCanvas};
+    use dashboard_configurator::config::*;
+    use dashboard_configurator::editor::*;
 
-#[test]
-/// Assert switching lanes grants no pointer authority until appearance pixels succeed.
-fn current_mode_cannot_admit_retained_simulation_or_startup_pixels() {
-    for mode in [PreviewMode::Simulation, PreviewMode::Startup] {
-        let e = editor();
-        let mut canvas = PublishedCanvas::default();
-        assert!(!canvas.permits(frame(&e, PreviewMode::Appearance)));
-        canvas.publish(frame(&e, mode), Ok::<(), ()>(())).unwrap();
-        assert!(!canvas.permits(frame(&e, PreviewMode::Appearance)));
-        assert!(
-            canvas
-                .publish(frame(&e, PreviewMode::Appearance), Err("canvas failure"))
-                .is_err()
-        );
-        assert!(!canvas.permits(frame(&e, PreviewMode::Appearance)));
-        canvas
-            .publish(frame(&e, PreviewMode::Appearance), Ok::<(), ()>(()))
-            .unwrap();
-        assert!(canvas.permits(frame(&e, PreviewMode::Appearance)));
+    use super::fixture_checks::{Checked as _, check, check_eq};
+
+    /// Returns `owner`'s selected view identity in `mode`; returns an error if the fixture loses its view.
+    ///
+    /// # Errors
+    /// Returns the first fixture error or mismatch with the expected observations.
+    fn frame(
+        owner: &Editor,
+        mode: PreviewMode,
+    ) -> Result<CanvasFrame, String> {
+        Ok(CanvasFrame::capture(
+            owner,
+            mode,
+            owner
+                .editing_config()
+                .view_orientation(owner.selection().view)
+                .checked()?
+                .geometry(),
+        ))
     }
-}
+    /// Return a valid two-view editor; return an error on fixture capacity or validation drift.
+    ///
+    /// # Errors
+    /// Returns the first fixture error or mismatch with the expected observations.
+    fn editor() -> Result<Editor, String> {
+        let mut config = default_config();
+        config
+            .views
+            .push(View {
+                id: 2,
+                name: "Second".try_into().checked()?,
+                orientation: None,
+            })
+            .checked()?;
+        Editor::new(config).checked()
+    }
 
-#[test]
-/// Assert view/revision changes and failed writes revoke old pixel authority.
-fn same_shape_view_and_revision_changes_wait_for_successful_publication() {
-    let mut e = editor();
-    let mut canvas = PublishedCanvas::default();
-    canvas
-        .publish(frame(&e, PreviewMode::Appearance), Ok::<(), ()>(()))
-        .unwrap();
-    assert_eq!(e.select(Selection { view: 2, widget: None }), Ok(e.revision()));
-    let requested = frame(&e, PreviewMode::Appearance);
-    assert!(!canvas.permits(requested));
-    assert!(canvas.publish(requested, Err("putImageData")).is_err());
-    assert!(!canvas.permits(requested));
-    canvas.publish(requested, Ok::<(), ()>(())).unwrap();
-    assert!(canvas.permits(requested));
-    assert_eq!(e.apply(Edit::SetReducedMotion(true)), Ok(e.revision()));
-    assert!(!canvas.permits(frame(&e, PreviewMode::Appearance)));
-    canvas
-        .publish(frame(&e, PreviewMode::Appearance), Ok::<(), ()>(()))
-        .unwrap();
-    canvas.fail();
-    assert!(!canvas.permits(frame(&e, PreviewMode::Appearance)));
-}
+    #[test]
+    /// Assert switching lanes grants no pointer authority until appearance pixels succeed.
+    ///
+    /// # Errors
+    /// Returns the first fixture error or mismatch with the expected observations.
+    fn current_mode_cannot_admit_retained_simulation_or_startup_pixels() -> Result<(), String> {
+        for mode in [PreviewMode::Simulation, PreviewMode::Startup] {
+            let owner = editor()?;
+            let mut canvas = PublishedCanvas::default();
+            check!(!canvas.permits(frame(&owner, PreviewMode::Appearance)?));
+            canvas.publish(frame(&owner, mode)?, Ok::<(), ()>(())).checked()?;
+            check!(!canvas.permits(frame(&owner, PreviewMode::Appearance)?));
+            check!(
+                canvas
+                    .publish(frame(&owner, PreviewMode::Appearance)?, Err("canvas failure"))
+                    .is_err()
+            );
+            check!(!canvas.permits(frame(&owner, PreviewMode::Appearance)?));
+            canvas
+                .publish(frame(&owner, PreviewMode::Appearance)?, Ok::<(), ()>(()))
+                .checked()?;
+            check!(canvas.permits(frame(&owner, PreviewMode::Appearance)?));
+        }
 
-#[test]
-/// Assert pending JSON remains read-only even after rendering, and rejected edits retire hits.
-fn pending_json_and_rejected_draft_retire_the_previous_hit_layer() {
-    let mut e = editor();
-    let mut canvas = PublishedCanvas::default();
-    let before = frame(&e, PreviewMode::Appearance);
-    canvas.publish(before, Ok::<(), ()>(())).unwrap();
-    let handle = e.open_json().unwrap();
-    let text = e.json_draft().unwrap().text().to_owned();
-    let parse = e.set_json_text(handle, text).unwrap();
-    assert!(!canvas.permits(frame(&e, PreviewMode::Appearance)));
-    e.finish_json_parse(parse).unwrap();
-    canvas
-        .publish(frame(&e, PreviewMode::Appearance), Ok::<(), ()>(()))
-        .unwrap();
-    assert!(
-        !canvas.permits(frame(&e, PreviewMode::Appearance)),
-        "even published pending JSON is read-only"
-    );
-    e.discard_json().unwrap();
-    assert!(!canvas.permits(frame(&e, PreviewMode::Appearance)));
-    canvas
-        .publish(frame(&e, PreviewMode::Appearance), Ok::<(), ()>(()))
-        .unwrap();
-    let mut widget = e.preview().config().widgets[0].clone();
-    widget.gauge.min = widget.gauge.max;
-    assert!(e.apply(Edit::UpdateWidget(widget)).is_err());
-    assert!(!canvas.permits(frame(&e, PreviewMode::Appearance)));
-}
+        Ok(())
+    }
 
-#[test]
-/// Assert only selection within unchanged rendered content can advance a canvas stamp.
-fn selecting_a_widget_preserves_drag_but_cannot_rebind_changed_view_or_config() {
-    let mut e = editor();
-    let mut canvas = PublishedCanvas::default();
-    let before = frame(&e, PreviewMode::Appearance);
-    canvas.publish(before, Ok::<(), ()>(())).unwrap();
-    let token = e.begin_pointer(1, PointerTarget::Widget(2)).unwrap();
-    let selected = frame(&e, PreviewMode::Appearance);
-    canvas.selected(before, selected);
-    assert!(canvas.permits(selected));
-    e.cancel_pointer(token).unwrap();
-    assert_eq!(e.select(Selection { view: 2, widget: None }), Ok(e.revision()));
-    canvas.selected(selected, frame(&e, PreviewMode::Appearance));
-    assert!(!canvas.permits(frame(&e, PreviewMode::Appearance)));
-    let before = frame(&e, PreviewMode::Appearance);
-    canvas.publish(before, Ok::<(), ()>(())).unwrap();
-    assert_eq!(e.apply(Edit::SetReducedMotion(true)), Ok(e.revision()));
-    canvas.selected(before, frame(&e, PreviewMode::Appearance));
-    assert!(!canvas.permits(frame(&e, PreviewMode::Appearance)));
-}
+    #[test]
+    /// Assert view/revision changes and failed writes revoke old pixel authority.
+    ///
+    /// # Errors
+    /// Returns the first fixture error or mismatch with the expected observations.
+    fn same_shape_view_and_revision_changes_wait_for_successful_publication() -> Result<(), String> {
+        let mut owner = editor()?;
+        let mut canvas = PublishedCanvas::default();
+        canvas
+            .publish(frame(&owner, PreviewMode::Appearance)?, Ok::<(), ()>(()))
+            .checked()?;
+        check_eq!(owner.select(Selection { view: 2, widget: None }), Ok(owner.revision()));
+        let requested = frame(&owner, PreviewMode::Appearance)?;
+        check!(!canvas.permits(requested));
+        check!(canvas.publish(requested, Err("putImageData")).is_err());
+        check!(!canvas.permits(requested));
+        canvas.publish(requested, Ok::<(), ()>(())).checked()?;
+        check!(canvas.permits(requested));
+        check_eq!(owner.apply(Edit::SetReducedMotion(true)), Ok(owner.revision()));
+        check!(!canvas.permits(frame(&owner, PreviewMode::Appearance)?));
+        canvas
+            .publish(frame(&owner, PreviewMode::Appearance)?, Ok::<(), ()>(()))
+            .checked()?;
+        canvas.fail();
+        check!(!canvas.permits(frame(&owner, PreviewMode::Appearance)?));
 
-#[test]
-/// Assert resize failure blocks retained pixels and replacement editors cannot inherit authority.
-fn failed_resize_and_replaced_editor_cannot_reuse_old_pixel_authority() {
-    let mut e = editor();
-    let mut canvas = PublishedCanvas::default();
-    let landscape = frame(&e, PreviewMode::Appearance);
-    canvas.publish(landscape, Ok::<(), ()>(())).unwrap();
-    assert_eq!(e.apply(Edit::SetOrientation(Orientation::Portrait)), Ok(e.revision()));
-    let portrait = frame(&e, PreviewMode::Appearance);
-    assert!(!canvas.permits(portrait));
-    assert!(canvas.publish(portrait, Err("resize restoration")).is_err());
-    assert!(!canvas.permits(portrait));
-    assert!(
-        !canvas.permits(landscape),
-        "failure remains closed even if old pixels were restored"
-    );
-    canvas.publish(portrait, Ok::<(), ()>(())).unwrap();
-    assert!(canvas.permits(portrait));
-    let replacement = Editor::new(e.preview().config().clone()).unwrap();
-    assert!(!canvas.permits(frame(&replacement, PreviewMode::Appearance)));
+        Ok(())
+    }
+
+    #[test]
+    /// Assert pending JSON remains read-only even after rendering, and rejected edits retire hits.
+    ///
+    /// # Errors
+    /// Returns the first fixture error or mismatch with the expected observations.
+    fn pending_json_and_rejected_draft_retire_the_previous_hit_layer() -> Result<(), String> {
+        let mut owner = editor()?;
+        let mut canvas = PublishedCanvas::default();
+        let before = frame(&owner, PreviewMode::Appearance)?;
+        canvas.publish(before, Ok::<(), ()>(())).checked()?;
+        let handle = owner.open_json().checked()?;
+        let text = owner.json_draft().checked()?.text().to_owned();
+        let parse = owner.set_json_text(handle, text).checked()?;
+        check!(!canvas.permits(frame(&owner, PreviewMode::Appearance)?));
+        owner.finish_json_parse(parse).checked()?;
+        canvas
+            .publish(frame(&owner, PreviewMode::Appearance)?, Ok::<(), ()>(()))
+            .checked()?;
+        check!(
+            !canvas.permits(frame(&owner, PreviewMode::Appearance)?),
+            "even published pending JSON is read-only"
+        );
+        owner.discard_json().checked()?;
+        check!(!canvas.permits(frame(&owner, PreviewMode::Appearance)?));
+        canvas
+            .publish(frame(&owner, PreviewMode::Appearance)?, Ok::<(), ()>(()))
+            .checked()?;
+        let mut widget = owner.preview().config().widgets.first().checked()?.clone();
+        widget.gauge.min = widget.gauge.max;
+        check!(owner.apply(Edit::UpdateWidget(widget)).is_err());
+        check!(!canvas.permits(frame(&owner, PreviewMode::Appearance)?));
+
+        Ok(())
+    }
+
+    #[test]
+    /// Assert only selection within unchanged rendered content can advance a canvas stamp.
+    ///
+    /// # Errors
+    /// Returns the first fixture error or mismatch with the expected observations.
+    fn selecting_a_widget_preserves_drag_but_cannot_rebind_changed_view_or_config() -> Result<(), String> {
+        let mut owner = editor()?;
+        let mut canvas = PublishedCanvas::default();
+        let before = frame(&owner, PreviewMode::Appearance)?;
+        canvas.publish(before, Ok::<(), ()>(())).checked()?;
+        let token = owner.begin_pointer(1, PointerTarget::Widget(2)).checked()?;
+        let selected = frame(&owner, PreviewMode::Appearance)?;
+        canvas.selected(before, selected);
+        check!(canvas.permits(selected));
+        owner.cancel_pointer(token).checked()?;
+        check_eq!(owner.select(Selection { view: 2, widget: None }), Ok(owner.revision()));
+        canvas.selected(selected, frame(&owner, PreviewMode::Appearance)?);
+        check!(!canvas.permits(frame(&owner, PreviewMode::Appearance)?));
+        let published = frame(&owner, PreviewMode::Appearance)?;
+        canvas.publish(published, Ok::<(), ()>(())).checked()?;
+        check_eq!(owner.apply(Edit::SetReducedMotion(true)), Ok(owner.revision()));
+        canvas.selected(published, frame(&owner, PreviewMode::Appearance)?);
+        check!(!canvas.permits(frame(&owner, PreviewMode::Appearance)?));
+
+        Ok(())
+    }
+
+    #[test]
+    /// Assert resize failure blocks retained pixels and replacement editors cannot inherit authority.
+    ///
+    /// # Errors
+    /// Returns the first fixture error or mismatch with the expected observations.
+    fn failed_resize_and_replaced_editor_cannot_reuse_old_pixel_authority() -> Result<(), String> {
+        let mut owner = editor()?;
+        let mut canvas = PublishedCanvas::default();
+        let landscape = frame(&owner, PreviewMode::Appearance)?;
+        canvas.publish(landscape, Ok::<(), ()>(())).checked()?;
+        check_eq!(
+            owner.apply(Edit::SetOrientation(Orientation::Portrait)),
+            Ok(owner.revision())
+        );
+        let portrait = frame(&owner, PreviewMode::Appearance)?;
+        check!(!canvas.permits(portrait));
+        check!(canvas.publish(portrait, Err("resize restoration")).is_err());
+        check!(!canvas.permits(portrait));
+        check!(
+            !canvas.permits(landscape),
+            "failure remains closed even if old pixels were restored"
+        );
+        canvas.publish(portrait, Ok::<(), ()>(())).checked()?;
+        check!(canvas.permits(portrait));
+        let replacement = Editor::new(owner.preview().config().clone()).checked()?;
+        check!(!canvas.permits(frame(&replacement, PreviewMode::Appearance)?));
+
+        Ok(())
+    }
 }

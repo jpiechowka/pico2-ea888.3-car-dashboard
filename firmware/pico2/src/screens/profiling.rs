@@ -1,7 +1,13 @@
 //! Hardware diagnostic snapshot adapted to the shared Debug renderer.
+use core::convert;
+
 use dashboard_pico2::debug_view::{DebugData, DebugLine, DebugPage};
 use dashboard_pico2::display::telemetry::FrameTrace;
+use dashboard_pico2::{backlight, view_config as views};
+use embedded_graphics::pixelcolor;
 use embedded_graphics::prelude::*;
+
+use crate::profiling;
 #[derive(Clone, Copy, Default)]
 /// Immutable producer snapshot; all optional observations preserve unavailability.
 pub(crate) struct ProfilingData {
@@ -20,7 +26,7 @@ pub(crate) struct ProfilingData {
     /// Last matching completed transfer timing, or no observation.
     pub trace: Option<FrameTrace>,
     /// Current runtime backlight state used by the shared control footer.
-    pub brightness: dashboard_pico2::backlight::Brightness,
+    pub brightness: backlight::Brightness,
     /// Journal state label such as SAVED, UNSAVED or VOLATILE.
     pub settings_status: &'static str,
 
@@ -69,10 +75,11 @@ pub(crate) struct ProfilingData {
     pub vreg_setting_mv: Option<u32>,
 }
 
-impl<'a> From<&'a ProfilingData> for DebugData<'a> {
+impl<'data> From<&'data ProfilingData> for DebugData<'data> {
     /// Returns the shared Debug view of `data`, retaining missing observations and
     /// supplying the fixed two-buffer metadata without sampling live producers.
-    fn from(data: &'a ProfilingData) -> Self {
+    #[inline]
+    fn from(data: &'data ProfilingData) -> Self {
         Self {
             reset_cause: Some(data.reset_cause),
             source_status: Some(data.vehicle_status),
@@ -104,23 +111,24 @@ impl<'a> From<&'a ProfilingData> for DebugData<'a> {
             requested_voltage_mv: Some(data.requested_voltage_mv),
             vreg_setting_mv: data.vreg_setting_mv,
             framebuffer_count: Some(2),
-            framebuffer_bytes: Some(crate::profiling::FRAMEBUFFER_SIZE as u32),
+            framebuffer_bytes: u32::try_from(profiling::FRAMEBUFFER_SIZE).ok(),
         }
     }
 }
 
-/// Draws immutable `data` into already-cleared `display` using the current control
-/// `map`; `work` excludes each cooperative yield between shared Debug lines.
-/// No producer lock survives a yield. Cancellation leaves an incomplete scene,
-/// which the caller must discard instead of submitting for display.
-/// The software surface is infallible. The flusher handles hardware errors separately.
+/// Draws immutable `data` into already-cleared `display` using the current control `map`; `work`
+/// excludes each cooperative yield between shared Debug lines.
+///
+/// No producer lock survives a yield. Cancellation leaves an incomplete scene, which the caller must
+/// discard instead of submitting for display. The software surface is infallible. The flusher handles
+/// hardware errors separately.
 pub(crate) async fn draw_profiling_page<D>(
     display: &mut D,
     data: &ProfilingData,
-    map: &dashboard_pico2::view_config::ControlMap,
-    work: &mut crate::profiling::RenderWork,
+    map: &views::ControlMap,
+    work: &mut profiling::RenderWork,
 ) where
-    D: DrawTarget<Color = embedded_graphics::pixelcolor::Rgb565, Error = core::convert::Infallible>,
+    D: DrawTarget<Color = pixelcolor::Rgb565, Error = convert::Infallible>,
 {
     // main cleared/checkpointed this buffer and captured all producer values.
     // Only the immutable small snapshot survives; row formatting/target borrows

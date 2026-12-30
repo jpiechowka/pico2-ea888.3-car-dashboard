@@ -13,7 +13,7 @@ static REQUEST: Mutex<CriticalSectionRawMutex, Cell<Request>> = Mutex::new(Cell:
 static COLLECTION_CANCELLED: AtomicU32 = AtomicU32::new(0);
 
 /// Returns the latest operation request as one coherent generation/payload copy.
-pub(crate) fn request() -> Request { REQUEST.lock(Cell::get) }
+pub(crate) fn request() -> Request { REQUEST.lock(|cell| cell.get()) }
 /// Replaces the operation with `request`; radio observes generation changes to
 /// cancel old work before admitting another operation.
 pub(crate) fn set_request(request: Request) { REQUEST.lock(|cell| cell.set(request)); }
