@@ -57,8 +57,8 @@ From `configurator/`, using the pinned Trunk and Rust toolchain:
 
 ```powershell
 trunk build --release --locked --features browser-tests --dist target/browser-tests
-python scripts/browser_failure_tests.py --browser "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --window-size 1440,1000
-python scripts/browser_failure_tests.py --browser "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --window-size 760,1000
+cargo run --locked --manifest-path ../Cargo.toml -p dashboard-tools -- browser-tests --dist target/browser-tests --browser "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --window-size 1440,1000
+cargo run --locked --manifest-path ../Cargo.toml -p dashboard-tools -- browser-tests --dist target/browser-tests --browser "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --window-size 760,1000
 ```
 
 Each invocation owns a temporary browser profile and ephemeral loopback server.

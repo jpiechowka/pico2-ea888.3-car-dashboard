@@ -5,8 +5,8 @@ including private functions, fields, variants, constants, tests, build scripts
 and reviewed vendor overlays. Keep prose short and state the actual bounds,
 units, ownership, errors, partial effects and state transitions.
 
-Use `python host/scripts/verify_rust.py --quick` for the local push checks.
-Run `python host/scripts/verify_rust.py` at the repository root for the full release
+Use `cargo run --locked -p dashboard-tools -- verify --quick` for the local push checks.
+Run `cargo run --locked -p dashboard-tools -- verify` at the repository root for the full release
 [strict policy](../../LINT_POLICY.md). See the [migration report](strict-nightly-2026-12-27.md)
 for outstanding checks. Individual commands below help diagnose a failure.
 
@@ -97,7 +97,7 @@ test-only generated pages. Repository-owned generators remain fully in scope.
 Document public items with an executable `# Examples` section. Show a real
 call and observable outcome, including a failure or boundary for fallible APIs.
 For private behavior, explain the scenario and link to the test that ran it.
-The [example checker](../../host/scripts/rust_examples.py) matches the selected
+The [example checker](../../crates/dashboard-tools/src/quality_fixtures/examples.rs) matches the selected
 rustdoc items, exact expanded snippets, imports, features and test receipts.
 It checks de-hidden formatting and invokes the Clippy driver on the original
 code. Review generated pages and semantics independently.

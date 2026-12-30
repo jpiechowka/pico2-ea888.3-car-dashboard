@@ -31,7 +31,7 @@ The [saved optimized disassembly](flash-lockout-arm.txt) shows:
   Unused nonsecure `SIO_IRQ_FIFO_NS` remains the default handler and is unrelated
   to this secure pause protocol.
 
-`check_flash_lockout.py` checks complete symbol extents, initialized `.data`
+[`dashboard-tools image ELF --flash-lockout`](../validation/host-tools.md#program-bytes) checks complete symbol extents, initialized `.data`
 placement, vector, relative branch destination and exact reviewed instruction
 digests. It also verifies `.data` flags, complete startup copy bounds, and the
 unique initialized LOAD mapping against `__sidata`. This deliberately fails on different generated code: re-disassemble and

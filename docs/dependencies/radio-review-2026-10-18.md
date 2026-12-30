@@ -38,7 +38,7 @@ The radio firmware/NVRAM and binary license come from Embassy revision
 `84444a19eb57d978e3c09fcdc8e60cdd7278eb03`, recorded in the
 [binary manifest](../../firmware/vendor/cyw43-firmware-provenance.json).
 The complete source/binary trees are checked by
-[`check_radio_vendor.py`](../../firmware/scripts/check_radio_vendor.py).
+[`dashboard-tools provenance radio firmware/vendor`](../../crates/dashboard-provenance/README.md).
 The checker passed on the reviewed trees, including the security-state repair.
 Build source identity includes the complete vendor subtree, not only top-level
 Rust files. Generated Cargo `target` output is excluded from source provenance.

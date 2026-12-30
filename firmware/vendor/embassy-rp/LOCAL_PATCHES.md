@@ -20,7 +20,7 @@ references, reproduction commands and verification limits.
   [RP2350 UART flags](https://github.com/raspberrypi/pico-sdk/blob/master/src/rp2350/hardware_regs/include/hardware/regs/uart.h#L179-L189).
 - Checked page alignment, launch stack and SPI divider arithmetic retain their bounds.
   The JEDEC wait and read helpers use ordinary inline hints. The linked SRAM
-  body, call and literal checks in [flash lockout](../../scripts/check_flash_lockout.py)
+  body, call and literal checks in [flash lockout](../../../crates/dashboard-tools/src/image/lockout.rs)
   remain mandatory. A successful host test cannot qualify XIP exclusion.
 - The firmware selects the matching upstream `embassy-embedded-hal` revision
   for a single internal HAL 0.5.0. The fork itself remains on RP 0.10.0.

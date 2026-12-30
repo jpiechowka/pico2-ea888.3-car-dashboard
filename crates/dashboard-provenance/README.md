@@ -18,12 +18,12 @@ cargo run --locked --release -p dashboard-provenance -- radio --vendor-root firm
 cargo test --locked -p dashboard-provenance
 ```
 
-Existing `firmware/scripts/check_vendor.py` and `check_radio_vendor.py` commands
-remain thin compatibility launchers. They require the pinned Rust toolchain and
-Cargo dependencies; their first run can compile the release verifier. They launch
-from the root workspace, so firmware ARM target/runner settings do not apply.
-A failed verifier raises an explicit error even with `python -O`. No device or
-flashing command is invoked. The internal `tree --root PATH` command accepts an
+Alternatively use `cargo run --locked -p dashboard-tools -- provenance hal firmware/vendor`
+or substitute `radio` from the repository root. These [Rust commands](../../docs/validation/host-tools.md#processes-and-diagnostics)
+share the same validation library. Check the exit code before reading stdout.
+Neither command invokes the firmware runner or accesses a device.
+
+The internal `tree --root PATH` command accepts an
 `original`/`modified` JSON map on stdin for existing checker/test callers.
 
 The HAL release, URL, archive hash and exact patch inventory are pinned. Radio
@@ -88,24 +88,13 @@ The archive uses an uncompressed DEFLATE block so its byte layout is easy to
 inspect. The integration test `sample_tree_and_archive_cover_the_same_bytes`
 checks the known payload digest, compressed digest, root name and file inventory.
 
-To reproduce the archive for comparison in memory, use Python 3.11+ with the
-gzip header normalized to the portable unknown-OS marker. Run this from the
-crate directory. The example compares existing files without writing them.
+To check both original files in place, run this from the repository root.
 
-```python
-import gzip
-import tarfile
-from pathlib import Path
-
-fixtures = Path("tests/fixtures")
-payload = (fixtures / "tree/abc.txt").read_bytes()
-if payload != b"abc":
-    raise ValueError("fixture payload changed")
-member = tarfile.TarInfo("demo-1/abc.txt")
-member.size = len(payload)
-raw = member.tobuf(tarfile.USTAR_FORMAT) + payload + bytes(509 + 1024)
-archive = bytearray(gzip.compress(raw, compresslevel=0, mtime=0))
-archive[9] = 255
-if archive != (fixtures / "demo.tar.gz").read_bytes():
-    raise ValueError("fixture archive changed")
+```text
+cargo test --locked -p dashboard-provenance --test verification sample_tree_and_archive_cover_the_same_bytes
 ```
+
+The historical [fixture recipe](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/e12536a40614b36ebfa3fae6ab9e942d5b49a59c/crates/dashboard-provenance/README.md#executable-documentation-fixtures)
+documents the original USTAR padding and gzip header. Keep the fixture and
+its fixed digest together. Never regenerate expected bytes from the parser
+under test.

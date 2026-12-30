@@ -319,7 +319,7 @@ pub enum ToolId {
     ThumbTarget,
     /// Browser Wasm standard-library target.
     WasmTarget,
-    /// Host Python interpreter prerequisite.
+    /// Legacy v1 interpreter identifier. Native readiness no longer probes Python.
     Python,
     /// Windows C/C++ linker and SDK prerequisites.
     MsvcSdk,
@@ -336,7 +336,7 @@ pub enum ToolId {
     /// Native Studio helper executable.
     NativeHelper,
 }
-/// All sixteen prerequisite identities in canonical summary order.
+/// All sixteen v1 transcript identities in canonical summary order, including legacy rows.
 pub const TOOLS: [ToolId; 16] = [
     ToolId::Rustup,
     ToolId::RustToolchain,

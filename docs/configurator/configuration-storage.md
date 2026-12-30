@@ -93,7 +93,7 @@ configuration helpers reject admission. Frozen predecessor families retain
 their original required gauge boundary.
 
 The literal schema 7 fixture and mutation tests in
-`firmware/scripts/test_stack_budget.py` preserve parent/child accounting and
+[the Rust stack suite](../../crates/dashboard-tools/src/dashboard_stack/tests/config.rs) preserve parent/child accounting and
 the unchanged allowances and reserves. These checks describe conservative
 named paths, not a complete instruction or physical stack proof. Every final
 image still needs its own source/options-bound ELF/UF2 and memory admission;
@@ -103,7 +103,9 @@ the historical figures below do not admit schema 7 images.
 
 The then-current version 3 configuration passed software admission on both standard traced 280 MHz / 70 MHz builds, with default simple outline and parallel rendering. The selected eight-view / sixty-four-widget input was `firmware/target/gauge-audit/maximum-v2.eav`; the build compiler migrated it to current version 3. These measurements do not admit future widget-field growth.
 
-From the repository root, the exact capture commands were:
+These historical commands require the original checkout. Use the [native
+build command](../validation/host-tools.md#dashboard-build) and an explicit
+`--expert` for a fresh overclocked capture.
 
 ```powershell
 python firmware/scripts/capture_target_bench.py slot2-demo280-traced --firmware --features demo,cpu280-spi70-1v30,frame-trace,te-trace --dashboard-config D:/GitHub/pico2-ea888.3-car-dashboard/firmware/target/gauge-audit/maximum-v2.eav

@@ -338,7 +338,7 @@ pub enum SetupCommand {
     TargetPresent,
     /// Install a required cross-compilation target.
     InstallTarget,
-    /// Probe required Python standard-library imports.
+    /// Legacy v1 import probe. Retained for decoding existing setup records.
     StdlibImports,
     /// Discover the required MSVC compiler and Windows SDK.
     DiscoverMsvcSdk,
@@ -606,6 +606,7 @@ pub fn setup_steps() -> Vec<SetupStepId> {
         add(tool, Install, &[InstallTarget]);
         add(tool, Validate, &[TargetPresent]);
     }
+    // A v1 transcript can still contain these events. Current Studio setup uses Rust.
     for stage in [Check, Validate] {
         add(Python, stage, &[Version, StdlibImports]);
     }

@@ -103,18 +103,18 @@ also passes the 2 MiB program layout and exact UF2 comparison. An initial fixtur
 generator had an RGB565 rounding mismatch; it was corrected before admission,
 and the failed attempt remains in local evidence.
 
-Reproduce from `firmware/`, with fresh capture names:
+Reproduce from the repository root with fresh capture names.
 
 ```text
-python scripts/capture_target_bench.py ble-stock-review --firmware --image-gate practical --features ble-obd,frame-trace,te-trace
-python scripts/capture_target_bench.py ble-280-review --firmware --image-gate practical --features ble-obd,cpu280-spi70-1v30,frame-trace,te-trace --expert
-python scripts/capture_target_bench.py ble-normal-review --firmware --image-gate practical --features ble-obd
+cargo run --locked -p dashboard-tools -- dashboard-build ble-stock-review --firmware --image-gate practical --features ble-obd,frame-trace,te-trace
+cargo run --locked -p dashboard-tools -- dashboard-build ble-280-review --firmware --image-gate practical --features ble-obd,cpu280-spi70-1v30,frame-trace,te-trace --expert
+cargo run --locked -p dashboard-tools -- dashboard-build ble-normal-review --firmware --image-gate practical --features ble-obd
 ```
 
 Captures retain compiler identity, source archive, configuration, options,
 ELF, clock evidence, practical receipt and altered-artifact rejection results.
 The pinned picotool converts ELF to `rp2350-arm-s` UF2 without device access;
-`check_program_image.py <elf> --uf2 <uf2>` checks the exact emitted payload.
+`dashboard-tools image ELF --uf2 UF2` checks the exact emitted payload.
 Image hashes vary with source/build identity. The
 [memory contract](../performance/memory-layout.md#ble-prototype-integration-evidence-2026-10-18)
 retains failed initial images and the later compact-buffer evidence.

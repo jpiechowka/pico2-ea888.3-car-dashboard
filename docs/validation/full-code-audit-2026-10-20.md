@@ -83,7 +83,7 @@ reset or missing TV was attributed to these findings.
 ### Python boundaries and complete typing scope
 
 The former seven-file strict gate now discovers every tracked or nonignored
-Python source through [`check_python.py`](../../host/scripts/check_python.py).
+Python source through [`dashboard-tools check-python`](../../crates/dashboard-tools/src/check_python.rs).
 Its bounded Git inventory checks canonical relative paths, repository containment
 and actual files, then supplies absolute filenames to the tools. Tests cover
 malformed/escaping/option-like paths, duplicates and inventory bounds. CI uses

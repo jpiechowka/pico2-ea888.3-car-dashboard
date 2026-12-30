@@ -126,9 +126,9 @@ not currently install a core 0 stack guard using `_stack_end`.
 
 `memory.x` now anchors both boundaries to the eight-byte-aligned `__euninit`,
 asserts that this is inside RAM, and reserves at least 32 KiB of core 0 stack
-headroom. The Python admission is stricter: at least 65536 bytes, with
+headroom. The practical Rust gate requires at least 65,536 bytes, with
 unchanged Core0/Core1 stack reserves of 8192/4096 bytes. Both guards apply;
-the linker assertion itself remains 32 KiB. `scripts/check_memory_layout.py` reads the actual ELF sections and
+the linker assertion itself remains 32 KiB. [`dashboard-tools dashboard-image`](../validation/host-tools.md#dashboard-stack-and-download-verification) reads the actual ELF sections and
 symbols, checks all allocated RAM against those boundaries, and confirms the
 boot footer stays in FLASH. The check failed on the original diagnostic ELF
 and passes after the fix. CI runs it on fourteen target matrix entries, covering stock, traced Demo/Vehicle,
@@ -144,10 +144,10 @@ reviewed flash lockout/SRAM-copy/vector contracts. Capture and native admission
 also bind startup inputs, frozen source/options and the converted UF2 bytes.
 No stack budget or reserve is increased by selecting this gate.
 
-From `firmware`, create a new capture (without flashing):
+From the repository root, create a new offline capture.
 
 ```text
-python scripts/capture_target_bench.py my-static-check --firmware --features demo --image-gate practical
+cargo run --locked -p dashboard-tools -- dashboard-build my-static-check --firmware --features demo --image-gate practical
 ```
 
 Captures freeze an explicit `source-context.json` before the gate. It contains
@@ -155,7 +155,7 @@ the two captured Boot/private Config source members, bound to the frozen ELF,
 capture attempt and exact build-options bytes. Recheck an existing capture with:
 
 ```text
-python scripts/check_memory_layout.py <capture>/pico2.elf --gate practical --source-context <capture>/source-context.json --result-json <new-result.json>
+cargo run --locked -p dashboard-tools -- dashboard-image CAPTURE/pico2.elf --source-context CAPTURE/source-context.json --result checked.json
 ```
 
 The practical result uses schema3, gate `practical_image` and status
@@ -167,8 +167,9 @@ identities or a result from another gate. Native admission requires this exact
 practical scope; old captures without an explicit gate cannot be substituted.
 
 The independent complete instruction-level proof remains experimental and
-fail-closed. Select `--image-gate experimental-full` during capture, or
-`--gate experimental-full` in the memory checker. Its original schema2
+fail-closed. Run the [experimental checker](../../firmware/research/README.md)
+separately with `--gate experimental-full` on paired input files. Production
+capture accepts only the practical gate. The original schema 2
 `full_memory_layout` contract is preserved. Its complete internal producer is
 unfinished, so current actual captures in that mode fail without publishing a
 successful result. There is no automatic downgrade to practical checks.
@@ -212,7 +213,7 @@ full-image memory bound is claimed. The public result remained byte-identical
 (40,946 bytes); a separate run reconstructed all six complete retained checkpoints
 and matched their values and alias encodings with the unchanged writer.
 
-Run the focused regressions from `firmware/scripts`:
+Run the focused research regressions from `firmware/research`.
 
 ```text
 python -B -m unittest test_config_sources.SourcePhaseSnapshot test_phase_comparison

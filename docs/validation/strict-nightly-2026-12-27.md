@@ -9,7 +9,7 @@ for the current scope and remaining failures.
 ## Reproduce the checks
 
 1. Follow the [root setup](../../README.md#firmware-build-and-validation)
-   on a native Windows x64 MSVC host. For release verification run `python host/scripts/verify_rust.py`
+   on a native Windows x64 MSVC host. For release verification run `cargo run --locked -p dashboard-tools -- verify`
    from the root. The [standing rules](../../AGENTS.md) were committed first,
    in `440152b0`. The [policy](../../LINT_POLICY.md) and
    [inventory](rust-lint-inventory.json) define the required levels, incompatibilities,
@@ -24,7 +24,7 @@ for the current scope and remaining failures.
    842 Clippy, 14 rustdoc and 16 native Cargo entries, including one internal
    Cargo test rule. The initial freeze left the lockfiles unchanged. Later
    sections document the reviewed dependency changes.
-3. `python host/scripts/rust_matrix.py plan` enumerates 49,550 commands
+3. `cargo run --locked -p dashboard-tools -- matrix plan` enumerates 49,550 commands
    over 242 Cargo targets after the [host tool additions](host-tools.md). The separate ARMv6-M ABI fixture has its own check.
    Inspect `plan.json` for exact target, feature, profile and working
    directory. The five graphs have separate output pools. The firmware
@@ -37,7 +37,8 @@ for the current scope and remaining failures.
    49,514 other jobs unverified. Shards and individual commands help diagnose
    failures but cannot establish full acceptance.
 5. The CI job compares the critical guard sources with the preceding revision
-   before executing Python, with the original migration parent as bootstrap.
+   and compiles the verifier in a separate trusted worktree. The original
+   migration parent predates these checks.
    The guard checks inheritance, compiler gates, formatting, Cargo profiles,
    harness settings, target and feature metadata, policy digests and generated
    Rust. Windows root test counts are bound to executable paths in launch order.
@@ -189,7 +190,7 @@ reserve, leaving 560 B beyond that reserve.
 [ARM ELF](https://github.com/ARM-software/abi-aa/blob/main/aaelf32/aaelf32.rst),
 [Rust v0 names](https://doc.rust-lang.org/rustc/symbol-mangling/v0.html) and
 [LLVM stack metadata](https://doc.rust-lang.org/nightly/unstable-book/compiler-flags/emit-stack-sizes.html)
-informed the [updated checker](../../firmware/scripts/check_stack_budget.py).
+informed the [updated checker](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/e12536a40614b36ebfa3fae6ab9e942d5b49a59c/firmware/scripts/check_stack_budget.py).
 Windows and Linux placed shared primitive formatters in different crates.
 The gate requires exactly one copy of each reviewed specialization and
 checks the entire owner tuple, emitted sizes and frame metadata. It adds
@@ -215,7 +216,7 @@ closure remain unverified.
 
 ## Remaining failures
 
-Run `python host/scripts/verify_rust.py`. The initial integrated gate passed
+Run `cargo run --locked -p dashboard-tools -- verify`. The initial integrated gate passed
 23 of 31 prerequisites at `9842a816` and 28 of 31 at `ed92361e`. All 71
 verification tests, the ABI fixture and 111 isolated probe receipts passed.
 The remaining 49,485 jobs were blocked. Workspace Clippy and both rustdoc
@@ -328,7 +329,7 @@ and a 98,304-byte reservation. Stock and 280/70 free main SRAM measured
 The mixed selection left 112,896 bytes. These ELF-only checks establish
 neither source-bound UF2 admission nor execution.
 
-A [source inventory regression](../../firmware/scripts/test_ble_probe_image.py)
+A [source inventory regression](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/e12536a40614b36ebfa3fae6ab9e942d5b49a59c/firmware/scripts/test_ble_probe_image.py)
 caught three parent-directory names that could omit files. The check now
 filters directories inside each watched root only. All 18 probe image tests
 passed under a `target` ancestor in normal and optimized Python. All 188 Python
@@ -605,7 +606,7 @@ and Trouble supplies u8. Normalized Thumb instructions, direct callees,
 literals and frame sizes matched by formatter across fourteen links. The
 eight benchmark builds retained the same 220-byte batch and 48-byte frame.
 
-The [stack check](../../firmware/scripts/check_stack_budget.py) continues
+The [stack check](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/e12536a40614b36ebfa3fae6ab9e942d5b49a59c/firmware/scripts/check_stack_budget.py) continues
 to reject an unpaired `drdd` benchmark. A captured feature list alone is
 insufficient. The separate Boolean must be true or the validated matrix
 arguments and variant must select the benchmark. The batch symbol must
@@ -649,7 +650,7 @@ are ordinary then benchmark.
 | Filtered reproduction | 15,428 / 3,488 | 14,452 / 880 | 21,024 | 262 / 269 | 70 |
 | Dashboard debug | 15,812 / 3,480 | 14,796 / 928 | 21,008 | 349 / 355 | 140 |
 
-For these paired radio layouts, the [gate](../../firmware/scripts/check_stack_budget.py)
+For these paired radio layouts, the [gate](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/e12536a40614b36ebfa3fae6ab9e942d5b49a59c/firmware/scripts/check_stack_budget.py)
 requires the exact SHA-256 of the radio debug, info and warning symbol names
 **and their numeric slots**. It sorts by numeric slot, hashes ASCII
 `slot:name` lines joined by LF with no trailing newline, and checks the
@@ -1018,7 +1019,7 @@ uses the call-site span for disambiguation. The reviewed ID pairs move together.
 The ordinary and benchmark IDs may never be interchanged. The filtered
 70-report layouts were compiled and checked separately.
 
-The [frame checker](../../firmware/scripts/check_stack_budget.py) now checks
+The [frame checker](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/e12536a40614b36ebfa3fae6ab9e942d5b49a59c/firmware/scripts/check_stack_budget.py) now checks
 the radio bodies even when all four primitive formatters reside in the Pico
 binary for the `measurements` snapshot owner. The old branch admitted shortened
 Join and RX symbols with regenerated test digests. Tests reproduced 30 incorrect
@@ -1089,7 +1090,7 @@ physical stack high-water, power or timing. Recheck every new image.
   138 cases in each interpreter mode with one skip because the Windows volume
   lacked a distinct short alias.
 
-Run `python host/scripts/verify_rust.py` from the repository root for full
+Run `cargo run --locked -p dashboard-tools -- verify` from the repository root for full
 verification. Release acceptance remains blocked. No exemption, resource
 ceiling change or workflow change was introduced in this pass.
 
@@ -1114,7 +1115,7 @@ process startup included. They do not measure the cost of individual lints.
 
 ### Workflow and proof boundaries
 
-- Pushes and PRs use `verify_rust.py --quick`. The six selected jobs cover
+- Pushes and PRs use `dashboard-tools verify --quick`. The six selected jobs cover
   all five formats and shared workspace Clippy. Policy continuity, inventory,
   suppression audit, control tests, compiler probes and the ABI check remain.
   Independent [CI jobs](../../.github/workflows/ci.yml) cover the other native
@@ -1122,11 +1123,11 @@ process startup included. They do not measure the cost of individual lints.
   Miri, drivers, artifact checks and image profiles. A failure in a matrix
   member leaves the other members running. Only superseded PR runs auto-cancel.
 - A [published release](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#release)
-  or manual dispatch selects all 31 prerequisites. A publish event verifies
+  or manual dispatch selects all 36 prerequisites. A publish event verifies
   an existing release. Dispatch on the candidate before publishing if
   pre-publication evidence is needed. The workflow never publishes a release.
-- [Partitioning](../../host/scripts/rust_release.py) schedules 49,515 steps
-  exactly once across 128 shards of 383–390 commands, preserving all 48
+- [Partitioning](../../crates/dashboard-tools/src/release.rs) schedules 49,549 steps
+  exactly once across 128 shards of 384–391 commands, preserving
   native/cross example relationships. The final job checks the exact file set,
   commit, attempt, plan and toolchain, rereads result records and compressed
   original example reports, then runs the final Markdown harness. Rerun all
@@ -1195,7 +1196,7 @@ accepted the unchanged policy and skipped the two release jobs. It passed
 31 jobs and exposed nine unreviewed [linker placements](../performance/memory-layout.md#split-dashboard-formatter-evidence)
 and a retained [vendor dependency problem](../dependencies/p256-security-2026-11-02.md#shared-coordinate-encoding).
 
-The [UART compiler fixtures](../../firmware/scripts/check_uart_api.py)
+The [UART compiler fixtures](../../crates/dashboard-tools/src/contracts/uart.rs)
 now provide a documented, compile-only entry and the nightly feature gates.
 Two positive controls cover construction and conversion. Six negative cases
 must fail solely for their intended lifetime, Send or Sync violation.

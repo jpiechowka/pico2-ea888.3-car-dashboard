@@ -37,11 +37,12 @@ Reproduce from `configurator/` with a local Chrome, Chromium or Edge executable:
 
 ```text
 trunk build --release --locked --features browser-tests --dist target/browser-tests
-python scripts/browser_failure_tests.py --browser <absolute-browser-path> --dist target/browser-tests --timeout 90
-python -m unittest discover -s scripts -p "test_browser_process.py"
+cargo run --locked --manifest-path ../Cargo.toml -p dashboard-tools -- browser-tests --browser <absolute-browser-path> --dist target/browser-tests --timeout 90
+cargo test --locked --manifest-path ../Cargo.toml -p dashboard-tools browser
+cargo test --locked --manifest-path ../Cargo.toml -p dashboard-runner
 ```
 
-The four process tests cover a root exiting before its child, deadline cleanup,
+The browser and supervisor tests cover a root exiting before its child, deadline cleanup,
 failed spawn and preserving a different process tree. Windows atomically assigns
 the browser to a kill-on-close Job; POSIX uses its own session/process group and
 TERM/KILL cleanup even after the root exits. Deliberate POSIX process-group escape
@@ -178,10 +179,10 @@ headroom gate. It passed without lowering the gate; future static growth must
 still be measured. Named stack bounds carry the existing source-reviewed
 assumptions and do not measure physical stack high-water.
 
-Reproduce from `firmware/`, choosing a fresh capture name:
+Reproduce from the repository root with a fresh capture name.
 
 ```text
-python scripts/capture_target_bench.py <fresh-name> --firmware --image-gate practical --features longan-rx12,frame-trace,te-trace
+cargo run --locked -p dashboard-tools -- dashboard-build validation-01 --firmware --image-gate practical --features longan-rx12,frame-trace,te-trace
 ```
 
 Normal production Studio main Wasm SHA256:

@@ -83,7 +83,7 @@
     "Cargo.lock": "3d3504fed07591a0bff5db763d5f91b911422c411d2558b1af8dfe5758539d80",
     "Cargo.toml": "852e633a33c74d05fede946ee94ce094f07688c11bb4bdea66191bceb9a0cbc1",
     "Cargo.toml.orig": "9fcee58f098838806b509719c5ea241525fffe044a314987a15ec02877df4020",
-    "LOCAL_PATCHES.md": "5b7da1a8642255a5724750e48aa2223ab19941bebc6c26f321fc0c433b3047e6",
+    "LOCAL_PATCHES.md": "78f4ba37287b60a3f5360057588023d4fb9f2c5638decd61252a972ce83db1ec",
     "build.rs": "3146431134214387036b4fc3300b3fecc955cd330ab058ab959cd86a4808ab56",
     "src/adc.rs": "b5d57d8ed1e43e4c636a587df20ae9555ec26a5841eb1e3a9caa0d2d36e04ba5",
     "src/aon_timer/mod.rs": "9bfaaeacc65df9e0a2724c2b55190767e12e735e6afec0aeaa3d72c3875591f6",

@@ -70,7 +70,7 @@ which can alias ownership after a failed CAS. Keep that optional feature off.
 Default encoding uses Embassy RP's core-aware global critical section.
 
 The all-feature Cargo graph and conservative source guard in
-`firmware/scripts/check_logging_policy.py` enforce the selected policy. The guard
+[`dashboard-tools contracts logging`](../../crates/dashboard-tools/src/contracts/logging.rs) enforce the selected policy. The guard
 rejects aliases/imports as well as direct flush calls; it is not a complete Rust
 parser or a proof about future dependencies. Legal grouped and root-qualified
 import bypasses have explicit regression fixtures.

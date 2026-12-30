@@ -169,22 +169,18 @@ if ($LASTEXITCODE -ne 0) { throw 'Toolchain check failed' }
 # Use a NEW run name each time. Change these two values for the profiles below.
 $validationRun = 'demo-stock-01'
 $validationFeatures = 'demo,frame-trace,te-trace'
-$validationDir = "target/hardware-validation/$validationRun"
-New-Item -ItemType Directory -Path $validationDir -ErrorAction Stop | Out-Null
-$validationOldStrip = $env:CARGO_PROFILE_RELEASE_STRIP
+$validationDir = "target/bench-captures/$validationRun"
+Push-Location -LiteralPath .. -ErrorAction Stop
 try {
-    $env:CARGO_PROFILE_RELEASE_STRIP = 'none'
-    cargo build --locked -p dashboard-pico2 --release --target thumbv8m.main-none-eabihf --target-dir "$validationDir/build" --features $validationFeatures
-    if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+    cargo run --locked -p dashboard-tools -- dashboard-build $validationRun --firmware --image-gate practical --features $validationFeatures
+    if ($LASTEXITCODE -ne 0) { throw 'Build or practical admission failed' }
+    cargo run --locked -p dashboard-tools -- image --test-flash-lockout "firmware/$validationDir/pico2.elf"
+    if ($LASTEXITCODE -ne 0) { throw 'Corrupted-artifact gate failed' }
 } finally {
-    $env:CARGO_PROFILE_RELEASE_STRIP = $validationOldStrip
+    Pop-Location
 }
-$validationElf = "$validationDir/build/thumbv8m.main-none-eabihf/release/pico2"
-python scripts/check_memory_layout.py $validationElf
-if ($LASTEXITCODE -ne 0) { throw 'Memory/flash gate failed' }
-python scripts/test_flash_lockout.py $validationElf
-if ($LASTEXITCODE -ne 0) { throw 'Corrupted-artifact gate failed' }
-Copy-Item -LiteralPath $validationElf -Destination "$validationDir/pico2.elf"
+if (-not (Test-Path -LiteralPath "$validationDir/manifest.json" -PathType Leaf)) { throw 'No completed capture' }
+
 git rev-parse HEAD | Set-Content "$validationDir/commit.txt"
 $validationFeatures | Set-Content "$validationDir/features.txt"
 rustc -Vv | Set-Content "$validationDir/compiler.txt"
@@ -199,8 +195,8 @@ Get-FileHash "$validationDir/pico2.elf" -Algorithm SHA256 | Format-List | Out-Fi
 
 Do not combine `demo` and `longan-rx12`. A gate failure means stop and retain its
 output; changing expected instruction hashes is not a repair. Keep the frozen
-ELF for flashing and decoding, even after building another profile. The scoped
-strip override is restored so it cannot contaminate later benchmark captures.
+ELF for flashing and decoding, even after building another profile. The Rust builder owns compiler overrides for this attempt.
+Record the exact SHA-256 before any separately authorized transfer.
 
 ### Flash over isolated USB
 
@@ -364,8 +360,13 @@ beside the ELF hash. See [TE limitations](../hardware/te-observations.md).
 Build/freeze a separate target experiment; it does not flash:
 
 ```powershell
-python scripts/capture_target_bench.py device-kernels-01 --features target-bench,frame-trace,te-trace
-if ($LASTEXITCODE -ne 0) { throw 'Target benchmark capture failed' }
+Push-Location -LiteralPath .. -ErrorAction Stop
+try {
+    cargo run --locked -p dashboard-tools -- dashboard-build device-kernels-01 --features target-bench,frame-trace,te-trace
+    if ($LASTEXITCODE -ne 0) { throw 'Target benchmark capture failed' }
+} finally {
+    Pop-Location
+}
 ```
 
 Keep its `target/bench-captures/device-kernels-01/{manifest.json,source.zip,pico2.elf}`.

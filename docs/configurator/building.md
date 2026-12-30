@@ -423,7 +423,7 @@ Setup remains an explicit PowerShell command. Build, device inspection, Flash
 and local-record cleanup routes share the authenticated job lifecycle below.
 
 Focused native HTTP regression command after building the helper:
-`python studio-helper/tests/test_server_http.py` (run from repository root).
+`cargo run --locked -p dashboard-tools -- helper-http` (run from repository root).
 It starts and stops only its own temporary helper process; port 8765 must be free.
 
 ### Read-only BOOTSEL descriptor discovery
@@ -455,7 +455,7 @@ The descriptor child lifetime and returned data are bounded; upstream nusb/OS
 allocation is not claimed to have the same 16-device bound.
 
 The optional focused smoke check
-`python studio-helper/tests/test_server_http.py --devices` explicitly enumerates
+`cargo run --locked -p dashboard-tools -- helper-http --devices` explicitly enumerates
 read-only descriptors. Without `--devices`, the HTTP test does not enumerate USB.
 
 ### Accepted project upload and native capture

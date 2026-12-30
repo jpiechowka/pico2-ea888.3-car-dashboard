@@ -152,7 +152,7 @@ none uses the renamed scratch-bank identifiers. The existing `.data.ram_func`
 flash-maintenance code is copied by ordinary `.data` startup and does not
 require the optional whole-program RAM layout.
 
-[`test_linker_layout.py`](../../firmware/scripts/test_linker_layout.py) compiles
+The [native linker check](../../crates/dashboard-tools/src/contracts/linker.rs) compiles
 ARM objects with 16-, 32- and 256-byte `.text` alignment and links each against
 both actual maps. Four higher-alignment cases failed before the change; all six
 cases pass afterward, under normal and optimized Python. Each now also fills
@@ -215,8 +215,8 @@ From the repository root, using its pinned nightly and a populated Cargo cache:
 ```powershell
 cargo test --offline --locked --manifest-path firmware/vendor/embassy-rp/Cargo.toml --target x86_64-pc-windows-msvc --no-default-features --features rp235xa,_test,critical-section/std --lib -- --test-threads=1
 cargo test --offline --locked --release --manifest-path firmware/vendor/embassy-rp/Cargo.toml --target x86_64-pc-windows-msvc --no-default-features --features rp235xa,_test,critical-section/std --lib pio_programs::uart::tests -- --test-threads=1
-python -m unittest discover -s firmware/scripts -p test_linker_layout.py
-python -O -m unittest discover -s firmware/scripts -p test_linker_layout.py
+cargo run --locked -p dashboard-tools -- contracts linker
+cargo run --release --locked -p dashboard-tools -- contracts linker
 ```
 
 The actual HAL manifest passed **54/54** native library tests. The optimized
@@ -224,7 +224,8 @@ PIO UART selection passed **7/7**; its original fractional-baud and flush tests
 failed before correction, and the release test also reproduced the wrapped-baud
 admission. Nine existing native-only compiler warnings remained in the HAL run.
 The linker test passed six valid map/alignment combinations and four expected
-bank-overflow rejections in both Python modes.
+bank-overflow rejections in both Python modes at the time. The commands
+above now run the equivalent debug and optimized Rust checks.
 An isolated ARM check of the UART change also passed for
 `thumbv8m.main-none-eabihf` with `-C target-cpu=cortex-m33`.
 

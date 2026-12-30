@@ -78,7 +78,7 @@ and source hashes passed the existing comparison loader.
 The strict whole-suite comparator deliberately rejects these revision pairs:
 `fixture or capture source changed; review workload semantics separately`.
 The full fixture inventory changed even though the three selected workloads did
-not. A scoped [comparison audit](orientation-landscape-2026-10-17/compare-selected.py)
+not. A scoped [comparison audit](../../crates/dashboard-tools/src/bench/selected.rs)
 checks the actual archived sources and confirms:
 
 - The entire previous view benchmark file is identical after removing the newly

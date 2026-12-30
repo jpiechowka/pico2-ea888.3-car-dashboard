@@ -700,11 +700,11 @@ covers clock and stack observations, flash admission and device drivers. The
 [example checker](docs/validation/rust-documentation.md#rendered-documentation-and-executable-examples)
 uses the dependency versions Cargo actually selected for each feature set.
 
-From the repository root with Python 3.11+, Git, rustup and the native build
-prerequisites, use `python host/scripts/verify_rust.py --quick` for the
+From the repository root with Git, rustup and the native build
+prerequisites, use `cargo run --locked -p dashboard-tools -- verify --quick` for the
 push policy check. It includes the locked toolchain, policy, regression
 controls, ABI, formatting and shared Clippy. The other CI jobs run separately.
-For the entire release plan run `python host/scripts/verify_rust.py`.
+For the entire release plan run `cargo run --locked -p dashboard-tools -- verify`.
 The complete local gate
 targets Windows x64 with MSVC. Install the additional targets with
 `rustup target add thumbv8m.main-none-eabihf thumbv6m-none-eabi wasm32-unknown-unknown`
@@ -723,6 +723,8 @@ Match the [nightly pin](rust-toolchain.toml), [Clippy options](clippy.toml),
 Check the [per-crate rules](docs/validation/rust-lint-inventory.json) and
 [documentation checks](docs/validation/rust-documentation.md) separately.
 
+Use the [native tool guide](docs/validation/host-tools.md#verification) for the
+49,550-command plan, scoped replays, browser failures and helper HTTP tests.
 The verifier retains the command plan, diagnostics,
 test counts and exit codes under `target/rust-verification-*`. A failed prerequisite
 leaves later jobs unverified. The commands below are focused development checks.
@@ -768,17 +770,19 @@ format and state tests, native recovery, ten-theme visual checks and final image
 limits. CI runs the browser suite in an isolated profile and keeps strict nightly
 Clippy. The instruction-level proof remains separate unfinished research.
 
-All tracked Python, including tests, the vendored generator and deferred
-instruction research, is formatted/linted by Ruff and checked with strict Mypy.
+Python is confined to the [experimental instruction proof](firmware/research/README.md)
+and one pinned upstream generator. Normal builds, artifact verification,
+galleries, benchmarks and the Rust policy checks require no interpreter.
+The research lane keeps Ruff and strict Mypy on all remaining Python.
 CI covers Windows/Ubuntu with Python 3.11 and 3.15. The shared checker discovers
-the complete inventory and rejects missing or escaping paths. Install the
-hash-locked development tools in a virtual environment:
+the complete inventory and rejects missing or escaping paths. To work on
+those files, activate a virtual environment and use the pinned checks below.
 
 ```text
 python -m pip install --require-hashes -r python-quality-requirements.txt
-python host/scripts/check_python.py lint
-python host/scripts/check_python.py format
-python host/scripts/check_python.py mypy
+cargo run --locked -p dashboard-tools -- check-python lint
+cargo run --locked -p dashboard-tools -- check-python format
+cargo run --locked -p dashboard-tools -- check-python mypy
 ```
 
 The [maintenance audit](docs/validation/maintenance-2026-10-18.md) records storage,
@@ -886,8 +890,8 @@ The pass preserves all gauges, animations, controls and validation gates.
   receive complete validation. [Workload and limits](configurator/benches/README.md).
 - **Vendor checks:** direct Rust tree verification measured 28 ms versus 88 ms
   for the previous Python HAL check, and 38 ms versus 74 ms for radio trees.
-  CI builds the verifier once. Compatibility wrappers remain slower because they
-  start Python and Cargo; these host timings exclude first compilation.
+  CI builds the verifier once. These historical timings exclude first
+  compilation. The compatibility scripts have since been retired.
 - **Local builds:** reuse of the attempt's configuration compiler removed a
   duplicate compilation. One matched admitted build pair took 69.7 s before and
   45.8 s after. Firmware optimization settings remain unchanged; timings vary by

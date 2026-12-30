@@ -76,14 +76,15 @@ PowerShell launcher still require Windows**; Linux pure-helper tests do not
 change that boundary. Export a complete project and use Windows for the supported
 Build & Flash workflow.
 
-For a manual development setup, install a C/C++ build toolchain, Git, Python 3.11+
-and rustup. Example system-package commands for recent distributions:
+For a manual development setup, install a C/C++ build toolchain, Git and rustup.
+Only the [research tests](../../firmware/research/README.md) and checks on
+retained Python need Python 3.11 or newer. These examples cover the editor.
 
 ```sh
 # Arch Linux
-sudo pacman -S --needed base-devel git python rustup
+sudo pacman -S --needed base-devel git rustup
 # Fedora (use this instead of the Arch command)
-sudo dnf install gcc gcc-c++ make git python3 rustup
+sudo dnf install gcc gcc-c++ make git rustup
 ```
 
 Package availability varies by release. Use the official

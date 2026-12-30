@@ -15,7 +15,8 @@ across HAL, CYW43 and Trouble. Their individual `LOCAL_PATCHES.md` files are the
 current correction ledgers; the historical sections below retain dated evidence.
 
 Run `cargo run --locked -p dashboard-provenance -- hal --vendor-root firmware/vendor`
-from the repository root, or `python scripts/check_vendor.py` from `firmware`.
+from the repository root. See [native commands](../../docs/validation/host-tools.md#processes-and-diagnostics)
+for the equivalent shared tool.
 Supply `--archive /path/to/embassy-rp-0.10.0.crate` to also verify the original archive.
 CI verifies the fork tree. A future upstream upgrade must repeat the source,
 ownership, interrupt and hardware review before removing this patch.
@@ -73,8 +74,9 @@ that same dependency and `src/uart/buffered_io.rs`.
 `host/tests/buffered_uart.rs` exercises the actual shared operations: every ring
 wrap and fault position, wakeups injected during rearm/drain, sticky error
 precedence, 32-byte limits, invalid consumption, core ownership and 100,000-byte
-concurrent publication. `scripts/check_uart_api.py` compiles a positive target
-control and rejects stack buffers, reborrowed peripherals, borrowed conversions,
+concurrent publication. The [UART check](../../crates/dashboard-tools/src/contracts/uart.rs)
+compiles two positive target
+controls and rejects stack buffers, reborrowed peripherals, borrowed conversions,
 cross-core moves and shared handles. All six invalid control cases compiled
 against the initial released API before the ownership patch.
 
@@ -194,7 +196,8 @@ passed without either previous warning. The stripped release reset begins at
 inspection verified its complete 42-byte instruction body and three MMIO
 literals; body SHA-256 is
 `2e607823f0c33ea503d542e8961cbbe910238fc5a80886a4cd822b9e3598bc06`.
-The original archive and all vendor file hashes passed `check_vendor.py`.
+The original archive and vendor file hashes passed the historical Python
+checker. The Rust verifier now enforces the tree and archive identities.
 
 The startup consumer retains the historical Rust grammars and adds a separate
 exact 42-byte assembly contract. It binds typed symbol/extent, zero frame,

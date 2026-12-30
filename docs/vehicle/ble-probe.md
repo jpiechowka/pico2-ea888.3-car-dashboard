@@ -765,7 +765,7 @@ that short-packet guards preserve valid traffic. This is bounded regression
 coverage, not exhaustive enumeration of every possible packet or handler.
 Maximum diagnostic values and every failure label are checked for text bounds;
 pixel tests keep evidence separate from telemetry and the control footer.
-CI checks stock/280 builds, strict nightly Clippy, Python gates and security-feature
+CI checks stock/280 builds, strict nightly Clippy, Rust image checks and security-feature
 exclusion. Software tests and conservative stack estimates do not qualify RF
 interoperability, physical stack high-water, electrical margins or car data.
 

@@ -47,17 +47,17 @@ No singleton is stolen and no cycle counter is reset or disabled.
 
 ## Capture and records
 
-Build from `firmware` (this command does not flash):
+Build from the repository root without flashing.
 
 ```text
-python scripts/capture_target_bench.py bench-stock
+cargo run --locked -p dashboard-tools -- dashboard-build bench-stock
 ```
 
-The capture reserves a new directory under `target/bench-captures`, builds with
+The capture reserves a new directory under `firmware/target/bench-captures`, builds with
 an isolated Cargo output tree, takes the unique emitted firmware executable
 from Cargo JSON and freezes its bytes before checking RAM boundaries and all
-four reviewed flash-critical functions. These checks remain active under
-`python -O`. Source, effective Cargo configuration, exact compiler and both ELF
+four reviewed flash-critical functions. The checks run in debug and
+optimized builds. Source, effective Cargo configuration, exact compiler and both ELF
 copies must remain unchanged. The archive includes crate-root compile inputs,
 including the vendored README and linker template. A failed capture keeps an
 incomplete directory; reuse requires a new name. Registry dependencies still

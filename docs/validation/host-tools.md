@@ -219,9 +219,75 @@ Rust parser without executing the files. To investigate a single file, use
 `suppressions --source PATH`. That mode lacks whole-repository approval
 context and cannot stand in for the repository gate.
 
+## Browser and helper tests
+
+Build the test site from `configurator/` using
+`trunk build --release --locked --features browser-tests --dist target/browser-tests`.
+Return to the repository root before running the [browser suite](../../crates/dashboard-tools/src/browser.rs).
+Use an absolute path for a local Chromium-based browser. The process owns a
+temporary profile and a loopback server. A timeout, malformed result, failed
+browser case or unsuccessful cleanup fails the command.
+
+```text
+cargo run --locked -p dashboard-tools -- browser-tests --browser BROWSER --window-size 1440,1000
+cargo run --locked -p dashboard-tools -- browser-tests --browser BROWSER --window-size 760,1000
+```
+
+For the [native HTTP test](../../crates/dashboard-tools/src/browser/helper.rs)
+on Windows, leave port 8765 free and use the standard helper target directory.
+
+```text
+cargo build --locked --manifest-path studio-helper/Cargo.toml
+cargo run --locked -p dashboard-tools -- helper-http
+```
+
+The test starts a new helper, checks authorization, jobs and error handling,
+then stops the owned process. Descriptor enumeration requires the separate
+`--devices` flag. Neither mode flashes a device.
+
 ## Verification
 
-Run the two native packages together on Windows and Linux.
+Run the [ordinary push gate](../../crates/dashboard-tools/src/policy/verify.rs) on
+Windows x64 with MSVC, Git and the pinned nightly. Install the required
+targets and components in the repository root.
+
+```text
+rustup target add thumbv8m.main-none-eabihf thumbv6m-none-eabi wasm32-unknown-unknown
+rustup component add clippy rustfmt llvm-tools-preview
+cargo run --locked -p dashboard-tools -- verify --quick
+```
+
+The verifier snapshots tracked and visible untracked files, checks trusted
+policy continuity, compares live compiler registries and resolves all five
+Cargo workspaces. It then runs the host tool tests, ABI and lint controls,
+five formatting checks and shared workspace Clippy. Avoid changing sources
+during verification. Inspect `verification.json` and `prerequisites/results.jsonl`
+in the new `target/rust-verification-*` directory. A successful quick run
+records `selected_passed=true` and `complete=false`.
+
+Local policy comparison uses `origin/master` where available, falling back
+to `HEAD` in a checkout without that reference. CI names the preceding
+revision explicitly and builds its verifier in an isolated worktree.
+A changed guard requires independent review. A passing test run alone cannot
+authorize changed policy inputs.
+
+| Command after `cargo run --locked -p dashboard-tools --` | Scope |
+| --- | --- |
+| `matrix plan` | Resolve the complete job list and write `plan.json` without executing the jobs. |
+| `matrix strict --only LABEL` | Replay selected commands. Quote glob patterns and inspect the resulting partial plan. |
+| `verify --preflight` | Check release prerequisites before partitioning. |
+| `verify` | Run the complete local release check, including expanded Rust examples and the final Markdown harness. |
+| `release --list` | Print the 128 shard indices. Shard execution and receipt merging require the matching workflow context. |
+| `check-python lint`, `check-python format`, `check-python mypy` | Check all retained research and vendor Python sources with the [hash-locked tools](../../python-quality-requirements.txt). |
+
+The [matrix](../../crates/dashboard-tools/src/matrix.rs) rebuilds commands from
+metadata. It never executes a supplied plan. A [release receipt](../../crates/dashboard-tools/src/release.rs)
+is tied to its checkout, workflow attempt, toolchain and planned jobs. Partial
+runs cannot certify release coverage. See [the experimental proof](../../firmware/research/README.md)
+for its remaining interpreter requirements.
+
+Run the two native packages together on Windows and Linux with the pinned
+toolchain, `thumbv6m-none-eabi`, Clippy, rustfmt and LLVM tools installed.
 
 ```text
 cargo test --locked -p dashboard-runner -p dashboard-tools
