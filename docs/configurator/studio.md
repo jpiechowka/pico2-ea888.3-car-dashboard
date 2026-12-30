@@ -68,13 +68,33 @@ focus, then **Enter** or **Space** to open it. Changing workspaces retains draft
   Text fields keep their own editing shortcuts. Resolve pending drafts before
   using project history.
 
+## Understand action feedback
+
+| What Studio shows | What you can do |
+| --- | --- |
+| **Checking browser storage…** | Wait for the saved project to load before saving, exporting or building. If you already edited the dashboard, Studio keeps those edits and reports a conflict when an older project arrives. |
+| Spinner and an action label | The operation owns the control. Other workspaces remain available. On a slow preset save you can still export the list. |
+| **Done** | Check what finished. A download request needs a separate check in the browser's Downloads list. Hover or focus the toast to keep it open beyond six seconds. |
+| **Notice** or **Error** | Follow the displayed guidance. These messages have no timer. A later action can clear or replace the message. Dismissing a toast leaves job and validation state intact. |
+| **Reading history** | The helper is returning retained evidence. Check the job ID and recorded write outcome before considering another operation. |
+
+Use your operating system's reduced-motion preference for static activity
+indicators and button feedback. The dashboard simulator and artwork previews
+have their own playback controls. See [feedback examples](gallery.md#action-feedback).
+
+Studio guards repeated activation of the same download for 400 ms after
+the browser accepts the request. The two project formats share a guard.
+An immediate setup failure allows another attempt. The delay does not
+apply to Undo, Redo, keyboard navigation or manual simulation steps.
+
 ## Find the right log
 
 - **Build & Flash → Computer & devices** shows stage results for the selected
   job. Open **Job logs** and use **Download logs** before reloading the page.
   If you see **Last known**, [check the job again](building.md#reading-progress-and-recovering-from-failure)
   before starting another operation.
-- **Diagnostics → Event log** records browser activity. Filter and download
+- **Diagnostics → Event log** records browser activity. **Pause** freezes
+  scrolling and **Resume live** returns to the latest rows. Filter and download
   JSONL for editor problems. The optional [terminal relay](ecu-reference.md#diagnostic-context-while-researching)
   sends only approved context for new warnings and errors.
 - **Simulation → Logs** shows the simulated dashboard's bounded log.
@@ -273,7 +293,8 @@ stop and export it. Input latency runs from handler entry through the animation
 boundary after canvas submission, including an opportunity for browser paint.
 It is not optical timing. The Long Tasks API reports browser main-thread tasks
 of at least 50 ms; unsupported detection is explicit. These measurements concern
-the tested browser/computer, not Pico performance.
+the tested browser/computer, not Pico performance. Stop the trace before
+starting a fresh recording. Wait for in-flight measurements to finish before export.
 
 The [browser verification record](browser-verification.md) gives measured
 startup, file operations, maximum-document latency, asset sizes and test limits.

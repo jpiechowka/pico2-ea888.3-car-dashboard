@@ -112,3 +112,22 @@ uses its own test build.
 
 These are browser state and layout checks. The disk, network and cleanup
 failures were simulated. No device scan, programming or ECU access occurred.
+
+## Interaction checks
+
+The [interaction review](interaction-audit.md) used the release build and
+the separate browser test harness. The [capture manifest](../images/gallery/studio/job-capture.json)
+records the Windows Edge version, Wasm hashes and screenshot dimensions.
+
+| Case | Expected and observed result |
+| --- | --- |
+| Storage lock held before restore | Project and dashboard exports, startup export, recipe and manual save were disabled. Release restored the admitted controls. |
+| Manual save waiting behind another lock | The button reported busy. A second request did not queue a replacement. On commit the button recovered and the confirmation could be dismissed. |
+| Three activations in one browser turn | One download per tested action for project, dashboard JSON, trace, presets, recipe and startup profile. A failed object URL allocation allowed immediate retry. |
+| Another tab's storage change during a preset wait | The injected storage event retired the request. The browser had zero pending requests for that lock after the deadline and the competing record survived. A later explicit replacement succeeded. |
+| Keyboard, focus and time | Enter triggered export. Focusing the toast kept a replacement readable beyond six seconds. An unattended confirmation expired. An import error remained on the 385-pixel viewport. |
+| Monitoring versus retained history | The progress bar reported two of four stages passed. A completed job recovered from the job list showed history without a fresh completion toast. |
+
+These checks covered DOM state, keyboard actions, motion preferences and
+specific layouts. Screen-reader speech, touch hardware and other browser
+engines require separate qualification.

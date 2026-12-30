@@ -158,6 +158,25 @@ blocked. If a write reports an **unknown commit outcome**, export the working
 project before reloading to inspect the stored copy. A queued request never earns
 a false Saved indicator.
 
+### Feedback while you work
+
+Studio disables conflicting actions while a request is pending. A spinner
+and text identify the operation. For example, **Saving presets…** keeps
+**Export presets** available for a backup. **Cancel job** stays available
+while the helper can still accept cancellation.
+
+| A download started | A preset save timed out |
+| --- | --- |
+| [![Successful browser download request](docs/images/gallery/studio/export-notice.png)](docs/configurator/gallery.md#action-feedback) | [![Preset storage timeout and recovery](docs/images/gallery/studio/preset-timeout.png)](docs/configurator/gallery.md#action-feedback) |
+
+Confirmations normally clear after six seconds. Hover or focus the toast
+to keep it open. Errors have no expiry timer. Use **×** to dismiss them.
+Check the browser's Downloads list to confirm a file reached disk.
+[See the controls](docs/configurator/studio.md#understand-action-feedback)
+or [read the design and engineering review](docs/configurator/interaction-audit.md).
+
+### Project exports
+
 | Export | Keeps | Use |
 |---|---|---|
 | Complete `.eavp` | Views, startup, converted animation and original artwork when available | Portable editing backup |
@@ -379,6 +398,8 @@ may still be running. Use **Connect local helper** to check its outcome
 before retrying. [Recovery steps](docs/configurator/building.md#reading-progress-and-recovering-from-failure)
 and [screenshots](docs/configurator/gallery.md#follow-a-local-job) cover a failed
 build, missing output and an interrupted connection.
+**Reading history** can appear while fetching an earlier result. This starts
+no new build or transfer.
 
 [![Studio monitoring a simulated build with two of four stages passed](docs/images/gallery/studio/job-progress.png)](docs/configurator/gallery.md#follow-a-local-job)
 

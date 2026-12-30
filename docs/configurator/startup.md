@@ -143,8 +143,11 @@ buffers are explicitly limited; accounted conversion buffers fit within 32 MiB
 frames coalesce; short final intervals merge. Incompressible animation can exceed
 the output limit and is rejected with advice to shorten or reduce sampling.
 
-The dedicated same-origin Rust Worker is replaceable and cancellable, with a
-10-second deadline. Editor changes invalidate pending results. Conversion failure
+The dedicated same-origin Rust Worker is cancellable. The ten-second worker
+deadline starts after the initial file read. While busy, Studio disables a
+second conversion and keeps **Cancel conversion** available. Changing inputs
+invalidates pending results. Cancellation retires the request even if a browser
+file read still has to finish. Conversion failure
 retains accepted artwork. Trunk emits `startup-worker_loader.js` and its associated
 JavaScript/Wasm assets; packaged Studio must serve these with `worker-src 'self'`.
 The retained-original callback lets the project UI restore options and reconvert

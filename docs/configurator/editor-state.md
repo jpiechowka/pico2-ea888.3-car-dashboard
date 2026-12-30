@@ -90,6 +90,12 @@ the actual result. A late successful old write records the older stored revision
 and cannot leave a newer document falsely marked Saved. Quota/access failures
 do not prevent a valid file export.
 
+If a pending import prevents an issued save from reaching the write, the
+[adapter](../../configurator/src/ui/project_io.rs) retires only that unwritten
+token. The previous saved revision is unchanged. Cancelling the import cannot
+resurrect the old **Saving…** state. Manual replacement authority applies only
+to the current gesture. A busy manual request cannot queue an overwrite.
+
 Deleting the selected view selects the next surviving ordered view; deleting
 another view preserves the current selection. Removing the boot view chooses
 the first survivor. The final view cannot be deleted. Duplicates receive fresh

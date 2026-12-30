@@ -51,6 +51,12 @@ The Web Locks promise and its storage callback can resolve in either order. A re
 
 ## Diagnostics and console logging
 
+See the [interaction review](interaction-audit.md) for action ownership,
+repeat protection, browser notices and keyboard behavior. The [shared controls](../../configurator/src/ui/feedback.rs)
+use native buttons with a second eligibility check on activation. A separate
+polite live region announces the current notice without moving focus.
+Keep validation errors, write outcomes and job evidence available in context.
+
 Implement the event model in framework-independent Rust and the browser adapter with [`web_sys::console`](https://docs.rs/web-sys/latest/web_sys/console/index.html). No JavaScript logging framework or remote telemetry is required.
 
 Store at most 512 events. An event has a monotonically issued sequence, elapsed milliseconds, optional wall-clock timestamp, severity, a fixed category and a bounded message. Categories are Editor, Validation, Storage, Import/export, Simulation, Rendering, Host tools and Device. Message storage is capped at 512 UTF-8 bytes with explicit truncation; do not slice inside a code point. Record dropped and repeated-event counts separately. Sequence exhaustion stops accepting new entries and reports that state without wrapping into old identities.

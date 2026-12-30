@@ -8,6 +8,17 @@ Use **Diagnostics → Configuration files → Export complete project (.eavp)** 
 
 ## Accepted state, undo and storage
 
+Until initial restore settles, Studio holds project save, export, recipe,
+build and flash actions. Ordinary edits can continue. Automatic saves
+coalesce during an existing write. A manual **Save here** waits for an
+available writer and needs a fresh click after a conflict.
+
+Complete and converted exports share one active operation and a short
+[repeat guard](studio.md#understand-action-feedback). The export uses the
+project accepted when clicked. During import the editor rechecks authority
+after file reading and again after original artwork preparation. A superseded
+result cannot replace the newer document or issue a stale completion message.
+
 Startup settings and artwork share the dashboard's accepted state and Undo/Redo history. A profile change or accepted conversion is one undoable transaction. Invalid raw dashboard edits, pending JSON, active placement and in-progress imports block project export and new startup changes. Startup timing text is an editor-owned draft: invalid text remains visible with an INVALID preview label, while pixels and accepted settings retain their last valid values. Even valid unapplied text blocks save/export/build until **Apply timing** or **Discard timing**. Applying both timing fields is one history entry; discarding adds none. Project changes and stale asynchronous completions cannot overwrite the draft. Startup-only edits do not restart acquisition simulation.
 
 Changing from custom artwork to a procedural theme replaces the current custom artwork. Undo restores it. Complete project import is atomic. A malformed file or stale callback leaves current accepted state intact.

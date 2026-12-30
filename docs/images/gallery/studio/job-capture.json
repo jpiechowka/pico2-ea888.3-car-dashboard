@@ -1,13 +1,12 @@
 {
   "date": "2026-12-30",
-  "source": "211f7abd3295c5d8814a39c8fe2d6bf1c4b0cb47",
+  "source": "69149d91767c2a9562a880b9e30b7a8255a0b340",
   "browser": "Edge 159.0.4402.78 on Windows x64, isolated production Wasm build",
   "device_scale_factor": 1,
   "viewport": {
     "width": 1460,
     "height": 1080
   },
-  "reduced_motion": true,
   "device_access": false,
   "helper": "Simulated loopback replies for a running build, a failed compilation with output loss, HTTP 503 during reconnect and a cleanup failure",
   "tools": {
@@ -16,19 +15,19 @@
     "wasm-bindgen": "0.2.131"
   },
   "wasm": {
-    "dashboard-configurator-240617d1d68b6fbc_bg.wasm": "6de88e37b54073243f5a3432d8d6ddb618cfee9ce034a4b38c674b3de0abb24e",
+    "dashboard-configurator-3c65545b0c1579d9_bg.wasm": "43c5aca5496ee11a90fd66aaa8d8e900ace5442b74faa132abf9f4e71d0456e6",
     "startup-worker_bg.wasm": "be6da6e26932f7f0ecf2a21e23dc5343970a21f1a72b2bb96bcd187646d989cf"
   },
   "screens": {
     "job-progress.png": {
       "width": 900,
       "height": 559,
-      "sha256": "a0f503dd5f1a1a1885ea3849148bea36505dcf59f6542b18a9215e1cb82e7f9f"
+      "sha256": "1f6365bc1d977cf800f522bcc5759c66bec01160d46f98000045b6cafcd09eff"
     },
     "job-failed.png": {
       "width": 900,
       "height": 633,
-      "sha256": "56a64cc343662c45102dd578c550c2474768e33e84971e8d75af858497a3fb25"
+      "sha256": "eb41025ec14044d84964643cfb38867aeca9c438f025bfc63b3200f2780d3d54"
     },
     "job-log.png": {
       "width": 850,
@@ -38,12 +37,43 @@
     "job-reconnect.png": {
       "width": 900,
       "height": 559,
-      "sha256": "9577c18faef977516491f056673b87fecfe1b9bb53424f519af577b031f6658e"
+      "sha256": "f9772fbc64bfd2b2355e4be890134cf672cf910f5f6608856eeacffbe096686b"
     },
     "job-events.png": {
       "width": 972,
       "height": 933,
-      "sha256": "7bd92b00afc82ede596d19849ecbf1dda5a9888c318f691ef4fd9a09496cb8c4"
+      "sha256": "252deb62fc0d75ef8678dc7b37f6c8d2a0b4a6e57c6e860e2ce1fcd4d183bcbe"
+    },
+    "job-notice.png": {
+      "width": 390,
+      "height": 95,
+      "sha256": "45d041639d273227b04db0458a3be740cf0277779824989fbd22887589058f3c"
+    },
+    "export-notice.png": {
+      "width": 390,
+      "height": 95,
+      "sha256": "38de96f398031d23fa9007cfbb3e0229561eb927e00673a9e8b216aeb313f7be"
+    },
+    "preset-wait.png": {
+      "width": 283,
+      "height": 441,
+      "sha256": "0de17af930c9e99e15eb5ae44c5886d84927f1b13c9dd6955bac8f17440b518d"
+    },
+    "preset-timeout.png": {
+      "width": 390,
+      "height": 95,
+      "sha256": "6a2010fcd95a0b30054a3c1eb6e031d4eba6626cdd02827593c1219881b14d24"
+    },
+    "mobile-import-error.png": {
+      "width": 385,
+      "height": 840,
+      "sha256": "48db31545599159b15eb25f93263731b899b9115d8bfb0c5834c4208dd77e60f"
     }
-  }
+  },
+  "reduced_motion": "Enabled for job panels and mobile. Desktop export and preset captures used normal motion.",
+  "mobile_viewport": {
+    "width": 385,
+    "height": 840
+  },
+  "storage": "Isolated browser storage. Test holder delayed preset lock acquisition. The rejected project used invalid bytes."
 }

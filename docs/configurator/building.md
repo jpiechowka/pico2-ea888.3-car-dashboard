@@ -441,6 +441,13 @@ are available and the helper clock is reliable. Skipped stages retain reasons.
 **Receiving final logs** means the worker closed the stream and Studio still
 needs the last records to confirm the outcome.
 
+The [progress bar](gallery.md#follow-a-local-job) exposes the count of
+successful stages. The text beside each stage distinguishes pending,
+running, failed, cancelled and skipped work. During upload, build and
+polling, conflicting job controls stay disabled. A completed job restored
+from the helper shows **Reading history** while Studio retrieves its logs.
+It does not produce a new completion toast.
+
 Studio schedules a poll after 800 ms. Browser scheduling can delay it.
 An HTTP failure or a 15-second request timeout can stop monitoring and clear
 pending selections while the native job continues.

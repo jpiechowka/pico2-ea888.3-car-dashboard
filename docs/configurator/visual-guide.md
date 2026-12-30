@@ -78,6 +78,8 @@ layouts](gallery.md#ignition-retard-previews) for all three sizes in both shapes
   before Apply. Ranges, units, bands and warnings stay with their destination.
   A [named preset](../images/gallery/studio/named.jpg) starts in memory. Save or
   export it before reloading. The separate preset file holds up to 16 entries.
+  [Busy controls and errors](gallery.md#action-feedback) show how to recover
+  while another tab holds the storage lock.
 - **Test values** includes animated Demo, [channel maxima](../images/gallery/studio/maxima.jpg),
   [minima](../images/gallery/studio/global-popup.jpg), digit stress and zero.
   **Play** and **Next sample** in Appearance exercise the look. Use
@@ -244,10 +246,10 @@ a candidate. This workspace is read-only. See the [signal catalogue](../vehicle/
 Both sets use isolated Edge profiles and production Wasm builds captured on
 30 December 2026. The manifests record image dimensions and SHA-256 digests.
 
-- [Job panels and event log](../images/gallery/studio/job-capture.json) at
-  [`211f7abd`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/commit/211f7abd3295c5d8814a39c8fe2d6bf1c4b0cb47)
-  use simulated helper replies to reproduce lost output and connection failures.
-  See the [walkthrough](gallery.md#follow-a-local-job).
+- [Feedback, job panels and event log](../images/gallery/studio/job-capture.json) at
+  [`69149d91`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/commit/69149d91767c2a9562a880b9e30b7a8255a0b340)
+  use browser storage and simulated helper replies. See the [interaction review](interaction-audit.md)
+  and [job walkthrough](gallery.md#follow-a-local-job).
 - [Editor and checked Demo download](../images/gallery/studio/capture.json) at
   [`a4bb345a`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/commit/a4bb345a1152800d8d5a8703ab4b214fc3d45a2f)
   show earlier helper instructions. The download came from the Windows helper.

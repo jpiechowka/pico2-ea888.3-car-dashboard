@@ -143,6 +143,14 @@ gauge style, precision and supported graph, average, extrema and trend
 visibility. Each destination keeps its label, units, scale, bands, placement,
 source and warning rules. Save or export named presets separately.
 
+While a preset import or save is pending, the panel disables conflicting
+mutations, reload and writes. **Export presets** stays available. If another
+tab changes the record, or the original could not be read, ordinary saving
+requires a fresh baseline. Back up your in-memory list, then reload or choose
+**Replace stored record explicitly**. Replacement compares the observed
+record again under the lock. A queued write times out after ten seconds
+of browser timer progress. [See the waiting and recovery states](gallery.md#action-feedback).
+
 **INVALID PREVIEW** retains rejected values for repair. If a background change
 invalidates a hidden text colour, reopen **Widget colours** and repair that
 role. Save, export and build wait for valid, applied edits. For startup and

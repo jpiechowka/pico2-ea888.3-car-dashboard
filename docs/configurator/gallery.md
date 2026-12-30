@@ -11,6 +11,26 @@ Click any image to open it at full size. The [visual guide](visual-guide.md)
 indexes each widget inspector and all six workspaces, including import errors,
 draft repair, presets, performance traces and a checked Demo build.
 
+## Action feedback
+
+| Project export | Failed build |
+| --- | --- |
+| [![Project download requested](../images/gallery/studio/export-notice.png)](../images/gallery/studio/export-notice.png) | [![Build error directing the user to the job log](../images/gallery/studio/job-notice.png)](../images/gallery/studio/job-notice.png) |
+
+**Done** confirms the action described in the toast. For an export, check
+the browser's downloads to verify the file. **Error** stays visible until
+dismissed, cleared or replaced. The [stage list](#follow-a-local-job) keeps
+the build outcome after you dismiss its toast.
+
+| Waiting for preset storage | Recovery on a narrow screen |
+| --- | --- |
+| [![Preset write waiting while export remains available](../images/gallery/studio/preset-wait.png)](../images/gallery/studio/preset-wait.png) | [![Failed project import with the old preview retained](../images/gallery/studio/mobile-import-error.png)](../images/gallery/studio/mobile-import-error.png) |
+
+If a preset lock stays busy, [the timeout notice](../images/gallery/studio/preset-timeout.png)
+offers recovery. Export the in-memory list before reloading. The mobile
+example rejected an invalid project and preserved the previous dashboard.
+The [capture record](visual-guide.md#capture-record) identifies the test conditions.
+
 ## Edit and repair
 
 ### Arrange a dashboard

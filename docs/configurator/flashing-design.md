@@ -137,6 +137,14 @@ the summary, stages, output loss and retained events even after disconnect.
 The filtering, pause and JSONL controls in **Diagnostics → Event log** apply
 to browser events only.
 
+The [shared button](../../configurator/src/ui/feedback.rs) checks availability
+at activation. The [helper](../../configurator/src/ui/helper.rs) reserves
+the scheduled phase even between HTTP requests. A cancellation can interrupt
+a pending poll delay or wait for an in-flight poll. Native operations still
+require independent admission. Project-dependent controls also wait for the
+initial browser restore. A closed record from the job list has historical
+status and cannot generate a new live completion.
+
 Studio schedules its next poll after 800 ms. Browser scheduling can delay it.
 Only accepted pages advance the event cursor. Completion needs a closed
 stream and the exact final cursor. A cancellation receipt can acknowledge
