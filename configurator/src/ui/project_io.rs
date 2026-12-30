@@ -3,21 +3,27 @@ use alloc::rc::Rc;
 use core::cell::Cell;
 
 use dashboard_config_tools::project::{ExportMode, MAX_PROJECT_BYTES, Project};
+#[cfg(feature = "browser-tests")]
+use dashboard_configurator::editor::SaveRequest;
 use js_sys::Reflect;
 use wasm_bindgen::JsValue;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen_futures::spawn_local;
 
+use super::feedback::{self, Availability};
 use super::idb::{CURRENT, PROJECTS as STORE, database, request, settled};
 use super::{
+    AnyView,
     Category,
     Editor,
     EditorError,
+    Get as _,
     GetUntracked as _,
     JsCast as _,
     MAX_SAVED_BYTES,
     Notice,
     RwSignal,
+    SaveStatus,
     SaveToken,
     Set as _,
     StorageArea,
@@ -39,6 +45,8 @@ pub(super) struct State {
     ready: RwSignal<bool>,
     /// This UI currently owns one restore/save operation.
     busy: RwSignal<bool>,
+    /// Active download mode, shared between both panels.
+    exporting: RwSignal<Option<ExportMode>>,
     /// Coalesced request to retry saving after readiness/current work completes.
     pending: RwSignal<bool>,
     /// Last observed or successfully written envelope; absent means no known prior record.
@@ -48,16 +56,69 @@ impl State {
     /// Return whether initial storage inspection has completed, without subscribing.
     pub(super) fn ready(self) -> bool { self.ready.get_untracked() }
 
+    /// Return whether browser restore may still replace the editor.
+    pub(super) fn restoring(self) -> bool { !self.ready.get() }
+
+    /// Return whether a file operation would contend for original artwork bytes.
+    pub(super) fn materializing(self) -> bool { self.restoring() || self.exporting.get().is_some() }
+
     /// Returns unready, idle storage state with no queued save or expected stored envelope.
     pub(super) fn new() -> Self {
         Self {
             ready: RwSignal::new(false),
             busy: RwSignal::new(false),
+            exporting: RwSignal::new(None),
             pending: RwSignal::new(false),
             base: RwSignal::new(None),
         }
     }
 }
+/// Return the manual save control for `handles`. An explicit conflict override never queues.
+pub(super) fn save_button(handles: &Ui) -> AnyView {
+    let ui = *handles;
+    feedback::button(
+        "save-project",
+        || "Save here",
+        "Saving\u{2026}",
+        move || {
+            if ui.project_store.busy.get() && !ui.project_store.restoring() {
+                Availability::Busy
+            } else {
+                Availability::idle(ui.snapshot_blocked())
+            }
+        },
+        move || save(&ui, true),
+    )
+}
+
+/// Return the shared project export control for `handles`, `mode` and idle `label`.
+/// Only the active mode reports work. Independent actions can still inspect or edit the project.
+pub(super) fn export_button(
+    handles: &Ui,
+    mode: ExportMode,
+    label: &'static str,
+) -> AnyView {
+    let ui = *handles;
+    let state = ui.project_store;
+    feedback::button(
+        if mode == ExportMode::Complete {
+            "primary project-export"
+        } else {
+            "project-export"
+        },
+        move || label,
+        "Preparing file\u{2026}",
+        move || {
+            if state.exporting.get() == Some(mode) {
+                Availability::Busy
+            } else {
+                Availability::idle(ui.snapshot_blocked() || state.materializing() || io::Download::Project.recent(&ui))
+            }
+        },
+        move || export(&ui, mode),
+    )
+}
+
 /// Returns `record`'s bounded envelope string, or `None` only for an undefined record.
 ///
 /// Reflection, wrong types, conversion and byte-bound failures return JS errors; checks JS code-unit length
@@ -137,12 +198,11 @@ pub(super) fn restore(handles: &Ui) {
                         {
                             ui.editor.set(editor);
                             ui.saved_bytes.set(Some(text));
-                            ui.notice
-                                .set("Complete Studio project restored from this browser.".into());
+                            ui.notice.success("Project restored from this browser.".into());
                         }
                         Some(Ok(_)) => {
                             conflict = true;
-                            ui.notice.set(
+                            ui.notice.error(
                                 "A saved project is available, but you already started editing. Current edits were \
                                  kept; Save here explicitly replaces the stored project."
                                     .into(),
@@ -150,7 +210,7 @@ pub(super) fn restore(handles: &Ui) {
                         }
                         Some(Err(EditorError::CounterExhausted)) => {
                             conflict = true;
-                            ui.notice.set(
+                            ui.notice.error(
                                 "Studio ran out of editor identities. Export current edits and reload to restore the \
                                  saved project."
                                     .into(),
@@ -158,7 +218,7 @@ pub(super) fn restore(handles: &Ui) {
                         }
                         Some(Err(_)) | None => {
                             conflict = true;
-                            ui.notice.set(
+                            ui.notice.error(
                                 "Saved complete project is invalid. Current document and stored bytes were kept; \
                                  import a backup or explicitly Save here."
                                     .into(),
@@ -174,7 +234,7 @@ pub(super) fn restore(handles: &Ui) {
                 }
             }
         } else {
-            ui.notice.set(
+            ui.notice.error(
                 "Complete-project browser storage is unavailable or busy. Close older Studio tabs and retry Save; \
                  export .eavp to keep your work."
                     .into(),
@@ -288,7 +348,7 @@ fn acknowledge_write(
 /// Captures and asynchronously saves `handles`' admitted project; `replace` explicitly bypasses the
 /// stored-envelope conflict check.
 ///
-/// Busy/unready calls coalesce into a later ordinary save, without retaining replacement authority. Keeps
+/// Busy/unready automatic calls coalesce. A busy manual request cannot authorize any future write. Keeps
 /// immutable source references pinned through transaction completion and acknowledges only the captured
 /// token. Failure retains current/stored work as observed and requests export/reload; completion may queue
 /// the newest save unless a cross-tab conflict blocks it.
@@ -299,17 +359,26 @@ pub(super) fn save(
     let ui = *handles;
     let state = ui.project_store;
     if !state.ready.get_untracked() || state.busy.get_untracked() {
-        state.pending.set(true);
+        if !replace {
+            state.pending.set(true);
+        }
         return;
     }
     if ui.conflict.get_untracked() && !replace {
         return;
     }
     state.pending.set(false);
-    let mut prepared = None;
-    ui.editor.update(|editor| prepared = editor.begin_save().ok());
-    let Some(snapshot) = prepared else {
+    let Some(prepared) = ui.editor.try_update(Editor::begin_save) else {
         return;
+    };
+    let snapshot = match prepared {
+        Ok(value) => value,
+        Err(error) => {
+            if replace || !ui.snapshot_blocked() {
+                ui.notice.error(error_text(error));
+            }
+            return;
+        }
     };
     let token = snapshot.token();
     let text = snapshot.json().to_owned();
@@ -350,43 +419,63 @@ pub(super) fn save(
         if ui.editor.try_with_untracked(Editor::stamp).is_none() {
             return;
         }
-        match result {
-            Ok(WriteOutcome::Written) => {
-                state.base.set(Some(text.clone()));
-                ui.saved_bytes.set(Some(text));
-                ui.conflict.set(false);
-                acknowledge_write(&ui, token, Ok(()));
-                ui.storage_outcome(StorageArea::Draft, Ok(()));
-            }
-            Ok(WriteOutcome::Stale) => (),
-            Ok(WriteOutcome::Conflict) => {
-                ui.conflict.set(true);
-                acknowledge_write(&ui, token, Err(StorageFailure::Unavailable));
-                ui.notice.set(
-                    "Another tab changed the stored project. Export your edits or use Save here to replace that \
-                     record."
-                        .into(),
-                );
-                ui.storage_outcome(StorageArea::Draft, Err(StorageIssue::Conflict));
-            }
-            _ => {
-                acknowledge_write(&ui, token, Err(StorageFailure::Unavailable));
-                ui.notice.set(
-                    "Complete project save could not be confirmed. Export .eavp first, close older Studio tabs, then \
-                     reload before replacing stored work. Export preserves startup and original artwork."
-                        .into(),
-                );
-                ui.storage_outcome(
-                    StorageArea::Draft,
-                    Err(StorageIssue::Failure(StorageFailure::Unavailable)),
-                );
-            }
-        }
+        finish_save(&ui, result.unwrap_or(WriteOutcome::Failed), token, text, replace);
         state.busy.set(false);
         if state.pending.get_untracked() && !ui.conflict.get_untracked() {
             save(&ui, false);
         }
     });
+}
+
+/// Apply one completed write `result` for `token` to `ui`. Only a confirmed commit
+/// publishes `text` as the stored base. `replace` indicates an explicit Save here operation.
+fn finish_save(
+    ui: &Ui,
+    result: WriteOutcome,
+    token: SaveToken,
+    text: String,
+    replace: bool,
+) {
+    let state = ui.project_store;
+    match result {
+        WriteOutcome::Written => {
+            state.base.set(Some(text.clone()));
+            ui.saved_bytes.set(Some(text));
+            ui.conflict.set(false);
+            acknowledge_write(ui, token, Ok(()));
+            ui.storage_outcome(StorageArea::Draft, Ok(()));
+            if replace && ui.editor.with_untracked(Editor::save_status) == SaveStatus::Saved {
+                ui.notice.success("Project saved in this browser.".into());
+            }
+        }
+        WriteOutcome::Stale => {
+            if ui.editor.try_update(|editor| editor.retire_unwritten_save(token)) == Some(true) && replace {
+                ui.notice
+                    .set("Save interrupted by another edit. Review the project and save again.".into());
+            }
+        }
+        WriteOutcome::Conflict => {
+            ui.conflict.set(true);
+            acknowledge_write(ui, token, Err(StorageFailure::Unavailable));
+            ui.notice.error(
+                "Another tab changed the stored project. Export your edits or use Save here to replace that record."
+                    .into(),
+            );
+            ui.storage_outcome(StorageArea::Draft, Err(StorageIssue::Conflict));
+        }
+        WriteOutcome::Failed => {
+            acknowledge_write(ui, token, Err(StorageFailure::Unavailable));
+            ui.notice.error(
+                "Complete project save could not be confirmed. Export .eavp first, close older Studio tabs, then \
+                 reload before replacing stored work. Export preserves startup and original artwork."
+                    .into(),
+            );
+            ui.storage_outcome(
+                StorageArea::Draft,
+                Err(StorageIssue::Failure(StorageFailure::Unavailable)),
+            );
+        }
+    }
 }
 
 /// Captures `handles`' accepted project and requests a download using `mode`.
@@ -395,15 +484,22 @@ pub(super) fn save(
 /// converted-only mode excludes originals without removing them from Studio. Later edits do not change the
 /// captured export. Admission, source and download failures show notices; a started browser download is not
 /// proof the user saved the file.
-pub(super) fn export(
+fn export(
     handles: &Ui,
     mode: ExportMode,
 ) {
     let ui = *handles;
+    let state = ui.project_store;
+    if !state.ready()
+        || state.exporting.get_untracked().is_some()
+        || super::untrack_with_diagnostics(|| io::Download::Project.recent(&ui))
+    {
+        return;
+    }
     let project = match ui.editor.with_untracked(Editor::accepted_project) {
         Ok(project) => project,
         Err(failure) => {
-            ui.notice.set(error_text(failure));
+            ui.notice.error(error_text(failure));
             return;
         }
     };
@@ -412,8 +508,8 @@ pub(super) fn export(
             .set("Another original-artwork operation is running. Try again when it finishes.".into());
         return;
     };
+    state.exporting.set(Some(mode));
     spawn_local(async move {
-        let _lease = lease;
         let result = async {
             let exportable = if mode == ExportMode::Complete {
                 originals::materialize(project).await?
@@ -426,10 +522,13 @@ pub(super) fn export(
         if ui.editor.try_with_untracked(Editor::stamp).is_none() {
             return;
         }
+        drop(lease);
+        state.exporting.set(None);
         match result {
             Ok(bytes) => {
                 match io::download(
                     &ui,
+                    io::Download::Project,
                     if mode == ExportMode::Complete {
                         "dashboard.eavp"
                     } else {
@@ -445,7 +544,7 @@ pub(super) fn export(
                             Some("Project"),
                             format!("Project download started: {} bytes", bytes.len()),
                         ));
-                        ui.notice.set(
+                        ui.notice.success(
                             if mode == ExportMode::Complete {
                                 "Complete project download started; available original artwork is included."
                             } else {
@@ -456,12 +555,12 @@ pub(super) fn export(
                     }
                     Err(_) => {
                         ui.notice
-                            .set("Project download could not start. Check browser download permissions.".into());
+                            .error("Project download could not start. Check browser download permissions.".into());
                     }
                 }
             }
             Err(_) => {
-                ui.notice.set(
+                ui.notice.error(
                     "Original artwork could not be loaded or verified. Complete export was not created; your current \
                      project is unchanged."
                         .into(),
@@ -488,8 +587,7 @@ pub(super) fn export(
     reason = "The quota fixture retains a JS callback while the IndexedDB write settles"
 )]
 pub(super) async fn browser_cases(ui: &Ui) -> Result<(), JsValue> {
-    use super::RawField;
-    use super::browser_tests::until;
+    use super::browser_tests::{self, tick, until};
     let db = database().await?;
     let record = js_sys::Object::new();
     if !Reflect::set(&record, &"envelope".into(), &"external-writer".into())? {
@@ -536,17 +634,7 @@ pub(super) async fn browser_cases(ui: &Ui) -> Result<(), JsValue> {
         .try_update(Editor::begin_save)
         .ok_or("editor disposed during save fixture")?
         .map_err(error_text)?;
-    let valid = js_sys::Object::new();
-    if !Reflect::set(&valid, &"envelope".into(), &saved.json().into())? {
-        return Err("Browser rejected property assignment".into());
-    }
-    let bytes = saved
-        .project()
-        .encode(ExportMode::ConvertedOnly)
-        .map_err(|error| format!("fixture encode failed: {error:?}"))?;
-    if !Reflect::set(&valid, &"project".into(), &js_sys::Uint8Array::from(bytes.as_slice()))? {
-        return Err("Browser rejected property assignment".into());
-    }
+    let valid = saved_fixture(&saved)?;
     let write_fixture = db.transaction_with_str_and_mode(STORE, web_sys::IdbTransactionMode::Readwrite)?;
     drop(
         write_fixture
@@ -555,17 +643,7 @@ pub(super) async fn browser_cases(ui: &Ui) -> Result<(), JsValue> {
     );
     settled(&write_fixture).await?;
     restore(ui);
-    ui.editor.update(|editor| {
-        assert_eq!(
-            editor.set_raw(
-                editor.field_token(),
-                RawField::ViewName(editor.selection().view),
-                "Newer edit".into(),
-            ),
-            Ok(editor.revision()),
-            "race edit must publish the newer revision"
-        );
-    });
+    race_edit(ui);
     let newer = ui.editor.with_untracked(Editor::accepted_config_key);
     until(|| !ui.project_store.busy.get_untracked()).await?;
     if ui.editor.with_untracked(Editor::accepted_config_key) != newer || !ui.conflict.get_untracked() {
@@ -577,7 +655,93 @@ pub(super) async fn browser_cases(ui: &Ui) -> Result<(), JsValue> {
     db.close();
     ui.conflict.set(false);
     ui.project_store.base.set(None);
+    // Keep the actual write waiting for its lock while checking the mounted controls.
+    let handles = *ui;
+    originals::locked(async move {
+        let save_button = browser_tests::document()?
+            .query_selector(".statusbar button")?
+            .ok_or("Missing project save")?;
+        save(&handles, true);
+        tick().await?;
+        save(&handles, true);
+        if !save_button.has_attribute("disabled")
+            || save_button.get_attribute("aria-busy").as_deref() != Some("true")
+            || !handles.project_store.busy.get_untracked()
+            || handles.project_store.pending.get_untracked()
+        {
+            return Err("Manual Save must stay disabled while another write owns storage".into());
+        }
+        Ok(())
+    })
+    .await?;
+    until(|| !ui.project_store.busy.get_untracked()).await?;
+    tick().await?;
+    check_saved_controls()?;
+    ui.notice.error("Notice kept for review".into());
+    tick().await?;
+    browser_tests::dismiss_error()?;
+    tick().await?;
+    if browser_tests::document()?.query_selector(".notice[hidden]")?.is_none() {
+        return Err("Dismissal left the notice visible".into());
+    }
     Ok(())
+}
+
+#[cfg(feature = "browser-tests")]
+/// Return success when the completed write restores Save and publishes its confirmation.
+///
+/// # Errors
+/// Return a browser error for missing confirmation or stuck busy controls.
+fn check_saved_controls() -> Result<(), JsValue> {
+    use super::browser_tests;
+    if browser_tests::document()?
+        .query_selector(".statusbar button:enabled")?
+        .is_none()
+        || browser_tests::document()?.query_selector(".notice-success")?.is_none()
+    {
+        return Err("Manual Save did not recover after the write".into());
+    }
+    Ok(())
+}
+
+#[cfg(feature = "browser-tests")]
+/// Return an admitted IDB record for `saved` to exercise a late restore.
+///
+/// # Errors
+/// Report encoding or JavaScript property errors.
+fn saved_fixture(saved: &SaveRequest) -> Result<js_sys::Object, JsValue> {
+    let valid = js_sys::Object::new();
+    if !Reflect::set(&valid, &"envelope".into(), &saved.json().into())? {
+        return Err("Browser rejected property assignment".into());
+    }
+    let bytes = saved
+        .project()
+        .encode(ExportMode::ConvertedOnly)
+        .map_err(|error| format!("fixture encode failed: {error:?}"))?;
+    if !Reflect::set(&valid, &"project".into(), &js_sys::Uint8Array::from(bytes.as_slice()))? {
+        return Err("Browser rejected property assignment".into());
+    }
+    Ok(valid)
+}
+
+#[cfg(feature = "browser-tests")]
+/// Publish a competing edit to `ui` during the restore fixture.
+///
+/// # Panics
+/// Assert that the newer revision was accepted before the read completes.
+fn race_edit(ui: &Ui) {
+    use super::RawField;
+    ui.editor.update(|editor| {
+        assert_eq!(
+            editor.set_raw(
+                editor.field_token(),
+                RawField::ViewName(editor.selection().view),
+                "Newer edit".into(),
+            ),
+            Ok(editor.revision()),
+            "race edit must publish the newer revision"
+        );
+    });
 }
 
 #[cfg(feature = "browser-tests")]

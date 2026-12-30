@@ -239,7 +239,7 @@ pub(super) fn schedule_record(
         ui.render_outcome(RenderLane::Timing, false);
         pending.borrow_mut().abandon();
         if !ui.notice.is_disposed() {
-            ui.notice.set("Could not schedule browser performance timing".into());
+            ui.notice.error("Could not schedule browser performance timing".into());
         }
     }
 }
@@ -370,7 +370,7 @@ pub(super) fn measurements(ui: &Ui) -> impl IntoView + use<> {
             // CLIPPY-LOCAL V092 — The view macro qualifies its generated HTML paths.
             #[expect(
                 clippy::absolute_paths,
-                reason = "Leptos emits absolute element constructors for Measurements (9 tags)"
+                reason = "Leptos emits absolute element constructors for Measurements (8 tags)"
             )]
             {
                 view! {
@@ -381,15 +381,15 @@ pub(super) fn measurements(ui: &Ui) -> impl IntoView + use<> {
                         <div class="field-pair"><button on:click=move |_|{
                             ui.pending_at.set(None);
                             drain(&ui);
-                            if let Some(Err(error))=ui.trace.try_update(|trace|trace.capture.start(now())){ui.notice.set(format!("Could not start trace: {error:?}"));}
-                        } disabled=move ||ui.trace.with(|current_trace|matches!(current_trace.capture.status(),TraceStatus::Exhausted(_)))>"Start new trace"</button><button on:click=move |_|{if let Some(Err(error))=ui.trace.try_update(|trace|trace.capture.stop(now())){ui.notice.set(format!("Could not stop trace: {error:?}"));}drain(&ui);}>"Stop trace"</button></div>
-                        <p class="hint" role="status">{move ||ui.trace.with(|trace|match trace.capture.status(){TraceStatus::Recording=>"Recording interactions",TraceStatus::Stopped=>"Recording stopped",TraceStatus::Exhausted(_)=>"Trace capacity exhausted; collection stopped. Reload Studio to record again."})}</p>
+                            if let Some(Err(error))=ui.trace.try_update(|trace|trace.capture.start(now())){ui.notice.error(format!("Could not start trace: {error:?}"));}
+                        } disabled=move ||ui.trace.with(|current_trace|current_trace.capture.status()!=TraceStatus::Stopped)>"Start new trace"</button><button disabled=move ||ui.trace.with(|trace|trace.capture.status()!=TraceStatus::Recording) on:click=move |_|{if let Some(Err(error))=ui.trace.try_update(|trace|trace.capture.stop(now())){ui.notice.error(format!("Could not stop trace: {error:?}"));}drain(&ui);}>"Stop trace"</button></div>
+                        <p class="hint" class:working=move ||ui.trace.with(|trace|trace.capture.status()==TraceStatus::Recording) role="status">{move ||ui.trace.with(|trace|match trace.capture.status(){TraceStatus::Recording=>"Recording interactions",TraceStatus::Stopped=>"Recording stopped",TraceStatus::Exhausted(_)=>"Trace capacity exhausted; collection stopped. Reload Studio to record again."})}</p>
                         <p class="hint">{move ||ui.trace.with(|current_trace|{let dropped=current_trace.capture.dropped();format!("{}{} trace records omitted",dropped.value,if dropped.saturated{" or more"}else{""})})}</p>
-                        <button disabled=move ||ui.trace.with(|trace|trace.capture.status()==TraceStatus::Recording || trace.capture.in_flight()!=0) || ui.pending_at.get().is_some() on:click=move |_|{
+                        {io::Download::Trace.button(&ui,"Export performance trace",move ||ui.trace.with(|trace|trace.capture.status()==TraceStatus::Recording || trace.capture.in_flight()!=0) || ui.pending_at.get().is_some(),move ||{
                             drain(&ui);
                             let json=ui.trace.with_untracked(serde_json::to_vec_pretty);
-                            if let Ok(bytes) = json {if io::download(&ui,"studio-performance.json","application/json",&bytes).is_err(){ui.event(&transfer_failure(TransferFailure::Download));ui.notice.set("Could not download performance trace".into());}} else {ui.event(&transfer_failure(TransferFailure::Serialization));ui.notice.set("Could not serialize performance trace".into())}
-                        }>"Export performance trace"</button>
+                            if let Ok(bytes) = json {if io::download(&ui,io::Download::Trace,"studio-performance.json","application/json",&bytes).is_err(){ui.event(&transfer_failure(TransferFailure::Download));ui.notice.error("Could not download performance trace".into());}else{ui.notice.success("Performance trace download started.".into());}} else {ui.event(&transfer_failure(TransferFailure::Serialization));ui.notice.error("Could not serialize performance trace".into())}
+                        })}
                     </details>
                 }
             }

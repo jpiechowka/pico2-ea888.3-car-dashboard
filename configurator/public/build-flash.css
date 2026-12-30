@@ -9,7 +9,6 @@
 .helper-panel{container-type:inline-size}
 .helper-panel .helper-status{align-items:center;font-size:13px;overflow-wrap:anywhere}
 .helper-status .chip.working{color:#8edbff;border-color:#296281;background:#112535}
-.helper-status .chip.working::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:7px;background:currentColor}
 .helper-stages{gap:0;border:1px solid #354052;border-radius:10px;overflow:hidden;background:#0b1017}
 .job-overview{display:grid;gap:6px;padding:15px 16px 12px;color:#dce7f8;font:13px/1.55 Consolas,monospace;overflow-wrap:anywhere}
 .job-overview small:not(:empty){color:#ffd08c}
@@ -39,6 +38,6 @@
   .helper-status .chip{white-space:normal}
 }
 @media (prefers-reduced-motion:no-preference){
-  .helper-status .working::before,.helper-stages:not(.historical) .job-rail .running{animation:job-pulse 1.65s ease-in-out infinite alternate}
+  .helper-stages:not(.historical) .job-rail .running{animation:job-pulse 1.65s ease-in-out infinite alternate}
   @keyframes job-pulse{from{opacity:.52}to{opacity:1}}
 }

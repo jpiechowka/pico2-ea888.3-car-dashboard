@@ -13,6 +13,7 @@ use leptos::html;
 use num_traits::ToPrimitive as _;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 
+use super::feedback::{self, Availability};
 use super::{
     AriaAttributes as _,
     Category,
@@ -201,7 +202,7 @@ fn failed(
 ) {
     let event = transfer_failure(failure);
     if !ui.notice.is_disposed() {
-        ui.notice.set(event.message.clone());
+        ui.notice.error(event.message.clone());
     }
     ui.event(&event);
 }
@@ -256,7 +257,7 @@ fn copy(
                 fallback.set(String::new());
             }
             if !ui.notice.is_disposed() {
-                ui.notice.set("Filtered diagnostic JSONL copied".into());
+                ui.notice.success("Filtered diagnostic JSONL copied.".into());
             }
         }
     });
@@ -294,6 +295,17 @@ mod event_log_view {
         let debug = RwSignal::new(false);
         let fallback = RwSignal::new(String::new());
         let copy_busy = RwSignal::new(false);
+        let filtered = move || {
+            ui.events.with_untracked(|store| {
+                store
+                    .snapshot(&filter(
+                        &query.get_untracked(),
+                        minimum.get_untracked(),
+                        category.get_untracked(),
+                    ))
+                    .jsonl()
+            })
+        };
         let rows: NodeRef<html::Div> = NodeRef::new();
         let queued = StoredValue::new(false);
         let effect = Effect::new(move |_| {
@@ -327,7 +339,7 @@ mod event_log_view {
         // CLIPPY-LOCAL V032 — The view macro qualifies its generated HTML paths.
         #[expect(
             clippy::absolute_paths,
-            reason = "Leptos emits absolute element constructors for EventLog (23 tags)"
+            reason = "Leptos emits absolute element constructors for EventLog (21 tags)"
         )]
         {
             view! {
@@ -354,17 +366,21 @@ mod event_log_view {
                             }/></label>
                         </div>
                         <div class="event-actions">
-                            <button on:click=move |_|{let snapshot=ui.events.with_untracked(|store|store.snapshot(&EventFilter::default().limit(0)));pause.update(|state|state.pause(&snapshot));}>"Pause"</button>
-                            <button on:click=move |_|pause.update(PauseState::resume)>"Resume live"</button>
-                            <button on:click=move |_|{ui.events.update(EventStore::clear);fallback.set(String::new());}>"Clear retained events"</button>
-                            <button disabled=move ||copy_busy.get() on:click=move |_|{
-                                let json=ui.events.with_untracked(|store|store.snapshot(&filter(&query.get_untracked(),minimum.get_untracked(),category.get_untracked())).jsonl());
-                                match json {Ok(bytes)=>copy(&ui,bytes,fallback,copy_busy),Err(_)=>failed(&ui,TransferFailure::Serialization)}
-                            }>"Copy filtered JSONL"</button>
-                            <button on:click=move |_|{
-                                let json=ui.events.with_untracked(|store|store.snapshot(&filter(&query.get_untracked(),minimum.get_untracked(),category.get_untracked())).jsonl());
-                                match json {Ok(bytes)=>{if io::download(&ui,"studio-events.jsonl","application/x-ndjson",&bytes).is_err(){failed(&ui,TransferFailure::Download);}},Err(_)=>failed(&ui,TransferFailure::Serialization)}
-                            }>"Download filtered JSONL"</button>
+                            <button disabled=move ||pause.get().is_paused() on:click=move |_|{let snapshot=ui.events.with_untracked(|store|store.snapshot(&EventFilter::default().limit(0)));pause.update(|state|state.pause(&snapshot));}>"Pause"</button>
+                            <button disabled=move ||!pause.get().is_paused() on:click=move |_|pause.update(PauseState::resume)>"Resume live"</button>
+                            <button disabled=move ||copy_busy.get() on:click=move |_|{ui.events.update(EventStore::clear);fallback.set(String::new());}>"Clear retained events"</button>
+                            {feedback::button("event-copy",||"Copy filtered JSONL","Copying\u{2026}",
+                                move ||if copy_busy.get(){Availability::Busy}else{Availability::Ready},
+                                move ||match filtered() {Ok(bytes)=>copy(&ui,bytes,fallback,copy_busy),Err(_)=>failed(&ui,TransferFailure::Serialization)})}
+                            {io::Download::Events.button(&ui,"Download filtered JSONL",||false,
+                                move ||match filtered() {
+                                    Ok(bytes)=>if io::download(&ui,io::Download::Events,"studio-events.jsonl","application/x-ndjson",&bytes).is_err(){
+                                        failed(&ui,TransferFailure::Download);
+                                    }else{
+                                        ui.notice.success("Event log download started.".into());
+                                    },
+                                    Err(_)=>failed(&ui,TransferFailure::Serialization)
+                                })}
                         </div>
                         {relay::controls(&ui)}
                         <div class="event-console">

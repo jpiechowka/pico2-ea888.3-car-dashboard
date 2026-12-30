@@ -3914,6 +3914,38 @@ impl Editor {
         Ok(json)
     }
 
+    /// Retire the matching `token` after the adapter rejected a write before submission.
+    ///
+    /// Return true only if this retired the active request. Older or foreign
+    /// tokens cannot retire a newer save. No saved revision or storage fault
+    /// is inferred. Use [`Self::acknowledge_save`] for actual write outcomes.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::editor::{Editor, SaveStatus};
+    /// let mut editor = Editor::try_default()?;
+    /// let save = editor.begin_save()?;
+    /// let import = editor.begin_import()?;
+    /// assert!(!editor.save_is_current(save.token()));
+    /// assert!(editor.retire_unwritten_save(save.token()));
+    /// editor.cancel_import(import)?;
+    /// assert_ne!(editor.save_status(), SaveStatus::Saving);
+    /// # Ok::<(), dashboard_configurator::editor::EditorError>(())
+    /// ```
+    #[inline]
+    #[must_use = "Distinguish an unwritten snapshot from a superseded request."]
+    pub fn retire_unwritten_save(
+        &mut self,
+        token: SaveToken,
+    ) -> bool {
+        if self.save != Some(token) {
+            return false;
+        }
+        self.save = None;
+        true
+    }
+
     /// `Ok(())` means these bytes were actually written. If an older write
     /// completed late, remember its revision without accepting its stale token
     /// as current. This prevents a newer document falsely remaining "Saved".
@@ -6485,6 +6517,31 @@ mod transaction_tests {
             );
             check!(editor.raw_fields().is_empty());
         }
+        Ok(())
+    }
+
+    /// Cancelling a competing import must not revive an unwritten request.
+    ///
+    /// # Errors
+    /// Return setup or assertion failures for overlapping saves and imports.
+    #[test]
+    fn unwritten_save_retires_only_its_own_token() -> Result<(), String> {
+        let mut editor = Editor::try_default().checked()?;
+        let before = editor.save_status();
+        let old = editor.begin_save().checked()?;
+        let current = editor.begin_save().checked()?;
+        let import = editor.begin_import().checked()?;
+        check!(!editor.save_is_current(current.token()));
+        check!(!editor.retire_unwritten_save(old.token()));
+        check_eq!(editor.save_status(), SaveStatus::Saving);
+        check!(editor.retire_unwritten_save(current.token()));
+        editor.cancel_import(import).checked()?;
+        check_eq!(editor.save_status(), before);
+        check!(!editor.save_is_current(current.token()));
+        check!(!editor.retire_unwritten_save(current.token()));
+        let retry = editor.begin_save().checked()?;
+        editor.acknowledge_save(retry.token(), Ok(())).checked()?;
+        check_eq!(editor.save_status(), SaveStatus::Saved);
         Ok(())
     }
 

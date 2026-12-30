@@ -213,6 +213,28 @@ async fn run(ui: &Ui) -> Result<(), JsValue> {
     Ok(())
 }
 
+/// Verify the mounted error replaced the earlier confirmation and click its dismissal control.
+///
+/// # Errors
+/// Return a browser error for missing feedback, unavailable dismissal or stale state.
+pub(super) fn dismiss_error() -> Result<(), JsValue> {
+    let notice = document()?
+        .query_selector(".notice-error")?
+        .ok_or("Missing error state")?;
+    check(
+        notice
+            .text_content()
+            .is_some_and(|text| text.contains("Notice kept for review")),
+        "Missing notice",
+    )?;
+    notice
+        .query_selector("button")?
+        .ok_or("Missing dismissal")?
+        .dyn_into::<web_sys::HtmlElement>()?
+        .click();
+    Ok(())
+}
+
 /// Confirm a successful put followed by abort leaves committed bytes intact.
 ///
 /// Return success when readback proves rollback.

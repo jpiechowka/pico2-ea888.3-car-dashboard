@@ -930,6 +930,20 @@ impl PresetStore {
     #[inline]
     pub const fn status(&self) -> PresetStatus { self.status }
 
+    /// Return whether ordinary save lacks a trusted baseline. An in-memory edit
+    /// can change the visible status without resolving this conflict.
+    ///
+    /// ```rust
+    /// use dashboard_configurator::appearance_presets::PresetStore;
+    /// let missing = PresetStore::restore(Ok(None));
+    /// let corrupt = PresetStore::restore(Ok(Some("invalid".into())));
+    /// assert!(!missing.requires_replacement());
+    /// assert!(corrupt.requires_replacement());
+    /// ```
+    #[inline]
+    #[must_use = "Gate ordinary saves until reload or explicit replacement restores the baseline."]
+    pub const fn requires_replacement(&self) -> bool { self.conflict || self.unavailable_observation }
+
     /// Returns bounded versioned JSON for in-memory records, or encoding failure, even after persistence conflict.
     ///
     /// # Errors
@@ -1142,7 +1156,7 @@ impl PresetStore {
     #[cfg_attr(doc, doc = include_str!("playback/examples/preset-save.md"))]
     #[inline]
     pub fn begin_save(&mut self) -> Result<PresetSaveRequest, PresetError> {
-        if self.conflict || self.unavailable_observation {
+        if self.requires_replacement() {
             return Err(PresetError::Conflict);
         }
         self.prepare(self.observed.clone())

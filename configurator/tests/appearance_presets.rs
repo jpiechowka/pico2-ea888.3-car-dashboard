@@ -492,6 +492,28 @@ mod tests {
         Ok(())
     }
 
+    /// Return success when local edits keep blocked storage blocked until the replacement commits.
+    ///
+    /// # Errors
+    /// Return setup or assertion failures for denied and malformed storage observations.
+    #[test]
+    fn preset_controls_follow_observation_after_memory_edits() -> Result<(), String> {
+        let snapshot = changed(&selected().checked()?).checked()?;
+        for original in [Err(StorageFailure::Denied), Ok(Some("broken".into()))] {
+            let mut store = PresetStore::restore(original);
+            check!(store.requires_replacement());
+            store.add("Local", snapshot).checked()?;
+            check!(store.requires_replacement());
+            check!(matches!(store.begin_save(), Err(PresetError::Conflict)));
+            let explicit = store.begin_replace(Some("observed")).checked()?;
+            check!(store.requires_replacement());
+            store.finish_save(&explicit, Ok(())).checked()?;
+            check!(!store.requires_replacement());
+            check!(store.begin_save().is_ok());
+        }
+        Ok(())
+    }
+
     #[test]
     /// Conflict observations, write failures, memory edits and cancellation retire stale writes while retaining usable
     /// preset records.
@@ -507,6 +529,7 @@ mod tests {
         check_eq!(store.check_write(&request, Some("other")), Err(PresetError::Conflict));
         store.observe(Ok(Some("other".into())));
         check_eq!(store.status(), PresetStatus::Conflict);
+        check!(store.requires_replacement());
         check_eq!(store.records().len(), 1);
         check!(!store.save_is_current(&request));
         let matched_write = store.begin_replace(Some("other")).checked()?;

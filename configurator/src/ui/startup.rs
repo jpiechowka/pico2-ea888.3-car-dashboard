@@ -403,7 +403,7 @@ pub(super) fn panel(ui: &Ui) -> impl IntoView + use<> {
             // CLIPPY-LOCAL V125 — The view macro qualifies its generated HTML paths.
             #[expect(
                 clippy::absolute_paths,
-                reason = "Leptos emits absolute element constructors for Panel (21 tag)"
+                reason = "Leptos emits absolute element constructors for Panel (20 tags)"
             )]
             {
                 view! {
@@ -417,14 +417,14 @@ pub(super) fn panel(ui: &Ui) -> impl IntoView + use<> {
                         <p class="hint">"By default warnings wait for the dashboard. Faults and protected Y recovery always exit startup; a fresh tap or rotation skips it without also activating its usual action."</p>
                         </div><div><label class="startup-toggle"><input type="checkbox" prop:checked=move ||state.profile.get().warning_led on:change=move |event|state.edit(&ui, |profile|profile.warning_led=event_target_checked(&event))/>{" Warning LED during startup"}</label>
                         <p class="hint">"The configured LED pattern can indicate warnings while splash text stays hidden. A hidden warning cannot be acknowledged."</p>
-                        </div></div></section><div class="startup-actions"><button on:click=move |_|show(&ui)>"Preview startup"</button><button disabled=move ||ui.snapshot_blocked() on:click=move |_|simulation::replay_startup(&ui)>"Replay full startup"</button><button disabled=move ||ui.snapshot_blocked() on:click=move |_|{
-                            if let Some(bytes)=state.profile.get_untracked().encode() && io::download(&ui,"startup.easp","application/octet-stream",&bytes).is_err(){state.message.set("Could not download the startup profile.".into());}
-                        }>"Export startup profile"</button></div>
+                        </div></div></section><div class="startup-actions"><button on:click=move |_|show(&ui)>"Preview startup"</button><button disabled=move ||ui.snapshot_blocked() on:click=move |_|simulation::replay_startup(&ui)>"Replay full startup"</button>{io::Download::Startup.button(&ui,"Export startup profile",move ||ui.snapshot_blocked(),move ||{
+                            if let Some(bytes)=state.profile.get_untracked().encode() && io::download(&ui,io::Download::Startup,"startup.easp","application/octet-stream",&bytes).is_ok(){ui.notice.success("Startup profile download started.".into());}else{ui.notice.error("Could not download the startup profile.".into());}
+                        })}</div>
                         <p class="hint">"Preview startup seeks through artwork. Replay full startup runs the shared startup controller with simulated acquisition, controls, warning LED and frame completions."</p>
                         <label>"Import startup profile (.easp)"<input type="file" disabled=move ||ui.snapshot_blocked() accept=".easp" on:change=move |event| {
                             let input=event_target::<web_sys::HtmlInputElement>(&event);
                             let file=input.files().and_then(|files|files.get(0)); input.set_value("");
-                            if let Some(selected_file)=file {
+                            if !ui.snapshot_blocked() && let Some(selected_file)=file {
                                 if !io::size_in_range(selected_file.size(),16..=16) {state.message.set("Select a 16-byte .easp startup profile.".into());return;}
                                 let mut request=Err(EditorError::InvalidDraft);ui.editor.update(|editor|request=editor.begin_import());let Ok(token)=request else{state.message.set("Finish current edits before importing startup settings.".into());return;};
                                 wasm_bindgen_futures::spawn_local(async move {

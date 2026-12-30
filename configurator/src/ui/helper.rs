@@ -32,7 +32,9 @@ use serde::de::DeserializeOwned;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{AbortController, Request};
 
+use super::feedback::{self, Availability};
 use super::{
+    AnyView,
     AriaAttributes,
     Category,
     ClassAttribute,
@@ -95,6 +97,8 @@ struct ViewState {
     connected: bool,
     /// User-facing operation status or bounded failure description.
     message: String,
+    /// A closed record returned by the job list must never emit a new completion notification.
+    restored_closed: bool,
     /// Validated selected-job sequence and bounded retained events.
     feed: JobFeed,
     /// Schema-checked prerequisite JSON, with at most 64 checks.
@@ -210,7 +214,7 @@ impl State {
     }
 }
 /// One foreground protocol step; successful responses choose the next step.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Action {
     /// Create an explicit capability session, then recover job status.
     Connect,
@@ -416,6 +420,9 @@ fn request_body(
             ))
         }
         Action::Flash => {
+            if !ui.project_store.ready() {
+                return Err("Project restore has not finished.");
+            }
             let artifact = state.flashing.get_value().ok_or("No firmware selected")?;
             let session = connection.ok_or("Helper session lost")?;
             let command = ui.editor.with_untracked(|editor| {
@@ -610,6 +617,7 @@ fn jobs_reply(
             .view
             .try_update(|panel| {
                 panel.feed.start(&conn, job.clone())?;
+                panel.restored_closed = job.events_closed;
                 panel.connected = true;
                 panel.message = "Restored the latest job. No work was restarted.".into();
                 Ok::<(), &'static str>(())
@@ -643,6 +651,9 @@ fn started_reply(
     let mut result = Ok(());
     state.view.update(|panel| {
         result = panel.feed.start(&conn, job);
+        if result.is_ok() {
+            panel.restored_closed = false;
+        }
         panel.message = "Job accepted. Waiting for the next helper update.".into();
     });
     result?;
@@ -727,6 +738,10 @@ fn poll_reply(
     }
     if state.view.with_untracked(|panel| panel.feed.drained()) {
         state.view.update(|panel| {
+            if panel.restored_closed {
+                panel.message = "Retained job. Review the recorded outcome below. No work was restarted.".into();
+                return;
+            }
             panel.message = match panel.feed.summary().and_then(|summary| summary.terminal_cause) {
                 Some(TerminalCause::Succeeded) => "Job completed. Review its stages and results below.",
                 Some(TerminalCause::Cancelled) => {
@@ -869,7 +884,7 @@ fn apply(
                 .get(..12)
                 .ok_or("Invalid artifact identifier")?;
             let name = format!("dashboard-{prefix}.uf2");
-            io::download(ui, &name, "application/octet-stream", bytes)
+            io::download(ui, io::Download::Firmware, &name, "application/octet-stream", bytes)
                 .map_err(|_browser_exception| "Browser could not save the UF2")?;
             state.download.set_value(None);
             state.view.update(|panel| {
@@ -900,6 +915,7 @@ fn stopped(
     } else {
         format!("{}: {message}", action.label())
     };
+    ui.notice.error(detail.clone());
     state.view.update(|panel| {
         panel.connected = false;
         panel.message = detail;
@@ -962,6 +978,7 @@ fn observed(ui: &Ui) {
     let notice = ui.helper.view.with_untracked(|panel| {
         let job = panel.feed.summary()?;
         let severity = match job.terminal_cause {
+            _ if panel.restored_closed => Severity::Info,
             Some(TerminalCause::Failed | TerminalCause::Deadline | TerminalCause::OwnershipCleanupFatal) => {
                 Severity::Error
             }
@@ -986,7 +1003,12 @@ fn observed(ui: &Ui) {
                 code,
                 Some(progress::operation(job.operation)),
                 format!(
-                    "{} {stage} write={:?} incomplete={}",
+                    "{}{} {stage} write={:?} incomplete={}",
+                    if panel.restored_closed {
+                        "Retained history. "
+                    } else {
+                        ""
+                    },
                     progress::headline(&panel.feed, true),
                     job.write_outcome,
                     job.output_incomplete
@@ -1020,7 +1042,7 @@ fn schedule(
                 return;
             }
             state.timer.set_value(None);
-            send(&ui, action);
+            dispatch(&ui, action);
         },
         Duration::from_millis(delay),
     ) {
@@ -1034,11 +1056,22 @@ fn schedule(
         );
     }
 }
-/// Starts `action` in `handles` unless a foreground request is busy.
+/// Accept a new foreground `action` from `handles` only between request chains.
+/// Cancellation can interrupt an idle polling delay but never the final log drain.
+fn send(
+    handles: &Ui,
+    action: Action,
+) {
+    if super::untrack_with_diagnostics(|| action_state(handles, action)) == Availability::Ready {
+        dispatch(handles, action);
+    }
+}
+
+/// Launch one admitted or scheduled `action` in `handles` unless a request is busy.
 ///
 /// Reconnect advances the checked epoch; disposed/stale responses are ignored. Success continues one timer
 /// chain, prioritizing queued cancellation; failure clears pending authority.
-fn send(
+fn dispatch(
     handles: &Ui,
     action: Action,
 ) {
@@ -1078,9 +1111,13 @@ fn send(
         state.busy.set(false);
         state.abort.set_value(None);
         let before = state.view.with_untracked(milestone);
+        let was_open = action == Action::Poll && state.view.with_untracked(|panel| !panel.feed.drained());
         let outcome = response.and_then(|bytes| apply(&ui, action, &bytes));
         match outcome {
             Ok(next) => {
+                if was_open {
+                    report_completion(&ui);
+                }
                 if action.operation().is_some()
                     || matches!(action, Action::Jobs | Action::Cancel)
                     || (matches!(action, Action::Poll) && state.view.with_untracked(milestone) != before)
@@ -1128,7 +1165,7 @@ pub(super) fn build_disabled(ui: &Ui) -> bool {
     let state = ui.helper;
     operation_unavailable(ui)
         || state.options_revision.get().is_none()
-        || ui.editor.with(|editor| editor.action_readiness().block.is_some())
+        || ui.snapshot_blocked()
         || ui.build.with(|selection| selection.normalized().is_err())
 }
 /// Captures `ui`'s accepted project/options and starts its upload only when enabled; capture errors preserve
@@ -1290,15 +1327,157 @@ pub(super) async fn browser_cases() -> Result<(), wasm_bindgen::JsValue> {
     Ok(())
 }
 
+/// Announce a newly drained job once for `ui`. The stage list and write evidence remain authoritative.
+fn report_completion(ui: &Ui) {
+    ui.helper.view.with_untracked(|panel| {
+        if panel.restored_closed || !panel.feed.drained() {
+            return;
+        }
+        if let Some(job) = panel.feed.summary() {
+            let name = progress::operation(job.operation);
+            let detail = format!("{name}. {}", panel.message);
+            match job.terminal_cause {
+                Some(TerminalCause::Succeeded) if job.output_incomplete => {
+                    ui.notice
+                        .set(format!("{name} finished with incomplete output. Review Job logs."));
+                }
+                Some(TerminalCause::Succeeded) if job.operation == OperationKind::Flash => {
+                    ui.notice
+                        .set("Flash job finished. Review write verification and check the physical display.".into());
+                }
+                Some(TerminalCause::Succeeded) => ui.notice.success(format!("{name} completed.")),
+                Some(TerminalCause::Cancelled) => ui.notice.set(detail),
+                _ => ui.notice.error(detail),
+            }
+        }
+    });
+}
+
+/// Return whether `state` has an active job with a cancellable polling handoff.
+fn can_cancel(state: State) -> bool {
+    matches!(state.phase.get(), Some(Action::Poll))
+        && !state.cancel.get()
+        && state
+            .view
+            .with(|panel| panel.connected && progress::cancellable(&panel.feed))
+}
+
+/// Return the available or working state of `action` under `ui`'s current helper request chain.
+fn action_state(
+    ui: &Ui,
+    action: Action,
+) -> Availability {
+    let state = ui.helper;
+    let phase = state.phase.get();
+    if action == Action::Cancel {
+        if state.cancel.get() || phase == Some(Action::Cancel) {
+            return Availability::Busy;
+        }
+        return Availability::idle(!can_cancel(state));
+    }
+    if phase == Some(action)
+        || action == Action::Build && phase == Some(Action::Upload)
+        || matches!(phase, Some(Action::Poll | Action::Cancel))
+            && action.operation().is_some_and(|kind| {
+                state.view.with(|panel| {
+                    !panel.restored_closed && panel.feed.summary().is_some_and(|job| job.operation == kind)
+                })
+            })
+    {
+        Availability::Busy
+    } else {
+        Availability::idle(if action == Action::Connect {
+            phase.is_some()
+        } else if action == Action::Build {
+            build_disabled(ui)
+        } else if matches!(action, Action::Upload | Action::Flash) {
+            operation_unavailable(ui) || ui.snapshot_blocked()
+        } else {
+            operation_unavailable(ui)
+        })
+    }
+}
+
+/// Return `handles`' local helper controls, keeping cancellation independent of normal work.
+fn controls(handles: &Ui) -> AnyView {
+    let ui = *handles;
+    let state = ui.helper;
+    html::div()
+        .class("helper-actions")
+        .child(feedback::button(
+            "primary",
+            move || {
+                if state.view.with(|panel| panel.connected) {
+                    "Reconnect"
+                } else {
+                    "Connect local helper"
+                }
+            },
+            "Connecting\u{2026}",
+            move || action_state(&ui, Action::Connect),
+            move || send(&ui, Action::Connect),
+        ))
+        .child(feedback::button(
+            "check-tools",
+            || "Check prerequisites",
+            "Checking tools\u{2026}",
+            move || action_state(&ui, Action::Check),
+            move || send(&ui, Action::Check),
+        ))
+        .child(feedback::button(
+            "scan-devices",
+            || "Find BOOTSEL devices",
+            "Checking devices\u{2026}",
+            move || action_state(&ui, Action::Scan),
+            move || send(&ui, Action::Scan),
+        ))
+        .child(feedback::button(
+            "cancel-job",
+            || "Cancel job",
+            "Cancelling\u{2026}",
+            move || action_state(&ui, Action::Cancel),
+            move || {
+                if state.busy.get_untracked() {
+                    state.cancel.set(true);
+                } else {
+                    send(&ui, Action::Cancel);
+                }
+            },
+        ))
+        .into_any()
+}
+
+/// Return the shared build button for `handles`, from upload through final records.
+pub(super) fn build_button(handles: &Ui) -> AnyView {
+    let ui = *handles;
+    feedback::button(
+        "primary build-download",
+        || "Build accepted project",
+        "Building\u{2026}",
+        move || action_state(&ui, Action::Build),
+        move || start_build(&ui),
+    )
+}
+
 /// Return the latest validated stage segments for `job`. Each segment has equal
 /// width independent of cost. The adjacent list carries accessible names and states.
 fn rail(job: &JobSummary) -> impl IntoView + use<> {
-    html::div().class("job-rail").aria_hidden("true").child(
-        job.stages
-            .iter()
-            .map(|step| html::span().class(progress::tone(step.state)))
-            .collect_view(),
-    )
+    let total = job.stages.len();
+    let passed = progress::passed(job);
+    html::div()
+        .class("job-rail")
+        .role("progressbar")
+        .aria_label("Successful job stages")
+        .aria_valuemin("0")
+        .aria_valuemax(total.to_string())
+        .aria_valuenow(passed.to_string())
+        .aria_valuetext(format!("{passed} of {total} stages passed"))
+        .child(
+            job.stages
+                .iter()
+                .map(|step| html::span().class(progress::tone(step.state)))
+                .collect_view(),
+        )
 }
 
 /// Return the stage count, last measured activity and evidence limits for `state`.
@@ -1322,6 +1501,9 @@ fn activity(state: State) -> &'static str {
         return "Cancellation queued";
     }
     if let Some(action) = state.phase.get() {
+        if action == Action::Poll && state.view.with(|panel| panel.restored_closed) {
+            return "Reading history";
+        }
         return action.label();
     }
     if state.view.with(|panel| panel.connected) {
@@ -1360,16 +1542,13 @@ pub(super) fn panel(ui: &Ui) -> impl IntoView + use<> {
             // CLIPPY-LOCAL V064 — The view macro qualifies its generated HTML paths.
             #[expect(
                 clippy::absolute_paths,
-                reason = "Leptos emits absolute element constructors for Panel (12 tags)"
+                reason = "Leptos emits absolute element constructors for Panel (6 tags)"
             )]
             {
                 view! {
                         <section class="build-card helper-panel" aria-labelledby="helper-title"><div class="build-section-title"><span>"LOCAL"</span><h2 id="helper-title">"Computer & devices"</h2></div>
                             <p>"If you started Studio with -IncludeHelper, connect here. Otherwise run this command in a second terminal. Connecting only reads status."</p><code class="helper-command">".\\configurator\\Studio.ps1 -Helper"</code>
-                            <div class="helper-actions"><button class="primary" disabled=move ||state.phase.get().is_some() on:click=move |_|send(&ui,Action::Connect)>{move ||if state.view.with(|panel|panel.connected){"Reconnect"}else{"Connect local helper"}}</button>
-                                <button disabled=move ||operation_unavailable(&ui) on:click=move |_|send(&ui,Action::Check)>"Check prerequisites"</button>
-                                <button disabled=move ||operation_unavailable(&ui) on:click=move |_|send(&ui,Action::Scan)>"Find BOOTSEL devices"</button>
-                                <button disabled=move ||!matches!(state.phase.get(),Some(Action::Poll))||!state.view.with(|panel|panel.connected&&progress::cancellable(&panel.feed))||state.cancel.get() on:click=move |_|{if state.busy.get_untracked(){state.cancel.set(true);}else{send(&ui,Action::Cancel);}}>"Cancel job"</button></div>
+                            {controls(&ui)}
                             <p class="helper-status" role="status"><span class="chip" class:working=move ||state.phase.get().is_some()>{move ||activity(state)}</span>{move ||state.view.with(|panel|panel.message.clone())}</p>
                             <small class="build-note">"Open Studio at localhost:8080 or 127.0.0.1:8080. The connection stays in memory. Reloading the page does not cancel a native job; reconnect to resume its status."</small>
                             {move ||state.view.with(|panel|panel.feed.summary().cloned()).map(|job|{
@@ -1398,14 +1577,14 @@ pub(super) fn panel(ui: &Ui) -> impl IntoView + use<> {
                 #[expect(clippy::absolute_paths, reason = "Leptos emits absolute element constructors for Panel (3 tags)")]
                 { view!{<div class=match event.level{dashboard_helper_protocol::Level::Error=>"error",dashboard_helper_protocol::Level::Warning=>"warning",dashboard_helper_protocol::Level::Info=>"info"}><span>{progress::metadata(event)}</span><code>{event.text.as_str().to_owned()}</code></div>} }
                 }).collect_view())}</div>
-                                <button disabled=move ||state.view.with(|panel|panel.feed.summary().is_none()) on:click=move |_|{
+                                {io::Download::Log.button(&ui,"Download logs",move ||state.view.with(|panel|panel.feed.summary().is_none()), move ||{
                                     let text=state.view.with_untracked(|panel|progress::export(&panel.feed,panel.connected));
-                                    if io::download(&ui,"studio-helper.log","text/plain;charset=utf-8",text.as_bytes()).is_err(){
-                                        let message="Could not download job logs. Retained events are still available.";
+                                    if io::download(&ui,io::Download::Log,"studio-helper.log","text/plain;charset=utf-8",text.as_bytes()).is_err(){
+                                        let message="Could not download job logs. Retained events are still available.";ui.notice.error(message.into());
                                         state.view.update(|panel|panel.message=message.into());
                                         ui.event(&Notice {severity:Severity::Error,..Notice::info(Category::HostTools,"export.rejected",Some("Job logs"),message)});
-                                    }
-                                }>"Download logs"</button>
+                                    }else{ui.notice.success("Job log download started.".into());}
+                                })}
                             </details>
                         </section>
                     }

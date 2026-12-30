@@ -52,6 +52,7 @@ use super::{
     Poll,
     PresetError,
     PresetStatus,
+    PresetStore,
     PropAttribute as _,
     RawField,
     Readout,
@@ -86,6 +87,7 @@ use super::{
     event_target_value,
     io,
     minimum_period,
+    untrack_with_diagnostics,
     view,
     workspaces,
 };
@@ -393,7 +395,7 @@ mod inspector_view {
                     // CLIPPY-LOCAL V069 — The view macro qualifies its generated HTML paths.
                     #[expect(
                         clippy::absolute_paths,
-                        reason = "Leptos emits absolute element constructors for AppearancePanel (18 tags)"
+                        reason = "Leptos emits absolute element constructors for AppearancePanel (16 tags)"
                     )]
                     {
                         view! {
@@ -468,7 +470,8 @@ mod inspector_view {
                                         let stamp=ui.editor.with(Editor::stamp);let offer=command_palette::offer(&ui,stamp);
                                         // CLIPPY-LOCAL V074 — The view macro qualifies its generated HTML paths.
                         #[expect(clippy::absolute_paths, reason = "Leptos emits absolute element constructors for AppearancePanel (1 tag)")]
-                        { view!{<button disabled=offer.snapshot().is_none() on:click=move |_|{
+                        { view!{<button disabled=move ||offer.snapshot().is_none()||io::preset_busy(&ui) on:click=move |_|{
+                                            if untrack_with_diagnostics(||io::preset_busy(&ui)){return;}
                                             if !ui.appearance.with_untracked(|session|session.is_current(offer)) || ui.editor.with_untracked(Editor::stamp)!=stamp || command_palette::offer(&ui,stamp)!=offer {ui.notice.set("Appearance changed; choose it again".into());return;}
                                             let Some(snapshot)=offer.snapshot() else{return;};let mut result=Ok(());ui.presets.update(|store|result=store.add(&name.get_untracked(),snapshot));preset_result(&ui,result);
                                         }>"Add named preset in memory"</button>} }
@@ -482,12 +485,13 @@ mod inspector_view {
                         #[expect(clippy::absolute_paths, reason = "Leptos emits absolute element constructors for AppearancePanel (6 tags)")]
                         { view!{<li><span>{label}</span><div class="appearance-actions">
                                                 <button on:click=move |_|{if ui.presets.with_untracked(|presets|presets.record(version,index).is_ok()){choose_appearance(&ui,AppearanceSource::Preset(snapshot),None);}else{ui.notice.set(PresetError::Stale.message().into());}}>"Use snapshot"</button>
-                                                <button on:click=move |_|{
+                                                <button disabled=move ||io::preset_busy(&ui) on:click=move |_|{
+                                                    if untrack_with_diagnostics(||io::preset_busy(&ui)){return;}
                                                     if !ui.appearance.with_untracked(|session|session.is_current(offer))||ui.editor.with_untracked(Editor::stamp)!=stamp||command_palette::offer(&ui,stamp)!=offer{ui.notice.set("Appearance changed; choose it again".into());return;}
                                                     let Some(offered)=offer.snapshot() else{ui.notice.set("Choose a usable source first".into());return;};
                                                     let mut result=Ok(());ui.presets.update(|presets|result=presets.replace(version,index,offered));preset_result(&ui,result);
                                                 }>"Replace with source"</button>
-                                                <button on:click=move |_|{let mut result=Ok(());ui.presets.update(|presets|result=presets.remove(version,index));preset_result(&ui,result);}>"Delete"</button>
+                                                <button disabled=move ||io::preset_busy(&ui) on:click=move |_|{if untrack_with_diagnostics(||io::preset_busy(&ui)){return;}let mut result=Ok(());ui.presets.update(|presets|result=presets.remove(version,index));preset_result(&ui,result);}>"Delete"</button>
                                             </div></li>} }
                                         }).collect_view()
                                     })}</ul>
@@ -495,11 +499,12 @@ mod inspector_view {
                                         PresetStatus::Empty=>"No saved presets".into(),PresetStatus::Saved=>"Presets Saved in this browser".into(),PresetStatus::Dirty=>"Presets unsaved in memory".into(),PresetStatus::Saving=>"Saving presets\u{2026}".into(),PresetStatus::Conflict=>PresetError::Conflict.message().into(),
                                         PresetStatus::Failed(StorageFailure::Quota)=>"Preset storage full; memory presets remain usable. Export a backup.".into(),PresetStatus::Failed(_)=>"Preset storage unavailable; memory presets remain usable. Export a backup.".into(),PresetStatus::Unavailable(error)=>format!("Presets unavailable: {}. Existing storage preserved.",error.message()),
                                     })}</p>
-                                    <div class="appearance-actions"><button on:click=move |_|io::save_presets(&ui,false)>"Save presets"</button>
-                                        <button on:click=move |_|io::save_presets(&ui,true)>"Replace stored record explicitly"</button><button on:click=move |_|io::reload_presets(&ui)>"Reload stored presets"</button>
-                                        <button on:click=move |_|io::export_presets(&ui)>"Export presets"</button></div>
+                                    <div class="appearance-actions">{io::preset_button(&ui,false)}{io::preset_button(&ui,true)}
+                                        <button disabled=move ||io::preset_busy(&ui) on:click=move |_|io::reload_presets(&ui)>"Reload stored presets"</button>
+                                        {io::Download::Presets.button(&ui,"Export presets",||false,move ||io::export_presets(&ui))}</div>
+                                    <p class="hint" hidden=move ||!ui.presets.with(PresetStore::requires_replacement)>"Reload or explicitly replace the stored record to resolve the conflict. Export your in-memory presets first."</p>
                                     <p class="hint">"Replacing captures and compares the current record under its lock. Reload discards only the in-memory preset list. Export first to keep it."</p>
-                                    <label class="field"><span>"Import preset record into memory"</span><input type="file" accept=".json,application/json" disabled=move ||ui.preset_import_busy.get() on:change=move |event|{let input=event_target::<web_sys::HtmlInputElement>(&event);if let Some(file)=input.files().and_then(|files|files.get(0)){io::import_presets(&ui,file);}input.set_value("");}/><small>"16 records maximum; complete file at most 32 KiB. Import does not write browser storage."</small></label>
+                                    <label class="field"><span>"Import preset record into memory"</span><input type="file" accept=".json,application/json" disabled=move ||io::preset_busy(&ui) on:change=move |event|{let input=event_target::<web_sys::HtmlInputElement>(&event);if let Some(file)=input.files().and_then(|files|files.get(0)){io::import_presets(&ui,file);}input.set_value("");}/><small>"16 records maximum; complete file at most 32 KiB. Import does not write browser storage."</small></label>
                                     <p role="status" hidden=move ||!ui.preset_import_busy.get()>"Reading one bounded preset file\u{2026}"</p>
                                 </details>
                             }

@@ -36,7 +36,6 @@ use super::{
     InspectionTarget,
     IntoAny as _,
     IntoView,
-    IsDisposed as _,
     JsCast as _,
     JsonDraftHandle,
     LocalStorage,
@@ -450,6 +449,14 @@ pub(super) fn availability(
     stamp: EditorStamp,
     offer: &AppearanceOffer,
 ) -> Option<&'static str> {
+    if let Command::Export(kind) = command
+        && io::Download::Dashboard(kind == ExportFormat::Json).recent(ui)
+    {
+        return Some("Download already started");
+    }
+    if matches!(command, Command::Export(_)) && ui.project_store.restoring() {
+        return Some("Wait for the saved project to load");
+    }
     if matches!(command, Command::ApplyAppearance(_)) && !ui.appearance.with(|session| session.is_current(*offer)) {
         return Some("Appearance source changed; refresh this action");
     }
@@ -510,10 +517,13 @@ pub(super) fn execute(
                 CommandEffect::CopiedAppearance(snapshot) => {
                     let mut result = Ok(());
                     ui.appearance.update(|session| result = session.copy(snapshot));
-                    ui.notice.set(match result {
-                        Ok(()) => "Appearance copied. Choose Copied appearance explicitly to use it.".into(),
-                        Err(error) => error.message().into(),
-                    });
+                    match result {
+                        Ok(()) => {
+                            ui.notice
+                                .success("Appearance copied. Choose Copied appearance to use it.".into());
+                        }
+                        Err(error) => ui.notice.error(error.message().into()),
+                    }
                 }
                 CommandEffect::PreviewAppearance(request) => {
                     let mut result = Ok(());

@@ -147,6 +147,14 @@ pub(super) fn phase(
     }
 }
 
+/// Return the successful stage count for `job`. Stage weights and durations are unknown.
+pub(super) fn passed(job: &JobSummary) -> usize {
+    job.stages
+        .iter()
+        .filter(|step| step.state == StageState::Succeeded)
+        .count()
+}
+
 /// Return `feed` job identity and successful stage count. Mark observations historical unless `connected`.
 pub(super) fn headline(
     feed: &JobFeed,
@@ -155,11 +163,7 @@ pub(super) fn headline(
     let Some(job) = feed.summary() else {
         return String::new();
     };
-    let succeeded = job
-        .stages
-        .iter()
-        .filter(|step| step.state == StageState::Succeeded)
-        .count();
+    let succeeded = passed(job);
     let prefix = job.job_id.as_str().get(..8).unwrap_or("unknown");
     let status = phase(job, feed.drained());
     let scope = if connected { "" } else { "Last known \u{b7} " };

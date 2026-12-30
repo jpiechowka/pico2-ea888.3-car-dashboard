@@ -55,6 +55,7 @@ use super::{
     set_timeout_with_handle,
     startup,
     startup_asset,
+    untrack_with_diagnostics,
     view,
 };
 
@@ -109,6 +110,8 @@ impl Drop for Job {
 #[derive(Clone, Copy)]
 /// Replaceable conversion lifecycle bound to editor stamp, generation and import token.
 struct Importer {
+    /// Shared reporting channel for conversion failures, including hidden workspace completions.
+    feedback: super::feedback::Toast,
     /// Current worker resource owner; None during reads or post-worker admission.
     job: StoredValue<Option<Job>, LocalStorage>,
     /// Saturating invalidation epoch; maximum forbids new conversions.
@@ -185,8 +188,9 @@ impl Importer {
         message: &str,
     ) {
         self.cancel();
-        self.message
-            .try_set(format!("{message} Previous accepted artwork retained."));
+        let detail = format!("{message} Previous accepted artwork retained.");
+        self.feedback.error(detail.clone());
+        self.message.try_set(detail);
     }
 }
 /// Replaces `state`'s conversion of `file` using `options` and `ui`'s effective
@@ -354,6 +358,7 @@ fn retain_original(
             }
             state.cancel();
             state.message.set(if accepted {
+                state.feedback.success("Artwork converted. Preview updated.".into());
                 format!(
                     "Conversion accepted: {width}×{height}, {frames} source frames. {}{} sRGB assumed; pixels \
                      composited over the selected matte.",
@@ -365,6 +370,9 @@ fn retain_original(
                     }
                 )
             } else {
+                state
+                    .feedback
+                    .error("Artwork could not be saved. Check browser storage.".into());
                 "Artwork admission failed; previous project retained.".into()
             });
         });
@@ -689,6 +697,7 @@ pub(super) async fn browser_cases(ui: &Ui) -> Result<(), wasm_bindgen::JsValue> 
     use super::WithValue as _;
     use super::browser_tests::{tick, until};
     let state = Importer {
+        feedback: ui.notice,
         job: StoredValue::new_local(None),
         generation: RwSignal::new(0),
         busy: RwSignal::new(false),
@@ -870,6 +879,7 @@ mod panel_view {
                 numbers.with(|draft| draft.options(&base))
             });
             let state = Importer {
+                feedback: ui.notice,
                 job: StoredValue::new_local(None),
                 generation: RwSignal::new(0),
                 busy: RwSignal::new(false),
@@ -878,6 +888,12 @@ mod panel_view {
                 token: RwSignal::new(None),
                 lease: StoredValue::new_local(None),
                 editor: ui.editor,
+            };
+            let blocked = move || {
+                state.busy.get()
+                    || ui.file_busy()
+                    || ui.inspection_active()
+                    || ui.editor.with(Editor::has_startup_draft)
             };
             on_cleanup(move || state.cancel());
             let effect = Effect::new(move |_| {
@@ -908,13 +924,13 @@ mod panel_view {
                     <div class="startup-grid startup-grid-three" hidden=move ||options.get().kind!=SourceKind::SpriteSheet><NumericOption state=state numbers=numbers field=Number::Columns/><NumericOption state=state numbers=numbers field=Number::Rows/><NumericOption state=state numbers=numbers field=Number::Frame/></div>
                     <p role="status" hidden=move ||admitted.get().is_ok()>"INVALID CONVERSION OPTIONS \u{b7} correct the numbers before converting. Accepted artwork remains unchanged."</p>
                     <label hidden=move ||options.get().kind!=SourceKind::Gif>"GIF disposal background"<select prop:value=move ||if options.get().gif_background==GifBackground::Logical{"logical"}else{"transparent"} on:change=move |event|{state.cancel();options.update(|settings|settings.gif_background=if event_target_value(&event)=="transparent"{GifBackground::Transparent}else{GifBackground::Logical});}><option value="logical">"GIF logical background"</option><option value="transparent">"Transparent compatibility"</option></select></label>
-                    <div class="startup-actions"><button disabled=move ||retained.and_then(|retained_source|retained_source.get()).is_none() on:click=move |_|{if let Some(source)=retained.and_then(|retained_source|retained_source.get_untracked()){state.cancel();numbers.set(Numbers::new(&source.options));options.set(source.options);}}>"Restore original conversion settings"</button>
-                    <button disabled=move ||retained.and_then(|retained_source|retained_source.get()).is_none()||admitted.get().is_err() on:click=move |_|{if let (Some(source),Ok(admitted_options))=(retained.and_then(|retained_source|retained_source.get_untracked()),admitted.get_untracked()){start_retained(&ui,state,source,admitted_options,on_accept);}}>"Convert retained original"</button></div>
-                    <button disabled=move ||retained.and_then(|retained_source|retained_source.get()).is_none() on:click=move |_|{if let Some(source)=retained.and_then(|retained_source|retained_source.get_untracked()){let recorded_options=source.options;start_retained(&ui,state,source,recorded_options,on_accept);}}>"Reconvert original with recorded fit and timing"</button>
+                    <div class="startup-actions"><button disabled=move ||blocked()||retained.and_then(|retained_source|retained_source.get()).is_none() on:click=move |_|{if let Some(source)=retained.and_then(|retained_source|retained_source.get_untracked()){state.cancel();numbers.set(Numbers::new(&source.options));options.set(source.options);}}>"Restore original conversion settings"</button>
+                    <button disabled=move ||blocked()||retained.and_then(|retained_source|retained_source.get()).is_none()||admitted.get().is_err() on:click=move |_|{if !super::untrack_with_diagnostics(blocked) && let (Some(source),Ok(admitted_options))=(retained.and_then(|retained_source|retained_source.get_untracked()),admitted.get_untracked()){start_retained(&ui,state,source,admitted_options,on_accept);}}>"Convert retained original"</button></div>
+                    <button disabled=move ||blocked()||retained.and_then(|retained_source|retained_source.get()).is_none() on:click=move |_|{if !super::untrack_with_diagnostics(blocked) && let Some(source)=retained.and_then(|retained_source|retained_source.get_untracked()){let recorded_options=source.options;start_retained(&ui,state,source,recorded_options,on_accept);}}>"Reconvert original with recorded fit and timing"</button>
                     <p class="hint" hidden=move ||retained.and_then(|retained_source|retained_source.get()).is_some()>"No retained original is available. Reimport the source to change conversion options."</p>
-                    <label>"Choose artwork"<input type="file" disabled=move ||admitted.get().is_err() accept="image/png,image/gif,.png,.gif" on:change=move |event|{let input=event_target::<web_sys::HtmlInputElement>(&event);let file=input.files().and_then(|files|files.get(0));input.set_value("");if let (Some(selected_file),Ok(admitted_options))=(file,admitted.get_untracked()){start(&ui,state,selected_file,admitted_options,on_accept);}}/></label>
+                    <label>"Choose artwork"<input type="file" disabled=move ||blocked()||admitted.get().is_err() accept="image/png,image/gif,.png,.gif" on:change=move |event|{let input=event_target::<web_sys::HtmlInputElement>(&event);let file=input.files().and_then(|files|files.get(0));input.set_value("");if !super::untrack_with_diagnostics(blocked) && let (Some(selected_file),Ok(admitted_options))=(file,admitted.get_untracked()){start(&ui,state,selected_file,admitted_options,on_accept);}}/></label>
                     <button disabled=move ||!state.busy.get() on:click=move |_|{state.cancel();state.message.set("Conversion cancelled; accepted artwork retained.".into());}>"Cancel conversion"</button>
-                    <p class="startup-status" role="status">{move ||state.message.get()}</p>
+                    <p class="startup-status" class:working=move ||state.busy.get() role="status">{move ||state.message.get()}</p>
                 </div></details>}
             }
         }

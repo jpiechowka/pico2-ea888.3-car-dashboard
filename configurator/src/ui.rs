@@ -18,6 +18,8 @@ mod controls;
 mod ecu_reference;
 /// Bounded contextual browser diagnostics and filtering.
 mod event_log;
+/// Shared native actions, operation states and foreground confirmations.
+mod feedback;
 /// Raw and typed controls with retained invalid input and target ownership.
 mod fields;
 /// Explicit loopback helper authentication and one request/poll chain.
@@ -140,6 +142,7 @@ use dashboard_configurator::config::{
 use dashboard_configurator::ecu_reference::ReferenceState;
 use dashboard_configurator::editor::{
     AcceptedConfigKey,
+    ActionBlock,
     BleField,
     Edit,
     Editor,
@@ -220,13 +223,15 @@ struct Ui {
     /// Textarea draft projection, parse timer and inspection pixels identity.
     json: json_editor::State,
     /// Current user-facing transient message, never a project payload log.
-    notice: RwSignal<String>,
+    notice: feedback::Toast,
     /// Bounded local event history and filters.
     events: RwSignal<EventStore>,
     /// Transition deduplication for storage/render diagnostic events.
     event_adapters: StoredValue<AdapterState>,
     /// Whether bounded events are also mirrored to browser console.
     console_enabled: RwSignal<bool>,
+    /// One repeat guard per download category, independent of stored project state.
+    recent_files: RwSignal<Vec<io::Download>>,
     /// At most 16 object URLs retained until delayed revocation.
     downloads: StoredValue<io::Downloads, LocalStorage>,
     /// Stored draft differs from the observed persistence base.
@@ -237,12 +242,12 @@ struct Ui {
     appearance: RwSignal<AppearanceSession>,
     /// Bounded named-preset list and explicit persistence state.
     presets: RwSignal<PresetStore>,
-    /// Preset write lock acquisition/operation is active.
-    preset_lock_busy: RwSignal<bool>,
+    /// Active preset write, carrying explicit replacement intent until lock settlement.
+    preset_lock_busy: RwSignal<Option<bool>>,
     /// One bounded preset file read is in flight.
     preset_import_busy: RwSignal<bool>,
     /// Current browser-lock `AbortController` retained as a JS object.
-    preset_abort: StoredValue<Option<js_sys::Object>, LocalStorage>,
+    preset_abort: StoredValue<Option<web_sys::AbortController>, LocalStorage>,
     /// Synthetic appearance boost toggle; fixed configured units remain fixed.
     psi: RwSignal<bool>,
     /// Whether appearance rendering shows synthetic warnings.
@@ -508,8 +513,18 @@ impl Ui {
         self.simulate(action);
     }
 
+    /// Return whether shared original-artwork bytes or an active import prevent another read.
+    fn file_busy(&self) -> bool {
+        self.project_store.materializing()
+            || self
+                .editor
+                .with(|editor| editor.history_readiness().block == Some(ActionBlock::ImportPending))
+    }
+
     /// Returns whether current action readiness blocks save/export/build snapshots.
-    fn snapshot_blocked(&self) -> bool { self.editor.with(|editor| editor.action_readiness().block.is_some()) }
+    fn snapshot_blocked(&self) -> bool {
+        self.project_store.restoring() || self.editor.with(|editor| editor.action_readiness().block.is_some())
+    }
 
     /// Returns the capability explanation for widget-scoped registry `label`, or
     /// None for unknown/non-widget labels, missing widget, or a usable capability.
@@ -725,7 +740,7 @@ impl Ui {
                 true
             }
             Err(error) => {
-                self.notice.set(error_text(error));
+                self.notice.error(error_text(error));
                 false
             }
         }
@@ -737,7 +752,7 @@ impl Ui {
         &self,
         accepted: bool,
     ) {
-        if !accepted && self.notice.try_with_untracked(String::is_empty) == Some(true) {
+        if !accepted && self.notice.empty() {
             self.notice
                 .set("Action could not be applied. Review the current selection and draft.".into());
         }
@@ -859,6 +874,9 @@ impl Ui {
     /// Returns current save/conflict status, distinguishing pending JSON, artwork
     /// shape mismatch, quota failure and unavailable browser storage.
     fn save_label(&self) -> String {
+        if self.project_store.restoring() {
+            return "Checking browser storage\u{2026}".into();
+        }
         if self.conflict.get() {
             return "Browser draft changed in another tab".into();
         }
@@ -908,7 +926,7 @@ fn masthead(handles: &Ui) -> AnyView {
     let ui = *handles;
     {
 // CLIPPY-LOCAL V142 — The view macro qualifies its generated HTML paths.
-#[expect(clippy::absolute_paths, reason = "Leptos emits absolute element constructors for masthead (7 tags)")]
+#[expect(clippy::absolute_paths, reason = "Leptos emits absolute element constructors for masthead (6 tags)")]
 { view! {
         <header class="masthead">
             <a class="brand" href="./" aria-label="EA888 View Studio"><b>"EA"<span>"888"</span></b><div>"VIEW STUDIO"<small>"PICO 2 W / DNUC"</small></div></a>
@@ -917,7 +935,7 @@ fn masthead(handles: &Ui) -> AnyView {
                 {command_palette::command_palette(&ui)}
                 <button title="Undo accepted edit" disabled=move || ui.editor.with(|editor| Command::Undo.availability(editor, editor.stamp()).is_some()) on:click=move |_| { ui.confirm_feedback(command_palette::execute_current(&ui, Command::Undo)); }>"\u{21b6} Undo"</button>
                 <button title="Redo accepted edit" disabled=move || ui.editor.with(|editor| Command::Redo.availability(editor, editor.stamp()).is_some()) on:click=move |_| { ui.confirm_feedback(command_palette::execute_current(&ui, Command::Redo)); }>"\u{21b7} Redo"</button>
-                <button class="primary" disabled=move || ui.snapshot_blocked() on:click=move |_| project_io::export(&ui,ExportMode::Complete)>"Export project"<span>"↗"</span></button>
+                {project_io::export_button(&ui, ExportMode::Complete, "Export project")}
             </div>
         </header>
     } }
@@ -1220,7 +1238,6 @@ mod mount_view {
     use super::{
         AdapterState,
         AppearanceSession,
-        AriaAttributes as _,
         BuildSelection,
         CacheExhaustionSeen,
         Category,
@@ -1231,7 +1248,6 @@ mod mount_view {
         ElementChild as _,
         EventStore,
         Geometry,
-        Get as _,
         GlobalAttributes as _,
         IntoView,
         NodeRef,
@@ -1245,7 +1261,6 @@ mod mount_view {
         RestoredDraft,
         RwSignal,
         SampleSet,
-        Set as _,
         StorageArea,
         StoredValue,
         Ui,
@@ -1329,7 +1344,8 @@ mod mount_view {
             event_adapters: StoredValue::new(AdapterState::default()),
             console_enabled: RwSignal::new(true),
             downloads: StoredValue::new_local(io::Downloads::default()),
-            notice: RwSignal::new(if preference_notice.is_empty() {
+            recent_files: RwSignal::new(Vec::new()),
+            notice: super::feedback::Toast::new(if preference_notice.is_empty() {
                 initial_notice
             } else {
                 preference_notice
@@ -1338,7 +1354,7 @@ mod mount_view {
             saved_bytes: RwSignal::new(saved_bytes),
             appearance: RwSignal::new(AppearanceSession::default()),
             presets: RwSignal::new(presets),
-            preset_lock_busy: RwSignal::new(false),
+            preset_lock_busy: RwSignal::new(None),
             preset_import_busy: RwSignal::new(false),
             preset_abort: StoredValue::new_local(None),
             psi: RwSignal::new(false),
@@ -1402,7 +1418,7 @@ mod mount_view {
             // CLIPPY-LOCAL V141 — The view macro qualifies its generated HTML paths.
             #[expect(
                 clippy::absolute_paths,
-                reason = "Leptos emits absolute element constructors for Studio (11 tag)"
+                reason = "Leptos emits absolute element constructors for Studio (7 tags)"
             )]
             {
                 view! {
@@ -1415,10 +1431,10 @@ mod mount_view {
                         {fields::diagnostic_focus(&ui)}
                         {workspace_layout(&ui)}
                         <footer class="statusbar"><div><span class="dot" class:error=move || ui.inspection_active()></span><span>{move || ui.save_label()}</span><span>{move ||json_editor::label(&ui)}</span>
-                            <button disabled=move || ui.snapshot_blocked() on:click=move |_| io::save(&ui,true)>"Save here"</button></div>
+                            {project_io::save_button(&ui)}</div>
                             <span>{move || ui.resource_report().map_or_else(|_| "configuration resources unavailable".into(), |report| resources::footer(&report))}</span>
                         </footer>
-                        <div class="notice" role="status" hidden=move || ui.notice.get().is_empty()><span>{move || ui.notice.get()}</span><button aria-label="Dismiss notice" on:click=move |_| ui.notice.set(String::new())>"\u{d7}"</button></div>
+                        {ui.notice.view()}
                         {widget_menu::popup(&ui)}
                     </div>
                 }

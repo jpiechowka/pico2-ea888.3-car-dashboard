@@ -22,7 +22,6 @@ use super::{
     Readout,
     ReferenceMode,
     Secondary,
-    Set as _,
     Show,
     Signal,
     TextField,

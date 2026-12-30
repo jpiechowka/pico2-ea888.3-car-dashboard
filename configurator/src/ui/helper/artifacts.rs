@@ -16,6 +16,7 @@ use super::{
     UpdateValue as _,
     With as _,
     component,
+    io,
     operation_unavailable,
     send,
     view,
@@ -50,6 +51,9 @@ pub(super) fn panel(ui: &Ui) -> impl IntoView + use<> {
             let state = ui.helper;
             let cache = StoredValue::new(ArtifactDisplayCache::default());
             let current = Memo::new(move |_| {
+                if ui.project_store.restoring() {
+                    return None;
+                }
                 ui.editor.with(|editor| {
                     ui.build.with(|selection| {
                         let mut identity = None;
@@ -76,9 +80,9 @@ pub(super) fn panel(ui: &Ui) -> impl IntoView + use<> {
                                     <span class="chip">{move ||if current.with(|current_build|current_build.as_ref().is_some_and(|prepared_build|prepared_build.matches_artifact(&status))){"MATCHES ACCEPTED PROJECT"}else{"DIFFERENT PROJECT / OPTIONS"}}</span>
                                     <small>"Image checks passed · physical hardware remains unverified"</small>
                                     <dl><dt>"Project SHA256"</dt><dd><code>{artifact.project_sha256.as_str().to_owned()}</code></dd><dt>"UF2 SHA256"</dt><dd><code>{artifact.uf2_sha256.as_str().to_owned()}</code></dd></dl>
-                                    <button disabled=move ||operation_unavailable(&ui) on:click=move |_|{state.download.set_value(Some(selected.clone()));send(&ui,Action::Download);}>"Download verified UF2"</button>
+                                    <button disabled=move ||operation_unavailable(&ui)||io::Download::Firmware.recent(&ui) on:click=move |_|{if operation_unavailable(&ui)||io::Download::Firmware.recent(&ui){return;}state.download.set_value(Some(selected.clone()));send(&ui,Action::Download);}>"Download verified UF2"</button>
                                     <button class="primary" disabled=move ||operation_unavailable(&ui)||!current.with(|current_build|current_build.as_ref().is_some_and(|prepared_build|prepared_build.matches_artifact(&eligible)))||state.device.with(|device|device.acknowledgement().is_none())
-                                        on:click=move |_|{state.flashing.set_value(Some(flash.clone()));send(&ui,Action::Flash);}>"Flash selected Pico 2 W"</button>
+                                        on:click=move |_|{if operation_unavailable(&ui)||ui.snapshot_blocked(){return;}state.flashing.set_value(Some(flash.clone()));send(&ui,Action::Flash);}>"Flash selected Pico 2 W"</button>
                                     <small>"Flashing requires a matching accepted project and build options, a fresh device inspection, and your board confirmation. It writes, verifies, then requests reboot. Cancellation after writing starts can leave an unknown result."</small>
                                 </div>} }
                             }).collect_view()}

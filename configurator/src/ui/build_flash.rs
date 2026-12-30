@@ -22,7 +22,6 @@ use super::{
     Notice,
     OnAttribute as _,
     PropAttribute as _,
-    Set as _,
     Ui,
     Update as _,
     With as _,
@@ -50,6 +49,9 @@ fn mhz(hz: u32) -> String { format!("{:.3} MHz", f64::from(hz) / 1_000_000.) }
 /// Returns the first build-recipe blocking message from `ui`'s editor readiness or
 /// option normalization, or `None` when local recipe preparation may proceed.
 fn issue(ui: &Ui) -> Option<String> {
+    if ui.project_store.restoring() {
+        return Some("Wait for browser storage to finish restoring your project.".into());
+    }
     if let Some(block) = ui.editor.with(|editor| editor.action_readiness().block) {
         return Some(BuildIssue::Editor(block).message());
     }
@@ -62,43 +64,51 @@ fn issue(ui: &Ui) -> Option<String> {
 /// Admission/download errors emit bounded events; this neither runs the script nor builds or flashes a
 /// device.
 fn export_recipe(ui: &Ui) {
+    if !ui.project_store.ready() {
+        return;
+    }
     let prepared = ui
         .build
         .with_untracked(|selection| ui.editor.with_untracked(|editor| selection.prepare(editor)));
     match prepared {
         Ok(recipe) => {
             let script = recipe.powershell();
-            match io::download(
+            if io::download(
                 ui,
+                io::Download::Recipe,
                 "Build-StudioDashboard.ps1",
                 "text/plain;charset=utf-8",
                 script.as_bytes(),
-            ) {
-                Ok(()) => {
-                    ui.event(&Notice::info(
+            )
+            .is_ok()
+            {
+                ui.notice
+                    .success("Build recipe download started. Run it locally to build.".into());
+                ui.event(&Notice::info(
+                    Category::HostTools,
+                    "build.recipe_exported",
+                    None,
+                    format!(
+                        "Build recipe downloaded with {} bytes of accepted configuration; run it locally to build.",
+                        recipe.config_bytes().len()
+                    ),
+                ));
+            } else {
+                ui.notice
+                    .error("Recipe download failed. Check browser permissions.".into());
+                ui.event(&Notice {
+                    severity: Severity::Error,
+                    ..Notice::info(
                         Category::HostTools,
-                        "build.recipe_exported",
+                        "build.recipe_failed",
                         None,
-                        format!(
-                            "Build recipe downloaded with {} bytes of accepted configuration; run it locally to build.",
-                            recipe.config_bytes().len()
-                        ),
-                    ));
-                }
-                Err(_) => {
-                    ui.event(&Notice {
-                        severity: Severity::Error,
-                        ..Notice::info(
-                            Category::HostTools,
-                            "build.recipe_failed",
-                            None,
-                            "The browser could not download the recipe. Try again.",
-                        )
-                    });
-                }
+                        "The browser could not download the recipe. Try again.",
+                    )
+                });
             }
         }
         Err(failure) => {
+            ui.notice.error(failure.message());
             ui.event(&Notice {
                 severity: Severity::Warn,
                 ..Notice::info(Category::HostTools, "build.recipe_blocked", None, failure.message())
@@ -264,7 +274,7 @@ mod build_flash_view {
                 // CLIPPY-LOCAL V011 — The view macro qualifies its generated HTML paths.
                 #[expect(
                     clippy::absolute_paths,
-                    reason = "Leptos emits absolute element constructors for BuildFlash (31 tag)"
+                    reason = "Leptos emits absolute element constructors for BuildFlash (29 tags)"
                 )]
                 {
                     view! {
@@ -316,9 +326,9 @@ mod build_flash_view {
                                 </section>
                                 <section class="build-card" aria-labelledby="build-run-title"><div class="build-section-title"><span>"04"</span><h2 id="build-run-title">"Build on this computer"</h2></div>
                                     <p>"Build the accepted dashboard, startup profile and converted artwork with the selected settings. Local builds run the firmware-image checks and can take several minutes. Original artwork stays in your Studio project."</p>
-                                    <button class="primary build-download" disabled=move ||helper::build_disabled(&ui) on:click=move |_|helper::start_build(&ui)>"Build accepted project"</button>
+                                    {helper::build_button(&ui)}
                                     <p class="build-note">"Connect the helper above before building. Edits made during upload require a new build; an already running job keeps its frozen input. Watch its stages and logs in Computer & devices."</p>
-                                    <button class="primary build-download" disabled=move ||issue(&ui).is_some() on:click=move |_|export_recipe(&ui)>"Download build recipe \u{2197}"</button>
+                                    {io::Download::Recipe.button(&ui,"Download build recipe \u{2197}",move ||issue(&ui).is_some(),move ||export_recipe(&ui))}
                                     <p class="build-error" role="status" hidden=move ||issue(&ui).is_none()>{move ||issue(&ui).unwrap_or_default()}</p>
                                     <ol class="build-steps"><li><strong>"Prepare tools once"</strong><code>".\\configurator\\Studio.ps1 -Setup"</code></li><li><strong>"Inspect installed prerequisites"</strong><code>".\\configurator\\Studio.ps1 -Check"</code></li><li><strong>"Run the downloaded recipe"</strong><code>".\\Build-StudioDashboard.ps1 -Repository 'D:\\path\\to\\repository'"</code></li></ol>
                                     <p class="build-note">"Every run gets a new output name. Reusing a name is rejected to protect existing captures. A changed repository toolchain requires a newly exported recipe."</p>
