@@ -82,6 +82,8 @@ These shared-renderer exports are separate from the browser workflow captures be
 Compare [SUTUTU in landscape](../images/gallery/workflows/startup.jpg) with
 [the portrait layout](../images/orientation/portrait-startup.jpg). Seek to
 1,800 ms with the default 600 ms status to see the same pose as reduced motion.
+At that position the [runner](../images/gallery/studio/runner.jpg) is airborne
+and the [boost needle](../images/gallery/studio/seek.jpg) is settling on the positive side of the dial.
 
 When [an older selection is retired](../images/gallery/studio/retired.jpg),
 Studio shows AEZAKMI and keeps the original ID. Choosing a replacement is one

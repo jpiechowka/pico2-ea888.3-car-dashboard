@@ -8,8 +8,8 @@ The stills show the **1,200 ms** reduced-motion pose.
 | --- | --- | --- |
 | **1 · AEZAKMI**<br>Five stars go dark from right to left. The hatch keeps its 404 plate.<br>[Landscape still](../images/gallery/startup/aezakmi.png) · [Portrait still](../images/gallery/startup/aezakmi-portrait.png) | [![Five wanted stars over a 404 hatch, landscape](../images/gallery/startup/aezakmi.gif)](../images/gallery/startup/aezakmi.gif) | [![Five wanted stars over a 404 hatch, portrait](../images/gallery/startup/aezakmi-portrait.gif)](../images/gallery/startup/aezakmi-portrait.gif) |
 | **2 · SUTUTU**<br>An offset scroll wraps the spinning inlet. Follow the gold vane for a full turn.<br>[Landscape still](../images/gallery/startup/turbo.png) · [Portrait still](../images/gallery/startup/turbo-portrait.png) | [![Cutaway turbo with six rotating vanes, landscape](../images/gallery/startup/turbo.gif)](../images/gallery/startup/turbo.gif) | [![Cutaway turbo with six rotating vanes, portrait](../images/gallery/startup/turbo-portrait.gif)](../images/gallery/startup/turbo-portrait.gif) |
-| **3 · GOTTA GO FAST**<br>Gloves swing with a 400 ms stride. Both shoes lift off the road.<br>[Landscape still](../images/gallery/startup/sanic.png) · [Portrait still](../images/gallery/startup/sanic-portrait.png) | [![Blue runner with red shoes, landscape](../images/gallery/startup/sanic.gif)](../images/gallery/startup/sanic.gif) | [![Blue runner with red shoes, portrait](../images/gallery/startup/sanic-portrait.gif)](../images/gallery/startup/sanic-portrait.gif) |
-| **4 · HOW MUCH BOOST BRO**<br>The pointer hits the stop, springs back and settles. The warranty joke starts at the red sector.<br>[Landscape still](../images/gallery/startup/boost-bro.png) · [Portrait still](../images/gallery/startup/boost-bro-portrait.png) | [![Boost needle springs into the red, landscape](../images/gallery/startup/boost-bro.gif)](../images/gallery/startup/boost-bro.gif) | [![Boost needle springs into the red, portrait](../images/gallery/startup/boost-bro-portrait.gif)](../images/gallery/startup/boost-bro-portrait.gif) |
+| **3 · GOTTA GO FAST**<br>A deadpan stare, eight running poses and one blink per loop. [See the Studio preview](../images/gallery/studio/runner.jpg).<br>[Landscape still](../images/gallery/startup/sanic.png) · [Portrait still](../images/gallery/startup/sanic-portrait.png) | [![Blue runner with red shoes, landscape](../images/gallery/startup/sanic.gif)](../images/gallery/startup/sanic.gif) | [![Blue runner with red shoes, portrait](../images/gallery/startup/sanic-portrait.gif)](../images/gallery/startup/sanic-portrait.gif) |
+| **4 · HOW MUCH BOOST BRO**<br>The question sits above a full −1 to +2 bar dial. The needle dips into vacuum, spools up and settles. [See the Studio preview](../images/gallery/studio/seek.jpg).<br>[Landscape still](../images/gallery/startup/boost-bro.png) · [Portrait still](../images/gallery/startup/boost-bro-portrait.png) | [![Round white boost gauge with blue vacuum ticks and red pointer, landscape](../images/gallery/startup/boost-bro.gif)](../images/gallery/startup/boost-bro.gif) | [![Round white boost gauge with blue vacuum ticks and red pointer, portrait](../images/gallery/startup/boost-bro-portrait.gif)](../images/gallery/startup/boost-bro-portrait.gif) |
 | **5 · OOGA BOOGA · SMOL SNAIL**<br>Eyes track a bouncing turbo. Watch for the blink and the falling droplet.<br>[Landscape still](../images/gallery/startup/turbo-brainlet.png) · [Portrait still](../images/gallery/startup/turbo-brainlet-portrait.png) | [![Uneven grin watching a tiny floating turbo, landscape](../images/gallery/startup/turbo-brainlet.gif)](../images/gallery/startup/turbo-brainlet.gif) | [![Uneven grin watching a tiny floating turbo, portrait](../images/gallery/startup/turbo-brainlet-portrait.gif)](../images/gallery/startup/turbo-brainlet-portrait.gif) |
 
 Both orientations use the same [drawing code](../../crates/dashboard-core/src/boot_sequence/scene/art.rs).
@@ -18,7 +18,19 @@ messages and illustrated gauge are independent of vehicle state. Custom imports
 are separate from the five scenes. [Preserved profile IDs](startup.md#profile-files-and-builds)
 include the former tenth choice, now fifth in the picker.
 
-These captures come from the native renderer with synthetic inputs. GIF playback depends on the viewer and does not measure target
+### Timing and references
+
+- **GOTTA GO FAST** keeps the project's [parody](https://knowyourmeme.com/memes/gotta-go-fast)
+  drawing and shadowed title. A 400 ms stride repeats five times per loop.
+  The legs trade roles every 200 ms. The [run cycle guide](https://www.animationmentor.com/blog/animating-dynamic-run-cycles/)
+  illustrates the contact, passing and airborne poses. At 1,200 ms both shoes are off the road.
+- **HOW MUCH BOOST BRO** uses the −1 to +2 bar range of a
+  [Stack boost gauge](https://www.stackltd.com/instruments.html). The 270° scale
+  uses 0.1 bar ticks and blue for vacuum. At 600 ms of splash time the needle
+  crosses zero on the way up. The motion is scripted and independent of ECU data.
+
+These captures come from the native renderer with synthetic inputs.
+GIF playback depends on the viewer and does not measure target
 FPS, scanout or input response. Firmware draws these procedural scenes directly;
 the GIF files are documentation exports. The [startup guide](startup.md) explains
 profile timing, reduced motion, custom artwork and recovery. The exporter draws

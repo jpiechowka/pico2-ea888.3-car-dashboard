@@ -19,12 +19,13 @@
   "images": {
     "gallery/studio/startup.jpg": "5c48244d885c7324c3be6c7aed80e3d6f596aeb7c570b7307f7a148b5922aa97",
     "gallery/workflows/startup.jpg": "8e3a39c399a51ce6ea07c2dabf43c482d2b568e38a907af88d75582a8dbb68dd",
-    "gallery/studio/seek.jpg": "f96cc2b3300cf2385e7690ec3d4369687880ef05b85fa4d8f13c0fde4bb1ad32",
+    "gallery/studio/seek.jpg": "6b690ef8be90237089f71c45b6bc9f3dd8e00384b940464f07d3bcf05f410314",
     "gallery/workflows/startup-brainlet.jpg": "5527d909d384ddfcc09285df4a2629bd105f10b36b96aecc7105f7c295972e9d",
     "orientation/portrait-startup.jpg": "f38ebe88cadec3d3ef3d1632987edab54e9edd91e5813161a5e3e4e63bae54da",
-    "gallery/studio/timing-draft.jpg": "4642e358197b469526a5a80dfe0d786dd8604f195c247c4e3279028fb9089771",
+    "gallery/studio/timing-draft.jpg": "27b80caa48757ae7ebf205b626af8059c013244b3873a085de40cf7c4d8c239a",
     "gallery/studio/replay.jpg": "7cb5fe9d7a9b89b405a32ee60bb6fb8db72c64a312aa8b00449d5f36f6103daf",
-    "gallery/studio/retired.jpg": "1f41fb8658f8b89f4bfac0d93956e6583d491feb4afe1bb08417a9579fd0071c"
+    "gallery/studio/retired.jpg": "1f41fb8658f8b89f4bfac0d93956e6583d491feb4afe1bb08417a9579fd0071c",
+    "gallery/studio/runner.jpg": "fb1b602c8bb78145adb8c8f325164f6e9acdd92af73724ed1d7859418bdff28e"
   },
   "screens": {
     "gallery/studio/startup.jpg": {
@@ -40,10 +41,10 @@
       "sha256": "8e3a39c399a51ce6ea07c2dabf43c482d2b568e38a907af88d75582a8dbb68dd"
     },
     "gallery/studio/seek.jpg": {
-      "caption": "BOOST BRO, 1200 ms after splash entry.",
+      "caption": "Vacuum and boost dial, 1200 ms after splash entry.",
       "width": 1600,
       "height": 2041,
-      "sha256": "f96cc2b3300cf2385e7690ec3d4369687880ef05b85fa4d8f13c0fde4bb1ad32"
+      "sha256": "6b690ef8be90237089f71c45b6bc9f3dd8e00384b940464f07d3bcf05f410314"
     },
     "gallery/workflows/startup-brainlet.jpg": {
       "caption": "OOGA BOOGA, 1200 ms after splash entry.",
@@ -61,7 +62,7 @@
       "caption": "Invalid 10001 ms draft with previous accepted runner frame.",
       "width": 1600,
       "height": 2154,
-      "sha256": "4642e358197b469526a5a80dfe0d786dd8604f195c247c4e3279028fb9089771"
+      "sha256": "27b80caa48757ae7ebf205b626af8059c013244b3873a085de40cf7c4d8c239a"
     },
     "gallery/studio/replay.jpg": {
       "caption": "Timed replay of SUTUTU with simulated inputs.",
@@ -74,6 +75,38 @@
       "width": 1600,
       "height": 2041,
       "sha256": "1f41fb8658f8b89f4bfac0d93956e6583d491feb4afe1bb08417a9579fd0071c"
+    },
+    "gallery/studio/runner.jpg": {
+      "caption": "Runner in flight, 1200 ms after splash entry.",
+      "width": 1600,
+      "height": 2041,
+      "sha256": "fb1b602c8bb78145adb8c8f325164f6e9acdd92af73724ed1d7859418bdff28e"
+    }
+  },
+  "capture_overrides": {
+    "gallery/studio/runner.jpg": {
+      "source": "940a68037942418c680f4c949b3d1c9edbdf231b",
+      "production_main_wasm_sha256": "3013122647768a4619de390eaf910dc073dfd3ac3ea73d01e8a883b88834c21b",
+      "wasm": {
+        "dashboard-configurator-d76c319ac3ef9440_bg.wasm": "3013122647768a4619de390eaf910dc073dfd3ac3ea73d01e8a883b88834c21b",
+        "startup-worker_bg.wasm": "be6da6e26932f7f0ecf2a21e23dc5343970a21f1a72b2bb96bcd187646d989cf"
+      }
+    },
+    "gallery/studio/seek.jpg": {
+      "source": "940a68037942418c680f4c949b3d1c9edbdf231b",
+      "production_main_wasm_sha256": "3013122647768a4619de390eaf910dc073dfd3ac3ea73d01e8a883b88834c21b",
+      "wasm": {
+        "dashboard-configurator-d76c319ac3ef9440_bg.wasm": "3013122647768a4619de390eaf910dc073dfd3ac3ea73d01e8a883b88834c21b",
+        "startup-worker_bg.wasm": "be6da6e26932f7f0ecf2a21e23dc5343970a21f1a72b2bb96bcd187646d989cf"
+      }
+    },
+    "gallery/studio/timing-draft.jpg": {
+      "source": "940a68037942418c680f4c949b3d1c9edbdf231b",
+      "production_main_wasm_sha256": "3013122647768a4619de390eaf910dc073dfd3ac3ea73d01e8a883b88834c21b",
+      "wasm": {
+        "dashboard-configurator-d76c319ac3ef9440_bg.wasm": "3013122647768a4619de390eaf910dc073dfd3ac3ea73d01e8a883b88834c21b",
+        "startup-worker_bg.wasm": "be6da6e26932f7f0ecf2a21e23dc5343970a21f1a72b2bb96bcd187646d989cf"
+      }
     }
   }
 }

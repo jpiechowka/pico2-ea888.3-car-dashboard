@@ -125,8 +125,11 @@ the retained tags, retired IDs and Custom support. The tests still enumerate
 all 256 possible tag bytes in both EASP versions.
 
 The current visual tests sample 55 times per theme and geometry for white
-margins and footer stability. A separate 40-sample test checks the title and
-caption gaps, including the 1,200 ms reduced-motion pose. The gallery packager
+margins and footer stability. A layout test checks all 40 gallery samples and
+the 1,999 ms hold. It checks each scene's title, question, road, dial or caption
+bands and their gaps. A separate 25 ms sampling pass plus the endpoint checks
+that the animated needle stays clear of the dial labels. The stride and needle
+tests check key positions and continuity at millisecond resolution. The gallery packager
 decodes the published PNGs and all forty 50 ms intervals of each GIF. Identical
 frames can share one hold. These checks cover sampled pixels only.
 

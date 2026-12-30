@@ -137,7 +137,7 @@ The [connection guide](ble-prototype.md) covers the test peer and unsupported ad
 | [Configure playback](../images/gallery/studio/startup.jpg) | Choose Boot info and Splash orientations independently, then a theme, system check, duration, looping, interruption and warning LED policy. [All five themes](startup-gallery.md) have native landscape and portrait previews. |
 | [Open a retired selection](../images/gallery/studio/retired.jpg) | The disabled entry identifies the fallback. The original ID stays in the project until you choose a replacement. Undo restores that ID. |
 | [Apply or discard timing](../images/gallery/studio/timing-draft.jpg) | An out-of-range 10,001 ms splash keeps the last accepted preview and blocks saving. A zero splash duration still allows the independent system check. |
-| [Seek a still](../images/gallery/studio/seek.jpg) · [Replay startup](../images/gallery/studio/replay.jpg) | Compare a paused position with the simulated startup sequence. Inspect Loop and reduced motion separately. |
+| [Runner in flight](../images/gallery/studio/runner.jpg) · [Boost dial](../images/gallery/studio/seek.jpg) · [Replay startup](../images/gallery/studio/replay.jpg) | Compare a paused position with the simulated startup sequence. Inspect Loop and reduced motion separately. |
 | [PNG still](../images/gallery/studio/custom.jpg) · [GIF](../images/gallery/studio/gif.jpg) · [Sprite sheet](../images/gallery/studio/sheet.jpg) | Under **Custom artwork**, choose fit, matte, sampling rate, clip and any format-specific settings. Only the bounded converted pixels enter firmware. |
 | [Original backing available](../images/gallery/studio/artwork-source.jpg) | Changing Splash shape retains the existing pixels. Try **Reconvert original with recorded fit and timing**. A stored reference still needs a successful read. |
 | [Converted-only import](../images/gallery/studio/artwork-converted.jpg) | Reimport the source, restore the previous shape or Undo. A mounting flip alone needs no reconversion. |
@@ -248,7 +248,8 @@ These sets use isolated Edge profiles and production Wasm builds captured on
 30 December 2026. The manifests record image dimensions and SHA-256 digests.
 
 - [Startup, timing and retired selections](../images/gallery/workflows/startup-capture.json)
-  show the five current animations from local revision `ffaa843a`. The [native gallery](startup-gallery.md)
+  include the runner and boost dial at `940a6803`. The remaining captures are from
+  `ffaa843a`. The [native gallery](startup-gallery.md)
   includes frames from both panel orientations.
 - [Feedback, job panels and event log](../images/gallery/studio/job-capture.json) at
   [`69149d91`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/commit/69149d91767c2a9562a880b9e30b7a8255a0b340)

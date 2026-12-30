@@ -1010,14 +1010,15 @@ bounded RGB565 pixels. Retain the original to adjust crop, matte or sampling lat
 
 | 1 · AEZAKMI | 2 · SUTUTU | 3 · GOTTA GO FAST |
 | --- | --- | --- |
-| ![Five wanted stars clear above a hatch with a 404 plate](docs/images/gallery/startup/aezakmi.gif) | ![Six swept compressor blades spin inside a cutaway turbo](docs/images/gallery/startup/turbo.gif) | ![The blue runner sprints in red racing shoes](docs/images/gallery/startup/sanic.gif) |
+| ![Five wanted stars clear above a hatch with a 404 plate](docs/images/gallery/startup/aezakmi.gif) | ![Six swept compressor blades spin inside a cutaway turbo](docs/images/gallery/startup/turbo.gif) | ![A wide-eyed blue runner sprints down a moving road](docs/images/gallery/startup/sanic.gif) |
 
 | 4 · HOW MUCH BOOST BRO | 5 · OOGA BOOGA · SMOL SNAIL |
 | --- | --- |
-| ![A boost needle overshoots, bounces and settles in the red](docs/images/gallery/startup/boost-bro.gif) | ![A grinning face tracks a tiny floating turbo](docs/images/gallery/startup/turbo-brainlet.gif) |
+| ![HOW MUCH BOOST BRO above a full vacuum and boost gauge in bar](docs/images/gallery/startup/boost-bro.gif) | ![A grinning face tracks a tiny floating turbo](docs/images/gallery/startup/turbo-brainlet.gif) |
 
 **Preview startup** lets you seek through the animation. With default timing,
-seek to 1,800 ms for the reduced-motion pose. **Replay full startup** runs the
+seek to 1,800 ms for the reduced-motion pose. See the [runner in flight](docs/images/gallery/studio/runner.jpg)
+or the [round boost dial](docs/images/gallery/studio/seek.jpg). **Replay full startup** runs the
 simulated controls and display handoff. The GIFs above sample the shared Rust
 renderer every 50 ms. The dashboard draws the scenes directly. The dial and
 captions are illustrations and carry no live warnings or vehicle readings.
