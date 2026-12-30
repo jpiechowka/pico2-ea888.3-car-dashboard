@@ -128,20 +128,28 @@ cannot advance the cursor.
 
 ### Visible status and stage logs
 
-The current **Computer & devices** panel shows the connection state, job
-message and a list of stages with status and available reasons. Expand
-**Job logs** for elapsed milliseconds and output, plus retained and omitted
-counts. **Download logs** saves the retained lines with elapsed times and
-severity. The filtering, pause and JSONL controls in **Diagnostics → Event
-log** apply to browser events only.
+The [Computer & devices panel](gallery.md#follow-a-local-job) shows the
+connection, operation, job ID prefix, phase, passed stage count and last
+activity. Equal-width segments correspond to typed stages. Each row has a
+text status, available reason and duration when the timestamps are reliable.
+**Job logs** shows retained and omitted counts. **Download logs** includes
+the summary, stages, output loss and retained events even after disconnect.
+The filtering, pause and JSONL controls in **Diagnostics → Event log** apply
+to browser events only.
 
 Studio schedules its next poll after 800 ms. Browser scheduling can delay it.
-It follows a job through the final event batch. **Reconnect** selects a job
-with an open event stream, otherwise the last listed job if one exists.
-A new helper session clears the prior feed, reports, devices and artifact list.
-After a connection failure, check the job status again before retrying.
-**Cancel job** requests cooperative cancellation. If a browser request is in
-flight, Studio first waits for that request to finish.
+Only accepted pages advance the event cursor. Completion needs a closed
+stream and the exact final cursor. A cancellation receipt can acknowledge
+an open job only. A queued click expires with its poll if the job closes.
+An unrecoverable cleanup fault stops observation after the available pages,
+even when the worker cannot close the stream.
+
+On failure the browser drops the connection capability and pending device
+selection. [Reconnect](building.md#reading-progress-and-recovering-from-failure)
+validates the retained job list before showing a connection. It selects the
+only open stream or the last listed job. The same session and job preserve
+the log and cursor. A fresh session clears the previous evidence, reports,
+devices and artifacts. A retained snapshot cannot authorize another write.
 
 Artifact matching uses the accepted build inputs and options. A selection
 change alone does not require a rebuild. A blocked draft or changed inputs

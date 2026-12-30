@@ -163,22 +163,34 @@ Connect the local helper, check prerequisites, choose options and build an immut
 
 ### Follow a local job
 
-These are real Studio release views with synthetic helper responses in Edge.
-The compiler failure, dropped output and disconnection are test cases.
-No device was connected. The [progress guide](building.md#reading-progress-and-recovering-from-failure)
-explains stage timing, cancellation and reconnection.
+These [Edge captures](../images/gallery/studio/job-capture.json) use the
+production Studio build with simulated helper replies. No device was connected.
+The [progress guide](building.md#reading-progress-and-recovering-from-failure)
+explains stage timing, cancellation and reconnection. In this example two
+stages passed before a disk error stopped compilation. The helper also
+reported lost output, so the log may omit part of the failure.
 
 | Two stages passed, compiler active | Compilation failed, validation skipped |
 | --- | --- |
 | [![Running build with two completed stages](../images/gallery/studio/job-progress.png)](../images/gallery/studio/job-progress.png) | [![Failed stage, reason and incomplete output](../images/gallery/studio/job-failed.png)](../images/gallery/studio/job-failed.png) |
 
-**Job logs** show the original stream and advisory severity.
+**Job logs** show the original stream and advisory severity. All three lines
+below came from stderr. Use the stage outcome to decide whether the job failed.
 
-![Job output by event sequence, time, stage and source](../images/gallery/studio/job-log.png)
+[![Job output by event sequence, time, stage and source](../images/gallery/studio/job-log.png)](../images/gallery/studio/job-log.png)
 
-**Diagnostics** retains the local context when the helper goes away.
+In a second job, the helper returned HTTP 503 while Studio was restoring its
+job list. **Last known** marks the earlier observation. Save **Download logs**
+in this tab before restarting the helper. Check the same job ID after reconnecting.
 
-![Job failure and interrupted monitoring in the event log](../images/gallery/studio/job-events.png)
+[![Disconnected status with a retained job after HTTP 503](../images/gallery/studio/job-reconnect.png)](../images/gallery/studio/job-reconnect.png)
+
+In **Diagnostics → Event log**, search for `helper.request_failed` to separate
+failed monitoring requests from failed job-list requests. This example also
+shows a later cleanup failure. **Download filtered JSONL** exports browser events.
+The optional warning and error relay is off here.
+
+[![Browser event filters, relay controls, HTTP failures and cleanup warning](../images/gallery/studio/job-events.png)](../images/gallery/studio/job-events.png)
 
 ### Inspect actual clock results
 

@@ -36,7 +36,9 @@ This session-only opt-in sends approved code/category/severity plus workspace,
 sequence, client elapsed time and accepted revision at capture. Browser
 console lines include workspace and revision too. The relay never sends
 messages, subjects, configuration, artwork or capability URLs. After a
-disconnect, inspect the browser history locally.
+disconnect, search for `helper.request_failed` in the local event log.
+[Job output and reconnect steps](building.md#reading-progress-and-recovering-from-failure)
+are in **Build & Flash**. A browser JSONL export does not include that job log.
 
 The relay owns one request slot, a 16-record queue and a two-second target
 for aborting a stalled request. Both ends allow up to 10 records per rolling

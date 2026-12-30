@@ -2,6 +2,7 @@
 
 This is the original capacity baseline. Subsequent larger-font and rejected-edit
 checks are recorded in [Value sizing and diagnostic previews](preview-hardening.md).
+For the later job panel, see [Studio recovery checks](#studio-recovery-checks-30-december-2026).
 
 Release build: nightly-2026-10-11, Leptos 0.8.22, Trunk 0.21.14,
 wasm-bindgen 0.2.129. Tested in the Codex in-app Chromium browser on Windows 11,
@@ -92,3 +93,22 @@ production build pass. Pure tests and source review cover stale callbacks,
 pointer cancellation and denied/quota storage outcomes. Touch/pen cancellation,
 forced browser quota failures and all browser engines were not manually
 exercised. Firmware hardware acceptance remains separate.
+
+## Studio recovery checks, 30 December 2026
+
+The [job panel captures](gallery.md#follow-a-local-job) used production Wasm
+in an isolated Windows Edge profile with simulated helper HTTP responses.
+The [manifest](../images/gallery/studio/job-capture.json) identifies the
+source, binaries and screenshots. The separate [browser failure suite](../validation/software-failure-validation.md#actual-browser-checks)
+uses its own test build.
+
+| Injected condition | Observed behavior |
+| --- | --- |
+| Compile error and one dropped output chunk | The panel showed failed compilation, skipped validation and output loss. The downloaded job log reported 128 lost bytes and kept the error. |
+| Job closed while a cancellation click waited for a poll | No cancellation request reached that job or the following job. |
+| HTTP 503 during monitoring, job-list recovery and first poll after reconnect | The same tab retained the previous job's lines and marked the snapshot **Last known**. The panel, stages and log fit the 385-pixel viewport. |
+| Different helper session followed by a failed job list | The old summary and log disappeared. **Download logs** was disabled. |
+| Worker unable to confirm cleanup | Polling stopped after available evidence. The panel warned about cleanup and disabled cancellation. |
+
+These are browser state and layout checks. The disk, network and cleanup
+failures were simulated. No device scan, programming or ECU access occurred.

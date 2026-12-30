@@ -1,5 +1,9 @@
 # Bounded logs and RTT policy
 
+This page covers dashboard logs and firmware tracing. For Studio, see
+[browser events and native job logs](../configurator/studio.md#find-the-right-log)
+and the [Windows server console](../configurator/setup-tools.md#studio-console).
+
 The production `logging` module is shared with the host crate. Accepted history
 records receive checked, increasing u64 sequences. A scroll anchor identifies an
 entry, so new records do not move a historical window until its entries are

@@ -37,15 +37,18 @@ the original selected file and the canonical upgraded bytes.
 
 ## Build & Flash workspace
 
-The **Computer & devices** panel connects explicitly to the foreground helper
-started with `.\configurator\Studio.ps1 -Helper`. Serve Studio on
-`http://127.0.0.1:8080` or `http://localhost:8080`; other origins are rejected.
-The helper listens only on `127.0.0.1:8765`. Connection credentials stay in browser
-memory and are excluded from URLs, exported logs and saved projects.
+After [Setup and Check](setup-tools.md), run
+`./configurator/Studio.ps1 -Serve -IncludeHelper` from the repository root.
+If Studio is already serving on port 8080, run
+`./configurator/Studio.ps1 -Helper` separately. Use
+`http://127.0.0.1:8080` or `http://localhost:8080` and choose
+**Computer & devices → Connect local helper**. The helper listens only on
+`127.0.0.1:8765`. The browser keeps connection credentials in memory and
+excludes them from URLs, exported logs and saved projects.
 
 **Check prerequisites** and **Find BOOTSEL devices** start real native jobs with
 stage status, bounded timestamped logs, cancellation and log download. Reconnect
-after a page reload to resume a running job; reloading does not cancel it.
+after a page reload to monitor a retained job. Reloading does not cancel it.
 Cancellation completes only after native cleanup. A descriptor scan cannot prove
 flash capacity, exact board identity or readiness to flash. No programming command
 is issued by connection, tool checks or descriptor discovery.
@@ -97,7 +100,7 @@ on 7.2 and in Legacy mode. Pass profile names and custom clock values directly.
 Embedded quotes and NUL in option values are rejected before invoking Rust.
 
 ```powershell
-.\firmware\scripts\Build-Dashboard.ps1 -Name custom-demo-01 -Mode Demo -Profile 280-70 -Config .\my-dashboard.eav
+.\firmware\scripts\Build-Dashboard.ps1 -Name custom-demo-01 -Mode Demo -Profile 280-70 -Expert -Config .\my-dashboard.eav
 ```
 
 Each name must be new. Outputs go into
@@ -322,17 +325,18 @@ to default after unsetting the selector. The file helper and CLI tests cover
 bounded reads, same-byte snapshot copying, fingerprints and failed-import output
 preservation. Host owner tests cover tighter freshness and dwell gaps, configured
 poll/retry intervals, transport epochs, maintenance, reset and unqualified fallback.
+
 ## Native prerequisite checks and explicit setup
 
 Run from the repository root in PowerShell 7.2+ (`pwsh`):
 
 ```powershell
-.\configurator\Studio.ps1 -Check
-.\configurator\Studio.ps1 -Check -Json
 .\configurator\Studio.ps1 -Setup
+.\configurator\Studio.ps1 -Check
 ```
 
-`-Check` is read-only: it never compiles the checker, installs or downloads tools,
+Use `-Check -Json` for machine-readable results. This read-only check never
+compiles the checker, installs or downloads tools,
 starts a build, or enumerates USB. If the checker is absent it exits 4 with an
 explicit setup instruction. `-Setup` explicitly installs the repository's dated
 Rust nightly, ARM/Wasm targets and LLVM component, installs Trunk 0.22.3 and
@@ -346,13 +350,12 @@ manually. The helper uses the ignored local tool directory. Setup builds
 `dashboard-tools` there and checks a source and executable receipt. See
 [explicit tool setup](setup-tools.md) for release hashes and installation checks.
 
-Existing `Studio.ps1` (build) and `Studio.ps1 -Serve -Port 8080` remain the static
-editor workflow. They now use offline mode and fail with setup instructions
-instead of silently installing a compiler target or Trunk. Setup preserves the
-repository pin; it does not select a newer compiler. The launcher scopes and
-restores its PATH, NO_COLOR and Rust environment changes.
+`Studio.ps1` (build) and `Studio.ps1 -Serve -Port 8080` (editor only) use
+offline mode. Missing tools require explicit Setup. Setup preserves the
+repository pin. The launcher restores its changes to `PATH`, `NO_COLOR`,
+`TRUNK_COLOR` and the Rust environment. See [console troubleshooting](setup-tools.md#studio-console).
 
-The standalone command is:
+To run the installed checker directly, use the same executable as the launcher.
 
 ```powershell
 .\target\studio-helper\debug\studio-helper.exe check --repo "$PWD" --json
@@ -401,8 +404,8 @@ Use [combined serving](setup-tools.md#studio-console) or run
 `./configurator/Studio.ps1 -Helper` in a separate terminal after explicit Setup.
 The standalone executable takes `studio-helper.exe serve --repo <absolute repository>`.
 The helper binds only `127.0.0.1:8765`. An occupied port fails without terminating
-any listener. Keep the static Studio at port 8080 and use its explicit Connect
-button. The helper does not host a second editor or start work on connect.
+any listener. Keep the static Studio at port 8080 and use **Connect local helper**.
+The helper starts no work on connect.
 
 Only `http://127.0.0.1:8080` and `http://localhost:8080` are trusted browser
 origins. They are a deliberate local trust boundary: a page served by another
@@ -434,20 +437,35 @@ in protocol order. Each segment has equal width. The count includes only
 successful stages. **Last activity** is the latest observed stage or event
 timestamp relative to the job start. A quiet compiler can leave that value
 unchanged. Completed stages show elapsed milliseconds when both endpoints
-are available and the helper clock is reliable. Studio reports a terminal
-outcome after consuming the final log page. Skipped stages retain reasons.
+are available and the helper clock is reliable. Skipped stages retain reasons.
+**Receiving final logs** means the worker closed the stream and Studio still
+needs the last records to confirm the outcome.
 
-Polling waits 800 ms between requests. A 15-second browser request deadline
-ends observation and retires pending selections. It cannot stop native work.
-Reconnect to review a **Last known** snapshot. Cancellation waits for a safe
-boundary. A cancel queued during a poll is consumed by that poll even when
-the job closes first. A sealed job with unread pages cannot be replaced by
-a new operation while its final records are arriving.
-If the worker cannot prove cleanup, Studio reads through the last available
-page and stops monitoring. The result remains unconfirmed. Inspect the helper
-terminal and the device before explicitly restarting the helper.
+Studio schedules a poll after 800 ms. Browser scheduling can delay it.
+An HTTP failure or a 15-second request timeout can stop monitoring and clear
+pending selections while the native job continues.
 
-**Download logs** includes the selected summary, stage reasons, retained
+1. If the panel says **Last known**, use **Download logs** before reloading
+   the tab or restarting the helper. Record the job ID and any write outcome.
+2. Keep the helper running. Choose **Connect local helper** when disconnected
+   or **Reconnect** while connected. Studio checks the session and retained
+   jobs, then selects the open job or, if none is open, the last listed job.
+   Connecting starts no work.
+3. Check that the job ID matches. In the same tab, the same session and job
+   retain events, omitted counts and the last consumed sequence across failed
+   list requests and polls. A new helper session clears the old feed even if
+   its job list fails. Another selected job or a valid empty list replaces it.
+4. If **Cleanup unconfirmed** appears, Studio reads the last available events
+   and stops polling. Inspect the helper terminal and device before restarting
+   the helper. With an unknown or unverified write, follow the
+   [physical runbook](../validation/pico2-dnuc-runbook.md) before any retry.
+
+**Cancel job** requests cooperative cancellation. A click queued during a poll
+expires if the job closes first. It cannot cancel a later job. **Cancelling**
+means the worker received the request. Wait for the final outcome and review
+the write evidence. A cancellation receipt alone cannot establish cleanup.
+
+**Download logs** saves `studio-helper.log` with the selected summary, stage reasons, retained
 events, severity, stream, sequence, relative milliseconds and available
 progress units. It also works when there are no events. Inspect known
 output losses separately from omitted history. A zero count of known losses
@@ -455,6 +473,8 @@ cannot establish completeness after a pipe failure. Event colours reflect
 explicit tool prefixes or structured levels. Stderr alone can contain normal
 progress. Use job outcome and write evidence to decide what happened.
 Local job exports can include paths and process text. Review before sharing.
+For the browser side of a failed request, use **Diagnostics → Event log**,
+filter for `helper.request_failed` and choose **Download filtered JSONL**.
 
 There are at most 32 HTTP connection tasks, each with 10-second header/body and
 30-second total connection deadlines, 16 KiB headers, 64 header fields, no HTTP
@@ -463,9 +483,14 @@ disconnect. Ctrl+C stops accepts, cancels the check, and joins owned work.
 Setup remains an explicit PowerShell command. Build, device inspection, Flash
 and local-record cleanup routes share the authenticated job lifecycle below.
 
-Focused native HTTP regression command after building the helper:
-`cargo run --locked -p dashboard-tools -- helper-http` (run from repository root).
-It starts and stops only its own temporary helper process; port 8765 must be free.
+The [native HTTP regression](../validation/host-tools.md#browser-and-helper-tests)
+uses a separate Cargo build in `studio-helper/target/debug`. Run it from
+the repository root with port 8765 free. It owns only its temporary helper.
+
+```powershell
+cargo build --locked --manifest-path studio-helper/Cargo.toml
+cargo run --locked -p dashboard-tools -- helper-http
+```
 
 ### Read-only BOOTSEL descriptor discovery
 
@@ -545,7 +570,7 @@ path replacement. Capture files remain locked during conversion/validation.
 
 `GET /api/v1/artifacts` lists at most two admitted artifacts. Metadata is available
 at `/api/v1/artifacts/{id}`; authenticated `/api/v1/artifacts/{id}/uf2` downloads
-immutable retained bytes (maximum4177920 bytes). Older artifacts can be evicted;
+immutable retained bytes (at most 8,160 blocks of 512 bytes, or 4,177,920 bytes). Older artifacts can be evicted;
 restart discards the cache. Every summary binds the complete project, startup
 inputs, normalized options, source, converter, ELF and UF2 identities. All have
 `hardware_qualified:false` and `flash_ready:false`. These conditional software

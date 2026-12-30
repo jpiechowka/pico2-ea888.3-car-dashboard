@@ -1,11 +1,12 @@
 # Studio controls in pictures
 
-[Quick start](../../README.md#requirements-and-first-run) · [Studio guide](studio.md) · [Native pixels for every size](gallery.md#shared-renderer-widgets) · [Capture record](../images/gallery/studio/capture.json)
+[Quick start](../../README.md#requirements-and-first-run) · [Studio guide](studio.md) · [Native pixels for every size](gallery.md#shared-renderer-widgets) · [Capture records](#capture-record)
 
 These are screenshots of the production Studio build. Click a link for the full
 screen or scrollable panel. All readings, peers and simulated actions are
-synthetic. The [build result](#build-and-flash) comes from an actual local
-Demo build. The build used no device scan, flash or vehicle connection.
+synthetic. The [admitted image](../images/gallery/studio/admission.jpg) comes
+from an actual local Demo build. The [job examples](gallery.md#follow-a-local-job)
+use simulated replies. Neither involved a device scan, flash or vehicle connection.
 
 | Workspace | Start here |
 | --- | --- |
@@ -193,7 +194,9 @@ shows an error and disables Apply. See [project limits](projects.md).
 
 - [Event log](../images/gallery/studio/events.jpg) filters by severity, category
   and text. Pause, resume, clear, copy or download the filtered JSONL.
-  Optional helper relay and console controls are separate.
+  [Browser errors and console options](../images/gallery/studio/job-events.png)
+  show how to isolate failed requests. The [terminal relay](ecu-reference.md#diagnostic-context-while-researching)
+  and browser console have separate switches.
 - [Browser performance trace](../images/gallery/studio/perf.jpg) records local
   edits. Start, interact with the preview, stop and export. The timing measures
   browser work and scheduling. It cannot measure Pico rendering or scanout.
@@ -206,6 +209,7 @@ shows an error and disables Apply. See [project limits](projects.md).
 ## Build and flash
 
 Use the [Windows setup](setup-tools.md) and [build guide](building.md).
+Run `./configurator/Studio.ps1 -Serve -IncludeHelper` for one console.
 The editor runs on loopback port 8080. The helper listens on
 `127.0.0.1:8765`. Building, downloading and flashing are separate actions.
 
@@ -215,6 +219,9 @@ The editor runs on loopback port 8080. The helper listens on
 | [Resolve the hardware settings](../images/gallery/studio/options.jpg) | Compare requested and actual SPI, CPU and voltage setpoint. Expand the clock divisors, optimization, outline, display path, tracing and normalized inputs. |
 | [Expert custom clocks](../images/gallery/studio/custom-clocks.jpg) | Check PLL and divider results. Software admission cannot establish hardware safety. |
 | [Connect](../images/gallery/studio/connected.jpg) · [Check prerequisites](../images/gallery/studio/ready.jpg) | Connection reads status. Check tools explicitly. The screenshot keeps the local tool paths collapsed and the BOOTSEL device list unscanned. |
+| [Follow a job](../images/gallery/studio/job-progress.png) | Match the job ID and stage. Two passed stages out of four can still leave most of the work ahead. |
+| [Failed compilation](../images/gallery/studio/job-failed.png) · [Job logs](../images/gallery/studio/job-log.png) | Review the failed stage, skipped validation and lost output. Save the selected job with **Download logs**. |
+| [Interrupted connection](../images/gallery/studio/job-reconnect.png) | **Last known** marks a snapshot. [Check the same job](building.md#reading-progress-and-recovering-from-failure) before retrying. |
 | [Admitted Demo file](../images/gallery/studio/admission.jpg) | Build the accepted snapshot, review image checks and hashes, then download the verified UF2. An uninspected device cannot be flashed. |
 | [Different project or options](../images/gallery/studio/older-build.jpg) | Switching to BLE keeps the older Demo download available. Rebuild to obtain a matching image. |
 | [Build storage](../images/gallery/studio/storage.jpg) | Refresh to inspect retained attempts, quotas and cleanup eligibility. An in-use file stays protected. |
@@ -234,10 +241,15 @@ a candidate. This workspace is read-only. See the [signal catalogue](../vehicle/
 
 ## Capture record
 
-Captured on 30 December 2026 in an isolated Edge profile with the locked
-production build at [`a4bb345a`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/commit/a4bb345a1152800d8d5a8703ab4b214fc3d45a2f).
-The [manifest](../images/gallery/studio/capture.json) contains the original
-image dimensions and SHA-256 digests, production Wasm identities and Demo
-download digest. Some images show the full scrollable page. Others show the
-selected panel in its original viewport. Times, hashes and storage use describe
-this run. Browser data and ECU examples are synthetic.
+Both sets use isolated Edge profiles and production Wasm builds captured on
+30 December 2026. The manifests record image dimensions and SHA-256 digests.
+
+- [Job panels and event log](../images/gallery/studio/job-capture.json) at
+  [`211f7abd`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/commit/211f7abd3295c5d8814a39c8fe2d6bf1c4b0cb47)
+  use simulated helper replies to reproduce lost output and connection failures.
+  See the [walkthrough](gallery.md#follow-a-local-job).
+- [Editor and checked Demo download](../images/gallery/studio/capture.json) at
+  [`a4bb345a`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/commit/a4bb345a1152800d8d5a8703ab4b214fc3d45a2f)
+  show earlier helper instructions. The download came from the Windows helper.
+  Times, hashes and storage use describe that run. Browser readings and ECU
+  examples are synthetic.

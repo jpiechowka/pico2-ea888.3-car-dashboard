@@ -95,6 +95,33 @@ inspection. The helper never resumes it automatically.
 enable the [session-only Diagnostics relay](ecu-reference.md#diagnostic-context-while-researching).
 The static editor has no implicit forwarding or USB access.
 
+### Troubleshoot startup and monitoring
+
+| What you see | Next step |
+| --- | --- |
+| Setup ends with exit 4 or Check reports missing tools | Run `./configurator/Studio.ps1 -Check -Json` to inspect the read-only report. If the checker itself is missing, run Setup first. Install missing MSVC or Windows SDK components separately and repeat Check. |
+| Wrong tool version, missing runner or stale receipt | Run `./configurator/Studio.ps1 -Setup` after pulling changes to the runner, helper or tool pins. A global Trunk installation cannot repair the repository-local tools. |
+| Port 8080 or 8765 is occupied | Check which service is running. If this checkout already serves Studio on 8080, start only the missing helper. For editing only, use `./configurator/Studio.ps1 -Serve -Port 8081`. Combined mode requires 8080. |
+| Browser opens but Connect fails | Confirm the native listener is running and open Studio at `http://127.0.0.1:8080` or `http://localhost:8080`. Port 8765 is the helper API. |
+| Monitoring stops after a job starts | [Save the job log and reconnect](building.md#reading-progress-and-recovering-from-failure) before retrying. Check the stage, job ID and any write evidence. A failed request can leave a worker running. |
+
+Launcher time starts with the PowerShell invocation. Helper console time
+starts at the first helper diagnostic. The [job panel](gallery.md#follow-a-local-job)
+measures time from each job's start. Match job IDs and stages across streams
+before comparing timestamps.
+
+| Helper console marker | Meaning |
+| --- | --- |
+| `job.admitted` and `job.stage` | Follow the same job ID from admission through stage changes. The panel shows its first eight characters. |
+| `job.outcome` | Check the cause, stream closure, last started stage, write outcome, exit status and output loss. A warning can mean a successful job with incomplete output. |
+| `http.rejected` | Check the HTTP status, reason and recovery hint. Look in **Diagnostics** for the matching browser operation. |
+| `[earlier output lost]` | The helper could not queue or write earlier terminal lines. Check **Job logs** for retained evidence and any separately reported tool output loss. |
+
+The helper's native diagnostics use a 64-message queue. The opt-in browser
+relay has a separate 32-record mailbox. Neither guarantees console delivery.
+Redirected launcher and helper diagnostics are plain text. The
+[Rust host CLI](../validation/host-tools.md#processes-and-diagnostics) has its own output format.
+
 ## Linux: editor and development checks
 
 Linux support is deliberately partial. A modern browser can edit an already

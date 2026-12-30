@@ -10,7 +10,8 @@ helper on this computer.
 
 ## Start on Windows
 
-From the repository root:
+In PowerShell 7.2 or newer, run Setup and Check from the repository root.
+Resolve any missing prerequisites, then start the editor.
 
 ```powershell
 ./configurator/Studio.ps1 -Setup
@@ -18,17 +19,20 @@ From the repository root:
 ./configurator/Studio.ps1 -Serve
 ```
 
-Open `http://127.0.0.1:8080`. Explicit Setup installs the pinned toolchain and
-repository-local tools; Check reports remaining prerequisites. Normal builds
-and serving run offline and do not install missing tools. Use `-Port 8081` for
-editing if necessary; the native helper accepts only port 8080. Stop the
-foreground server with Ctrl+C. See [setup details](setup-tools.md).
+Open `http://127.0.0.1:8080` once Trunk reports a successful build and listener.
+Normal builds and serving run offline. Only Setup installs tools. Repeat it
+when the pinned versions, runner or helper change.
 
-For a static release directory only, omit `-Serve`. Output is
-`configurator/dist`. On another platform, enter `configurator`, install
-`trunk --version 0.22.3 --locked` with Cargo, add the `wasm32-unknown-unknown`
-Rust target, and run `trunk serve --release --locked`. If `NO_COLOR` is set,
-Trunk expects `true` or `false`, not `1`.
+For **Build & Flash**, add `-IncludeHelper` to the Serve command at startup
+or run `./configurator/Studio.ps1 -Helper` in another terminal. Choose
+**Connect local helper** in the workspace. The helper listens on
+`127.0.0.1:8765` and accepts Studio pages on `http://127.0.0.1:8080` or
+`http://localhost:8080`. Use `-Serve -Port 8081` for editing only. Wait for
+any write and verification to finish before stopping services with Ctrl+C.
+See [console options and recovery](setup-tools.md#studio-console).
+
+For a static release in `configurator/dist`, run `./configurator/Studio.ps1`
+without flags. For manual builds see [Linux setup](setup-tools.md#linux-editor-and-development-checks).
 
 Serve the files over HTTP on localhost or HTTPS on a static host. Opening
 `index.html` directly as a local file is not supported. Browser saving requires
@@ -63,6 +67,18 @@ focus, then **Enter** or **Space** to open it. Changing workspaces retains draft
   **Ctrl+Shift+Z** redoes it. Use **⌘** in place of **Ctrl** on Mac.
   Text fields keep their own editing shortcuts. Resolve pending drafts before
   using project history.
+
+## Find the right log
+
+- **Build & Flash → Computer & devices** shows stage results for the selected
+  job. Open **Job logs** and use **Download logs** before reloading the page.
+  If you see **Last known**, [check the job again](building.md#reading-progress-and-recovering-from-failure)
+  before starting another operation.
+- **Diagnostics → Event log** records browser activity. Filter and download
+  JSONL for editor problems. The optional [terminal relay](ecu-reference.md#diagnostic-context-while-researching)
+  sends only approved context for new warnings and errors.
+- **Simulation → Logs** shows the simulated dashboard's bounded log.
+  [Compare the job and browser screenshots](gallery.md#follow-a-local-job).
 
 ## Map and test controls
 
@@ -232,7 +248,7 @@ use identical single-precision rounding, including midpoint boundaries.
 From the repository root, after exporting `dashboard.eav`:
 
 ```powershell
-./firmware/scripts/Build-Dashboard.ps1 -Name my-views -Profile 280-70 -Mode Demo -Config ./dashboard.eav
+./firmware/scripts/Build-Dashboard.ps1 -Name my-views -Profile stock -Mode Demo -Config ./dashboard.eav
 ```
 
 This captures and checks the image; it does not flash. See [building.md](building.md)

@@ -48,20 +48,24 @@ FPS remain unverified.
 ./configurator/Studio.ps1 -Check
 ```
 
-3. Resolve any reported MSVC/SDK/tool requirement, then start the editor:
+3. Resolve any missing MSVC, SDK or tool requirement. For **Build & Flash**,
+   start Studio and the native helper together in one terminal.
 
 ```powershell
-./configurator/Studio.ps1 -Serve
+./configurator/Studio.ps1 -Serve -IncludeHelper
 ```
 
-4. Open `http://127.0.0.1:8080`. For **Build & Flash**, add `-IncludeHelper` to
-   the Serve command above to see web server and helper logs in one terminal.
-   If the editor is already running, open a second terminal and run
-   `./configurator/Studio.ps1 -Helper`. Connect explicitly from the workspace.
-   Setup and connection leave devices untouched. Wait for any write and verification
-   to finish before stopping the foreground services with Ctrl+C.
+4. Wait for Trunk to report a successful build and listener. Open
+   `http://127.0.0.1:8080` and choose **Build & Flash → Connect local helper**.
+   Connecting reads status. Device discovery, building and flashing each need
+   an explicit action. Wait for writes and verification to finish before Ctrl+C.
 
-After a tool update, repeat **Setup** and **Check** to refresh the repository-local
+For **editing only**, use `./configurator/Studio.ps1 -Serve`. If Studio is already
+serving on 8080, add `./configurator/Studio.ps1 -Helper` in a second terminal
+instead of starting another editor. See [ports and console troubleshooting](docs/configurator/setup-tools.md#studio-console).
+
+After pulling changes to the helper, runner sources or tool pins, repeat
+**Setup** and **Check** to refresh the repository-local
 Trunk, wasm-bindgen, Binaryen, [dashboard-tools](docs/validation/host-tools.md)
 and helper. Setup checks the shell and rustup before installing. The native
 tools verify the local source and executable receipt. Concurrent installs are
@@ -354,14 +358,8 @@ sample. Numeric companions work at every size; gauge companions need 2×1 or 2×
 
 ## Build & Flash from Studio
 
-Start both services together after [Setup and Check](docs/configurator/setup-tools.md).
-
-```powershell
-./configurator/Studio.ps1 -Serve -IncludeHelper
-```
-
-Open **Build & Flash**,
-connect the helper and check prerequisites. Choose **Demo · synthetic engine values**
+With [both services running](#windows-setup), open **Build & Flash**, connect
+the helper and choose **Check prerequisites**. Choose **Demo · synthetic engine values**
 or **BLE prototype · wireless adapter**. Select a named profile or validated
 custom clocks, and inspect the actual frequencies and
 compiler options before building the accepted project. Invalid drafts block a
@@ -371,10 +369,16 @@ may differ from actual PLL/divider results; inspect CPU, peripheral and SPI valu
 Payload-only transfer estimates do not measure physical display FPS.
 
 **Computer & devices** shows the job ID prefix, active stage, stages passed,
-last measured activity and completed stage durations. Use **Job logs** to
-match a failure to its stage, stream and sequence. A disconnect preserves
-the last known result. Reconnect to check the native job before retrying.
-See [progress and log examples](docs/configurator/gallery.md#follow-a-local-job).
+last measured activity and completed stage durations. Each segment counts
+one stage. A long compilation can leave the count unchanged for several minutes.
+Use **Job logs** to match a failure to its stage, stream and sequence.
+
+**If monitoring stops**, save **Download logs** in the same tab before
+reloading or restarting the helper. **Last known** is a snapshot. The job
+may still be running. Use **Connect local helper** to check its outcome
+before retrying. [Recovery steps](docs/configurator/building.md#reading-progress-and-recovering-from-failure)
+and [screenshots](docs/configurator/gallery.md#follow-a-local-job) cover a failed
+build, missing output and an interrupted connection.
 
 [![Studio monitoring a simulated build with two of four stages passed](docs/images/gallery/studio/job-progress.png)](docs/configurator/gallery.md#follow-a-local-job)
 
@@ -1097,15 +1101,20 @@ Logs retain 128 entries of up to 40 UTF-8 bytes, with truncation/overwrite
 counters and a separately protected latest fault. Scrolled views use stable
 sequence anchors. See [logging contracts](docs/performance/logging.md).
 
-Studio **Diagnostics** provides filtered browser events and console output.
-Its optional terminal relay forwards new warning/error context to the connected
-helper: severity, approved event code, workspace, sequence, timing and accepted
-revision. Raw messages, configuration and artwork remain in the browser. Terminal
-output uses colours when supported. The UI reports relay drops under load.
+Studio has three places to investigate a problem.
+
+| What happened | Where to look |
+| --- | --- |
+| Setup failed, the page did not load or a rebuild stopped | Check the [launcher and Trunk console](docs/configurator/setup-tools.md#studio-console) for the stage, elapsed time and tool errors. |
+| A local build, check or transfer stopped | In **Build & Flash**, open **Job logs**. **Download logs** saves the selected job as `studio-helper.log`. Review tool output and paths before sharing. |
+| An edit, import or helper request failed | In **Diagnostics → Event log**, filter by severity, category or text. **Download filtered JSONL** saves browser events as `studio-events.jsonl`. |
+
 For one console use `-Serve -IncludeHelper`, connect in **Build & Flash** and
-enable **Forward Warn/Error context** in Diagnostics. Plain `-Serve` shows
-the launcher, Trunk builds, reloads and server errors. See the
-[console guide](docs/configurator/setup-tools.md#studio-console).
+enable **Forward Warn/Error context to local helper terminal** in Diagnostics.
+The [optional relay](docs/configurator/ecu-reference.md#diagnostic-context-while-researching)
+forwards approved metadata for new warnings and errors, including the code,
+workspace, sequence, timing and accepted revision. It excludes message text,
+configuration and artwork. The UI reports drops. Plain `-Serve` starts only the editor.
 
 ### Diagnostics, warnings and ECU evidence
 
@@ -1159,14 +1168,18 @@ crates/dashboard-core/  Shared no_std rendering, models and diagnostic contracts
 crates/dashboard-config/  Bounded schema, catalogue, fuel model and binary codec
 crates/dashboard-config-tools/  Host validation and build snapshot tools
 crates/dashboard-startup-tools/ Rust artwork conversion and worker contracts
+crates/dashboard-tools/  Rust build, gallery, verification and image checks
+crates/dashboard-runner/  Bounded child process and output supervision
 configurator/       Rust/Wasm view editor, shared pixel preview and local saving
 studio-helper/      Native prerequisites, builds, device inspection and flashing
 configs/            Reviewed default JSON and compact runtime configuration
 firmware/pico2/src/  Hardware application, tasks, profiling and drivers
 firmware/ble-probe/  Standalone BLE, NGM identity and confirmed-read tools
 firmware/vendor/    Reviewed HAL/BLE/radio source, radio binaries and provenance
-firmware/scripts/   Build, ownership, logging, vendor and ELF gates
+firmware/scripts/   PowerShell build entry points, wrapper tests and fixtures
+firmware/research/  Experimental instruction and stack analysis
 host/               Same pure Rust modules, replay/pixel tests and Criterion
+host/scripts/       Command index retained in frozen input inventories
 host/baselines/     Historical raw samples, source archives and metadata
 hardware/           Selected USB/BLE hardware and historical wired alternatives
 docs/               Architecture, source checks and validation records

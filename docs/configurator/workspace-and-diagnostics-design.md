@@ -57,7 +57,18 @@ Store at most 512 events. An event has a monotonically issued sequence, elapsed 
 
 Warnings and errors are enabled in the browser console by default. Routine Info events remain in the bounded event history. Debug/trace console output is opt-in and limited to 10 events per second. Repeated identical warning/error causes are coalesced by a bounded key table with a count and last occurrence; new distinct errors remain visible. Suppression and rate-limit summaries are observable. Do not log each animation frame, sample, keystroke or successful PWM write by default.
 
-Useful events include initialization/fallback, configuration acceptance/rejection, import/export outcome, persistence conflict/failure, renderer failure/recovery, control recovery, simulator source/fault changes, reset/ack outcome and helper connection/stage transitions. Successful configuration changes log the affected field/category and revision, not the full JSON. Never log local helper capabilities, full environment variables or credentials. File paths in displayed/exported helper events use the helper's redacted form.
+Useful events include initialization, validation, imports, storage conflicts,
+renderer recovery, simulator faults, acknowledgments and helper stage transitions.
+Record the category and revision of edits. Keep full project JSON, environment
+variables, credentials and helper capabilities out of events.
+
+The [browser event log](gallery.md#follow-a-local-job) and native job log have
+separate histories. A failed helper request records its phase, event code and
+available timing. Poll and cancellation errors can include the job and last
+consumed sequence. The [optional terminal relay](ecu-reference.md#diagnostic-context-while-researching)
+forwards approved warning and error metadata only. Local job logs and console
+output can still contain file paths and compiler text. Sanitizing controls and
+bounding output do not guarantee path removal. Review exports before sharing.
 
 Filtering, text search, pause scrolling, clear, copy and JSON-lines export operate on the retained records. A paused log view shows a new-event count and preserves the anchor until that record is evicted; eviction is indicated. Clear does not reset sequence identity. Render event data as escaped text. A malformed export, missing clipboard permission or download error becomes a visible bounded event and notice without recursive logging.
 

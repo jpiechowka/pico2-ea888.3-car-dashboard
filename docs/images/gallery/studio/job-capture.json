@@ -1,0 +1,49 @@
+{
+  "date": "2026-12-30",
+  "source": "211f7abd3295c5d8814a39c8fe2d6bf1c4b0cb47",
+  "browser": "Edge 159.0.4402.78 on Windows x64, isolated production Wasm build",
+  "device_scale_factor": 1,
+  "viewport": {
+    "width": 1460,
+    "height": 1080
+  },
+  "reduced_motion": true,
+  "device_access": false,
+  "helper": "Simulated loopback replies for a running build, a failed compilation with output loss, HTTP 503 during reconnect and a cleanup failure",
+  "tools": {
+    "toolchain": "nightly-2026-12-27",
+    "trunk": "0.22.3",
+    "wasm-bindgen": "0.2.131"
+  },
+  "wasm": {
+    "dashboard-configurator-240617d1d68b6fbc_bg.wasm": "6de88e37b54073243f5a3432d8d6ddb618cfee9ce034a4b38c674b3de0abb24e",
+    "startup-worker_bg.wasm": "be6da6e26932f7f0ecf2a21e23dc5343970a21f1a72b2bb96bcd187646d989cf"
+  },
+  "screens": {
+    "job-progress.png": {
+      "width": 900,
+      "height": 559,
+      "sha256": "a0f503dd5f1a1a1885ea3849148bea36505dcf59f6542b18a9215e1cb82e7f9f"
+    },
+    "job-failed.png": {
+      "width": 900,
+      "height": 633,
+      "sha256": "56a64cc343662c45102dd578c550c2474768e33e84971e8d75af858497a3fb25"
+    },
+    "job-log.png": {
+      "width": 850,
+      "height": 176,
+      "sha256": "d9be25075097c7ecb0666d6bd5f8959bc6682fd5fd419b109498030285a2ff6e"
+    },
+    "job-reconnect.png": {
+      "width": 900,
+      "height": 559,
+      "sha256": "9577c18faef977516491f056673b87fecfe1b9bb53424f519af577b031f6658e"
+    },
+    "job-events.png": {
+      "width": 972,
+      "height": 933,
+      "sha256": "7bd92b00afc82ede596d19849ecbf1dda5a9888c318f691ef4fd9a09496cb8c4"
+    }
+  }
+}
