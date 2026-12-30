@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{event, files, output};
 
-mod archive;
+pub mod archive;
 mod capture;
 mod compare;
 pub mod environment;
@@ -147,7 +147,7 @@ fn root() -> Result<PathBuf, String> {
 ///
 /// # Errors
 /// Reject separators, dot names, empty names or CLI option prefixes.
-fn simple(name: &str) -> Result<(), String> {
+pub(crate) fn simple(name: &str) -> Result<(), String> {
     if !name.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
         || !name
             .bytes()
@@ -211,7 +211,7 @@ fn directories(
 ///
 /// # Errors
 /// Refuse path escapes, non-regular files, links and reads over the shared file limit.
-fn read(
+pub(crate) fn read(
     directory: &Path,
     name: &str,
 ) -> Result<Vec<u8>, String> {

@@ -1,8 +1,10 @@
 //! Independent tests of option and memory binding before accepting a download.
+use std::fs;
+
 use serde_json::json;
 
-use super::{options_match, verify_memory};
-use crate::checks::check;
+use super::{options_match, validate, verify_memory};
+use crate::checks::{Checked as _, check};
 use crate::sha;
 
 /// Preserve the original byte identity as well as semantic JSON equality.
@@ -32,4 +34,30 @@ fn identity() -> Result<(), String> {
         .is_err()
     );
     Ok(())
+}
+
+/// Return any malformed completion record that reaches the ELF reader.
+///
+/// # Errors
+/// Return I/O or schema-order failures.
+#[test]
+fn incomplete() -> Result<(), String> {
+    let dir = tempfile::tempdir().checked()?;
+    let root = dir.path();
+    for invalid in [
+        "{}",
+        r#"{"schema":2.0,"image_gate":"practical"}"#,
+        r#"{"schema":1,"image_gate":"practical"}"#,
+        r#"{"schema":2,"image_gate":"experimental-full"}"#,
+        r#"{"schema":2,"image_gate":true}"#,
+        r#"{"schema":2,"image_gate":"practical","schema":2}"#,
+        "[]",
+        "null",
+        "true",
+    ] {
+        fs::write(root.join("manifest.json"), invalid).checked()?;
+        let problem = validate(root, root, &root.join("missing")).err().checked()?;
+        check!(problem.contains("manifest") || problem.contains("completed schema"));
+    }
+    dir.close().checked()
 }

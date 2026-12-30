@@ -34,13 +34,13 @@ FPS remain unverified.
 | Dashboard hardware | Raspberry Pi **Pico 2 W**, Pimoroni **PIM715** display, USB power/data cable and Adafruit **5880 I2C encoder** on the documented 3.3 V connection. No Longan, Pololu or covered power switch is needed for the selected BLE route. |
 | Vehicle connection | A separately qualified BLE OBD adapter. MC+/CX profiles currently identify the adapter only; buying one does not enable DNUC measurements. [Qualification limits](docs/vehicle/ble-runtime.md). |
 | Edit an existing Studio build | A modern browser with Wasm, IndexedDB and Web Locks on localhost or a secure origin. No Rust, Node/npm or connected Pico is needed on that browser's computer. |
-| Build/serve/flash on Windows | Windows 10/11 x64; current supported **PowerShell 7** (`pwsh`, minimum 7.2); **Python 3.11+ on PATH**; rustup; Visual Studio C++ Build Tools and Windows SDK. Setup installs the repository's pinned compiler and editor/device tools. |
+| Build/serve/flash on Windows | Windows 10/11 x64; current supported **PowerShell 7** (`pwsh`, minimum 7.2); rustup; Visual Studio C++ Build Tools and Windows SDK. Setup installs the repository's pinned compiler and editor/device tools. |
 | Build storage | 4 GiB scratch reservation plus 256 MiB free headroom, **in addition** to toolchains, caches and retained attempts. A minimum RAM specification has not been qualified. |
 
 ### Windows setup
 
 1. Install the manual prerequisites above. Use **PowerShell 7**. The launcher rejects
-   Windows PowerShell 5.1. Reopen the terminal after adding Python/rustup to PATH.
+   Windows PowerShell 5.1. Reopen the terminal after adding rustup to PATH.
 2. From the repository root, run the explicit setup, then its read-only check:
 
 ```powershell
@@ -64,6 +64,8 @@ Trunk, wasm-bindgen, Binaryen, [dashboard-tools](docs/validation/host-tools.md)
 and helper. Setup checks the shell and rustup before installing. The native
 tools verify the local source and executable receipt. Concurrent installs are
 rejected. Archive downloads are bounded, hash-checked and staged before publication.
+Setup, Studio builds, gallery exports and practical image validation run
+without Python. For direct use, see the [Rust build and artifact commands](docs/validation/host-tools.md#dashboard-build).
 Normal serving does not silently install missing tools. Follow the actionable
 error and rerun Setup explicitly. [Installation and recovery details](docs/configurator/setup-tools.md).
 
@@ -377,7 +379,7 @@ never resume a write automatically; retained history explains the last known
 outcome. The downloadable PowerShell recipe is a build-only fallback.
 
 The helper currently runs on **Windows 10/11 x64**. Setup needs rustup, MSVC Build
-Tools with a Windows SDK, Python, and Internet access for the pinned Rust/tool
+Tools with a Windows SDK and Internet access for the pinned Rust/tool
 downloads. Check reports missing tools before a build. Browser editing of an
 already served Studio build does not require a Rust toolchain on the browser's
 computer. No minimum PC RAM specification has been qualified. An experimental

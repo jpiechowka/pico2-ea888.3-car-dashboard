@@ -2,15 +2,39 @@ param([string]$Wrapper = (Join-Path $PSScriptRoot 'Build-Dashboard.ps1'))
 $ErrorActionPreference = 'Stop'
 $global:task2Captured = @()
 $global:task2CaptureExit = 0
-$realPython = (Get-Command python -CommandType Application | Select-Object -First 1).Source
-function python {
-    if ([IO.Path]::GetFileName($args[0]) -eq 'owned_process.py') {
-        & $realPython @args
-    } else {
+# Run the real Rust normalizer through an isolated launcher fixture. Intercept
+# only the final compilation, retaining its exact argv and exit-code contract.
+$repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
+Push-Location -LiteralPath $repo
+try {
+    & cargo build --locked --offline -p dashboard-tools --target-dir (Join-Path $repo 'target')
+    if ($LASTEXITCODE -ne 0) { throw 'Unable to build the actual dashboard options producer' }
+} finally { Pop-Location }
+$normalizer = Join-Path $repo 'target/debug/dashboard-tools.exe'
+function Invoke-WrapperFixture {
+    if ($args[0] -ceq 'dashboard-options') {
+        & $normalizer @args
+    } elseif ($args[0] -ceq 'dashboard-build') {
         $global:task2Captured = @($args)
         $global:LASTEXITCODE = $global:task2CaptureExit
-    }
+    } else { throw 'Unexpected command in build wrapper' }
 }
+$parent = [IO.Path]::GetFullPath((Join-Path $repo 'target'))
+$test = Join-Path $parent ('wrapper-' + [guid]::NewGuid().ToString('N'))
+[void](New-Item -ItemType Directory -Path $test -ErrorAction Stop)
+try {
+    [void][IO.Directory]::CreateDirectory((Join-Path $test 'firmware/scripts'))
+    [void][IO.Directory]::CreateDirectory((Join-Path $test 'configurator'))
+    Copy-Item -LiteralPath $Wrapper -Destination (Join-Path $test 'firmware/scripts/Build-Dashboard.ps1')
+    $Wrapper = Join-Path $test 'firmware/scripts/Build-Dashboard.ps1'
+    @'
+function Open-StudioRunner {
+    $fixture = [pscustomobject]@{ Name = 'Invoke-WrapperFixture' }
+    $fixture | Add-Member -MemberType ScriptMethod -Name Dispose -Value { $this.Name = $null }
+    return $fixture
+}
+'@ | Set-Content -LiteralPath (Join-Path $test 'configurator/SetupTools.ps1')
+
 function Assert($Condition, $Message) { if (-not $Condition) { throw $Message } }
 function Options {
     $at = [Array]::IndexOf($global:task2Captured, '--options-json')
@@ -68,3 +92,10 @@ Assert ((Get-Location).Path -ceq $beforeLocation) 'capture failure changed calle
 # Expected native failures have been asserted; report the harness result to CI.
 $global:LASTEXITCODE = 0
 'Wrapper normalization, compatibility and rejection contracts passed; no capture process or device opened.'
+
+} finally {
+    $resolved = (Resolve-Path -LiteralPath $test).Path
+    if ([IO.Path]::GetDirectoryName($resolved) -cne $parent -or [IO.Path]::GetFileName($resolved) -cnotmatch '^wrapper-[0-9a-f]{32}$' -or
+        ([IO.File]::GetAttributes($resolved) -band [IO.FileAttributes]::ReparsePoint)) { throw 'Invalid wrapper cleanup directory' }
+    Remove-Item -LiteralPath $resolved -Recurse -Force
+}

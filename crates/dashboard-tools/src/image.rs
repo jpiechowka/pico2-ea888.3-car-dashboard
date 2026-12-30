@@ -11,7 +11,7 @@ pub mod boot;
 pub mod elf;
 pub mod linked;
 pub mod lockout;
-mod mutations;
+pub mod mutations;
 pub mod program;
 #[cfg(test)]
 mod tests;

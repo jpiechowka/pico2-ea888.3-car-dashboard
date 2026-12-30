@@ -3,16 +3,14 @@
 Run `configurator/Studio.ps1 -Setup` on Windows 10/11 x64 in **PowerShell 7.2 or
 newer** (`pwsh`, preferably a currently supported release). Windows PowerShell
 5.1 is rejected before setup performs I/O. Install rustup and Visual Studio C++
-Build Tools with Windows SDK first. Python 3.11+ is still required by the
-dashboard build during migration. The probe builder and Setup supervisor use
-Rust. Before the runner exists, the [bootstrap](../../configurator/SetupBootstrap.ps1)
+Build Tools with Windows SDK first. The dashboard, probe and Setup supervisor
+use Rust. Python is unnecessary for these commands. Before the runner exists, the [bootstrap](../../configurator/SetupBootstrap.ps1)
 uses Windows Job Objects for rustup and the first locked host build. Setup hashes
 workspace sources before and after that build, then stores a source and executable
 receipt beside `dashboard-tools.exe`. The receipt detects local drift. It does
 not authenticate a publisher. Rerun Setup after tool changes or interrupted installs.
 
 [Install PowerShell](https://learn.microsoft.com/en-us/powershell/scripting/install/install-powershell-on-windows),
-[Python for Windows](https://www.python.org/downloads/windows/),
 [Rust installation](https://www.rust-lang.org/tools/install).
 
 Setup installs the pinned Rust toolchain/targets, Trunk and wasm-bindgen, then
@@ -58,7 +56,7 @@ Updating prerequisites does not rewrite the repository's tracked binaries.
 | Work | Host requirements and scope |
 | --- | --- |
 | Edit an already served Studio build | A browser with WebAssembly and browser storage. No Rust compiler is needed on that browser's computer. Local browser storage is origin-specific; export a project for a portable backup. |
-| Build/serve Studio and run the native helper | The supplied launcher supports Windows 10/11 x64 and PowerShell 7.2+. Install rustup, Visual Studio C++ Build Tools with Windows SDK, and Python 3.11+ on PATH before Setup. Explicit `-Setup` downloads the pinned Rust toolchain, ARM/Wasm targets and editor/helper tools. Windows `tar.exe` is needed for the Binaryen archive. |
+| Build/serve Studio and run the native helper | The supplied launcher supports Windows 10/11 x64 and PowerShell 7.2+. Install rustup and Visual Studio C++ Build Tools with Windows SDK before Setup. Explicit `-Setup` downloads the pinned Rust toolchain, ARM/Wasm targets and editor/helper tools. Windows `tar.exe` is needed for the Binaryen archive. |
 | Build and validate firmware | The same native tools, plus writable disk space for frozen source, compilation and retained artifacts. Practical image checks run before artifact admission. A successful build/download does not prove device transfer, reboot or hardware operation. |
 | Experimental instruction proof | A separate research workload with substantially different resource behavior. It is not a prerequisite for normal practical image checks. |
 

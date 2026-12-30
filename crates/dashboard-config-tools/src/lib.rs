@@ -70,6 +70,25 @@ use dashboard_config::{
 };
 use sha2_const_stable::Sha256;
 
+/// Lowercase SHA-256 of `picotool/picotool.exe` from the official
+/// [Windows x64 2.3.1 release](https://github.com/raspberrypi/pico-sdk-tools/releases/tag/v2.3.1-0).
+///
+/// Verify this digest before running the converter or inspecting its capabilities.
+/// The release archive has a separate digest checked by Studio Setup.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config_tools::{PICOTOOL_SHA256, sha256_hex};
+///
+/// assert_ne!(
+///     sha256_hex(b"unexpected converter"),
+///     PICOTOOL_SHA256,
+///     "untrusted executable bytes cannot match the pin"
+/// );
+/// ```
+pub const PICOTOOL_SHA256: &str = "7c1bf5b49b3b1c3b8094ca300c9aac45d15d205adbc54fcc6d6d209f6f69e60d";
+
 /// Host snapshot/import failure. Invalid input never yields a validated configuration.
 ///
 /// # Examples

@@ -640,6 +640,7 @@ class StackBudget(unittest.TestCase):
         reviewed = {
             ("local", False, False, "dddc"),
             ("local", False, True, "dddc"),
+            ("local", False, True, "pppc"),
             ("longan-rx12", False, True, "dddc"),
             ("ble-obd", False, True, "dddc"),
             ("ble-obd", True, True, "dddc"),

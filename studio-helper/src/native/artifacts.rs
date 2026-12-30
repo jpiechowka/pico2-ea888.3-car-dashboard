@@ -5,12 +5,12 @@ use std::fs::{self, File};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use dashboard_config_tools::PICOTOOL_SHA256;
 use dashboard_helper_protocol::{ArtifactId, ArtifactSummary, MAX_UF2_BYTES, SessionId, Sha256, Wire as _};
 use serde_json::{Value, from_slice, json, to_value, to_vec};
 
 use super::build_input::{AcceptedInput, FrozenInput, digest, identity};
 use super::file_locks::{ancestors, read_bounded, read_file};
-use super::prerequisites::python_executable;
 use super::process::{Output, ProcessContext, cancelled};
 #[derive(Clone)]
 /// Validated software artifact with immutable transfer bytes and optional retained native authority.
@@ -147,6 +147,31 @@ fn run_validation_tool(
     })
 }
 
+/// Return the byte-verified picotool in `repo`, retaining the file and ancestor handles before any execution.
+///
+/// A wrong file fails before dispatch. See
+/// [`changed_converter_cannot_run`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/artifacts.rs).
+///
+/// # Errors
+/// Reject missing, linked, oversized, unreadable or changed converter bytes.
+pub(super) fn pinned_converter(repo: &Path) -> Result<Converter, String> {
+    let path = repo.join("target/configurator-tools/bin/picotool.exe");
+    let parents = ancestors(from_ref(&path))
+        .map_err(|error| format!("Run Studio.ps1 -Setup to install picotool 2.3.1 ({error})"))?;
+    let file =
+        read_file(&path).map_err(|error| format!("Run Studio.ps1 -Setup to install picotool 2.3.1 ({error})"))?;
+    let hash = digest(&read_bounded(&file, 16 * 1024 * 1024, "Converter byte bound")?);
+    if hash != PICOTOOL_SHA256 {
+        return Err("Run Studio.ps1 -Setup to restore the pinned picotool 2.3.1 executable".into());
+    }
+    Ok(Converter {
+        path,
+        _file: file,
+        _parents: parents,
+        hash,
+    })
+}
+
 /// Returns the canonical picotool 2.3.1 converter under `repo`, retaining executable/ancestor locks.
 ///
 /// `process` supervises version/help probes. Missing executable, lock/read failure, wrong version,
@@ -161,27 +186,16 @@ pub(super) fn converter(
     process: &mut ProcessContext,
     repo: &Path,
 ) -> Result<Converter, String> {
-    let path = repo
-        .join("target/configurator-tools/bin/picotool.exe")
-        .canonicalize()
-        .map_err(|error| format!("Run Studio.ps1 -Setup to install picotool2.3.1: {error}"))?;
-    let parents = ancestors(from_ref(&path))?;
-    let file = read_file(&path)?;
-    let hash = digest(&read_bounded(&file, 64 * 1024 * 1024, "Artifact byte bound")?);
-    let output = process.run(&path, &["version", "-s"], repo)?;
+    let pinned = pinned_converter(repo)?;
+    let output = process.run(pinned.path(), &["version", "-s"], repo)?;
     if output.code != Some(0_i32) || output.stdout.trim() != "2.3.1" {
         return Err("Exact picotool2.3.1 converter required; run Studio.ps1 -Setup".into());
     }
-    let help = process.run(&path, &["help", "uf2", "convert"], repo)?;
+    let help = process.run(pinned.path(), &["help", "uf2", "convert"], repo)?;
     if help.code != Some(0_i32) || !help.stdout.contains("--family") || !help.stdout.contains("--platform") {
         return Err("Pinned converter capabilities unavailable".into());
     }
-    Ok(Converter {
-        path,
-        _file: file,
-        _parents: parents,
-        hash,
-    })
+    Ok(pinned)
 }
 /// Converts and validates the completed capture owned by `frozen` against accepted `input` for `session`.
 ///
@@ -245,21 +259,23 @@ pub(super) fn admit(
     }
     let held_output = read_file(&uf2)?;
     let image = read_bounded(&held_output, MAX_UF2_BYTES, "Artifact byte bound")?;
-    let python = python_executable().ok_or("Python executable unavailable")?;
-    let script = frozen
-        .source_root()
-        .join("firmware/scripts/validate_capture_artifact.py");
     let inputs = frozen.attempt_root().join("input");
     let validation_args = [
-        "-I",
-        script.to_str().ok_or("Invalid validator path")?,
+        "artifact",
         capture.to_str().ok_or("Invalid capture path")?,
         inputs.to_str().ok_or("Invalid inputs path")?,
         uf2.to_str().ok_or("Invalid UF2 path")?,
     ];
-    // The script uses only its frozen sibling authorities, never current-checkout fallback.
+    // Both invocations use the same held binary, matched to the immutable source tree at snapshot time.
     sink(true, "Running frozen artifact validator");
-    let output = run_validation_tool(process, &python, &validation_args, frozen.source_root(), true, sink)?;
+    let output = run_validation_tool(
+        process,
+        frozen.runner(),
+        &validation_args,
+        frozen.source_root(),
+        true,
+        sink,
+    )?;
     if output.code != Some(0_i32) {
         return Err("Artifact validation failed; no artifact published".into());
     }
@@ -387,7 +403,7 @@ fn ranges(report: &Value) -> Result<Vec<(u32, u32)>, String> {
     Ok(verified)
 }
 
-/// The frozen Python authority revalidates every image field; this boundary rejects
+/// The retained Rust validator rechecks every image field. This boundary rejects
 /// legacy or experimental receipts before publishing a native artifact.
 ///
 /// Returns success only for `report` explicitly declaring schema 2 practical software admission with
@@ -580,27 +596,53 @@ mod qualification_tests {
 #[cfg(windows)]
 mod diagnostic_tests {
     //! Windows subprocess regression for public diagnostics and private machine reports.
-    use std::env::current_dir;
+    use std::env::{current_dir, temp_dir, var_os};
+    use std::fs;
+    use std::path::PathBuf;
 
-    use super::super::prerequisites::python_executable;
     use super::super::process::ProcessContext;
+    use super::super::{file_locks, random_hex};
     use crate::fixture_checks::{Checked as _, check, check_eq};
+
+    /// Altered converter bytes must fail locally before a version probe can run.
+    ///
+    /// # Errors
+    /// Return a fixture error, unexpected launch or wrong failure classification.
+    #[test]
+    fn changed_converter_cannot_run() -> Result<(), String> {
+        let repo = temp_dir().join(format!("studio-converter-{}", random_hex::<12>()?));
+        file_locks::create_exclusive(&repo).checked()?;
+        let bin = repo.join("target/configurator-tools/bin");
+        fs::create_dir_all(&bin).checked()?;
+        let file = bin.join("picotool.exe");
+        fs::write(&file, b"untrusted").checked()?;
+        let mut process = ProcessContext::default();
+        let error = super::converter(&mut process, &repo).err().checked()?;
+        check!(error.contains("restore the pinned picotool"));
+        check!(process.last_failure().is_none());
+        fs::remove_file(file).checked()?;
+        for directory in [bin, repo.join("target/configurator-tools"), repo.join("target"), repo] {
+            fs::remove_dir(directory).checked()?;
+        }
+        Ok(())
+    }
     #[test]
     /// Failed validators expose stderr while their report stdout stays available only in captured output.
     ///
     /// # Errors
     /// Return a process error or unexpected machine-output disclosure.
     fn failed_validator_streams_stderr_but_preserves_machine_stdout_privately() -> Result<(), String> {
-        let cmd = python_executable().checked()?;
+        let cmd = PathBuf::from(var_os("ComSpec").checked()?);
         let cwd = current_dir().checked()?;
         let mut observed = Vec::new();
         let output = super::run_validation_tool(
             &mut ProcessContext::default(),
             &cmd,
             &[
-                "-I",
-                "-c",
-                "import sys; print('machine-report'); print('validator-failure',file=sys.stderr); sys.exit(9)",
+                "/d",
+                "/q",
+                "/c",
+                "echo machine-report&echo validator-failure 1>&2&exit 9",
             ],
             &cwd,
             true,

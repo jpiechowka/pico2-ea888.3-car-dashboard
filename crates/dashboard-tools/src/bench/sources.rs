@@ -12,7 +12,7 @@ use super::{BENCH, BUILD, NATIVE, read, relative};
 ///
 /// # Errors
 /// Reject noncanonical or nonportable paths without disclosing their contents.
-pub(super) fn key(
+pub(crate) fn key(
     root: &Path,
     path: &Path,
 ) -> Result<String, String> {
@@ -30,7 +30,7 @@ pub(super) fn key(
 ///
 /// # Errors
 /// Reject unreadable or linked directories, excessive fanout or failed directory enumeration.
-fn entries(path: &Path) -> Result<Vec<PathBuf>, String> {
+pub(crate) fn entries(path: &Path) -> Result<Vec<PathBuf>, String> {
     let meta = path
         .symlink_metadata()
         .map_err(|error| format!("benchmark directory: {error}"))?;
@@ -182,6 +182,20 @@ pub(super) fn snapshot(root: &Path) -> Result<BTreeMap<String, Vec<u8>>, String>
     }
     if paths.len() > ENTRY_LIMIT || once(BENCH).chain(BUILD).chain(NATIVE).any(|name| !paths.contains(name)) {
         return Err("incomplete or excessive benchmark input set".into());
+    }
+    load(root, paths)
+}
+
+/// Return the exact source bytes for the checked relative `paths` below `root`.
+///
+/// # Errors
+/// Return size, I/O and identity failures.
+pub(crate) fn load(
+    root: &Path,
+    paths: BTreeSet<String>,
+) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    if paths.is_empty() || paths.len() > ENTRY_LIMIT {
+        return Err("invalid snapshot extent".into());
     }
     let mut sources = BTreeMap::new();
     let mut total = 0_u64;

@@ -3,14 +3,14 @@ use core::iter::once;
 use core::time::Duration;
 use std::env;
 use std::ffi::OsStr;
-use std::fs::File;
-use std::io::Write as _;
+use std::fs::{DirBuilder, File};
+use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use dashboard_runner::{Options, run_stream};
 
-use crate::{event, files, sha};
+use crate::{bench, event, files, sha};
 
 /// Explicit Cortex-M33 options shared by the device crates. Binary-only inlining is a separate argument.
 pub(crate) const ARM_FLAGS: [&str; 10] = [
@@ -27,7 +27,7 @@ pub(crate) const ARM_FLAGS: [&str; 10] = [
 ];
 
 /// Exact Windows x64 2.3.1 binary extracted by Studio from its pinned official archive.
-pub(crate) const CONVERTER_SHA256: &str = "7c1bf5b49b3b1c3b8094ca300c9aac45d15d205adbc54fcc6d6d209f6f69e60d";
+pub(crate) use dashboard_config_tools::PICOTOOL_SHA256 as CONVERTER_SHA256;
 
 /// Environment families owned by the build, compared without ASCII case distinctions.
 const OWNED: [&str; 11] = [
@@ -268,6 +268,54 @@ pub(crate) fn convert(
         return Err("converter produced no regular UF2 file".into());
     }
     Ok(())
+}
+
+/// Return whether `path` names a plain directory without a symbolic link or Windows reparse point.
+///
+/// # Errors
+/// Return unavailable metadata instead of treating access errors as missing directories.
+pub(crate) fn ordinary_directory(path: &Path) -> Result<bool, String> {
+    let metadata = path.symlink_metadata().map_err(|error| error.to_string())?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        if metadata.file_attributes() & 0x0400 != 0 {
+            return Ok(false);
+        }
+    }
+    Ok(metadata.is_dir())
+}
+
+/// Reserve one new directory named `name` in `family` below `firmware`. Return its path and retain failed attempts.
+///
+/// # Errors
+/// Reject unsafe components, links, non-directories, existing attempts, and I/O failures.
+pub(crate) fn reserve(
+    firmware: &Path,
+    name: &str,
+    family: &str,
+) -> Result<PathBuf, String> {
+    bench::simple(name)?;
+    if !matches!(family, "ble-probe-captures" | "bench-captures") || !ordinary_directory(firmware)? {
+        return Err("invalid attempt name or firmware root".into());
+    }
+    let mut parent = firmware.to_owned();
+    for component in ["target", family] {
+        parent.push(component);
+        if let Err(error) = DirBuilder::new().create(&parent)
+            && error.kind() != ErrorKind::AlreadyExists
+        {
+            return Err(format!("capture output directory: {error}"));
+        }
+        if !ordinary_directory(&parent)? {
+            return Err("capture output parent must be an ordinary directory".into());
+        }
+    }
+    let attempt = parent.join(name);
+    DirBuilder::new()
+        .create(&attempt)
+        .map_err(|error| format!("new capture attempt {name}: {error}"))?;
+    Ok(attempt)
 }
 
 #[cfg(test)]

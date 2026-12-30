@@ -29,7 +29,7 @@ fn program(
 ///
 /// # Errors
 /// Reject missing or duplicate boundary symbols, conflicting physical mappings, erases or pages.
-pub(super) fn reservation(
+pub(crate) fn reservation(
     elf: &Elf,
     map: &ProgramMap,
 ) -> Result<Value, String> {
@@ -113,7 +113,7 @@ fn marker<const N: usize>(
 ///
 /// # Errors
 /// Never substitute a filename for a missing or conflicting policy marker.
-pub(super) fn tool(
+pub(crate) fn tool(
     elf: &Elf,
     expected: Option<&str>,
 ) -> Result<&'static str, String> {

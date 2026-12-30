@@ -8,8 +8,8 @@ adapter, invent a decoder, or bypass ECU capability discovery.
 
 The [Rust field migration](configuration-format.md#rust-construction-and-wire-compatibility)
 preserves JSON flags and CLI values. The generated Rust clock file now groups
-frequency digits in threes. The capture verifier accepts the matching plain
-legacy or grouped format only, and still checks the exact generated file hash.
+frequency digits in threes. Fresh captures regenerate and compare the complete clock source and metadata,
+including the grouped frequencies, and check both hashes.
 A recipe must keep its own original source identity when replayed.
 
 Setup result admission checks the plan before comparing outcomes. A cold plan
@@ -81,6 +81,7 @@ validates; it does not flash a device. Re-export after changing the toolchain.
 
 ## Reproducible PowerShell workflow
 
+Run [Setup](setup-tools.md) once and repeat after any host tool change.
 The wrapper's `-Config` parameter takes dashboard-only `.eav`. Use the exported
 build recipe or Studio's native build for a complete project with custom startup.
 
@@ -99,7 +100,7 @@ compilation. This is change detection, not an isolated source-tree build; avoid
 concurrent source edits. It also runs the
 linked RAM, cumulative stack-frame, flash helper and corrupted-artifact checks.
 
-If [linked input validation](../../firmware/scripts/check_program_image.py)
+If [linked input validation](../../crates/dashboard-tools/src/image/linked.rs)
 fails, match the section in the error to the build input.
 
 | Section | Check against the same accepted project |
@@ -144,9 +145,8 @@ Capture adds `build-options.json`, `clock_profile.rs`, `clock_profile.json` and
 Cargo message evidence. It matches the firmware package's generated output to
 the exact requested/resolved clocks, actual optimization, complete features and
 source/config/compiler identity; absent or mismatched generation fails admission.
-The original `capture_target_bench.py --features ...` route remains available;
-experimental/custom selections there require the explicit local `--expert`
-switch. `target-bench` is a separate finite capture mode, outside ordinary
+From the repository root, use [`dashboard-tools dashboard-build NAME --features ...`](../validation/host-tools.md#dashboard-build).
+Experimental or custom clocks require the explicit local `--expert` switch. `target-bench` is a separate finite capture mode, outside ordinary
 BuildOptions. Ambient custom-clock and compiler/profile overrides are rejected.
 Raw requests omitting demo, ble-obd and longan-rx12 retain the old unavailable
 acquisition path, recorded as `legacy_unavailable_backend=true`; the capture
@@ -330,10 +330,9 @@ into `target/studio-helper/debug`, and fetches the editor's locked dependencies.
 Setup may download and compile. It also verifies and installs Binaryen 134.a and
 official USB-enabled picotool 2.3.1 under `target/configurator-tools/bin` from
 pinned release archives. It ends with Check; exit 4 means a listed manual
-prerequisite remains. Python 3.11+ must be on PATH before Setup; it supervises
-tool processes. Python and Visual Studio Build Tools/Windows SDK require manual
-installation. The legacy tracked `firmware/tools/picotool.exe` is
-unchanged; the native helper uses the ignored tool directory. See
+prerequisite remains. Install Visual Studio Build Tools and Windows SDK
+manually. The helper uses the ignored local tool directory. Setup builds
+`dashboard-tools` there and checks a source and executable receipt. See
 [explicit tool setup](setup-tools.md) for release hashes and installation checks.
 
 Existing `Studio.ps1` (build) and `Studio.ps1 -Serve -Port 8080` remain the static
@@ -362,10 +361,10 @@ Wasm pipeline validation and device access are explicitly `not_checked`.
 This command checks prerequisites only; the separate `serve` command provides
 the HTTP/build/flash adapters.
 
-The native check, build and artifact validator share Python executable selection:
-absolute PATH entries only, preferring `python.exe`, with `python3.exe` as a
-fallback. The PowerShell Setup and build wrappers require the `python` command
-described above.
+The prerequisite checker and both build consumers verify the pinned local
+`dashboard-tools.exe` before launch. The helper holds the runner and receipt
+through the frozen project lease. The older Python identifiers in the
+version-1 transcript schema remain wire compatibility data only.
 
 Native checks require Windows 10/11 x64. Each fixed probe is assigned to a
 non-inheritable Windows Job Object at process creation, with no breakaway flag,
@@ -465,11 +464,10 @@ See the [build screenshots](visual-guide.md#build-and-flash) for the accepted
 snapshot, matching download, stale options and storage protection.
 
 **Windows path limit.** A passing prerequisites check cannot guarantee an
-MSVC build. The [build directory check](../../firmware/scripts/capture_target_bench.py)
+MSVC build. The [build directory check](../../crates/dashboard-tools/src/dashboard/inputs.rs)
 reserves 145 UTF-16 code units for Cargo and MSVC suffixes. Each absolute
-attempt scratch path, including `b/f`, `b/h` or `b/n`, must be shorter than
-115 units before that allowance. If the log reports `native build path too long
-for MSVC`, put the checkout in a shorter directory and start a fresh build.
+firmware scratch path, including `b/f`, must be shorter than
+115 units before that allowance. If the log reports `MSVC target path too long`, put the checkout in a shorter directory and start a fresh build.
 The same input failed with 123 units and passed with 113 during the December
 Studio check. This guard concerns host paths only.
 
@@ -488,13 +486,13 @@ digest, codec and options independently. Browser-supplied paths or commands are
 not accepted. The shared job/event/cancel routes apply.
 
 The native job copies bounded repository sources and EAV/EASP/EASA/project/options
-into a fresh attempt, records hashes and runs the existing capture script from
-that source copy. Source and accepted input hashes are checked before and after
+into a fresh attempt, records hashes and runs the verified Rust `dashboard-build` command
+from that source copy. Source and accepted input hashes are checked before and after
 capture. This is an exact-byte snapshot with change detection, not a guarantee
 against a malicious process running as the same Windows user. Capture uses the
 owned Job process supervisor, a 30-minute deadline, 8 MiB per output stream and
 offline Cargo resolution. It performs the practical image checks when the
-user explicitly requests a build; implementation tests do not run that pipeline.
+user explicitly requests a build. Offline validation uses separate fixtures.
 
 After capture, Validation checks the final linked EAV/EASP/EASA arrays, practical
 image evidence and ELF program/boot metadata. The exact

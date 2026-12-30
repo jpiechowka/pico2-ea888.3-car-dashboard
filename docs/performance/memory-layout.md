@@ -26,11 +26,16 @@ tracing, traced wired, traced BLE and traced BLE benchmark. The Windows
 traced BLE and traced BLE benchmark respectively. Require its exact crate
 and iterator. The [hosted BLE 280/70 link](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/actions/runs/52653840699/job/162945350950)
 retains the first three formatters in pico2 and the unit copy in
-dashboard-core (`pppc`). That additional layout requires traced ordinary BLE.
+dashboard-core (`pppc`). This placement is also present in the frozen Windows
+stock Demo build `23ede85215ca44d22b2f54fd0c0ed3f9418135867b8545db48d2b28b56188b0e`.
+For `pppc`, require frame tracing without benchmark mode on local or BLE.
+The four normalized bodies, literal destinations and callee frames matched the
+reviewed formatter set. Boot, drawing, construction and runtime charged 6,112,
+27,648, 19,176 and 11,416 bytes respectively on that specific Demo image.
 Every added layout must pass all the checks for its recipe,
 including the matching publisher and linked call boundaries.
 
-The [checker](../../firmware/scripts/check_stack_budget.py) verifies the four
+The [checker](../../crates/dashboard-tools/src/dashboard_stack/formatters.rs) verifies the four
 bodies against reviewed SHA-256 values after decoding relocation fields.
 It checks MOVW/MOVT destinations against the referenced format strings and
 digit tables in mapped read-only flash. Calls and tails must reach unique

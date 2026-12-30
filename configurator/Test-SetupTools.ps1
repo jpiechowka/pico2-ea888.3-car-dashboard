@@ -134,7 +134,7 @@ try {
     Invoke-StudioSetupProcess $testRoot @($env:ComSpec,'/d','/q','/c','exit 4') -AllowFailure
     if ($LASTEXITCODE -ne 4) { throw 'Setup changed prerequisite checker exit status' }
     $global:LASTEXITCODE = 0
-    foreach ($name in 'Cargo.lock','crates/dashboard-runner/src/lib.rs','target/configurator-tools/bin/dashboard-tools.exe','target/configurator-tools/bin/dashboard-tools.sha256') {
+    foreach ($name in 'Cargo.lock','crates/dashboard-runner/src/lib.rs','crates/dashboard-config/tests/fixtures/v1-default.eav','target/configurator-tools/bin/dashboard-tools.exe','target/configurator-tools/bin/dashboard-tools.sha256') {
         $candidate = Join-Path $testRoot $name
         $previous = [IO.File]::ReadAllBytes($candidate)
         try {

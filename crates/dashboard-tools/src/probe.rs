@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::image::{Elf, ProgramMap, check_flash_lockout, geometry, inspect_program, read_uf2, verify_uf2};
 use crate::{event, evidence, files, sha};
 pub mod build;
-mod layout;
+pub mod layout;
 mod source;
 mod stack;
 #[cfg(test)]
@@ -28,7 +28,7 @@ const USAGE: &str = "probe-image ELF (--elf-only [--expected-tool TOOL] | UF2 MA
 ///
 /// # Errors
 /// Reject malformed program layout, incorrect policy markers, stack or flash helper evidence.
-fn inspect(
+pub(crate) fn inspect(
     elf: &Elf,
     expected: (Option<&str>, Option<&str>),
 ) -> Result<(ProgramMap, Value), String> {

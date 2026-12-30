@@ -17,21 +17,12 @@ function Get-StudioSourceIdentity {
     Assert-StudioOrdinaryPath $crates
     $pending = [Collections.Generic.Queue[string]]::new()
     $entries = 0
-    foreach ($package in [IO.Directory]::EnumerateDirectories($crates)) {
-        if (++$entries -gt 4096) { throw 'Studio package inventory exceeds 4096 entries.' }
-        Assert-StudioOrdinaryPath $package
-        foreach ($name in 'Cargo.toml','build.rs') {
-            $inputPath = Join-Path $package $name
-            if ($name -eq 'Cargo.toml' -or [IO.File]::Exists($inputPath)) {
-                $paths.Add([IO.Path]::GetRelativePath($Repository, $inputPath).Replace('\','/'))
-            }
-        }
-        $pending.Enqueue((Join-Path $package 'src'))
-    }
+    $pending.Enqueue($crates)
     while ($pending.Count -gt 0) {
         $folder = $pending.Dequeue()
         Assert-StudioOrdinaryPath $folder
         foreach ($path in [IO.Directory]::EnumerateFileSystemEntries($folder)) {
+            if ([IO.Path]::GetFileName($path) -cin @('target','.git','__pycache__')) { continue }
             if (++$entries -gt 4096) { throw 'Studio source inventory exceeds 4096 entries.' }
             Assert-StudioOrdinaryPath $path
             if ([IO.Directory]::Exists($path)) { $pending.Enqueue($path) }

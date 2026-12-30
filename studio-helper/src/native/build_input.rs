@@ -14,7 +14,7 @@ use alloc::collections::BTreeMap;
 use core::fmt;
 use core::str::from_utf8;
 use std::fs::{self, OpenOptions};
-use std::io::Write as _;
+use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 
 use dashboard_config::MAX_FILE_BYTES;
@@ -37,7 +37,7 @@ use serde_json::{json, to_vec, to_vec_pretty};
 use sha2::{Digest as _, Sha256 as Hasher};
 
 use super::file_locks;
-use super::prerequisites::python_executable;
+use super::prerequisites::runner;
 use super::process::{Output, ProcessContext};
 /// Maximum aggregate bytes in one admitted repository source snapshot.
 const MAX_SOURCE_BYTES: usize = 128 * 1024 * 1024;
@@ -286,6 +286,8 @@ pub struct FrozenInput {
     attempt: PathBuf,
     /// Isolated source checkout beneath the attempt.
     source: PathBuf,
+    /// Installed command held against replacement after checking its receipt against this frozen checkout.
+    runner: PathBuf,
     /// Ordered relative source path to SHA-256 inventory.
     files: BTreeMap<String, String>,
     /// Relative frozen input paths and expected SHA-256 values.
@@ -323,6 +325,12 @@ impl FrozenInput {
     #[inline]
     #[must_use = "use the frozen source location"]
     pub fn source_root(&self) -> &Path { &self.source }
+
+    /// Return the executable pinned to the frozen source, independent of later PATH and live source changes.
+    ///
+    /// Its executable and receipt deny replacement until this reservation is released. See
+    /// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_input.rs).
+    pub(super) fn runner(&self) -> &Path { &self.runner }
 
     /// Returns the generated attempt root owning frozen inputs, scratch and retained evidence.
     ///
@@ -489,6 +497,7 @@ fn inventory(root: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let mut files = BTreeMap::new();
     let mut total = 0;
     for relative in [
+        ".cargo/config.toml",
         "Cargo.toml",
         "Cargo.lock",
         "rust-toolchain.toml",
@@ -496,6 +505,9 @@ fn inventory(root: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
         "firmware/Cargo.lock",
         "firmware/rust-toolchain.toml",
         "firmware/.cargo/config.toml",
+        "host/Cargo.toml",
+        "host/Cargo.lock",
+        "host/rust-toolchain.toml",
     ] {
         add_file(root, &root.join(relative), &mut files, &mut total)?;
     }
@@ -507,8 +519,18 @@ fn inventory(root: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
         "firmware/vendor",
         "firmware/scripts",
         "host/scripts",
+        "host/src",
+        "host/benches",
+        "host/tests",
+        "host/examples",
     ] {
         tree(root, &root.join(relative), &mut files, &mut total)?;
+    }
+    let host_config = root.join("host/.cargo");
+    match host_config.symlink_metadata() {
+        Ok(_) => tree(root, &host_config, &mut files, &mut total)?,
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error.to_string()),
     }
     Ok(files)
 }
@@ -600,10 +622,12 @@ pub(super) fn freeze_at(
     for path in paths {
         locks.push(file_locks::read_file(&path)?);
     }
+    let runner = runner::bind(&canonical, &source, &mut locks)?;
     let result = FrozenInput {
         _locks: locks,
         attempt: attempt.to_path_buf(),
         source,
+        runner,
         files,
         inputs,
         source_digest,
@@ -891,7 +915,7 @@ impl UploadedProject {
     }
 }
 
-/// Runs the fixed frozen capture script for `frozen` using owned `process`, delivering sanitized output through `sink`.
+/// Run the retained Rust build command in `frozen` using owned `process`, delivering sanitized output through `sink`.
 ///
 /// Returns child output for any exit after before/after source/input verification; caller checks exit and independently
 /// admits artifacts. Creates one attempt-local short scratch directory; source, path, tool, process and verification
@@ -909,21 +933,37 @@ pub(super) fn capture(
     sink: &mut dyn FnMut(bool, &str),
 ) -> Result<Output, String> {
     frozen.verify()?;
-    let python = python_executable().ok_or("Python executable unavailable")?;
     // A fixed sibling keeps MSVC outputs below MAX_PATH without a shared cache.
     let scratch = frozen.attempt.join("b");
     file_locks::create_exclusive(&scratch).map_err(|error| format!("Reserve native build scratch: {error}"))?;
     let _scratch_locks = file_locks::ancestors(&[scratch.join("owned")])?;
-    let input = frozen.attempt.join("input");
+    let args = build_arguments(&frozen.attempt.join("input"))?;
+    let output = process.capture(
+        frozen.runner(),
+        &args.iter().map(String::as_str).collect::<Vec<_>>(),
+        &frozen.source,
+        false,
+        sink,
+    )?;
+    frozen.verify()?;
+    Ok(output)
+}
+
+/// Return fixed native build arguments from the held `input` directory. Only nonempty artwork gets a path.
+///
+/// The profile and dashboard file are required even when the asset is empty. See
+/// [`native_build_uses_only_frozen_input_paths`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_input.rs).
+///
+/// # Errors
+/// Reject missing or unreadable options, non-Unicode paths and unavailable asset lengths.
+fn build_arguments(input: &Path) -> Result<Vec<String>, String> {
     let options = String::from_utf8(read_bounded(&input.join("options.json"))?)
         .map_err(|error| format!("Invalid options encoding: {error}"))?;
-    let script = frozen.source.join("firmware/scripts/capture_target_bench.py");
     let config = input.join("dashboard.eav");
     let profile = input.join("startup.easp");
     let asset = input.join("startup.easa");
     let mut args = vec![
-        "-I".to_owned(),
-        script.to_str().ok_or("Non-UTF8 source path")?.to_owned(),
+        "dashboard-build".to_owned(),
         "native".into(),
         "--firmware".into(),
         "--native-scratch".into(),
@@ -940,15 +980,7 @@ pub(super) fn capture(
             asset.to_str().ok_or("Non-UTF8 input path")?.into(),
         ]);
     }
-    let output = process.capture(
-        &python,
-        &args.iter().map(String::as_str).collect::<Vec<_>>(),
-        &frozen.source,
-        false,
-        sink,
-    )?;
-    frozen.verify()?;
-    Ok(output)
+    Ok(args)
 }
 
 /// Return the protocol digest of `bytes`, including the canonical empty input digest.
@@ -987,12 +1019,63 @@ mod tests {
     use serde_json::{Value, from_slice, json};
 
     use super::super::build_storage::{list, reserve};
+    use super::super::prerequisites::runner;
     use super::file_locks::create_exclusive;
-    use super::{AcceptedInput, FrozenInput, ProcessContext, UploadedProject, capture, digest, freeze_at};
+    use super::{
+        AcceptedInput,
+        FrozenInput,
+        ProcessContext,
+        UploadedProject,
+        build_arguments,
+        capture,
+        digest,
+        freeze_at,
+    };
     use crate::fixture_checks::{Checked as _, check, check_eq};
 
     // Execute the same observer shown in the public docs with real, privately held inputs.
     include!("frozen_observation.rs");
+
+    /// Validate argument boundaries, including spaces, preserved options and the optional artwork pair.
+    ///
+    /// # Errors
+    /// Return missing inputs, wrong command shape, silent omission or malformed options acceptance.
+    #[test]
+    fn native_build_uses_only_frozen_input_paths() -> Result<(), String> {
+        use crate::native::random_hex;
+        let input = temp_dir().join(format!("studio native {}", random_hex::<12>()?));
+        create_exclusive(&input).checked()?;
+        let options = input.join("options.json");
+        let asset = input.join("startup.easa");
+        let json = r#"{"example":"one argument"}"#;
+        fs::write(&options, json).checked()?;
+        check!(build_arguments(&input).is_err());
+        fs::write(&asset, []).checked()?;
+        let mut expected = [
+            "dashboard-build",
+            "native",
+            "--firmware",
+            "--native-scratch",
+            "--options-json",
+            json,
+            "--dashboard-config",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        expected.push(input.join("dashboard.eav").to_str().checked()?.to_owned());
+        expected.push("--startup-profile".into());
+        expected.push(input.join("startup.easp").to_str().checked()?.to_owned());
+        check_eq!(build_arguments(&input)?, expected);
+        fs::write(&asset, b"artwork").checked()?;
+        expected.push("--startup-asset".into());
+        expected.push(asset.to_str().checked()?.to_owned());
+        check_eq!(build_arguments(&input)?, expected);
+        fs::write(&options, [0xFF_u8]).checked()?;
+        check!(build_arguments(&input).is_err());
+        fs::remove_file(asset).checked()?;
+        fs::remove_file(options).checked()?;
+        fs::remove_dir(input).checked()
+    }
 
     /// Even an internal change to the response must never rebind the admitted bytes.
     ///
@@ -1112,10 +1195,12 @@ mod tests {
         ));
         create_exclusive(&repo).checked()?;
         write_workspace(&repo)?;
+        let installed = runner::fixture(&repo)?;
         let mut reservation = reserve(&repo).checked()?;
         let input = AcceptedInput::from_request(&request()?).checked()?;
         check_eq!(inspect_snapshot(None), None);
         let frozen = freeze_at(&repo, &input, reservation.path()).checked()?;
+        verify_runner_locks(&frozen, &installed)?;
         check_eq!(inspect_snapshot(Some(&frozen)), Some(Ok(())));
         check_eq!(
             format!("{frozen:?}"),
@@ -1144,7 +1229,16 @@ mod tests {
             .and_then(|package| package.get("id"))
             .checked()?;
         check_eq!(report.get("workspace_default_members"), Some(&json!([dashboard_id])));
-        for name in ["firmware/ble-probe/Cargo.toml", "firmware/ble-probe/src/main.rs"] {
+        for name in [
+            ".cargo/config.toml",
+            "firmware/ble-probe/Cargo.toml",
+            "firmware/ble-probe/src/main.rs",
+            "host/.cargo/config.toml",
+            "host/benches/performance.rs",
+            "host/src/lib.rs",
+            "host/tests/inputs.rs",
+            "host/examples/report.rs",
+        ] {
             check!(frozen.files.contains_key(name), "{name}");
             check!(fs::write(frozen.source_root().join(name), b"mutated member").is_err());
         }
@@ -1158,7 +1252,7 @@ mod tests {
             check_eq!(frozen.files.get(name), Some(&digest(b"source")), "{name}");
             check!(fs::write(frozen.source_root().join(name), b"mutated vendor input").is_err());
         }
-        fs::write(repo.join("crates/example/lib.rs"), b"changed live source").checked()?;
+        fs::write(repo.join("crates/example/src/lib.rs"), b"changed live source").checked()?;
         check!(frozen.verify().is_ok());
         check!(
             fs::write(
@@ -1178,16 +1272,39 @@ mod tests {
         );
         verify_source_binding(&frozen)?;
         super::super::artifacts::check_fixture_lease(frozen, &input)?;
+        fs::write(&installed, b"changed executable").checked()?;
         reservation.close(false, Some("Snapshot fixture completed")).checked()?;
         let records = list(&repo, &BTreeSet::new()).checked()?;
         check_eq!(records.attempts.first().checked()?.state, BuildAttemptState::Failed);
         // Closure must release the active reservation for another explicit attempt.
         let mut next = reserve(&repo).checked()?;
+        let failure = freeze_at(&repo, &input, next.path()).err().checked()?;
+        check!(
+            failure.contains("Stale or changed dashboard-tools"),
+            "do not freeze a stale build tool"
+        );
         next.close(false, Some("Follow-up fixture completed")).checked()?;
         drop((next, reservation));
         // Fixture path was created above under the OS temporary directory.
         check!(repo.starts_with(temp_dir()));
         fs::remove_dir_all(repo).checked()?;
+        Ok(())
+    }
+
+    /// Verify that `frozen` holds the exact `installed` command and its receipt against replacement.
+    ///
+    /// # Errors
+    /// Return a path resolution error, missing lock or substituted tool.
+    fn verify_runner_locks(
+        frozen: &FrozenInput,
+        installed: &Path,
+    ) -> Result<(), String> {
+        check_eq!(frozen.runner(), installed.canonicalize().checked()?);
+        check!(fs::write(installed, b"tamper").is_err(), "command must stay held");
+        check!(
+            fs::write(installed.with_extension("sha256"), b"tamper").is_err(),
+            "receipt must stay held"
+        );
         Ok(())
     }
 
@@ -1230,6 +1347,7 @@ mod tests {
     /// Return the first failed fixture write or path construction.
     fn write_workspace(repo: &Path) -> Result<(), String> {
         for name in [
+            ".cargo/config.toml",
             "Cargo.toml",
             "Cargo.lock",
             "rust-toolchain.toml",
@@ -1237,7 +1355,8 @@ mod tests {
             "firmware/Cargo.lock",
             "firmware/rust-toolchain.toml",
             "firmware/.cargo/config.toml",
-            "crates/example/lib.rs",
+            "crates/example/Cargo.toml",
+            "crates/example/src/lib.rs",
             "firmware/pico2/src/main.rs",
             "firmware/ble-probe/src/main.rs",
             "firmware/vendor/embassy-rp/src/lib.rs",
@@ -1246,8 +1365,16 @@ mod tests {
             "firmware/vendor/cyw43-firmware/nested/radio.bin",
             "firmware/vendor/cyw43-provenance.json",
             "firmware/vendor/trouble-host-provenance.json",
-            "firmware/scripts/capture.py",
-            "host/scripts/environment.py",
+            "firmware/scripts/Build-Dashboard.ps1",
+            "host/scripts/README.md",
+            "host/Cargo.toml",
+            "host/Cargo.lock",
+            "host/rust-toolchain.toml",
+            "host/.cargo/config.toml",
+            "host/benches/performance.rs",
+            "host/src/lib.rs",
+            "host/tests/inputs.rs",
+            "host/examples/report.rs",
         ] {
             let path = repo.join(name);
             fs::create_dir_all(path.parent().checked()?).checked()?;
@@ -1271,6 +1398,7 @@ mod tests {
             fs::write(repo.join(name), include_str!("../../../rust-toolchain.toml")).checked()?;
         }
         fs::write(repo.join("firmware/.cargo/config.toml"), "").checked()?;
+        fs::write(repo.join(".cargo/config.toml"), "").checked()?;
         fs::write(repo.join("firmware/Cargo.lock"), "version = 4\n").checked()?;
 
         Ok(())

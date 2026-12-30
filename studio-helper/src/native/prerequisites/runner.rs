@@ -53,7 +53,7 @@ fn digest(
     }
 }
 
-/// Return the regular input paths under `repo`, including every package's sources and build scripts.
+/// Return every crate input path under `repo`, including non-Rust build inputs and fixtures.
 ///
 /// An added source changes the generated list even when the receipt is untouched. See [`receipt_rejects_source_or_binary_drift`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/prerequisites/runner.rs).
 ///
@@ -63,33 +63,22 @@ fn inputs(repo: &Path) -> Result<Vec<PathBuf>, String> {
     let mut paths: Vec<_> = [".cargo/config.toml", "Cargo.lock", "Cargo.toml", "rust-toolchain.toml"]
         .map(|name| repo.join(name))
         .into();
-    let crates = repo.join("crates");
-    let mut pending = vec![crates.clone()];
+    let mut pending = vec![repo.join("crates")];
     let mut count = 0_usize;
     while let Some(folder) = pending.pop() {
         let _owned = file_locks::ancestors(&[folder.join("sentinel")])?;
         for entry in fs::read_dir(&folder).map_err(|error| error.to_string())? {
+            let item = entry.map_err(|error| error.to_string())?;
+            if matches!(item.file_name().to_str(), Some("target" | ".git" | "__pycache__")) {
+                continue;
+            }
             count = count.saturating_add(1);
             if count > MAX_ENTRIES || process::cancelled() {
                 return Err("Studio source enumeration cancelled or over budget".into());
             }
-            let item = entry.map_err(|error| error.to_string())?;
             let path = item.path();
             let metadata = fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
-            if folder == crates {
-                if metadata.is_file() {
-                    continue;
-                }
-                if !metadata.is_dir() {
-                    return Err("Invalid workspace package entry".into());
-                }
-                paths.push(path.join("Cargo.toml"));
-                let build = path.join("build.rs");
-                if build.try_exists().map_err(|error| error.to_string())? {
-                    paths.push(build);
-                }
-                pending.push(path.join("src"));
-            } else if metadata.is_dir() {
+            if metadata.is_dir() {
                 pending.push(path);
             } else if metadata.is_file() {
                 paths.push(path);
@@ -134,7 +123,7 @@ fn source_identity(repo: &Path) -> Result<String, String> {
     Ok(hex_bytes(&manifest.finalize()))
 }
 
-/// Return a retained read handle for `path` after comparing its receipt to `repo` and the executable bytes.
+/// Return retained executable and receipt handles for `path` after checking `repo` and the executable bytes.
 ///
 /// The caller pins ancestor directories across this check and the probe. See [`receipt_rejects_source_or_binary_drift`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/prerequisites/runner.rs).
 ///
@@ -143,7 +132,7 @@ fn source_identity(repo: &Path) -> Result<String, String> {
 fn verified(
     repo: &Path,
     path: &Path,
-) -> Result<File, String> {
+) -> Result<[File; 2], String> {
     let mut runner = file_locks::read_file(path)?;
     let (binary, length) = digest(&mut runner, TOOL_LIMIT)?;
     if length == 0 {
@@ -156,7 +145,50 @@ fn verified(
     if actual != expected.as_bytes() {
         return Err("Stale or changed dashboard-tools".into());
     }
-    Ok(runner)
+    Ok([runner, record])
+}
+
+/// Pin the installed executable under `repo` and match its receipt against `frozen` sources.
+///
+/// Return the executable path and extend `locks` with its file, receipt and ancestor handles through admission.
+/// See [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_input.rs).
+///
+/// # Errors
+/// Reject missing, stale, oversized or relocated inputs before any build subprocess starts.
+pub(in crate::native) fn bind(
+    repo: &Path,
+    frozen: &Path,
+    locks: &mut Vec<File>,
+) -> Result<PathBuf, String> {
+    let path = repo.join("target/configurator-tools/bin/dashboard-tools.exe");
+    let parents = file_locks::ancestors(from_ref(&path))?;
+    let held = verified(frozen, &path)
+        .map_err(|error| format!("Run Studio.ps1 -Setup to refresh dashboard-tools ({error})"))?;
+    locks.extend(parents);
+    locks.extend(held);
+    Ok(path)
+}
+
+/// Write a non-executable installation fixture in `repo` and return its path for hold and drift checks.
+///
+/// # Errors
+/// Return fixture I/O and source identity failures without starting a subprocess.
+#[cfg(all(test, windows))]
+pub(in crate::native) fn fixture(repo: &Path) -> Result<PathBuf, String> {
+    use crate::native::build_input;
+    let bin = repo.join("target/configurator-tools/bin");
+    fs::create_dir_all(&bin).map_err(|error| error.to_string())?;
+    let program = bin.join("dashboard-tools.exe");
+    let bytes = b"immutable fixture, never executed";
+    let source = source_identity(repo)?;
+    let binary = build_input::digest(bytes);
+    fs::write(&program, bytes).map_err(|error| error.to_string())?;
+    fs::write(
+        program.with_extension("sha256"),
+        format!("dashboard-tools-v1\n{source}\n{binary}\n"),
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(program)
 }
 
 /// Append the required dashboard-tools row to `rows` for `repo`, using `process` only for a verified executable.
@@ -221,6 +253,8 @@ mod tests {
             "rust-toolchain.toml",
             "crates/tool/Cargo.toml",
             "crates/tool/build.rs",
+            "crates/tool/lookup.bin",
+            "crates/tool/src/palette.json",
             "crates/tool/src/main.rs",
         ]
         .map(|name| root.join(name));

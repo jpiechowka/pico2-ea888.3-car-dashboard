@@ -56,6 +56,42 @@ JSON null and reports sequence gaps separately. A malformed record produces
 a nonzero exit with a JSON report containing usable groups and errors. Keep
 the original capture for review. These are software timing observations.
 
+## Dashboard build
+
+Run the binary from the repository root. Build it first or use the pinned
+`target/configurator-tools/bin/dashboard-tools.exe` installed by Studio Setup.
+Start with a clean compiler environment, including no `CARGO_TARGET_DIR`,
+`CARGO_INCREMENTAL`, rustflags, DEFMT or clock overrides. Choose a new name
+for every attempt. These examples use PowerShell on Windows.
+
+```powershell
+cargo build --locked -p dashboard-tools
+$tools = './target/debug/dashboard-tools.exe'
+& $tools dashboard-build demo-01 --firmware --features demo,frame-trace,te-trace
+& $tools dashboard-build bench-01 --features target-bench,ble-obd,frame-trace,te-trace
+```
+
+With no feature argument the default is the traced BLE benchmark. Ordinary
+images require `--firmware`. The [PowerShell adapter](../../firmware/scripts/Build-Dashboard.ps1)
+defaults to Demo. It obtains a typed recipe from `dashboard-options` and passes
+`--options-json` instead of raw overrides. The parser rejects mixed forms.
+`--dashboard-config` takes binary EAV. Use an absolute path, as relative
+configuration paths resolve under `firmware/pico2`. Supply `--startup-profile`
+for an EASP file and optionally `--startup-asset` for its converted artwork.
+The private native scratch layout is reserved for the helper.
+
+The [builder](../../crates/dashboard-tools/src/dashboard.rs) saves exact
+[Cargo messages](https://doc.rust-lang.org/cargo/reference/external-tools.html),
+separate diagnostics, selected and normalized inputs, clocks, an ELF and
+source evidence in `firmware/target/bench-captures/NAME/`. Option and
+configuration normalization use shared Rust functions in process. Their
+manifest commands describe equivalent replays. The only image gate here is
+`practical`. A separate process checks the frozen files and the parent
+recomputes the result, tests lockout mutations, rereads the source ZIP and
+checks for drift before writing `manifest.json`. Partial directories survive
+failure. Keep the stderr record and private logs, then retry with a new name.
+The measured stack charges and archived sources cannot certify hardware.
+
 ## Program bytes
 
 ```text

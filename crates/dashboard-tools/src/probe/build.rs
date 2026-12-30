@@ -4,7 +4,7 @@ use core::sync::atomic::Ordering;
 use core::time::Duration;
 use std::env::current_dir;
 use std::ffi::OsString;
-use std::fs::{self, DirBuilder, File};
+use std::fs::{self, File};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -13,9 +13,9 @@ use dashboard_config_tools::clocks::{CUSTOM_KEYS, generate, selection};
 use serde_json::{Value, json};
 
 use super::{GATE, TARGET, TOOLS, full, source};
-use crate::build_tools::{self, ARM_FLAGS, CONVERTER_SHA256};
+use crate::build_tools::{self, ARM_FLAGS, CONVERTER_SHA256, ordinary_directory};
 use crate::image::{Elf, read_uf2};
-use crate::{event, evidence, files, sha};
+use crate::{bench, event, evidence, files, sha};
 
 #[cfg(test)]
 mod tests;
@@ -46,20 +46,7 @@ struct Request<'args> {
 }
 
 /// Return true for a portable attempt `name`, rejecting path traversal and Windows device names.
-fn valid_name(name: &str) -> bool {
-    let upper = name.to_ascii_uppercase();
-    let reserved = matches!(upper.as_str(), "CON" | "NUL" | "PRN" | "AUX")
-        || matches!(
-            upper.as_bytes(),
-            [b'C', b'O', b'M', b'1'..=b'9'] | [b'L', b'P', b'T', b'1'..=b'9']
-        );
-    !reserved
-        && name.len() <= 64
-        && name.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-}
+fn valid_name(name: &str) -> bool { name.len() <= 64 && bench::simple(name).is_ok() }
 
 /// Return a complete validated build request parsed from `args` before creating any files.
 ///
@@ -127,50 +114,18 @@ fn build_command(request: Request<'_>) -> Vec<String> {
     words
 }
 
-/// Return whether `path` names a plain directory without a symbolic link or Windows reparse point.
+/// Return the unique attempt directory under `firmware` for `name`.
 ///
 /// # Errors
-/// Return unavailable metadata instead of treating access errors as missing directories.
-fn ordinary_directory(path: &Path) -> Result<bool, String> {
-    let metadata = path.symlink_metadata().map_err(|error| error.to_string())?;
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt as _;
-        if metadata.file_attributes() & 0x0400 != 0 {
-            return Ok(false);
-        }
-    }
-    Ok(metadata.is_dir())
-}
-
-/// Reserve one new directory named `name` below `firmware`. Return its path and retain failed attempts.
-///
-/// # Errors
-/// Reject unsafe components, links, non-directories, existing attempts, and I/O failures.
+/// Reject nonportable or reused directory names and unsafe output parents.
 fn reserve(
     firmware: &Path,
     name: &str,
 ) -> Result<PathBuf, String> {
-    if !valid_name(name) || !ordinary_directory(firmware)? {
-        return Err("invalid attempt name or firmware root".into());
+    if !valid_name(name) {
+        return Err("invalid utility attempt name".into());
     }
-    let mut parent = firmware.to_owned();
-    for component in ["target", "ble-probe-captures"] {
-        parent.push(component);
-        if let Err(error) = DirBuilder::new().create(&parent)
-            && error.kind() != ErrorKind::AlreadyExists
-        {
-            return Err(format!("utility output directory: {error}"));
-        }
-        if !ordinary_directory(&parent)? {
-            return Err("utility output parent must be an ordinary directory".into());
-        }
-    }
-    let attempt = parent.join(name);
-    DirBuilder::new()
-        .create(&attempt)
-        .map_err(|error| format!("new utility attempt {name}: {error}"))?;
-    Ok(attempt)
+    build_tools::reserve(firmware, name, "ble-probe-captures")
 }
 
 /// Move `stage` into an unused `retained` path only after resolving both parents under `scratch`.

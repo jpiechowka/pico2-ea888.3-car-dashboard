@@ -87,6 +87,9 @@ pub(super) fn required(
     matches!(
         (backend, bench, traced, owners),
         ("local", false, _, "dddc")
+            // Frozen traced Demo on Windows retained the unit body in dashboard-core.
+            // Verify every instruction, frame, literal and issuer before admitting it.
+            | ("local", false, true, "pppc")
             | ("longan-rx12", false, true, "dddc")
             | ("ble-obd", _, true, "dddc")
             | ("ble-obd", false, true, "popp" | "pppc")

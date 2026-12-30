@@ -347,7 +347,6 @@ pub(super) fn run_stream(
         .creation_flags(CREATE_NO_WINDOW)
         .env("RUSTUP_AUTO_INSTALL", "0")
         .env("NO_COLOR", "true")
-        .env("PYTHONDONTWRITEBYTECODE", "1")
         .env("CARGO_NET_OFFLINE", "true")
         .spawn_with_attributes(&attributes)
         .map_err(io_failure)?;

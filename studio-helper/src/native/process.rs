@@ -368,7 +368,7 @@ pub(super) fn run(
 
 /// Fixed capture command only. Build output is bounded independently of short probes.
 ///
-/// Runs absolute `python` (also used for the pinned converter) with fixed `args` in `cwd` and sanitized `sink`
+/// Runs absolute `executable` (verified host tool or pinned converter) with fixed `args` in `cwd` and sanitized `sink`
 /// delivery. Returns complete captured output for any exit, or typed cancellation/host/process error; Windows allows
 /// 1800 seconds and 8 MiB per raw stream. `sink` must not panic or block; caller owns machine-stdout visibility
 /// filtering.
@@ -379,7 +379,7 @@ pub(super) fn run(
 /// An absent converter produces no child records. See
 /// [`missing_executable`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process/windows.rs).
 pub(super) fn run_capture_stream(
-    python: &Path,
+    executable: &Path,
     #[cfg(windows)] args: &[&str],
     #[cfg(not(windows))] _: &[&str],
     #[cfg(windows)] cwd: &Path,
@@ -397,12 +397,12 @@ pub(super) fn run_capture_stream(
             "Capture unavailable after cancellation or cleanup failure",
         ));
     }
-    if !python.is_absolute() {
-        return Err(Failure::new(FailureKind::Io, "Python executable must be absolute"));
+    if !executable.is_absolute() {
+        return Err(Failure::new(FailureKind::Io, "Tool executable must be absolute"));
     }
     #[cfg(windows)]
     {
-        let result = windows::run_stream(python, args, cwd, Duration::from_mins(30), 8 * 1024 * 1024, sink);
+        let result = windows::run_stream(executable, args, cwd, Duration::from_mins(30), 8 * 1024 * 1024, sink);
         if result
             .as_ref()
             .is_err_and(|failure| failure.kind == FailureKind::Cleanup)

@@ -19,6 +19,7 @@ pub mod build_tools;
 #[path = "../../dashboard-config/tests/support/checks.rs"]
 pub mod checks;
 pub mod contracts;
+pub mod dashboard;
 pub mod dashboard_stack;
 pub mod evidence;
 pub mod files;
@@ -68,11 +69,12 @@ fn version() -> Result<(), String> {
 }
 
 /// Static usage keeps user input, paths and flags out of error labels.
-const USAGE: &str = "usage: dashboard-tools --version | contracts CHECK | bench OPERATION | gallery \
-                     startup|probe|widgets SOURCE DEST | probe-build NAME [OPTIONS] | probe-image ELF INPUTS --result \
-                     FILE | dashboard-image ELF --source-context SOURCE --result FILE [--config EAV] | artifact \
-                     CAPTURE INPUTS UF2 | telemetry CAPTURE --output JSON | image ELF [OPTIONS] | provenance \
-                     (hal|radio) VENDOR_ROOT | exec [OPTIONS] -- PROGRAM ARGS...";
+const USAGE: &str = "usage: dashboard-tools --version | dashboard-options [OPTIONS] | dashboard-build NAME [OPTIONS] \
+                     | contracts CHECK | bench OPERATION | gallery startup|probe|widgets SOURCE DEST | probe-build \
+                     NAME [OPTIONS] | probe-image ELF INPUTS --result FILE | dashboard-image ELF --source-context \
+                     SOURCE --result FILE [--config EAV] | artifact CAPTURE INPUTS UF2 | telemetry CAPTURE --output \
+                     JSON | image ELF [OPTIONS] | provenance (hal|radio) VENDOR_ROOT | exec [OPTIONS] -- PROGRAM \
+                     ARGS...";
 
 /// Return a bounded provenance report for the single vendor tree specified by `args`.
 ///
@@ -105,6 +107,8 @@ fn run(
     match command {
         "bench" => bench::run(args)?,
         "contracts" => contracts::run(args)?,
+        "dashboard-options" => dashboard::selection(args)?,
+        "dashboard-build" => dashboard::run(args)?,
         "telemetry" => telemetry::run(args)?,
         "dashboard-image" => practical::run(args)?,
         "artifact" => practical::artifact(args)?,
@@ -138,6 +142,8 @@ fn main() -> ExitCode {
     let tool = match command.as_deref().and_then(OsStr::to_str) {
         Some("bench") => "bench",
         Some("contracts") => "contracts",
+        Some("dashboard-options") => "dashboard-options",
+        Some("dashboard-build") => "dashboard-build",
         Some("telemetry") => "telemetry",
         Some("dashboard-image") => "dashboard-image",
         Some("artifact") => "artifact",

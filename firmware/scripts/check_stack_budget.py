@@ -1276,6 +1276,8 @@ def _requires_fingerprint(recipe: tuple[str, bool, bool], owners: str) -> bool:
     return (
         (owners == "dddc" and recipe in _HOSTED_RECIPES)
         # Stock Windows and hosted 280/70 both retain complete checked bodies.
+        # Windows traced Demo may keep only the unit formatter in dashboard-core.
+        or (owners == "pppc" and recipe == ("local", False, True))
         or (owners in ("popp", "pppc") and recipe == ("ble-obd", False, True))
         or (owners == "dodd" and recipe == ("ble-obd", True, True))
     )

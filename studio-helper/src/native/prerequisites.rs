@@ -24,11 +24,12 @@ use std::{env, fs};
 
 use serde_json::{Value, json};
 
+use super::artifacts::{Converter, pinned_converter};
 use super::host::host;
 use super::process::{ProcessContext, cleanup_failed};
 use super::terminal;
 
-mod runner;
+pub(super) mod runner;
 
 /// Returns the canonical first absolute-PATH file named `name`, or None for absence/canonicalization failure.
 ///
@@ -39,7 +40,7 @@ fn find(name: &str) -> Option<PathBuf> { find_on_path(&env::var_os("PATH").unwra
 /// Relative entries/directories are skipped; canonicalization failure for the first matching file returns None.
 ///
 /// A relative directory cannot shadow an absolute executable in
-/// [`python_selection_supports_fallback_and_preserves_absolute_path_priority`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/prerequisites.rs).
+/// [`tool_selection_preserves_absolute_path_priority`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/prerequisites.rs).
 fn find_on_path(
     path: &OsStr,
     name: &str,
@@ -50,20 +51,6 @@ fn find_on_path(
         .find(|executable| executable.is_file())?
         .canonicalize()
         .ok()
-}
-/// Returns absolute-PATH python.exe, falling back to python3.exe only when that search fails; None means neither
-/// resolved.
-///
-/// Only the remaining firmware build adapters need Python. Empty PATH is reported in
-/// [`missing_tools_are_individually_reported`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/tests/prerequisites_cli.rs).
-pub(super) fn python_executable() -> Option<PathBuf> { python_on_path(&env::var_os("PATH").unwrap_or_default()) }
-/// Returns the canonical Python executable from PATH value `path`, searching all python.exe candidates before
-/// python3.exe. None means no file could be resolved; this does not execute or validate Python.
-///
-/// The executable named `python.exe` outranks an earlier `python3.exe` in
-/// [`python_selection_supports_fallback_and_preserves_absolute_path_priority`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/prerequisites.rs).
-fn python_on_path(path: &OsStr) -> Option<PathBuf> {
-    find_on_path(path, "python.exe").or_else(|| find_on_path(path, "python3.exe"))
 }
 /// Runs fixed executable `path` with `args` in `repo` under owned `process` supervision.
 ///
@@ -294,7 +281,6 @@ pub(super) fn check_with_process(
     );
     if native {
         rust_tools(process, &mut rows, &root, &selected);
-        python_version(process, &mut rows, &root);
         managed_tools(process, &mut rows, &root);
         windows_tools(process, &mut rows, &root);
     }
@@ -302,8 +288,7 @@ pub(super) fn check_with_process(
         ("host_link", "Actual MSVC host linking is checked during compilation"),
         (
             "llvm_arm_fixture",
-            "Exact Cortex-M33/FPU decoder fixture remains the firmware/scripts/llvm_stack.py build-validation \
-             adapter's responsibility",
+            "Linked Cortex-M33 stack limits are checked during the explicit firmware build",
         ),
         (
             "wasm_pipeline",
@@ -503,66 +488,6 @@ fn installed_components(
     }
 }
 
-/// Check the preferred absolute Python executable under `process` in `repo`.
-/// Append one required import/version result to `rows`.
-///
-/// An empty child PATH leaves the required Python check missing in
-/// [`missing_tools_are_individually_reported`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/tests/prerequisites_cli.rs).
-fn python_version(
-    process: &mut ProcessContext,
-    rows: &mut Vec<Value>,
-    repo: &Path,
-) {
-    let python = python_executable();
-    match python {
-        Some(candidate) => {
-            match probe(
-                process,
-                &candidate,
-                &[
-                    "-I",
-                    "-B",
-                    "-c",
-                    "import sys,tomllib,json,hashlib,struct,subprocess; print(sys.version); sys.exit(0 if \
-                     sys.version_info >= (3,11) else 1)",
-                ],
-                repo,
-            ) {
-                Ok(observed) => {
-                    row(
-                        rows,
-                        "python",
-                        "passed",
-                        format!("{}: {observed}", candidate.display()),
-                        "",
-                        true,
-                    );
-                }
-                Err(error) => {
-                    row(
-                        rows,
-                        "python",
-                        "failed",
-                        error,
-                        "Install Python >=3.11 from python.org and add it to PATH",
-                        true,
-                    );
-                }
-            }
-        }
-        None => {
-            row(
-                rows,
-                "python",
-                "missing",
-                "Python executable not found".into(),
-                "Install Python >=3.11 from python.org and add it to PATH",
-                true,
-            );
-        }
-    }
-}
-
 /// Run exact managed version and help queries through `process` at `repo`.
 /// Append the results in tool order to `rows`. No device is enumerated.
 ///
@@ -606,7 +531,24 @@ fn managed_tools(
         optimizer.is_file().then_some(optimizer.as_path()),
         repo,
     );
-    let picotool = repo.join("target/configurator-tools/bin/picotool.exe");
+    let picotool = if tools.join("picotool.exe").is_file() {
+        match pinned_converter(repo) {
+            Ok(tool) => Some(tool),
+            Err(error) => {
+                row(
+                    rows,
+                    "picotool",
+                    "incompatible",
+                    error,
+                    "Run configurator/Studio.ps1 -Setup to restore picotool 2.3.1",
+                    true,
+                );
+                return;
+            }
+        }
+    } else {
+        None
+    };
     version(
         process,
         rows,
@@ -616,11 +558,11 @@ fn managed_tools(
             expected: "2.3.1",
             setup: "Run configurator/Studio.ps1 -Setup to install pinned official picotool 2.3.1",
         },
-        picotool.is_file().then_some(picotool.as_path()),
+        picotool.as_ref().map(Converter::path),
         repo,
     );
-    if picotool.is_file() {
-        match probe(process, &picotool, &["help", "load"], repo) {
+    if let Some(converter) = picotool {
+        match probe(process, converter.path(), &["help", "load"], repo) {
             Ok(observed) if observed.contains("--ignore-partitions") => {
                 row(
                     rows,
@@ -941,8 +883,8 @@ mod tests {
         cli,
         env,
         execute,
+        find_on_path,
         fs,
-        python_on_path,
         version,
         write_report,
     };
@@ -1020,13 +962,13 @@ mod tests {
         Ok(())
     }
     #[test]
-    /// Relative PATH entries/directories are ignored and python.exe globally outranks the python3.exe fallback.
+    /// Ignore relative PATH entries and directories. A later absolute file wins until the first entry becomes a file.
     ///
     /// # Errors
     /// Return a failed operation or a violated assertion with its location.
-    fn python_selection_supports_fallback_and_preserves_absolute_path_priority() -> Result<(), String> {
+    fn tool_selection_preserves_absolute_path_priority() -> Result<(), String> {
         let root = temp_dir().join(format!(
-            "studio-python-selection-{}-{}",
+            "studio-rustup-selection-{}-{}",
             id(),
             SystemTime::now().duration_since(UNIX_EPOCH).checked()?.as_nanos()
         ));
@@ -1035,24 +977,24 @@ mod tests {
         fs::create_dir_all(&first).checked()?;
         fs::create_dir_all(&second).checked()?;
         let path = env::join_paths([Path::new("relative-entry"), &first, &second]).checked()?;
-        check!(python_on_path(&path).is_none());
-        check!(python_on_path(OsStr::new("")).is_none());
-        create_exclusive(&first.join("python.exe")).checked()?;
-        fs::write(first.join("python3.exe"), b"selection fixture only").checked()?;
+        check!(find_on_path(&path, "rustup.exe").is_none());
+        check!(find_on_path(OsStr::new(""), "rustup.exe").is_none());
+        create_exclusive(&first.join("rustup.exe")).checked()?;
+        fs::write(first.join("rustc.exe"), b"selection fixture only").checked()?;
         check_eq!(
-            python_on_path(&path),
-            Some(first.join("python3.exe").canonicalize().checked()?)
+            find_on_path(&path, "rustc.exe"),
+            Some(first.join("rustc.exe").canonicalize().checked()?)
         );
-        fs::write(second.join("python.exe"), b"preferred executable").checked()?;
+        fs::write(second.join("rustup.exe"), b"preferred executable").checked()?;
         check_eq!(
-            python_on_path(&path),
-            Some(second.join("python.exe").canonicalize().checked()?)
+            find_on_path(&path, "rustup.exe"),
+            Some(second.join("rustup.exe").canonicalize().checked()?)
         );
-        fs::remove_dir(first.join("python.exe")).checked()?;
-        fs::write(first.join("python.exe"), b"earlier executable").checked()?;
+        fs::remove_dir(first.join("rustup.exe")).checked()?;
+        fs::write(first.join("rustup.exe"), b"earlier executable").checked()?;
         check_eq!(
-            python_on_path(&path),
-            Some(first.join("python.exe").canonicalize().checked()?)
+            find_on_path(&path, "rustup.exe"),
+            Some(first.join("rustup.exe").canonicalize().checked()?)
         );
         check!(root.starts_with(temp_dir()));
         fs::remove_dir_all(root).checked()?;

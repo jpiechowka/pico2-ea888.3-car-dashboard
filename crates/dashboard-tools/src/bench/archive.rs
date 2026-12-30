@@ -11,7 +11,7 @@ use super::{BENCH, read, relative, selected};
 use crate::{files, sha};
 
 /// Return SHA-256 identities for the exact bytes in `sources`.
-pub(super) fn hashes(sources: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, String> {
+pub(crate) fn hashes(sources: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, String> {
     sources.iter().map(|(name, bytes)| (name.clone(), sha(bytes))).collect()
 }
 
@@ -20,6 +20,21 @@ pub(super) fn hashes(sources: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, St
 /// # Errors
 /// Return path, ZIP, I/O, extent or content mismatch errors. The source archive may remain after failure.
 pub(super) fn save(
+    directory: &Path,
+    sources: &BTreeMap<String, Vec<u8>>,
+    expected: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    if !expected.contains_key(BENCH) {
+        return Err("missing benchmark source".into());
+    }
+    save_checked(directory, sources, expected)
+}
+
+/// Return success after rereading the new ZIP in `directory` against `expected` identities for all `sources`.
+///
+/// # Errors
+/// Return serialization, write, size or content mismatch errors. Failed evidence is retained.
+pub(crate) fn save_checked(
     directory: &Path,
     sources: &BTreeMap<String, Vec<u8>>,
     expected: &BTreeMap<String, String>,
@@ -40,7 +55,7 @@ pub(super) fn save(
         .map_err(|error| format!("finalize source archive: {error}"))?
         .into_inner();
     files::create(&directory.join("source.zip"), &archive)?;
-    verify(directory, expected).map(drop)
+    verify_members(directory, expected).map(drop)
 }
 
 /// Validate the ZIP under `directory` against `expected`, returning only the three orientation fixture sources if
@@ -55,6 +70,21 @@ pub(super) fn verify(
 ) -> Result<BTreeMap<String, Vec<u8>>, String> {
     if !expected.contains_key(BENCH) || expected.len() > ENTRY_LIMIT {
         return Err("invalid benchmark source inventory".into());
+    }
+    verify_members(directory, expected)
+}
+
+/// Reopen the ZIP in `directory` and verify all `expected` members.
+/// Return only orientation fixtures used by the controlled historical comparison.
+///
+/// # Errors
+/// Return invalid inventory, archive, extent, CRC or digest failures.
+fn verify_members(
+    directory: &Path,
+    expected: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    if expected.is_empty() || expected.len() > ENTRY_LIMIT {
+        return Err("archive source count outside limit".into());
     }
     let bytes = read(directory, "source.zip")?;
     let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|error| format!("open source ZIP: {error}"))?;

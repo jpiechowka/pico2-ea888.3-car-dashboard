@@ -173,7 +173,7 @@ the table is a starting point, not a replacement for those gates.
 
 From the repository root, Studio uses `./configurator/Studio.ps1 -Setup`, then
 `-Check` and `-Serve`. Run `-Helper` separately for Build & Flash. Setup explicitly
-installs prerequisites; PowerShell 7.2+, Python 3.11+ on PATH, rustup and the
+installs prerequisites; PowerShell 7.2+, rustup and the
 MSVC/SDK prerequisites must be installed first. A browser-only page cannot run Cargo. See
 [setup](docs/configurator/setup-tools.md) and [building](docs/configurator/building.md).
 `cargo run` in the firmware context can invoke the hardware flashing runner;
@@ -185,7 +185,11 @@ use `cargo build` for compilation without device operations.
   inventory prevents newly added scripts from bypassing checks. Preserve precise
   types and regression coverage. Typed instruction research remains unfinished
   proof work, separate from practical image admission.
-- Reuse `host/scripts/owned_process.py` for bounded Python tool execution. Keep
+- Use [dashboard-tools](docs/validation/host-tools.md) from the repository root
+  for gallery, telemetry, benchmarks, builds and artifact checks. Reuse
+  `dashboard-runner` in host Rust. Preserve installation receipts and the Windows
+  bootstrap process tree. Studio and practical admission require no Python.
+- Until the Python consumers migrate, use `host/scripts/owned_process.py` for bounded Python execution. Keep
   process-tree ownership, output limits, diagnostic tails and cancellation cleanup
   coherent across wrappers. Bind supervisor source into benchmark identity.
 - Linux support is optional at this stage: maintain browser editing, portable

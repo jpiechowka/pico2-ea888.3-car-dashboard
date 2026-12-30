@@ -3,6 +3,8 @@
 //! Typed immutable
 //! members prevent aliasing a new build to a saved semantic verdict. These two
 //! files cannot establish the complete compiler-consumed input closure.
+use alloc::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -53,6 +55,22 @@ where
 }
 
 impl Member {
+    /// Return the unmodified UTF-8 snapshot of bounded `data`, qualified by its optional `path`.
+    ///
+    /// # Errors
+    /// Reject undecodable bytes without replacing malformed characters.
+    fn snapshot(
+        data: &[u8],
+        path: Option<&str>,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            length: data.len(),
+            path: path.map(str::to_owned),
+            sha256: sha(data),
+            utf8: str::from_utf8(data).map_err(|error| error.to_string())?.to_owned(),
+        })
+    }
+
     /// Verify the expected `path` and return success only for a nonempty member within `limit` bytes.
     ///
     /// # Errors
@@ -92,6 +110,49 @@ pub(crate) struct SourceContext {
 }
 
 impl SourceContext {
+    /// Bind `elf`, the exact `attempt` identity, raw `options` and immutable pre-build `sources`.
+    /// Return a complete source pair for independent validation.
+    ///
+    /// # Errors
+    /// Return missing, non-UTF8, malformed or oversized input failures.
+    pub(crate) fn capture(
+        elf: &Elf,
+        attempt: &str,
+        options: &[u8],
+        sources: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<Self, String> {
+        let [entry, config] = PATHS.map(|path| {
+            let raw = sources
+                .get(path)
+                .filter(|bytes| bytes.len() <= SOURCE_CAP)
+                .ok_or("missing or oversized boot source")?;
+            Member::snapshot(raw, Some(path))
+        });
+        if options.len() > INPUT_CAP || attempt.len() > INPUT_CAP || elf.data.is_empty() {
+            return Err("invalid build context extents".into());
+        }
+        let context = Self {
+            schema: 1,
+            kind: KIND.to_owned(),
+            elf_sha256: sha(&elf.data),
+            attempt: attempt.to_owned(),
+            build_options: Member::snapshot(options, None)?,
+            sources: [entry?, config?],
+        };
+        context.validate(elf)?;
+        Ok(context)
+    }
+
+    /// Return the source identity summary, omitting raw contents from the manifest.
+    pub(crate) fn binding(&self) -> Value {
+        let sources: BTreeMap<_, _> = PATHS
+            .into_iter()
+            .zip(&self.sources)
+            .map(|(path, item)| (path, serde_json::json!({"length":item.length,"sha256":item.sha256})))
+            .collect();
+        serde_json::json!({"kind":self.kind,"attempt":self.attempt,"elf_sha256":self.elf_sha256,"build_options_sha256":self.build_options.sha256,"sources":sources})
+    }
+
     /// Decode bounded `raw` against `elf`. Return a context paired to `identity`
     /// (attempt name and exact option bytes) when supplied by a capture consumer.
     ///

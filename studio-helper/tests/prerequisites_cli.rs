@@ -135,7 +135,6 @@ mod tests {
         check!(matches!(host, "passed" | "unsupported"));
         for tool in [
             "rustup",
-            "python",
             "dashboard_tools",
             "trunk",
             "wasm_bindgen",
@@ -156,6 +155,10 @@ mod tests {
                 check!(row(tool).is_none(), "unsupported host ran {tool}");
             }
         }
+        check!(
+            row("python").is_none(),
+            "installation no longer depends on a Python runtime"
+        );
         check_eq!(
             row("device_access").checked()?.get("status").and_then(Value::as_str),
             Some("not_checked")

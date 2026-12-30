@@ -371,7 +371,7 @@ fn mixed(
 ///
 /// # Errors
 /// Reject invalid options, inaccessible inputs, bad controls and missed mutations.
-pub(super) fn exercise(args: &[OsString]) -> Result<(), String> {
+pub(crate) fn exercise(args: &[OsString]) -> Result<(), String> {
     let mut groups = args.split(|arg| arg == "--rejected");
     let positive = groups.next().filter(|paths| !paths.is_empty()).ok_or(USAGE)?;
     let negative = groups.next();

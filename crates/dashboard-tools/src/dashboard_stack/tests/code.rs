@@ -258,3 +258,41 @@ fn split_runtime() -> Result<(), String> {
     check!(owner::extra(&capture.scope()?).is_err());
     Ok(())
 }
+
+/// Exhaust the reviewed issuer alphabet and all transport, benchmark and tracing combinations.
+///
+/// # Errors
+/// Return any newly unguarded placement or an incorrect requirement for extra fingerprints.
+#[test]
+fn fingerprint_recipes() -> Result<(), String> {
+    let expected = [
+        ("local", false, false, "dddc"),
+        ("local", false, true, "dddc"),
+        ("local", false, true, "pppc"),
+        ("longan-rx12", false, true, "dddc"),
+        ("ble-obd", false, true, "dddc"),
+        ("ble-obd", true, true, "dddc"),
+        ("ble-obd", false, true, "popp"),
+        ("ble-obd", false, true, "pppc"),
+        ("ble-obd", true, true, "dodd"),
+    ];
+    let mut names = vec![String::new()];
+    for _ in 0_u8..4 {
+        names = names
+            .iter()
+            .flat_map(|stem| "pcdor".chars().map(move |part| format!("{stem}{part}")))
+            .collect();
+    }
+    check_eq!(names.len(), 625_usize);
+    for backend in ["local", "longan-rx12", "ble-obd", "unknown"] {
+        for (bench, trace) in [(true, true), (false, true), (true, false), (false, false)] {
+            for name in &names {
+                check_eq!(
+                    formatters::required(backend, bench, trace, name),
+                    expected.contains(&(backend, bench, trace, name.as_str()))
+                );
+            }
+        }
+    }
+    Ok(())
+}
