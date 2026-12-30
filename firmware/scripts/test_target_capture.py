@@ -33,6 +33,19 @@ def stack_policy(record: dict[str, object]) -> dict[str, object]:
     return fixture_fields(fixture_items(fixture_fields(record["stack"])["policies"])[0])
 
 
+def scratch_fixture() -> tempfile.TemporaryDirectory[str]:
+    """Keep the success fixture short when Windows redirects TEMP into a sandbox."""
+    root = Path(tempfile.gettempdir()).resolve()
+    if os.name == "nt":
+        root = min(
+            root,
+            capture.REPO / "target",
+            key=lambda path: len(str(path).encode("utf-16-le")),
+        )
+        root.mkdir(exist_ok=True)
+    return tempfile.TemporaryDirectory(dir=root)
+
+
 class CaptureTests(unittest.TestCase):
     def test_cargo_identity_rejects_duplicate_keys_and_non_boolean_success(self) -> None:
         executable = (capture.FIRMWARE / "target/alternative/pico2").resolve()
@@ -141,7 +154,7 @@ class CaptureTests(unittest.TestCase):
                 self.assertNotIn("longan-rx12", array_items(options["features"], "features"))
 
     def test_native_scratch_is_fixed_empty_and_path_bounded(self) -> None:
-        with tempfile.TemporaryDirectory() as folder:
+        with scratch_fixture() as folder:
             attempt = Path(folder).resolve()
             repo = attempt / "source"
             firmware = repo / "firmware"
@@ -165,15 +178,34 @@ class CaptureTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "Windows path budget")
     def test_native_scratch_rejects_too_long_repository_before_cargo(self) -> None:
-        with tempfile.TemporaryDirectory() as folder:
-            attempt = Path(folder).resolve() / ("a" * 90)
-            repo = attempt / "source"
-            firmware = repo / "firmware"
-            firmware.mkdir(parents=True)
-            (attempt / "b").mkdir()
-            with patch.object(capture, "REPO", repo), patch.object(capture, "FIRMWARE", firmware):
-                with self.assertRaisesRegex(ValueError, "shorter path"):
-                    capture.build_directories(firmware / "target/bench-captures/native", True)
+        with scratch_fixture() as folder:
+            root = Path(folder).resolve()
+            # A supplementary character counts as two UTF-16 units. Counting code
+            # points instead would incorrectly accept the first over-budget path.
+            marker = "\U0001f4c1"
+            base = len(str(root / marker / "b/f").encode("utf-16-le")) // 2
+            self.assertLessEqual(base, 114)
+            for units in (114, 115, 190):
+                attempt = root / (marker + "a" * (units - base))
+                repo = attempt / "source"
+                firmware = repo / "firmware"
+                firmware.mkdir(parents=True)
+                scratch = attempt / "b"
+                scratch.mkdir()
+                destination = firmware / "target/bench-captures/native"
+                with (
+                    self.subTest(units=units),
+                    patch.object(capture, "REPO", repo),
+                    patch.object(capture, "FIRMWARE", firmware),
+                ):
+                    if units == 114:
+                        self.assertEqual(
+                            capture.build_directories(destination, True),
+                            tuple(scratch / n for n in ("f", "h", "n")),
+                        )
+                    else:
+                        with self.assertRaisesRegex(ValueError, "shorter path"):
+                            capture.build_directories(destination, True)
 
     @unittest.skipUnless(os.name == "nt", "Windows source path boundary")
     def test_verbatim_import_inputs_match_ordinary_names_and_hashes(self) -> None:

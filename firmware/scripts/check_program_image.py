@@ -249,20 +249,21 @@ def linked_bytes(
     start_name: str,
     end_name: str,
 ) -> LinkedRecord:
+    """Verify one linked input. Name the expected section, never the input's contents."""
     sections = [
         (index, section) for index, name, section in elf.section_entries if name == section_name
     ]
-    require(len(sections) == 1, "unique dashboard configuration section required")
+    require(len(sections) == 1, f"{section_name} requires exactly one section")
     index, section = sections[0]
     require(
         section[1] == 1 and section[2] & 2 and not section[2] & 1,
-        "dashboard configuration section flags",
+        f"{section_name} section flags",
     )
-    require(section[5] == len(expected) > 0, "dashboard configuration length mismatch")
+    require(section[5] == len(expected) > 0, f"{section_name} length mismatch")
 
     def symbol(name: str) -> Symbol:
         found = [row for row in elf.symbol_entries if row[0] == name]
-        require(len(found) == 1, "unique dashboard configuration symbol required")
+        require(len(found) == 1, f"{section_name} requires exactly one symbol {name}")
         return found[0]
 
     obj = symbol(object_name)
@@ -270,11 +271,11 @@ def linked_bytes(
     end = symbol(end_name)
     require(
         obj[1] == section[3] and obj[2] == section[5] and obj[3] & 15 == 1 and obj[4] == index,
-        "dashboard configuration object mismatch",
+        f"{section_name} object mismatch",
     )
     require(
         start[1] == section[3] and end[1] == section[3] + section[5],
-        "dashboard configuration linker boundary mismatch",
+        f"{section_name} linker boundary mismatch",
     )
     mappings = []
     for kind, offset, virtual, physical, filesz, memsz, flags, alignment in elf.segments:
@@ -288,10 +289,10 @@ def linked_bytes(
     require(
         len(mappings) == 1
         and FLASH_START <= mappings[0] < mappings[0] + len(expected) <= SETTINGS_START,
-        "dashboard configuration load mapping",
+        f"{section_name} load mapping",
     )
     actual = elf.data[section[4] : section[4] + section[5]]
-    require(actual == expected, "linked configuration differs from accepted EAV")
+    require(actual == expected, f"{section_name} differs from accepted input")
     return {
         "sha256": hashlib.sha256(actual).hexdigest(),
         "bytes": len(actual),
@@ -311,7 +312,8 @@ def linked_configuration(elf: LinkedData, expected: bytes) -> LinkedRecord:
 
 
 def linked_startup(elf: LinkedData, profile: bytes, asset: bytes) -> StartupRecord:
-    require(len(profile) == 16 and len(asset) <= 524288, "startup linked input bound")
+    require(len(profile) == 16, ".startup_profile must be exactly 16 bytes")
+    require(len(asset) <= 524288, ".startup_asset input exceeds 524288 bytes")
     profile_record = linked_bytes(
         elf,
         profile,

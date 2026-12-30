@@ -99,6 +99,20 @@ compilation. This is change detection, not an isolated source-tree build; avoid
 concurrent source edits. It also runs the
 linked RAM, cumulative stack-frame, flash helper and corrupted-artifact checks.
 
+If [linked input validation](../../firmware/scripts/check_program_image.py)
+fails, match the section in the error to the build input.
+
+| Section | Check against the same accepted project |
+| --- | --- |
+| `.dashboard_config` | Dashboard configuration bytes (`.eav`) |
+| `.startup_profile` | 16-byte startup profile (`.easp`) |
+| `.startup_asset` | Converted artwork (`.easa`, up to 524,288 bytes) plus one zero byte added by the build, even for empty artwork |
+
+Keep the failed attempt for diagnosis. Rebuild under a fresh name after
+checking the inputs. A symbol, mapping or boundary error also requires
+checking the build and linker layout. Do not edit the artifact or manifest
+to make it pass.
+
 Profiles come from the shared Rust catalogue: `stock` (default), `132-66`,
 `140-70`, `150-15`, `250-62.5`, `280-70`, `290-72.5` and `300-75`.
 Stock requests 150/62.5 MHz and resolves 150/37.5 MHz; legacy `290-72.5` requests

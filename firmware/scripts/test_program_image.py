@@ -68,7 +68,7 @@ class ProgramImage(unittest.TestCase):
         )
 
     def test_linked_startup_empty_and_nonempty_asset(self) -> None:
-        for asset in [b"", b"converted asset"]:
+        for asset in (b"", b"converted asset", bytes(524288)):
             profile = bytes(range(16))
             storage = asset + b"\0"
             data = profile + storage
@@ -96,9 +96,29 @@ class ProgramImage(unittest.TestCase):
             )
             result = linked_startup(elf, profile, asset)
             self.assertEqual(result["asset"]["bytes"], len(asset))
+            with self.assertRaisesRegex(AssertionError, r"\.startup_profile.*differs"):
+                linked_startup(elf, b"x" + profile[1:], asset)
+            with self.assertRaisesRegex(AssertionError, r"\.startup_asset.*length"):
+                linked_startup(elf, profile, asset[:-1] if asset else b"x")
+            if asset:
+                with self.assertRaisesRegex(AssertionError, r"\.startup_asset.*differs"):
+                    linked_startup(elf, profile, bytes([asset[0] ^ 1]) + asset[1:])
+            # The trailing storage byte is checked even when the asset is empty.
             elf.data = data[:-1] + b"x"
-            with self.assertRaises(AssertionError):
+            with self.assertRaisesRegex(AssertionError, r"\.startup_asset.*differs"):
                 linked_startup(elf, profile, asset)
+            elf.data = data
+            self.assertEqual(linked_startup(elf, profile, asset), result)
+            elf.section_entries = sections[:1]
+            with self.assertRaisesRegex(AssertionError, r"\.startup_asset.*one section"):
+                linked_startup(elf, profile, asset)
+
+    def test_startup_input_bounds_identify_the_rejected_input(self) -> None:
+        for size in (15, 17):
+            with self.subTest(size=size), self.assertRaisesRegex(AssertionError, "startup_profile"):
+                linked_startup(ImageFixture(), bytes(size), b"")
+        with self.assertRaisesRegex(AssertionError, "startup_asset"):
+            linked_startup(ImageFixture(), bytes(16), bytes(524289))
 
     def test_linked_configuration_object_identity(self) -> None:
         data = b"accepted eav"
@@ -116,14 +136,16 @@ class ProgramImage(unittest.TestCase):
             segments=[(1, 0, B, B, len(data), len(data), 5, 1)],
         )
         self.assertEqual(linked_configuration(elf, data)["bytes"], len(data))
-        with self.assertRaises(AssertionError):
+        with self.assertRaisesRegex(AssertionError, r"\.dashboard_config.*differs"):
             linked_configuration(elf, b"wrong bytes!")
         elf.symbol_entries.append(obj)
-        with self.assertRaises(AssertionError):
+        with self.assertRaisesRegex(
+            AssertionError, r"\.dashboard_config.*DASHBOARD_EMBEDDED_CONFIG"
+        ):
             linked_configuration(elf, data)
         elf.symbol_entries = symbols
         elf.segments.append(elf.segments[0])
-        with self.assertRaises(AssertionError):
+        with self.assertRaisesRegex(AssertionError, r"\.dashboard_config.*load mapping"):
             linked_configuration(elf, data)
 
     def test_boot_window_literals_and_roots(self) -> None:
