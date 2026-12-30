@@ -107,8 +107,13 @@ function Install-StudioDashboardTools {
     $bin = Join-Path $root 'bin'
     [void][IO.Directory]::CreateDirectory($bin)
     foreach ($directory in @((Join-Path $Repository 'target'),$root,$bin)) { Assert-StudioOrdinaryPath $directory }
-    $stage = Join-Path $root ('bootstrap-' + [guid]::NewGuid().ToString('N'))
-    [void][IO.Directory]::CreateDirectory($stage)
+    # The hosted checkout already uses 59 characters. MSVC could not open
+    # a dashboard-helper-protocol archive with the previous 260+ character path.
+    $stagingRoot = Join-Path $Repository 'target'
+    $stage = Join-Path $stagingRoot ('b-' + [IO.Path]::GetRandomFileName())
+    if ($stage.Length + 145 -ge 260) { throw 'MSVC build path too long. Use a shorter checkout path and rerun Setup.' }
+    [void](New-Item -ItemType Directory -Path $stage -ErrorAction Stop)
+    Assert-StudioOrdinaryPath $stage
     try {
         $source = Get-StudioSourceIdentity $Repository
         Invoke-StudioBootstrap -Repository $Repository -Executable $Cargo -CommandLine "+$Toolchain build --locked --package dashboard-tools --target-dir `"$stage`""
@@ -127,8 +132,8 @@ function Install-StudioDashboardTools {
         $verified.Dispose()
     } finally {
         $resolvedStage = [IO.Path]::GetFullPath($stage)
-        if ([IO.Path]::GetDirectoryName($resolvedStage) -cne [IO.Path]::GetFullPath($root) -or
-            [IO.Path]::GetFileName($resolvedStage) -cnotmatch '^bootstrap-[0-9a-f]{32}$') { throw 'Unexpected bootstrap staging path.' }
+        if ([IO.Path]::GetDirectoryName($resolvedStage) -cne [IO.Path]::GetFullPath($stagingRoot) -or
+            [IO.Path]::GetFileName($resolvedStage) -cnotmatch '^b-[a-z0-9]{8}[.][a-z0-9]{3}$') { throw 'Unexpected bootstrap staging path.' }
         Assert-StudioOrdinaryPath $resolvedStage
         Remove-Item -LiteralPath $resolvedStage -Recurse -Force
     }

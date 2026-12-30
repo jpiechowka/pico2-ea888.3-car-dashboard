@@ -1,10 +1,12 @@
 param([ValidateSet('producer','writer')][string]$BootstrapFixture)
 $ErrorActionPreference = 'Stop'
+$fixtureParent = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../target'))
+$prefix = 's-'.PadRight([Math]::Max(2, 70 - $fixtureParent.Length), 'x')
 if ($BootstrapFixture) {
     # The producer and its grandchild stay in the bootstrap Job with live inherited pipes.
     $folder = (Get-Location).Path
-    $target = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../target'))
-    if ([IO.Path]::GetDirectoryName($folder) -cne $target -or [IO.Path]::GetFileName($folder) -cnotmatch '^s-[a-z0-9]{8}\.[a-z0-9]{3}$') {
+    $target = $fixtureParent
+    if ([IO.Path]::GetDirectoryName($folder) -cne $target -or [IO.Path]::GetFileName($folder) -cnotmatch ('^' + [regex]::Escape($prefix) + '[a-z0-9]{8}\.[a-z0-9]{3}$')) {
         throw 'Heartbeat test requires its isolated directory.'
     }
     if ($BootstrapFixture -eq 'producer') {
@@ -90,7 +92,8 @@ try {
 $temporaryRoot = [IO.Path]::GetFullPath((Join-Path $repo 'target'))
 [void][IO.Directory]::CreateDirectory($temporaryRoot)
 Assert-StudioOrdinaryPath $temporaryRoot
-$testRoot = Join-Path $temporaryRoot ('s-' + [IO.Path]::GetRandomFileName())
+# Exercise the long hosted checkout, including the nested offline fixture.
+$testRoot = Join-Path $temporaryRoot ($prefix + [IO.Path]::GetRandomFileName())
 [IO.Directory]::CreateDirectory($testRoot) | Out-Null
 try {
     $rejected = $false
@@ -185,7 +188,7 @@ try {
     if (@(Get-ChildItem -LiteralPath $testRoot -Filter '*.partial').Count) { throw 'Publication left staging data' }
 } finally {
     $resolvedTest = [IO.Path]::GetFullPath($testRoot)
-    if ([IO.Path]::GetDirectoryName($resolvedTest) -cne $temporaryRoot -or [IO.Path]::GetFileName($resolvedTest) -cnotmatch '^s-[a-z0-9]{8}\.[a-z0-9]{3}$') { throw 'Unexpected test cleanup path' }
+    if ([IO.Path]::GetDirectoryName($resolvedTest) -cne $temporaryRoot -or [IO.Path]::GetFileName($resolvedTest) -cnotmatch ('^' + [regex]::Escape($prefix) + '[a-z0-9]{8}\.[a-z0-9]{3}$')) { throw 'Unexpected test cleanup path' }
     Assert-StudioOrdinaryPath $resolvedTest
     Remove-Item -LiteralPath $resolvedTest -Recurse -Force
 }
