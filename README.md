@@ -60,9 +60,10 @@ FPS remain unverified.
    setup nor connection flashes a device. Stop each foreground process with Ctrl+C.
 
 After a tool update, repeat **Setup** and **Check** to refresh the repository-local
-Trunk, wasm-bindgen, Binaryen and helper. Setup checks Python and the shell
-before installing. Concurrent setup runs are
-rejected; downloads are bounded, hash-checked and staged before publication.
+Trunk, wasm-bindgen, Binaryen, [dashboard-tools](docs/validation/host-tools.md)
+and helper. Setup checks the shell and rustup before installing. The native
+tools verify the local source and executable receipt. Concurrent installs are
+rejected. Archive downloads are bounded, hash-checked and staged before publication.
 Normal serving does not silently install missing tools. Follow the actionable
 error and rerun Setup explicitly. [Installation and recovery details](docs/configurator/setup-tools.md).
 

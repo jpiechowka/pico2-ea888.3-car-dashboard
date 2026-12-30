@@ -5,7 +5,15 @@ param(
     [switch]$Expert
 )
 $ErrorActionPreference = 'Stop'
-$arguments = @((Join-Path $PSScriptRoot 'build_ble_probe.py'), $Name, '--profile', $Profile)
+$repository = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
+. (Join-Path $repository 'configurator/SetupTools.ps1')
+$arguments = @('probe-build', $Name, '--tool', 'ble-probe', '--profile', $Profile)
 if ($Expert) { $arguments += '--expert' }
-& python @arguments
-if ($LASTEXITCODE -ne 0) { throw 'BLE probe build or practical image admission failed' }
+Push-Location -LiteralPath $repository
+try {
+    $runner = Open-StudioRunner $repository
+    try {
+        & $runner.Name @arguments
+        if ($LASTEXITCODE -ne 0) { throw 'ble-probe build or practical image admission failed' }
+    } finally { $runner.Dispose() }
+} finally { Pop-Location }

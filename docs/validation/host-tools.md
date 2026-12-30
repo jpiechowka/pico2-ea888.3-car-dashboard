@@ -76,7 +76,27 @@ nonzero exit invalidates the result. A successful report still has
 
 ### Probe, identity and collector
 
-Run from the root. Use a new result filename on each invocation.
+Run from the root on Windows with the [installed picotool 2.3.1](../configurator/setup-tools.md).
+Supply a fresh attempt name, using 1–64 ASCII letters, digits, underscores or
+hyphens. Start with a letter or digit and avoid reserved Windows device names.
+
+```text
+cargo run --locked -p dashboard-tools -- probe-build probe-stock-01
+cargo run --locked -p dashboard-tools -- probe-build identity-stock-01 --tool ngm-identity
+cargo run --locked -p dashboard-tools -- probe-build collector-stock-01 --tool ngm-collector
+```
+
+The [builder](../../crates/dashboard-tools/src/probe/build.rs) defaults to
+`--tool ble-probe --profile stock`. The experimental profile requires both
+`--profile 280-70` and `--expert`. Two Cargo jobs compile the selected binary
+with Cortex-M33 flags and an isolated target directory. The builder checks
+the exact generated clock files and the converter's executable hash, version
+and capabilities before issuing a full source-bound image receipt.
+Look in `firmware/target/ble-probe-captures/<name>/` for `commands.log`,
+the manifest, ELF, UF2 and `image-result.json`. A failed attempt can leave
+partial files. Use a new name after correcting the failure.
+
+To recheck an existing image, use a new result filename on each invocation.
 
 ```text
 cargo run --locked -p dashboard-tools -- probe-image PATH.elf --elf-only --expected-tool ble-probe --result layout.json

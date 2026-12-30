@@ -123,6 +123,10 @@ From the repository root, choose a fresh attempt name:
 ./firmware/scripts/Build-NgmIdentity.ps1 -Name ngm-280-01 -Profile 280-70 -Expert
 ```
 
+The Rust equivalent for a stock build is
+`cargo run --locked -p dashboard-tools -- probe-build ngm-stock-02 --tool ngm-identity`.
+Use the [installed converter and build checks](../validation/host-tools.md#probe-identity-and-collector).
+
 `Name` is required, 1–64 ASCII letters/digits/underscore/hyphen, starting with a
 letter or digit. `Profile` is `stock` (default) or `280-70`; the latter requires
 `-Expert`. The owner's reported working overclock does not qualify electrical

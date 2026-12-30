@@ -136,6 +136,7 @@ mod tests {
         for tool in [
             "rustup",
             "python",
+            "dashboard_tools",
             "trunk",
             "wasm_bindgen",
             "wasm_opt",

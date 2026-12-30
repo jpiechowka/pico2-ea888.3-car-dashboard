@@ -1,21 +1,150 @@
 # Explicit Setup support. Dot-sourcing declares functions and performs no I/O.
-function Assert-StudioSetupPython {
-    $python = Get-Command python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($null -ne $python) {
-        & $python.Source -c 'import sys; raise SystemExit(0 if sys.version_info >= (3,11) else 1)'
-        if ($LASTEXITCODE -eq 0) { return }
+function Assert-StudioOrdinaryPath {
+    param([string]$Path)
+    if ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::ReparsePoint) {
+        throw 'Studio installation does not support linked tool inputs or destinations.'
     }
-    throw 'Python 3.11 or newer is required before Setup. Install Python for Windows from https://www.python.org/downloads/windows/, enable Add python.exe to PATH, reopen PowerShell, then rerun configurator/Studio.ps1 -Setup. Nothing was installed.'
+}
+
+# Bind the complete host workspace source set. The native checker independently
+# computes these same sorted UTF-8 rows. Neither side trusts a stored file list.
+function Get-StudioSourceIdentity {
+    param([Parameter(Mandatory)][string]$Repository)
+    $paths = [Collections.Generic.List[string]]::new()
+    foreach ($name in '.cargo/config.toml','Cargo.lock','Cargo.toml','rust-toolchain.toml') { $paths.Add($name) }
+    Assert-StudioOrdinaryPath (Join-Path $Repository '.cargo')
+    $crates = Join-Path $Repository 'crates'
+    Assert-StudioOrdinaryPath $crates
+    $pending = [Collections.Generic.Queue[string]]::new()
+    $entries = 0
+    foreach ($package in [IO.Directory]::EnumerateDirectories($crates)) {
+        if (++$entries -gt 4096) { throw 'Studio package inventory exceeds 4096 entries.' }
+        Assert-StudioOrdinaryPath $package
+        foreach ($name in 'Cargo.toml','build.rs') {
+            $inputPath = Join-Path $package $name
+            if ($name -eq 'Cargo.toml' -or [IO.File]::Exists($inputPath)) {
+                $paths.Add([IO.Path]::GetRelativePath($Repository, $inputPath).Replace('\','/'))
+            }
+        }
+        $pending.Enqueue((Join-Path $package 'src'))
+    }
+    while ($pending.Count -gt 0) {
+        $folder = $pending.Dequeue()
+        Assert-StudioOrdinaryPath $folder
+        foreach ($path in [IO.Directory]::EnumerateFileSystemEntries($folder)) {
+            if (++$entries -gt 4096) { throw 'Studio source inventory exceeds 4096 entries.' }
+            Assert-StudioOrdinaryPath $path
+            if ([IO.Directory]::Exists($path)) { $pending.Enqueue($path) }
+            else { $paths.Add([IO.Path]::GetRelativePath($Repository, $path).Replace('\','/')) }
+        }
+    }
+    $paths.Sort([StringComparer]::Ordinal)
+    $rows = [Text.StringBuilder]::new()
+    $total = 0L
+    foreach ($relative in $paths) {
+        $path = Join-Path $Repository $relative
+        Assert-StudioOrdinaryPath $path
+        $stream = [IO.File]::Open($path, 'Open', 'Read', 'Read')
+        try {
+            $total += $stream.Length
+            if ($stream.Length -gt 4194304 -or $total -gt 67108864) { throw 'Studio source size exceeds its bound.' }
+            $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)).ToLowerInvariant()
+            [void]$rows.Append("$hash  $relative`n")
+        } finally { $stream.Dispose() }
+    }
+    return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($rows.ToString()))).ToLowerInvariant()
+}
+
+function Get-StudioExecutableHash {
+    param([Parameter(Mandatory)][IO.FileStream]$Executable)
+    if ($Executable.Length -le 0 -or $Executable.Length -gt 134217728) {
+        throw 'Invalid dashboard-tools executable length.'
+    }
+    return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Executable)).ToLowerInvariant()
+}
+
+# Keep the executable open without write/delete sharing through invocation.
+function Open-StudioRunner {
+    param([Parameter(Mandatory)][string]$Repository)
+    $bin = Join-Path $Repository 'target/configurator-tools/bin'
+    $program = Join-Path $bin 'dashboard-tools.exe'
+    $receipt = Join-Path $bin 'dashboard-tools.sha256'
+    if (-not [IO.File]::Exists($program) -or -not [IO.File]::Exists($receipt)) {
+        throw 'Missing dashboard-tools installation. Run configurator/Studio.ps1 -Setup explicitly.'
+    }
+    foreach ($path in @((Join-Path $Repository 'target'),(Join-Path $Repository 'target/configurator-tools'),$bin,$program,$receipt)) {
+        Assert-StudioOrdinaryPath $path
+    }
+    $file = [IO.File]::Open($program, 'Open', 'Read', 'Read')
+    try {
+        $source = Get-StudioSourceIdentity $Repository
+        $hash = Get-StudioExecutableHash $file
+        $expected = "dashboard-tools-v1`n$source`n$hash`n"
+        $record = [IO.File]::Open($receipt, 'Open', 'Read', 'Read')
+        try {
+            $bytes = [byte[]]::new($expected.Length)
+            if ($record.Length -ne $bytes.Length -or $record.Read($bytes, 0, $bytes.Length) -ne $bytes.Length -or
+                [Text.Encoding]::UTF8.GetString($bytes) -cne $expected) {
+                throw 'Stale or changed dashboard-tools. Run configurator/Studio.ps1 -Setup explicitly.'
+            }
+        } finally { $record.Dispose() }
+        return $file
+    } catch {
+        $file.Dispose()
+        throw
+    }
+}
+
+# Only Setup invokes Cargo to install this executable. A fresh target prevents
+# timestamps in a reused build cache from selecting an old binary.
+function Install-StudioDashboardTools {
+    param(
+        [Parameter(Mandatory)][string]$Repository,
+        [Parameter(Mandatory)][string]$Cargo,
+        [Parameter(Mandatory)][ValidatePattern('^nightly-\d{4}-\d{2}-\d{2}$')][string]$Toolchain
+    )
+    $root = Join-Path $Repository 'target/configurator-tools'
+    $bin = Join-Path $root 'bin'
+    [void][IO.Directory]::CreateDirectory($bin)
+    foreach ($directory in @((Join-Path $Repository 'target'),$root,$bin)) { Assert-StudioOrdinaryPath $directory }
+    $stage = Join-Path $root ('bootstrap-' + [guid]::NewGuid().ToString('N'))
+    [void][IO.Directory]::CreateDirectory($stage)
+    try {
+        $source = Get-StudioSourceIdentity $Repository
+        Invoke-StudioBootstrap -Repository $Repository -Executable $Cargo -Arguments "+$Toolchain build --locked --package dashboard-tools --target-dir `"$stage`""
+        if ($source -cne (Get-StudioSourceIdentity $Repository)) { throw 'Studio tool inputs changed during compilation.' }
+        $built = Join-Path $stage 'debug/dashboard-tools.exe'
+        Assert-StudioOrdinaryPath $built
+        $file = [IO.File]::Open($built, 'Open', 'Read', 'Read')
+        try {
+            $hash = Get-StudioExecutableHash $file
+            $record = Join-Path $stage 'dashboard-tools.sha256'
+            [IO.File]::WriteAllText($record, "dashboard-tools-v1`n$source`n$hash`n", [Text.UTF8Encoding]::new($false))
+            Publish-StudioTool $built (Join-Path $bin 'dashboard-tools.exe')
+            Publish-StudioTool $record (Join-Path $bin 'dashboard-tools.sha256')
+        } finally { $file.Dispose() }
+        $verified = Open-StudioRunner $Repository
+        $verified.Dispose()
+    } finally {
+        $resolvedStage = [IO.Path]::GetFullPath($stage)
+        if ([IO.Path]::GetDirectoryName($resolvedStage) -cne [IO.Path]::GetFullPath($root) -or
+            [IO.Path]::GetFileName($resolvedStage) -cnotmatch '^bootstrap-[0-9a-f]{32}$') { throw 'Unexpected bootstrap staging path.' }
+        Assert-StudioOrdinaryPath $resolvedStage
+        Remove-Item -LiteralPath $resolvedStage -Recurse -Force
+    }
 }
 
 function Invoke-StudioSetupProcess {
     param([string]$Repository, [string[]]$Command, [int]$Timeout = 120, [switch]$Stream, [switch]$AllowFailure)
-    $arguments = @((Join-Path $Repository 'host/scripts/owned_process.py'), '--cwd', $Repository,
-        '--timeout', $Timeout.ToString(), '--stdout-limit', '8388608')
+    $arguments = @('exec', '--cwd', $Repository, '--timeout', $Timeout.ToString(),
+        '--stdout-limit', '8388608', '--stderr-limit', '8388608')
     if (-not $Stream) { $arguments += '--json' }
     $arguments += @('--') + $Command
-    & python @arguments
-    if ($LASTEXITCODE -ne 0 -and -not $AllowFailure) { throw "Setup process failed (exit $LASTEXITCODE): $([IO.Path]::GetFileName($Command[0]))" }
+    $runner = Open-StudioRunner $Repository
+    try {
+        & $runner.Name @arguments
+        if ($LASTEXITCODE -ne 0 -and -not $AllowFailure) { throw "Setup process failed (exit $LASTEXITCODE): $([IO.Path]::GetFileName($Command[0]))" }
+    } finally { $runner.Dispose() }
 }
 
 function Open-StudioSetupLock {

@@ -13,6 +13,7 @@
 #![deny(unsafe_code)]
 //! Offline dashboard command-line tools. No device action is implicit.
 extern crate alloc;
+pub mod build_tools;
 #[cfg(test)]
 #[path = "../../dashboard-config/tests/support/checks.rs"]
 pub mod checks;
@@ -65,10 +66,10 @@ fn version() -> Result<(), String> {
 }
 
 /// Static usage keeps user input, paths and flags out of error labels.
-const USAGE: &str = "usage: dashboard-tools --version | gallery startup|probe|widgets SOURCE DEST | probe-image ELF \
-                     INPUTS --result FILE | dashboard-image ELF --source-context SOURCE --result FILE [--config EAV] \
-                     | artifact CAPTURE INPUTS UF2 | telemetry CAPTURE --output JSON | image ELF [OPTIONS] | \
-                     provenance (hal|radio) VENDOR_ROOT | exec [OPTIONS] -- PROGRAM ARGS...";
+const USAGE: &str = "usage: dashboard-tools --version | gallery startup|probe|widgets SOURCE DEST | probe-build NAME \
+                     [OPTIONS] | probe-image ELF INPUTS --result FILE | dashboard-image ELF --source-context SOURCE \
+                     --result FILE [--config EAV] | artifact CAPTURE INPUTS UF2 | telemetry CAPTURE --output JSON | \
+                     image ELF [OPTIONS] | provenance (hal|radio) VENDOR_ROOT | exec [OPTIONS] -- PROGRAM ARGS...";
 
 /// Return a bounded provenance report for the single vendor tree specified by `args`.
 ///
@@ -104,6 +105,7 @@ fn run(
         "artifact" => practical::artifact(args)?,
         "gallery" => gallery::run(args)?,
         "image" => image::run(args)?,
+        "probe-build" => probe::build::run(args)?,
         "probe-image" => probe::run(args)?,
         "--version" if args.is_empty() => version()?,
         "--help" if args.is_empty() => output(USAGE.as_bytes())?,
@@ -134,6 +136,7 @@ fn main() -> ExitCode {
         Some("artifact") => "artifact",
         Some("gallery") => "gallery",
         Some("image") => "image",
+        Some("probe-build") => "probe-build",
         Some("probe-image") => "probe-image",
         Some("exec") => "exec",
         Some("provenance") => "provenance",

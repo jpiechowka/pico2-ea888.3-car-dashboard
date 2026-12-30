@@ -27,6 +27,9 @@ use serde_json::{Value, json};
 use super::host::host;
 use super::process::{ProcessContext, cleanup_failed};
 use super::terminal;
+
+mod runner;
+
 /// Returns the canonical first absolute-PATH file named `name`, or None for absence/canonicalization failure.
 ///
 /// An empty child PATH yields a missing rustup row in
@@ -51,8 +54,8 @@ fn find_on_path(
 /// Returns absolute-PATH python.exe, falling back to python3.exe only when that search fails; None means neither
 /// resolved.
 ///
-/// The Windows version fixture starts the selected Python interpreter in
-/// [`exact_version_passes_and_wrong_version_fails`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/prerequisites.rs).
+/// Only the remaining firmware build adapters need Python. Empty PATH is reported in
+/// [`missing_tools_are_individually_reported`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/tests/prerequisites_cli.rs).
 pub(super) fn python_executable() -> Option<PathBuf> { python_on_path(&env::var_os("PATH").unwrap_or_default()) }
 /// Returns the canonical Python executable from PATH value `path`, searching all python.exe candidates before
 /// python3.exe. None means no file could be resolved; this does not execute or validate Python.
@@ -570,6 +573,7 @@ fn managed_tools(
     rows: &mut Vec<Value>,
     repo: &Path,
 ) {
+    runner::check(process, rows, repo);
     let tools = repo.join("target/configurator-tools/bin");
     for (id, file, expected) in [
         ("trunk", "trunk.exe", "trunk 0.22.3"),
@@ -926,8 +930,6 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::super::file_locks::create_exclusive;
-    #[cfg(windows)]
-    use super::python_executable;
     use super::{
         OsStr,
         OsString,
@@ -1113,27 +1115,27 @@ mod tests {
     }
     #[cfg(windows)]
     #[test]
-    /// Real supervised Python output passes only the exact pinned version line, rejecting a suffixed older version.
+    /// Supervised Windows shell output passes only the exact pinned version, rejecting a suffixed older version.
     ///
     /// # Errors
     /// Return a failed operation or a violated assertion with its location.
     fn exact_version_passes_and_wrong_version_fails() -> Result<(), String> {
         let process = &mut ProcessContext::default();
-        let python = python_executable().checked()?;
+        let shell = env::var_os("ComSpec").checked()?;
         let repo = env::current_dir().checked()?;
         for (observed, expected_status) in [("2.3.1", "passed"), ("2.2.0-a4", "incompatible")] {
-            let script = format!("print('{observed}')");
+            let script = format!("echo {observed}");
             let mut rows = Vec::new();
             version(
                 process,
                 &mut rows,
                 Version {
                     id: "fixture",
-                    args: &["-I", "-c", &script],
+                    args: &["/d", "/q", "/c", &script],
                     expected: "2.3.1",
                     setup: "install pinned version",
                 },
-                Some(&python),
+                Some(Path::new(&shell)),
                 &repo,
             );
             check_eq!(

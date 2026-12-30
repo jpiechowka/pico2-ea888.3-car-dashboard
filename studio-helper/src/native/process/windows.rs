@@ -449,13 +449,15 @@ fn recover(
 }
 #[cfg(test)]
 mod tests {
-    //! Harmless Python subprocess fixtures for stream delivery, limits, cancellation and descendant ownership.
-    use std::env::{current_dir, split_paths, temp_dir, var_os};
+    //! Disposable native subprocess fixtures for stream delivery, limits, cancellation and descendant ownership.
+    use std::env::{args, current_dir, current_exe, temp_dir, var_os};
     use std::fs::{File, remove_file};
+    use std::io::Write as _;
     use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, IntoRawHandle as _, OwnedHandle};
     use std::path::PathBuf;
-    use std::process::id;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::process::{Command, Stdio, id};
+    use std::thread::sleep;
+    use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
     use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 
@@ -463,20 +465,105 @@ mod tests {
     use super::{CloseHandle, Duration, FailureKind, Path, io, run, run_stream};
     use crate::fixture_checks::{Checked as _, check, check_eq};
 
-    /// Returns the first installed Python executable on PATH for isolated child tests.
-    ///
-    /// # Errors
-    /// Return a fixture failure if the search path or Python is missing.
-    ///
-    /// The Python fixture waits for an explicit acknowledgement. See
-    /// [`sanitized_output_is_delivered_before_child_exit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process/windows.rs).
-    fn cmd() -> Result<PathBuf, String> {
-        split_paths(&var_os("PATH").checked()?)
-            .map(|directory| directory.join("python.exe"))
-            .find(|path| path.is_file())
-            .checked()
+    /// Exact libtest selector for the disposable child.
+    const CHILD: &str = "native::process::windows::tests::owned_child";
+
+    /// Return the current executable's test arguments for `mode` and an optional acknowledgement `marker`.
+    fn fixture<'case>(
+        mode: &'case str,
+        marker: Option<&'case str>,
+    ) -> Vec<&'case str> {
+        let mut words = vec!["--quiet", "--nocapture", "--exact", CHILD, "dashboard-child", mode];
+        words.extend(marker);
+        words
     }
 
+    /// Wait up to five seconds for `marker`. Return an error if no observer acknowledges live output.
+    ///
+    /// # Errors
+    /// Return I/O failure or an expired barrier.
+    fn await_observer(marker: &Path) -> Result<(), String> {
+        let started = Instant::now();
+        while !marker.try_exists().checked()? {
+            check!(
+                started.elapsed() < Duration::from_secs(5),
+                "observer missed live output"
+            );
+            sleep(Duration::from_millis(5));
+        }
+        Ok(())
+    }
+
+    /// Re-enter the test executable with fixed modes. Ordinary runs verify a successful supervised child.
+    ///
+    /// # Errors
+    /// Return unexpected mode, startup, byte delivery, barrier or terminal status errors.
+    #[test]
+    fn owned_child() -> Result<(), String> {
+        let mut words = args().skip_while(|word| word != "dashboard-child").skip(1);
+        let Some(mode) = words.next() else {
+            let success = run(
+                &current_exe().checked()?,
+                &fixture("success", None),
+                &current_dir().checked()?,
+                Duration::from_secs(5),
+                PROBE_LIMIT,
+            )
+            .checked()?;
+            check_eq!(success.code, Some(0_i32));
+            check!(success.stdout.lines().any(|line| line == "hello"));
+            check_eq!(success.stderr, "diagnostic\n");
+            return Ok(());
+        };
+        let mut output = io::stdout().lock();
+        let mut error = io::stderr().lock();
+        match mode.as_str() {
+            "success" => {
+                writeln!(output, "hello").checked()?;
+                writeln!(error, "diagnostic").checked()?;
+                return Ok(());
+            }
+            "early" => {
+                writeln!(output, "early").checked()?;
+                await_observer(Path::new(&words.next().checked()?))?;
+                return writeln!(output, "acknowledged").checked();
+            }
+            "partial" => output.write_all(b"important diagnostic\x1B[31m\xE2").checked()?,
+            "cancel" => {
+                output.write_all(b"partial").checked()?;
+                output.flush().checked()?;
+                writeln!(error, "ready").checked()?;
+            }
+            "private" => {
+                writeln!(output, "private-machine-report").checked()?;
+                writeln!(error, "public-diagnostic").checked()?;
+            }
+            "overflow" => return output.write_all(&vec![b'x'; 100_000]).checked(),
+            "sleep" => {}
+            "observe" | "tree" => {
+                let mut child = Command::new(current_exe().checked()?)
+                    .args(fixture("sleep", None))
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .checked()?;
+                if mode == "observe" {
+                    writeln!(output, "{}", child.id()).checked()?;
+                    await_observer(Path::new(&words.next().checked()?))?;
+                    output.write_all(&vec![b'x'; 100_000]).checked()?;
+                    output.flush().checked()?;
+                }
+                let status = child.wait().checked()?;
+                return Err(format!("descendant remained alive until {status}"));
+            }
+            _ => return Err("unrecognized child mode".into()),
+        }
+        output.flush().checked()?;
+        error.flush().checked()?;
+        sleep(Duration::from_secs(30));
+        Err("child survived its supervisor deadline".into())
+    }
     /// Return a unique temporary acknowledgement path for `name` without creating the file.
     ///
     /// # Errors
@@ -504,15 +591,8 @@ mod tests {
         let mut observed = None;
         let mut duplicate = false;
         let output = run_stream(
-            &cmd()?,
-            &[
-                "-I",
-                "-u",
-                "-c",
-                "import sys,time,pathlib; print('early',flush=True)\nwhile not pathlib.Path(sys.argv[1]).exists(): \
-                 time.sleep(0.005)\nprint('acknowledged')",
-                flag.to_str().checked()?,
-            ],
+            &current_exe().checked()?,
+            &fixture("early", Some(flag.to_str().checked()?)),
             &current_dir().checked()?,
             Duration::from_secs(5),
             PROBE_LIMIT,
@@ -544,12 +624,8 @@ mod tests {
     fn successful_and_failed_exit() -> Result<(), String> {
         let cwd = current_dir().checked()?;
         let output = run(
-            &cmd()?,
-            &[
-                "-I",
-                "-c",
-                "import sys; print('hello'); print('error', file=sys.stderr); sys.exit(7)",
-            ],
+            &PathBuf::from(var_os("ComSpec").checked()?),
+            &["/d", "/q", "/c", "echo hello&echo error 1>&2&exit 7"],
             &cwd,
             Duration::from_secs(2),
             PROBE_LIMIT,
@@ -586,16 +662,8 @@ mod tests {
     fn deadline_retains_sanitized_partial_line() -> Result<(), String> {
         let mut lines = Vec::new();
         let result = run_stream(
-            &cmd()?,
-            &[
-                "-I",
-                // Use only built-in sys/time. Site hooks would consume the child deadline.
-                "-S",
-                "-u",
-                "-c",
-                "import sys,time; sys.stdout.buffer.write(b'important diagnostic\\x1b[31m\\xe2'); sys.stdout.flush(); \
-                 time.sleep(30)",
-            ],
+            &current_exe().checked()?,
+            &fixture("partial", None),
             &current_dir().checked()?,
             Duration::from_secs(1),
             PROBE_LIMIT,
@@ -606,7 +674,13 @@ mod tests {
         check!(failure.output_incomplete);
         check_eq!(failure.discarded_bytes, 0);
         check!(failure.to_string().contains("important diagnostic\u{fffd}"));
-        check_eq!(lines, [(false, "important diagnostic\u{fffd}".to_owned())]);
+        check_eq!(
+            lines,
+            [
+                (false, "running 1 test".to_owned()),
+                (false, "important diagnostic\u{fffd}".to_owned())
+            ]
+        );
         let mut operation = ProcessContext::default();
         check!(operation.record(Err(failure)).is_err());
         check!(operation.closure(0, 0).output_incomplete);
@@ -628,14 +702,8 @@ mod tests {
         let _reset = Reset;
         let mut lines = Vec::new();
         let failure = run_stream(
-            &cmd()?,
-            &[
-                "-I",
-                "-u",
-                "-c",
-                "import sys,time; sys.stdout.write('partial'); sys.stdout.flush(); sys.stderr.write('ready\\n'); \
-                 sys.stderr.flush(); time.sleep(30)",
-            ],
+            &current_exe().checked()?,
+            &fixture("cancel", None),
             &current_dir().checked()?,
             Duration::from_secs(5),
             PROBE_LIMIT,
@@ -651,7 +719,14 @@ mod tests {
         check_eq!(failure.kind, FailureKind::Cancelled);
         check!(failure.output_incomplete);
         check_eq!(failure.discarded_bytes, 0);
-        check_eq!(lines, [(true, "ready".into()), (false, "partial".into())]);
+        check_eq!(
+            lines,
+            [
+                (false, "running 1 test".into()),
+                (true, "ready".into()),
+                (false, "partial".into())
+            ]
+        );
         Ok(())
     }
     /// Machine-stdout failure tails stay private while stderr remains available in the operation diagnostic.
@@ -661,16 +736,8 @@ mod tests {
     #[test]
     fn failed_machine_report_retains_only_public_stderr_tail() -> Result<(), String> {
         let result = run_stream(
-            &cmd()?,
-            &[
-                "-I",
-                // Use only built-in sys/time. Site hooks would consume the child deadline.
-                "-S",
-                "-u",
-                "-c",
-                "import sys,time; print('private-machine-report'); print('public-diagnostic',file=sys.stderr); \
-                 time.sleep(30)",
-            ],
+            &current_exe().checked()?,
+            &fixture("private", None),
             &current_dir().checked()?,
             Duration::from_secs(1),
             PROBE_LIMIT,
@@ -690,13 +757,8 @@ mod tests {
     #[test]
     fn deadline_closes_descendant_tree() -> Result<(), String> {
         let error = run(
-            &cmd()?,
-            &[
-                "-I",
-                "-c",
-                "import subprocess,sys,time; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); \
-                 time.sleep(30)",
-            ],
+            &current_exe().checked()?,
+            &fixture("tree", None),
             &current_dir().checked()?,
             Duration::from_millis(100),
             PROBE_LIMIT,
@@ -730,7 +792,7 @@ mod tests {
     /// # Errors
     /// Return the last system error on a failed status query.
     ///
-    /// The sleeping Python child changes from active to exited. See
+    /// The sleeping Rust child changes from active to exited. See
     /// [`descendant_is_observed_and_joined`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process/windows.rs).
     fn exit_code(handle: &OwnedHandle) -> io::Result<u32> {
         let mut code = 0;
@@ -749,15 +811,11 @@ mod tests {
     #[test]
     fn descendant_is_observed_and_joined() -> Result<(), String> {
         let marker = marker_path("probe-ready")?;
-        // The parent waits for our live-process observation before triggering the
-        // pipe failure. Python startup time is not the cleanup assertion's clock.
-        let script = "import subprocess,sys,time,pathlib\np=subprocess.Popen([sys.executable,'-I','-c','import time; \
-                      time.sleep(30)'])\nprint(p.pid,flush=True)\nwhile not pathlib.Path(sys.argv[1]).exists(): \
-                      time.sleep(0.005)\nprint('x'*100000,flush=True)\ntime.sleep(30)";
+        // The parent waits for this acknowledgement before triggering the quota failure.
         let mut witness = None;
         let result = run_stream(
-            &cmd()?,
-            &["-I", "-u", "-c", script, marker.to_str().checked()?],
+            &current_exe().checked()?,
+            &fixture("observe", Some(marker.to_str().checked()?)),
             &current_dir().checked()?,
             Duration::from_secs(10),
             1024,
@@ -783,7 +841,7 @@ mod tests {
         // closing the process handle exactly once and checking success.
         let closed = unsafe { CloseHandle(handle.into_raw_handle()) };
         check!(closed != 0_i32, "query handle must close successfully");
-        // This Python program sleeps and never exits with STILL_ACTIVE (259).
+        // This Rust fixture sleeps and never exits with STILL_ACTIVE (259).
         check_eq!(status, 259, "descendant was not live at the barrier");
         check!(
             after.checked()? != 259,
@@ -802,8 +860,8 @@ mod tests {
     #[test]
     fn excessive_output_is_rejected() -> Result<(), String> {
         let error = run(
-            &cmd()?,
-            &["-I", "-c", "print('x'*100000)"],
+            &current_exe().checked()?,
+            &fixture("overflow", None),
             &current_dir().checked()?,
             Duration::from_secs(3),
             1024,

@@ -17,7 +17,10 @@ $trunk = Join-Path $toolRoot 'bin/trunk.exe'
 $helperRoot = Join-Path $repoRoot 'target/studio-helper'
 $helperExecutable = Join-Path $helperRoot 'debug/studio-helper.exe'
 $toolchainText = Get-Content -LiteralPath (Join-Path $repoRoot 'rust-toolchain.toml') -Raw
-if ($toolchainText -notmatch '(?m)^channel = "(nightly-\d{4}-\d{2}-\d{2})"\s*$') { throw 'Expected dated nightly in rust-toolchain.toml' }
+if ([regex]::Matches($toolchainText, '(?m)^\s*(channel|"channel"|''channel'')\s*=').Count -ne 1 -or
+    $toolchainText -cnotmatch '(?m)^channel = "(nightly-\d{4}-\d{2}-\d{2})"\s*$') {
+    throw 'Expected one dated nightly in rust-toolchain.toml'
+}
 $toolchain = $Matches[1]
 if (-not [Environment]::Is64BitOperatingSystem -or [Environment]::OSVersion.Platform -ne 'Win32NT' -or [Environment]::OSVersion.Version.Major -lt 10 -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw 'Native Studio launcher requires Windows 10/11 x64. Static browser editing/export is independent.' }
 if ($Helper) {
@@ -46,30 +49,38 @@ try {
     $env:NO_COLOR = 'true'
     $env:RUSTUP_AUTO_INSTALL = '0'
     $env:RUSTUP_TOOLCHAIN = $toolchain
-    $env:PATH = (Join-Path $toolRoot 'bin') + [IO.Path]::PathSeparator + $previousPath
+    . (Join-Path $PSScriptRoot 'SetupTools.ps1')
+    # Resolve the original Rust installation before adding repository tools to PATH.
+    $rustup = Get-Command rustup.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -eq $rustup) {
+        throw 'Rustup is missing. Install Rust for Windows x64 from https://rustup.rs, reopen PowerShell, then rerun configurator/Studio.ps1 -Setup. Install Visual Studio Build Tools with Desktop development with C++ and the Windows SDK when prompted. Nothing was installed.'
+    }
     if ($Setup) {
-        . (Join-Path $PSScriptRoot 'SetupTools.ps1')
-        Assert-StudioSetupPython
-        if (-not (Get-Command rustup -CommandType Application -ErrorAction SilentlyContinue)) {
-            throw 'Rustup is missing. Install Rust for Windows x64 from https://rustup.rs, reopen PowerShell, then rerun configurator/Studio.ps1 -Setup. Install Visual Studio Build Tools with Desktop development with C++ and the Windows SDK when prompted.'
+        . (Join-Path $PSScriptRoot 'SetupBootstrap.ps1')
+        $cargo = Get-Command cargo.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($null -eq $cargo) {
+            throw 'Rustup Cargo proxy missing. Repair the installation from https://rustup.rs then rerun -Setup. Nothing was installed.'
         }
         [IO.Directory]::CreateDirectory($toolRoot) | Out-Null
         $setupLock = Open-StudioSetupLock (Join-Path $toolRoot 'setup.lock')
         Write-Host "Explicit setup: $toolchain, ARM/Wasm targets, LLVM tools, pinned editor CLIs and the prerequisite checker. Downloads may occur."
-        Invoke-StudioSetupProcess $repoRoot @('rustup','toolchain','install',$toolchain,'--profile','minimal','--component','llvm-tools-preview','--component','rustfmt','--component','clippy','--target','thumbv8m.main-none-eabihf','--target','wasm32-unknown-unknown') -Timeout 1800 -Stream
-        Invoke-StudioSetupProcess $repoRoot @('cargo',"+$toolchain",'install','trunk','--version','0.22.3','--locked','--root',$toolRoot) -Timeout 1800 -Stream
-        Invoke-StudioSetupProcess $repoRoot @('cargo',"+$toolchain",'install','wasm-bindgen-cli','--version','0.2.131','--locked','--root',$toolRoot) -Timeout 1800 -Stream
+        Invoke-StudioBootstrap $repoRoot $rustup.Source "toolchain install $toolchain --profile minimal --component llvm-tools-preview --component rustfmt --component clippy --target thumbv8m.main-none-eabihf --target wasm32-unknown-unknown"
+        Install-StudioDashboardTools -Repository $repoRoot -Cargo $cargo.Source -Toolchain $toolchain
+        $env:PATH = (Join-Path $toolRoot 'bin') + [IO.Path]::PathSeparator + $previousPath
+        Invoke-StudioSetupProcess $repoRoot @($cargo.Source,"+$toolchain",'install','trunk','--version','0.22.3','--locked','--root',$toolRoot) -Timeout 1800 -Stream
+        Invoke-StudioSetupProcess $repoRoot @($cargo.Source,"+$toolchain",'install','wasm-bindgen-cli','--version','0.2.131','--locked','--root',$toolRoot) -Timeout 1800 -Stream
         Install-StudioReleaseTools -Repository $repoRoot
-        Invoke-StudioSetupProcess $repoRoot @('cargo',"+$toolchain",'build','--manifest-path',(Join-Path $repoRoot 'studio-helper/Cargo.toml'),'--locked','--target-dir',$helperRoot) -Timeout 1800 -Stream
-        Invoke-StudioSetupProcess $repoRoot @('cargo',"+$toolchain",'fetch','--manifest-path',(Join-Path $repoRoot 'configurator/Cargo.toml'),'--locked') -Timeout 1800 -Stream
+        Invoke-StudioSetupProcess $repoRoot @($cargo.Source,"+$toolchain",'build','--manifest-path',(Join-Path $repoRoot 'studio-helper/Cargo.toml'),'--locked','--target-dir',$helperRoot) -Timeout 1800 -Stream
+        Invoke-StudioSetupProcess $repoRoot @($cargo.Source,"+$toolchain",'fetch','--manifest-path',(Join-Path $repoRoot 'configurator/Cargo.toml'),'--locked') -Timeout 1800 -Stream
         Write-Host 'Setup installed the pinned Rust/editor tools, Binaryen 134.a and picotool 2.3.1. MSVC/SDK may still require the manual steps listed by Check.'
         Invoke-StudioSetupProcess $repoRoot @($helperExecutable,'check','--repo',$repoRoot) -Stream -AllowFailure
         exit $LASTEXITCODE
     }
     if (-not (Test-Path -LiteralPath $trunk -PathType Leaf)) { throw 'Trunk is missing. Run .\configurator\Studio.ps1 -Setup explicitly first.' }
-    $version = & $trunk --version
+    $env:PATH = (Join-Path $toolRoot 'bin') + [IO.Path]::PathSeparator + $previousPath
+    $version = Invoke-StudioSetupProcess $repoRoot @($trunk,'--version')
     if ($LASTEXITCODE -ne 0 -or $version.Trim() -ne 'trunk 0.22.3') { throw 'Expected Trunk 0.22.3 in target/configurator-tools/bin. Run -Setup.' }
-    $targets = & rustup target list --installed --toolchain $toolchain
+    $targets = Invoke-StudioSetupProcess $repoRoot @($rustup.Source,'target','list','--installed','--toolchain',$toolchain)
     if ($LASTEXITCODE -ne 0 -or $targets -notcontains 'wasm32-unknown-unknown') { throw 'Pinned Wasm target is missing. Run -Setup.' }
     # Existing static editor build/serve workflow. No implicit rustup/cargo installation.
     if ($Serve) { & $trunk serve --release --locked --offline --address 127.0.0.1 --port $Port }

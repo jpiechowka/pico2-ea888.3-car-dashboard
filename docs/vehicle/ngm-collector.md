@@ -268,6 +268,11 @@ From the repository root, after the current integration gates have passed:
 ./firmware/scripts/Build-NgmCollector.ps1 -Name ngm-collect-280-01 -Profile 280-70 -Expert
 ```
 
+The Rust equivalent for a stock build is
+`cargo run --locked -p dashboard-tools -- probe-build ngm-collect-stock-02 --tool ngm-collector`.
+This command [builds and checks the files](../validation/host-tools.md#probe-identity-and-collector)
+without opening a device or starting collection.
+
 The wrapper mirrors [identity build admission](ngm-identity.md#build-and-image-identity):
 unique 1–64 character ASCII attempt name, stock default, explicit Expert for
 `280-70`, no automatic device opening or flashing. Artifacts are

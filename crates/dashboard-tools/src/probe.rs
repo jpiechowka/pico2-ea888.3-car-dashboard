@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::image::{Elf, ProgramMap, check_flash_lockout, geometry, inspect_program, read_uf2, verify_uf2};
 use crate::{event, evidence, files, sha};
+pub mod build;
 mod layout;
 mod source;
 mod stack;

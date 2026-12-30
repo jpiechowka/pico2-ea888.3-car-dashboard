@@ -2,9 +2,15 @@
 
 Run `configurator/Studio.ps1 -Setup` on Windows 10/11 x64 in **PowerShell 7.2 or
 newer** (`pwsh`, preferably a currently supported release). Windows PowerShell
-5.1 is rejected before setup performs I/O. Install **Python 3.11 or newer on PATH**,
-rustup and Visual Studio C++ Build Tools with Windows SDK first. Python owns
-bounded child-process execution during setup; it is not installed by this script.
+5.1 is rejected before setup performs I/O. Install rustup and Visual Studio C++
+Build Tools with Windows SDK first. Python 3.11+ is still required by the
+dashboard build during migration. The probe builder and Setup supervisor use
+Rust. Before the runner exists, the [bootstrap](../../configurator/SetupBootstrap.ps1)
+uses Windows Job Objects for rustup and the first locked host build. Setup hashes
+workspace sources before and after that build, then stores a source and executable
+receipt beside `dashboard-tools.exe`. The receipt detects local drift. It does
+not authenticate a publisher. Rerun Setup after tool changes or interrupted installs.
+
 [Install PowerShell](https://learn.microsoft.com/en-us/powershell/scripting/install/install-powershell-on-windows),
 [Python for Windows](https://www.python.org/downloads/windows/),
 [Rust installation](https://www.rust-lang.org/tools/install).

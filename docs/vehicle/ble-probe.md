@@ -450,11 +450,12 @@ to identify the particular failure path. See the [source and validation record](
 
 ## Build from the command line
 
-Windows prerequisites are the same pinned Rust, Python 3.11+, MSVC/SDK and
-PowerShell 7 tools listed in the [README](../../README.md#requirements-and-first-run).
-The checked wrapper uses picotool **2.3.1** from
-`target/configurator-tools/bin/picotool.exe`; the existing explicit
-`./configurator/Studio.ps1 -Setup` installs it. Serving/building Studio is unnecessary.
+Use the pinned Rust compiler, MSVC/SDK and PowerShell 7.2+ on Windows.
+Explicit [Setup](../configurator/setup-tools.md) installs the local Rust
+`dashboard-tools` command and picotool **2.3.1** under
+`target/configurator-tools/bin/`. The standalone build needs no Python,
+Studio server or attached board. The wrappers verify the installed executable
+and source receipt. Rerun Setup explicitly after changing the command sources.
 
 From the repository root:
 
@@ -465,6 +466,10 @@ From the repository root:
 # Owner-requested experimental profile: CPU280 MHz / SPI70 MHz / 1.30 V.
 ./firmware/scripts/Build-BleProbe.ps1 -Name probe-280-01 -Profile 280-70 -Expert
 ```
+
+For a manual build using the current Rust sources and the same installed
+converter, run `cargo run --locked -p dashboard-tools -- probe-build probe-stock-02`
+at the repository root. See [all three build commands](../validation/host-tools.md#probe-identity-and-collector).
 
 `280-70` is the owner's reported working overclock, not a safe electrical rating.
 See [clock limitations](../../README.md#experimental-clock-profiles). The radio
@@ -477,7 +482,11 @@ ambient compiler/profile/dashboard/source-identity overrides in the child proces
 symbols and explicitly passes **`-C target-cpu=cortex-m33`** for
 **`thumbv8m.main-none-eabihf`**. It stores commands, sources, resolved clocks, ELF,
 UF2 and a separate utility image receipt under
-`firmware/target/ble-probe-captures/<name>/`. It checks source drift, radio/HAL
+`firmware/target/ble-probe-captures/<name>/`. To keep MSVC object paths short,
+Cargo compiles in a fresh `firmware/target/bp-*` directory. After the compiler
+returns, the wrapper retains this directory as `build/` inside the attempt.
+A failed move leaves the original staging directory for diagnosis.
+The wrapper checks source drift, radio/HAL
 provenance, capture/settings boundaries, reviewed flash-lockout code, fixed buffers,
 conservative stack reserves and exact UF2 payload equality. It embeds a digest of
 the source inventory and checks the linked bytes against the manifest; that digest
@@ -536,7 +545,7 @@ After a source change, rebuild and verify the source-bound image.
 
 ```powershell
 $capture = './firmware/target/ble-probe-captures/probe-280-01'
-python ./firmware/scripts/ble_probe_image.py "$capture/ble-probe.elf" "$capture/ble-probe.uf2" "$capture/manifest.json" --result "$capture/preflash.json"
+cargo run --locked -p dashboard-tools -- probe-image "$capture/ble-probe.elf" "$capture/ble-probe.uf2" "$capture/manifest.json" --result "$capture/preflash.json"
 if ($LASTEXITCODE -ne 0) { throw 'Image checks failed' }
 $tool = './target/configurator-tools/bin/picotool.exe'
 $manifest = Get-Content "$capture/manifest.json" -Raw | ConvertFrom-Json
