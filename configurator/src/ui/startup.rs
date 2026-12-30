@@ -348,15 +348,22 @@ fn timing_card(handles: &Ui) -> AnyView {
 // CLIPPY-LOCAL V123 — The view macro qualifies its generated HTML paths.
 #[expect(clippy::absolute_paths, reason = "Leptos emits absolute element constructors for timing_card (13 tags)")]
 { view! {
-        <section class="startup-card"><h3>"Playback and timing"</h3><div class="startup-grid"><label>"Animation"<select disabled=move ||ui.snapshot_blocked() aria-label="Startup animation" prop:value=move ||state.profile.get().theme.wire_tag().to_string() on:change=move |event|{if let Ok(code)=event_target_value(&event).parse::<u8>() && let Some(theme)=StartupTheme::from_wire_tag(code) {state.edit(&ui, |profile|profile.theme=theme);}}>{StartupTheme::ALL.into_iter().map(|current_theme|{
+        <section class="startup-card"><h3>"Playback and timing"</h3><div class="startup-grid"><label>"Animation"<select disabled=move ||ui.snapshot_blocked() aria-label="Startup animation" prop:value=move ||state.profile.get().theme.wire_tag().to_string() on:change=move |event|{if let Ok(code)=event_target_value(&event).parse::<u8>() && let Some(theme)=StartupTheme::from_wire_tag(code) && !theme.is_retired() && (theme != StartupTheme::Custom || ui.editor.with_untracked(|editor| editor.startup_artwork().is_some())) {state.edit(&ui, |profile|profile.theme=theme);}
+            event_target::<web_sys::HtmlSelectElement>(&event).set_value(&state.profile.get_untracked().theme.wire_tag().to_string());}>{StartupTheme::ALL.into_iter().map(|current_theme|{
 // CLIPPY-LOCAL V124 — The view macro qualifies its generated HTML paths.
 #[expect(clippy::absolute_paths, reason = "Leptos emits absolute element constructors for timing_card (1 tag)")]
 { view!{<option value=current_theme.wire_tag().to_string()>{current_theme.label()}</option>} }
-}).collect_view()}<Show when=move ||ui.editor.with(|editor| editor.startup_artwork().is_some())><option value="5">"Custom artwork"</option></Show></select></label>
+}).collect_view()}<Show when=move ||state.profile.get().theme.is_retired() || ui.editor.with(|editor| editor.startup_artwork().is_some())>
+            <option disabled=move ||state.profile.get().theme.is_retired() value=move ||state.profile.get().theme.wire_tag().to_string() prop:selected=true>{move ||state.profile.get().theme.label()}</option>
+        </Show></select></label>
         <label>"System check"<select aria-label="Startup system check" prop:value=move ||match state.profile.get().status {StartupStatus::Off=>"0",StartupStatus::Brief=>"1",StartupStatus::Detailed=>"2"} on:change=move |event|{let value=match event_target_value(&event).as_str(){"0"=>StartupStatus::Off,"2"=>StartupStatus::Detailed,_=>StartupStatus::Brief};state.edit(&ui, |profile|profile.status=value);}>
             <option value="0">"Off"</option><option value="1">"Brief"</option><option value="2">"Detailed"</option>
         </select></label>
-        </div><p class="hint">"Shows completed checks and the current OBD state. Configured sources do not prove ECU support or a connection."</p>
+        </div><p class="hint">{move ||if state.profile.get().theme.is_retired() {
+            "This project uses a retired animation. Preview and firmware show AEZAKMI. Select a replacement to update the saved choice."
+        } else {
+            "Shows completed checks and the current OBD state. Configured sources do not prove ECU support or a connection."
+        }}</p>
         <div class="startup-grid"><TimingInput ui field=StartupNumber::StatusMilliseconds label="Status duration (ms)"/><TimingInput ui field=StartupNumber::SplashMilliseconds label="Splash duration (ms)"/></div>
         <p class="hint">"Status: 0–2000 ms. Splash: 0–10000 ms; 0 skips the animation independently of the system check."</p>
         <Show when=move ||ui.editor.with(Editor::has_startup_draft)>

@@ -3,6 +3,7 @@ use core::slice;
 use std::fs;
 use std::path::Path;
 
+use dashboard_config::startup::StartupTheme;
 use dashboard_config_tools::sha256_hex;
 use gif::{ColorOutput, DecodeOptions, Repeat};
 use serde_json::Value;
@@ -266,8 +267,9 @@ fn complete_startup_export() -> Result<(), String> {
     check_eq!(manifest.get("lossless_rgb_verified").checked()?, &true);
     check_eq!(manifest.get("source_hash_line_endings").checked()?, &"LF");
     let hashes = manifest.get("source_sha256").and_then(Value::as_object).checked()?;
-    check_eq!(hashes.len(), 3_usize);
+    check_eq!(hashes.len(), 4_usize);
     for name in [
+        "crates/dashboard-core/src/boot_sequence/scene/art.rs",
         "crates/dashboard-core/src/boot_sequence/scene.rs",
         "crates/dashboard-config/src/startup.rs",
         "host/examples/startup_gallery.rs",
@@ -277,7 +279,10 @@ fn complete_startup_export() -> Result<(), String> {
         check_eq!(hashes.get(name).checked()?, &sha256_hex(normalized.as_bytes()));
     }
     let captures = manifest.get("captures").and_then(Value::as_array).checked()?;
-    check_eq!(captures.len(), 20_usize);
+    let mut names = StartupTheme::ALL.map(StartupTheme::gallery_name);
+    names.sort_unstable();
+    check_eq!(names, startup::THEMES.map(Some));
+    check_eq!(captures.len(), 10_usize);
     let mut records = captures.iter();
     for theme in startup::THEMES {
         check_pair(&output, theme, records.next().checked()?, false)?;
@@ -344,8 +349,19 @@ fn missing_coverage_or_bad_destination_preserves_prior_results() -> Result<(), S
     for shape in ["Landscape", "Portrait"] {
         fs::write(source.join(format!("aezakmi-{shape}-1200.ppm")), b"unused").checked()?;
     }
-    let incomplete = run(&["startup".into(), source.into(), published.as_os_str().to_owned()]);
-    check!(matches!(incomplete, Err(error) if error.contains("all 10 Landscape")));
+    let request = [
+        "startup".into(),
+        source.as_os_str().to_owned(),
+        published.as_os_str().to_owned(),
+    ];
+    let incomplete = run(&request);
+    check!(matches!(incomplete, Err(error) if error.contains("all 5 Landscape")));
+    check_eq!(fs::read(&sentinel).checked()?, b"prior");
+    // A folder of the expected size still fails if a stale capture displaces an active name.
+    for stem in ["boost-bro", "sanic", "turbo", "obsolete"] {
+        fs::write(source.join(format!("{stem}-Landscape-1200.ppm")), b"unused").checked()?;
+    }
+    check!(matches!(run(&request), Err(error) if error.contains("all 5 Landscape")));
     check_eq!(fs::read(&sentinel).checked()?, b"prior");
     let mut batch = Batch {
         staging: tempdir().checked()?,

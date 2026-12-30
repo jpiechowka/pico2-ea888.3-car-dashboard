@@ -110,12 +110,12 @@ mod tests {
             StartupTheme::Turbo,
             StartupTheme::Sanic,
             StartupTheme::BoostBro,
-            StartupTheme::WhereLambo,
+            StartupTheme::Retired4,
             StartupTheme::Custom,
-            StartupTheme::MachineSpirit,
-            StartupTheme::RitualDiagnostics,
-            StartupTheme::RedGoesFasta,
-            StartupTheme::BoostPadawan,
+            StartupTheme::Retired6,
+            StartupTheme::Retired7,
+            StartupTheme::Retired8,
+            StartupTheme::Retired9,
             StartupTheme::TurboBrainlet,
         ]) {
             for (status_byte, status) in
@@ -257,12 +257,12 @@ mod tests {
             StartupTheme::Turbo,
             StartupTheme::Sanic,
             StartupTheme::BoostBro,
-            StartupTheme::WhereLambo,
+            StartupTheme::Retired4,
             StartupTheme::Custom,
-            StartupTheme::MachineSpirit,
-            StartupTheme::RitualDiagnostics,
-            StartupTheme::RedGoesFasta,
-            StartupTheme::BoostPadawan,
+            StartupTheme::Retired6,
+            StartupTheme::Retired7,
+            StartupTheme::Retired8,
+            StartupTheme::Retired9,
             StartupTheme::TurboBrainlet,
         ];
         for tag in 0..=u8::MAX {
@@ -281,7 +281,43 @@ mod tests {
             }
         }
         let tags: Vec<_> = StartupTheme::ALL.into_iter().map(StartupTheme::wire_tag).collect();
-        check_eq!(tags, [0, 1, 2, 3, 4, 6, 7, 8, 9, 10]);
+        check_eq!(tags, [0, 1, 2, 3, 10]);
+        for theme in expected {
+            let retired = matches!(theme.wire_tag(), 4 | 6..=9);
+            check_eq!(theme.is_retired(), retired);
+            check_eq!(theme.gallery_name().is_some(), StartupTheme::ALL.contains(&theme));
+            check_eq!(
+                StartupTheme::ALL.contains(&theme),
+                !retired && theme != StartupTheme::Custom
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    /// Preserve original Serde ordinals and legacy names even when the artwork has been removed.
+    ///
+    /// # Errors
+    /// Return the first tag, Postcard or optional JSON mismatch.
+    fn archived_theme_identities_stay_serializable() -> Result<(), String> {
+        for tag in 0_u8..=10 {
+            let theme = StartupTheme::from_wire_tag(tag).checked()?;
+            check_eq!(postcard::from_bytes::<StartupTheme>(&[tag]).checked()?, theme);
+            check_eq!(postcard::to_slice(&theme, &mut [0_u8; 1]).checked()?, &[tag]);
+        }
+        #[cfg(feature = "json")]
+        for (tag, name) in [
+            (4_u8, "WhereLambo"),
+            (6, "MachineSpirit"),
+            (7, "RitualDiagnostics"),
+            (8, "RedGoesFasta"),
+            (9, "BoostPadawan"),
+        ] {
+            let string = serde_json::to_string(name).checked()?;
+            let theme = serde_json::from_str::<StartupTheme>(&string).checked()?;
+            check_eq!(theme.wire_tag(), tag);
+            check_eq!(serde_json::to_string(&theme).checked()?, string);
+        }
         Ok(())
     }
 
@@ -291,7 +327,7 @@ mod tests {
     /// # Errors
     ///
     /// Returns an error for a failed round trip for tag nine or unexpected version-one admission.
-    fn padawan_tag_nine_is_additive_and_legacy_rejects_it() -> Result<(), String> {
+    fn retired_tag_nine_is_additive_and_legacy_rejects_it() -> Result<(), String> {
         let mut bytes = *b"EASP\x02\x09\x01\x03\x58\x02\xc4\x09\x00\x00\x00\x00";
         let profile = StartupProfile::decode(&bytes).ok_or("v2 tag9")?;
         check_eq!(profile.encode(), Some(bytes));

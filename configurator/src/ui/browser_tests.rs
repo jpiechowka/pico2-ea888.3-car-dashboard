@@ -4,6 +4,7 @@ use core::cell::Cell;
 use std::panic::set_hook;
 
 use dashboard_configurator::config::{default_config, default_widget};
+use dashboard_core::startup::StartupTheme;
 use js_sys::Reflect;
 use wasm_bindgen::JsValue;
 use wasm_bindgen::closure::Closure;
@@ -692,12 +693,39 @@ async fn dom_cases(ui: &Ui) -> Result<(), JsValue> {
         .query_selector("select[aria-label='Startup animation']")?
         .ok_or("missing startup picker")?
         .dyn_into::<web_sys::HtmlSelectElement>()?;
-    for tag in [6_u8, 7, 8, 9, 10, 0] {
+    check(picker.length() == 5, "unexpected built-in animation count")?;
+    for tag in [4_u8, 5, 6, 7, 8, 9] {
+        picker.set_value(&tag.to_string());
+        check(picker.value().is_empty(), "retired or missing artwork still selectable")?;
+    }
+    let mut legacy = ui.editor.with_untracked(Editor::startup_profile);
+    legacy.theme = StartupTheme::Retired9;
+    check(
+        ui.run(|editor| editor.set_startup_profile(legacy)),
+        "legacy startup rejected",
+    )?;
+    tick().await?;
+    check(
+        picker.value() == "9" && picker.query_selector("option:disabled")?.is_some(),
+        "legacy fallback not shown as a disabled selection",
+    )?;
+    for (index, tag) in [
+        (0_i32, 0_u8),
+        (1_i32, 1),
+        (2_i32, 2),
+        (3_i32, 3),
+        (4_i32, 10),
+        (0_i32, 0),
+    ] {
         picker.set_value(&tag.to_string());
         if !picker.dispatch_event(&web_sys::Event::new("change")?)? {
             return Err("Browser test event was cancelled".into());
         }
         tick().await?;
+        check(
+            picker.length() == 5 && picker.selected_index() == index,
+            "wrong startup order or legacy option still present",
+        )?;
         check(
             ui.editor
                 .with_untracked(|editor| editor.startup_profile().theme.wire_tag())

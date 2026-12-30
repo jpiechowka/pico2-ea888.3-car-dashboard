@@ -55,6 +55,26 @@ pub mod projects {
         Ok(())
     }
     #[test]
+    /// Retired splash IDs survive complete project import and export without replacing other settings.
+    ///
+    /// # Errors
+    /// Return the first profile admission, changed ID or changed project byte failure.
+    fn retired_profiles_remain_byte_stable_in_projects() -> Result<(), String> {
+        let config = validate(default_config()).checked()?;
+        for tag in [4_u8, 6, 7, 8, 9] {
+            let mut profile = *b"EASP\x02\x00\x01\x03\x58\x02\xc4\x09\x02\x04\x00\x00";
+            *profile.get_mut(5).checked()? = tag;
+            let project = Project::new(&config, StartupProfile::decode(&profile).checked()?, None).checked()?;
+            let saved = project.encode(ExportMode::Complete).checked()?;
+            let imported = Project::decode(&saved).checked()?;
+            check!(imported.profile().theme.is_retired());
+            check_eq!(imported.profile().encode(), Some(profile));
+            check_eq!(imported.encode(ExportMode::Complete).checked()?, saved);
+        }
+        Ok(())
+    }
+
+    #[test]
     /// Round-trip a complete project and reject short headers, trailing data, versions and checksum damage.
     ///
     /// # Errors

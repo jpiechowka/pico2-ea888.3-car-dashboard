@@ -100,6 +100,60 @@ mod tests {
         Ok(())
     }
 
+    /// Stored legacy IDs share the active default art without falling into the custom-asset error path.
+    ///
+    /// # Errors
+    /// Return a missing ID or the first different pixel buffer.
+    #[test]
+    fn retired_selections_follow_the_default_scene() -> Result<(), String> {
+        for geometry in Geometry::ALL {
+            for time in [0_u64, 350, 1200, 1999, u64::MAX] {
+                let default = render(StartupTheme::Aezakmi, geometry, time, true, false);
+                for tag in [4_u8, 6, 7, 8, 9] {
+                    let theme = StartupTheme::from_wire_tag(tag).checked()?;
+                    check!(
+                        render(theme, geometry, time, true, false).0 == default.0,
+                        "tag {tag}, {geometry:?} at {time}"
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The title and punchline remain separated from moving art and the recovery footer in both layouts.
+    ///
+    /// # Errors
+    /// Return the first collapsed title, missing caption, touching band or incorrect still.
+    #[test]
+    fn native_layout_keeps_titles_and_captions_clear() -> Result<(), String> {
+        for geometry in Geometry::ALL {
+            let width = usize::from(geometry.width());
+            let (top, gap, caption, floor) = match geometry {
+                Geometry::Landscape => (10, 52, 194, 215),
+                Geometry::Portrait => (23, 72, 235, 265),
+            };
+            for theme in StartupTheme::ALL {
+                let reference = render(theme, geometry, 1200, true, false);
+                check!(reference.0 == render(theme, geometry, u64::MAX, false, true).0);
+                for time in (0..2000).step_by(50) {
+                    let frame = render(theme, geometry, time, true, false);
+                    let pixels = frame.0.as_chunks::<2>().0;
+                    let band = |start: usize, end: usize| pixels.get(start * width..end * width).checked();
+                    check!(band(top, gap)?.iter().any(|pixel| *pixel != [255, 255]));
+                    check!(band(caption, floor)?.iter().any(|pixel| *pixel != [255, 255]));
+                    for row in [gap, caption - 2, floor] {
+                        check!(
+                            band(row, row + 1)?.iter().all(|pixel| *pixel == [255, 255]),
+                            "{theme:?} {geometry:?} at {time} entered gutter {row}"
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Arbitrary seeks repeat after two seconds; nonlooping/reduced-motion output stays stable through maximum elapsed
     /// time.
     ///

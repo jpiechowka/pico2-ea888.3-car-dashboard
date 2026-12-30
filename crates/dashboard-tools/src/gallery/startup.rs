@@ -16,20 +16,10 @@ const CYCLE_MS: u16 = 2000;
 /// Splash elapsed time for the separate still image in milliseconds.
 const STILL_MS: u16 = 1200;
 /// Public basenames in manifest order. A deleted or renamed pair cannot silently shrink the gallery.
-pub(super) const THEMES: [&str; StartupTheme::ALL.len()] = [
-    "aezakmi",
-    "boost-bro",
-    "boost-padawan",
-    "machine-spirit",
-    "red-goes-fasta",
-    "ritual-diagnostics",
-    "sanic",
-    "turbo",
-    "turbo-brainlet",
-    "where-lambo",
-];
-/// Source files covered by the original gallery manifest, in repository-relative form.
-const SOURCES: [&str; 3] = [
+pub(super) const THEMES: [&str; StartupTheme::ALL.len()] = ["aezakmi", "boost-bro", "sanic", "turbo", "turbo-brainlet"];
+/// Renderer, artwork, catalogue and exporter inputs in repository-relative form.
+const SOURCES: [&str; 4] = [
+    "crates/dashboard-core/src/boot_sequence/scene/art.rs",
     "crates/dashboard-core/src/boot_sequence/scene.rs",
     "crates/dashboard-config/src/startup.rs",
     "host/examples/startup_gallery.rs",

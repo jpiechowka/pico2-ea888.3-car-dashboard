@@ -10,130 +10,71 @@
   "lossless_rgb_verified": true,
   "source_hash_line_endings": "LF",
   "source_sha256": {
-    "crates/dashboard-config/src/startup.rs": "34703228538afade481681386b344f73035a28ed0d7f208c8f9209eec076c043",
-    "crates/dashboard-core/src/boot_sequence/scene.rs": "4f0a37905197e8361239afb08d5c095ef9e1660cf59437dbbe605829118cdd24",
-    "host/examples/startup_gallery.rs": "6d3c4bbe55aa5a5dab64e8402e1105c6ac5183696bccf0786d7f0550bb2d0fff"
+    "crates/dashboard-config/src/startup.rs": "80dca04a820cd73e1ce8d7a89530350b1de49f438b72edfaa6e9b4b02e300aca",
+    "crates/dashboard-core/src/boot_sequence/scene.rs": "c06ddfc3b7c2db18aa6746c3e70534afd73308797ddc8a496bc2c9387d555d7a",
+    "crates/dashboard-core/src/boot_sequence/scene/art.rs": "af799d78c6247e500fcfd2cbe32b2339dae286d70d019b33ac251a4cc0fef92a",
+    "host/examples/startup_gallery.rs": "257c95ee804fd29feb7a5912670ceaee8d23cbf16f27e4ed6ae01c23edc5b624"
   },
   "captures": [
     {
       "theme": "aezakmi",
       "geometry": "Landscape",
-      "png_sha256": "7d85f196d76bc040957c30186936d786db40d39191c2d2a2cfcd34a81591fc81",
-      "gif_sha256": "f0fab460feb1e16b4ee0449f75b7c3d70632201eefa99e62b483f8758f280919"
+      "png_sha256": "41eaab2dcf18fe98345983392cdb31166061480bce65ed4717f01b10405bef99",
+      "gif_sha256": "084b141d847c6159fbbd320a50a27f44ac01a62779829c73b9fedb02f8ac4aab"
     },
     {
       "theme": "aezakmi",
       "geometry": "Portrait",
-      "png_sha256": "ed7f0d01e81a678920f498595158ac3aeea6e015daf17a4c011ee564e6104932",
-      "gif_sha256": "569e747a84518006e7df6feba70a0ed25ba9d76aa45dd76bb2017a44b14c1819"
+      "png_sha256": "92f0d044842ac1b2d67bc73ec63ae17fadc5077c1832e6ed579243c9c73d0dde",
+      "gif_sha256": "26c4769871d0067a0a87fa6772d4f0432b608b46467edb2ad31d4061749a808e"
     },
     {
       "theme": "boost-bro",
       "geometry": "Landscape",
-      "png_sha256": "b6dd9d449ad23bc68d8e28fa0478d50bdaa83f0fdcf2055641974eda917e093d",
-      "gif_sha256": "282a69ca8f39974825ba9f6ab4e760f548d534dc1e245892d72b64fe43547c93"
+      "png_sha256": "02c7b42dd35b7bd10a814bfedf0adab79aa7619bf83a1c9f07bdcb32239f7374",
+      "gif_sha256": "c49b34c8ecf06043a6fb499ae02257229b7c67ea3b1be475db52f57ff683de5f"
     },
     {
       "theme": "boost-bro",
       "geometry": "Portrait",
-      "png_sha256": "212b363ac2d4baeabc915686a52821f91464bf4c15b7d4d683a11084dc218d72",
-      "gif_sha256": "93e2d4d4eddc376bcab837d7205ce928a77eceaf65658a479d36b12e197f9f73"
-    },
-    {
-      "theme": "boost-padawan",
-      "geometry": "Landscape",
-      "png_sha256": "ea8ca75298b007881b5afcca5d2f07482ccc348fa28d5b1e1749e561b289601e",
-      "gif_sha256": "aa2d5d61a7b2c6ccdeb0a8a15e7b2ff2a1b8913fae3fab81d00555d5c8674421"
-    },
-    {
-      "theme": "boost-padawan",
-      "geometry": "Portrait",
-      "png_sha256": "041393d2be006cdc02337e907508a9738951b4b1d66c7a61249f53a0de381fff",
-      "gif_sha256": "596dda80dd104347b352196480384d039d91643e0c59a5f79a8cdf95a7e908b2"
-    },
-    {
-      "theme": "machine-spirit",
-      "geometry": "Landscape",
-      "png_sha256": "5e305ee1091c37d76c599a1915c592455cc798456e96200109a2855eba6ded53",
-      "gif_sha256": "a71dd951863fecf6e888a861c475ef812f2e24cd21cc0bfbebac60669ca2b389"
-    },
-    {
-      "theme": "machine-spirit",
-      "geometry": "Portrait",
-      "png_sha256": "d72e6270e9362dadf537232249441b8ba5a1fbfbb5c73bde6cd72541bce79585",
-      "gif_sha256": "6cb210b2434dee2ea8a3efa3c40fc7b29f7f1d77edd115c7a7839670c1205f7c"
-    },
-    {
-      "theme": "red-goes-fasta",
-      "geometry": "Landscape",
-      "png_sha256": "ef02d5097131b6c46d94c33f3b82901a371c930514154e543026083a7f69b3f5",
-      "gif_sha256": "84d02d2ed9ce30f780cdc24fdcbd5db1bbb706ddc9d6b56601d476b1d00741a4"
-    },
-    {
-      "theme": "red-goes-fasta",
-      "geometry": "Portrait",
-      "png_sha256": "7c5fe626596cd5bd37613a04900760c8131e8d3fbb863157cbf62ab70c2a8407",
-      "gif_sha256": "4665e2eced9efd7868a851f94fd6d7464c47ef3ba068b45a17a9d23f128e6b9f"
-    },
-    {
-      "theme": "ritual-diagnostics",
-      "geometry": "Landscape",
-      "png_sha256": "c18dd7eef1087568f2b9bfba88baeeb91a81101c9088d728fb043b4365b1202f",
-      "gif_sha256": "f964cda17679330e2f9e5c9827c3322d1bdbcb78320d822e5607be3066782504"
-    },
-    {
-      "theme": "ritual-diagnostics",
-      "geometry": "Portrait",
-      "png_sha256": "636922e583166ba959867662b037e62254fdb26d84622f807d481a348eb04abd",
-      "gif_sha256": "e642433fd483c873c2eff681ccade187ffd06c2061cb6c8c4739da29858fc533"
+      "png_sha256": "ac99433ed31660145048f7db740ab1582b324f5956d7bb95aed17ff41fd10907",
+      "gif_sha256": "62cac558b6140c3639119612e8478644a0111ce1e10d282bee066c11ca6651e6"
     },
     {
       "theme": "sanic",
       "geometry": "Landscape",
-      "png_sha256": "d4db0d7ce900cf7095dedceb69094b5311998086a7c1834baa6140ee65c926db",
-      "gif_sha256": "5f2c155355ce32ae8476af5446f416d7d30e7abe047bfc1dcc6144f70e3ac546"
+      "png_sha256": "2f52980bd912dcb4944b98f377fc606be38ed3c3856ae136c0a9555a431fb756",
+      "gif_sha256": "92450c496ce2f11c05b7e3679423060f0716020ccc11959e4dd02df9137853a3"
     },
     {
       "theme": "sanic",
       "geometry": "Portrait",
-      "png_sha256": "6233c07337b5068c4eea752437e473a96684faa3f56a2b09bacafc9b4ca6abaa",
-      "gif_sha256": "331f661455a5f1161eff29606132db655d5fb309d94eac6b90752d012295f32e"
+      "png_sha256": "a1135686a595498c3bd8cfc790c174226ca42f69edde55d7f6ac945213259f88",
+      "gif_sha256": "768dccce0ba1875934e5688df18dcf0a338f6564250ea8b58430c40c56a0332b"
     },
     {
       "theme": "turbo",
       "geometry": "Landscape",
-      "png_sha256": "311f12238c5cba3317560f027269ea792517bbd746b99860910d389c6024249c",
-      "gif_sha256": "423df99de3d4b3540670bc5ec127ddeaf9da7990a2211f12af35e13c1d49fd2c"
+      "png_sha256": "390b08290544fd72d809100cd44e9fee8adf614d313fdbbcd941db2f4ee8af64",
+      "gif_sha256": "b982482e92a8cd67e60b49bd6c66bb24d66c60eb1ad71671ec44cf0ff783d2e8"
     },
     {
       "theme": "turbo",
       "geometry": "Portrait",
-      "png_sha256": "7e92fdb0f6f46159472d83850dd2188d6452d7db7080bb1cda2755fe730dfa5f",
-      "gif_sha256": "3b2075b8767c18dba7a2bc299238d6ded6fe085704babda9f020ffee1ddcc693"
+      "png_sha256": "9804653b73db2a197905a391371607a4625685af72614f3e0194905436a5c937",
+      "gif_sha256": "26ff6b092bbec3fc8b11b06394505a158ef01e7157a6763c74fb158c09141175"
     },
     {
       "theme": "turbo-brainlet",
       "geometry": "Landscape",
-      "png_sha256": "2368598da75f83635cae8c3e211fa224f28e5172e0b4fc87ec02d2d6c91e70aa",
-      "gif_sha256": "383ce4617fd0563e55e3e053bd3b0b2dfc83f8a1a7c13a93b4877514011298b3"
+      "png_sha256": "5526d72826f3b23e1da23124b2f0dd5d4890229e461714111df60817b3bb4d30",
+      "gif_sha256": "50527107bc4f27a9977fb66e419b82279982ceaeee24934ed00ddc5de3b08cd7"
     },
     {
       "theme": "turbo-brainlet",
       "geometry": "Portrait",
-      "png_sha256": "e7700a3a5da3461d1edc12fa7a03004450292a49de8d99752ad89416e7ff4b63",
-      "gif_sha256": "58c23f72ce043a10077fdf46e46a9152856aaaf263144a5ab2500be4259a52f5"
-    },
-    {
-      "theme": "where-lambo",
-      "geometry": "Landscape",
-      "png_sha256": "32e94b27c0ce9b48653f3e06df7380f187ffd20d33ec79f270de838d4c3c28f0",
-      "gif_sha256": "d403e3c999065b51eb09f789240713f4f41b8b848c6880e20166fcf3d063a6ad"
-    },
-    {
-      "theme": "where-lambo",
-      "geometry": "Portrait",
-      "png_sha256": "5615e63a63d0a370ad345c7bba2b60d17cdc3bd7fc0dc56278849f28a714e7a6",
-      "gif_sha256": "a9f25c33432f2477e99204aeaca452bad355e1bdfbce339ec29eceded6d66880"
+      "png_sha256": "b570ee42890a5ac125bd61bc058a8f1dd24dd95ab695c4f6b0da220c78b7bcce",
+      "gif_sha256": "f8d05e6aeeafaa5a159309ca8bd6ae1b1d3c9fdba168b43b6b928988fbfa942d"
     }
   ]
 }

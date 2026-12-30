@@ -64,7 +64,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             Geometry::Landscape => "Landscape",
         };
         for theme in StartupTheme::ALL {
-            let name = theme_name(theme)?;
+            let name = theme.gallery_name().ok_or("unexpected non-procedural selection")?;
             let profile = StartupProfile {
                 theme,
                 ..StartupProfile::DEFAULT
@@ -144,24 +144,4 @@ fn write_frame(
         ppm.extend_from_slice(&dashboard_config::Color(u16::from_be_bytes(*pixel)).rgb888());
     }
     fs::write(path, ppm)
-}
-
-/// Return the file and CSV identifier for procedural `theme`.
-///
-/// # Errors
-/// Returns an error for custom artwork, which has no procedural renderer.
-fn theme_name(theme: StartupTheme) -> Result<&'static str, Box<dyn Error>> {
-    Ok(match theme {
-        StartupTheme::Aezakmi => "aezakmi",
-        StartupTheme::Turbo => "turbo",
-        StartupTheme::Sanic => "sanic",
-        StartupTheme::BoostBro => "boost-bro",
-        StartupTheme::WhereLambo => "where-lambo",
-        StartupTheme::MachineSpirit => "machine-spirit",
-        StartupTheme::RitualDiagnostics => "ritual-diagnostics",
-        StartupTheme::RedGoesFasta => "red-goes-fasta",
-        StartupTheme::BoostPadawan => "boost-padawan",
-        StartupTheme::TurboBrainlet => "turbo-brainlet",
-        StartupTheme::Custom => return Err("unexpected artwork in procedural list".into()),
-    })
 }

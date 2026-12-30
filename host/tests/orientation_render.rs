@@ -21,6 +21,7 @@ pub mod evidence;
 #[cfg(test)]
 mod tests {
     //! Orientation resolution and portrait raster contracts across widgets, diagnostics, overlays and startup artwork.
+    use core::iter;
     use std::{env, fs, path};
 
     use dashboard_config::{GaugeKind, Geometry, Orientation, Span, default_config, validate};
@@ -593,7 +594,7 @@ mod tests {
         Ok(())
     }
 
-    /// Independent portrait cardinal-point pixels keep Turbo housing concentric with its blades and gold hub.
+    /// Check the native portrait inlet and cyan cap stay concentric inside the offset compressor scroll.
     ///
     /// # Errors
     /// Returns an error for a hub, blade or ring alignment mismatch.
@@ -617,19 +618,22 @@ mod tests {
             },
         );
 
-        // Designed compressor center (160,123) maps to (120,152). The 114px
-        // housing maps to 85px with the same center as the inlet and gold hub.
+        // The native portrait inlet is centred at (110,159). Check each edge of
+        // its black retaining ring, internal cyan cap and two blade highlights.
         let ink = (1_u16 << 11_i32) | (3 << 5_i32) | 5;
-        for (x, y) in [
-            (120_i32, 110_i32),
-            (78_i32, 152_i32),
-            (162_i32, 152_i32),
-            (120_i32, 194_i32),
-        ] {
-            check_eq!(portrait_pixel(&frame, x, y)?, ink, "housing cardinal point ({x},{y})");
+        let cyan = (3_u16 << 11_i32) | (54 << 5_i32) | 31;
+        for (radius, colour) in [(7_i32, cyan), (9_i32, ink), (39_i32, ink), (41_i32, ink)] {
+            for (dx, dy) in [(0_i32, -radius), (-radius, 0_i32), (radius, 0_i32), (0_i32, radius)] {
+                check_eq!(
+                    portrait_pixel(&frame, 110 + dx, 159 + dy)?,
+                    colour,
+                    "inlet at offset ({dx},{dy})"
+                );
+            }
         }
-        let gold = (31_u16 << 11_i32) | (43 << 5_i32) | 5;
-        check_eq!(portrait_pixel(&frame, 120, 152)?, gold);
+        check_eq!(portrait_pixel(&frame, 110, 159)?, ink);
+        check_eq!(portrait_pixel(&frame, 110, 128)?, u16::MAX);
+        check_eq!(portrait_pixel(&frame, 110, 190)?, u16::MAX);
         Ok(())
     }
 
@@ -685,8 +689,8 @@ mod tests {
         Ok(())
     }
 
-    /// When `ORIENTATION_ART_EVIDENCE` names an existing directory, writes status/original-five-theme portrait PPMs at
-    /// 350ms.
+    /// When `ORIENTATION_ART_EVIDENCE` names an existing directory, writes status and current procedural portrait PPMs
+    /// at 350ms.
     ///
     /// Otherwise returns without output; write errors may leave partially replaced files.
     ///
@@ -697,14 +701,12 @@ mod tests {
         let Some(directory) = env::var_os("ORIENTATION_ART_EVIDENCE") else {
             return Ok(());
         };
-        for (name, phase, theme) in [
-            ("status", Phase::Status, StartupTheme::Aezakmi),
-            ("aezakmi", Phase::Splash, StartupTheme::Aezakmi),
-            ("turbo", Phase::Splash, StartupTheme::Turbo),
-            ("sanic", Phase::Splash, StartupTheme::Sanic),
-            ("boost-bro", Phase::Splash, StartupTheme::BoostBro),
-            ("where-lambo", Phase::Splash, StartupTheme::WhereLambo),
-        ] {
+        let choices = StartupTheme::ALL
+            .into_iter()
+            .map(|theme| (theme.gallery_name(), Phase::Splash, theme));
+        let status = iter::once((Some("status"), Phase::Status, StartupTheme::Aezakmi));
+        for (basename, phase, theme) in status.chain(choices) {
+            let name = basename.checked()?;
             let mut frame = AlignedFrame::boxed();
             draw(
                 &mut St7789Renderer::with_geometry(&mut frame.0, Geometry::Portrait),

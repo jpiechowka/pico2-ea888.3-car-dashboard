@@ -20,7 +20,7 @@ mod settings {
     use super::{decode_orientation, encode_orientation};
     use crate::Orientation;
 
-    /// Splash selection; wire tags are stable and distinct from procedural picker indices.
+    /// Splash selection with stable tags. Keep declaration order for existing serialized projects.
     ///
     /// # Examples
     ///
@@ -42,35 +42,81 @@ mod settings {
         Sanic,
         /// HOW MUCH BOOST BRO artwork.
         BoostBro,
-        /// WHERE LAMBO artwork.
-        WhereLambo,
+        /// Retired tag 4. Preserve saved binary and Serde identities without offering the artwork.
+        #[serde(rename = "WhereLambo")]
+        Retired4,
         /// Separately admitted EASA artwork; not included in the procedural picker.
         Custom,
-        /// BLESS THIS MACHINE SPIRIT artwork.
-        MachineSpirit,
-        /// ERROR 404: APPLY INCENSE artwork.
-        RitualDiagnostics,
-        /// RED GOES FASTA artwork.
-        RedGoesFasta,
-        /// MORE BOOST, YOU NEED artwork.
-        BoostPadawan,
+        /// Retired tag 6. Preserve saved binary and Serde identities without offering the artwork.
+        #[serde(rename = "MachineSpirit")]
+        Retired6,
+        /// Retired tag 7. Preserve saved binary and Serde identities without offering the artwork.
+        #[serde(rename = "RitualDiagnostics")]
+        Retired7,
+        /// Retired tag 8. Preserve saved binary and Serde identities without offering the artwork.
+        #[serde(rename = "RedGoesFasta")]
+        Retired8,
+        /// Retired tag 9. Preserve saved binary and Serde identities without offering the artwork.
+        #[serde(rename = "BoostPadawan")]
+        Retired9,
         /// OOGA BOOGA: SMOL SNAIL artwork.
         TurboBrainlet,
     }
     impl StartupTheme {
-        /// Ten procedural choices in UI order, excluding separately supplied custom artwork.
-        pub const ALL: [Self; 10] = [
+        /// Five active procedural choices in picker order. Custom and retired tags stay outside this list.
+        pub const ALL: [Self; 5] = [
             Self::Aezakmi,
             Self::Turbo,
             Self::Sanic,
             Self::BoostBro,
-            Self::WhereLambo,
-            Self::MachineSpirit,
-            Self::RitualDiagnostics,
-            Self::RedGoesFasta,
-            Self::BoostPadawan,
             Self::TurboBrainlet,
         ];
+
+        /// Return the native capture basename for a current built-in scene.
+        /// Custom artwork and preserved legacy selections have no gallery entry.
+        ///
+        /// # Examples
+        ///
+        /// ```
+        /// use dashboard_config::startup::StartupTheme;
+        /// assert_eq!(
+        ///     StartupTheme::TurboBrainlet.gallery_name(),
+        ///     Some("turbo-brainlet")
+        /// );
+        /// assert_eq!(StartupTheme::Custom.gallery_name(), None);
+        /// ```
+        #[inline]
+        #[must_use = "only export active procedural themes"]
+        pub const fn gallery_name(self) -> Option<&'static str> {
+            match self {
+                Self::Aezakmi => Some("aezakmi"),
+                Self::Turbo => Some("turbo"),
+                Self::Sanic => Some("sanic"),
+                Self::BoostBro => Some("boost-bro"),
+                Self::TurboBrainlet => Some("turbo-brainlet"),
+                Self::Custom | Self::Retired4 | Self::Retired6 | Self::Retired7 | Self::Retired8 | Self::Retired9 => {
+                    None
+                }
+            }
+        }
+
+        /// Return true for a preserved legacy ID that displays AEZAKMI until explicitly replaced.
+        ///
+        /// # Examples
+        ///
+        /// ```
+        /// use dashboard_config::startup::StartupTheme;
+        /// assert!(StartupTheme::from_wire_tag(4).is_some_and(StartupTheme::is_retired));
+        /// assert!(!StartupTheme::Custom.is_retired());
+        /// ```
+        #[inline]
+        #[must_use = "show the fallback when a saved selection is retired"]
+        pub const fn is_retired(self) -> bool {
+            matches!(
+                self,
+                Self::Retired4 | Self::Retired6 | Self::Retired7 | Self::Retired8 | Self::Retired9
+            )
+        }
 
         /// Return the stable EASP identity, independent of the procedural picker order.
         ///
@@ -92,12 +138,12 @@ mod settings {
                 Self::Turbo => 1,
                 Self::Sanic => 2,
                 Self::BoostBro => 3,
-                Self::WhereLambo => 4,
+                Self::Retired4 => 4,
                 Self::Custom => 5,
-                Self::MachineSpirit => 6,
-                Self::RitualDiagnostics => 7,
-                Self::RedGoesFasta => 8,
-                Self::BoostPadawan => 9,
+                Self::Retired6 => 6,
+                Self::Retired7 => 7,
+                Self::Retired8 => 8,
+                Self::Retired9 => 9,
                 Self::TurboBrainlet => 10,
             }
         }
@@ -124,12 +170,12 @@ mod settings {
                 1 => Self::Turbo,
                 2 => Self::Sanic,
                 3 => Self::BoostBro,
-                4 => Self::WhereLambo,
+                4 => Self::Retired4,
                 5 => Self::Custom,
-                6 => Self::MachineSpirit,
-                7 => Self::RitualDiagnostics,
-                8 => Self::RedGoesFasta,
-                9 => Self::BoostPadawan,
+                6 => Self::Retired6,
+                7 => Self::Retired7,
+                8 => Self::Retired8,
+                9 => Self::Retired9,
                 10 => Self::TurboBrainlet,
                 _ => return None,
             })
@@ -151,12 +197,10 @@ mod settings {
                 Self::Turbo => "SUTUTU",
                 Self::Sanic => "GOTTA GO FAST",
                 Self::BoostBro => "HOW MUCH BOOST BRO",
-                Self::WhereLambo => "WHERE LAMBO",
                 Self::Custom => "Custom artwork",
-                Self::MachineSpirit => "BLESS THIS MACHINE SPIRIT",
-                Self::RitualDiagnostics => "ERROR 404: APPLY INCENSE",
-                Self::RedGoesFasta => "RED GOES FASTA",
-                Self::BoostPadawan => "MORE BOOST, YOU NEED",
+                Self::Retired4 | Self::Retired6 | Self::Retired7 | Self::Retired8 | Self::Retired9 => {
+                    "Retired (shows AEZAKMI)"
+                }
                 Self::TurboBrainlet => "OOGA BOOGA: SMOL SNAIL",
             }
         }
