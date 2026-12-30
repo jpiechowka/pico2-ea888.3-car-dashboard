@@ -555,6 +555,75 @@ mod tests {
         Ok(())
     }
 
+    /// Return success when the same job keeps its evidence until new events are validated.
+    ///
+    /// # Errors
+    /// Report lost entries, stale job acceptance or inconsistent cancellation and closure cursors.
+    #[test]
+    fn reconnect_preserves_log_cursor_and_sealed_evidence() -> Result<(), String> {
+        let session = connection()?;
+        let mut feed = JobFeed::default();
+        let open = summary()?;
+        feed.start(&session, open.clone()).checked()?;
+        feed.accept(batch(2, 2, 2, false)?).checked()?;
+        let retained = feed.events().clone();
+        // Reconnecting may fail at the jobs endpoint even after a valid handshake.
+        progress::retain_session(&mut feed, session.session());
+        check_eq!(feed.events(), &retained);
+        check!(progress::export(&feed, false).contains("Last known"));
+        feed.start(&session, open.clone()).checked()?;
+        check_eq!(feed.after(), 3_u64);
+        check_eq!(feed.events(), &retained);
+        check_eq!(feed.omitted(), 1_u64);
+
+        let mut cancel = open.clone();
+        cancel.cancel_requested = true;
+        feed.confirm_cancel(cancel.clone()).checked()?;
+        check!(feed.start(&session, open.clone()).is_err());
+        check_eq!(feed.summary(), Some(&cancel));
+        let mut final_page = batch(2, 4, 1, true)?;
+        final_page.summary.cancel_requested = true;
+        final_page.summary.terminal_cause = Some(TerminalCause::Cancelled);
+        final_page.validate().checked()?;
+        let closed = final_page.summary.clone();
+        feed.start(&session, closed.clone()).checked()?;
+        check!(!feed.drained(), "the job list cannot advance past a missing event");
+        check_eq!(feed.events(), &retained);
+        feed.accept(final_page).checked()?;
+        check!(feed.drained());
+        check_eq!(feed.events().len(), 3_usize);
+        check!(feed.start(&session, open).is_err());
+        check_eq!(feed.summary(), Some(&closed));
+        check!(feed.drained());
+        progress::retain_session(&mut feed, &SessionId::new("e".repeat(32)).checked()?);
+        check!(feed.summary().is_none() && feed.events().is_empty());
+        check!(progress::export(&feed, false).is_empty());
+        check_eq!(feed.omitted(), 0_u64);
+        check_eq!(feed.after(), 0_u64);
+        Ok(())
+    }
+
+    /// Return success if a sealed receipt cannot turn a previous open cursor into completion.
+    ///
+    /// # Errors
+    /// Report an invalid fixture or a premature change in the selected job.
+    #[test]
+    fn cancel_cannot_close_a_stream() -> Result<(), String> {
+        let mut feed = JobFeed::default();
+        let live = summary()?;
+        feed.start(&connection()?, live.clone()).checked()?;
+        feed.accept(batch(1, 1, 1, false)?).checked()?;
+        let mut sealed = batch(1, 1, 2, true)?.summary;
+        sealed.cancel_requested = true;
+        sealed.terminal_cause = Some(TerminalCause::Cancelled);
+        sealed.validate().checked()?;
+        check!(feed.confirm_cancel(sealed).is_err());
+        check_eq!(feed.summary(), Some(&live));
+        check_eq!(feed.after(), 1_u64);
+        check!(!feed.drained());
+        Ok(())
+    }
+
     /// Return success if cancellation is sticky for one job and clears on a later admission.
     ///
     /// # Errors

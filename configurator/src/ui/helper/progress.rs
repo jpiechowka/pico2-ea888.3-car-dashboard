@@ -5,12 +5,24 @@ use dashboard_helper_protocol::{
     JobList,
     JobSummary,
     OperationKind,
+    SessionId,
     StageState,
     StageSummary,
     TerminalCause,
     UtcAvailability,
     Wire as _,
 };
+
+/// Keep `feed` through a failed reconnect only if it belongs to the new handshake's `session`.
+/// The retained ID carries no request capability or device authority.
+pub(super) fn retain_session(
+    feed: &mut JobFeed,
+    session: &SessionId,
+) {
+    if feed.summary().is_some_and(|job| job.session_id != *session) {
+        *feed = JobFeed::default();
+    }
+}
 
 /// Return the only open job, otherwise the most recent retained job in producer order.
 ///

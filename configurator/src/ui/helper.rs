@@ -91,7 +91,7 @@ const BASE: &str = "http://127.0.0.1:8765/api/v1";
 /// Last admitted helper observations; reconnecting to a new session clears them.
 #[derive(Clone, Default)]
 struct ViewState {
-    /// Whether the current request chain has an admitted helper connection.
+    /// Whether the current connection has also passed job-list validation.
     connected: bool,
     /// User-facing operation status or bounded failure description.
     message: String,
@@ -561,6 +561,9 @@ where
 }
 /// Return the jobs request after installing the capability from the reply.
 ///
+/// Failed requests retire their capability. Retain the same session's last known
+/// evidence until its job list arrives, without restoring stale device authority.
+///
 /// # Errors
 /// Reject invalid `bytes` or missing authority in `state`.
 fn connect_reply(
@@ -573,7 +576,7 @@ fn connect_reply(
         .with_value(|old| old.as_ref().is_none_or(|existing| existing.session() != conn.session()))
     {
         state.view.update(|panel| {
-            panel.feed = JobFeed::default();
+            progress::retain_session(&mut panel.feed, conn.session());
             panel.report = None;
             panel.devices = None;
             panel.artifacts.clear();
@@ -583,8 +586,8 @@ fn connect_reply(
     }
     state.connection.set_value(Some(conn));
     state.view.update(|panel| {
-        panel.connected = true;
-        panel.message = "Connected. Connecting only reads status.".into();
+        panel.connected = false;
+        panel.message = "Checking the helper's retained jobs.".into();
     });
     Ok(Some(Action::Jobs))
 }
@@ -603,15 +606,22 @@ fn jobs_reply(
         jobs: serde_json::from_slice(bytes).map_err(|_invalid_json| "Invalid helper job list")?,
     };
     if let Some(job) = progress::resume(&list)? {
-        let mut result = Ok(());
-        state.view.update(|panel| {
-            result = panel.feed.start(&conn, job.clone());
-            panel.message = "Restored the latest job. No work was restarted.".into();
-        });
-        result?;
+        state
+            .view
+            .try_update(|panel| {
+                panel.feed.start(&conn, job.clone())?;
+                panel.connected = true;
+                panel.message = "Restored the latest job. No work was restarted.".into();
+                Ok::<(), &'static str>(())
+            })
+            .ok_or("Helper panel unavailable")??;
         Ok(Some(Action::Poll))
     } else {
-        state.view.update(|panel| panel.feed = JobFeed::default());
+        state.view.update(|panel| {
+            panel.feed = JobFeed::default();
+            panel.connected = true;
+            panel.message = "Connected. No retained jobs.".into();
+        });
         Ok(Some(Action::Report))
     }
 }
@@ -1355,7 +1365,7 @@ pub(super) fn panel(ui: &Ui) -> impl IntoView + use<> {
             {
                 view! {
                         <section class="build-card helper-panel" aria-labelledby="helper-title"><div class="build-section-title"><span>"LOCAL"</span><h2 id="helper-title">"Computer & devices"</h2></div>
-                            <p>"Run the helper in a terminal, then connect here. Connecting only reads status; checks and scans run when you request them."</p><code class="helper-command">".\\configurator\\Studio.ps1 -Helper"</code>
+                            <p>"If you started Studio with -IncludeHelper, connect here. Otherwise run this command in a second terminal. Connecting only reads status."</p><code class="helper-command">".\\configurator\\Studio.ps1 -Helper"</code>
                             <div class="helper-actions"><button class="primary" disabled=move ||state.phase.get().is_some() on:click=move |_|send(&ui,Action::Connect)>{move ||if state.view.with(|panel|panel.connected){"Reconnect"}else{"Connect local helper"}}</button>
                                 <button disabled=move ||operation_unavailable(&ui) on:click=move |_|send(&ui,Action::Check)>"Check prerequisites"</button>
                                 <button disabled=move ||operation_unavailable(&ui) on:click=move |_|send(&ui,Action::Scan)>"Find BOOTSEL devices"</button>

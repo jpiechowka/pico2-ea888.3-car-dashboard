@@ -838,12 +838,14 @@ impl JobFeed {
     #[inline]
     pub const fn omitted(&self) -> u64 { self.omitted }
 
-    /// Replace history with validated `summary` only when its session matches
-    /// `connection`. Returns `Ok(())` on reset or a diagnostic preserving old state.
+    /// Return success after selecting a validated `summary` for `connection`.
+    ///
+    /// Reconnecting to the same job preserves records, gaps and the last consumed
+    /// cursor. Only a different job or session starts a fresh history.
     ///
     /// # Errors
     ///
-    /// A malformed or foreign summary does not replace the current job.
+    /// Malformed, foreign or contradictory summaries leave all evidence intact.
     ///
     /// # Examples
     ///
@@ -919,6 +921,15 @@ impl JobFeed {
         if summary.session_id != *connection.session() {
             return Err("Helper session changed; reconnect");
         }
+        if self
+            .summary
+            .as_ref()
+            .is_some_and(|job| job.session_id == summary.session_id && job.job_id == summary.job_id)
+        {
+            self.check_update(&summary)?;
+            self.summary = Some(summary);
+            return Ok(());
+        }
         *self = Self {
             summary: Some(summary),
             ..Self::default()
@@ -944,7 +955,8 @@ impl JobFeed {
     /// Return success after retaining the active job's validated cancellation receipt without changing its cursor.
     ///
     /// # Errors
-    /// Reject a malformed, unsolicited, foreign or unacknowledged `receipt` without changing the feed.
+    /// Reject malformed, unsolicited, foreign, closed or unacknowledged `receipt` values
+    /// without changing the feed. The helper issues this receipt under its worker lock.
     ///
     /// # Examples
     ///
@@ -979,18 +991,43 @@ impl JobFeed {
         receipt
             .validate()
             .map_err(|_invalid| "Invalid helper cancellation receipt")?;
-        if !receipt.cancel_requested
-            || !self.summary.as_ref().is_some_and(|job| {
-                !job.events_closed
-                    && job.job_id == receipt.job_id
-                    && job.session_id == receipt.session_id
-                    && job.operation == receipt.operation
-                    && job.retry_of == receipt.retry_of
-            })
-        {
+        if !receipt.cancel_requested || receipt.events_closed || !self.active() {
             return Err("Cancellation was not confirmed for this job. Reconnect to check its status.");
         }
+        self.check_update(&receipt)?;
         self.summary = Some(receipt);
+        Ok(())
+    }
+
+    /// Return success if validated `update` is consistent with the previously selected job.
+    ///
+    /// Reconnection, cancellation and event pages share one history. Only accepted
+    /// pages can advance the event cursor. A sealed summary is immutable.
+    /// See [`reconnect_preserves_log_cursor_and_sealed_evidence`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/helper_client.rs).
+    ///
+    /// # Errors
+    /// Reject changed identity, lost cancellation, a backward final cursor or altered terminal evidence.
+    fn check_update(
+        &self,
+        update: &JobSummary,
+    ) -> Result<(), &'static str> {
+        let current = self.summary.as_ref().ok_or("No active helper job")?;
+        if update.session_id != current.session_id
+            || update.job_id != current.job_id
+            || update.operation != current.operation
+            || update.retry_of != current.retry_of
+        {
+            return Err("Helper job identity changed");
+        }
+        if current.events_closed && current != update {
+            return Err("Closed helper job changed");
+        }
+        if current.cancel_requested && !update.cancel_requested {
+            return Err("Helper cancellation acknowledgement changed");
+        }
+        if update.final_next.is_some_and(|next| next < self.next) {
+            return Err("Out-of-order helper events");
+        }
         Ok(())
     }
 
@@ -1079,24 +1116,10 @@ impl JobFeed {
         batch: EventBatch,
     ) -> Result<(), &'static str> {
         batch.validate().map_err(|_cause| "Invalid helper event batch")?;
-        let current = self.summary.as_ref().ok_or("No active helper job")?;
-        if batch.session_id != current.session_id
-            || batch.job_id != current.job_id
-            || batch.summary.operation != current.operation
-            || batch.summary.retry_of != current.retry_of
-        {
-            return Err("Helper job identity changed");
-        }
+        // EventBatch validation already binds both envelope identities to its summary.
+        self.check_update(&batch.summary)?;
         if batch.next < self.next || batch.records.iter().any(|event| event.sequence <= self.after) {
             return Err("Out-of-order helper events");
-        }
-        // A producer seals the complete summary, including stage times,
-        // output-loss counters and anomalies. Only the event page may vary.
-        if current.events_closed && *current != batch.summary {
-            return Err("Closed helper job changed");
-        }
-        if current.cancel_requested && !batch.summary.cancel_requested {
-            return Err("Helper cancellation acknowledgement changed");
         }
         // Validation guarantees a nonzero oldest sequence, even for an empty batch.
         let prior = batch.oldest.strict_sub(1);
@@ -1141,9 +1164,12 @@ impl JobFeed {
     #[must_use = "check whether polling can stop"]
     #[inline]
     pub fn drained(&self) -> bool {
-        self.summary
-            .as_ref()
-            .is_some_and(|job| job.events_closed && self.after.saturating_add(1) >= self.next && self.next != 0)
+        self.summary.as_ref().is_some_and(|job| {
+            job.events_closed
+                && job.final_next == Some(self.next)
+                && self.next != 0
+                && self.after.saturating_add(1) >= self.next
+        })
     }
 
     /// Returns whether a selected job's event stream remains open.
