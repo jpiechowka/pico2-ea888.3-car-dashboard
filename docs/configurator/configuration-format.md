@@ -79,7 +79,7 @@ over-capacity collections and unknown enum variants are rejected. `encode` and
 JSON export require an immutable `ValidatedConfig`; arbitrary editable structs
 cannot bypass validation at export.
 
-Postcard1.1.3 can accept nonminimal usize varints on a64-bit host that its32-bit
+A 64-bit Postcard decoder can accept nonminimal usize varints that a 32-bit
 decoder rejects. After decoding, a streaming serialization comparison requires
 the canonical byte sequence. It adds no payload-sized scratch buffer. Empty
 Postcard remainder is also required. The checksum is corruption detection,
@@ -146,9 +146,12 @@ validator operation; decode and encode include the complete byte operation.
 This is a first baseline, not a claimed gain, MCU execution time or physical
 FPS measurement. The parser runs at startup, not in the frame loop.
 
+For current versions see the [December dependency review](../dependencies/upgrade-2026-12-30.md).
+The following measurements and versions describe the initial audit.
+
 ## Initial dependency evidence
 
-New direct dependencies are Postcard1.1.3, Serde1.0.229 and optional
+The original direct dependencies were Postcard1.1.3, Serde1.0.229 and optional
 serde_json1.0.154; heapless0.9.3 gains its Serde feature. Postcard defaults are
 disabled, avoiding its separate heapless compatibility edge. Serde defaults
 are disabled on the device. The initial four lockfiles agreed on Syn3.0.8 for

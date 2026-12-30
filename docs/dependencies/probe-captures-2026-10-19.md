@@ -148,7 +148,11 @@ See [user workflow and format limits](../vehicle/ble-probe-captures.md) and
 
 ## December Windows dependency review
 
-The host CLI pins [serialport 5.0.0-alpha.0 at fea46f36](https://github.com/serialport/serialport-rs/tree/fea46f36d36ec319b0547b244edc44a21c2ca2b9)
+**Historical, superseded by the [30 December refresh](upgrade-2026-12-30.md).**
+The active graph resolves registry serialport 4.10.1 and embassy-embedded-hal
+0.6.0. The earlier Git-based experiment is recorded below.
+
+The host CLI previously pinned [serialport 5.0.0-alpha.0 at fea46f36](https://github.com/serialport/serialport-rs/tree/fea46f36d36ec319b0547b244edc44a21c2ca2b9)
 with default features off. This [nix migration](https://github.com/serialport/serialport-rs/pull/355)
 retains the boxed port interface and resolves one bitflags 2.13.2, nix 0.31.4
 and windows-sys 0.61.2. An empty Cargo cache requires GitHub. Recheck a
@@ -166,11 +170,10 @@ registry release against the CLI and OS-specific behavior before switching.
   before close. Reopening with another descriptor already held is unverified.
   No Unix qualification follows from the Windows tests.
 
-The [firmware workspace](../../firmware/Cargo.toml) selects
+The [firmware workspace](../../firmware/Cargo.toml) previously selected
 [embassy-embedded-hal 0.6.0 at the RP 0.10.0 revision](https://github.com/embassy-rs/embassy/tree/84444a19eb57d978e3c09fcdc8e60cdd7278eb03/embassy-embedded-hal).
 All 17 Rust source files match the 0.6.0 archive after line-ending normalization.
 The manifest uses embassy-hal-internal 0.5.0. The only internal import is
 the SPI cancellation guard, whose source matches 0.4.0. The three Git path
 dependencies resolve to the already pinned registry versions to preserve
-type identity. Keep both patches until a compatible published manifest is
-available. This Git pin also requires GitHub on a cold build.
+type identity. The old Git pin required GitHub on a cold build.

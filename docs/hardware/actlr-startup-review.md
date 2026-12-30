@@ -34,7 +34,7 @@ MSPLIM, sets ACTLR bit 29 and initializes GPIO interrupt routing. It then takes
 the entry closure, executes a compiler fence, signals core0 through FIFO,
 publishes IS_CORE1_INIT with Release ordering, enables the FIFO interrupt,
 enables the FPU when selected, and invokes the entry closure. The locked
-embassy-hal-internal 0.5.0 interrupt helpers and cortex-m 0.7.9 NVIC mask/unmask
+embassy-hal-internal 0.5.0 interrupt helpers and cortex-m 0.7.10 NVIC mask/unmask
 use compiler fences/volatile register accesses, not DSB/ISB. There is no explicit
 post-ACTLR DSB/ISB pair in this source path. A compiler fence must not be described
 as providing one, and core0's barriers do not execute on core1.
@@ -65,7 +65,7 @@ The exact assembly fragment is the reviewed
 [c003af17 backport](https://github.com/embassy-rs/embassy/commit/c003af1767be1b7602ecf2a3b155eb6ce543e06a).
 The core1 helper retains the published implementation. Locked runtime sources:
 [cortex-m-rt 0.7.7](https://docs.rs/crate/cortex-m-rt/0.7.7/source/src/lib.rs),
-[cortex-m 0.7.9 NVIC](https://docs.rs/crate/cortex-m/0.7.9/source/src/peripheral/nvic.rs),
+[cortex-m 0.7.10 NVIC](https://docs.rs/crate/cortex-m/0.7.10/source/src/peripheral/nvic.rs),
 [embassy-hal-internal 0.5.0 interrupts](https://docs.rs/crate/embassy-hal-internal/0.5.0/source/src/interrupt.rs).
 These were inspected from the resolved local registry; the historical upstream
 assembly fragment was compared with the preserved source snapshot.

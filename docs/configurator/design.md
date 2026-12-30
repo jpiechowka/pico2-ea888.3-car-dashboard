@@ -370,23 +370,23 @@ preview output. CI checks root formatting/native pure tests, core/config no_std
 Thumb and Wasm builds, production Trunk output, and the existing firmware/host
 gates. No root Cargo target/linker override is introduced.
 
-Pin Leptos0.8.22 CSR (without its optional nightly feature), wasm-bindgen0.2.129,
-web-sys/js-sys0.3.106, wasm-bindgen-futures0.4.79, Serde1.0.229,
-serde_json1.0.154, heapless0.9.3 and Postcard1.1.3 with defaults disabled.
-Use Trunk0.21.14 and matching wasm-bindgen CLI0.2.129. Browser release keeps
-binding metadata until wasm-bindgen finishes; firmware's strip/linker profile
+Pin Leptos 0.8.23 CSR (without its optional nightly feature), wasm-bindgen 0.2.131,
+web-sys/js-sys 0.3.108, wasm-bindgen-futures 0.4.81, Serde 1.0.230,
+serde_json 1.0.157, heapless 0.9.4 and Postcard 1.2.0 without Postcard defaults.
+Use Trunk 0.22.3 and matching wasm-bindgen CLI 0.2.131. Browser release keeps
+binding metadata until wasm-bindgen finishes. The firmware strip/linker profile
 does not apply to it. Verify the resolved sources/features and all three target
 families before accepting those pins. Browser tests open served release assets.
 
 ## Source register and evidence limits
 
 - [Leptos releases](https://github.com/leptos-rs/leptos/releases),
-  [current crate](https://docs.rs/crate/leptos/0.8.22),
+  [current crate](https://docs.rs/crate/leptos/0.8.23),
   [maintenance statement](https://github.com/leptos-rs/leptos/issues/4707).
 - [Dioxus releases](https://github.com/DioxusLabs/dioxus/releases),
   [Yew documentation](https://yew.rs/docs/getting-started/introduction),
   [Trunk maintained documentation](https://trunk-rs.github.io/trunk/).
-- [Postcard decoding API](https://docs.rs/postcard/1.1.3/postcard/fn.take_from_bytes.html).
+- [Postcard decoding API](https://docs.rs/postcard/1.2.0/postcard/fn.take_from_bytes.html).
 - [PIM715 product](https://shop.pimoroni.com/products/pico-display-pack-2-8),
   [schematic](https://cdn.shopify.com/s/files/1/0174/1800/files/pico_display_2_8_schematic.pdf?v=1728314048),
   [RP2350 datasheet](https://datasheets.raspberrypi.com/rp2350/rp2350-datasheet.pdf).

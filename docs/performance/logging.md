@@ -85,6 +85,13 @@ checked alongside source: [RTT PR915](https://github.com/knurling-rs/defmt/pull/
 The 18 October maintenance pass re-read the locked 1.3.1 channel/encoder and
 confirmed this policy with defmt 1.2.0. The versions and file count above describe
 the historical audit, not the current dependency graph.
+The [shared host build helper](../../firmware/pico2/defmt_checks.rs) mirrors the
+[defmt filter](https://github.com/knurling-rs/defmt/blob/719491ca3529abd07205165b9b10e4d988552bc2/macros/src/function_like/log/env_filter.rs)
+only to select local indexing expectations for enabled log macro expansions.
+The original macros still implement filtering and encoding. Recheck global,
+per-binary and nested module precedence whenever defmt changes.
+`host/tests/firmware_controls.rs` tests the real directive writer and short output.
+
 Panic-probe print-defmt does not flush, reset, or populate the application slot.
 Reporting is best effort; watchdog recovery applies after watchdog initialization.
 

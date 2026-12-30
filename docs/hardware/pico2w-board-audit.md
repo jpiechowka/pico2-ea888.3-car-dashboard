@@ -31,7 +31,8 @@ The SDK corroborates wiring; this Rust application does not execute its setup.
 
 ## Actual application ownership
 
-The [entry point](../../firmware/pico2/src/main.rs) constructs these peripherals.
+The [entry point](../../firmware/pico2/src/main.rs) delegates peripheral setup to
+the [runtime](../../firmware/pico2/src/runtime.rs).
 Physical pin numbers refer to the W header drawing, not a mirrored solder view.
 
 | Function | GPIO | Physical pins | Owner |

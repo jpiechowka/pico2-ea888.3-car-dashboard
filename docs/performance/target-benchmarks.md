@@ -123,7 +123,7 @@ The register rules were reconciled against the
 [Armv8-M architecture manual](https://documentation-service.arm.com/static/642174c42c42b25bcaeb08cd)
 (DWT_CTRL/CYCCNT, pages 376-377) and
 [Pico SDK register definitions at the reviewed revision](https://github.com/raspberrypi/pico-sdk/tree/079c6f39023649b154152db30f1d781e884879bc/src/rp2350/hardware_regs/include/hardware/regs).
-The implementation was also checked against locked cortex-m 0.7.9 DWT/DCB/DSB,
+The implementation was also checked against then-locked cortex-m 0.7.9 DWT/DCB/DSB,
 rp-pac 7.0.0 TIMER/TICKS/QMI accessors, and vendored embassy-rp 0.10.0
 `time_driver.rs` and clock setup. The timer driver uses TIMER0.
 [Rust's black_box contract](https://doc.rust-lang.org/std/hint/fn.black_box.html)

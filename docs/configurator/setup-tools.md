@@ -14,7 +14,7 @@ verifies and installs:
 
 | Tool | Official release | Installed executable |
 | --- | --- | --- |
-| Binaryen 133 | WebAssembly/binaryen `version_133`, `binaryen-version_133-x86_64-windows.tar.gz` | `target/configurator-tools/bin/wasm-opt.exe` |
+| Binaryen 134.a | WebAssembly/binaryen `version_134.a`, `binaryen-version_134.a-x86_64-windows.tar.gz` | `target/configurator-tools/bin/wasm-opt.exe` |
 | picotool 2.3.1 | raspberrypi/pico-sdk-tools `v2.3.1-0`, `picotool-2.3.1-x64-win.zip` | `target/configurator-tools/bin/picotool.exe` |
 
 Archive SHA256 values are pinned in `configurator/SetupTools.ps1`, checked before
@@ -91,8 +91,8 @@ build the editor using the same CLI versions as CI:
 
 ```sh
 rustup toolchain install nightly-2026-12-27 --profile minimal --component rustfmt,clippy,llvm-tools-preview --target wasm32-unknown-unknown,thumbv8m.main-none-eabihf
-cargo install trunk --version 0.21.14 --locked
-cargo install wasm-bindgen-cli --version 0.2.129 --locked
+cargo install trunk --version 0.22.3 --locked
+cargo install wasm-bindgen-cli --version 0.2.131 --locked
 cd configurator
 cargo fetch --locked
 trunk serve --release --locked --address 127.0.0.1 --port 8080

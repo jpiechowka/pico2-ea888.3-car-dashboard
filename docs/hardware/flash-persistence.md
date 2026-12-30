@@ -15,7 +15,7 @@ No matching upstream fix was found in the reviewed current multicore source.
 The local fork adds RAM placement to the interrupt and extracts its unchanged
 body into a private non-inlined RAM helper. Exact cortex-m-rt-macros 0.7.7 forwards
 `link_section` to the trampoline and inner function but rejects `inline` on the
-interrupt; the normal helper supplies that boundary. Exact cortex-m 0.7.9 uses
+interrupt; the normal helper supplies that boundary. Exact cortex-m 0.7.10 uses
 native inline assembly. No additional cortex-m feature is needed.
 
 The [saved optimized disassembly](flash-lockout-arm.txt) shows:

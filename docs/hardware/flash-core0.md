@@ -13,7 +13,7 @@ Reviewed 11 October 2026 with nightly-2026-10-10. No hardware execution.
    connect resets pads/mux and exit changes QMI read timing/format. Copied boot2
    restores boot configuration, so later application timing/pads need explicit
    preservation. The native bootrom waits for final BUSY before deassertion.
-3. Exact vendored Embassy RP 0.10.0, rp-pac 7.0.0 and cortex-m 0.7.9 source:
+3. Exact vendored Embassy RP 0.10.0, rp-pac 7.0.0 and cortex-m 0.7.10 source:
    HAL pauses core1 before its critical section, copies BOOTRAM and resolves
    ROM functions before the RAM inner. The PAC pad indices are 0..5; IO_QSPI
    mux indices are 2..7, because entries 0/1 are USB. Cortex barriers inline.

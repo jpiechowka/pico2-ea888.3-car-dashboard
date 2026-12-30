@@ -115,7 +115,7 @@ Each ignored capture directory under `firmware/target/bench-captures` retains `p
 | Identity | Value |
 | --- | --- |
 | Toolchain | nightly-2026-10-12, rustc 1.101.0-nightly `080cc27146389dbb5c8772c476b1937be9c6110f`, LLVM 23.1.3 |
-| Locked dependencies | static_cell 2.1.1, serde 1.0.229, postcard 1.1.3, heapless 0.9.3 |
+| Historical locked dependencies | static_cell 2.1.1, serde 1.0.229, postcard 1.1.3, heapless 0.9.3 |
 | Firmware Cargo.lock SHA-256 | `448c2dfd4ac7d8138e654862ba0d5fb9686c223aec45ce41bab0ec4d56391465` |
 | Selected maximum v2 SHA-256 | `1c997388c33605f05a24bc08f85d4a02d56b45ee3b34f0e5af74218beef165c1` |
 | Embedded maximum v3 SHA-256 | `e8a02f13e60930e37d32b0c7762c2b2675d1ea132962c109c084d25f6bb89c38` |

@@ -5,7 +5,8 @@ including private functions, fields, variants, constants, tests, build scripts
 and reviewed vendor overlays. Keep prose short and state the actual bounds,
 units, ownership, errors, partial effects and state transitions.
 
-Run `python host/scripts/verify_rust.py` at the repository root for the
+Use `python host/scripts/verify_rust.py --quick` for the local push checks.
+Run `python host/scripts/verify_rust.py` at the repository root for the full release
 [strict policy](../../LINT_POLICY.md). See the [migration report](strict-nightly-2026-12-27.md)
 for outstanding checks. Individual commands below help diagnose a failure.
 
@@ -22,7 +23,7 @@ for outstanding checks. Individual commands below help diagnose a failure.
   variables use ordinary comments only where the algorithm or invariant needs
   explanation; `///` cannot document arbitrary expressions or primitive types.
 - Document generated items in their macro or build generator. Preserve safe
-  abstraction boundaries: `pin-project-lite` 0.2.17 does not accept arbitrary
+  abstraction boundaries: `pin-project-lite` 0.2.19 does not accept arbitrary
   field attributes, so its generated field meanings live in the enclosing type's
   contract and ordinary source comments. Do not replace safe projection with
   handwritten unsafe code to attach field documentation.
@@ -78,7 +79,7 @@ This is structural coverage, not a prose-quality or correctness proof. Imports
 and impl containers inherit item contracts. Out-of-line modules are checked in
 their source files. Macros are not expanded by this tool; generator templates,
 computed doc attributes and generated APIs also require semantic and rendered
-review. The parser is pinned to `syn` 2.0.119, independently of the Rust compiler.
+review. The parser is pinned to `syn` 3.0.12, independently of the Rust compiler.
 For a top-level `pub impl(self) trait` declaration, the inventory parses the
 restriction separately, then visits the original declaration, outer and inner
 attributes, methods and following items. Both inventory and include resolution
@@ -113,8 +114,8 @@ reported edges and paths.
 
 For example, the Pico library receives no direct `embedded_io_async` import
 in its stock profile, even though its dependencies use both 0.6 and 0.7.
-With `longan-rx12` the direct import selects 0.7. This distinction leaves
-Clippy's duplicate-version checks in force. Matching an ARM snippet to an
+With `longan-rx12` the direct import selects 0.7. Resolve edges from the selected Cargo units even when several versions
+are present. The duplicate-version lint is outside the current policy. Matching an ARM snippet to an
 artifact proves neither execution nor private test coverage.
 
 For integration tests and benchmarks, keep the full all-target check.
@@ -155,9 +156,10 @@ cargo test --locked --workspace --all-features --doc
 Separate output directories protect the first invocation from subsequent
 commands. They cannot separate a same-named library and binary scheduled
 within one invocation. On the pinned Cargo, running
-`cargo doc --no-deps --bin studio-helper` also schedules library docs
-and warns about a collision. Keep
-that warning visible. See the [integration evidence](strict-nightly-2026-12-27.md#studio-and-helper-integration).
+`cargo doc --no-deps --bin studio-helper` can also schedule library docs
+and warn about a collision. This affects `dashboard-configurator` as well.
+Even a separate Wasm `cargo rustdoc --bin dashboard-configurator` invocation
+reported the collision. Keep that warning visible. See the [integration evidence](strict-nightly-2026-12-27.md#studio-and-helper-integration).
 Use the library-only result to inspect the public API. The old module paths
 remain available through [inline re-exports](https://doc.rust-lang.org/rustdoc/write-documentation/re-exports.html).
 Prefer a single module description at its definition so example source

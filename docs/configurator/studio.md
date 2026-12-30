@@ -26,7 +26,7 @@ foreground server with Ctrl+C. See [setup details](setup-tools.md).
 
 For a static release directory only, omit `-Serve`. Output is
 `configurator/dist`. On another platform, enter `configurator`, install
-`trunk --version 0.21.14 --locked` with Cargo, add the `wasm32-unknown-unknown`
+`trunk --version 0.22.3 --locked` with Cargo, add the `wasm32-unknown-unknown`
 Rust target, and run `trunk serve --release --locked`. If `NO_COLOR` is set,
 Trunk expects `true` or `false`, not `1`.
 
@@ -220,7 +220,7 @@ physical validation. Simos/CANchecked documentary candidates do not qualify an
 ECU session. The user's 280/70 profile worked previously; this configurable image
 has not been flashed or physically tested.
 
-Implementation references: [Leptos 0.8.22](https://github.com/leptos-rs/leptos/releases/tag/v0.8.22),
+Implementation references: [Leptos 0.8.23](https://github.com/leptos-rs/leptos/releases/tag/v0.8.23),
 [Trunk documentation](https://trunk-rs.github.io/trunk/),
 [Pointer Events](https://www.w3.org/TR/pointerevents3/),
 [Web Locks](https://www.w3.org/TR/web-locks/), and

@@ -71,7 +71,7 @@ pinned dependencies on the first invocation.
 Dependencies: serde/json for typed manifests, sha2-const-stable for streaming
 SHA256, flate2 1.1.10 and tar 0.4.46 for gzip/raw tar reading. Tar extraction APIs,
 permission changes and xattr support are unused/disabled. Windows uses windows-sys
-0.61.2 only to query open-handle link count. Source inventory automatically includes
+0.101.0 only to query open-handle link count. Source inventory automatically includes
 this crate's root/src and root Cargo manifests alongside existing shared crates.
 
 Tests include real reviewed trees, corrupt/missing/extra/CRLF source, overlays,

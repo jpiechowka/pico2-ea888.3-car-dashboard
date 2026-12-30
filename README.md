@@ -618,20 +618,28 @@ remaining hardware checks from software results.
 
 ## Firmware build and validation
 
-**Release verification is still blocked.** Root and host all-target Clippy
-pass on Windows. Studio and Pico dependency conflicts, thread-local futures
-and generated documentation and logging checks remain open. The
-[latest Windows image and test results](docs/validation/strict-nightly-2026-12-27.md#windows-dependency-and-firmware-recheck)
-cover all ten checked images. The standard probe has 44 bytes of margin
-under the non-radio frame sum limit. Review the [Rust API migration](docs/validation/strict-nightly-2026-12-27.md#windows-root-and-image-recheck)
+**Push checks and release verification are separate.** Pushes, merges to
+`master` and pull requests run the quick policy checks alongside native,
+Wasm, browser, Python, driver and firmware jobs. Independent jobs start
+in parallel as runner capacity permits. A [published release](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#release)
+or manual [CI dispatch](.github/workflows/ci.yml) adds the full 49,516-step
+plan. Run it manually on the intended revision for a pre-publication decision.
+The automatic release event fires after publication.
+
+**Release verification is still blocked.** The
+[Windows checks and outstanding work](docs/validation/strict-nightly-2026-12-27.md#parallel-ci-and-dependency-recheck)
+cover all 14 dashboard selections, six utility profiles and the mixed-feature
+probe. The standard probe has 212 bytes of margin under the non-radio frame
+sum limit and the mixed build has 92 bytes. Review the [Rust API migration](docs/validation/strict-nightly-2026-12-27.md#windows-root-and-image-recheck)
 before changing external callers. Keep flashing on hold.
 
 Studio reports a startup error if it cannot create an editor safely. Saved drafts
 remain available. Building the updated PNG converter with an empty Cargo cache
 requires access to [its pinned Git source](docs/configurator/startup.md).
-Cold firmware and host builds also fetch [pinned Embassy and serialport
-sources](docs/dependencies/probe-captures-2026-10-19.md#december-windows-dependency-review)
-from GitHub. The host serial dependency is a development revision.
+Embassy's shared bus and the host serial tool use published crates again.
+The [dependency review](docs/dependencies/upgrade-2026-12-30.md) records
+the compatible pins and separate checks for newer versions. To refresh existing
+Studio installations, use [explicit setup](docs/configurator/setup-tools.md).
 
 The Windows configuration crate now passes strict all-target Clippy with and
 without JSON. See [Rust API changes](docs/configurator/configuration-format.md#rust-construction-and-wire-compatibility)
@@ -665,8 +673,12 @@ covers clock and stack observations, flash admission and device drivers. The
 [example checker](docs/validation/rust-documentation.md#rendered-documentation-and-executable-examples)
 uses the dependency versions Cargo actually selected for each feature set.
 
-Run `python host/scripts/verify_rust.py` from the repository root with Python
-3.11+, Git, rustup and the native build prerequisites. The complete local gate
+From the repository root with Python 3.11+, Git, rustup and the native build
+prerequisites, use `python host/scripts/verify_rust.py --quick` for the
+push policy check. It includes the locked toolchain, policy, regression
+controls, ABI, formatting and shared Clippy. The other CI jobs run separately.
+For the entire release plan run `python host/scripts/verify_rust.py`.
+The complete local gate
 targets Windows x64 with MSVC. Install the additional targets with
 `rustup target add thumbv8m.main-none-eabihf thumbv6m-none-eabi wasm32-unknown-unknown`
 and `rustup component add llvm-tools-preview` on the repository pin. ARMv6-M

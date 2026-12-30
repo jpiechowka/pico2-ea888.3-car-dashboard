@@ -301,10 +301,10 @@ Run from the repository root in PowerShell 7.2+ (`pwsh`):
 `-Check` is read-only: it never compiles the checker, installs or downloads tools,
 starts a build, or enumerates USB. If the checker is absent it exits 4 with an
 explicit setup instruction. `-Setup` explicitly installs the repository's dated
-Rust nightly, ARM/Wasm targets and LLVM component, installs Trunk 0.21.14 and
-wasm-bindgen CLI 0.2.129 into `target/configurator-tools/bin`, compiles the checker
+Rust nightly, ARM/Wasm targets and LLVM component, installs Trunk 0.22.3 and
+wasm-bindgen CLI 0.2.131 into `target/configurator-tools/bin`, compiles the checker
 into `target/studio-helper/debug`, and fetches the editor's locked dependencies.
-Setup may download and compile. It also verifies and installs Binaryen 133 and
+Setup may download and compile. It also verifies and installs Binaryen 134.a and
 official USB-enabled picotool 2.3.1 under `target/configurator-tools/bin` from
 pinned release archives. It ends with Check; exit 4 means a listed manual
 prerequisite remains. Python 3.11+ must be on PATH before Setup; it supervises

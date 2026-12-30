@@ -65,6 +65,7 @@ interrupt cleanup on cancellation.
 
 Relevant implementation:
 [dashboard loop](../../firmware/pico2/src/main.rs),
+[current per-frame implementation](../../firmware/pico2/src/runtime.rs),
 [dashboard profiling](../../firmware/pico2/src/profiling/),
 [acquisition](../../firmware/pico2/src/tasks/acquisition.rs),
 [display owner](../../firmware/pico2/src/tasks/flush.rs),
