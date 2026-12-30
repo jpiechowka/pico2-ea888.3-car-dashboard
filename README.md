@@ -685,7 +685,18 @@ and `rustup component add llvm-tools-preview` on the repository pin. ARMv6-M
 is a separate ABI fixture. Only the Pico 2 W is a supported board.
 
 The [lint policy](LINT_POLICY.md) covers all five workspaces, including build scripts,
-examples, tests and benchmarks. The verifier retains the command plan, diagnostics,
+examples, tests and benchmarks. For reuse, copy all four `[workspace.lints.*]`
+tables from the [root manifest](Cargo.toml) and set `workspace = true` under
+`[lints]` in each member. For a standalone package, use `[lints.*]` instead.
+The comments identify full groups, selected members and explicit rules
+already covered by a group. Keep the named rules to preserve their
+[priority](https://doc.rust-lang.org/cargo/reference/manifest.html#the-lints-section).
+Match the [nightly pin](rust-toolchain.toml), [Clippy options](clippy.toml),
+[build warnings](.cargo/config.toml) and [crate-level lint gates](crates/dashboard-core/src/lib.rs).
+Check the [per-crate rules](docs/validation/rust-lint-inventory.json) and
+[documentation checks](docs/validation/rust-documentation.md) separately.
+
+The verifier retains the command plan, diagnostics,
 test counts and exit codes under `target/rust-verification-*`. A failed prerequisite
 leaves later jobs unverified. The commands below are focused development checks.
 
