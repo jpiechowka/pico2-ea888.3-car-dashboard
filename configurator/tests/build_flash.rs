@@ -39,7 +39,7 @@ mod tests {
     #[cfg(windows)]
     use std::time::UNIX_EPOCH;
 
-    use dashboard_config::startup_asset::VERSION as STARTUP_ASSET_VERSION;
+    use dashboard_config::startup_asset::{MAX_ASSET_BYTES, VERSION as STARTUP_ASSET_VERSION};
     extern crate alloc;
     use dashboard_build_profiles::{ClockSelection, CustomClock, ProfileId, Voltage, catalogue, resolve};
     use dashboard_configurator::build_flash::*;
@@ -256,14 +256,49 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(windows)]
+    /// Install a recording build wrapper in the temporary checkout at `dir`.
+    /// Reject ambient startup selectors and read the actual files from explicit paths.
+    ///
+    /// See [`powershell_recipe_preserves_configuration_flags_and_failure_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/build_flash.rs).
+    ///
+    /// # Errors
+    /// Return the file creation or write error.
+    fn write_recorder(dir: &Path) -> Result<(), String> {
+        fs::write(
+            dir.join("firmware/scripts/Build-Dashboard.ps1"),
+            "
+param([string]$Name,[string]$Config,[string]$Mode,[string]$Profile,[string]$CpuHz,[string]$SpiHz,[string]$VselMv,\
+             [string]$Optimization,[bool]$FrameTrace,[bool]$TeTrace,[switch]$SerialDisplay,[switch]$FullOutline,\
+             [switch]$FullFrame,[switch]$Expert,[string]$StartupProfile,[string]$StartupAsset)
+if ((Test-Path Env:DASHBOARD_STARTUP_PROFILE) -or (Test-Path Env:DASHBOARD_STARTUP_ASSET)) {
+    throw 'The Rust builder rejects ambient startup inputs'
+}
+if (-not [IO.Path]::IsPathFullyQualified($StartupProfile)) { throw 'Expected an explicit startup profile' }
+if ($PSBoundParameters.ContainsKey('StartupAsset') -and -not [IO.Path]::IsPathFullyQualified($StartupAsset)) {
+    throw 'Expected an absolute artwork path or no asset argument'
+}
+$data = @{ Name=$Name; Hex=[Convert]::ToHexString([IO.File]::ReadAllBytes($Config)); Mode=$Mode; Profile=$Profile; \
+             CpuHz=$CpuHz; SpiHz=$SpiHz; VselMv=$VselMv; Optimization=$Optimization; FrameTrace=$FrameTrace; \
+             TeTrace=$TeTrace; SerialDisplay=$SerialDisplay.IsPresent; FullOutline=$FullOutline.IsPresent; \
+             FullFrame=$FullFrame.IsPresent; Expert=$Expert.IsPresent; Toolchain=$env:RUSTUP_TOOLCHAIN; \
+             StartupHex=[Convert]::ToHexString([IO.File]::ReadAllBytes($StartupProfile)); AssetHex=if ($StartupAsset) \
+             {[Convert]::ToHexString([IO.File]::ReadAllBytes($StartupAsset))} else { $null } }
+$data | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $PSScriptRoot '../../observed.json')
+",
+        )
+        .checked()
+    }
+
     // Executes the exported recipe against a boundary fixture, without Cargo/USB.
     // The fixture records the real script's bytes/options; it does not emulate its logic.
     #[cfg(windows)]
     #[test]
     /// Runs exported PowerShell against a temporary recording build-script boundary.
     ///
-    /// Checks exact bytes/options, environment restoration, duplicate-name/toolchain rejection and
-    /// failure propagation. Requires pwsh; fixture never invokes Cargo, USB or flashing.
+    /// Checks explicit startup paths, exact bytes and options, environment restoration,
+    /// duplicate-name and toolchain rejection and failure propagation. Requires pwsh.
+    /// The fixture never invokes Cargo or accesses a device.
     ///
     /// # Errors
     /// Returns the first editor operation failure or mismatch with the expected state.
@@ -279,23 +314,7 @@ mod tests {
         let toolchain = format!("[toolchain]\nchannel = \"{}\"\n", repository_toolchain().checked()?);
         fs::write(dir.join("rust-toolchain.toml"), &toolchain).checked()?;
         fs::write(dir.join("firmware/rust-toolchain.toml"), &toolchain).checked()?;
-        fs::write(
-            dir.join("firmware/scripts/Build-Dashboard.ps1"),
-            "
-param([string]$Name,[string]$Config,[string]$Mode,[string]$Profile,[string]$CpuHz,[string]$SpiHz,[string]$VselMv,\
-             [string]$Optimization,[bool]$FrameTrace,[bool]$TeTrace,[switch]$SerialDisplay,[switch]$FullOutline,\
-             [switch]$FullFrame,[switch]$Expert)
-$data = @{ Name=$Name; Hex=[Convert]::ToHexString([IO.File]::ReadAllBytes($Config)); Mode=$Mode; Profile=$Profile; \
-             CpuHz=$CpuHz; SpiHz=$SpiHz; VselMv=$VselMv; Optimization=$Optimization; FrameTrace=$FrameTrace; \
-             TeTrace=$TeTrace; SerialDisplay=$SerialDisplay.IsPresent; FullOutline=$FullOutline.IsPresent; \
-             FullFrame=$FullFrame.IsPresent; Expert=$Expert.IsPresent; Toolchain=$env:RUSTUP_TOOLCHAIN; \
-             StartupHex=[Convert]::ToHexString([IO.File]::ReadAllBytes($env:DASHBOARD_STARTUP_PROFILE)); AssetHex=if \
-             ($env:DASHBOARD_STARTUP_ASSET) \
-             {[Convert]::ToHexString([IO.File]::ReadAllBytes($env:DASHBOARD_STARTUP_ASSET))} else { $null } }
-$data | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $PSScriptRoot '../../observed.json')
-",
-        )
-        .checked()?;
+        write_recorder(&dir)?;
         let selection = custom_selection()?;
         let mut editor = Editor::try_default().checked()?;
         let art = artwork()?;
@@ -353,6 +372,10 @@ finally {
         let procedural_observed: serde_json::Value =
             serde_json::from_slice(&fs::read(dir.join("observed.json")).checked()?).checked()?;
         check!(procedural_observed.get("AssetHex").checked()?.is_null());
+        check_eq!(
+            procedural_observed.get("StartupHex").checked()?.as_str().checked()?,
+            hex_bytes(procedural.startup_bytes()).to_ascii_uppercase()
+        );
         check!(!dir.join("target/studio-exports/procedural.easa").exists());
         fs::write(
             dir.join("firmware/scripts/Build-Dashboard.ps1"),
@@ -474,7 +497,17 @@ finally {
         check_eq!(recipe.startup_sha256(), digest(recipe.startup_bytes()));
         check_eq!(recipe.config_sha256(), digest(recipe.config_bytes()));
         let original_hex = hex_bytes(art.original().checked()?);
-        check!(!recipe.powershell().contains(&original_hex));
+        let script = recipe.powershell();
+        check!(!script.contains(&original_hex));
+        check!(!script.contains("@@"));
+        check!(script.contains("StartupProfile = $startupPath"));
+        check!(script.contains("$buildOptions.StartupAsset = $assetPath"));
+        for (digest, limit) in [
+            (recipe.config_sha256(), dashboard_config::MAX_FILE_BYTES),
+            (recipe.artwork_sha256().checked()?, MAX_ASSET_BYTES),
+        ] {
+            check!(script.contains(&format!(" {limit} '{}'", hex_bytes(&digest))));
+        }
         check_eq!(editor.undo(), Ok(editor.revision()));
         check_eq!(recipe.artwork_bytes(), Some(art.converted()));
         check!(

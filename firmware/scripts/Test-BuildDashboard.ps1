@@ -67,8 +67,30 @@ try {
     & $wrapper -Name wrapper-spaces -Config $spacedConfig
     $at = [Array]::IndexOf($global:task2Captured,'--dashboard-config')
     Assert ($at -ge 0 -and $global:task2Captured[$at + 1] -ceq (Resolve-Path -LiteralPath $spacedConfig).Path) 'Config path with spaces changed'
+    Assert ($global:task2Captured -cnotcontains '--startup-profile') 'Unexpected startup input on dashboard-only build'
+    $startup = Join-Path $test 'profile with spaces.easp'
+    $artwork = Join-Path $test 'asset with spaces.easa'
+    Copy-Item -LiteralPath $spacedConfig -Destination $startup
+    Copy-Item -LiteralPath $spacedConfig -Destination $artwork
+    & $wrapper -Name procedural -StartupProfile $startup
+    $at = [Array]::IndexOf($global:task2Captured, '--startup-profile')
+    Assert ($at -ge 0 -and $global:task2Captured[$at + 1] -ceq $startup) 'Explicit startup profile lost'
+    Assert ($global:task2Captured -cnotcontains '--startup-asset') 'Unexpected artwork argument on procedural build'
+    Push-Location -LiteralPath $test
+    try {
+        & $wrapper -Name artwork -Config $spacedConfig -StartupProfile './profile with spaces.easp' -StartupAsset './asset with spaces.easa'
+    } finally { Pop-Location }
+    foreach ($pair in @(@('--startup-profile', $startup), @('--startup-asset', $artwork))) {
+        $at = [Array]::IndexOf($global:task2Captured, $pair[0])
+        Assert ($at -ge 0 -and $global:task2Captured[$at + 1] -ceq $pair[1]) "Missing or incorrect $($pair[0])"
+    }
 } finally { if (Test-Path -LiteralPath $spacedConfig) { Remove-Item -LiteralPath $spacedConfig } }
 foreach ($request in @(
+    @{Name='bad'; StartupAsset=$artwork},
+    @{Name='bad'; StartupProfile=$test},
+    @{Name='bad'; StartupProfile=' '},
+    @{Name='bad'; StartupProfile=$startup; StartupAsset=''},
+    @{Name='bad'; StartupProfile=$startup; StartupAsset=(Join-Path $test 'absent.easa')},
     @{Name='bad'; Profile='132-66'},
     @{Name='bad'; CpuHz='50000000'; SpiHz='25000000'; VselMv='1100'},
     @{Name='bad'; Profile='stock'; CpuHz='50000000'; SpiHz='25000000'; VselMv='1100'; Expert=$true},

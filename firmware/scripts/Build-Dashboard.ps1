@@ -13,7 +13,9 @@ param(
     [bool]$FrameTrace = $true,
     [bool]$TeTrace = $true,
     [switch]$FullFrame,
-    [switch]$Expert
+    [switch]$Expert,
+    [string]$StartupProfile,
+    [string]$StartupAsset
 )
 $ErrorActionPreference = 'Stop'
 $firmwareRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
@@ -42,10 +44,20 @@ foreach ($token in $selection) {
 }
 $arguments = @('dashboard-build', $Name, '--firmware')
 
-if ($PSBoundParameters.ContainsKey('Config')) {
-    if ([string]::IsNullOrWhiteSpace($Config)) { throw 'Config must name a binary .eav file' }
-    $selected = (Resolve-Path -LiteralPath $Config).Path
-    $arguments += @('--dashboard-config', $selected)
+if ($PSBoundParameters.ContainsKey('StartupAsset') -and -not $PSBoundParameters.ContainsKey('StartupProfile')) {
+    throw 'StartupAsset requires StartupProfile'
+}
+# Resolve against the caller's directory before changing to the repository root.
+$inputs = [ordered]@{Config='--dashboard-config'; StartupProfile='--startup-profile'; StartupAsset='--startup-asset'}
+foreach ($key in $inputs.Keys) {
+    if (-not $PSBoundParameters.ContainsKey($key)) { continue }
+    $path = $PSBoundParameters[$key]
+    if ([string]::IsNullOrWhiteSpace($path)) { throw "$key must name a file" }
+    $selected = Resolve-Path -LiteralPath $path
+    if ($selected.Provider.Name -cne 'FileSystem' -or -not [IO.File]::Exists($selected.ProviderPath)) {
+        throw "$key must name a local file"
+    }
+    $arguments += @($inputs[$key], $selected.ProviderPath)
 }
 Push-Location -LiteralPath $repoRoot
 $runner = $null

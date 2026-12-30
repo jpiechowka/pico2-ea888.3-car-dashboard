@@ -52,7 +52,16 @@ grids and custom-artwork repair. Debug and Logs always inherit the device defaul
 
 Startup settings now belong to the accepted Studio project and share Undo/Redo. Export a [complete `.eavp` project](projects.md) to keep dashboard, startup, converted pixels and original artwork together. The explicit smaller export omits only the original; dashboard-only `.eav` and JSON omit startup. A standalone `startup.easp` remains useful for profile-only transfer and does not contain custom pixels.
 
-For a local firmware build, set `DASHBOARD_STARTUP_PROFILE` to the absolute path
+For [checked builds](building.md#reproducible-powershell-workflow), use the
+downloaded recipe or pass `-StartupProfile` and optional `-StartupAsset` to
+the PowerShell wrapper. The Rust equivalents are `--startup-profile` and
+`--startup-asset`. The checked builder rejects ambient startup overrides.
+The [linked image check](../performance/memory-layout.md#startup-artwork-and-compiler-boundaries)
+currently accepts only the two reviewed red landscape test encodings for
+custom artwork on the split dashboard path. Other converted artwork can
+still be previewed and saved in a project.
+
+For a direct developer Cargo build, set `DASHBOARD_STARTUP_PROFILE` to the absolute path
 of the exported `.easp` alongside the normal `DASHBOARD_CONFIG` selection. Omit
 the startup variable to build the defaults. The build rejects invalid selected
 profiles, copies the canonical 16-byte profile into `startup_profile.bin` in
@@ -160,7 +169,7 @@ neighboring frames. Compressed payloads request release of spare capacity before
 The serialization limit covers the file. Decoded source pixels, a previous
 native frame, encoder scratch and the output buffer also use host or browser memory.
 
-Set `DASHBOARD_STARTUP_ASSET` to the EASA file when the EASP selects Custom.
+For direct Cargo builds, set `DASHBOARD_STARTUP_ASSET` to the EASA file when the EASP selects Custom.
 Both startup inputs must name regular files. Requested and resolved paths must
 be nonempty Unicode without control characters because Cargo tracks them as
 single-line directives. Keep those files and their paths stable during builds.

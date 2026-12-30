@@ -70,20 +70,27 @@ rendering, synchronization, command overhead and panel scanout, so it is not
 physical FPS. A smaller SPI request can select a larger divisor and substantially
 slow transfers; equal SPI rates still leave different CPU rendering budgets.
 
-**Download build recipe** creates a PowerShell 7 script containing the current
+**Download build recipe** creates a PowerShell 7.2+ script containing the current
 accepted dashboard, startup profile, converted artwork and build options. Invalid/pending edits or
 an active drag block export. Run the downloaded file with `-Repository` pointing
 to this checkout. It checks each embedded input's SHA-256 and creates fresh
 `.eav`/`.easp` inputs and optional `.easa` artwork under `target/studio-exports`.
 It checks the pinned toolchain and invokes the build wrapper below. Original
 PNG/GIF artwork stays out of firmware. Existing capture names are never overwritten. The recipe builds and
-validates; it does not flash a device. Re-export after changing the toolchain.
+validates without flashing. Re-export after changing the toolchain or updating
+from an older recipe that sets startup environment variables. New recipes pass
+paths explicitly, clear those two variables during the build and restore the
+caller's values on success and failure.
 
 ## Reproducible PowerShell workflow
 
 Run [Setup](setup-tools.md) once and repeat after any host tool change.
-The wrapper's `-Config` parameter takes dashboard-only `.eav`. Use the exported
-build recipe or Studio's native build for a complete project with custom startup.
+The wrapper's `-Config` parameter takes dashboard-only `.eav`. For a built-in
+theme, add `-StartupProfile .\startup.easp`. For custom startup also supply
+`-StartupAsset .\startup.easa` with the matching converted pixels. Paths resolve
+relative to the caller. The exported recipe supplies these inputs automatically.
+Check the [current custom artwork and optimization limits](../performance/memory-layout.md#startup-artwork-and-compiler-boundaries)
+before building. A valid project can still fail linked image admission.
 The wrapper sends the normalized recipe to the Rust builder as a single JSON
 argument. It accounts for [PowerShell's legacy quote handling](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_parsing#passing-arguments-to-native-commands)
 on 7.2 and in Legacy mode. Pass profile names and custom clock values directly.

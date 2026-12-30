@@ -105,8 +105,15 @@ A practical native build and verified download succeeded on Windows 11 Pro with 
 16.5 GB observation belongs to the separate experimental instruction proof.
 [PC requirements and measurement limits](docs/configurator/setup-tools.md#pc-requirements-and-measurement-limits).
 
-For a complete project, use **Build & Flash** or **Download build recipe** so
-startup settings and converted artwork are included. For a dashboard-only `.eav`
+After updating from the Python tooling, rerun **Setup** and download a fresh
+[build recipe](docs/configurator/building.md#reproducible-powershell-workflow).
+Older recipes pass startup files through environment variables that the Rust
+builder rejects. For a complete project, use **Build & Flash** or **Download build recipe** so
+startup settings and converted artwork are included. The current firmware
+gate accepts built-in themes and [two reviewed encodings of the red test frame](docs/performance/memory-layout.md#startup-artwork-and-compiler-boundaries).
+Other custom artwork remains available for preview and project export.
+
+For a dashboard-only `.eav`
 export, the following optional Expert example uses the 280/70 profile tested by the owner.
 
 ```powershell

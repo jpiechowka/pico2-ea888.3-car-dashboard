@@ -1,7 +1,7 @@
 # Exported by EA888 View Studio. Contains the accepted dashboard, startup profile and converted artwork.
 # Builds and validates through the repository wrapper. It never flashes a device.
-# Run in PowerShell 7: .\Build-StudioDashboard.ps1 -Repository 'D:\path\to\repository'
-#Requires -Version 7.0
+# Run in PowerShell 7.2+: .\Build-StudioDashboard.ps1 -Repository 'D:\path\to\repository'
+#Requires -Version 7.2
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Repository,
@@ -40,23 +40,26 @@ function Write-Snapshot([string]$Path, [string]$Hex, [int]$Maximum, [string]$Sha
     try { $file.Write($content, 0, $content.Length) } finally { $file.Dispose() }
     return $content.Length
 }
-$configLength = Write-Snapshot $configPath '@@EAV@@' 131072 '@@EAV_SHA@@'
+$configLength = Write-Snapshot $configPath '@@EAV@@' @@EAV_LIMIT@@ '@@EAV_SHA@@'
 $startupLength = Write-Snapshot $startupPath '@@STARTUP@@' 16 '@@STARTUP_SHA@@'
 if ($startupLength -ne 16) { throw 'Startup profile must be exactly 16 bytes.' }
 $assetHex = '@@ASSET@@'
 $assetLength = 0
-if ($assetHex.Length -gt 0) { $assetLength = Write-Snapshot $assetPath $assetHex 524288 '@@ASSET_SHA@@' }
+if ($assetHex.Length -gt 0) { $assetLength = Write-Snapshot $assetPath $assetHex @@ASSET_LIMIT@@ '@@ASSET_SHA@@' }
 $buildOptions = @{
     Name = $Name
     Config = $configPath
+    StartupProfile = $startupPath
 @@OPTIONS@@}
+if ($assetLength -gt 0) { $buildOptions.StartupAsset = $assetPath }
 $previousToolchain = $env:RUSTUP_TOOLCHAIN
 $previousStartup = $env:DASHBOARD_STARTUP_PROFILE
 $previousAsset = $env:DASHBOARD_STARTUP_ASSET
 try {
     $env:RUSTUP_TOOLCHAIN = $expectedToolchain
-    $env:DASHBOARD_STARTUP_PROFILE = $startupPath
-    $env:DASHBOARD_STARTUP_ASSET = if ($assetLength -gt 0) { $assetPath } else { $null }
+    # Only the exported files can select startup. The builder rejects ambient overrides.
+    $env:DASHBOARD_STARTUP_PROFILE = $null
+    $env:DASHBOARD_STARTUP_ASSET = $null
     Write-Host "[Studio] Toolchain: $expectedToolchain" -ForegroundColor Cyan
     Write-Host "[Studio] Configuration: $configLength bytes; startup: $startupLength bytes; converted artwork: $assetLength bytes; capture: $Name" -ForegroundColor Cyan
     Write-Host '[Studio] Compilation and validation can take time. This command does not flash.' -ForegroundColor Yellow

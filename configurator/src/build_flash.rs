@@ -18,7 +18,9 @@
 //! }
 //! ```
 use dashboard_build_profiles::{ClockError, ClockSelection, CustomClock, Profile, ProfileId, ResolvedClock, Voltage};
+use dashboard_config::MAX_FILE_BYTES;
 use dashboard_config::startup::{StartupProfile, StartupTheme};
+use dashboard_config::startup_asset::MAX_ASSET_BYTES;
 use dashboard_config_tools::hex_bytes;
 use dashboard_config_tools::project::digest;
 use dashboard_helper_protocol::{BuildOptions, Mode, NormalizedBuildOptions, normalize};
@@ -914,7 +916,8 @@ impl BuildRecipe {
     /// Returns the standalone PowerShell build recipe with hex-encoded inputs,
     /// digests, pinned compiler and normalized arguments; does not execute it.
     /// Missing named aliases produce a script that stops before any build.
-    /// The script uses `CreateNew` snapshots and restores environment in `finally`.
+    /// The script passes new snapshot paths explicitly and restores the environment in `finally`.
+    /// Failed builds can leave partial files. Use a fresh name on retry.
     ///
     /// # Examples
     ///
@@ -973,6 +976,8 @@ impl BuildRecipe {
         };
         include_str!("build_flash/recipe.ps1.in")
             .replace("@@TOOLCHAIN@@", self.toolchain)
+            .replace("@@EAV_LIMIT@@", &MAX_FILE_BYTES.to_string())
+            .replace("@@ASSET_LIMIT@@", &MAX_ASSET_BYTES.to_string())
             .replace("@@EAV@@", &hex_bytes(&self.eav))
             .replace("@@STARTUP@@", &hex_bytes(&self.startup))
             .replace("@@ASSET@@", &hex_bytes(self.artwork_bytes().unwrap_or_default()))
