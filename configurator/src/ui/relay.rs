@@ -252,7 +252,7 @@ pub(super) fn controls(ui: &Ui) -> impl IntoView + use<> {
             {
                 view! {<div class="event-console">
                     <label><input type="checkbox" prop:checked=move||state.enabled.get() on:change=move|event|state.enabled.set(event_target_checked(&event))/><span>"Forward Warn/Error context to local helper terminal (this session)"</span></label>
-                    <p class="hint">"Sends only severity, category, approved code, workspace, event sequence, client time and accepted revision. Messages, subjects, configuration and artwork stay in the browser. The Trunk terminal cannot receive browser events directly."</p>
+                    <p class="hint">"Sends only severity, category, approved code, workspace, event sequence, client time and accepted revision. Messages, subjects, configuration and artwork stay in the browser. Use Studio.ps1 -Serve -IncludeHelper to see this relay beside the web server logs."</p>
                     <p class="hint" role="status">{move||{state.changed.track();state.queue.with_value(|queue|format!("{} · {} queued · {} admitted · {} dropped{}",state.message.get(),queue.queued(),queue.admitted(),queue.dropped(),if queue.busy(){" \u{b7} one request pending"}else{""}))}}</p>
                 </div>}
             }

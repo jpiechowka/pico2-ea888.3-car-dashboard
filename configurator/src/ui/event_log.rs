@@ -383,7 +383,7 @@ mod event_log_view {
             // CLIPPY-LOCAL V035 — The view macro qualifies its generated HTML paths.
             #[expect(clippy::absolute_paths, reason = "Leptos emits absolute element constructors for EventLog (8 tags)")]
             { view!{
-                                <article class="event-row"><header><strong>{format!("#{} {:?} {}",event.seq.get(),event.severity,event.category.label())}</strong><span>{move ||ui.events.with(|store|store.get(seq).map_or_default(|log_entry|format!("{} ms · {} ×",log_entry.last_elapsed_ms,count(log_entry.count))))}</span></header>
+                                <article class="event-row" class:warning=event.severity==Severity::Warn class:error=event.severity==Severity::Error class:info=event.severity==Severity::Info><header><strong>{format!("#{} {:?} {}",event.seq.get(),event.severity,event.category.label())}</strong><span>{move ||ui.events.with(|store|store.get(seq).map_or_default(|log_entry|format!("{} ms · {} ×",log_entry.last_elapsed_ms,count(log_entry.count))))}</span></header>
                                     <code>{event.code.get()}</code><b>{event.subject.unwrap_or_default()}</b><p>{event.message}</p>
                                     <small>{if event.message_truncated || event.subject_truncated {"Text truncated at its UTF-8 byte limit"}else{""}}</small>
                                 </article>

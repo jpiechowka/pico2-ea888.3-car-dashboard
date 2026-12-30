@@ -119,3 +119,11 @@
 @media(max-width:680px){.display-stage.portrait .display-frame{max-width:300px}.orientation-heading{flex-direction:column}.orientation-proposal button{width:100%}}
 
 .orientation-layouts{display:flex;gap:12px;flex-wrap:wrap}.orientation-layouts figure{margin:0 0 12px;width:160px;max-width:100%}.orientation-layouts figcaption{font-size:11px;margin:6px 0;color:#aeb7c7}.orientation-layout{position:relative;background:#090c12;border:1px solid #4c576a}.orientation-layout span{position:absolute;display:flex;align-items:center;justify-content:center;padding:3px;font:10px Consolas,monospace;overflow:hidden;border:1px solid #a34c5b;background:#60233255;box-sizing:border-box;text-align:center}
+
+/* Match the bounded browser console's severity while preserving textual labels. */
+.event-row{--severity:#a7bbd9;border-left:3px solid var(--severity)}
+.event-row.info{--severity:#71d7b6}
+.event-row.warning{--severity:#ffcb83;background:#251f16}
+.event-row.error{--severity:#ff8799;background:#29171f}
+.event-row header strong,.event-row code{color:var(--severity)}
+.event-row header span{color:var(--muted)}

@@ -19,10 +19,15 @@ use dashboard_helper_protocol::{
     BoundedVec,
     DeviceScanReport,
     EventBatch,
+    JobList,
     JobSummary,
+    OperationKind,
     ProjectUploadResponse,
+    StageState,
+    TerminalCause,
     Wire,
 };
+use num_traits::ToPrimitive as _;
 use serde::de::DeserializeOwned;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{AbortController, Request};
@@ -37,6 +42,7 @@ use super::{
     GetUntracked as _,
     GetValue as _,
     GlobalAttributes,
+    IntoAny as _,
     IntoView,
     IsDisposed as _,
     LocalStorage,
@@ -57,7 +63,9 @@ use super::{
     WithValue as _,
     component,
     event_target_checked,
+    html,
     io,
+    now,
     on_cleanup,
     set_timeout_with_handle,
     view,
@@ -70,6 +78,8 @@ mod devices;
 mod history;
 /// Read-only rendering of bounded installed-tool reports.
 mod prerequisites;
+/// Stage, status and evidence presentation shared with host tests.
+mod progress;
 /// Build-attempt storage inventory and explicit cleanup selection.
 mod storage;
 /// Bounded Fetch streams and cancellation-aware request options.
@@ -107,6 +117,8 @@ pub(super) struct State {
     connection: StoredValue<Option<Connection>>,
     /// One foreground HTTP request is in flight.
     busy: RwSignal<bool>,
+    /// Includes scheduled handoffs so an idle frame cannot steal a pending continuation.
+    phase: RwSignal<Option<Action>>,
     /// A job-cancel request queued behind the current HTTP request.
     cancel: RwSignal<bool>,
     /// Checked reconnect generation; stale async results cannot publish.
@@ -115,8 +127,6 @@ pub(super) struct State {
     timer: StoredValue<Option<TimeoutHandle>>,
     /// `AbortController` for the current foreground request.
     abort: StoredValue<Option<AbortController>, LocalStorage>,
-    /// Frozen upload/build sequence owns the build controls.
-    building: RwSignal<bool>,
     /// Checked build-option generation; None permanently disables new builds.
     options_revision: RwSignal<Option<u64>>,
     /// Immutable project/options snapshot retained through upload authorization.
@@ -147,11 +157,11 @@ impl State {
             }),
             connection: StoredValue::new(None),
             busy: RwSignal::new(false),
+            phase: RwSignal::new(None),
             cancel: RwSignal::new(false),
             epoch: StoredValue::new(0),
             timer: StoredValue::new(None),
             abort: StoredValue::new_local(None),
-            building: RwSignal::new(false),
             options_revision: RwSignal::new(Some(0)),
             prepared: StoredValue::new(None),
             uploaded: StoredValue::new(None),
@@ -240,6 +250,55 @@ enum Action {
     Storage,
     /// Request removal of explicitly selected build-attempt records.
     CleanupBuild,
+}
+
+impl Action {
+    /// Return a fixed, payload-free foreground activity label.
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Connect => "Connecting",
+            Self::Jobs => "Restoring jobs",
+            Self::Check => "Starting check",
+            Self::Scan => "Starting scan",
+            Self::Poll => "Monitoring",
+            Self::Cancel => "Requesting cancellation",
+            Self::Report => "Reading checks",
+            Self::Devices => "Reading devices",
+            Self::Upload => "Uploading snapshot",
+            Self::Build => "Starting build",
+            Self::Artifacts => "Reading artifacts",
+            Self::Download => "Checking download",
+            Self::Inspect => "Starting inspection",
+            Self::Inspection => "Reading inspection",
+            Self::Flash => "Submitting flash",
+            Self::History => "Reading history",
+            Self::Cleanup | Self::CleanupBuild => "Starting cleanup",
+            Self::Storage => "Checking storage",
+        }
+    }
+
+    /// Return the only job kind admitted for a new job receipt, or None for other requests.
+    const fn operation(self) -> Option<OperationKind> {
+        match self {
+            Self::Check => Some(OperationKind::PrerequisiteCheck),
+            Self::Build => Some(OperationKind::Build),
+            Self::Flash => Some(OperationKind::Flash),
+            Self::Cleanup | Self::CleanupBuild => Some(OperationKind::Cleanup),
+            Self::Inspect | Self::Scan => Some(OperationKind::DeviceScan),
+            Self::Connect
+            | Self::Jobs
+            | Self::Poll
+            | Self::Cancel
+            | Self::Report
+            | Self::Devices
+            | Self::Upload
+            | Self::Artifacts
+            | Self::Download
+            | Self::Inspection
+            | Self::History
+            | Self::Storage => None,
+        }
+    }
 }
 /// Request-lifetime deadline owner; disposal cancels browser transport, not native jobs.
 struct ReadGuard {
@@ -469,7 +528,7 @@ async fn request(
             .set("Content-Type", content_type)
             .map_err(|_browser_exception| "Cannot set build content type")?;
     }
-    fetch_bounded(
+    let response = fetch_bounded(
         &request,
         if matches!(action, Action::Download) {
             dashboard_helper_protocol::MAX_UF2_BYTES
@@ -478,7 +537,11 @@ async fn request(
         },
         matches!(action, Action::Storage),
     )
-    .await
+    .await;
+    if abort.signal().aborted() {
+        return Err("15 s browser deadline expired. Reconnect to check whether the helper is still working.");
+    }
+    response
 }
 
 /// Returns `bytes` decoded as `T` only after its wire validation; malformed JSON or
@@ -521,7 +584,7 @@ fn connect_reply(
     state.connection.set_value(Some(conn));
     state.view.update(|panel| {
         panel.connected = true;
-        panel.message = "Connected to local helper. No tools were installed and no device was written.".into();
+        panel.message = "Connected. Connecting only reads status.".into();
     });
     Ok(Some(Action::Jobs))
 }
@@ -534,22 +597,21 @@ fn jobs_reply(
     state: &State,
     bytes: &[u8],
 ) -> Result<Option<Action>, &'static str> {
-    let jobs: BoundedVec<JobSummary, 16> =
-        serde_json::from_slice(bytes).map_err(|_invalid_json| "Invalid helper job list")?;
-    for job in jobs.iter() {
-        job.validate().map_err(|_validation| "Invalid helper job list")?;
-    }
-    if let Some(job) = jobs
-        .iter()
-        .find(|current_job| !current_job.events_closed)
-        .or_else(|| jobs.last())
-    {
-        let conn = state.connection.get_value().ok_or("Helper session lost")?;
+    let conn = state.connection.get_value().ok_or("Helper session lost")?;
+    let list = JobList {
+        session_id: conn.session().clone(),
+        jobs: serde_json::from_slice(bytes).map_err(|_invalid_json| "Invalid helper job list")?,
+    };
+    if let Some(job) = progress::resume(&list)? {
         let mut result = Ok(());
-        state.view.update(|panel| result = panel.feed.start(&conn, job.clone()));
+        state.view.update(|panel| {
+            result = panel.feed.start(&conn, job.clone());
+            panel.message = "Restored the latest job. No work was restarted.".into();
+        });
         result?;
         Ok(Some(Action::Poll))
     } else {
+        state.view.update(|panel| panel.feed = JobFeed::default());
         Ok(Some(Action::Report))
     }
 }
@@ -564,11 +626,14 @@ fn started_reply(
     bytes: &[u8],
 ) -> Result<Option<Action>, &'static str> {
     let job = parse::<JobSummary>(bytes)?;
+    if action.operation() != Some(job.operation) {
+        return Err("Helper returned a different operation. Reconnect to review job status.");
+    }
     let conn = state.connection.get_value().ok_or("Helper session lost")?;
     let mut result = Ok(());
     state.view.update(|panel| {
         result = panel.feed.start(&conn, job);
-        panel.message = "Local job running. Detailed status and logs follow below.".into();
+        panel.message = "Job accepted. Waiting for the next helper update.".into();
     });
     result?;
     if matches!(action, Action::Cleanup) {
@@ -588,7 +653,6 @@ fn started_reply(
     if matches!(action, Action::Build) {
         state.prepared.set_value(None);
         state.uploaded.set_value(None);
-        state.building.set(false);
     }
     Ok(Some(Action::Poll))
 }
@@ -616,33 +680,43 @@ fn upload_reply(
         })
     });
     if let Err(message) = accepted {
+        ui.event(&Notice {
+            severity: Severity::Warn,
+            ..Notice::info(Category::HostTools, "build.recipe_blocked", Some("Upload"), message)
+        });
         state.view.update(|panel| panel.message = message.into());
         state.prepared.set_value(None);
-        state.building.set(false);
         return Ok(None);
     }
     state.uploaded.set_value(Some(uploaded));
     state
         .view
-        .update(|panel| panel.message = "Project uploaded and identities checked. Starting its frozen build.".into());
+        .update(|panel| panel.message = "Project uploaded and checked. Starting the build.".into());
     Ok(Some(Action::Build))
 }
 
 /// Return another poll, a post-job inspection or the report after consuming events.
 ///
 /// # Errors
-/// Reject invalid `bytes` or missing authority in `state`.
+/// Reject invalid `bytes` or missing authority in `state`. Stop after the last
+/// available page on a fatal ownership fault, even if the producer cannot seal.
 fn poll_reply(
     state: &State,
     bytes: &[u8],
 ) -> Result<Option<Action>, &'static str> {
     let batch = parse::<EventBatch>(bytes)?;
+    let next = batch.next;
     let mut result = Ok(());
     state.view.update(|panel| result = panel.feed.accept(batch));
     result?;
+    if state
+        .view
+        .with_untracked(|panel| progress::ownership_fault(&panel.feed, next))
+    {
+        return Err("Native cleanup unconfirmed. Inspect the helper terminal and device before restarting the helper.");
+    }
     if state.view.with_untracked(|panel| panel.feed.drained()) {
         state.view.update(|panel| {
-            use dashboard_helper_protocol::TerminalCause;
             panel.message = match panel.feed.summary().and_then(|summary| summary.terminal_cause) {
                 Some(TerminalCause::Succeeded) => "Job completed. Review its stages and results below.",
                 Some(TerminalCause::Cancelled) => {
@@ -650,9 +724,6 @@ fn poll_reply(
                 }
                 Some(TerminalCause::Deadline) => {
                     "Job reached its deadline. Review the logs and write outcome before retrying."
-                }
-                Some(TerminalCause::OwnershipCleanupFatal) => {
-                    "Cleanup could not be confirmed. Check the helper terminal before starting another job."
                 }
                 _ => "Job failed. Review its stage details and logs before retrying.",
             }
@@ -677,17 +748,14 @@ fn cancel_reply(
     bytes: &[u8],
 ) -> Result<Option<Action>, &'static str> {
     let job = parse::<JobSummary>(bytes)?;
-    if !state.view.with_untracked(|panel| {
-        panel
-            .feed
-            .summary()
-            .is_some_and(|summary| summary.job_id == job.job_id && summary.session_id == job.session_id)
-    }) {
-        return Err("Cancel response belongs to another job");
-    }
     state
         .view
-        .update(|panel| panel.message = "Cancellation requested; waiting for native cleanup to finish.".into());
+        .try_update(|panel| {
+            panel.feed.confirm_cancel(job)?;
+            panel.message = "Cancellation requested. Waiting for native cleanup to finish.".into();
+            Ok::<(), &'static str>(())
+        })
+        .ok_or("Helper panel unavailable")??;
     Ok(Some(Action::Poll))
 }
 
@@ -803,6 +871,124 @@ fn apply(
         }
     }
 }
+/// Retire `ui` authority on a failed `action`, retaining last known job evidence.
+///
+/// Only static `message` text and observed request duration `ms` reach diagnostics.
+/// A lost response cannot establish whether the helper performed a side effect.
+fn stopped(
+    ui: &Ui,
+    action: Action,
+    message: &'static str,
+    ms: Option<u64>,
+) {
+    let state = ui.helper;
+    let detail = if matches!(action, Action::Flash | Action::Poll | Action::Cancel) {
+        format!(
+            "{}: {message} A native job may still be running. Reconnect before retrying.",
+            action.label()
+        )
+    } else {
+        format!("{}: {message}", action.label())
+    };
+    state.view.update(|panel| {
+        panel.connected = false;
+        panel.message = detail;
+    });
+    state.phase.set(None);
+    state.cancel.set(false);
+    state.connection.set_value(None);
+    state.prepared.set_value(None);
+    state.uploaded.set_value(None);
+    state.download.set_value(None);
+    state.flashing.set_value(None);
+    state.removing.set_value(None);
+    state.removing_build.set_value(None);
+    state.device.update(DeviceSelection::clear);
+    state.inspecting.set_value(false);
+    let cursor = if matches!(action, Action::Poll | Action::Cancel) {
+        state.view.with_untracked(|panel| {
+            panel
+                .feed
+                .summary()
+                .map_or_default(|job| format!(" job={} after={}", job.job_id.as_str(), panel.feed.after()))
+        })
+    } else {
+        String::new()
+    };
+    let duration = ms.map_or_default(|value| format!(" duration={value}ms"));
+    let epoch = state.epoch.get_value();
+    ui.event(&Notice {
+        severity: Severity::Error,
+        ..Notice::info(
+            Category::HostTools,
+            "helper.request_failed",
+            Some(action.label()),
+            format!("epoch={epoch}{cursor}{duration} {message}"),
+        )
+    });
+}
+
+/// Return a transition key for `panel`, excluding changing times, log lines and counters.
+fn milestone(panel: &ViewState) -> Option<(usize, Option<StageState>, &'static str, bool)> {
+    panel.feed.summary().map(|job| {
+        let current = job
+            .stages
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|&(_, step)| !matches!(step.state, StageState::Pending | StageState::Skipped));
+        (
+            current.map_or(0, |(index, _)| index),
+            current.map(|(_, step)| step.state),
+            progress::phase(job, panel.feed.drained()),
+            job.output_incomplete,
+        )
+    })
+}
+
+/// Emit one metadata-only observation for `ui` after a changed job milestone or restored job.
+/// Never forward stage reasons or process output to browser diagnostics.
+fn observed(ui: &Ui) {
+    let notice = ui.helper.view.with_untracked(|panel| {
+        let job = panel.feed.summary()?;
+        let severity = match job.terminal_cause {
+            Some(TerminalCause::Failed | TerminalCause::Deadline | TerminalCause::OwnershipCleanupFatal) => {
+                Severity::Error
+            }
+            _ if job.output_incomplete || job.cancel_requested => Severity::Warn,
+            _ => Severity::Info,
+        };
+        let stage = job
+            .stages
+            .iter()
+            .rev()
+            .find(|step| !matches!(step.state, StageState::Pending | StageState::Skipped))
+            .map_or_default(|step| format!("{:?} {:?}", step.stage, step.state));
+        let code = match severity {
+            Severity::Error => "helper.job_failed",
+            Severity::Warn => "helper.job_warning",
+            Severity::Trace | Severity::Debug | Severity::Info => "helper.job_progress",
+        };
+        Some(Notice {
+            severity,
+            ..Notice::info(
+                Category::HostTools,
+                code,
+                Some(progress::operation(job.operation)),
+                format!(
+                    "{} {stage} write={:?} incomplete={}",
+                    progress::headline(&panel.feed, true),
+                    job.write_outcome,
+                    job.output_incomplete
+                ),
+            )
+        })
+    });
+    if let Some(event) = notice {
+        ui.event(&event);
+    }
+}
+
 /// Replaces `handles`' next foreground step with `action`, delayed 800 ms for polling
 /// or zero otherwise; timer failure stops automatic progress with a reconnect notice.
 fn schedule(
@@ -813,10 +999,16 @@ fn schedule(
     let state = ui.helper;
     if let Some(timer) = state.timer.get_value() {
         timer.clear();
+        state.timer.set_value(None);
     }
+    state.phase.set(Some(action));
+    let epoch = state.epoch.get_value();
     let delay = if matches!(action, Action::Poll) { 800 } else { 0 };
     if let Ok(timer) = set_timeout_with_handle(
         move || {
+            if state.epoch.try_get_value() != Some(epoch) {
+                return;
+            }
             state.timer.set_value(None);
             send(&ui, action);
         },
@@ -824,9 +1016,12 @@ fn schedule(
     ) {
         state.timer.set_value(Some(timer));
     } else {
-        state
-            .view
-            .update(|panel| panel.message = "Browser polling timer unavailable. Reconnect to resume.".into());
+        stopped(
+            &ui,
+            action,
+            "Browser timer unavailable. Reconnect to check job status.",
+            None,
+        );
     }
 }
 /// Starts `action` in `handles` unless a foreground request is busy.
@@ -848,12 +1043,11 @@ fn send(
     }
     if matches!(action, Action::Connect) {
         let Some(next) = state.epoch.get_value().checked_add(1) else {
-            state
-                .view
-                .update(|panel| panel.message = "Connection counter exhausted. Reload Studio.".into());
+            stopped(&ui, action, "Connection counter exhausted. Reload Studio.", None);
             return;
         };
         state.epoch.set_value(next);
+        state.cancel.set(false);
         state.view.update(|panel| panel.connected = false);
         state.device.update(DeviceSelection::clear);
         state.inspecting.set_value(false);
@@ -863,7 +1057,9 @@ fn send(
         state.inspecting.set_value(false);
     }
     state.busy.set(true);
+    state.phase.set(Some(action));
     let epoch = state.epoch.get_value();
+    let started = now();
     spawn_local(async move {
         let response = request(&ui, action).await;
         if state.epoch.try_get_value() != Some(epoch) {
@@ -871,38 +1067,34 @@ fn send(
         }
         state.busy.set(false);
         state.abort.set_value(None);
+        let before = state.view.with_untracked(milestone);
         let outcome = response.and_then(|bytes| apply(&ui, action, &bytes));
         match outcome {
             Ok(next) => {
-                if state.cancel.get_untracked() && state.view.with_untracked(|panel| panel.feed.active()) {
-                    state.cancel.set(false);
+                if action.operation().is_some()
+                    || matches!(action, Action::Jobs | Action::Cancel)
+                    || (matches!(action, Action::Poll) && state.view.with_untracked(milestone) != before)
+                {
+                    observed(&ui);
+                }
+                // Consume even when closure won the race. A later job must never
+                // inherit a click queued for this poll.
+                let queued = state.cancel.get_untracked();
+                state.cancel.set(false);
+                if queued
+                    && matches!(action, Action::Poll)
+                    && state.view.with_untracked(|panel| progress::cancellable(&panel.feed))
+                {
                     schedule(&ui, Action::Cancel);
                     return;
                 }
                 if let Some(next_action) = next {
                     schedule(&ui, next_action);
+                } else {
+                    state.phase.set(None);
                 }
             }
-            Err(message) => {
-                state.view.update(|panel| {
-                    panel.connected = false;
-                    panel.message = message.into();
-                });
-                state.cancel.set(false);
-                state.prepared.set_value(None);
-                state.uploaded.set_value(None);
-                state.building.set(false);
-                state.download.set_value(None);
-                state.flashing.set_value(None);
-                state.removing.set_value(None);
-                state.removing_build.set_value(None);
-                state.device.update(DeviceSelection::clear);
-                state.inspecting.set_value(false);
-                ui.event(&Notice {
-                    severity: Severity::Warn,
-                    ..Notice::info(Category::HostTools, "helper.request_failed", None, message)
-                });
-            }
+            Err(message) => stopped(&ui, action, message, (now() - started).to_u64()),
         }
     });
 }
@@ -918,7 +1110,7 @@ pub(super) fn options_changed(ui: &Ui) {
 /// sequence, disconnected state or active native job; Connect/Cancel admit separately.
 fn operation_unavailable(ui: &Ui) -> bool {
     let state = ui.helper;
-    state.busy.get() || state.building.get() || state.view.with(|panel| !panel.connected || panel.feed.active())
+    state.phase.get().is_some() || state.view.with(|panel| !panel.connected || panel.feed.active())
 }
 /// Returns whether `ui` lacks idle helper authority, available option identity,
 /// admitted editor state or normalized build options.
@@ -949,7 +1141,6 @@ pub(super) fn start_build(ui: &Ui) {
         Ok(frozen) => {
             state.prepared.set_value(Some(frozen));
             state.uploaded.set_value(None);
-            state.building.set(true);
             state.view.update(|panel| {
                 panel.message = "Uploading the accepted project. Original artwork stays in Studio; only converted \
                                  pixels enter the build."
@@ -957,7 +1148,13 @@ pub(super) fn start_build(ui: &Ui) {
             });
             send(ui, Action::Upload);
         }
-        Err(message) => state.view.update(|panel| panel.message = message.into()),
+        Err(message) => {
+            state.view.update(|panel| panel.message = message.into());
+            ui.event(&Notice {
+                severity: Severity::Warn,
+                ..Notice::info(Category::HostTools, "build.recipe_blocked", Some("Snapshot"), message)
+            });
+        }
     }
 }
 /// Returns the user-facing label for `stage`, retaining a debug fallback for
@@ -1083,6 +1280,47 @@ pub(super) async fn browser_cases() -> Result<(), wasm_bindgen::JsValue> {
     Ok(())
 }
 
+/// Return the latest validated stage segments for `job`. Each segment has equal
+/// width independent of cost. The adjacent list carries accessible names and states.
+fn rail(job: &JobSummary) -> impl IntoView + use<> {
+    html::div().class("job-rail").aria_hidden("true").child(
+        job.stages
+            .iter()
+            .map(|step| html::span().class(progress::tone(step.state)))
+            .collect_view(),
+    )
+}
+
+/// Return the stage count, last measured activity and evidence limits for `state`.
+/// Keep timing outside live announcements. A disconnected observation stays visible.
+fn summary_view(state: State) -> impl IntoView {
+    let headline = move || {
+        state
+            .view
+            .with(|panel| progress::headline(&panel.feed, panel.connected))
+    };
+    let note = move || state.view.with(|panel| progress::evidence(&panel.feed));
+    html::header()
+        .class("job-overview")
+        .child(html::strong().child(headline))
+        .child(html::small().child(note))
+}
+
+/// Return the non-repeating helper connection or activity label for `state`.
+fn activity(state: State) -> &'static str {
+    if state.cancel.get() {
+        return "Cancellation queued";
+    }
+    if let Some(action) = state.phase.get() {
+        return action.label();
+    }
+    if state.view.with(|panel| panel.connected) {
+        "Connected"
+    } else {
+        "Disconnected"
+    }
+}
+
 /// Return the Panel view with `ui` bound to this mount.
 pub(super) fn panel(ui: &Ui) -> impl IntoView + use<> {
     // CLIPPY-LOCAL V231 — Panel has both inherent and Leptos trait builder methods.
@@ -1118,25 +1356,25 @@ pub(super) fn panel(ui: &Ui) -> impl IntoView + use<> {
                 view! {
                         <section class="build-card helper-panel" aria-labelledby="helper-title"><div class="build-section-title"><span>"LOCAL"</span><h2 id="helper-title">"Computer & devices"</h2></div>
                             <p>"Run the helper in a terminal, then connect here. Connecting only reads status; checks and scans run when you request them."</p><code class="helper-command">".\\configurator\\Studio.ps1 -Helper"</code>
-                            <div class="helper-actions"><button class="primary" disabled=move ||state.busy.get()||state.building.get() on:click=move |_|send(&ui,Action::Connect)>{move ||if state.view.with(|panel|panel.connected){"Reconnect"}else{"Connect local helper"}}</button>
+                            <div class="helper-actions"><button class="primary" disabled=move ||state.phase.get().is_some() on:click=move |_|send(&ui,Action::Connect)>{move ||if state.view.with(|panel|panel.connected){"Reconnect"}else{"Connect local helper"}}</button>
                                 <button disabled=move ||operation_unavailable(&ui) on:click=move |_|send(&ui,Action::Check)>"Check prerequisites"</button>
                                 <button disabled=move ||operation_unavailable(&ui) on:click=move |_|send(&ui,Action::Scan)>"Find BOOTSEL devices"</button>
-                                <button disabled=move ||!state.view.with(|panel|panel.connected&&panel.feed.active())||state.cancel.get() on:click=move |_|{if state.busy.get_untracked(){state.cancel.set(true);}else{send(&ui,Action::Cancel);}}>"Cancel job"</button></div>
-                            <p class="helper-status" role="status"><span class="chip">{move ||if state.busy.get(){"COMMUNICATING"}else if state.view.with(|panel|panel.connected){"CONNECTED"}else{"DISCONNECTED"}}</span>{move ||state.view.with(|panel|panel.message.clone())}</p>
+                                <button disabled=move ||!matches!(state.phase.get(),Some(Action::Poll))||!state.view.with(|panel|panel.connected&&progress::cancellable(&panel.feed))||state.cancel.get() on:click=move |_|{if state.busy.get_untracked(){state.cancel.set(true);}else{send(&ui,Action::Cancel);}}>"Cancel job"</button></div>
+                            <p class="helper-status" role="status"><span class="chip" class:working=move ||state.phase.get().is_some()>{move ||activity(state)}</span>{move ||state.view.with(|panel|panel.message.clone())}</p>
                             <small class="build-note">"Open Studio at localhost:8080 or 127.0.0.1:8080. The connection stays in memory. Reloading the page does not cancel a native job; reconnect to resume its status."</small>
                             {move ||state.view.with(|panel|panel.feed.summary().cloned()).map(|job|{
                 // CLIPPY-LOCAL V065 — The view macro qualifies its generated HTML paths.
                 #[expect(clippy::absolute_paths, reason = "Leptos emits absolute element constructors for Panel (1 tag)")]
-                { view!{<div class="helper-stages">{job.stages.iter().map(|step|{
+                { view!{<div class="helper-stages" class:historical=move ||!state.view.with(|panel|panel.connected)>{summary_view(state)}{rail(&job)}{job.stages.iter().enumerate().map(|(index,step)|{
                 // CLIPPY-LOCAL V066 — The view macro qualifies its generated HTML paths.
                 #[expect(clippy::absolute_paths, reason = "Leptos emits absolute element constructors for Panel (4 tags)")]
-                { view!{<div><strong>{stage_label(step.stage)}</strong><span>{format!("{:?}",step.state)}</span><small>{step.reason.as_ref().map_or_default(|reason|reason.as_str().to_owned())}</small></div>} }
+                { view!{<div class=progress::tone(step.state)><strong>{format!("{:02}  {}",index.saturating_add(1),stage_label(step.stage))}</strong><span>{progress::timing(step,job.anomalies.elapsed_anomaly)}</span><small>{step.reason.as_ref().map_or_default(|reason|reason.as_str().to_owned())}</small></div>} }
                 }).collect_view()}</div>} }
                 })}
                             {move ||state.view.with(|panel|panel.report.clone()).map(|report|view!{{prerequisites::results(report)}})}
                             {move ||state.view.with(|panel|panel.feed.summary().cloned()).filter(|job|job.operation==dashboard_helper_protocol::OperationKind::Flash).map(|job| {
                                 use dashboard_helper_protocol::WriteOutcome;
-                                let status=match job.write_outcome {WriteOutcome::NotStarted=>"No write started",WriteOutcome::InProgress=>"Write in progress",WriteOutcome::TransferredUnverified=>"Transferred \u{b7} verification pending",WriteOutcome::Verified=>"Written bytes verified",WriteOutcome::Unknown=>"Write result unknown \u{b7} inspect before retrying"};
+                                let status=match job.write_outcome {WriteOutcome::NotStarted=>"No write reported",WriteOutcome::InProgress=>"Write started, completion unconfirmed",WriteOutcome::TransferredUnverified=>"Transferred, verification unconfirmed",WriteOutcome::Verified=>"Written bytes verified",WriteOutcome::Unknown=>"Write result unknown \u{b7} inspect before retrying"};
                                 // CLIPPY-LOCAL V067 — The view macro qualifies its generated HTML paths.
                 #[expect(clippy::absolute_paths, reason = "Leptos emits absolute element constructors for Panel (2 tags)")]
                 { view!{<div class="helper-write-outcome" role="status"><strong>{status}</strong><small>"A successful reboot request does not prove that the firmware is running correctly. Check the physical display afterward."</small></div>} }
@@ -1148,15 +1386,24 @@ pub(super) fn panel(ui: &Ui) -> impl IntoView + use<> {
                             <details class="build-disclosure" open><summary>"Job logs"</summary><p>{move ||state.view.with(|panel|format!("{} retained events · {} omitted by bounded history",panel.feed.events().len(),panel.feed.omitted()))}</p><div class="helper-log" role="log" aria-live="off">{move ||state.view.with(|panel|panel.feed.events().iter().map(|event|{
                 // CLIPPY-LOCAL V068 — The view macro qualifies its generated HTML paths.
                 #[expect(clippy::absolute_paths, reason = "Leptos emits absolute element constructors for Panel (3 tags)")]
-                { view!{<div class=match event.level{dashboard_helper_protocol::Level::Error=>"error",dashboard_helper_protocol::Level::Warning=>"warning",dashboard_helper_protocol::Level::Info=>"info"}><span>{format!("{:>6} ms",event.elapsed_ms)}</span><code>{event.text.as_str().to_owned()}</code></div>} }
+                { view!{<div class=match event.level{dashboard_helper_protocol::Level::Error=>"error",dashboard_helper_protocol::Level::Warning=>"warning",dashboard_helper_protocol::Level::Info=>"info"}><span>{progress::metadata(event)}</span><code>{event.text.as_str().to_owned()}</code></div>} }
                 }).collect_view())}</div>
-                                <button disabled=move ||state.view.with(|panel|panel.feed.events().is_empty()) on:click=move |_|{let text=state.view.with_untracked(|panel|panel.feed.events().iter().map(|event|format!("{} ms {:?} {}",event.elapsed_ms,event.level,event.text.as_str())).collect::<Vec<_>>().join("\n"));if io::download(&ui,"studio-helper.log","text/plain;charset=utf-8",text.as_bytes()).is_err(){state.view.update(|panel|panel.message="Could not download job logs.".into());}}>"Download logs"</button>
+                                <button disabled=move ||state.view.with(|panel|panel.feed.summary().is_none()) on:click=move |_|{
+                                    let text=state.view.with_untracked(|panel|progress::export(&panel.feed,panel.connected));
+                                    if io::download(&ui,"studio-helper.log","text/plain;charset=utf-8",text.as_bytes()).is_err(){
+                                        let message="Could not download job logs. Retained events are still available.";
+                                        state.view.update(|panel|panel.message=message.into());
+                                        ui.event(&Notice {severity:Severity::Error,..Notice::info(Category::HostTools,"export.rejected",Some("Job logs"),message)});
+                                    }
+                                }>"Download logs"</button>
                             </details>
                         </section>
                     }
             }
         }
 
-        view! { <Panel ui=*ui/> }
+        // Erase the nested view once at the workspace boundary. Keeping the
+        // full reactive tuple inline bloats the Wasm BuildFlash stack frame.
+        view! { <Panel ui=*ui/> }.into_any()
     }
 }

@@ -4,3 +4,41 @@
 .helper-inspection{margin:18px 0;padding:18px;border:1px solid var(--line);border-left:3px solid var(--red);border-radius:8px;background:#111722}.helper-inspection p{font-size:12px;line-height:1.7;color:var(--muted)}.helper-confirmation{align-items:flex-start;line-height:1.7;margin:18px 0 10px}.helper-device button{justify-self:start;font-size:12px}.helper-inspection .build-note{display:block;line-height:1.6}
 .helper-write-outcome{display:grid;gap:8px;margin:16px 0;padding:14px;border:1px solid #866239;border-radius:8px;background:#211a13}.helper-write-outcome small{color:var(--muted);line-height:1.7}
 .helper-check.passed>span{color:#90dab3}.helper-check.failed>span,.helper-check.missing>span{color:#ff8c9e}.helper-evidence{grid-column:1/-1;min-width:0}.helper-evidence summary{font-size:11px;color:var(--muted)}.helper-evidence pre{max-height:180px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.6 Consolas,monospace;background:#080b10;border-radius:6px;padding:10px}.helper-checks p{max-height:80px;overflow:auto}
+
+/* Equal segments represent stages, never elapsed work or bytes transferred. */
+.helper-panel{container-type:inline-size}
+.helper-panel .helper-status{align-items:center;font-size:13px;overflow-wrap:anywhere}
+.helper-status .chip.working{color:#8edbff;border-color:#296281;background:#112535}
+.helper-status .chip.working::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:7px;background:currentColor}
+.helper-stages{gap:0;border:1px solid #354052;border-radius:10px;overflow:hidden;background:#0b1017}
+.job-overview{display:grid;gap:6px;padding:15px 16px 12px;color:#dce7f8;font:13px/1.55 Consolas,monospace;overflow-wrap:anywhere}
+.job-overview small:not(:empty){color:#ffd08c}
+.helper-stages .job-rail{display:flex;gap:4px;padding:0 16px 12px;background:none;border:0}
+.job-rail span{height:5px;border-radius:2px;flex:1;background:var(--tone)}
+.helper-stages .pending{--tone:#3d475a}
+.helper-stages .running{--tone:#74d7ff}
+.helper-stages .passed{--tone:#6edcb1}
+.helper-stages .failed{--tone:#ff8799}
+.helper-stages .cancelled{--tone:#ffc278}
+.helper-stages .skipped{--tone:#9aabc1}
+.helper-stages>div:not(.job-rail){padding:10px 16px;border:0;border-top:1px solid #242d3c;border-radius:0;align-items:center;overflow-wrap:anywhere;line-height:1.55}
+.helper-stages>div.running{background:#102534;box-shadow:inset 3px 0 var(--tone)}
+.helper-stages>div.failed{background:#301922;box-shadow:inset 3px 0 var(--tone)}
+.helper-stages>div.pending,.helper-stages>div.skipped{color:#a7b3c6}
+.helper-stages .pending>span{color:#a7b3c6}
+.helper-stages>div:not(.job-rail,.pending) span{color:var(--tone);font-weight:bold;font-size:12px}
+.helper-stages.historical .running{--tone:#adb6c8;background:#181f2b}
+.helper-stages small:empty{display:none}
+.helper-log>div{display:block;border-bottom:1px solid #202937;padding:6px 0;margin:0;font:12px/1.6 Consolas,monospace}
+.helper-log span{display:block;white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px;color:#9daec2}
+.helper-log .warning span{color:#ffcb83}
+.helper-log .error span{color:#ff8196}
+.helper-log:empty::before{content:"No job output yet";font:12px/1.5 Consolas,monospace;color:var(--muted)}
+@container (max-width:430px){
+  .helper-stages>div:not(.job-rail){grid-template-columns:minmax(0,1fr);gap:2px}
+  .helper-status .chip{white-space:normal}
+}
+@media (prefers-reduced-motion:no-preference){
+  .helper-status .working::before,.helper-stages:not(.historical) .job-rail .running{animation:job-pulse 1.65s ease-in-out infinite alternate}
+  @keyframes job-pulse{from{opacity:.52}to{opacity:1}}
+}

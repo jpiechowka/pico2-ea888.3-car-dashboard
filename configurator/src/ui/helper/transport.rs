@@ -54,9 +54,14 @@ pub(super) async fn fetch_bounded(
     .map_err(|_exception| "Invalid helper response")?;
     if !(response.ok() || accept_storage_conflict && response.status() == 409) {
         return Err(match response.status() {
-            403 => "Helper session expired or origin rejected. Reconnect from Studio on port 8080.",
-            409 => "Another helper job is active. Reconnect to inspect its status.",
-            404 => "This helper does not support the requested operation.",
+            400 => "HTTP 400. Request rejected. Check inputs and helper version before retrying.",
+            403 => "HTTP 403. Session expired or origin rejected. Reconnect from Studio on port 8080.",
+            404 => "HTTP 404. Operation or retained result unavailable. Reconnect to refresh.",
+            409 => "HTTP 409. Job or state conflict. Reconnect to inspect the latest status.",
+            410 => "HTTP 410. Retained result expired. Reconnect to refresh.",
+            413 => "HTTP 413. Payload exceeds the helper limit. Check the project and helper version.",
+            503 => "HTTP 503. Helper unavailable. Check the terminal and job ownership before retrying.",
+            500..=599 => "Helper server error. Inspect its terminal and reconnect before starting another job.",
             _ => "Helper request failed. Check its terminal for details.",
         });
     }

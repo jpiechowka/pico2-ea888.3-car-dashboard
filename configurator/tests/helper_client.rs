@@ -19,8 +19,11 @@
 pub mod fixture_checks;
 
 #[cfg(test)]
+#[path = "../src/ui/helper"]
 mod tests {
     //! Exercise wire-validated receipts, event retention and immutable terminal state.
+    /// Use the actual Wasm panel's pure helpers against native protocol fixtures.
+    mod progress;
     use dashboard_config_tools::project::Project;
     use dashboard_config_tools::sha256_hex;
     use dashboard_configurator::build_flash::BuildSelection;
@@ -43,6 +46,7 @@ mod tests {
         EventKind,
         FirmwareObservation,
         JobId,
+        JobList,
         JobSummary,
         Level,
         MAX_UF2_BYTES,
@@ -445,6 +449,8 @@ mod tests {
         check_eq!(sealed.stages.first().checked()?.ended_ms, Some(1_000_u64));
         feed.accept(first).checked()?;
         check!(!feed.drained());
+        check!(progress::headline(&feed, true).contains("Receiving final logs"));
+        check!(!progress::cancellable(&feed));
         check_eq!(feed.after(), 2_u64);
         let retained = feed.events().clone();
 
@@ -461,6 +467,8 @@ mod tests {
         check!(!feed.drained());
 
         feed.accept(last).checked()?;
+        check!(progress::headline(&feed, true).contains("Succeeded"));
+        check!(progress::headline(&feed, true).contains("1/1 passed"));
         check_eq!(feed.summary(), Some(&sealed));
         check_eq!(feed.after(), 4_u64);
         check_eq!(feed.omitted(), 0_u64);
@@ -516,6 +524,141 @@ mod tests {
         check!(prerequisite_summary(&empty).starts_with("0 installed checks passed \u{b7} 0 need attention."));
         let checked = json!({"checks":[{"status":"passed"},{"status":"missing"},{"status":"incompatible"},{"status":"not_checked"}]});
         check!(prerequisite_summary(&checked).starts_with("1 installed checks passed \u{b7} 2 need attention."));
+        Ok(())
+    }
+
+    /// Return success for unambiguous recovery only. Multiple live jobs cannot share one cancellation control.
+    ///
+    /// # Errors
+    /// Reject a fixture or a mismatch in chosen identity, session, concurrency or duplication checks.
+    #[test]
+    fn resume_validates_all_jobs() -> Result<(), String> {
+        let open = summary()?;
+        let mut closed = batch(1, 1, 1, true)?.summary;
+        closed.job_id = JobId::new("e".repeat(32)).checked()?;
+        let mut list = JobList {
+            session_id: open.session_id.clone(),
+            jobs: BoundedVec::default(),
+        };
+        check_eq!(progress::resume(&list).checked()?, None);
+        list.jobs = BoundedVec::new(vec![open.clone(), closed.clone()]).checked()?;
+        check_eq!(progress::resume(&list).checked()?, Some(&open));
+        list.jobs = BoundedVec::new(vec![closed.clone(), closed.clone()]).checked()?;
+        check!(progress::resume(&list).is_err());
+        let mut other = open.clone();
+        other.job_id = closed.job_id.clone();
+        list.jobs = BoundedVec::new(vec![other, open.clone()]).checked()?;
+        check!(progress::resume(&list).is_err());
+        closed.session_id = SessionId::new("f".repeat(32)).checked()?;
+        list.jobs = BoundedVec::new(vec![closed, open]).checked()?;
+        check!(progress::resume(&list).is_err());
+        Ok(())
+    }
+
+    /// Return success if cancellation is sticky for one job and clears on a later admission.
+    ///
+    /// # Errors
+    /// Report a mutated cursor, stale acknowledgement or misleading live status.
+    #[test]
+    fn cancellation_and_last_known_progress() -> Result<(), String> {
+        let mut feed = JobFeed::default();
+        let session = connection()?;
+        let mut receipt = summary()?;
+        check!(progress::headline(&feed, true).is_empty());
+        check!(progress::export(&feed, true).is_empty());
+        feed.start(&session, receipt.clone()).checked()?;
+        feed.accept(batch(1, 1, 1, false)?).checked()?;
+        check!(progress::cancellable(&feed));
+        check!(feed.confirm_cancel(receipt.clone()).is_err());
+        receipt.cancel_requested = true;
+        let mut foreign = receipt.clone();
+        foreign.job_id = JobId::new("2".repeat(32)).checked()?;
+        check!(feed.confirm_cancel(foreign).is_err());
+        feed.confirm_cancel(receipt).checked()?;
+        check!(!progress::cancellable(&feed));
+        check!(progress::headline(&feed, false).starts_with("Last known"));
+        check!(progress::headline(&feed, true).contains("Cancelling"));
+        check!(feed.accept(batch(1, 2, 1, false)?).is_err());
+        check_eq!(feed.after(), 1_u64);
+        let mut fresh = summary()?;
+        fresh.job_id = JobId::new("3".repeat(32)).checked()?;
+        feed.start(&session, fresh).checked()?;
+        check!(progress::cancellable(&feed));
+        check_eq!(feed.after(), 0_u64);
+        Ok(())
+    }
+
+    /// Return success when the last available page stops polling without inventing closure.
+    ///
+    /// # Errors
+    /// Report early evidence loss, missed ownership faults or accidental cancellation authority.
+    #[test]
+    fn fatal_worker_keeps_unsealed_evidence() -> Result<(), String> {
+        let mut feed = JobFeed::default();
+        feed.start(&connection()?, summary()?).checked()?;
+        check!(!progress::ownership_fault(&feed, 1));
+        let mut page = batch(1, 1, 1, false)?;
+        page.next = 3;
+        page.summary.terminal_cause = Some(TerminalCause::OwnershipCleanupFatal);
+        page.summary.output_incomplete = true;
+        feed.accept(page.clone()).checked()?;
+        check!(!progress::ownership_fault(&feed, page.next));
+        check!(!progress::cancellable(&feed));
+        page.records = batch(1, 2, 1, false)?.records;
+        let next = page.next;
+        feed.accept(page).checked()?;
+        check!(progress::ownership_fault(&feed, next));
+        check!(feed.active() && !feed.drained());
+        check!(progress::headline(&feed, false).contains("Cleanup unconfirmed"));
+        check_eq!(feed.events().len(), 2_usize);
+        Ok(())
+    }
+
+    /// Keep producer loss separate from gaps. Omit suspect durations and protect exported record boundaries.
+    ///
+    /// # Errors
+    /// Return validation or text mismatches for the deadline, clock or escaped event.
+    #[test]
+    fn bounded_progress_and_log_evidence() -> Result<(), String> {
+        let mut feed = JobFeed::default();
+        let session = connection()?;
+        feed.start(&session, summary()?).checked()?;
+        let mut failed = batch(3, 3, 1, true)?;
+        let mut events = failed.records.into_vec();
+        let event = events.first_mut().checked()?;
+        event.text = Text::new("first\nsecond").checked()?;
+        event.level = Level::Error;
+        failed.records = BoundedVec::new(events).checked()?;
+        let job = &mut failed.summary;
+        job.terminal_cause = Some(TerminalCause::Deadline);
+        let mut steps = job.stages.clone().into_vec();
+        let step = steps.first_mut().checked()?;
+        step.state = StageState::Failed;
+        step.reason = Some(Text::new("deadline").checked()?);
+        check_eq!(progress::tone(step.state), "failed");
+        check!(progress::timing(step, false).contains("1000 ms"));
+        check!(!progress::timing(step, true).contains("ms"));
+        job.stages = BoundedVec::new(steps).checked()?;
+        job.output_incomplete = true;
+        job.output_dropped_bytes = u64::MAX;
+        job.output_dropped_chunks = 2;
+        job.anomalies.elapsed_anomaly = true;
+        job.anomalies.counter_overflow = true;
+        feed.accept(failed).checked()?;
+        let text = progress::export(&feed, true);
+        for expected in [
+            "Deadline exceeded",
+            "Timing unreliable",
+            "0/1 passed",
+            "2 events omitted",
+            "2 chunks, 18446744073709551615 bytes",
+            "Counters saturated",
+            "Error  Probe(Prerequisites)  Internal",
+            "first\\nsecond",
+        ] {
+            check!(text.contains(expected), "missing {expected} in {text}");
+        }
+        check!(!text.contains(session.capability()) && !text.contains(session.session().as_str()));
         Ok(())
     }
 }

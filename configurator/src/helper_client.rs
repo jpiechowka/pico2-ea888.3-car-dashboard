@@ -941,11 +941,64 @@ impl JobFeed {
     #[inline]
     pub const fn after(&self) -> u64 { self.after }
 
+    /// Return success after retaining the active job's validated cancellation receipt without changing its cursor.
+    ///
+    /// # Errors
+    /// Reject a malformed, unsolicited, foreign or unacknowledged `receipt` without changing the feed.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_configurator::helper_client::JobFeed;
+    /// use dashboard_helper_protocol::JobSummary;
+    /// let reply = serde_json::json!({
+    ///     "session_id": "a".repeat(32), "job_id": "b".repeat(32),
+    ///     "operation": "prerequisite_check", "cancel_requested": true,
+    ///     "stages": [{"stage": {"scope":"probe","name":"prerequisites"},
+    ///         "state": "running", "started_ms": 0, "tools": []}],
+    ///     "write_outcome":"not_started", "events_closed":false,
+    ///     "running_firmware_observed":false, "output_incomplete":false,
+    ///     "output_dropped_chunks":0, "output_dropped_bytes":0,
+    ///     "anomalies":{"utc_unavailable":false,"elapsed_anomaly":false,
+    ///         "counter_overflow":false,"event_sequence_exhausted":false}
+    /// });
+    /// let decoded = serde_json::from_value::<JobSummary>(reply);
+    /// assert!(decoded.is_ok(), "complete cancellation receipt");
+    /// if let Ok(receipt) = decoded {
+    ///     assert!(
+    ///         JobFeed::default().confirm_cancel(receipt).is_err(),
+    ///         "must have an active job"
+    ///     );
+    /// }
+    /// ```
+    #[inline]
+    pub fn confirm_cancel(
+        &mut self,
+        receipt: JobSummary,
+    ) -> Result<(), &'static str> {
+        receipt
+            .validate()
+            .map_err(|_invalid| "Invalid helper cancellation receipt")?;
+        if !receipt.cancel_requested
+            || !self.summary.as_ref().is_some_and(|job| {
+                !job.events_closed
+                    && job.job_id == receipt.job_id
+                    && job.session_id == receipt.session_id
+                    && job.operation == receipt.operation
+                    && job.retry_of == receipt.retry_of
+            })
+        {
+            return Err("Cancellation was not confirmed for this job. Reconnect to check its status.");
+        }
+        self.summary = Some(receipt);
+        Ok(())
+    }
+
     /// Validate and append `batch` for this selected job, returning `Ok(())` only
     /// after identity/order/closure/gap checks. Rejections preserve all state.
     /// Helper retention gaps and local 512-record eviction increment `omitted`;
     /// duplicates, backward cursors and unexplained missing records are errors.
-    /// Later pages must retain the operation and the entire closed job summary.
+    /// Later pages must retain the operation, any cancellation request and the entire closed job summary.
     ///
     /// # Errors
     ///
@@ -1041,6 +1094,9 @@ impl JobFeed {
         // output-loss counters and anomalies. Only the event page may vary.
         if current.events_closed && *current != batch.summary {
             return Err("Closed helper job changed");
+        }
+        if current.cancel_requested && !batch.summary.cancel_requested {
+            return Err("Helper cancellation acknowledgement changed");
         }
         // Validation guarantees a nonzero oldest sequence, even for an empty batch.
         let prior = batch.oldest.strict_sub(1);
