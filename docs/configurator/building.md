@@ -84,6 +84,10 @@ validates; it does not flash a device. Re-export after changing the toolchain.
 Run [Setup](setup-tools.md) once and repeat after any host tool change.
 The wrapper's `-Config` parameter takes dashboard-only `.eav`. Use the exported
 build recipe or Studio's native build for a complete project with custom startup.
+The wrapper sends the normalized recipe to the Rust builder as a single JSON
+argument. It accounts for [PowerShell's legacy quote handling](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_parsing#passing-arguments-to-native-commands)
+on 7.2 and in Legacy mode. Pass profile names and custom clock values directly.
+Embedded quotes and NUL in option values are rejected before invoking Rust.
 
 ```powershell
 .\firmware\scripts\Build-Dashboard.ps1 -Name custom-demo-01 -Mode Demo -Profile 280-70 -Config .\my-dashboard.eav

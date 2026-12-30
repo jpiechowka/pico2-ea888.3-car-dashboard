@@ -35,6 +35,11 @@ if ($customPresent.Count -gt 0) {
 } else { $selection += @('--profile',$Profile) }
 $compatibilityExpert = $PSBoundParameters.ContainsKey('Profile') -and $Profile -ceq '280-70'
 $selection += @('--expert',($Expert.IsPresent -or $compatibilityExpert).ToString().ToLowerInvariant())
+# Legacy argument parsing strips embedded quotes and can turn an invalid alias
+# into a valid one. Neither quotes nor NUL belong to any Rust option token.
+foreach ($token in $selection) {
+    if ($token.Contains('"') -or $token.Contains([char]0)) { throw 'Invalid build option character' }
+}
 $arguments = @('dashboard-build', $Name, '--firmware')
 
 if ($PSBoundParameters.ContainsKey('Config')) {
@@ -51,6 +56,12 @@ try {
     $normalized = (& $runner.Name dashboard-options @selection) -join "`n"
     if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($normalized) -or
         [Text.Encoding]::UTF8.GetByteCount($normalized) -gt 4096) { throw 'Invalid normalized build options' }
+    # This closed Rust recipe contains only fixed identifiers, numbers and booleans.
+    # Keep paths separate. PowerShell 7.2 and Legacy consume one layer of quoting.
+    if ($normalized.Contains('\') -or $normalized -match '\s') { throw 'Unexpected build option encoding' }
+    if ($PSVersionTable.PSVersion -lt [version]'7.3' -or $PSNativeCommandArgumentPassing -eq 'Legacy') {
+        $normalized = $normalized.Replace('"','\"')
+    }
     $arguments += @('--options-json', $normalized)
     & $runner.Name @arguments
     if ($LASTEXITCODE -ne 0) { throw "Dashboard build failed (exit $LASTEXITCODE)" }

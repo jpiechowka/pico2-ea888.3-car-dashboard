@@ -39,7 +39,12 @@ function Assert($Condition, $Message) { if (-not $Condition) { throw $Message } 
 function Options {
     $at = [Array]::IndexOf($global:task2Captured, '--options-json')
     Assert ($at -ge 0) 'wrapper must pass normalized options rather than a private feature selector'
-    return ($global:task2Captured[$at + 1] | ConvertFrom-Json)
+    # This fixture is a PowerShell function, so it sees the string before native parsing.
+    $wire = $global:task2Captured[$at + 1]
+    if ($PSVersionTable.PSVersion -lt [version]'7.3' -or $PSNativeCommandArgumentPassing -eq 'Legacy') {
+        $wire = $wire.Replace('\"','"')
+    }
+    return ($wire | ConvertFrom-Json)
 }
 & $wrapper -Name wrapper-default
 $options = Options
@@ -89,9 +94,50 @@ try {
 }
 Assert $failed 'capture failure must propagate its exact exit status'
 Assert ((Get-Location).Path -ceq $beforeLocation) 'capture failure changed caller location'
+# The real executable must accept the normalized JSON, then reject an inherited
+# build override before invoking the compiler or reserving any capture directory.
+@'
+function Open-StudioRunner {
+    return [IO.File]::OpenRead($normalizer)
+}
+'@ | Set-Content -LiteralPath (Join-Path $test 'configurator/SetupTools.ps1')
+function Test-NativeDashboardOptions([string]$Passing) {
+    $PSNativeCommandArgumentPassing = $Passing
+    $PSNativeCommandUseErrorActionPreference = $false
+    $nativeLog = Join-Path $test "arguments-$Passing.log"
+    $failed = $false
+    $previousIncremental = $env:CARGO_INCREMENTAL
+    try {
+        $env:CARGO_INCREMENTAL = '0'
+        & $wrapper -Name native-options -Profile '150-15' -Mode Vehicle 2> $nativeLog
+    } catch {
+        $failed = $_.Exception.Message -match 'Dashboard build failed \(exit 1\)'
+    } finally {
+        $env:CARGO_INCREMENTAL = $previousIncremental
+    }
+    Assert ($failed -and (Select-String -Quiet -SimpleMatch 'unset compiler, Cargo, startup, DEFMT and clock overrides' -LiteralPath $nativeLog)) "Native options did not round-trip in $Passing"
+    foreach ($request in @(
+        @{Profile='sto"ck'},
+        @{CpuHz='50"000000'; SpiHz='25000000'; VselMv='1100'; Expert=$true},
+        @{Profile="stock$([char]0)extra"}
+    )) {
+        $rejected = $false
+        try {
+            & $wrapper -Name unsafe-options @request
+        } catch {
+            $rejected = $_.Exception.Message -match 'Invalid build option character'
+        }
+        Assert $rejected "Invalid option crossed the native boundary in $Passing"
+    }
+}
+Test-NativeDashboardOptions 'Legacy'
+if ($PSVersionTable.PSVersion -ge [version]'7.3') {
+    Test-NativeDashboardOptions 'Standard'
+    Test-NativeDashboardOptions 'Windows'
+}
 # Expected native failures have been asserted; report the harness result to CI.
 $global:LASTEXITCODE = 0
-'Wrapper normalization, compatibility and rejection contracts passed; no capture process or device opened.'
+'Wrapper normalization, native JSON transport and rejection contracts passed. No firmware compiled or device opened.'
 
 } finally {
     $resolved = (Resolve-Path -LiteralPath $test).Path
