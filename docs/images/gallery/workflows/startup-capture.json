@@ -1,30 +1,79 @@
 {
-  "date": "2026-10-17",
-  "browser": "Codex in-app browser",
+  "date": "2026-12-30",
+  "source": "ffaa843ae34fa1800486884698d80a688db52e71",
+  "browser": "Edge 159.0.4402.78 on Windows x64, isolated production Wasm build",
   "viewport_css_pixels": [
     1600,
-    1100
+    1150
   ],
-  "startup_seek_ms": 1800,
+  "device_scale_factor": 1,
+  "full_page": true,
   "status_duration_ms": 600,
   "synthetic": true,
-  "production_main_wasm_sha256": "edc1cbea5eba9c69a8c134bb14837ea570c1fd403f9cc7ea578be3d7684202a2",
-  "images": {
-    "gallery/workflows/startup.jpg": "574d1d0452c9ed43dd23db0f2d4ed1579651fe0afd2673ed0c870698c2123dc6",
-    "gallery/workflows/startup-brainlet.jpg": "cf65a3099b997ce8cabc25a32c2ee59bb651723bf01c4a5636d52d28b5e8e997",
-    "orientation/portrait-startup.jpg": "eeb132a484c6f4e93f2d450946214caa9e68e55ed01d74db9a5ba293a3632080"
+  "device_access": false,
+  "production_main_wasm_sha256": "683e3259d2833ef00ca751b6be14aeec6d51fc25f3be496788ad70e5402fefe3",
+  "wasm": {
+    "dashboard-configurator-49ac073f4e6653aa_bg.wasm": "683e3259d2833ef00ca751b6be14aeec6d51fc25f3be496788ad70e5402fefe3",
+    "startup-worker_bg.wasm": "be6da6e26932f7f0ecf2a21e23dc5343970a21f1a72b2bb96bcd187646d989cf"
   },
-  "capture_overrides": {
+  "images": {
+    "gallery/studio/startup.jpg": "5c48244d885c7324c3be6c7aed80e3d6f596aeb7c570b7307f7a148b5922aa97",
+    "gallery/workflows/startup.jpg": "8e3a39c399a51ce6ea07c2dabf43c482d2b568e38a907af88d75582a8dbb68dd",
+    "gallery/studio/seek.jpg": "f96cc2b3300cf2385e7690ec3d4369687880ef05b85fa4d8f13c0fde4bb1ad32",
+    "gallery/workflows/startup-brainlet.jpg": "5527d909d384ddfcc09285df4a2629bd105f10b36b96aecc7105f7c295972e9d",
+    "orientation/portrait-startup.jpg": "f38ebe88cadec3d3ef3d1632987edab54e9edd91e5813161a5e3e4e63bae54da",
+    "gallery/studio/timing-draft.jpg": "4642e358197b469526a5a80dfe0d786dd8604f195c247c4e3279028fb9089771",
+    "gallery/studio/replay.jpg": "7cb5fe9d7a9b89b405a32ee60bb6fb8db72c64a312aa8b00449d5f36f6103daf",
+    "gallery/studio/retired.jpg": "1f41fb8658f8b89f4bfac0d93956e6583d491feb4afe1bb08417a9579fd0071c"
+  },
+  "screens": {
+    "gallery/studio/startup.jpg": {
+      "caption": "AEZAKMI, 1200 ms after splash entry.",
+      "width": 1600,
+      "height": 2041,
+      "sha256": "5c48244d885c7324c3be6c7aed80e3d6f596aeb7c570b7307f7a148b5922aa97"
+    },
+    "gallery/workflows/startup.jpg": {
+      "caption": "SUTUTU, 1200 ms after splash entry.",
+      "width": 1600,
+      "height": 2041,
+      "sha256": "8e3a39c399a51ce6ea07c2dabf43c482d2b568e38a907af88d75582a8dbb68dd"
+    },
+    "gallery/studio/seek.jpg": {
+      "caption": "BOOST BRO, 1200 ms after splash entry.",
+      "width": 1600,
+      "height": 2041,
+      "sha256": "f96cc2b3300cf2385e7690ec3d4369687880ef05b85fa4d8f13c0fde4bb1ad32"
+    },
     "gallery/workflows/startup-brainlet.jpg": {
-      "date": "2026-10-17",
-      "viewport_css_pixels": [
-        1280,
-        720
-      ],
-      "full_page": true,
-      "startup_seek_ms": 1800,
-      "production_main_wasm_sha256": "dad335901359ac5fa5ef12320b9c26e89cd909e82028ac38d74489d7a0a1952b",
-      "note": "Turbo-only artwork revision; other workflow images retain the capture context above."
+      "caption": "OOGA BOOGA, 1200 ms after splash entry.",
+      "width": 1600,
+      "height": 2041,
+      "sha256": "5527d909d384ddfcc09285df4a2629bd105f10b36b96aecc7105f7c295972e9d"
+    },
+    "orientation/portrait-startup.jpg": {
+      "caption": "Portrait SUTUTU, inherited landscape Boot info, 1200 ms after splash entry.",
+      "width": 1600,
+      "height": 2077,
+      "sha256": "f38ebe88cadec3d3ef3d1632987edab54e9edd91e5813161a5e3e4e63bae54da"
+    },
+    "gallery/studio/timing-draft.jpg": {
+      "caption": "Invalid 10001 ms draft with previous accepted runner frame.",
+      "width": 1600,
+      "height": 2154,
+      "sha256": "4642e358197b469526a5a80dfe0d786dd8604f195c247c4e3279028fb9089771"
+    },
+    "gallery/studio/replay.jpg": {
+      "caption": "Timed replay of SUTUTU with simulated inputs.",
+      "width": 1600,
+      "height": 2041,
+      "sha256": "7cb5fe9d7a9b89b405a32ee60bb6fb8db72c64a312aa8b00449d5f36f6103daf"
+    },
+    "gallery/studio/retired.jpg": {
+      "caption": "Retired input keeps its tag and visibly falls back to AEZAKMI.",
+      "width": 1600,
+      "height": 2041,
+      "sha256": "1f41fb8658f8b89f4bfac0d93956e6583d491feb4afe1bb08417a9579fd0071c"
     }
   }
 }

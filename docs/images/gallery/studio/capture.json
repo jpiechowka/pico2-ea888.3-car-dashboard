@@ -425,11 +425,6 @@
       "height": 1931,
       "sha256": "a00471417fa725e94433f85bc764f1f23c41efef076efa670f326871a56cb8af"
     },
-    "replay.jpg": {
-      "width": 1440,
-      "height": 1360,
-      "sha256": "7a767012e2762c3a193d0bff2a4b09ca9ee1c86a2c65e89e8ddb422a3040af0e"
-    },
     "samples.jpg": {
       "width": 1440,
       "height": 1190,
@@ -439,11 +434,6 @@
       "width": 1440,
       "height": 1320,
       "sha256": "9467c2e62f0a7b1cdc8c1db0941ea61a0df601813b6712eee2fc440b0dafe297"
-    },
-    "seek.jpg": {
-      "width": 1440,
-      "height": 2057,
-      "sha256": "27d8a5597861ed4a3f00718330ebb8829ea35b22f6abec4a93a464139d9484d4"
     },
     "sheet.jpg": {
       "width": 1440,
@@ -459,11 +449,6 @@
       "width": 1440,
       "height": 1170,
       "sha256": "9eca2cc45dd82b315e6d34b3c42f550cbae02bd58982538f19dd416c80ffc074"
-    },
-    "startup.jpg": {
-      "width": 1440,
-      "height": 2057,
-      "sha256": "93ec380a960a4cbfc9acfc4f0531e2f18114b2692260da057718070cfd13c686"
     },
     "storage.jpg": {
       "width": 1440,
@@ -489,11 +474,6 @@
       "width": 1440,
       "height": 1420,
       "sha256": "4cee1aafd42bf2ce41ab17c7b5a2da1facd39c17bece9aed331786837e7d6c98"
-    },
-    "timing-draft.jpg": {
-      "width": 1440,
-      "height": 2170,
-      "sha256": "85e3cf3e4213268e635cee747efb1a755c3afd4070e64d6995819df22ecdf19e"
     },
     "timing-view.jpg": {
       "width": 1440,

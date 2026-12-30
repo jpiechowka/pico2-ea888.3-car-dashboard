@@ -1,25 +1,24 @@
 # Startup theme gallery
 
-All ten procedural themes use a white background and the shared Rust renderer.
-The animations below show native **320×240** landscape pixels. Each repeats a
-**two-second cycle**, sampled at **50 ms** intervals. Every theme also has a native
-**240×320** portrait animation and PNG stills at **1,200 ms**.
+The five built-ins appear in Studio picker order. Select an animation to open
+it at native size. Each loop lasts **two seconds**, sampled every **50 ms**.
+The stills show the **1,200 ms** reduced-motion pose.
 
-| Theme | Landscape animation | Scene and other captures |
+| Theme | Landscape · 320×240 | Portrait · 240×320 |
 | --- | --- | --- |
-| AEZAKMI | [![AEZAKMI lettering, racing stripe and five animated wanted stars](../images/gallery/startup/aezakmi.gif)](../images/gallery/startup/aezakmi.gif) | Cheat-code lettering, red/black stripe and filling gold stars. [Portrait animation](../images/gallery/startup/aezakmi-portrait.gif) · [Landscape still](../images/gallery/startup/aezakmi.png) · [Portrait still](../images/gallery/startup/aezakmi-portrait.png) |
-| SUTUTU | [![Illustrated turbo compressor with rotating blades](../images/gallery/startup/turbo.gif)](../images/gallery/startup/turbo.gif) | Shaded compressor housing, rotating blades and air marks. SUTUTU is visual text; there is no implied audio. [Portrait animation](../images/gallery/startup/turbo-portrait.gif) · [Landscape still](../images/gallery/startup/turbo.png) · [Portrait still](../images/gallery/startup/turbo-portrait.png) |
-| GOTTA GO FAST | [![Sanic running with oversized red shoes](../images/gallery/startup/sanic.gif)](../images/gallery/startup/sanic.gif) | Blue caricature, crooked eyes, moving legs and speed lines. [Portrait animation](../images/gallery/startup/sanic-portrait.gif) · [Landscape still](../images/gallery/startup/sanic.png) · [Portrait still](../images/gallery/startup/sanic-portrait.png) |
-| HOW MUCH BOOST BRO | [![Large BOOST lettering above a moving pressure dial](../images/gallery/startup/boost-bro.gif)](../images/gallery/startup/boost-bro.gif) | Large lettering and an unnumbered animated dial; its needle is artwork, not a pressure reading. [Portrait animation](../images/gallery/startup/boost-bro-portrait.gif) · [Landscape still](../images/gallery/startup/boost-bro.png) · [Portrait still](../images/gallery/startup/boost-bro-portrait.png) |
-| WHERE LAMBO | [![Battered hatchback with a mismatched door](../images/gallery/startup/where-lambo.gif)](../images/gallery/startup/where-lambo.gif) | Bouncing hatchback, dented panels, rusty exhaust and a budget spent on the turbo. [Portrait animation](../images/gallery/startup/where-lambo-portrait.gif) · [Landscape still](../images/gallery/startup/where-lambo.png) · [Portrait still](../images/gallery/startup/where-lambo-portrait.png) |
-| BLESS THIS MACHINE SPIRIT | [![Swinging skull-decorated incense censer](../images/gallery/startup/machine-spirit.gif)](../images/gallery/startup/machine-spirit.gif) | Mechanicus-inspired chains, swinging gold censer and drifting incense. [Portrait animation](../images/gallery/startup/machine-spirit-portrait.gif) · [Landscape still](../images/gallery/startup/machine-spirit.png) · [Portrait still](../images/gallery/startup/machine-spirit-portrait.png) |
-| ERROR 404: APPLY INCENSE | [![Robed machine priest beside a diagnostic terminal and incense burner](../images/gallery/startup/ritual-diagnostics.gif)](../images/gallery/startup/ritual-diagnostics.gif) | Red-robed priest, optical implant, NO START / PRAY? terminal and blinking lamps. [Portrait animation](../images/gallery/startup/ritual-diagnostics-portrait.gif) · [Landscape still](../images/gallery/startup/ritual-diagnostics.png) · [Portrait still](../images/gallery/startup/ritual-diagnostics-portrait.png) |
-| RED GOES FASTA | [![Green tusked driver in a riveted red hot rod](../images/gallery/startup/red-goes-fasta.gif)](../images/gallery/startup/red-goes-fasta.gif) | Ork-inspired driver, exposed engine, exhaust flames and bouncing red hot rod. [Portrait animation](../images/gallery/startup/red-goes-fasta-portrait.gif) · [Landscape still](../images/gallery/startup/red-goes-fasta.png) · [Portrait still](../images/gallery/startup/red-goes-fasta-portrait.png) |
-| MORE BOOST, YOU NEED | [![Long-eared green mentor levitating a turbo compressor](../images/gallery/startup/boost-padawan.gif)](../images/gallery/startup/boost-padawan.gif) | Yoda-inspired mechanic with robe, cane and hovering turbo: YOU NEED, YOUNG PADAWAN. [Portrait animation](../images/gallery/startup/boost-padawan-portrait.gif) · [Landscape still](../images/gallery/startup/boost-padawan.png) · [Portrait still](../images/gallery/startup/boost-padawan-portrait.png) |
-| OOGA BOOGA: SMOL SNAIL | [![Uneven grinning face beside a tiny spinning turbo](../images/gallery/startup/turbo-brainlet.gif)](../images/gallery/startup/turbo-brainlet.gif) | Low forehead, uneven eyes, grin and drool beside a spinning compressor: SMOL SNAIL GO WOOSH. The "snail" is the turbo. [Portrait animation](../images/gallery/startup/turbo-brainlet-portrait.gif) · [Landscape still](../images/gallery/startup/turbo-brainlet.png) · [Portrait still](../images/gallery/startup/turbo-brainlet-portrait.png) |
+| **1 · AEZAKMI**<br>Five stars go dark from right to left. The hatch keeps its 404 plate.<br>[Landscape still](../images/gallery/startup/aezakmi.png) · [Portrait still](../images/gallery/startup/aezakmi-portrait.png) | [![Five wanted stars over a 404 hatch, landscape](../images/gallery/startup/aezakmi.gif)](../images/gallery/startup/aezakmi.gif) | [![Five wanted stars over a 404 hatch, portrait](../images/gallery/startup/aezakmi-portrait.gif)](../images/gallery/startup/aezakmi-portrait.gif) |
+| **2 · SUTUTU**<br>An offset scroll wraps the spinning inlet. Follow the gold vane for a full turn.<br>[Landscape still](../images/gallery/startup/turbo.png) · [Portrait still](../images/gallery/startup/turbo-portrait.png) | [![Cutaway turbo with six rotating vanes, landscape](../images/gallery/startup/turbo.gif)](../images/gallery/startup/turbo.gif) | [![Cutaway turbo with six rotating vanes, portrait](../images/gallery/startup/turbo-portrait.gif)](../images/gallery/startup/turbo-portrait.gif) |
+| **3 · GOTTA GO FAST**<br>Gloves swing with a 400 ms stride. Both shoes lift off the road.<br>[Landscape still](../images/gallery/startup/sanic.png) · [Portrait still](../images/gallery/startup/sanic-portrait.png) | [![Blue runner with red shoes, landscape](../images/gallery/startup/sanic.gif)](../images/gallery/startup/sanic.gif) | [![Blue runner with red shoes, portrait](../images/gallery/startup/sanic-portrait.gif)](../images/gallery/startup/sanic-portrait.gif) |
+| **4 · HOW MUCH BOOST BRO**<br>The pointer hits the stop, springs back and settles. The warranty joke starts at the red sector.<br>[Landscape still](../images/gallery/startup/boost-bro.png) · [Portrait still](../images/gallery/startup/boost-bro-portrait.png) | [![Boost needle springs into the red, landscape](../images/gallery/startup/boost-bro.gif)](../images/gallery/startup/boost-bro.gif) | [![Boost needle springs into the red, portrait](../images/gallery/startup/boost-bro-portrait.gif)](../images/gallery/startup/boost-bro-portrait.gif) |
+| **5 · OOGA BOOGA · SMOL SNAIL**<br>Eyes track a bouncing turbo. Watch for the blink and the falling droplet.<br>[Landscape still](../images/gallery/startup/turbo-brainlet.png) · [Portrait still](../images/gallery/startup/turbo-brainlet-portrait.png) | [![Uneven grin watching a tiny floating turbo, landscape](../images/gallery/startup/turbo-brainlet.gif)](../images/gallery/startup/turbo-brainlet.gif) | [![Uneven grin watching a tiny floating turbo, portrait](../images/gallery/startup/turbo-brainlet-portrait.gif)](../images/gallery/startup/turbo-brainlet-portrait.gif) |
 
-These are synthetic native-renderer captures, not photographs or measurements of
-the Pico display. GIF playback depends on the viewer and does not measure target
+Both orientations use the same [drawing code](../../crates/dashboard-core/src/boot_sequence/scene/art.rs).
+Portrait has its own composition, including a two-line recovery hint. The timing,
+messages and illustrated gauge are independent of vehicle state. Custom imports
+are separate from the five scenes. [Preserved profile IDs](startup.md#profile-files-and-builds)
+include the former tenth choice, now fifth in the picker.
+
+These captures come from the native renderer with synthetic inputs. GIF playback depends on the viewer and does not measure target
 FPS, scanout or input response. Firmware draws these procedural scenes directly;
 the GIF files are documentation exports. The [startup guide](startup.md) explains
 profile timing, reduced motion, custom artwork and recovery. The exporter draws
@@ -46,7 +45,7 @@ facts are Demo, configuration valid, saved preferences loaded and eight configur
 sources; they are synthetic inputs.
 
 The [Rust packager](../../crates/dashboard-tools/src/gallery/startup.rs) requires
-all ten themes in both orientations. It checks that each 1,200 ms still matches
+all five themes in both orientations. It checks that each 1,200 ms still matches
 the corresponding animation sample. The native exporter expands RGB565 through
 `Color::rgb888()`. The packager preserves those pixels without resizing and rejects
 an animation with more than 256 distinct colours. It decodes each PNG and looping
@@ -55,8 +54,7 @@ successive samples share one longer GIF frame.
 
 The [capture manifest](../images/gallery/startup/capture.json) records the Rust
 tool version, pinned encoder dependencies, timings, LF-normalized SHA-256 hashes
-of the three source files and SHA-256 hashes of all 20 PNGs and 20 GIFs.
-The Rust encoders produce different compressed bytes from the earlier exports.
+of the four source files and SHA-256 hashes of all 10 PNGs and 10 GIFs.
 Decoded RGB values, sample timing and looping are the comparison criteria.
 Generate the PPMs and package them from the same checkout. The source hashes
 identify the files present during packaging and cannot establish the origin of

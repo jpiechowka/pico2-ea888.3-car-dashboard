@@ -9,7 +9,7 @@ with local files or the compiler and require no Pico.
 
 | Command after `cargo run --locked -p dashboard-tools --` | Inputs and outputs |
 | --- | --- |
-| [`gallery startup SOURCE DEST`](../configurator/startup-gallery.md#reproduce-the-captures) | Ten themes × two orientations. Reopen each PNG and [GIF](https://www.w3.org/Graphics/GIF/spec-gif89a.txt), verify every 50 ms interval, publish the manifest last. |
+| [`gallery startup SOURCE DEST`](../configurator/startup-gallery.md#reproduce-the-captures) | Five built-ins × two orientations. Reopen each PNG and [GIF](https://www.w3.org/Graphics/GIF/spec-gif89a.txt), verify every 50 ms interval, publish the manifest last. |
 | [`gallery widgets SOURCE DEST`](../configurator/gallery.md#reproduce-the-widget-gallery) | Check coverage, admitted placements and the native crops against 48 full frames. |
 | [`gallery probe SOURCE DEST`](../vehicle/ble-probe.md#reproduce-the-gallery) | Convert the curated probe and NGM scenes. Preserve the two identity aliases. |
 

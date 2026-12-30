@@ -73,17 +73,20 @@ this origin and is not a portable backup. See [project storage](projects.md).
 
 Status and splash have separate timing. Splash zero leaves the independent status setting unchanged; Loop off holds the final frame. Retained originals support reconversion; only converted pixels enter firmware. Timing drafts require Apply/Discard, while malformed conversion options block conversion without replacing accepted artwork.
 
-The [native animation gallery](startup-gallery.md) shows all ten procedural
+The [native animation gallery](startup-gallery.md) shows all five procedural
 themes in landscape and portrait, with matching stills and a source-hash manifest.
 These shared-renderer exports are separate from the browser workflow captures below.
 
-The October capture below shows the turbo theme in the editor at that revision.
+[![OOGA BOOGA in Studio with the spinning turbo](../images/gallery/workflows/startup-brainlet.jpg)](../images/gallery/workflows/startup-brainlet.jpg)
 
-[![Turbo theme selected with a shared-renderer preview](../images/gallery/workflows/startup-brainlet.jpg)](../images/gallery/workflows/startup-brainlet.jpg)
+Compare [SUTUTU in landscape](../images/gallery/workflows/startup.jpg) with
+[the portrait layout](../images/orientation/portrait-startup.jpg). Seek to
+1,800 ms with the default 600 ms status to see the same pose as reduced motion.
 
-The theme selector includes OOGA BOOGA: SMOL SNAIL. Selecting a theme updates the
-shared preview and creates an undoable project change. Seek and reduced-motion
-preview let you inspect the art independently of the startup deadline.
+When [an older selection is retired](../images/gallery/studio/retired.jpg),
+Studio shows AEZAKMI and keeps the original ID. Choosing a replacement is one
+undoable project edit. [Saved theme tags](startup.md#profile-files-and-builds)
+are independent of display order.
 
 ### Map controls and preserve recovery
 
@@ -374,8 +377,9 @@ separate evidence.
 
 ## Capture record
 
-The primary workflow screenshots now come from the [30 December production
-build](visual-guide.md#capture-record). The [current image manifest](../images/gallery/studio/capture.json)
+The primary workflow screenshots come from the [30 December production
+builds](visual-guide.md#capture-record). The [startup capture record](../images/gallery/workflows/startup-capture.json)
+covers the five-theme revision. The [editor manifest](../images/gallery/studio/capture.json)
 also records the Demo UF2 digest. The stock helper build used the repository's
 pinned tools in an isolated copy. The previous captures below remain available
 to reproduce the older reports.
@@ -385,7 +389,7 @@ to reproduce the older reports.
 | Area | Archived screens |
 | --- | --- |
 | Editor | [editor](../images/gallery/workflows/editor.jpg) · [invalid overlap](../images/gallery/workflows/invalid-overlap.jpg) · [widget actions](../images/gallery/workflows/widget-actions.jpg) · [JSON editor](../images/gallery/workflows/json-editor.jpg) |
-| Device | [startup](../images/gallery/workflows/startup.jpg) · [controls](../images/gallery/workflows/controls.jpg) · [LED](../images/gallery/workflows/led.jpg) · [warnings](../images/gallery/workflows/warnings.jpg) |
+| Device | [controls](../images/gallery/workflows/controls.jpg) · [LED](../images/gallery/workflows/led.jpg) · [warnings](../images/gallery/workflows/warnings.jpg) |
 | Storage and layout | [maintenance occupancy](../images/gallery/workflows/maintenance-occupancy.jpg) · [maintenance occupancy narrow](../images/gallery/workflows/maintenance-occupancy-narrow.jpg) |
 | Bluetooth and diagnostics | [BLE settings](../images/gallery/workflows/ble-settings.jpg) · [BLE diagnostics](../images/gallery/workflows/ble-diagnostics.jpg) · [diagnostics](../images/gallery/workflows/diagnostics.jpg) · [logs simulator](../images/gallery/workflows/logs-simulator.jpg) |
 | Build and reference | [ECU Reference](../images/gallery/workflows/ecu-reference.jpg) · [BLE build](../images/gallery/workflows/ble-build.jpg) · [Build & Flash](../images/gallery/workflows/build-flash.jpg) · [clocks](../images/gallery/workflows/clocks.jpg) |
@@ -413,22 +417,14 @@ the Wasm and image hashes. The real browser checks included accepted peer edits,
 CX help, the direct shortcut, a fragmented reply, old-epoch rejection, notification
 loss and BLE build selection. The existing user project and server were preserved.
 
-The following notes cover the earlier browser workflow images. Native startup
-animations have their own current [capture manifest](../images/gallery/startup/capture.json)
+Native startup animations have their own current [capture manifest](../images/gallery/startup/capture.json)
 and [reproduction steps](startup-gallery.md#reproduce-the-captures).
 
-Startup and portrait-startup were refreshed on 17 October 2026, together with the
-new brainlet workflow capture, using the normal ten-theme production build in an
-isolated browser origin. The 1600×1100 desktop viewport shows accepted settings
-and a paused 1800 ms startup seek (600 ms status, then 1200 ms splash). The
-[workflow capture manifest](../images/gallery/workflows/startup-capture.json)
-records the production Wasm and screenshot hashes. The user's existing Studio
-project was not used for these captures.
-
-The brainlet workflow image was refreshed again for the turbo-only artwork
-revision, using a full-page capture at the browser's 1280×720 viewport. Its
-per-image manifest override records the new production Wasm identity; the other
-workflow images retain their original capture context.
+Startup screenshots were refreshed on 30 December 2026 in an isolated
+Edge profile with the production Wasm build at 1600×1150 CSS pixels.
+The [workflow manifest](../images/gallery/workflows/startup-capture.json)
+records the Wasm and screenshot hashes. The preview pixels matched the native
+exports for all five themes in both orientations at 1,200 ms of splash time.
 
 Build & Flash was refreshed on 17 October 2026 for the Pico 2 W correction,
 using the production application code committed as `7e06f28`. It shows a connected

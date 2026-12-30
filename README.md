@@ -814,7 +814,7 @@ builds do not execute the hardware.
 
 The [software failure-validation report](docs/validation/software-failure-validation.md)
 records actual browser storage/worker/canvas/transport faults, deterministic
-format and state tests, native recovery, ten-theme visual checks and final image
+format and state tests, native recovery, startup visual checks and final image
 limits. CI runs the browser suite in an isolated profile and keeps strict nightly
 Clippy. The instruction-level proof remains separate unfinished research.
 
@@ -1004,38 +1004,32 @@ remain disabled until source-specific policies are qualified.
 ## Controls and startup
 
 Studio **Device → Startup** configures Status → Splash → Dashboard. Defaults are
-Brief status for 600 ms, then AEZAKMI for 2500 ms. Ten shared Rust animations
-combine clean white backgrounds, large lettering and car/nerd jokes: the original
-five, three Warhammer-inspired scenes, a turbo-levitating green mentor and an
-OOGA BOOGA face beside a tiny spinning turbo: SMOL SNAIL GO WOOSH.
-PNG, sprite-sheet and GIF imports convert to bounded RGB565 pixels; the
-firmware does not decode the source image. Retain the original to change its
-crop, matte or sampling later.
+Brief status for 600 ms, then AEZAKMI for 2500 ms. Choose one of **five built-in
+animations** or import a PNG, sprite sheet or GIF. Studio converts imports to
+bounded RGB565 pixels. Retain the original to adjust crop, matte or sampling later.
 
-| AEZAKMI | Turbo / SUTUTU | Sanic |
-|---|---|---|
-| ![AEZAKMI animated lettering and wanted stars](docs/images/gallery/startup/aezakmi.gif) | ![Spinning turbo and air marks](docs/images/gallery/startup/turbo.gif) | ![Sanic running in oversized red shoes](docs/images/gallery/startup/sanic.gif) |
+| 1 · AEZAKMI | 2 · SUTUTU | 3 · GOTTA GO FAST |
+| --- | --- | --- |
+| ![Five wanted stars clear above a hatch with a 404 plate](docs/images/gallery/startup/aezakmi.gif) | ![Six swept compressor blades spin inside a cutaway turbo](docs/images/gallery/startup/turbo.gif) | ![The blue runner sprints in red racing shoes](docs/images/gallery/startup/sanic.gif) |
 
-| How much boost, bro? | Where Lambo? | Bless this machine spirit |
-|---|---|---|
-| ![Boost lettering and animated pressure dial](docs/images/gallery/startup/boost-bro.gif) | ![Battered hatchback with a mismatched door](docs/images/gallery/startup/where-lambo.gif) | ![Swinging skull censer with drifting incense](docs/images/gallery/startup/machine-spirit.gif) |
+| 4 · HOW MUCH BOOST BRO | 5 · OOGA BOOGA · SMOL SNAIL |
+| --- | --- |
+| ![A boost needle overshoots, bounces and settles in the red](docs/images/gallery/startup/boost-bro.gif) | ![A grinning face tracks a tiny floating turbo](docs/images/gallery/startup/turbo-brainlet.gif) |
 
-| Error 404: Apply incense | Red goes fasta | More boost, you need |
-|---|---|---|
-| ![Machine priest blessing a reluctant diagnostic terminal](docs/images/gallery/startup/ritual-diagnostics.gif) | ![Green driver in a riveted red hot rod](docs/images/gallery/startup/red-goes-fasta.gif) | ![Green mentor levitating a turbo for a young padawan](docs/images/gallery/startup/boost-padawan.gif) |
+**Preview startup** lets you seek through the animation. With default timing,
+seek to 1,800 ms for the reduced-motion pose. **Replay full startup** runs the
+simulated controls and display handoff. The GIFs above sample the shared Rust
+renderer every 50 ms. The dashboard draws the scenes directly. The dial and
+captions are illustrations and carry no live warnings or vehicle readings.
 
-| OOGA BOOGA: Smol snail | The same theme in portrait |
-|---|---|
-| ![Grinning brainlet beside a spinning turbo: SMOL SNAIL GO WOOSH](docs/images/gallery/startup/turbo-brainlet.gif) | ![Portrait brainlet and spinning turbo animation](docs/images/gallery/startup/turbo-brainlet-portrait.gif) |
+[See all five in portrait and landscape](docs/configurator/startup-gallery.md)
+or [open an older project](docs/configurator/startup.md#profile-files-and-builds).
+A retired selection displays AEZAKMI and keeps its original ID until you choose a
+replacement. The fifth animation keeps its original ID of 10.
 
-*Actual shared-renderer animations, captured at 20 samples per second. Pico draws
-these scenes directly in Rust; these GIFs are documentation exports. Playback is
-not measured device FPS. [Portrait animations, static images and reproduction](docs/configurator/startup-gallery.md).*
-
-Status and splash have independent durations: splash **0** skips only splash;
-**Loop off** holds its final frame for the remaining duration. Reduced motion
-uses a still. Preview offers seeking; full startup replay exercises simulated
-controls and frame completions without resetting acquisition.
+Status and splash have independent durations. A **0 ms** splash skips only that phase.
+**Loop off** holds the final frame for the remaining duration. Reduced motion
+uses a still. Full replay preserves acquisition history.
 
 Acquisition and warning evaluation continue during startup. By default warning
 text waits until Dashboard while the configured LED can indicate attention.
@@ -1053,7 +1047,7 @@ visible. See [startup status](docs/vehicle/startup-status.md) and
 [Button mappings](docs/images/gallery/studio/buttons.jpg) ·
 [RGB indicator](docs/images/gallery/studio/indicator.jpg) ·
 [Startup and artwork](docs/configurator/visual-guide.md#startup-and-artwork) ·
-[All ten themes](docs/configurator/startup-gallery.md)
+[All five themes](docs/configurator/startup-gallery.md)
 
 The following tables show defaults. Accepted per-screen tap/hold and encoder
 remaps follow [the controls and recovery contract](docs/configurator/control-mapping-design.md).

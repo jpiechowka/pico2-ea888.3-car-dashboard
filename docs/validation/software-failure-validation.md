@@ -3,7 +3,7 @@
 This pass extends the completed orientation and optimization work with actual
 browser failure injection, deterministic generated inputs, state transitions and
 native recovery tests. It also refreshes the shared splash renderer and adds five
-themes, bringing the procedural set to ten. The starting commit was
+themes, bringing the procedural set to ten at the time. The starting commit was
 `262c672529b0305d922493d5f7c3b198345be3a7`.
 
 These are bounded software checks, not exhaustive correctness or hardware proof.
@@ -26,7 +26,7 @@ release builds omit the driver and fault seams.
 | Helper transport | Socket close before headers, a truncated HTTP body and AbortController cancellation fail through the production bounded fetch path. |
 | Artwork workers | A real silent Worker exercises the production ten-second deadline. Malformed replies clean up; a valid converted PNG reply reaches the acceptance callback. Valid stale/cancelled replies cannot accept again or replace newer state. The materialization lease is released. |
 | Canvas | A healthy native canvas write publishes interaction targets. An injected `putImageData` exception returns `CanvasDraw` and revokes that publication. |
-| Mounted DOM | Focus/input/blur events retain an overlong view-name draft, preserve accepted state and block export. Repair unblocks export. Selecting new theme tags 6–10 and returning to 0 updates the intended profile. |
+| Mounted DOM | Focus/input/blur events retain an overlong view-name draft, preserve accepted state and block export. Repair unblocks export. The October test selected then-current tags 6–10 and returned to 0. |
 
 Final local execution passed all seven stages on **Edge 155.0.4283.62**, with
 runner exit 0. The browser is deliberately terminated after reporting. Missing
@@ -118,26 +118,19 @@ OS crash, disk exhaustion or physical power cut was performed.
 
 ## Splash integration and visual evidence
 
-All ten themes use the same Rust renderer in Studio and firmware. Elapsed-time
-animation, reduced-motion stills, non-looping final frames, startup controls,
-warning policy and custom artwork remain intact. Custom retains wire tag 5;
-new tags 6–10 extend EASP v2, while v1 remains frozen at 0–5. Tests enumerate every
-byte-valued tag for both versions. The UI uses explicit tags instead of picker
-positions.
+The October build had ten themes. The [current gallery](../configurator/startup-gallery.md)
+has five animations and ten still/loop pairs across the two orientations.
+The [profile guide](../configurator/startup.md#profile-files-and-builds) records
+the retained tags, retired IDs and Custom support. The tests still enumerate
+all 256 possible tag bytes in both EASP versions.
 
-The visual tests sample 55 times per theme/geometry, check quiet edges and the
-invariant recovery footer, and exercise loop/seek/final/reduced-motion behavior at
-large timestamps. Source bounds and actual pixels received independent review.
-These are not full-image golden tests or exhaustive visual proofs.
+The current visual tests sample 55 times per theme and geometry for white
+margins and footer stability. A separate 40-sample test checks the title and
+caption gaps, including the 1,200 ms reduced-motion pose. The gallery packager
+decodes the published PNGs and all forty 50 ms intervals of each GIF. Identical
+frames can share one hold. These checks cover sampled pixels only.
 
-The [gallery](../configurator/startup-gallery.md) contains 20 native PNGs and 20
-looping GIFs, plus reproducible capture commands and source/artifact hashes. GIF
-packaging verifies exact RGB pixels and all forty 50 ms samples, allowing merged
-identical frames without changing the two-second timeline. Actual Studio
-[workflow captures](../configurator/gallery.md#capture-record) were refreshed in
-an isolated origin, including portrait and the brainlet theme. The follow-up
-art revision removes the snail body and leaves the spinning turbo; its gallery
-exports retain exact-pixel and timeline verification.
+The following observations refer to the October integration run.
 
 The richer illustration adds drawing work. A redundant full-buffer clear found
 during review was removed. The exporter records 30 samples of 100 frames per

@@ -395,8 +395,9 @@ the capture journal and the display transfer thresholds. An intermediate
 motion calculation changed the Machine Spirit image. The original fingerprints
 detected it. After correcting the order of operations, 40,086 Windows RGB565
 frames matched the old renderer byte for byte. The comparison covered all
-ten procedural themes across both geometries and every millisecond of one
+ten procedural themes present at that revision across both geometries and every millisecond of one
 cycle, plus loop, still, endpoint, custom, status and dashboard cases.
+The [current startup gallery](../configurator/startup-gallery.md) covers the later five-theme redesign.
 Real panel timing and scanout remain unmeasured.
 
 - The ELM session now encodes before committing its serial, checks its

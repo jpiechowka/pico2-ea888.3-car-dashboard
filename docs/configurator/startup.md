@@ -1,10 +1,10 @@
 # Startup
 
-Device → Startup offers ten shared Rust procedural scenes: the original AEZAKMI,
-SUTUTU, GOTTA GO FAST, HOW MUCH BOOST BRO and WHERE LAMBO, plus BLESS THIS MACHINE
-SPIRIT, ERROR 404: APPLY INCENSE, RED GOES FASTA, MORE BOOST, YOU NEED and
-OOGA BOOGA: SMOL SNAIL.
-See all ten in the [animated native gallery](startup-gallery.md). **Preview startup** uses the
+**Device → Startup** offers five procedural animations. In order they are
+AEZAKMI, SUTUTU, GOTTA GO FAST, HOW MUCH BOOST BRO and OOGA BOOGA (SMOL SNAIL).
+[Compare both layouts](startup-gallery.md). Each uses native title, illustration
+and caption positions with a separate recovery hint. The illustrations and jokes
+are independent of vehicle data and warnings. **Preview startup** uses the
 Studio display at the effective 320×240 or 240×320 geometry, with play/pause,
 restart, seeking and a reduced-motion still. The preview labels its OBD status as synthetic; browser
 timing is not physical display, LED or ECU qualification.
@@ -25,7 +25,9 @@ The defaults are a **Brief 600 ms** completed-system-check screen followed by
 **AEZAKMI for 2500 ms**, looping. Status can be Off, Brief or Detailed and has its
 own 0–2000 ms duration. Splash duration is 0–10000 ms: zero skips only the splash.
 Each procedural cycle is two seconds. Turning looping off holds its final frame
-until the splash deadline; reduced motion holds a representative still.
+until the splash deadline. Reduced motion holds the 1,200 ms splash pose.
+The preview seek bar includes Boot info, so that pose is at 1,800 ms with
+the default status duration.
 
 On hardware, each phase's visible timer starts with its first matching completed
 transfer. An additional entry deadline bounds delayed startup presentation.
@@ -86,16 +88,21 @@ encodings always use v2. The stable theme tags are independent of picker order:
 | 1 | SUTUTU |
 | 2 | GOTTA GO FAST |
 | 3 | HOW MUCH BOOST BRO |
-| 4 | WHERE LAMBO |
+| 4 | Retired, preserved for compatibility |
 | 5 | Custom artwork |
-| 6 | BLESS THIS MACHINE SPIRIT |
-| 7 | ERROR 404: APPLY INCENSE |
-| 8 | RED GOES FASTA |
-| 9 | MORE BOOST, YOU NEED |
-| 10 | OOGA BOOGA: SMOL SNAIL |
+| 6–9 | Retired, preserved for compatibility |
+| 10 | OOGA BOOGA · SMOL SNAIL |
 
-Tags 6–10 extend EASP v2 without changing its layout. Older readers reject tags
-they do not recognize; v1 always rejects tags above 5. Custom retains tag 5.
+**Older projects and profiles.** Studio opens a [retired selection](../images/gallery/studio/retired.jpg)
+with a disabled label and an explanation. The preview and dashboard show AEZAKMI.
+Saving without changing the selection preserves the original theme ID. Choose
+a built-in animation or load custom artwork to replace it. Undo restores the
+previous project. A fresh picker lists only the five built-ins. Custom appears
+with admitted artwork.
+
+EASP v1 accepts only 0–5, including retired ID 4. EASP v2 accepts 0–10. Never use
+picker position as the encoded tag. In particular, the fifth built-in still
+writes 10. Tag 5 always means a separate custom asset.
 
 Unknown versions, flags, enums, reserved bytes and out-of-range durations fail
 validation. Reduced motion uses the dashboard's existing setting; the extra
