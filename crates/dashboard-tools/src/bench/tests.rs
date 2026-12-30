@@ -440,8 +440,15 @@ fn fresh_samples_and_repeat_restore() -> Result<(), String> {
     create_fixture(&baseline).map(drop)?;
     fs::write(baseline.join("fixture/auxiliary.txt"), b"retained").checked()?;
     let args = [OsString::from("capture")];
-    restore::run(root, &args)?;
-    restore::run(root, &args)?;
+    // Keep CLI output off libtest's status stream. A raw write can split a parallel test's receipt.
+    check_eq!(
+        restore::run(root, &args)?,
+        "Baseline capture: 1 measurement directories restored"
+    );
+    check_eq!(
+        restore::run(root, &args)?,
+        "Baseline capture: 0 measurement directories restored"
+    );
     let target = root.join("host/target/criterion");
     let raw = target.join("fixture/capture/sample.json");
     check_eq!(

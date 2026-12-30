@@ -265,7 +265,7 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), String> {
     }
     match mode {
         "capture" => capture::run(&root()?, options),
-        "restore" => restore::run(&root()?, options),
+        "restore" => output(restore::run(&root()?, options)?.as_bytes()),
         "compare" => compare::run(options),
         "compare-selected" => selected::run(options, output),
         _ => Err(USAGE.into()),

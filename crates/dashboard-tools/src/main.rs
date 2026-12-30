@@ -59,8 +59,8 @@ fn sha(bytes: &[u8]) -> String { dashboard_config_tools::hex_bytes(&Sha256::dige
 
 /// Write all bytes in `payload` plus a newline to stdout.
 ///
-/// The version command publishes its machine-readable result through this path. See
-/// [`tests::invalid_dispatch`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/main.rs).
+/// Only the completed historical comparison is ready to publish. See
+/// [`comparison_command_routes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
 ///
 /// # Errors
 /// Return write and flush errors.
@@ -72,16 +72,16 @@ fn output(payload: &[u8]) -> Result<(), String> {
         .map_err(|error| format!("stdout: {error}"))
 }
 
-/// Print a stable JSON map of local tool identities. No device or network access.
+/// Return a stable JSON map of local tool identities. No device or network access.
 ///
 /// Malformed operations fail before writing evidence or opening a device. See
 /// [`tests::invalid_dispatch`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/main.rs).
 ///
 /// # Errors
-/// Return serialization or output errors.
-fn version() -> Result<(), String> {
+/// Return serialization errors.
+fn version() -> Result<Vec<u8>, String> {
     let versions = BTreeMap::from([("dashboard-tools", env!("CARGO_PKG_VERSION"))]);
-    output(&serde_json::to_vec(&versions).map_err(|error| error.to_string())?)
+    serde_json::to_vec(&versions).map_err(|error| error.to_string())
 }
 
 /// Static usage keeps user input, paths and flags out of error labels.
@@ -118,15 +118,20 @@ fn provenance(args: &[OsString]) -> Result<(), String> {
 /// Dispatch native `args` for `command`, preserving non-Unicode paths.
 /// Retain portable child statuses 0 through 255. Return failure on signal termination or wider statuses.
 ///
+/// Route top-level help and version bytes through `emit`. Subcommands own their output.
 /// Malformed operations fail before writing evidence or opening a device. See
 /// [`tests::invalid_dispatch`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/main.rs).
 ///
 /// # Errors
 /// Return usage, validation or publication failures.
-fn run(
+fn run<Emit>(
     command: &str,
     args: &[OsString],
-) -> Result<ExitCode, String> {
+    emit: Emit,
+) -> Result<ExitCode, String>
+where
+    Emit: FnOnce(&[u8]) -> Result<(), String>,
+{
     match command {
         "bench" => bench::run(args)?,
         "contracts" => contracts::run(args)?,
@@ -147,8 +152,8 @@ fn run(
         "image" => image::run(args)?,
         "probe-build" => probe::build::run(args)?,
         "probe-image" => probe::run(args)?,
-        "--version" if args.is_empty() => version()?,
-        "--help" if args.is_empty() => output(USAGE.as_bytes())?,
+        "--version" if args.is_empty() => emit(&version()?)?,
+        "--help" if args.is_empty() => emit(USAGE.as_bytes())?,
         "provenance" => provenance(args)?,
         "exec" => {
             event("exec", "start", format_args!("arguments={}", args.len()))?;
@@ -201,7 +206,7 @@ fn main() -> ExitCode {
         Some("--help") => "--help",
         _ => "dashboard-tools",
     };
-    let result = run(tool, &args.collect::<Vec<_>>());
+    let result = run(tool, &args.collect::<Vec<_>>(), output);
     match result {
         Ok(status) => status,
         Err(error) => {
@@ -218,7 +223,7 @@ mod tests {
     //! Command-line grammar and error propagation without a connected device.
     use std::process::ExitCode;
 
-    use super::{run, sha};
+    use super::{USAGE, run, sha};
     use crate::checks::{check, check_eq};
     /// Return an error if incomplete commands succeed or the identity utility cannot be invoked.
     ///
@@ -226,6 +231,12 @@ mod tests {
     /// Return unexpected status codes, diagnostics or invalid hashes.
     #[test]
     fn invalid_dispatch() -> Result<(), String> {
+        // A raw stdout write here can interleave with another test's machine-readable result.
+        let mut lines = Vec::new();
+        let mut capture = |bytes: &[u8]| {
+            lines.push(bytes.to_vec());
+            Ok(())
+        };
         for name in [
             "dashboard-build",
             "artifact",
@@ -236,13 +247,17 @@ mod tests {
             "image",
             "unknown",
         ] {
-            check!(run(name, &[]).is_err());
+            check!(run(name, &[], &mut capture).is_err());
         }
-        check!(run("verify", &["invalid".into()]).is_err());
-        check!(run("dashboard-options", &["--mode".into()]).is_err());
-        check!(run("provenance", &["hal".into(), "missing".into()]).is_err());
-        check_eq!(run("--version", &[])?, ExitCode::SUCCESS);
-        check!(run("--version", &["unexpected".into()]).is_err());
+        check!(run("verify", &["invalid".into()], &mut capture).is_err());
+        check!(run("dashboard-options", &["--mode".into()], &mut capture).is_err());
+        check!(run("provenance", &["hal".into(), "missing".into()], &mut capture).is_err());
+        check_eq!(run("--version", &[], &mut capture)?, ExitCode::SUCCESS);
+        check!(run("--version", &["unexpected".into()], &mut capture).is_err());
+        check_eq!(run("--help", &[], capture)?, ExitCode::SUCCESS);
+        let identity = format!(r#"{{"dashboard-tools":"{}"}}"#, env!("CARGO_PKG_VERSION"));
+        check_eq!(lines, [identity.as_bytes(), USAGE.as_bytes()]);
+        check!(run("--version", &[], |_| Err("closed".into())).is_err_and(|error| error == "closed"));
         check_eq!(
             sha(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"

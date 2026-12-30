@@ -384,6 +384,7 @@ const fn move_words(
 /// Bind the optional custom startup header in `scope` to its exact `config` crate and asset.
 /// Return false only for the single zero storage byte of an empty asset.
 ///
+/// Only the reviewed red landscape v1 and v2 containers qualify for this leaf.
 /// An altered linked artwork address cannot match the frozen startup header. See
 /// [`startup_header`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/code.rs).
 ///
@@ -406,7 +407,16 @@ pub(super) fn custom(
     if raw == [0] {
         return Ok(false);
     }
-    if raw.len() != 1013 || sha(raw) != "8778a2a59ce3bfd9959d1f62b5e534a4dc4a6ddd2d43e0b9d604ab006d4852b6" {
+    // Both 1,012-byte assets have the same encoded rows. Studio v2 changes
+    // only the version word and global CRC. Hash the storage sentinel too.
+    // Each still requires the exact relocated 22-byte, zero-frame body below.
+    if raw.len() != 1013
+        || !matches!(
+            sha(raw).as_str(),
+            "8778a2a59ce3bfd9959d1f62b5e534a4dc4a6ddd2d43e0b9d604ab006d4852b6"
+                | "3aefa306213d1677c07dd733589c97d2c6d66e37cd14359c9018c3b6bffcb9ec"
+        )
+    {
         return Err("unreviewed owner startup asset".into());
     }
     let name = names::HEADER.replace("Cs_16dashboard_config", config);

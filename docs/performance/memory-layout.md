@@ -166,6 +166,36 @@ receipt. Readers rerun the checks and reject altered bounds, assumptions,
 identities or a result from another gate. Native admission requires this exact
 practical scope; old captures without an explicit gate cannot be substituted.
 
+### Startup artwork and compiler boundaries
+
+The [owner check](../../crates/dashboard-tools/src/dashboard_stack/owner.rs)
+requires an exact linked startup asset and the matching Thumb code on the
+split dashboard path. An empty asset has one zero storage byte. The only
+reviewed nonempty inputs here are the 1,012-byte red landscape test frame
+in [v1](../../crates/dashboard-config/tests/fixtures/red-landscape-v1.easa)
+and [Studio v2](../../configurator/tests/build_flash.rs). A valid editor
+preview alone cannot qualify other artwork for this build.
+
+The Windows stock traced Demo replay changed byte 8 from 1 to 2 and the
+container CRC at offsets 28–31 from `ee934ef3` to `2749f102` (little-endian
+storage). The frame CRC remained `9c278dc1`. The v2 storage digest including
+the zero sentinel is `3aefa306213d1677c07dd733589c97d2c6d66e37cd14359c9018c3b6bffcb9ec`.
+[Thumb disassembly](https://llvm.org/docs/CommandGuide/llvm-objdump.html)
+showed the same 22-byte leaf after checking the relocated address. It sets
+the slice length to 1,012, stores the result and returns without a call.
+[Stack metadata](https://llvm.org/docs/CommandGuide/llvm-readobj.html)
+reported a zero-byte frame. The [mutation test](../../crates/dashboard-tools/src/dashboard_stack/tests/code.rs)
+flips one bit at each instruction and storage byte independently for both encodings.
+
+Compiler options can change the code beyond the reviewed set. A separate
+280/70 Vehicle build with size optimization `s`, serial display, full frames,
+full outline and traces off produced a 1,234-byte acquisition snapshot body
+with a 2,832-byte frame. Both verifiers rejected it against the reviewed
+2,174-byte body and 4,208-byte frame. Smaller local frames can transfer work
+to other calls. Keep the failed attempt for review and never flash it.
+
+### Deferred instruction analysis
+
 The independent complete instruction-level proof remains experimental and
 fail-closed. Run the [experimental checker](../../firmware/research/README.md)
 separately with `--gate experimental-full` on paired input files. Production

@@ -4,9 +4,10 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::Path;
 
-use super::{RAW, USAGE, event, files, output, read, simple, sources};
+use super::{RAW, USAGE, event, files, read, simple, sources};
 
 /// Restore the named measurement set in `args` under `root`, requiring byte equality on repeated restores.
+/// Return the completed restore summary for the CLI to publish.
 ///
 /// A second restore accepts identical samples but refuses to replace altered evidence. See
 /// [`fresh_samples_and_repeat_restore`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
@@ -16,7 +17,7 @@ use super::{RAW, USAGE, event, files, output, read, simple, sources};
 pub(super) fn run(
     root: &Path,
     args: &[OsString],
-) -> Result<(), String> {
+) -> Result<String, String> {
     let mut words = args.iter();
     let [Some(value), None] = from_fn(|_| words.next()) else {
         return Err(USAGE.into());
@@ -63,5 +64,5 @@ pub(super) fn run(
             files::create(&target, &read(&baseline, &format!("{fixture}/{file}"))?)?;
         }
     }
-    output(format!("Baseline {name}: {restored} measurement directories restored").as_bytes())
+    Ok(format!("Baseline {name}: {restored} measurement directories restored"))
 }

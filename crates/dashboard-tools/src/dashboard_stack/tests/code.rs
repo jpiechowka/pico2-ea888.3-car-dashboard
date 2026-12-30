@@ -1,6 +1,9 @@
 //! Exact reviewed Thumb bytes, linked data references, source modules and task ownership.
 use alloc::collections::BTreeMap;
 
+use dashboard_config::Geometry;
+use dashboard_config::startup_asset::Asset;
+
 use super::{Capture, section};
 use crate::checks::{Checked as _, check, check_eq};
 use crate::dashboard_stack::{formatters, owner};
@@ -102,7 +105,7 @@ fn executable_mapping() -> Result<(), String> {
     Ok(())
 }
 
-/// Require the exact 22-byte startup helper and its independently frozen custom artwork.
+/// Require the exact 22-byte startup helper and both reviewed encodings of the red frame.
 ///
 /// # Errors
 /// Return lost symbol, instruction, frame or data checks.
@@ -133,10 +136,29 @@ fn startup_header() -> Result<(), String> {
     capture.report("DASHBOARD_STARTUP_ASSET", 0x1008_5E28, 1013);
     capture.elf.symbols.last_mut().checked()?.index = 2;
     check!(owner::custom(&capture.scope()?, config)?);
-    for position in (0..=leaf.len()).chain([1034]) {
-        let mut bad = capture.clone();
-        *bad.elf.data.get_mut(position).checked()? ^= 1;
-        check!(owner::custom(&bad.scope()?, config).is_err());
+    // The Studio v2 export changed only the container version and global CRC.
+    // Retain the v1 fixture unmodified. Verify the independently observed CRC with the decoder.
+    let mut current = capture.clone();
+    let container = current.elf.data.get_mut(leaf.len()..1034).checked()?;
+    container
+        .get_mut(8..10)
+        .checked()?
+        .copy_from_slice(&2_u16.to_le_bytes());
+    container
+        .get_mut(28..32)
+        .checked()?
+        .copy_from_slice(&0x2749_F102_u32.to_le_bytes());
+    check_eq!(Asset::parse(container).checked()?.geometry(), Geometry::Landscape);
+    check!(owner::custom(&current.scope()?, config)?);
+    for reviewed in [&capture, &current] {
+        for position in 0..reviewed.elf.data.len() {
+            let mut bad = reviewed.clone();
+            *bad.elf.data.get_mut(position).checked()? ^= 1;
+            check!(
+                owner::custom(&bad.scope()?, config).is_err(),
+                "modified byte {position}"
+            );
+        }
     }
     check!(owner::custom(&capture.scope()?, "CsOther_16dashboard_config").is_err());
     capture.grow(&["6header"], 8)?;
