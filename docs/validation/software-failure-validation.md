@@ -118,8 +118,9 @@ OS crash, disk exhaustion or physical power cut was performed.
 
 ## Splash integration and visual evidence
 
-The October build had ten themes. The [current gallery](../configurator/startup-gallery.md)
-has five animations and ten still/loop pairs across the two orientations.
+The [current gallery](../configurator/startup-gallery.md) has five animations
+and ten still/loop pairs across the two orientations. The original October
+results below describe the catalogue at that revision.
 The [profile guide](../configurator/startup.md#profile-files-and-builds) records
 the retained tags, retired IDs and Custom support. The tests still enumerate
 all 256 possible tag bytes in both EASP versions.
@@ -146,7 +147,7 @@ passed their smoke run. Two fixed RGB565 buffers and resource limits are unchang
 The integration run passed root workspace tests (233), JSON configuration tests
 (113), full-outline core tests (46), host tests with each outline selection
 (521 per selection), configurator native tests (406), and helper tests (80).
-After the final tenth-theme addition, 12 focused configuration/generated tests
+After the October catalogue expansion, 12 focused configuration/generated tests
 and 23 host visual/orientation/state/transport/render tests passed again. These
 counts describe those local runs; subsequent CI logs are authoritative for the
 exact published revision.

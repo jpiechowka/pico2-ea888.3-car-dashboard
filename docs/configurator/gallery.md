@@ -73,17 +73,18 @@ this origin and is not a portable backup. See [project storage](projects.md).
 
 Status and splash have separate timing. Splash zero leaves the independent status setting unchanged; Loop off holds the final frame. Retained originals support reconversion; only converted pixels enter firmware. Timing drafts require Apply/Discard, while malformed conversion options block conversion without replacing accepted artwork.
 
-The [native animation gallery](startup-gallery.md) shows all five procedural
-themes in landscape and portrait, with matching stills and a source-hash manifest.
-These shared-renderer exports are separate from the browser workflow captures below.
+The [native animation gallery](startup-gallery.md) shows every built-in in
+landscape and portrait. The [seek guide](startup.md#preview-the-five-animations)
+gives one moment to try for each. The Studio screenshots below use the default
+600 ms system check and a seek position of 1,800 ms.
 
-[![OOGA BOOGA in Studio with the spinning turbo](../images/gallery/workflows/startup-brainlet.jpg)](../images/gallery/workflows/startup-brainlet.jpg)
-
-Compare [SUTUTU in landscape](../images/gallery/workflows/startup.jpg) with
-[the portrait layout](../images/orientation/portrait-startup.jpg). Seek to
-1,800 ms with the default 600 ms status to see the same pose as reduced motion.
-At that position the [runner](../images/gallery/studio/runner.jpg) is airborne
-and the [boost needle](../images/gallery/studio/seek.jpg) is settling on the positive side of the dial.
+| Picker | Studio preview |
+| --- | --- |
+| 1 · AEZAKMI | [Wanted stars cleared](../images/gallery/studio/startup.jpg) |
+| 2 · SUTUTU | [Landscape compressor](../images/gallery/workflows/startup.jpg) · [Portrait compressor](../images/orientation/portrait-startup.jpg) |
+| 3 · GOTTA GO FAST | [Runner in flight](../images/gallery/studio/runner.jpg) |
+| 4 · HOW MUCH BOOST BRO | [Round boost dial](../images/gallery/studio/seek.jpg) |
+| 5 · OOGA BOOGA: SMOL SNAIL | [Floating turbo](../images/gallery/workflows/startup-brainlet.jpg) |
 
 When [an older selection is retired](../images/gallery/studio/retired.jpg),
 Studio shows AEZAKMI and keeps the original ID. Choosing a replacement is one
@@ -423,7 +424,7 @@ Native startup animations have their own current [capture manifest](../images/ga
 and [reproduction steps](startup-gallery.md#reproduce-the-captures).
 
 Startup screenshots were refreshed on 30 December 2026 in an isolated
-Edge profile with the production Wasm build at 1600×1150 CSS pixels.
+Edge profile with production Wasm builds at 1600×1150 CSS pixels.
 The [workflow manifest](../images/gallery/workflows/startup-capture.json)
 records the Wasm and screenshot hashes. The preview pixels matched the native
 exports for all five themes in both orientations at 1,200 ms of splash time.

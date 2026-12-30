@@ -48,7 +48,7 @@ the [widget inspector screenshots](visual-guide.md#widget-by-widget).
 | Workspace | Where to start |
 | --- | --- |
 | **Views** | Add or reorder views, arrange widgets and use the inspector. |
-| **Device** | Open **Buttons & encoder** for the default orientation and mappings, **Bluetooth connection** for a peer, **RGB indicator** for patterns or **Startup** for artwork and timing. |
+| **Device** | Open **Buttons & encoder** for the default orientation and mappings, **Bluetooth connection** for a peer, **RGB indicator** for patterns or **[Startup](startup.md)** for artwork and timing. |
 | **Data & warnings** | Set **Channel history**, **Channel sources**, **Fuel & AFR** and **Combined warnings**. |
 | **Diagnostics** | Filter the **Event log**, exercise **Timing simulation**, open **Configuration files** for imports, exports, JSON and browser traces, or inspect **Measurements**. |
 | **Build & Flash** | Review firmware options, download a build recipe or connect the Windows helper. |
@@ -134,9 +134,21 @@ anchor and ignored events. The browser has no Pico FPS measurement.
 Changing the accepted dashboard configuration restarts the source session.
 Switching pages retains the selected view, units and FPS mode. Under **INVALID
 SIMULATION**, controls and presentation are for inspection and acquisition
-keeps its accepted settings. **Device → Startup → Replay full startup**
-exercises the shared status/splash controller. Startup-only edits cancel replay
-without discarding acquisition history.
+keeps its accepted settings.
+
+## Preview startup animations
+
+1. Open **Device → Startup → Animation**. [Compare the five built-ins](startup-gallery.md)
+   in landscape and portrait. Choose **Splash orientation** to change the artwork
+   independently of Boot info and the dashboard.
+2. Select **Preview startup → Play**. Drag **Seek startup** to pause. The
+   [seek guide](startup.md#preview-the-five-animations) includes a time for each theme.
+3. Choose **Replay full startup** to exercise the system check, splash, warning
+   LED and controls together. Startup-only edits cancel replay and preserve
+   acquisition history.
+
+To keep your choice, export a [complete project](projects.md). A dashboard-only
+export omits startup settings.
 
 ## Build views
 

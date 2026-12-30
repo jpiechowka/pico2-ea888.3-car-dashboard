@@ -6,6 +6,12 @@ Use **Diagnostics → Configuration files → Export complete project (.eavp)** 
 
 **Dashboard-only .eav** and **dashboard-only JSON** omit startup and artwork. Importing either into an existing project preserves its current startup. Starting from a fresh editor uses startup defaults. A standalone `.easp` is a profile only and likewise does not include custom pixels.
 
+For a [built-in startup animation](startup-gallery.md), the project stores the
+theme ID and playback settings. Studio and the dashboard draw the artwork from
+their shared renderer. A saved project therefore picks up a revised illustration
+without embedding a GIF. If the ID is [retired](startup.md#profile-files-and-builds),
+Studio identifies the fallback and preserves the ID until you select a replacement.
+
 ## Accepted state, undo and storage
 
 Until initial restore settles, Studio holds project save, export, recipe,

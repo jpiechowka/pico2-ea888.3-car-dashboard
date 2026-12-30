@@ -1,33 +1,56 @@
 # Startup
 
-**Device → Startup** offers five procedural animations. In order they are
-AEZAKMI, SUTUTU, GOTTA GO FAST, HOW MUCH BOOST BRO and OOGA BOOGA (SMOL SNAIL).
-[Compare both layouts](startup-gallery.md). Each uses native title, illustration
-and caption positions with a separate recovery hint. The illustrations and jokes
-are independent of vehicle data and warnings. **Preview startup** uses the
-Studio display at the effective 320×240 or 240×320 geometry, with play/pause,
-restart, seeking and a reduced-motion still. The preview labels its OBD status as synthetic; browser
-timing is not physical display, LED or ECU qualification.
+## Preview the five animations
 
-**Replay full startup** runs the shared startup controller with simulated acquisition,
-controls, warning LED and matching frame completions. Replay and cancellation after
-project edits preserve acquisition history and its clock. Seekable artwork preview
-and full replay are separate modes; neither qualifies physical hardware. Use the
-simulated buttons, encoder, warning conditions and frame-completion controls to
-inspect Dashboard transitions, skips and recovery.
+1. Open **Device → Startup**. Under **Playback and timing**, choose **Animation**.
+2. Select **Preview startup**, then **Play**. Drag **Seek startup** to pause at a
+   particular pose. **Restart** returns to the start of the preview.
+3. To compare layouts, change **Splash orientation** and select **Apply orientation**.
+   Boot info has its own orientation. [View both native layouts side by side](startup-gallery.md).
+
+These positions use the default 600 ms system check and 2,500 ms splash with
+motion enabled. Select the theme name to play its landscape GIF. The Studio
+links show the controls and a representative frame.
+
+| Picker order | Seek startup | What to watch for | Previews |
+| --- | ---: | --- | --- |
+| 1 · [AEZAKMI](../images/gallery/startup/aezakmi.gif) | 1,700 ms | The last star goes dark and WANTED LEVEL ZERO appears. | [Studio](../images/gallery/studio/startup.jpg) · [Portrait](../images/gallery/startup/aezakmi-portrait.gif) |
+| 2 · [SUTUTU](../images/gallery/startup/turbo.gif) | 1,600 ms | The gold vane returns to the top after one revolution. | [Studio](../images/gallery/workflows/startup.jpg) · [Portrait](../images/gallery/startup/turbo-portrait.gif) |
+| 3 · [GOTTA GO FAST](../images/gallery/startup/sanic.gif) | 1,800 ms | Both shoes leave the road under the shadowed title. | [Studio](../images/gallery/studio/runner.jpg) · [Portrait](../images/gallery/startup/sanic-portrait.gif) |
+| 4 · [HOW MUCH BOOST BRO](../images/gallery/startup/boost-bro.gif) | 1,200 ms | The needle crosses zero on its way out of vacuum. | [Studio](../images/gallery/studio/seek.jpg) · [Portrait](../images/gallery/startup/boost-bro-portrait.gif) |
+| 5 · [OOGA BOOGA: SMOL SNAIL](../images/gallery/startup/turbo-brainlet.gif) | 2,100 ms | The face blinks as the turbo reaches the top of its bounce. | [Studio](../images/gallery/workflows/startup-brainlet.jpg) · [Portrait](../images/gallery/startup/turbo-brainlet-portrait.gif) |
+
+**Seek startup** includes the system check. The [gallery](startup-gallery.md)
+starts at the first splash frame. If **System check** is Off, subtract 600 ms
+from the table. For a different system check duration, subtract 600 ms and
+add your duration. A shorter splash can end before the selected moment.
+
+**Replay full startup** runs the shared controller with simulated acquisition,
+controls, warning LED and frame completions. Use it to test skips, recovery and
+the transition to Dashboard. Startup-only edits cancel replay and preserve
+acquisition history. The preview uses synthetic status and vehicle-independent
+artwork. It cannot measure display timing or confirm ECU support.
+
+## Timing and behavior
 
 Timing text remains a draft until **Apply timing** or **Discard timing**. Invalid
 text stays inspectable and marks the preview INVALID; accepted pixels/configuration
 remain unchanged. Valid unapplied timing also blocks save, export, build and other
 project changes. Apply creates one Undo entry for both fields; Discard creates none.
 
-The defaults are a **Brief 600 ms** completed-system-check screen followed by
-**AEZAKMI for 2500 ms**, looping. Status can be Off, Brief or Detailed and has its
-own 0–2000 ms duration. Splash duration is 0–10000 ms: zero skips only the splash.
-Each procedural cycle is two seconds. Turning looping off holds its final frame
-until the splash deadline. Reduced motion holds the 1,200 ms splash pose.
-The preview seek bar includes Boot info, so that pose is at 1,800 ms with
-the default status duration.
+By default, the **Brief** system check runs for **600 ms**, followed by
+**AEZAKMI for 2,500 ms** with looping enabled. System check can be Off, Brief
+or Detailed. Its duration ranges from 0 to 2,000 ms. Splash duration ranges
+from 0 to 10,000 ms. Setting it to zero skips only the splash.
+
+Each built-in cycle lasts 2,000 ms. With the defaults, the first cycle ends
+at 2,600 ms on the seek bar. The next 500 ms replay the start of the animation.
+Clear **Loop animation** to hold the 1,999 ms frame instead. Dashboard starts
+at 3,100 ms on the preview timeline.
+
+**Reduced-motion preview** holds the built-in 1,200 ms pose throughout the
+splash. This checkbox affects only the preview. If the project already uses
+reduced motion, clearing the preview checkbox leaves that setting in effect.
 
 On hardware, each phase's visible timer starts with its first matching completed
 transfer. An additional entry deadline bounds delayed startup presentation.
@@ -36,8 +59,8 @@ Acquisition continues, and status reports completed configuration/preferences
 loading plus the current derived OBD status. A source selected in configuration
 does not prove connection, response or qualification.
 
-By default, warnings finish the splash. The configured warning LED can still
-indicate attention while warning text waits for Dashboard. Hidden warning text
+By default, the splash continues when a warning arrives. The configured
+warning LED can still indicate attention while warning text waits for Dashboard. Hidden warning text
 is never marked presented and cannot be acknowledged. Both warning interruption
 and startup warning LED indication are configurable. Configuration fallback,
 transport reset-required faults and protected Y recovery exit startup. A fresh
@@ -91,7 +114,7 @@ encodings always use v2. The stable theme tags are independent of picker order:
 | 4 | Retired, preserved for compatibility |
 | 5 | Custom artwork |
 | 6–9 | Retired, preserved for compatibility |
-| 10 | OOGA BOOGA · SMOL SNAIL |
+| 10 | OOGA BOOGA: SMOL SNAIL |
 
 **Older projects and profiles.** Studio opens a [retired selection](../images/gallery/studio/retired.jpg)
 with a disabled label and an explanation. The preview and dashboard show AEZAKMI.
@@ -100,9 +123,9 @@ a built-in animation or load custom artwork to replace it. Undo restores the
 previous project. A fresh picker lists only the five built-ins. Custom appears
 with admitted artwork.
 
-EASP v1 accepts only 0–5, including retired ID 4. EASP v2 accepts 0–10. Never use
-picker position as the encoded tag. In particular, the fifth built-in still
-writes 10. Tag 5 always means a separate custom asset.
+Picker position and stored ID are different. The fifth built-in writes **10**.
+Tag **5** always means a separate custom asset. Older IDs 4 and 6–9 remain
+reserved for saved selections and cannot be selected as new animations.
 
 Unknown versions, flags, enums, reserved bytes and out-of-range durations fail
 validation. Reduced motion uses the dashboard's existing setting; the extra

@@ -19,7 +19,7 @@ FPS remain unverified.
 | --- | --- |
 | Open the editor | [Windows setup](#windows-setup) · [Linux and browser scope](#linux-scope) |
 | Design a screen | [First view](#configure-dashboard-views) · [Illustrated guide to all six workspaces](docs/configurator/visual-guide.md) · [Widget gallery](#widget-gallery) |
-| Configure the device | [Orientation](#landscape-and-portrait) · [Buttons, LEDs and startup](#controls-and-startup) · [Bluetooth](#bluetooth-prototype-in-studio) |
+| Configure the device | [Orientation](#landscape-and-portrait) · [Startup animations](#startup-animations) · [Buttons and LEDs](#startup-warnings-and-controls) · [Bluetooth](#bluetooth-prototype-in-studio) |
 | Test and save | [Simulation and failures](docs/configurator/visual-guide.md#timing-simulation) · [Files and JSON](docs/configurator/visual-guide.md#files-and-json) · [Build & Flash](#build--flash-from-studio) |
 | Work with an adapter | [BLE discovery](#standalone-ble-discovery-utility) · [NGM identity](docs/vehicle/ngm-identity.md) · [Confirmed ECU reads](docs/vehicle/ngm-collector.md) · [Offline ECU reference](docs/vehicle/ecu-reference/README.md) |
 
@@ -1003,34 +1003,36 @@ remain disabled until source-specific policies are qualified.
 
 ## Controls and startup
 
-Studio **Device → Startup** configures Status → Splash → Dashboard. Defaults are
-Brief status for 600 ms, then AEZAKMI for 2500 ms. Choose one of **five built-in
-animations** or import a PNG, sprite sheet or GIF. Studio converts imports to
-bounded RGB565 pixels. Retain the original to adjust crop, matte or sampling later.
+### Startup animations
 
-| 1 · AEZAKMI | 2 · SUTUTU | 3 · GOTTA GO FAST |
+Open **Device → Startup → Animation** in Studio. Pick a theme, then choose
+**Preview startup → Play**. The default sequence shows the system check for
+600 ms, plays AEZAKMI for 2,500 ms and opens the dashboard.
+
+| Studio picker | Landscape preview | Other views |
 | --- | --- | --- |
-| ![Five wanted stars clear above a hatch with a 404 plate](docs/images/gallery/startup/aezakmi.gif) | ![Six swept compressor blades spin inside a cutaway turbo](docs/images/gallery/startup/turbo.gif) | ![A wide-eyed blue runner sprints down a moving road](docs/images/gallery/startup/sanic.gif) |
+| 1 · AEZAKMI | [![Five wanted stars clear above a hatch with a 404 plate](docs/images/gallery/startup/aezakmi.gif)](docs/images/gallery/startup/aezakmi.gif) | [Portrait](docs/images/gallery/startup/aezakmi-portrait.gif) · [Still](docs/images/gallery/startup/aezakmi.png) |
+| 2 · SUTUTU | [![Six swept compressor blades spin inside a cutaway turbo](docs/images/gallery/startup/turbo.gif)](docs/images/gallery/startup/turbo.gif) | [Portrait](docs/images/gallery/startup/turbo-portrait.gif) · [Still](docs/images/gallery/startup/turbo.png) |
+| 3 · GOTTA GO FAST | [![The wide-eyed runner takes a flying stride over the moving road](docs/images/gallery/startup/sanic.gif)](docs/images/gallery/startup/sanic.gif) | [Portrait](docs/images/gallery/startup/sanic-portrait.gif) · [Still](docs/images/gallery/startup/sanic.png) |
+| 4 · HOW MUCH BOOST BRO | [![The needle swings from vacuum to boost on a white dial marked in bar](docs/images/gallery/startup/boost-bro.gif)](docs/images/gallery/startup/boost-bro.gif) | [Portrait](docs/images/gallery/startup/boost-bro-portrait.gif) · [Still](docs/images/gallery/startup/boost-bro.png) |
+| 5 · OOGA BOOGA: SMOL SNAIL | [![A grinning face watches a floating miniature turbo](docs/images/gallery/startup/turbo-brainlet.gif)](docs/images/gallery/startup/turbo-brainlet.gif) | [Portrait](docs/images/gallery/startup/turbo-brainlet-portrait.gif) · [Still](docs/images/gallery/startup/turbo-brainlet.png) |
 
-| 4 · HOW MUCH BOOST BRO | 5 · OOGA BOOGA · SMOL SNAIL |
-| --- | --- |
-| ![HOW MUCH BOOST BRO above a full vacuum and boost gauge in bar](docs/images/gallery/startup/boost-bro.gif) | ![A grinning face tracks a tiny floating turbo](docs/images/gallery/startup/turbo-brainlet.gif) |
+[Compare both orientations](docs/configurator/startup-gallery.md) or
+[find a specific frame in Studio](docs/configurator/startup.md#preview-the-five-animations).
+The GIFs show the shared Rust renderer sampled every 50 ms. The dashboard draws
+each scene directly. The dial and captions are illustrations, independent of ECU data.
 
-**Preview startup** lets you seek through the animation. With default timing,
-seek to 1,800 ms for the reduced-motion pose. See the [runner in flight](docs/images/gallery/studio/runner.jpg)
-or the [round boost dial](docs/images/gallery/studio/seek.jpg). **Replay full startup** runs the
-simulated controls and display handoff. The GIFs above sample the shared Rust
-renderer every 50 ms. The dashboard draws the scenes directly. The dial and
-captions are illustrations and carry no live warnings or vehicle readings.
+- **Loop animation** repeats the two-second cycle. Turn it off to hold the
+  last frame for any remaining splash time. A **0 ms** splash skips only that phase.
+- **Reduced-motion preview** shows the built-in still. With default timing,
+  seeking to 1,800 ms shows the same pose. **Replay full startup** also runs the
+  simulated controls and display handoff.
+- **Custom artwork** accepts a PNG, sprite sheet or GIF. Studio converts imports
+  to bounded RGB565 pixels. Retain the original to adjust crop, matte or sampling later.
+- [Older projects](docs/configurator/startup.md#profile-files-and-builds) with a
+  retired selection show AEZAKMI and keep their original ID until you choose a replacement.
 
-[See all five in portrait and landscape](docs/configurator/startup-gallery.md)
-or [open an older project](docs/configurator/startup.md#profile-files-and-builds).
-A retired selection displays AEZAKMI and keeps its original ID until you choose a
-replacement. The fifth animation keeps its original ID of 10.
-
-Status and splash have independent durations. A **0 ms** splash skips only that phase.
-**Loop off** holds the final frame for the remaining duration. Reduced motion
-uses a still. Full replay preserves acquisition history.
+### Startup warnings and controls
 
 Acquisition and warning evaluation continue during startup. By default warning
 text waits until Dashboard while the configured LED can indicate attention.
