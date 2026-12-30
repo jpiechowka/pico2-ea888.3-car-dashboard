@@ -241,8 +241,9 @@ ARM memory/stack checks are required independently of native regression success.
 
 ## Trouble manifest and packet encoding, 30 December 2026
 
-The [Trouble overlay](trouble-host-provenance.json) removes the unused
-static_cell dependency after the borrowed GAP name migration. The two
+The [Trouble overlay](trouble-host-provenance.json) keeps static_cell
+as a development dependency for generated GATT fixtures. GAP borrows
+its name without a one-shot cell. The two
 [public-key fields](trouble-host/src/security_manager/pairing/util.rs)
 use the existing P-256 byte type for both backends. Preserve the upstream
 archive and original manifest hashes. See the [shared wire-format check](../../docs/dependencies/p256-security-2026-11-02.md#shared-coordinate-encoding).

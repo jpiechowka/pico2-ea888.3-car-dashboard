@@ -644,6 +644,7 @@ class StackBudget(unittest.TestCase):
             ("ble-obd", False, True, "dddc"),
             ("ble-obd", True, True, "dddc"),
             ("ble-obd", False, True, "popp"),
+            ("ble-obd", False, True, "pppc"),
             ("ble-obd", True, True, "dodd"),
         }
         actual = {

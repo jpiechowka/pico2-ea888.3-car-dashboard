@@ -285,6 +285,11 @@ optional = true
 [dependencies.zerocopy]
 version = "0.8.21"
 
+# gatt_service! emits StaticCell storage in integration-test crates.
+# The production GAP name is borrowed and requires no static allocation.
+[dev-dependencies.static_cell]
+version = "2.1.0"
+
 [dev-dependencies.bt-hci-serial]
 version = "0.1"
 

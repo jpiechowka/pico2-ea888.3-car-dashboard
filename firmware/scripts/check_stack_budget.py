@@ -1275,7 +1275,8 @@ def _requires_fingerprint(recipe: tuple[str, bool, bool], owners: str) -> bool:
     """Only these observed recipes admit the extra placement with verified code and data."""
     return (
         (owners == "dddc" and recipe in _HOSTED_RECIPES)
-        or (owners == "popp" and recipe == ("ble-obd", False, True))
+        # Stock Windows and hosted 280/70 both retain complete checked bodies.
+        or (owners in ("popp", "pppc") and recipe == ("ble-obd", False, True))
         or (owners == "dodd" and recipe == ("ble-obd", True, True))
     )
 

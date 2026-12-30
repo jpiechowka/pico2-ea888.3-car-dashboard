@@ -60,8 +60,8 @@
     "src/security_manager/pairing/util.rs": "92cb2e1c2a33540357faf8b1531663e87b1076989be553d5e9106f5230f96303"
   },
   "modified": {
-    "Cargo.lock": "fc72b9ecad3ebdfb2fddaa855b736036d9a4c158c356e4037f8a88a98741791c",
-    "Cargo.toml": "5c8b089e414812031449fcf9286336966cb26fcba32dbf4dae4a5bec4d557948",
+    "Cargo.lock": "1cf055de5eaca3bfb3d6ba5ee39fd132edff6c6bb9c4dad6d4c1e28c9ff625a7",
+    "Cargo.toml": "70b5e93b375f4427bd03570998d324946c046896e7ae1a9f09da201cb8000c18",
     "LOCAL_PATCHES.md": "8ffa433d233dcc48f1f7b9a5809be7ac36eb9f8f7f88ecee685839d551ab0346",
     "build.rs": "2d391717df038db15296146c4b4727aefa7b395092ed5938b412a0b817258bec",
     "gen_config.py": "a8c9bd0e08244f7ee9aa19b22883e92e7b6745fd292ebcecdb07d57df15aff2c",

@@ -24,7 +24,10 @@ dashboard-core unit emitter. It applies only to local with or without frame
 tracing, traced wired, traced BLE and traced BLE benchmark. The Windows
 `popp` and `dodd` layouts select the const-oid u8 emitter in ordinary
 traced BLE and traced BLE benchmark respectively. Require its exact crate
-and iterator. Every added layout must pass all the checks for its recipe,
+and iterator. The [hosted BLE 280/70 link](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/actions/runs/52653840699/job/162945350950)
+retains the first three formatters in pico2 and the unit copy in
+dashboard-core (`pppc`). That additional layout requires traced ordinary BLE.
+Every added layout must pass all the checks for its recipe,
 including the matching publisher and linked call boundaries.
 
 The [checker](../../firmware/scripts/check_stack_budget.py) verifies the four
