@@ -36,6 +36,30 @@ to their accepted inputs. The lockout mutation command changes only in-memory
 copies. A passing subset cannot authorize a flash or replace the [complete
 image checks](../performance/memory-layout.md).
 
+### Probe, identity and collector
+
+Run from the root. Use a new result filename on each invocation.
+
+```text
+cargo run --locked -p dashboard-tools -- probe-image PATH.elf --elf-only --expected-tool ble-probe --result layout.json
+cargo run --locked -p dashboard-tools -- probe-image PATH.elf PATH.uf2 manifest.json --result checked.json
+```
+
+The [utility gate](../../crates/dashboard-tools/src/probe.rs) verifies the
+linked tool marker, two 153,600-byte framebuffers, 32 KiB render stack,
+named task polls, aggregate frame bounds, reviewed flash helpers and the
+capture reservation. It checks every physical payload, erase and verification
+range and UF2 page below `0x101E6000`. Use the exact `--expected-tool` in CI,
+including `ngm-identity` or `ngm-collector` for their binaries. An ELF layout
+report allows a zero source marker for developer builds and explicitly
+records `source_bound=false` and `uf2_checked=false`.
+
+The complete check binds the linked marker to a newly read source inventory,
+compares the ELF and UF2 to the manifest and rechecks every converted page.
+A different working tree, changed line endings, conflicting marker or stale file
+is grounds to rebuild. Never copy a receipt between attempts. Software checks
+cannot establish RF behavior, physical stack usage or device identity.
+
 ## Processes and diagnostics
 
 ```text

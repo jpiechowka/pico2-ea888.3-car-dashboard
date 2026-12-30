@@ -16,9 +16,13 @@ extern crate alloc;
 #[cfg(test)]
 #[path = "../../dashboard-config/tests/support/checks.rs"]
 pub mod checks;
+pub mod evidence;
+pub mod files;
+pub mod frames;
 pub mod gallery;
 pub mod image;
 pub mod log;
+pub mod probe;
 
 use alloc::collections::BTreeMap;
 use core::array::from_fn;
@@ -57,8 +61,9 @@ fn version() -> Result<(), String> {
 }
 
 /// Static usage keeps user input, paths and flags out of error labels.
-const USAGE: &str = "usage: dashboard-tools --version | gallery startup|probe|widgets SOURCE DEST | image ELF \
-                     [OPTIONS] | provenance (hal|radio) VENDOR_ROOT | exec [OPTIONS] -- PROGRAM ARGS...";
+const USAGE: &str = "usage: dashboard-tools --version | gallery startup|probe|widgets SOURCE DEST | probe-image ELF \
+                     INPUTS --result FILE | image ELF [OPTIONS] | provenance (hal|radio) VENDOR_ROOT | exec [OPTIONS] \
+                     -- PROGRAM ARGS...";
 
 /// Return a bounded provenance report for the single vendor tree specified by `args`.
 ///
@@ -91,6 +96,7 @@ fn run(
     match command {
         "gallery" => gallery::run(args)?,
         "image" => image::run(args)?,
+        "probe-image" => probe::run(args)?,
         "--version" if args.is_empty() => version()?,
         "--help" if args.is_empty() => output(USAGE.as_bytes())?,
         "provenance" => provenance(args)?,
@@ -117,6 +123,7 @@ fn main() -> ExitCode {
     let tool = match command.as_deref().and_then(OsStr::to_str) {
         Some("gallery") => "gallery",
         Some("image") => "image",
+        Some("probe-image") => "probe-image",
         Some("exec") => "exec",
         Some("provenance") => "provenance",
         Some("--version") => "--version",
