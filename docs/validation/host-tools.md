@@ -1,0 +1,82 @@
+# Native dashboard tools
+
+Use the repository root with its pinned Rust toolchain. The [command](../../crates/dashboard-tools/src/main.rs)
+and [process supervisor](../../crates/dashboard-runner/src/lib.rs) are host-only.
+Never invoke a device runner to inspect an image. The commands below work
+with local files or the compiler and require no Pico.
+
+## Gallery generation
+
+| Command after `cargo run --locked -p dashboard-tools --` | Inputs and outputs |
+| --- | --- |
+| [`gallery startup SOURCE DEST`](../configurator/startup-gallery.md#reproduce-the-captures) | Ten themes × two orientations. Reopen each PNG and [GIF](https://www.w3.org/Graphics/GIF/spec-gif89a.txt), verify every 50 ms interval, publish the manifest last. |
+| [`gallery widgets SOURCE DEST`](../configurator/gallery.md#reproduce-the-widget-gallery) | Check coverage, admitted placements and the native crops against 48 full frames. |
+| [`gallery probe SOURCE DEST`](../vehicle/ble-probe.md#reproduce-the-gallery) | Convert the curated probe and NGM scenes. Preserve the two identity aliases. |
+
+Use fresh output directories for review. A failed conversion before publication
+leaves earlier files untouched. An interrupted group of final replacements can
+leave a mixture of generations. Regenerate and verify the whole set together.
+
+## Program bytes
+
+```text
+cargo run --locked -p dashboard-tools -- image PATH.elf --uf2 PATH.uf2 --flash-lockout
+cargo run --locked -p dashboard-tools -- image PATH.elf --config dashboard.eav --profile startup.easp --asset startup.easa
+cargo run --locked -p dashboard-tools -- image --test-flash-lockout PATH.elf
+```
+
+[Image inspection](../../crates/dashboard-tools/src/image.rs) takes a bounded
+little-endian executable ARM ELF32. Inspect the physical load ranges and boot
+metadata first. Use `--uf2` to check the pinned converter's canonical family,
+page addresses, order, bytes and padding. Use `--flash-lockout` for additional
+RAM layout, [reviewed helper bodies and IRQ vector](../hardware/flash-persistence.md)
+checks. Supply the profile and asset together, including an empty asset file
+for procedural startup. [Match the exact sections](../configurator/building.md#reproducible-powershell-workflow)
+to their accepted inputs. The lockout mutation command changes only in-memory
+copies. A passing subset cannot authorize a flash or replace the [complete
+image checks](../performance/memory-layout.md).
+
+## Processes and diagnostics
+
+```text
+cargo run --locked -p dashboard-tools -- provenance radio firmware/vendor
+cargo run --locked -p dashboard-tools -- provenance hal firmware/vendor
+cargo run --locked -p dashboard-tools -- exec --timeout 20 --json -- rustc --version
+```
+
+The optional argument after the HAL vendor directory is the original crate
+archive. The [provenance library](../../crates/dashboard-provenance/src/lib.rs)
+compares bytes without extracting or running archive members.
+
+Use `exec` only with trusted commands. It executes the supplied program.
+Use `--cwd DIR`, `--timeout SECONDS`, `--stdout-limit BYTES` and
+`--stderr-limit BYTES` before `--`. The defaults are 120 seconds and 8 MiB
+per output stream. `--json` delays UTF-8 stdout publication until a successful
+child exit and cleanup. The caller must parse any expected JSON. Child failure,
+unreadable output, quota exhaustion, cancellation and timeout are errors.
+The Windows runner uses a [Job Object](https://learn.microsoft.com/en-us/windows/desktop/ProcThread/job-objects)
+at creation. Unix supervision covers the new process group. A descendant that
+deliberately leaves it is outside this guarantee.
+
+The CLI reports phase, level, PID, elapsed milliseconds and bounded details to
+stderr. Terminal events use colour unless `NO_COLOR` is set or `TERM=dumb`.
+Redirected events use JSON Lines. A forwarded child can also write diagnostics,
+so only parse stdout as the requested command's result. Check exit status before
+consuming any file or stream. An I/O error after publication does not roll back
+an earlier completed rename.
+
+## Verification
+
+Run the two native packages together on Windows and Linux.
+
+```text
+cargo test --locked -p dashboard-runner -p dashboard-tools
+cargo clippy --locked -p dashboard-runner -p dashboard-tools --all-targets -- -D warnings
+cargo test --locked --release -p dashboard-tools gallery
+```
+
+The two new targets inherit the root [workspace lints](../../Cargo.toml).
+Compared with `cc5ffeb6`, the plan retains every previous invocation and adds
+34 host checks. Sixty existing workspace invocations gain expected outputs.
+The current plan has 49,550 commands. Only release verification executes the
+entire plan. See [policy](../../LINT_POLICY.md) and [the CI workflow](../../.github/workflows/ci.yml).

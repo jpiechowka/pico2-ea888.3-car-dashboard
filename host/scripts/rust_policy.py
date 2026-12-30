@@ -24,11 +24,11 @@ COMMAND = "python host/scripts/verify_rust.py"
 MIGRATION_BASE = "c1a546d5de90587d35e45785bd261b241568a4eb"
 # Bootstrap anchors, independently compared with the trusted revision thereafter.
 RULES_HASH = "1c21c0ae79f4344eeacc7755cea5f521b9e493cb76365bdb01890fb5b19b7da2"
-REGISTRY_HASH = "b85924f0beab2a58f0da4731477a359be8249e16d228680655cd1eaebadab268"
-TARGET_HASH = "f189395f4ccc856a174f20d139564a9a12c7170ce733602f2dd96c1ec094298b"
+REGISTRY_HASH = "4ce33324615ec1fbbc57e6edc354b8e0a9879af9886a513bb28a919b4cbfb94a"
+TARGET_HASH = "c07dc6b110ce6c886d711ac1075c7ffe2c026f5f88d74f279e7f84726f4c4aa7"
 # Cargo metadata omits custom harness selection and profile overrides.
 # Bind those inputs independently of the resolved target/feature graph.
-MANIFEST_HASH = "711b99424f49e322f6f30c22c26c7a936c485cb055885175c45852a2c1b77d22"
+MANIFEST_HASH = "12edc880d61e267d1ac84b2eaa5a07863b43ee12ce3c430b80c7a66acbe040e0"
 FROZEN = {
     "firmware/.cargo/config.toml": "4ea8a4f4f9287a94768e00d1d0da58d329322bf3741acaa9660c773d0dedf776",
     "rustfmt.toml": "9ac522f266c714dc5d2d8a1b8f977fe6b46c4d4ace8bc5ef50853fe58bc72df7",

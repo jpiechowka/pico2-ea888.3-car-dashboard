@@ -27,15 +27,13 @@ the recovery hint but does not simulate button handling.
 
 ## Reproduce the captures
 
-Run from the repository root with the pinned Rust toolchain and Python with
-the [hash-locked Pillow version](../../python-quality-requirements.txt) used in
-the current [capture manifest](../images/gallery/startup/capture.json). The
-December refresh reproduced all 40 PNG and GIF files byte for byte and updated
-the recorded source hashes after the renderer moved to `boot_sequence/scene.rs`.
+Run both commands from the repository root with the pinned Rust toolchain.
+Use a fresh input directory so stale frames cannot fill gaps in a new run.
+The second command stages and verifies the gallery under `target/` for review.
 
 ```text
 cargo run --locked --release --manifest-path host/Cargo.toml --example startup_gallery -- target/startup-gallery --animation
-python host/scripts/export_startup_gallery.py target/startup-gallery docs/images/gallery/startup
+cargo run --locked -p dashboard-tools -- gallery startup target/startup-gallery target/startup-gallery-export
 ```
 
 The [native exporter](../../host/examples/startup_gallery.rs) calls
@@ -47,18 +45,25 @@ times are splash elapsed time, excluding the preceding status screen. Its status
 facts are Demo, configuration valid, saved preferences loaded and eight configured
 sources; they are synthetic inputs.
 
-The [packaging script](../../host/scripts/export_startup_gallery.py) writes one PNG
-and one looping GIF per theme and geometry. It uses the renderer's exact RGB565
-channel expansion through `Color::rgb888()`, with no resizing or interpolation.
-The GIF palette retains every source colour and packaging fails if more than 256
-colours would require quantization. It decodes each exported PNG and GIF to check
-exact RGB pixels, all 40 samples and the complete 2,000 ms timeline. Identical
-successive GIF samples may be combined into one longer frame.
+The [Rust packager](../../crates/dashboard-tools/src/gallery/startup.rs) requires
+all ten themes in both orientations. It checks that each 1,200 ms still matches
+the corresponding animation sample. The native exporter expands RGB565 through
+`Color::rgb888()`. The packager preserves those pixels without resizing and rejects
+an animation with more than 256 distinct colours. It decodes each PNG and looping
+GIF to check every RGB value and all 40 intervals across 2,000 ms. Identical
+successive samples share one longer GIF frame.
 
-The committed [capture manifest](../images/gallery/startup/capture.json) records
-Pillow version, sampling/timing, renderer/profile/exporter source SHA256 values
-(normalized to LF line endings),
-and SHA256 values for all 20 PNGs and 20 GIFs. It identifies these captures without
-relying on a historical source commit. Regenerate captures and the manifest
-together after drawing changes. The exporter's separate `timings.csv` contains
-host timing samples only; it does not establish RP2350 cost or physical FPS.
+The [capture manifest](../images/gallery/startup/capture.json) records the Rust
+tool version, pinned encoder dependencies, timings, LF-normalized SHA-256 hashes
+of the three source files and SHA-256 hashes of all 20 PNGs and 20 GIFs.
+The Rust encoders produce different compressed bytes from the earlier exports.
+Decoded RGB values, sample timing and looping are the comparison criteria.
+Generate the PPMs and package them from the same checkout. The source hashes
+identify the files present during packaging and cannot establish the origin of
+an old PPM directory. The separate `timings.csv` measures host rendering only.
+
+To refresh the published gallery, rerun the second command with
+`docs/images/gallery/startup` as its final argument. The tool rereads every staged
+file before replacing any image. Replacements are per file, with `capture.json`
+last. If publication is interrupted, rerun the complete export and review the
+images and manifest together.

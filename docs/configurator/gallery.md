@@ -285,12 +285,14 @@ faults, invalid edits, reload and export/reimport.
 
 ### Reproduce the widget gallery
 
-Run the [host example](../../host/examples/widget_gallery.rs) from `host/`
-with the pinned compiler. Choose a fresh output directory to keep previous
-evidence. The example replaces matching files.
+Run the [host example](../../host/examples/widget_gallery.rs) and
+[Rust packager](../../crates/dashboard-tools/src/gallery/widgets.rs) from the
+repository root with the pinned compiler. Choose fresh output directories to
+keep previous evidence. Both commands replace matching files.
 
 ```text
-cargo run --locked --example widget_gallery -- target/widget-gallery
+cargo run --locked --manifest-path host/Cargo.toml --example widget_gallery -- target/widget-gallery
+cargo run --locked -p dashboard-tools -- gallery widgets target/widget-gallery target/widget-gallery-png
 ```
 
 1. Check `coverage.tsv` for the expected 48 cases. There are eight channel
@@ -302,10 +304,16 @@ cargo run --locked --example widget_gallery -- target/widget-gallery
    50 ms from 0 through 118,000 ms. Ignition uses 50 ms steps from 116,000
    through 118,000 ms. Its warning cases use the default dwell and shared
    warning pager. FPS is hidden throughout.
-3. Compare `<stem>.ppm` and `full/<stem>.ppm` against the corresponding
-   [scalar PNGs](../images/gallery/widgets/) or [ignition PNGs](../images/gallery/ignition/).
-   Check dimensions and decoded RGB values without resizing. File hashes
-   differ between PPM and PNG.
+3. Review `target/widget-gallery-png/widgets` and `target/widget-gallery-png/ignition`.
+   Each contains the native crops and a `full/` directory. The packager checks
+   the 48-row inventory, verifies each crop rectangle against its admitted
+   configuration and compares the crop to the full-frame pixels. It decodes
+   every staged PNG to confirm the original geometry and RGB values.
+4. Compare decoded pixels with the [scalar](../images/gallery/widgets/) and
+   [ignition](../images/gallery/ignition/) PNGs. Encoded file hashes can differ
+   between encoders. Using `docs/images/gallery` as the final argument replaces
+   the 96 native PNGs after verification. Review any affected capture records
+   separately. This command leaves browser screenshots and their manifests alone.
 
 At `5c1c4caf`, a locked offline run matched **all 48 crops and 48 full
 frames** pixel for pixel. This check covers the native stills above. Browser

@@ -128,7 +128,9 @@
     "crates/dashboard-core/Cargo.toml",
     "crates/dashboard-helper-protocol/Cargo.toml",
     "crates/dashboard-provenance/Cargo.toml",
+    "crates/dashboard-runner/Cargo.toml",
     "crates/dashboard-startup-tools/Cargo.toml",
+    "crates/dashboard-tools/Cargo.toml",
     "firmware/ble-probe/Cargo.toml",
     "firmware/pico2/Cargo.toml",
     "host/Cargo.toml",
@@ -617,6 +619,10 @@
       "clippy::print_stdout",
       "unsafe_code"
     ],
+    "crates/dashboard-runner/src/lib.rs": [
+      "clippy::print_stderr",
+      "clippy::print_stdout"
+    ],
     "crates/dashboard-startup-tools/src/lib.rs": [
       "clippy::print_stderr",
       "clippy::print_stdout",
@@ -636,6 +642,9 @@
     "crates/dashboard-startup-tools/tests/gif_lzw.rs": [
       "clippy::print_stderr",
       "clippy::print_stdout",
+      "unsafe_code"
+    ],
+    "crates/dashboard-tools/src/main.rs": [
       "unsafe_code"
     ],
     "firmware/ble-probe/build.rs": [

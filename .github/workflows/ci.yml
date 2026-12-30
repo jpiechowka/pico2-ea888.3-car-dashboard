@@ -186,12 +186,31 @@ jobs:
           python firmware/scripts/test_image_fixture.py
           python host/scripts/test_benchmark_capture.py
           python host/scripts/test_selected_comparison.py
-          python host/scripts/test_startup_gallery.py
           python -O firmware/scripts/test_cargo_diagnostics.py
           python -O firmware/scripts/test_image_fixture.py
           python -O host/scripts/test_benchmark_capture.py
           python -O host/scripts/test_selected_comparison.py
-          python -O host/scripts/test_startup_gallery.py
+
+  host-tools:
+    name: Dashboard host tools (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-12-27
+          components: clippy
+      - uses: Swatinem/rust-cache@v2.9.3
+      - name: Native process, artifact and gallery contracts
+        run: cargo test --locked -p dashboard-tools -p dashboard-runner
+      - name: Strict host tool checks
+        run: cargo clippy --locked -p dashboard-tools -p dashboard-runner --all-targets -- -D warnings
+      - name: Optimized gallery regressions
+        run: cargo test --release --locked -p dashboard-tools gallery
 
   fmt:
     name: Format

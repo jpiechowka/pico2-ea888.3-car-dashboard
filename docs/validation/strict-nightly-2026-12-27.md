@@ -24,8 +24,8 @@ for the current scope and remaining failures.
    842 Clippy, 14 rustdoc and 16 native Cargo entries, including one internal
    Cargo test rule. The initial freeze left the lockfiles unchanged. Later
    sections document the reviewed dependency changes.
-3. `python host/scripts/rust_matrix.py plan` enumerates 49,516 commands
-   over 240 Cargo targets. The separate ARMv6-M ABI fixture has its own check.
+3. `python host/scripts/rust_matrix.py plan` enumerates 49,550 commands
+   over 242 Cargo targets after the [host tool additions](host-tools.md). The separate ARMv6-M ABI fixture has its own check.
    Inspect `plan.json` for exact target, feature, profile and working
    directory. The five graphs have separate output pools. The firmware
    uses `thumbv8m.main-none-eabihf` with `-C target-cpu=cortex-m33`.
@@ -34,7 +34,7 @@ for the current scope and remaining failures.
    probe receipts, `prerequisites/results.jsonl`, compressed diagnostics
    and raw streams under a fresh `target/rust-verification-*`. A compiler
    failure can hide errors in consumers. Any failed prerequisite leaves
-   49,485 other jobs unverified. Shards and individual commands help diagnose
+   49,514 other jobs unverified. Shards and individual commands help diagnose
    failures but cannot establish full acceptance.
 5. The CI job compares the critical guard sources with the preceding revision
    before executing Python, with the original migration parent as bootstrap.

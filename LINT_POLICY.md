@@ -110,7 +110,7 @@ workspace, target, profile and feature set. Inspect `plan.json` before using
 `--only` or `--shard I/N` to reproduce a failure. A partial selection always
 remains partial. Use isolated output for same-named targets and inspect
 both the command result and actual emitted artifacts. Build scripts execute
-on the host. The five first-party inputs contain 240 Cargo targets. The
+on the host. The five first-party inputs contain 242 Cargo targets. The
 retained RP2040 ABI object is an additional compile/link-only fixture.
 [Existing CI](.github/workflows/ci.yml) retains separate vendor, Miri,
 browser, performance smoke and physical-image admission checks. Never run

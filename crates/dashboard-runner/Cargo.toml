@@ -1,0 +1,23 @@
+[package]
+name = "dashboard-runner"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/jpiechowka/pico2-ea888.3-car-dashboard"
+keywords = ["subprocess", "build", "supervision"]
+categories = ["development-tools"]
+description = "Bounded supervision of host build tools and their descendants"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.101.0", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Pipes", "Win32_System_SystemInformation", "Wdk_System_SystemServices"] }
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "=0.32.0", features = ["process", "signal", "fs", "poll"] }
+
+[dependencies]
+ctrlc = { version = "=3.5.4", features = ["termination"] }
+unicode-general-category = "=1.1.0"
+tempfile = "=3.27.0"
+
+[lints]
+workspace = true

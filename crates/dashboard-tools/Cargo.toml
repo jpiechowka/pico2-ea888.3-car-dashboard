@@ -1,0 +1,25 @@
+[package]
+name = "dashboard-tools"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/jpiechowka/pico2-ea888.3-car-dashboard"
+keywords = ["dashboard", "validation", "firmware"]
+categories = ["development-tools", "command-line-utilities"]
+description = "Host commands for dashboard evidence, builds and artifact checks"
+
+[dependencies]
+dashboard-runner = { path = "../dashboard-runner" }
+dashboard-config = { path = "../dashboard-config" }
+dashboard-provenance = { path = "../dashboard-provenance" }
+dashboard-config-tools = { path = "../dashboard-config-tools" }
+
+gif = "=0.14.2"
+png = { version = "=0.18.1", git = "https://github.com/image-rs/image-png", rev = "b2f10c6a7e3127d4aaf231f3eae731a33e6eb0bc" }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+sha2 = "=0.11.3"
+tempfile = "=3.27.0"
+
+[lints]
+workspace = true

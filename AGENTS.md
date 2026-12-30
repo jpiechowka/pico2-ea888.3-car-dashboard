@@ -93,6 +93,8 @@ Keep the existing `pico2` package, path and command identifiers compatible. Use 
 | `firmware/vendor/` | Reviewed HAL/radio/BLE source, radio binaries and provenance |
 | `configurator/` | Leptos Rust/Wasm editor, browser storage and shared preview |
 | `studio-helper/` | Windows prerequisites, local builds, devices and explicit flashing |
+| `crates/dashboard-tools/` | Offline CLI, gallery packaging and physical image checks. See [host tools](docs/validation/host-tools.md). |
+| `crates/dashboard-runner/` | Supervised native child processes, termination and output quotas |
 | `host/` | Shared-code tests, replay/pixel checks and Criterion workloads |
 
 - Share behavior across Studio preview/simulator, demo firmware and vehicle
@@ -108,6 +110,16 @@ Keep the existing `pico2` package, path and command identifiers compatible. Use 
   and locked dependencies, and link primary specifications where useful. Check
   source coverage plus rendered rustdoc/links in affected feature/target contexts;
   neither documentation presence nor a successful render proves semantic accuracy.
+- **Use Rust for new work. Avoid Python.** This includes first-party build
+  and verification tools, scripts, generators, automation, test fixtures,
+  benchmarks, gallery exporters and one-off repository utilities. Prefer
+  extending an existing Rust crate or command under the full lint policy.
+  Keep shell entry points thin. Do not add a Python dependency, a Python
+  wrapper around Rust, or embedded Python in another file. Keep retained
+  experimental research isolated from normal build, flash and validation
+  paths. Maintain existing Python checks until all their consumers migrate.
+  Preserve upstream files and historical evidence. Ask the owner before
+  making a new exception.
 - Application code is Rust; generated Wasm browser glue is allowed. Do not add a
   second handwritten JavaScript implementation of application behavior.
 - Preserve features during refactoring and optimization. Version bounded formats

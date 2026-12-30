@@ -660,32 +660,29 @@ saved page retains the capture's observations.
 
 ### Reproduce the gallery
 
-Regenerate the lossless RGB captures from `host/`.
+Run both commands from the repository root. Start with a fresh PPM directory.
 
 ```text
-cargo run --locked --example ble_probe_gallery -- target/ble-probe-gallery
+cargo run --locked --manifest-path host/Cargo.toml --example ble_probe_gallery -- target/ble-probe-gallery
+cargo run --locked -p dashboard-tools -- gallery probe target/ble-probe-gallery target/ble-probe-png
 ```
 
-The generator writes 229 synthetic PPM scenes, including the identity and
-legacy boundary cases. The gallery publishes a subset, with two
-[identity pages](ngm-identity.md#synthetic-renderer-gallery) under shorter
-names. To refresh only the existing PNGs, use Python with Pillow installed
-from the same `host/` directory:
+The generator writes 229 synthetic PPM scenes, including identity and legacy
+boundary cases. The [Rust packager](../../crates/dashboard-tools/src/gallery.rs)
+uses the existing `*-synthetic.png` names in `docs/images/ble-probe/` to select
+the 66 published scenes. It checks each decoded PNG against the original
+320×240 RGB frame. Two [identity pages](ngm-identity.md#synthetic-renderer-gallery)
+use shorter public names.
 
-```python
-from pathlib import Path
-from PIL import Image
+| Published file | Renderer input |
+| --- | --- |
+| `ngm-identity-success-synthetic.png` | `ngm-success-live-05-synthetic.ppm` |
+| `ngm-identity-failure-synthetic.png` | `ngm-refused-live-01-synthetic.ppm` |
 
-gallery = Path("target/ble-probe-gallery")
-aliases = {
-    "ngm-identity-success-synthetic": "ngm-success-live-05-synthetic",
-    "ngm-identity-failure-synthetic": "ngm-refused-live-01-synthetic",
-}
-for target in Path("../docs/images/ble-probe").glob("*-synthetic.png"):
-    stem = aliases.get(target.stem, target.stem)
-    with Image.open(gallery / f"{stem}.ppm") as picture:
-        picture.save(target)
-```
+Review the PNGs in `target/ble-probe-png`. To refresh the published subset,
+rerun the second command with `docs/images/ble-probe` as its final argument.
+All scenes are verified before the first replacement. A publication error
+can leave a partial update, so rerun the command after resolving the error.
 
 ## Implementation and verification
 

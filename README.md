@@ -234,6 +234,12 @@ off the dongle. Unplug it for long parking.
 
 ## Widget gallery
 
+[Regenerate the widget gallery](docs/configurator/gallery.md#reproduce-the-widget-gallery),
+[startup animations](docs/configurator/startup-gallery.md) or
+[BLE utility screenshots](docs/vehicle/ble-probe.md#reproduce-the-gallery) with
+Rust. Use the [host tool guide](docs/validation/host-tools.md) to check local
+images and interpret the structured logs.
+
 These are native shared-renderer crops with synthetic inputs, not live readings
 or recommended DNUC thresholds. Click a crop for the full frame in its native orientation. Each
 scalar example below uses a 2×1 numeric/history widget. The renderer and reproducible
@@ -640,7 +646,7 @@ remaining hardware checks from software results.
 `master` and pull requests run the quick policy checks alongside native,
 Wasm, browser, Python, driver and firmware jobs. Independent jobs start
 in parallel as runner capacity permits. A [published release](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#release)
-or manual [CI dispatch](.github/workflows/ci.yml) adds the full 49,516-step
+or manual [CI dispatch](.github/workflows/ci.yml) adds the full 49,550-step
 plan. Run it manually on the intended revision for a pre-publication decision.
 The automatic release event fires after publication.
 

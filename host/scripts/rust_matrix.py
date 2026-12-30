@@ -116,6 +116,8 @@ ROOT_SUITES = {
         "startup": 13,
     },
     "dashboard-helper-protocol": {"lib": 0, "diagnostics": 3, "setup": 12, "wire": 10},
+    "dashboard-runner": {"lib": 16},
+    "dashboard-tools": {"main": 21},
     "dashboard-provenance": {"lib": 4, "main": 0, "cli": 1, "verification": 13},
     "dashboard-startup-tools": {"lib": 1, "conversion": 26, "generated_formats": 1, "gif_lzw": 1},
 }
