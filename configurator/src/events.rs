@@ -466,7 +466,7 @@ impl fmt::Debug for EventInput<'_> {
     /// Return the first formatting error from `f`.
     ///
     /// A warning reports its elapsed time without its subject or message. See
-    /// [`event_metadata_omits_private_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
+    /// [`event_metadata_omits_private_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/state_contracts.rs).
     #[inline]
     fn fmt(
         &self,
@@ -766,7 +766,7 @@ pub trait EventSink {
 /// Returns the longest valid UTF-8 prefix of `text` within `capacity` bytes and whether any suffix was omitted.
 ///
 /// A short Debug message fits intact during a burst, so the rate summary can still be found by code.
-/// See [`rate_window_keeps_suppressed_records`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/events.rs).
+/// See [`rate_window_keeps_suppressed_records`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/events.rs).
 const fn bounded(
     text: &str,
     capacity: usize,
@@ -830,7 +830,7 @@ impl fmt::Debug for EventFilter {
     /// Return the first formatting error from `f`.
     ///
     /// An empty filter finds the warning and a text filter reports only its query size. See
-    /// [`event_metadata_omits_private_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
+    /// [`event_metadata_omits_private_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/state_contracts.rs).
     #[inline]
     fn fmt(
         &self,
@@ -849,7 +849,7 @@ impl Default for EventFilter {
     /// Returns an unrestricted filter over all retained records.
     ///
     /// An empty filter finds the warning and a text filter reports only its query size. See
-    /// [`event_metadata_omits_private_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
+    /// [`event_metadata_omits_private_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/state_contracts.rs).
     #[inline]
     fn default() -> Self { Self::new("") }
 }
@@ -1049,7 +1049,7 @@ impl EventFilter {
     /// Returns whether `event` satisfies severity, category and case-insensitive text predicates.
     ///
     /// An uppercase query selects only the rate summary during a debug burst.
-    /// See [`rate_window_keeps_suppressed_records`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/events.rs).
+    /// See [`rate_window_keeps_suppressed_records`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/events.rs).
     fn matches(
         &self,
         event: &Event,
@@ -1132,7 +1132,7 @@ impl fmt::Debug for EventSnapshot {
     /// Return the first formatting error from `f`.
     ///
     /// The snapshot shows one retained message without printing its text. See
-    /// [`event_metadata_omits_private_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
+    /// [`event_metadata_omits_private_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/state_contracts.rs).
     #[inline]
     fn fmt(
         &self,
@@ -1427,7 +1427,7 @@ impl JsonlWriter {
     /// Returns an empty writer with capacity reserved for the entire bounded export.
     ///
     /// A fresh writer accepts exactly two MiB before rejecting a newline.
-    /// See [`jsonl_writer_checks_exact_two_mib_boundary_before_appending`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/events.rs).
+    /// See [`jsonl_writer_checks_exact_two_mib_boundary_before_appending`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/events.rs).
     fn new() -> Self {
         Self {
             bytes: Vec::with_capacity(JSONL_CAPACITY),
@@ -1440,7 +1440,7 @@ impl Write for JsonlWriter {
     /// chunk.
     ///
     /// Flushing preserves the full two MiB prefix even after an excess newline was refused. See
-    /// [`jsonl_writer_checks_exact_two_mib_boundary_before_appending`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/events.rs).
+    /// [`jsonl_writer_checks_exact_two_mib_boundary_before_appending`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/events.rs).
     fn write(
         &mut self,
         buf: &[u8],
@@ -1456,7 +1456,7 @@ impl Write for JsonlWriter {
     /// Returns success; all writes already reside in memory and require no flush operation.
     ///
     /// Flushing preserves the full two MiB prefix even after an excess newline was refused. See
-    /// [`jsonl_writer_checks_exact_two_mib_boundary_before_appending`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/events.rs).
+    /// [`jsonl_writer_checks_exact_two_mib_boundary_before_appending`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/events.rs).
     fn flush(&mut self) -> io::Result<()> { Ok(()) }
 }
 
@@ -1511,7 +1511,7 @@ impl fmt::Debug for EventStore {
     /// Return the first formatting error from `f`.
     ///
     /// A fresh store assigns a retrievable sequence to the first warning. See
-    /// [`event_metadata_omits_private_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
+    /// [`event_metadata_omits_private_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/state_contracts.rs).
     #[inline]
     fn fmt(
         &self,
@@ -1529,7 +1529,7 @@ impl Default for EventStore {
     /// Returns an empty store issuing from sequence one, with debug console opt-in disabled.
     ///
     /// A fresh store assigns a retrievable sequence to the first warning. See
-    /// [`event_metadata_omits_private_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
+    /// [`event_metadata_omits_private_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/state_contracts.rs).
     #[inline]
     fn default() -> Self {
         Self {
@@ -1814,7 +1814,7 @@ impl EventStore {
     /// An exhausted sequence cannot accept a new record.
     ///
     /// The final sequence is admitted exactly once, including across clear.
-    /// See [`event_final_sequence_stops_all_admission_and_survives_clear`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/events.rs).
+    /// See [`event_final_sequence_stops_all_admission_and_survives_clear`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/events.rs).
     fn insert(
         &mut self,
         mut event: Event,
@@ -1840,7 +1840,7 @@ impl EventStore {
     /// Missing identities do nothing; exactness flags propagate independently for event and lifetime counts.
     ///
     /// An exact duplicate saturates a full count and retains its sequence.
-    /// See [`event_counts_flag_actual_overflow_instead_of_claiming_exactness`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/events.rs).
+    /// See [`event_counts_flag_actual_overflow_instead_of_claiming_exactness`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/events.rs).
     fn repeat(
         &mut self,
         seq: EventSeq,
@@ -1858,7 +1858,7 @@ impl EventStore {
     /// Allocation failure at sequence exhaustion is ignored; summary never re-enters console policy.
     ///
     /// Two blocked emissions update a single retained summary.
-    /// See [`rate_window_keeps_suppressed_records`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/events.rs).
+    /// See [`rate_window_keeps_suppressed_records`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/events.rs).
     fn suppression_summary(
         &mut self,
         wall_clock_ms: Option<i64>,
@@ -1897,7 +1897,7 @@ impl EventSink for EventStore {
     /// Invalid codes/exhausted identity return errors before mutation; no browser I/O occurs here.
     ///
     /// A fresh store assigns a retrievable sequence to the first warning. See
-    /// [`event_metadata_omits_private_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
+    /// [`event_metadata_omits_private_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/state_contracts.rs).
     #[inline]
     fn record(
         &mut self,
@@ -2001,7 +2001,7 @@ mod tests {
     /// Returns one stable coalescible editor error at monotonic millisecond one.
     ///
     /// The editor failure receives the last sequence and no subsequent admission.
-    /// See [`event_final_sequence_stops_all_admission_and_survives_clear`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/events.rs).
+    /// See [`event_final_sequence_stops_all_admission_and_survives_clear`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/events.rs).
     fn error() -> EventInput<'static> {
         EventInput {
             category: Category::Editor,

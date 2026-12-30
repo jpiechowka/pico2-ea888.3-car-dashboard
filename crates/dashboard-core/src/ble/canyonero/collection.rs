@@ -646,7 +646,7 @@ impl Default for Session {
     /// Returns an idle owner with no admitted request or hardware resource.
     ///
     /// After a fresh start the default owner rejects an early envelope.
-    /// See [`queued_data_omitted_from_debug`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/canyonero/collection.rs).
+    /// See [`queued_data_omitted_from_debug`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/canyonero/collection.rs).
     #[inline]
     fn default() -> Self { Self::new() }
 }
@@ -1561,7 +1561,7 @@ impl Session {
     /// Fails without a permit when the command requires a fresh adapter handle that is absent.
     ///
     /// The first permit is exactly 1F 12 00 00 and cannot be taken twice.
-    /// See [`explicit_start_only_grants_fixed_voltage_query`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/canyonero/collection.rs).
+    /// See [`explicit_start_only_grants_fixed_voltage_query`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/canyonero/collection.rs).
     fn encode(
         &mut self,
         token: Token,
@@ -1626,7 +1626,7 @@ impl Session {
     /// Rejects foreign traffic, bad segmentation, a fourth pending response and malformed or uncorrelated payloads.
     ///
     /// Only the exact default-session echo 62 F1 86 01 grants the F19E follow-up.
-    /// See [`default_session_reply_gates_next_literal_read`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/canyonero/collection.rs).
+    /// See [`default_session_reply_gates_next_literal_read`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/canyonero/collection.rs).
     fn receive_can(
         &mut self,
         id: ReadId,
@@ -1747,7 +1747,7 @@ impl Session {
     /// Reports a stale epoch or first fault. Clock reversal and deadline expiry terminate active work.
     ///
     /// An expired send cannot grant receive authority.
-    /// See [`writer_completion_cannot_restore_expired_or_consumed_authority`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/canyonero/collection.rs).
+    /// See [`writer_completion_cannot_restore_expired_or_consumed_authority`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/canyonero/collection.rs).
     #[inline(never)]
     fn check(
         &mut self,
@@ -1785,7 +1785,7 @@ impl Session {
     /// Always returns the first failure, including when a later error is supplied.
     ///
     /// Queued input before the permit permanently latches a frame error.
-    /// See [`queued_receive_before_a_ready_permit_is_terminal_and_retained`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/canyonero/collection.rs).
+    /// See [`queued_receive_before_a_ready_permit_is_terminal_and_retained`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/canyonero/collection.rs).
     fn fail<T>(
         &mut self,
         error: Error,
@@ -1805,7 +1805,7 @@ impl fmt::Debug for Session {
     /// Returns any error writing this summary to `f`.
     ///
     /// A framing fault sets the summary flag without printing the retained bytes.
-    /// See [`queued_data_omitted_from_debug`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/canyonero/collection.rs).
+    /// See [`queued_data_omitted_from_debug`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/canyonero/collection.rs).
     #[inline]
     fn fmt(
         &self,

@@ -258,7 +258,7 @@ pub fn log_transition<M>(
 /// Returns a bounded ASCII code preserving the exact session/parser category of `error`.
 ///
 /// The sequence error remains distinguishable at the maximum epoch. See
-/// [`parser_sequence_retains_epoch_in_fault_slot`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/transport.rs).
+/// [`parser_sequence_retains_epoch_in_fault_slot`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/transport.rs).
 const fn protocol_code(error: session::Error) -> &'static str {
     use session::Error;
 

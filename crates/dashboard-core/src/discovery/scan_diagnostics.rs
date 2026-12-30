@@ -120,7 +120,7 @@ impl Default for ScanDiagnostics {
     /// Returns zero counters with no retained failure.
     ///
     /// Fresh counters accept a size error and then a value error in
-    /// [`errors_retain_their_kind_and_latest_batch_context`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/scan_diagnostics.rs).
+    /// [`errors_retain_their_kind_and_latest_batch_context`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/scan_diagnostics.rs).
     #[inline]
     fn default() -> Self { Self::new() }
 }

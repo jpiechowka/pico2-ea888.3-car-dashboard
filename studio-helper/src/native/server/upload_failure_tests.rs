@@ -27,7 +27,7 @@ impl HttpBody for InterruptedBody {
 
     /// Return the initial project magic once, then an injected reset on every poll.
     /// The unused task context is never parked. The first reset aborts replacement in
-    /// [`interrupted_body_keeps_previous_upload_and_allows_explicit_retry`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/upload_failure_tests.rs).
+    /// [`interrupted_body_keeps_previous_upload_and_allows_explicit_retry`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/upload_failure_tests.rs).
     fn poll_frame(
         mut self: Pin<&mut Self>,
         _: &mut Context<'_>,

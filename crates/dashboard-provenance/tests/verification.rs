@@ -53,7 +53,7 @@ mod tests {
         /// Return a deterministic stream fault without modifying `buf`.
         ///
         /// The read after `{}` reports an error instead of EOF.
-        /// See [`manifest_reader_requires_eof_and_stops_after_the_excess_byte`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
+        /// See [`manifest_reader_requires_eof_and_stops_after_the_excess_byte`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-provenance/tests/verification.rs).
         ///
         /// # Errors
         ///
@@ -107,7 +107,7 @@ mod tests {
         /// Return a fresh process/counter-named temporary directory.
         ///
         /// Each release-field mutation starts in a fresh directory.
-        /// See [`pinned_release_and_overlay_inventory_cannot_be_changed_by_the_manifest`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
+        /// See [`pinned_release_and_overlay_inventory_cannot_be_changed_by_the_manifest`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-provenance/tests/verification.rs).
         ///
         /// # Errors
         /// Report collisions or failed creation without claiming ownership of an existing path.
@@ -125,7 +125,7 @@ mod tests {
         /// Use only fixture literals or reviewed paths.
         ///
         /// Overwriting `src/lib.rs` with CRLF preserves the extra carriage return.
-        /// See [`exact_overlay_preserves_original_additions_and_rejects_changed_missing_extra_files`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
+        /// See [`exact_overlay_preserves_original_additions_and_rejects_changed_missing_extra_files`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-provenance/tests/verification.rs).
         ///
         /// # Errors
         /// Propagate missing parents and directory or file write failures.
@@ -143,7 +143,7 @@ mod tests {
         /// Remove the owned fixture tree; cleanup failures panic rather than silently leaking evidence.
         ///
         /// Each rejected manifest releases its temporary tree at the end of the iteration.
-        /// See [`pinned_release_and_overlay_inventory_cannot_be_changed_by_the_manifest`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
+        /// See [`pinned_release_and_overlay_inventory_cannot_be_changed_by_the_manifest`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-provenance/tests/verification.rs).
         ///
         /// # Panics
         /// Cleanup failure leaves a diagnostic identifying the owned directory.
@@ -155,7 +155,7 @@ mod tests {
     /// Return lowercase SHA256 for exact fixture `bytes`, without newline normalization.
     ///
     /// The bytes `abc` give a lowercase digest beginning `ba7816bf`.
-    /// See [`sample_tree_and_archive_cover_the_same_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
+    /// See [`sample_tree_and_archive_cover_the_same_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-provenance/tests/verification.rs).
     ///
     /// # Errors
     /// Return a formatting error if rendering a digest byte fails.
@@ -169,7 +169,7 @@ mod tests {
     /// Return JSON original/modified hash maps from trusted `original`/`modified` path-byte pairs.
     ///
     /// The overlay can both replace `src/lib.rs` and add `helper.rs`.
-    /// See [`exact_overlay_preserves_original_additions_and_rejects_changed_missing_extra_files`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
+    /// See [`exact_overlay_preserves_original_additions_and_rejects_changed_missing_extra_files`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-provenance/tests/verification.rs).
     ///
     /// # Errors
     /// Reject duplicate fixture paths and propagate digest or JSON encoding failures.
@@ -309,7 +309,7 @@ mod tests {
     /// `link` substitutes zero-length symlinks to outside for every member.
     ///
     /// A duplicate `demo-1/src/a` is encoded twice so admission can reject it.
-    /// See [`archive_checks_original_not_overlay_and_rejects_duplicates_foreign_roots_links_and_bad_gzip`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
+    /// See [`archive_checks_original_not_overlay_and_rejects_duplicates_foreign_roots_links_and_bad_gzip`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-provenance/tests/verification.rs).
     ///
     /// # Errors
     /// Propagate size conversion, encoder, archive or filesystem failures.

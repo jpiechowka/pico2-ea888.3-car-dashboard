@@ -377,7 +377,7 @@ impl SmoothState {
     /// value; positive elapsed approaches without overshoot. Caller supplies finite targets.
     ///
     /// A missing sample permits a fresh snap at the same tick. See
-    /// [`same_tick_gap_and_conversion_precision`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/readouts.rs).
+    /// [`same_tick_gap_and_conversion_precision`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/readouts.rs).
     fn update(
         &mut self,
         id: u16,
@@ -595,7 +595,7 @@ impl PresentationState {
     /// per-channel source change clears affected filters, and reduced motion disables smoothing.
     ///
     /// A source change must discard the previous filtered value. See
-    /// [`identity_exhaustion_and_source_changes_cannot_reuse_filtered_value`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/presentation.rs).
+    /// [`identity_exhaustion_and_source_changes_cannot_reuse_filtered_value`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/presentation.rs).
     fn update(
         &mut self,
         config: &ValidatedConfig,
@@ -659,7 +659,7 @@ impl PresentationState {
     /// `snapshot`; callers must supply the pair just used by update.
     ///
     /// Repeated text and gauge requests reuse one prepared value. See
-    /// [`prepared_text_gauge_and_retained_keys_share_one_filter_epoch`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/presentation.rs).
+    /// [`prepared_text_gauge_and_retained_keys_share_one_filter_epoch`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/presentation.rs).
     fn readings<'epoch>(
         &'epoch self,
         config: &'epoch ValidatedConfig,

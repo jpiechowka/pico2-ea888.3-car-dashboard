@@ -104,7 +104,7 @@ impl From<Error> for EncoderError {
 /// A prefix may already have reached the device.
 ///
 /// A rejected product identity prevents all configuration writes. The host verifies the identity predicate only.
-/// See [`encoder_identity_endianness_direction_and_corruption_are_checked`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/input_bounds.rs).
+/// See [`encoder_identity_endianness_direction_and_corruption_are_checked`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/input_bounds.rs).
 async fn seesaw_write(
     i2c: &mut I2c<'_, I2C0, Async>,
     base: u8,
@@ -137,7 +137,7 @@ async fn seesaw_write(
 /// have changed device state, so the caller must not trust a failed read.
 ///
 /// Four bytes from the delta register must decode in big-endian order. The host checks the decoder only.
-/// See [`encoder_identity_endianness_direction_and_corruption_are_checked`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/input_bounds.rs).
+/// See [`encoder_identity_endianness_direction_and_corruption_are_checked`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/input_bounds.rs).
 async fn seesaw_read(
     i2c: &mut I2c<'_, I2C0, Async>,
     base: u8,

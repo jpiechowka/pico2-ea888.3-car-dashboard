@@ -30,7 +30,7 @@ impl<H> Default for FrameCallbacks<H> {
     /// Return an empty callback owner with a fresh completion gate.
     ///
     /// A fresh queue accepts its first appearance request without a completion handle. See
-    /// [`preview_defaults_isolate_invalid_drafts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
+    /// [`preview_defaults_isolate_invalid_drafts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/state_contracts.rs).
     #[inline]
     fn default() -> Self { Self::new() }
 }

@@ -279,7 +279,7 @@ impl Rx12 {
     /// Returns true after incrementing the epoch, false on exhaustion without wrapping.
     ///
     /// A fresh mode transition establishes epoch 1. See
-    /// [`finite_replay_accepts_only_available_prefixes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/offline.rs).
+    /// [`finite_replay_accepts_only_available_prefixes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/offline.rs).
     const fn advance_epoch(&mut self) -> bool {
         let Some(next) = self.epoch.checked_add(1) else {
             return false;

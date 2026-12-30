@@ -30,13 +30,13 @@ use super::terminal;
 /// Returns the canonical first absolute-PATH file named `name`, or None for absence/canonicalization failure.
 ///
 /// An empty child PATH yields a missing rustup row in
-/// [`missing_tools_are_individually_reported`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/tests/prerequisites_cli.rs).
+/// [`missing_tools_are_individually_reported`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/tests/prerequisites_cli.rs).
 fn find(name: &str) -> Option<PathBuf> { find_on_path(&env::var_os("PATH").unwrap_or_default(), name) }
 /// Returns the canonical first file named `name` in absolute entries of PATH value `path`.
 /// Relative entries/directories are skipped; canonicalization failure for the first matching file returns None.
 ///
 /// A relative directory cannot shadow an absolute executable in
-/// [`python_selection_supports_fallback_and_preserves_absolute_path_priority`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/prerequisites.rs).
+/// [`python_selection_supports_fallback_and_preserves_absolute_path_priority`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/prerequisites.rs).
 fn find_on_path(
     path: &OsStr,
     name: &str,
@@ -52,13 +52,13 @@ fn find_on_path(
 /// resolved.
 ///
 /// The Windows version fixture starts the selected Python interpreter in
-/// [`exact_version_passes_and_wrong_version_fails`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/prerequisites.rs).
+/// [`exact_version_passes_and_wrong_version_fails`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/prerequisites.rs).
 pub(super) fn python_executable() -> Option<PathBuf> { python_on_path(&env::var_os("PATH").unwrap_or_default()) }
 /// Returns the canonical Python executable from PATH value `path`, searching all python.exe candidates before
 /// python3.exe. None means no file could be resolved; this does not execute or validate Python.
 ///
 /// The executable named `python.exe` outranks an earlier `python3.exe` in
-/// [`python_selection_supports_fallback_and_preserves_absolute_path_priority`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/prerequisites.rs).
+/// [`python_selection_supports_fallback_and_preserves_absolute_path_priority`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/prerequisites.rs).
 fn python_on_path(path: &OsStr) -> Option<PathBuf> {
     find_on_path(path, "python.exe").or_else(|| find_on_path(path, "python3.exe"))
 }
@@ -68,7 +68,7 @@ fn python_on_path(path: &OsStr) -> Option<PathBuf> {
 /// otherwise. The caller restricts arguments to read-only probes; no shell interpolation occurs here.
 ///
 /// An empty executable path fails before process creation in
-/// [`failed_component_probes_are_all_reported`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/prerequisites.rs).
+/// [`failed_component_probes_are_all_reported`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/prerequisites.rs).
 ///
 /// # Errors
 /// Report supervision failures and nonzero or unavailable exit statuses.
@@ -94,7 +94,7 @@ fn probe(
 /// instructions.
 ///
 /// A missing executable produces one required failure row in
-/// [`missing_version_is_reported`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/prerequisites.rs).
+/// [`missing_version_is_reported`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/prerequisites.rs).
 fn row(
     rows: &mut Vec<Value>,
     id: &str,
@@ -134,7 +134,7 @@ struct Version<'spec> {
 /// no command. Otherwise use `process` to check that version in `repo`.
 ///
 /// A suffixed older version fails the Windows exact-line check in
-/// [`exact_version_passes_and_wrong_version_fails`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/prerequisites.rs).
+/// [`exact_version_passes_and_wrong_version_fails`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/prerequisites.rs).
 fn version(
     process: &mut ProcessContext,
     rows: &mut Vec<Value>,
@@ -191,7 +191,7 @@ fn version(
 /// rejects extra hyphens, and `channel_declarations_are_unique` rejects duplicate pins.
 ///
 /// A second assignment fails even when both quoted values match in
-/// [`channel_declarations_are_unique`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/prerequisites.rs).
+/// [`channel_declarations_are_unique`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/prerequisites.rs).
 ///
 /// # Errors
 /// Reject read failures, missing or duplicate channel assignments and malformed pins.
@@ -257,7 +257,7 @@ pub fn check(repo: &Path) -> Value { check_with_process(&mut ProcessContext::def
 /// and are never executed.
 ///
 /// A nonexistent absolute root returns a not-ready report before probing in
-/// [`invalid_repository_is_not_ready`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/tests/prerequisites_cli.rs).
+/// [`invalid_repository_is_not_ready`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/tests/prerequisites_cli.rs).
 pub(super) fn check_with_process(
     process: &mut ProcessContext,
     repo: &Path,
@@ -322,7 +322,7 @@ pub(super) fn check_with_process(
 /// `non_unicode_root` exercises the unsupported Windows surrogate case.
 ///
 /// A missing required tool prevents a ready report in
-/// [`missing_tools_are_individually_reported`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/tests/prerequisites_cli.rs).
+/// [`missing_tools_are_individually_reported`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/tests/prerequisites_cli.rs).
 fn report_for(
     root: &Path,
     selected: &str,
@@ -362,7 +362,7 @@ fn report_for(
 /// Only `process` runs commands, using `repo` as the working directory.
 ///
 /// An empty child PATH prevents rustup discovery on supported Windows in
-/// [`missing_tools_are_individually_reported`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/tests/prerequisites_cli.rs).
+/// [`missing_tools_are_individually_reported`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/tests/prerequisites_cli.rs).
 fn rust_tools(
     process: &mut ProcessContext,
     rows: &mut Vec<Value>,
@@ -455,7 +455,7 @@ fn rust_tools(
 /// Use `process` in `repo` and include `rust_setup` for each missing item.
 ///
 /// An unavailable manager leaves three failed checks in
-/// [`failed_component_probes_are_all_reported`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/prerequisites.rs).
+/// [`failed_component_probes_are_all_reported`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/prerequisites.rs).
 fn installed_components(
     process: &mut ProcessContext,
     rows: &mut Vec<Value>,
@@ -504,7 +504,7 @@ fn installed_components(
 /// Append one required import/version result to `rows`.
 ///
 /// An empty child PATH leaves the required Python check missing in
-/// [`missing_tools_are_individually_reported`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/tests/prerequisites_cli.rs).
+/// [`missing_tools_are_individually_reported`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/tests/prerequisites_cli.rs).
 fn python_version(
     process: &mut ProcessContext,
     rows: &mut Vec<Value>,
@@ -564,7 +564,7 @@ fn python_version(
 /// Append the results in tool order to `rows`. No device is enumerated.
 ///
 /// An empty tool directory leaves the editor and converter unavailable in
-/// [`missing_tools_are_individually_reported`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/tests/prerequisites_cli.rs).
+/// [`missing_tools_are_individually_reported`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/tests/prerequisites_cli.rs).
 fn managed_tools(
     process: &mut ProcessContext,
     rows: &mut Vec<Value>,
@@ -655,7 +655,7 @@ fn managed_tools(
 /// Use `process` at `repo` only for the fixed installer query.
 ///
 /// A redirected installer root has neither the compiler locator nor SDK in
-/// [`missing_tools_are_individually_reported`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/tests/prerequisites_cli.rs).
+/// [`missing_tools_are_individually_reported`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/tests/prerequisites_cli.rs).
 fn windows_tools(
     process: &mut ProcessContext,
     rows: &mut Vec<Value>,
@@ -776,7 +776,7 @@ struct OutputFailure {
 /// Write `message` to `errors` and return usage status 2.
 ///
 /// A closed stderr still gives an unknown command status 2 in
-/// [`report_failure`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/prerequisites.rs).
+/// [`report_failure`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/prerequisites.rs).
 ///
 /// # Errors
 /// Return the diagnostic write failure together with status 2.
@@ -795,7 +795,7 @@ where
 /// Send help/results to `output` and usage errors to `errors`. Return the command status.
 ///
 /// Duplicate output flags fail before any tool probe in
-/// [`strict_cli`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/prerequisites.rs).
+/// [`strict_cli`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/prerequisites.rs).
 ///
 /// # Errors
 /// Return the failed stream operation and its nonzero status.
@@ -870,7 +870,7 @@ where
 /// otherwise use the legacy line format. Return success after the final newline.
 ///
 /// An incomplete check row produces an invalid-data error in
-/// [`report_failure`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/prerequisites.rs).
+/// [`report_failure`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/prerequisites.rs).
 ///
 /// # Errors
 /// Reject malformed rows, serialization errors or partial writes.

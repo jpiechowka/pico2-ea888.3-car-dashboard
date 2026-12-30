@@ -15,7 +15,7 @@ pub(super) struct Case {
 impl Case {
     /// Return a silent guard for family `name`, generator `seed` and case `index`.
     ///
-    /// [`retained_case_identity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/test-support/generated.rs)
+    /// [`retained_case_identity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/test-support/generated.rs)
     /// preserves a zero-based index independently of the seed.
     pub(super) const fn new(
         name: &'static str,
@@ -51,7 +51,7 @@ impl Case {
     /// Return success without writing to `output` unless `unwinding` is true.
     ///
     /// A failing case prints its seed in hexadecimal and index in decimal in
-    /// [`retained_case_identity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/test-support/generated.rs).
+    /// [`retained_case_identity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/test-support/generated.rs).
     ///
     /// # Errors
     /// Returns the first output error, possibly after a partial diagnostic.
@@ -74,7 +74,7 @@ impl Drop for Case {
     /// Emit the retained label, seed and index to stderr only during panic unwinding.
     ///
     /// The ordinary completion path in
-    /// [`retained_case_identity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/test-support/generated.rs)
+    /// [`retained_case_identity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/test-support/generated.rs)
     /// leaves an empty diagnostic buffer.
     ///
     /// # Panics

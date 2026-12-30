@@ -805,11 +805,11 @@ mod canvas_view {
         // CLIPPY-LOCAL V119 — The view macro qualifies its generated HTML paths.
         #[expect(
             clippy::absolute_paths,
-            reason = "Leptos emits absolute element constructors for Canvas (20 tags)"
+            reason = "Leptos emits absolute element constructors for Canvas (21 tags)"
         )]
         {
             view! {
-                    <div class="invalid-preview-heading" hidden=move ||!ui.editor.with(Editor::artwork_geometry_mismatch) role="alert"><strong>"SPLASH SHAPE MISMATCH"</strong><span>"Original artwork retained. Reconvert it in Device → Startup, reimport its source, or Undo. Save, export and build are blocked."</span><button on:click=move |_|workspaces::open(&ui,Workspace::Device,GroupId::Bindings)>"Open Device settings"</button></div>
+                    <div class="invalid-preview-heading" hidden=move ||!ui.editor.with(Editor::artwork_geometry_mismatch) role="alert"><strong>"SPLASH SHAPE MISMATCH"</strong><span>{move ||ui.editor.with(Editor::artwork_repair_hint).unwrap_or_default()}" Save, export and build are blocked."</span><button on:click=move |_|workspaces::open(&ui,Workspace::Device,GroupId::Bindings)>"Open Device settings"</button></div>
                     <div class="json-preview-status" hidden=move ||json.get().is_none() role="status"><strong>{move ||json_editor::label(&ui)}</strong><span hidden=move ||!ui.json_pending()>"Apply or Discard to resume accepted edits, export and timing completion."</span><button hidden=move ||!ui.json_pending() on:click=move |_|json_editor::open(&ui)>"Resolve JSON edits"</button></div>
                     <div class="invalid-preview-heading" hidden=move ||!ui.editor.with(Editor::has_startup_draft) role="status"><strong>{move ||ui.editor.with(Editor::startup_draft_label).unwrap_or_default()}</strong><span>"Apply or discard timing in Device → Startup. Save, export and build blocked."</span></div>
                     <div class="invalid-preview-heading" hidden=move || !ui.invalid() && !ui.dock.invalid_pixels.get() role="status"><strong>"INVALID PREVIEW"</strong><span>{move ||if ui.invalid(){"Rejected draft \u{b7} save and export blocked"}else{"Last inspection pixels \u{b7} restore timing pixels in Diagnostics"}}</span></div>

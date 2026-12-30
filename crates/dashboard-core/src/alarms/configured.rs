@@ -44,7 +44,7 @@ impl PublishedStatus {
     /// supplies its bounded low-four membership bits. No scalar channel is implied.
     ///
     /// An active group with members one and three preserves mask 5 alongside its status.
-    /// See [`adjacent_group_masks_are_independent`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/alarms/configured.rs).
+    /// See [`adjacent_group_masks_are_independent`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/alarms/configured.rs).
     const fn new(
         status: Status,
         group: bool,
@@ -63,7 +63,7 @@ impl PublishedStatus {
     /// Returns the raw decision; impossible private encodings fail unavailable.
     ///
     /// Both groups decode as active even when their member bits differ.
-    /// See [`adjacent_group_masks_are_independent`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/alarms/configured.rs).
+    /// See [`adjacent_group_masks_are_independent`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/alarms/configured.rs).
     const fn status(self) -> Status {
         match self.0 & 7 {
             0 => Status::Disabled,
@@ -77,13 +77,13 @@ impl PublishedStatus {
     /// Return whether this slot carries a four-cylinder group.
     ///
     /// A published group in slot zero has no scalar channel.
-    /// See [`adjacent_group_masks_are_independent`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/alarms/configured.rs).
+    /// See [`adjacent_group_masks_are_independent`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/alarms/configured.rs).
     const fn group(self) -> bool { self.0 & 128 != 0 }
 
     /// Returns the published current group membership, independent of current age.
     ///
     /// Current masks 5 and 10 survive independent publication in adjacent slots.
-    /// See [`adjacent_group_masks_are_independent`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/alarms/configured.rs).
+    /// See [`adjacent_group_masks_are_independent`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/alarms/configured.rs).
     const fn mask(self) -> u8 { (self.0 >> 3) & 15 }
 }
 
@@ -155,13 +155,13 @@ const _: () = assert!(
 /// Return the low or high nibble shift for the zero-based rule `slot`.
 ///
 /// Slot zero uses shift zero and slot one uses shift four for the same byte.
-/// See [`adjacent_group_masks_are_independent`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/alarms/configured.rs).
+/// See [`adjacent_group_masks_are_independent`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/alarms/configured.rs).
 const fn nibble_shift(slot: usize) -> u32 { if slot & 1 == 0 { 0 } else { 4 } }
 
 /// Replace one four-bit `identity` in `packed` at the parity of `slot` without changing its neighbour.
 ///
 /// Clearing the low member mask changes 0xA5 to 0xA0 without disturbing the upper group.
-/// See [`adjacent_group_masks_are_independent`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/alarms/configured.rs).
+/// See [`adjacent_group_masks_are_independent`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/alarms/configured.rs).
 const fn write_identity(
     packed: &mut u8,
     slot: usize,
@@ -175,7 +175,7 @@ const fn write_identity(
 /// Return `None` for an empty mask. A nonzero 64-bit mask has at most 63 trailing zeroes.
 ///
 /// A sparse mask containing bits 63, 2 and 0 yields positions 0, 2, 63 and then no more.
-/// See [`rule_boundaries_and_mask_order`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/alarms/configured.rs).
+/// See [`rule_boundaries_and_mask_order`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/alarms/configured.rs).
 fn next_enabled(mask: &mut u64) -> Option<usize> {
     if *mask == 0 {
         return None;
@@ -254,14 +254,14 @@ impl RuleAlerts {
     /// Return the last command response, including rejected requests and cached replies.
     ///
     /// A request for absent widget 63 publishes the rejection with no accepted bits.
-    /// See [`unbound_command_stays_rejected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/alarms/configured.rs).
+    /// See [`unbound_command_stays_rejected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/alarms/configured.rs).
     pub(crate) const fn result(&self) -> CommandResult { self.result }
 
     /// Returns the packed scalar channel for widget `index`, or `None` for grouped
     /// widgets and unused positions. Disabled scalar widgets retain their identity.
     ///
     /// Mask 5 in an ignition group cannot be interpreted as a scalar sensor.
-    /// See [`adjacent_group_masks_are_independent`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/alarms/configured.rs).
+    /// See [`adjacent_group_masks_are_independent`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/alarms/configured.rs).
     pub(crate) fn channel(
         &self,
         index: RuleIndex,
@@ -277,7 +277,7 @@ impl RuleAlerts {
     /// Return the four-bit scalar identity or group mask for `slot`, or `None` outside storage.
     ///
     /// When the packed byte is 0xA5, the odd slot retains member mask 10.
-    /// See [`adjacent_group_masks_are_independent`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/alarms/configured.rs).
+    /// See [`adjacent_group_masks_are_independent`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/alarms/configured.rs).
     fn identity(
         &self,
         slot: usize,
@@ -310,7 +310,7 @@ impl RuleAlerts {
     /// members; scalar/unused/unlatched slots return zero and imply no live data.
     ///
     /// The last two latched groups return independent remembered masks 5 and 10.
-    /// See [`adjacent_group_masks_are_independent`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/alarms/configured.rs).
+    /// See [`adjacent_group_masks_are_independent`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/alarms/configured.rs).
     pub(crate) fn ignition_latched_mask(
         &self,
         index: RuleIndex,
@@ -430,7 +430,7 @@ impl Default for EpisodeState {
     /// Returns an empty unseen episode with no activation or snooze.
     ///
     /// A default episode has zero activation identity and no snooze deadline.
-    /// See [`constant_episode_and_rule_storage_match_original_empty_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/alarms/configured.rs).
+    /// See [`constant_episode_and_rule_storage_match_original_empty_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/alarms/configured.rs).
     fn default() -> Self { Self::EMPTY }
 }
 impl EpisodeState {
@@ -592,7 +592,7 @@ impl RuleEngineState {
     /// No configured episode, command authority or vehicle source is installed.
     ///
     /// The newly initialized legacy bank matches the standalone synthetic rules before sampling.
-    /// See [`channel_replay_preserves_dwell_expiry_and_isolates_widget_commands`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`channel_replay_preserves_dwell_expiry_and_isolates_widget_commands`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     pub(crate) fn initialize_demo(&mut self) {
         for (index, (rule, status)) in DEMO_RULES.iter().zip(&mut self.alerts.states).enumerate() {
             if rule.is_some() {
@@ -606,7 +606,7 @@ impl RuleEngineState {
     /// The widget budget covers every channel, checked at compile time.
     ///
     /// After 1000 ms of hot samples the published oil alarm is active.
-    /// See [`channel_replay_preserves_dwell_expiry_and_isolates_widget_commands`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`channel_replay_preserves_dwell_expiry_and_isolates_widget_commands`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     pub(crate) fn legacy_snapshot(&self) -> Alerts {
         let mut result = Alerts::DISABLED;
         for (raw, published) in result.states.iter_mut().zip(&self.alerts.states) {
@@ -624,7 +624,7 @@ impl RuleEngineState {
     /// changed, including a reversal that clears a pending dwell.
     ///
     /// A clock reversal from 1000 to 999 ms makes the previous oil activation unavailable.
-    /// See [`channel_replay_preserves_dwell_expiry_and_isolates_widget_commands`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`channel_replay_preserves_dwell_expiry_and_isolates_widget_commands`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     pub(crate) fn update_demo(
         &mut self,
         inputs: &Inputs<'_>,
@@ -658,7 +658,7 @@ impl RuleEngineState {
     /// with exact channel `sources`; caller preserves that configuration binding.
     ///
     /// A demo binding supplies the first boost rule but no rule at position 63 in the default view.
-    /// See [`missing_widget_cannot_supply_a_rule`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/alarms/configured.rs).
+    /// See [`missing_widget_cannot_supply_a_rule`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/alarms/configured.rs).
     pub(crate) fn new(
         config: &ValidatedConfig,
         mode: DataMode,
@@ -716,13 +716,13 @@ impl RuleEngineState {
     /// Returns the current publication; does not tick raw freshness or snooze expiry.
     ///
     /// An empty view publishes a disabled bank without any event identity.
-    /// See [`disabled_summary_excludes_configuration`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/alarms/configured.rs).
+    /// See [`disabled_summary_excludes_configuration`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/alarms/configured.rs).
     pub(crate) const fn snapshot(&self) -> RuleAlerts { self.alerts }
 
     /// Returns whether any applicable configured rule exists, independent of data availability.
     ///
     /// An empty validated view has no active policy bits and prints a false enabled flag.
-    /// See [`disabled_summary_excludes_configuration`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/alarms/configured.rs).
+    /// See [`disabled_summary_excludes_configuration`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/alarms/configured.rs).
     pub(crate) const fn enabled(&self) -> bool { self.enabled != 0 }
 
     /// Drops group hysteresis supported by `unavailable` cylinder bits before
@@ -760,7 +760,7 @@ impl RuleEngineState {
     /// Missing widgets, groups and channels without an admitted source return `None`.
     ///
     /// A lookup at the maximum machine index returns no scalar policy.
-    /// See [`missing_widget_cannot_supply_a_rule`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/alarms/configured.rs).
+    /// See [`missing_widget_cannot_supply_a_rule`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/alarms/configured.rs).
     fn rule(
         &self,
         config: &ValidatedConfig,
@@ -927,7 +927,7 @@ impl RuleEngineState {
     /// Rebuilds publication masks from episode flags/deadlines without advancing time.
     ///
     /// Two adjacent latch masks combine into 0xA5 and the last rule still sets bit 63.
-    /// See [`adjacent_group_masks_are_independent`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/alarms/configured.rs).
+    /// See [`adjacent_group_masks_are_independent`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/alarms/configured.rs).
     fn refresh_masks(&mut self) {
         self.alerts.latched = 0;
         self.alerts.cleared = 0;
@@ -962,7 +962,7 @@ impl RuleEngineState {
     /// reporting does not change visibility, restore identities or retry commands.
     ///
     /// The terminal publication reports event exhaustion once to an observing reader.
-    /// See [`event_exhaustion_preserves_visible_latch_and_disables_acknowledgment`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/alarms/configured.rs).
+    /// See [`event_exhaustion_preserves_visible_latch_and_disables_acknowledgment`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/alarms/configured.rs).
     pub(crate) const fn exhaustion_status(&self) -> CacheExhaustionStatus {
         let mut status = CacheExhaustionStatus::EMPTY;
         if self.alerts.event_serial == u64::MAX {
@@ -1190,7 +1190,7 @@ impl fmt::Debug for RuleEngine<'_> {
     /// Returns any error writing this summary to `f`.
     ///
     /// An empty bank prints just its disabled flag and returns an error for a four-byte sink.
-    /// See [`disabled_summary_excludes_configuration`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/alarms/configured.rs).
+    /// See [`disabled_summary_excludes_configuration`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/alarms/configured.rs).
     #[inline]
     fn fmt(
         &self,

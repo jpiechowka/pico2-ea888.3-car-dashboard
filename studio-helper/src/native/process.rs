@@ -16,17 +16,17 @@ static CANCEL: AtomicBool = AtomicBool::new(false);
 /// Requests cancellation; active transfer defers observation until its owned command boundary.
 ///
 /// The transfer test injects the same cancellation signal locally to avoid affecting other tests. See
-/// [`transfer_defers_cancel_to_owned_process_boundary`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process.rs).
+/// [`transfer_defers_cancel_to_owned_process_boundary`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process.rs).
 pub(super) fn request_cancel() { CANCEL.store(true, Ordering::SeqCst); }
 /// Clears cancellation before an exclusively admitted new operation; callers must not overlap operations.
 ///
 /// The isolated test resets only its local signal before the first launch. See
-/// [`transfer_defers_cancel_to_owned_process_boundary`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process.rs).
+/// [`transfer_defers_cancel_to_owned_process_boundary`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process.rs).
 pub(super) fn reset_cancel() { CANCEL.store(false, Ordering::SeqCst); }
 /// Returns global cancellation, or thread-local injected cancellation in tests.
 ///
 /// A stderr line triggers cancellation on the test thread. See
-/// [`cancellation_finishes_both_streams_and_accounts_loss`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+/// [`cancellation_finishes_both_streams_and_accounts_loss`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process/windows.rs).
 pub(super) fn cancelled() -> bool {
     #[cfg(test)]
     if TEST_CANCEL.get() {
@@ -44,7 +44,7 @@ static CLEANUP_FAILED: AtomicBool = AtomicBool::new(false);
 /// Returns whether cleanup quarantine forbids any further native command launch.
 ///
 /// After successful cleanup the output remains incomplete without a quarantine. See
-/// [`deadline_retains_sanitized_partial_line`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+/// [`deadline_retains_sanitized_partial_line`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process/windows.rs).
 pub(super) fn cleanup_failed() -> bool { CLEANUP_FAILED.load(Ordering::SeqCst) }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Supervisor failure independent of a child's ordinary nonzero exit status.
@@ -85,7 +85,7 @@ impl Failure {
     /// Returns `kind`/`message` failure with no observed loss or captured tail; runner fills those facts after cleanup.
     ///
     /// A deadline starts with a typed cause, then receives the retained line. See
-    /// [`deadline_retains_sanitized_partial_line`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+    /// [`deadline_retains_sanitized_partial_line`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process/windows.rs).
     fn new(
         kind: FailureKind,
         message: impl Into<String>,
@@ -107,7 +107,7 @@ impl fmt::Display for Failure {
     /// Propagate the first formatter error.
     ///
     /// A timed out probe retains the sanitized partial diagnostic in the formatted error. See
-    /// [`deadline_retains_sanitized_partial_line`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+    /// [`deadline_retains_sanitized_partial_line`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process/windows.rs).
     fn fmt(
         &self,
         f: &mut fmt::Formatter<'_>,
@@ -136,13 +136,13 @@ impl ProcessContext {
     /// Returns the most recently recorded supervisor failure or None before any failure.
     ///
     /// The nested probe records the deadline cause. See
-    /// [`large_probe_budget_keeps_nested_deadline`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process.rs).
+    /// [`large_probe_budget_keeps_nested_deadline`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process.rs).
     pub(super) const fn last_failure(&self) -> Option<FailureKind> { self.last_failure }
 
     /// Records cancellation between commands without fabricating a child exit or lost output.
     ///
     /// Cancellation after transfer preserves the completed output. See
-    /// [`transfer_defers_cancel_to_owned_process_boundary`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process.rs).
+    /// [`transfer_defers_cancel_to_owned_process_boundary`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process.rs).
     pub(super) const fn record_cancellation(&mut self) { self.last_failure = Some(FailureKind::Cancelled); }
 
     /// Returns successful `result` unchanged; on failure accumulates loss, records cause and returns display text.
@@ -152,7 +152,7 @@ impl ProcessContext {
     /// even when the operation later converts them into report rows.
     ///
     /// A timeout affects only its own operation. See
-    /// [`deadline_retains_sanitized_partial_line`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+    /// [`deadline_retains_sanitized_partial_line`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process/windows.rs).
     fn record(
         &mut self,
         result: Result<Output, Failure>,
@@ -172,7 +172,7 @@ impl ProcessContext {
     /// Tree emptiness is false after any global cleanup failure; loss totals saturate and never imply complete output.
     ///
     /// Fresh operations must not inherit another operation's output loss. See
-    /// [`deadline_retains_sanitized_partial_line`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+    /// [`deadline_retains_sanitized_partial_line`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process/windows.rs).
     pub(super) fn closure(
         &self,
         bytes: u64,
@@ -193,7 +193,7 @@ impl ProcessContext {
     /// Short-probe deadline/output/cancellation/native failures accumulate in this operation and return sanitized text.
     ///
     /// An exhausted budget rejects even a missing executable before launch. See
-    /// [`large_probe_budget_keeps_nested_deadline`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process.rs).
+    /// [`large_probe_budget_keeps_nested_deadline`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process.rs).
     pub(super) fn run(
         &mut self,
         path: &Path,
@@ -211,7 +211,7 @@ impl ProcessContext {
     /// Record launch, cancellation, timeout, output, scratch and cleanup failures in this operation.
     ///
     /// A missing converter cannot produce a machine response. See
-    /// [`missing_executable`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+    /// [`missing_executable`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process/windows.rs).
     pub(super) fn capture(
         &mut self,
         path: &Path,
@@ -229,7 +229,7 @@ impl ProcessContext {
     /// Record loss and return the sanitized failure message when the command did not complete.
     ///
     /// The diagnostic must omit private stdout and preserve stderr. See
-    /// [`failed_machine_report_retains_only_public_stderr_tail`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+    /// [`failed_machine_report_retains_only_public_stderr_tail`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process/windows.rs).
     fn record_capture(
         &mut self,
         result: Result<Output, Failure>,
@@ -251,7 +251,7 @@ impl ProcessContext {
     /// Return the recorded supervision error. A failed transfer can leave flash partially written.
     ///
     /// Transfer can finish even after the caller requests cancellation. See
-    /// [`transfer_defers_cancel_to_owned_process_boundary`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process.rs).
+    /// [`transfer_defers_cancel_to_owned_process_boundary`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process.rs).
     pub(super) fn flash(
         &mut self,
         path: &Path,
@@ -290,7 +290,7 @@ thread_local! {
 /// Measuring elapsed time avoids overflowing the platform clock for long budgets.
 ///
 /// A zero inner budget still expires under the maximum outer budget. See
-/// [`large_probe_budget_keeps_nested_deadline`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process.rs).
+/// [`large_probe_budget_keeps_nested_deadline`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process.rs).
 pub(super) fn with_probe_deadline<T>(
     duration: Duration,
     work: impl FnOnce() -> T,
@@ -320,7 +320,7 @@ const PROBE_LIMIT: usize = 0x0001_0000;
 /// Cancellation, cleanup quarantine, relative paths, unsupported host or supervision failures return typed errors.
 ///
 /// An expired budget prevents a child launch. See
-/// [`large_probe_budget_keeps_nested_deadline`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process.rs).
+/// [`large_probe_budget_keeps_nested_deadline`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process.rs).
 pub(super) fn run(
     path: &Path,
     #[cfg(windows)] args: &[&str],
@@ -377,7 +377,7 @@ pub(super) fn run(
 /// Return the cancellation, quarantine, host, path, scratch, deadline, stream or cleanup failure.
 ///
 /// An absent converter produces no child records. See
-/// [`missing_executable`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+/// [`missing_executable`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process/windows.rs).
 pub(super) fn run_capture_stream(
     python: &Path,
     #[cfg(windows)] args: &[&str],
@@ -425,7 +425,7 @@ thread_local! {
 /// Returns whether this thread's active fixed load command defers ordinary cancellation.
 ///
 /// The deferral must end before the next launch. See
-/// [`transfer_defers_cancel_to_owned_process_boundary`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process.rs).
+/// [`transfer_defers_cancel_to_owned_process_boundary`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process.rs).
 pub(super) fn transfer_active() -> bool { TRANSFER_ACTIVE.get() }
 /// Ordinary cancellation is deferred only while the fixed load command is owned.
 /// Deadlines and fatal cleanup still apply; no retry is performed.
@@ -439,7 +439,7 @@ pub(super) fn transfer_active() -> bool { TRANSFER_ACTIVE.get() }
 /// leave the device partially written. No subsequent command is launched automatically.
 ///
 /// A cancelled transfer finishes before the next command is rejected. See
-/// [`transfer_defers_cancel_to_owned_process_boundary`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process.rs).
+/// [`transfer_defers_cancel_to_owned_process_boundary`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process.rs).
 pub(super) fn run_flash(
     path: &Path,
     #[cfg(windows)] args: &[&str],
@@ -622,7 +622,7 @@ impl ScratchBudget {
     /// Returns a guard monitoring owned attempt `path`; replaces any previous scope, so callers must not nest guards.
     ///
     /// An absent monitored path causes a failed accounting tick. See
-    /// [`scratch_scope_stops_polling_after_drop`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process.rs).
+    /// [`scratch_scope_stops_polling_after_drop`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process.rs).
     pub(super) fn new(path: &Path) -> Self {
         SCRATCH.with_borrow_mut(|scope| *scope = Some((path.to_path_buf(), Instant::now())));
         Self
@@ -632,7 +632,7 @@ impl Drop for ScratchBudget {
     /// Disables this thread's scratch monitoring without deleting files or changing retained attempt ownership.
     ///
     /// After guard release no further check touches the missing directory. See
-    /// [`scratch_scope_stops_polling_after_drop`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process.rs).
+    /// [`scratch_scope_stops_polling_after_drop`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process.rs).
     fn drop(&mut self) { SCRATCH.with_borrow_mut(|scope| *scope = None); }
 }
 #[cfg(windows)]
@@ -642,7 +642,7 @@ impl Drop for ScratchBudget {
 /// Filesystem/accounting/budget errors stop the supervised command; the next-check timestamp advances even on failure.
 ///
 /// Without a monitored attempt the child can reach its output barrier. See
-/// [`sanitized_output_is_delivered_before_child_exit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+/// [`sanitized_output_is_delivered_before_child_exit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process/windows.rs).
 pub(super) fn check_scratch() -> Result<(), String> {
     SCRATCH.with_borrow_mut(|scope| {
         if let Some(active) = scope.as_mut()

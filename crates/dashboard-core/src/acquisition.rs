@@ -61,7 +61,7 @@ impl OriginIssuer {
     /// Return an issuer starting at `next`. Zero and the maximum represent terminal issuers.
     ///
     /// Zero is rejected twice without consuming the first valid origin.
-    /// See [`zero_origin_is_terminal`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`zero_origin_is_terminal`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     const fn new(next: u32) -> Self { Self(AtomicU32::new(next)) }
 
     /// Return the prior, unique origin. The relaxed update issues an ID only,
@@ -71,7 +71,7 @@ impl OriginIssuer {
     /// Zero and `u32::MAX` never advance. The retryable closure has no side effects.
     ///
     /// Zero is rejected twice without consuming the first valid origin.
-    /// See [`zero_origin_is_terminal`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`zero_origin_is_terminal`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     fn issue(&self) -> Result<NonZeroU32, ()> {
         let prior = self
             .0
@@ -768,7 +768,7 @@ impl DashboardSnapshot {
     /// when the measurement itself remains usable for two seconds.
     ///
     /// Time zero is valid. An oil transport fault advances the owner once, and its duplicate does nothing.
-    /// See [`sample_fault_and_reset_keep_independent_identities`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`sample_fault_and_reset_keep_independent_identities`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     pub(crate) const fn freshness_caps(&self) -> &[u16; SENSOR_COUNT] { &self.freshness }
 
     /// Returns effective quality for channel `id` at monotonic `now_ms`
@@ -943,7 +943,7 @@ impl Alarms {
     /// Return the immutable widget bank only when channel replay is inactive.
     ///
     /// Mismatched policy storage fails before either run is initialized.
-    /// See [`fixed_construction_variant_matches_only_its_bound_configuration`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`fixed_construction_variant_matches_only_its_bound_configuration`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     const fn configured(&self) -> Option<&RuleEngineState> {
         match self.policy {
             Policy::Configured => Some(&self.bank),
@@ -954,7 +954,7 @@ impl Alarms {
     /// Return exclusive widget state for ignition, expiration and commands.
     ///
     /// A latched boost warning stays visible after the untracked run rejects acknowledgment.
-    /// See [`exhausted_run_keeps_warning_visibility_and_rejects_commands`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`exhausted_run_keeps_warning_visibility_and_rejects_commands`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     const fn configured_mut(&mut self) -> Option<&mut RuleEngineState> {
         match self.policy {
             Policy::Configured => Some(&mut self.bank),
@@ -967,7 +967,7 @@ impl Alarms {
     /// whether the active publication changed. Unconfigured vehicle is disabled.
     ///
     /// Demo oil needs 1000 ms of fresh evidence. A duplicate tick cannot advance that dwell.
-    /// See [`channel_replay_preserves_dwell_expiry_and_isolates_widget_commands`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`channel_replay_preserves_dwell_expiry_and_isolates_widget_commands`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     fn update_inputs(
         &mut self,
         config: Option<&ValidatedConfig>,
@@ -1028,7 +1028,7 @@ impl AcquisitionState {
     /// installs its immutable configuration before issuing an origin.
     ///
     /// A ten-second lambda history applies to both configured modes while the legacy window stays at 120 seconds.
-    /// See [`constructor_initial_fields_preserve_history_policy_and_empty_runtime_state`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`constructor_initial_fields_preserve_history_policy_and_empty_runtime_state`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     const fn base(policy: Policy) -> Self {
         Self {
             ignition: IgnitionSnapshot::EMPTY,
@@ -1058,7 +1058,7 @@ impl AcquisitionState {
     /// value, quality or history if no successor is representable.
     ///
     /// At the terminal sequence, reversing the clock fails before cylinder status is mutated.
-    /// See [`all_cylinder_mutations_preflight_outer_sequence`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`all_cylinder_mutations_preflight_outer_sequence`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     const fn next_sequence(&self) -> u64 {
         assert!(self.sequence != u64::MAX, "measurement sequence exhausted");
         self.sequence.strict_add(1)
@@ -1068,7 +1068,7 @@ impl AcquisitionState {
     /// consumers fall back to unconditional acceptance without affecting samples.
     ///
     /// After revision overflow, the next statistics reset remains visible without a reusable identity.
-    /// See [`publication_exhaustion_disables_deduplication_without_freezing_state`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`publication_exhaustion_disables_deduplication_without_freezing_state`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     fn publish_change(&mut self) {
         // Zero is sticky exhaustion; every subsequent snapshot is untracked.
         if self.publication != 0 {
@@ -1083,7 +1083,7 @@ impl AcquisitionState {
     /// Caller must preflight all required counters before invoking this mutation.
     ///
     /// Receipt at 500 ms qualifies cylinder one even if delivery at 1000 ms finds its sibling stale.
-    /// See [`delayed_typed_capture_preserves_contiguous_support_without_reviving_siblings`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/tests/ignition_warnings.rs).
+    /// See [`delayed_typed_capture_preserves_contiguous_support_without_reviving_siblings`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/tests/ignition_warnings.rs).
     fn prepare_ignition(
         &mut self,
         now: u64,
@@ -1108,7 +1108,7 @@ impl AcquisitionState {
     /// that sensor's configured freshness at `now` ms. No history means no gap.
     ///
     /// A fault at 10 ms blocks an oil sample from 9 ms. A later receipt can restore the reading.
-    /// See [`sample_fault_and_reset_keep_independent_identities`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`sample_fault_and_reset_keep_independent_identities`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     fn prepare_history(
         &mut self,
         id: SensorId,
@@ -1133,7 +1133,7 @@ impl AcquisitionState {
     /// Reversing time with valid cylinder data and an exhausted measurement counter stops before invalidation.
     ///
     /// A reversed tick invalidates the last cylinder reading until a new admissible sample arrives.
-    /// See [`clock_reversal_is_sticky_until_new_sample`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/tests/ignition.rs).
+    /// See [`clock_reversal_is_sticky_until_new_sample`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/tests/ignition.rs).
     fn tick(
         &mut self,
         config: Option<&ValidatedConfig>,
@@ -1203,7 +1203,7 @@ impl AcquisitionState {
     /// An exhausted measurement counter stops admission before mutation.
     ///
     /// A fault at 10 ms blocks an oil sample from 9 ms. A later receipt can restore the reading.
-    /// See [`sample_fault_and_reset_keep_independent_identities`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`sample_fault_and_reset_keep_independent_identities`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     fn ingest_sample(
         &mut self,
         config: Option<&ValidatedConfig>,
@@ -1229,7 +1229,7 @@ impl AcquisitionState {
     /// An exhausted measurement counter stops admission before mutation.
     ///
     /// A fault at 10 ms blocks an oil sample from 9 ms. A later receipt can restore the reading.
-    /// See [`sample_fault_and_reset_keep_independent_identities`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`sample_fault_and_reset_keep_independent_identities`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     fn ingest_contextual(
         &mut self,
         config: Option<&ValidatedConfig>,
@@ -1312,7 +1312,7 @@ impl AcquisitionState {
     /// Publishing a new fault with an exhausted measurement counter stops before mutation.
     ///
     /// A fault at 10 ms blocks an oil sample from 9 ms. A later receipt can restore the reading.
-    /// See [`sample_fault_and_reset_keep_independent_identities`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`sample_fault_and_reset_keep_independent_identities`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     fn mark_fault(
         &mut self,
         config: Option<&ValidatedConfig>,
@@ -1353,7 +1353,7 @@ impl AcquisitionState {
     /// Counter exhaustion stops the whole batch before the first channel changes.
     ///
     /// Demo oil needs 1000 ms of fresh evidence. A duplicate tick cannot advance that dwell.
-    /// See [`channel_replay_preserves_dwell_expiry_and_isolates_widget_commands`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`channel_replay_preserves_dwell_expiry_and_isolates_widget_commands`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     fn ingest_batch(
         &mut self,
         config: Option<&ValidatedConfig>,
@@ -1422,7 +1422,7 @@ impl AcquisitionState {
     /// zero/older/duplicate generations; alarm episode state is not reset.
     ///
     /// After revision overflow, the next statistics reset remains visible without a reusable identity.
-    /// See [`publication_exhaustion_disables_deduplication_without_freezing_state`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`publication_exhaustion_disables_deduplication_without_freezing_state`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     fn reset_statistics(
         &mut self,
         generation: u64,
@@ -1443,7 +1443,7 @@ impl AcquisitionState {
     /// optional `config` identity status; reading does not restore or consume IDs.
     ///
     /// An exhausted oil graph changes the proof without advancing the raw count. Both framebuffers redraw.
-    /// See [`exhausted_revision_publishes_without_sample_and_never_freezes_either_buffer`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`exhausted_revision_publishes_without_sample_and_never_freezes_either_buffer`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     fn cache_exhaustion_status(
         &self,
         config: Option<&ValidatedConfig>,
@@ -1481,7 +1481,7 @@ impl AcquisitionState {
     /// A corrupt nonfinite statistic violates sensor admission and stops publication.
     ///
     /// An exhausted oil graph changes the proof without advancing the raw count. Both framebuffers redraw.
-    /// See [`exhausted_revision_publishes_without_sample_and_never_freezes_either_buffer`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`exhausted_revision_publishes_without_sample_and_never_freezes_either_buffer`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     fn snapshot(
         &self,
         config: Option<&ValidatedConfig>,
@@ -1522,7 +1522,7 @@ impl AcquisitionState {
     /// Advances publication only for changed alerts; repeated samples cannot advance dwell.
     ///
     /// Demo oil needs 1000 ms of fresh evidence. A duplicate tick cannot advance that dwell.
-    /// See [`channel_replay_preserves_dwell_expiry_and_isolates_widget_commands`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`channel_replay_preserves_dwell_expiry_and_isolates_widget_commands`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     fn update_alarms(
         &mut self,
         config: Option<&ValidatedConfig>,
@@ -1617,7 +1617,7 @@ impl ConfigurationHandle for Box<ValidatedConfig> {
 #[cfg(all(feature = "alloc", target_has_atomic = "ptr"))]
 impl ConfigurationHandle for Arc<ValidatedConfig> {
     /// Returns the admitted shared document. Cloning the handle cannot replace
-    /// the owner's policy. See [`shared_policy_cannot_be_replaced_through_a_clone`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// the owner's policy. See [`shared_policy_cannot_be_replaced_through_a_clone`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     #[inline]
     fn configuration(&self) -> &ValidatedConfig { self }
 }
@@ -1816,7 +1816,7 @@ impl<'cfg> AcquisitionOwner<&'cfg ValidatedConfig> {
     /// If `CONFIGURED` differs from the handle's presence, before any origin is issued.
     #[inline]
     /// Mismatched policy storage fails before either run is initialized.
-    /// See [`fixed_construction_variant_matches_only_its_bound_configuration`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`fixed_construction_variant_matches_only_its_bound_configuration`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     pub(crate) fn session_base<const CONFIGURED: bool>(config: Option<&'cfg ValidatedConfig>) -> Self {
         assert!(
             CONFIGURED == config.is_some(),
@@ -1839,7 +1839,7 @@ impl<'cfg> AcquisitionOwner<&'cfg ValidatedConfig> {
     /// must not be rerun on a populated owner's sampling/policy state.
     ///
     /// Mismatched policy storage fails before either run is initialized.
-    /// See [`fixed_construction_variant_matches_only_its_bound_configuration`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`fixed_construction_variant_matches_only_its_bound_configuration`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     pub(crate) fn initialize_for_session(
         &mut self,
         ecu: u16,
@@ -1857,7 +1857,7 @@ impl<'cfg> AcquisitionOwner<&'cfg ValidatedConfig> {
     /// routes become `None` rather than inheriting a generic PID.
     ///
     /// A ten-second lambda history applies to both configured modes while the legacy window stays at 120 seconds.
-    /// See [`constructor_initial_fields_preserve_history_policy_and_empty_runtime_state`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`constructor_initial_fields_preserve_history_policy_and_empty_runtime_state`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     fn configured_sources(
         config: &ValidatedConfig,
         ecu: u16,
@@ -1884,7 +1884,7 @@ impl<C: ConfigurationHandle> AcquisitionOwner<C> {
     /// intermediate legacy state allocation.
     ///
     /// A ten-second lambda history applies to both configured modes while the legacy window stays at 120 seconds.
-    /// See [`constructor_initial_fields_preserve_history_policy_and_empty_runtime_state`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`constructor_initial_fields_preserve_history_policy_and_empty_runtime_state`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     fn with_configuration(
         configuration: C,
         mode: DataMode,
@@ -1902,7 +1902,7 @@ impl<C: ConfigurationHandle> AcquisitionOwner<C> {
     /// periods and issue its unique origin. `mode` and `sources` cannot change.
     ///
     /// A ten-second lambda history applies to both configured modes while the legacy window stays at 120 seconds.
-    /// See [`constructor_initial_fields_preserve_history_policy_and_empty_runtime_state`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`constructor_initial_fields_preserve_history_policy_and_empty_runtime_state`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     fn initialize_bound_policy(
         state: &mut AcquisitionState,
         config: &ValidatedConfig,
@@ -2279,7 +2279,7 @@ impl<C: ConfigurationHandle> AcquisitionOwner<C> {
     /// Fault publication advances it once, while an ignored fault leaves it alone.
     ///
     /// Time zero is valid. An oil transport fault advances the owner once, and its duplicate does nothing.
-    /// See [`sample_fault_and_reset_keep_independent_identities`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`sample_fault_and_reset_keep_independent_identities`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     pub(crate) const fn sample_sequence(&self) -> u64 { self.state.sequence }
 
     /// Marks `sensor` with fault `quality` at monotonic `at_ms` milliseconds,
@@ -2487,7 +2487,7 @@ const PEAK_MODES: [PeakMode; SENSOR_COUNT] = [
 /// payload types have no message and cannot satisfy an exact panic check.
 ///
 /// At the terminal sequence, reversing the clock fails before cylinder status is mutated.
-/// See [`all_cylinder_mutations_preflight_outer_sequence`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+/// See [`all_cylinder_mutations_preflight_outer_sequence`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
 fn panic_message(payload: &dyn Any) -> Option<&str> {
     extern crate alloc;
     use alloc::string::String;
@@ -3018,7 +3018,7 @@ mod warning_tests {
     /// Report missing controls or widgets and any policy validation error.
     ///
     /// Boost above the configured limit remains visible when an exhausted run rejects acknowledgment.
-    /// See [`exhausted_run_keeps_warning_visibility_and_rejects_commands`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`exhausted_run_keeps_warning_visibility_and_rejects_commands`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     fn config() -> Result<ValidatedConfig, String> {
         let mut draft = dashboard_config::default_config();
         draft.widgets.truncate(1);

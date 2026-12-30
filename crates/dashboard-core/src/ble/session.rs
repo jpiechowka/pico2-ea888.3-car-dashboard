@@ -1038,7 +1038,7 @@ impl Session {
     /// Always return `error` after retiring the current epoch.
     ///
     /// A loss closes the epoch and a reversed clock blocks reconnection in
-    /// [`timeout_loss_disconnect_and_clock_regression_invalidate`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/session.rs).
+    /// [`timeout_loss_disconnect_and_clock_regression_invalidate`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/session.rs).
     fn fail<T>(
         &mut self,
         error: Error,
@@ -1060,7 +1060,7 @@ impl Session {
     /// Reject missing active work, invalid order or an invalid status or payload.
     ///
     /// The first exact echo is accepted and a repeated echo retires the epoch in
-    /// [`echoes_are_consumed_once_and_early_notifications_require_owner_queue`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/session.rs).
+    /// [`echoes_are_consumed_once_and_early_notifications_require_owner_queue`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/session.rs).
     fn line(
         &mut self,
         line: &[u8],
@@ -1128,7 +1128,7 @@ impl Session {
     /// Reject foreign frames, malformed lengths, invalid order or mismatched response identifiers.
     ///
     /// Truncated single, first and consecutive frames reject the partial payload in
-    /// [`truncated_pci_chunks_retire_the_session`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/session.rs).
+    /// [`truncated_pci_chunks_retire_the_session`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/session.rs).
     fn receive_frame(
         &mut self,
         read: QualifiedRead,
@@ -1208,7 +1208,7 @@ impl Session {
 /// request.
 ///
 /// All initialization strings and a big-endian DID are compared byte for byte in
-/// [`exact_commands_preserve_order_and_width_limits`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/session.rs).
+/// [`exact_commands_preserve_order_and_width_limits`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/session.rs).
 fn encode(command: Command) -> Result<Vec<u8, 32>, Error> {
     let mut bytes = Vec::new();
     let text: &[u8] = match command {
@@ -1254,7 +1254,7 @@ impl fmt::Debug for Session {
     /// Returns any error writing this summary to `f`.
     ///
     /// The last sequence is visible without the identity text in
-    /// [`prompt_at_transaction_limit_is_admitted_once`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/session.rs).
+    /// [`prompt_at_transaction_limit_is_admitted_once`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/session.rs).
     #[inline]
     fn fmt(
         &self,

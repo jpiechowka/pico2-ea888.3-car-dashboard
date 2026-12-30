@@ -184,7 +184,7 @@ struct BluetoothUpdate {
 /// Return success only when `firmware` matches pinned origins, extraction metadata and exact inventories.
 ///
 /// A 6164-byte extraction claim fails against the 6970-byte pin.
-/// See [`firmware_update_binds_exact_origin_extraction_and_overlay`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/src/manifests.rs).
+/// See [`firmware_update_binds_exact_origin_extraction_and_overlay`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-provenance/src/manifests.rs).
 ///
 /// # Errors
 /// Rejects drift in revision, inventory or extraction metadata. `check_radio` subsequently hashes the actual tree.
@@ -227,7 +227,7 @@ fn validate_firmware_manifest(firmware: &Firmware) -> Result<(), String> {
 /// Values are interpolated unchanged; this is not a general URL encoder or network operation.
 ///
 /// Changing the archive URL to `other` rejects an otherwise pinned HAL release.
-/// See [`pinned_release_and_overlay_inventory_cannot_be_changed_by_the_manifest`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
+/// See [`pinned_release_and_overlay_inventory_cannot_be_changed_by_the_manifest`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-provenance/tests/verification.rs).
 fn source_url(
     name: &str,
     version: &str,

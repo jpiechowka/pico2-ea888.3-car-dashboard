@@ -340,7 +340,7 @@ pub fn rate_text(value: Option<f32>) -> String<8> {
 /// Returns `tenths` with one fractional digit and ASCII `suffix`. Discards any
 /// partial text and returns `--` if it exceeds eight bytes.
 ///
-/// The longest rate is `1000.0` in [`text_preserves_rounding_boundaries_and_unavailable_extremes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/profiling/diagnostic_values.rs).
+/// The longest rate is `1000.0` in [`text_preserves_rounding_boundaries_and_unavailable_extremes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/profiling/diagnostic_values.rs).
 fn decimal(
     tenths: u32,
     suffix: &str,

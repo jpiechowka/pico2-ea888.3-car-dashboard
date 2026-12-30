@@ -156,7 +156,7 @@ impl Default for EncoderEvents {
     /// Returns an empty mailbox with zero counters/time, as new.
     ///
     /// A fresh mailbox records opposing detents as two observations.
-    /// See [`mailbox_clear_preserves_watermark`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/input_model.rs).
+    /// See [`mailbox_clear_preserves_watermark`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/input_model.rs).
     #[inline]
     fn default() -> Self { Self::new() }
 }
@@ -195,7 +195,7 @@ impl EncoderEvents {
     /// Reentering this mailbox inside the closure violates exclusive borrowing.
     ///
     /// A full motion count leaves the prior pending batch intact.
-    /// See [`clipped_and_unrecordable_motion_is_one_loss`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/input_model.rs).
+    /// See [`clipped_and_unrecordable_motion_is_one_loss`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/input_model.rs).
     fn mutate<R>(
         &self,
         operation: impl FnOnce(&mut EncoderState) -> R,
@@ -474,7 +474,7 @@ impl EncoderEvents {
 /// final clamp also handles the unsigned magnitude of `i32::MIN`.
 ///
 /// One downward step from an out-of-range byte starts at 100 and returns 95.
-/// See [`slider_steps_match_widened_reference`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/input_model.rs).
+/// See [`slider_steps_match_widened_reference`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/input_model.rs).
 pub(crate) fn slider_after(
     current: u8,
     delta: i32,
@@ -566,7 +566,7 @@ impl Default for DebouncedButton {
     /// Returns an unsampled debouncer, as new.
     ///
     /// A fresh debouncer starts without a stable level.
-    /// See [`release_origin_decides_deferred_hold`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/input_model.rs).
+    /// See [`release_origin_decides_deferred_hold`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/input_model.rs).
     #[inline]
     fn default() -> Self { Self::new() }
 }
@@ -766,7 +766,7 @@ impl Default for DeferredButton {
     /// Returns an unarmed button with no initial level, as new.
     ///
     /// Release after 1999 ms remains a short action.
-    /// See [`release_origin_decides_deferred_hold`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/input_model.rs).
+    /// See [`release_origin_decides_deferred_hold`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/input_model.rs).
     #[inline]
     fn default() -> Self { Self::new() }
 }
@@ -876,7 +876,7 @@ impl fmt::Debug for EncoderEvents {
     /// Returns any error writing this summary to `f`.
     ///
     /// The summary discloses neither pending state nor the publisher clock.
-    /// See [`mailbox_clear_preserves_watermark`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/input_model.rs).
+    /// See [`mailbox_clear_preserves_watermark`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/input_model.rs).
     #[inline]
     fn fmt(
         &self,

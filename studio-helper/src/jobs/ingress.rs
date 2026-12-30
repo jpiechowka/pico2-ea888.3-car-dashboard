@@ -263,7 +263,7 @@ impl ProcessLogReceiver {
 /// `u64::MAX`. Atomic modification permits concurrent producers and receiver drains.
 ///
 /// Reaching the limit exactly is valid. Only an additional drop latches overflow.
-/// See [`loss_saturation_distinguishes_exact_maximum`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/jobs/ingress.rs).
+/// See [`loss_saturation_distinguishes_exact_maximum`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/jobs/ingress.rs).
 fn add(
     value: &AtomicU64,
     amount: u64,

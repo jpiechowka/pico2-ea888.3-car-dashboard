@@ -112,7 +112,7 @@ impl Counters {
     /// milliseconds and updates last/min/max. None leaves timing evidence unchanged.
     ///
     /// A response at 4 ms to a request sent at 1 ms contributes 3 ms. See
-    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/polling.rs).
+    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/polling.rs).
     fn finish(
         &mut self,
         outcome: Outcome,
@@ -249,7 +249,7 @@ pub(super) struct PreparedSession {
 /// The client separately enforces a nonzero, strictly increasing generation.
 ///
 /// A fresh 0x7E8 responder requires PID zero discovery first. See
-/// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/polling.rs).
+/// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/polling.rs).
 ///
 /// # Errors
 ///
@@ -266,7 +266,7 @@ impl PreparedSession {
     /// nonzero `epoch`, or a mapped address/epoch error. Request address is ecu-8.
     ///
     /// Epoch 1 and response ID 0x7E8 allow a fresh capability query. See
-    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/polling.rs).
+    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/polling.rs).
     ///
     /// # Errors
     ///
@@ -287,7 +287,7 @@ impl PreparedSession {
     /// immutable `config`; None selects legacy generic polling periods.
     ///
     /// With no configuration the session discovers generic coolant support. See
-    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/polling.rs).
+    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/polling.rs).
     pub(super) fn assemble(
         self,
         config: Option<&ValidatedConfig>,
@@ -305,7 +305,7 @@ impl PreparedSession {
     /// A mismatched `CONFIGURED` flag violates the storage initialization invariant.
     ///
     /// Legacy construction starts with no transmitted queries. See
-    /// [`unconfirmed_request_timeout_has_no_reply_time`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/polling.rs).
+    /// [`unconfirmed_request_timeout_has_no_reply_time`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/polling.rs).
     #[inline]
     fn assemble_variant<const CONFIGURED: bool>(
         self,
@@ -323,7 +323,7 @@ impl PreparedSession {
     /// The `CONFIGURED` storage variant must agree with the presence of `config`.
     ///
     /// An empty responder history gains its first sample on the capability reply. See
-    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/polling.rs).
+    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/polling.rs).
     #[inline]
     pub(super) fn construction_base<const CONFIGURED: bool>(
         self,
@@ -348,7 +348,7 @@ impl<'config> Session<'config> {
     /// Completes source/quality initialization for this bound responder; construction calls exactly once.
     ///
     /// A new session can publish transport errors before a first coolant value. See
-    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/polling.rs).
+    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/polling.rs).
     pub(super) fn initialize_measurements(&mut self) { self.model.initialize_for_session(self.client.response_id()); }
 
     /// Returns an unconfigured session for `ecu` in 0x7E8..=0x7EF and nonzero `epoch`,
@@ -436,7 +436,7 @@ impl<'config> Session<'config> {
     /// immutable `config`; invalid addressing/epoch returns `SessionError` before assembly.
     ///
     /// A fresh session starts without a measured latency. See
-    /// [`unconfirmed_request_timeout_has_no_reply_time`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/polling.rs).
+    /// [`unconfirmed_request_timeout_has_no_reply_time`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/polling.rs).
     ///
     /// # Errors
     ///
@@ -593,7 +593,7 @@ impl<'config> Session<'config> {
     /// increments that PID's transport-fault count. Aggregate fault counting is separate.
     ///
     /// Loss before coolant transmit completion abandons that request exactly once. See
-    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/polling.rs).
+    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/polling.rs).
     fn abandon(
         &mut self,
         fault: bool,
@@ -689,7 +689,7 @@ impl<'config> Session<'config> {
     /// shared status admission; last-good numbers remain distinct from unavailable quality.
     ///
     /// Loss during the second request makes coolant quality unavailable. See
-    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/polling.rs).
+    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/polling.rs).
     fn fault_all(
         &mut self,
         quality: Quality,
@@ -710,7 +710,7 @@ impl<'config> Session<'config> {
     /// Exhaustion panics before replacing the previous quality.
     ///
     /// A lost session records transport failure without a fabricated water temperature. See
-    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/polling.rs).
+    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/polling.rs).
     fn publish_fault(
         &mut self,
         id: SensorId,
@@ -731,7 +731,7 @@ impl<'config> Session<'config> {
     /// at the last accepted time before returning Clock.
     ///
     /// A monotonic transition from 100 to 101 ms can expire an unwritten request. See
-    /// [`unconfirmed_request_timeout_has_no_reply_time`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/polling.rs).
+    /// [`unconfirmed_request_timeout_has_no_reply_time`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/polling.rs).
     ///
     /// # Errors
     ///
@@ -755,7 +755,7 @@ impl<'config> Session<'config> {
     /// `now`), in milliseconds; stale tokens and ordinary admission errors do not.
     ///
     /// A matching reply from epoch 1 reaches the session at 4 ms. See
-    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/polling.rs).
+    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/polling.rs).
     ///
     /// # Errors
     ///
@@ -891,7 +891,7 @@ impl<'config> Session<'config> {
     /// undiscovered capability page). An index outside the seven slots is never eligible.
     ///
     /// The first bitmap admits PID 5 without a continuation request. See
-    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/polling.rs).
+    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/polling.rs).
     fn eligible(
         &self,
         index: usize,
@@ -911,7 +911,7 @@ impl<'config> Session<'config> {
     /// incompatible source or an index outside the seven-slot contract.
     ///
     /// An unconfigured session uses the legacy coolant schedule. See
-    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/polling.rs).
+    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/polling.rs).
     fn period(
         &self,
         index: usize,
@@ -986,7 +986,7 @@ impl<'config> Session<'config> {
     /// terminal wire failures; ordinary transaction failures update counters/backoff.
     ///
     /// An unconfirmed action at 101 ms invalidates wire ownership. See
-    /// [`unconfirmed_request_timeout_has_no_reply_time`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/polling.rs).
+    /// [`unconfirmed_request_timeout_has_no_reply_time`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/polling.rs).
     ///
     /// # Errors
     ///
@@ -1060,7 +1060,7 @@ impl<'config> Session<'config> {
     /// clock/terminal errors invalidate transport. Vehicle calls only with drained RX.
     ///
     /// A capability query precedes the fresh coolant request. See
-    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/polling.rs).
+    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/polling.rs).
     ///
     /// # Errors
     ///
@@ -1229,7 +1229,7 @@ impl<'config> Session<'config> {
     /// Reply timing is measured only for positive/negative outcomes with a valid send timestamp.
     ///
     /// A reply updates the first histogram before the interrupted second request. See
-    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/polling.rs).
+    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/polling.rs).
     fn finish(
         &mut self,
         request: Request,
@@ -1295,7 +1295,7 @@ impl<'config> Session<'config> {
     /// scheduled OBD requests can update capabilities, samples and reply metrics.
     ///
     /// The first capability bitmap admits the coolant query. See
-    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/polling.rs).
+    /// [`discovery_timing_survives_abandoned_coolant_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/polling.rs).
     fn positive(
         &mut self,
         response: &Response,
@@ -1347,7 +1347,7 @@ impl<'config> Session<'config> {
     /// updating metrics, quality and schedules. No guessed PID/DID value is published.
     ///
     /// Transmit expiry adds a timeout without a measured response. See
-    /// [`unconfirmed_request_timeout_has_no_reply_time`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/polling.rs).
+    /// [`unconfirmed_request_timeout_has_no_reply_time`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/polling.rs).
     fn event(
         &mut self,
         event: Event,

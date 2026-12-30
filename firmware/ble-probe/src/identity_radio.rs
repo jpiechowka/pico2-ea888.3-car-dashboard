@@ -1,5 +1,5 @@
 //! Explicit identity/collector adapter wiring. One peer and INFO SDU, optional confirmed reads,
-//! and actual link cleanup; ordinary Inspect remains INFO-only in every image.
+//! and link cleanup. Ordinary Inspect in both NGM images sends INFO only at the adapter protocol layer.
 
 use core::cell::{Cell, RefCell};
 use core::pin::pin;

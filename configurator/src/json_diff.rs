@@ -290,7 +290,7 @@ pub fn diff_configs(
     /// Return generic JSON for bounded typed `config`.
     ///
     /// A decimal edit maps to one leaf in the bounded typed document in
-    /// [`equal_and_scalar_changes_compare_typed_values_at_real_pointers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/json_diff.rs).
+    /// [`equal_and_scalar_changes_compare_typed_values_at_real_pointers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/json_diff.rs).
     ///
     /// # Errors
     /// Reject serialization or length failure. Preserve reparse line and column diagnostics.
@@ -324,7 +324,7 @@ pub fn diff_configs(
 /// This read-only scan covers at most 64 widgets with three bands each.
 ///
 /// An inactive warning and the last active band are checked in
-/// [`nonfinite_widget_values_never_become_null`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_diff.rs).
+/// [`nonfinite_widget_values_never_become_null`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/json_diff.rs).
 fn finite_numbers(config: &Config) -> bool {
     let fuel_ok = match config.fuel {
         Fuel::EquivalentGasoline => true,
@@ -376,7 +376,7 @@ impl Write for SummarySink {
     /// Return the number of bytes accepted from `buf`, setting truncation on a short write.
     ///
     /// A 257-byte request first accepts 256 bytes in
-    /// [`summary_write_reports_partial_progress`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_diff.rs).
+    /// [`summary_write_reports_partial_progress`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/json_diff.rs).
     ///
     /// # Errors
     /// Reject nonempty input when full without accepting any bytes on that call.
@@ -400,14 +400,14 @@ impl Write for SummarySink {
     /// Returns `Ok(())`; the memory-only sink has no deferred output to flush.
     ///
     /// Flushing after overflow leaves the retained prefix intact in
-    /// [`summary_write_reports_partial_progress`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_diff.rs).
+    /// [`summary_write_reports_partial_progress`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/json_diff.rs).
     fn flush(&mut self) -> io::Result<()> { Ok(()) }
 }
 /// Returns a ≤256-byte serialized prefix of `value`, trimming any final partial
 /// UTF-8 scalar and exposing truncation. The prefix need not be complete JSON.
 ///
 /// An incomplete two-byte scalar is dropped from the retained prefix in
-/// [`utf8_summary_never_ends_inside_a_character`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_diff.rs).
+/// [`utf8_summary_never_ends_inside_a_character`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/json_diff.rs).
 fn summary(value: &Value) -> ValueSummary {
     let mut sink = SummarySink {
         bytes: Vec::with_capacity(SUMMARY_BYTES),
@@ -438,7 +438,7 @@ struct Ids<'array> {
 /// Return the verified identities in `array`, or `None` for a missing, invalid or duplicate ID.
 ///
 /// Duplicate widget IDs force indexed comparison in
-/// [`duplicate_ids_fall_back_to_ambiguous_indexed_entries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/json_diff.rs).
+/// [`duplicate_ids_fall_back_to_ambiguous_indexed_entries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/json_diff.rs).
 fn ids(array: &[Value]) -> Option<Ids<'_>> {
     let mut order = Vec::with_capacity(array.len());
     let mut objects = BTreeMap::new();
@@ -464,7 +464,7 @@ impl Paths {
     /// Return the child pointers after appending an escaped key or numeric `segment`.
     ///
     /// A nested removal follows the original widget position in
-    /// [`removed_band_tracks_accepted_widget_index`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_diff.rs).
+    /// [`removed_band_tracks_accepted_widget_index`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/json_diff.rs).
     fn child<Segment>(
         &self,
         segment: Segment,
@@ -486,7 +486,7 @@ impl Paths {
 /// only `/views` selects view wording, all other caller paths denote widgets.
 ///
 /// Tail removals retain the displayed identity of the accepted object in
-/// [`ambiguous_tail_pointers_identify_the_present_document_and_displayed_side`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/json_diff.rs).
+/// [`ambiguous_tail_pointers_identify_the_present_document_and_displayed_side`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/json_diff.rs).
 fn label(
     path: &str,
     value: &Value,
@@ -508,7 +508,7 @@ impl DiffReport {
     /// `before`/`after` summaries. At capacity, increment omitted without allocation.
     ///
     /// The 513th change increments only the omitted count in
-    /// [`retained_paths_stop_at_512_but_omitted_count_is_exact`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/json_diff.rs).
+    /// [`retained_paths_stop_at_512_but_omitted_count_is_exact`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/json_diff.rs).
     fn add(
         &mut self,
         before: Option<&Value>,
@@ -537,7 +537,7 @@ impl DiffReport {
     /// compare by index. Only bounded typed configuration trees enter this recursion.
     ///
     /// A reordered widget can have both an old and new nested path in
-    /// [`removed_band_tracks_accepted_widget_index`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/json_diff.rs).
+    /// [`removed_band_tracks_accepted_widget_index`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/json_diff.rs).
     fn walk(
         &mut self,
         before: Option<&Value>,

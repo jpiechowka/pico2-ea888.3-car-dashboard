@@ -838,7 +838,7 @@ impl Probe {
     /// detail page then. Always invalidates inventory completion; returns unit.
     ///
     /// A late capacity error revokes a completed inventory. See
-    /// [`terminal_context_can_reveal_a_failure_after_inventory_completed`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/tests/discovery_failures.rs).
+    /// [`terminal_context_can_reveal_a_failure_after_inventory_completed`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/tests/discovery_failures.rs).
     const fn record_failure(
         &mut self,
         failure: InspectionFailure,
@@ -857,7 +857,7 @@ impl Probe {
     /// and enters transport fault without reusing an identity or clearing earlier evidence.
     ///
     /// Recovery at the maximum revision faults without wrapping. See
-    /// [`request_exhaustion_never_reuses_old_generation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/tests/discovery.rs).
+    /// [`request_exhaustion_never_reuses_old_generation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/tests/discovery.rs).
     fn issue(
         &mut self,
         action: Action,
@@ -880,7 +880,7 @@ impl Probe {
     /// A stale peer sets the error and exhausted IDs or timestamps leave the screen unchanged.
     ///
     /// Requesting collection shows prompt 1 without connecting. See
-    /// [`stale_prompt_receipt_does_not_authorize_collection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/model.rs).
+    /// [`stale_prompt_receipt_does_not_authorize_collection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/model.rs).
     #[inline]
     fn prompt_collection(
         &mut self,
@@ -922,7 +922,7 @@ impl Probe {
     /// Clamps at the last available row or page 4095 without changing radio intent.
     ///
     /// A positive step at a huge page number clamps to 4095. See
-    /// [`extreme_cursors_clamp_without_changing_radio_intent`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/model.rs).
+    /// [`extreme_cursors_clamp_without_changing_radio_intent`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/model.rs).
     fn rotate(
         &mut self,
         delta: i32,
@@ -1097,7 +1097,7 @@ impl Probe {
     /// with a missing or abnormal link termination latches a failure.
     ///
     /// Disconnect code 0x16 at 25 ms allows a clean end. See
-    /// [`maximum_inventory_and_identity_evidence_fit_existing_envelope`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/tests/discovery_identity.rs).
+    /// [`maximum_inventory_and_identity_evidence_fit_existing_envelope`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/tests/discovery_identity.rs).
     #[inline]
     fn finish_inspection(
         &mut self,

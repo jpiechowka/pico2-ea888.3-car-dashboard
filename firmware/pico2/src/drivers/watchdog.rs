@@ -327,7 +327,7 @@ impl RecoveryWatchdog {
     /// peripheral ordering barriers. Must not race an RP2350 ROM reboot request.
     ///
     /// An interrupted scratch write must not become a valid retained record. The
-    /// host checks this invariant in [`scratch_corruption_and_interrupted_publication_cannot_become_evidence`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/reset_evidence.rs).
+    /// host checks this invariant in [`scratch_corruption_and_interrupted_publication_cannot_become_evidence`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/reset_evidence.rs).
     fn persist_record(&mut self) {
         // Core0 startup/supervisor owns these writes. RP2350 ROM reboot uses
         // scratch2/3 as parameters and may invalidate this record; never call it
@@ -346,7 +346,7 @@ impl RecoveryWatchdog {
 /// `None` if the entry/response is unavailable or malformed; performs no reboot.
 ///
 /// A five-word reply must report support for flag 0x40. The host checks the
-/// decoder with malformed lengths and flags in [`rom_reply_requires_exact_supported_shape_and_preserves_chained_flag`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/reset_evidence.rs).
+/// decoder with malformed lengths and flags in [`rom_reply_requires_exact_supported_shape_and_preserves_chained_flag`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/reset_evidence.rs).
 fn rom_boot_type() -> Option<u8> {
     // The locked HAL's function wrapper transmutes lookup results unchecked.
     // Check the secure-Arm GS entry before constructing its function pointer.

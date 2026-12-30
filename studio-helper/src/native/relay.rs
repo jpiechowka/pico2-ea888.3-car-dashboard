@@ -64,7 +64,7 @@ impl fmt::Debug for Relay {
     /// Write bounded state metadata for `Relay` to `f`.
     ///
     /// The idle representation exposes only the zero write-failure count in
-    /// [`relay_debug_is_bounded`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/relay.rs).
+    /// [`relay_debug_is_bounded`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/relay.rs).
     ///
     /// # Errors
     ///
@@ -83,7 +83,7 @@ impl Default for Relay {
     /// Returns a new relay and attempts to start its detached terminal sink.
     ///
     /// A fresh mailbox begins with zero failed writes in
-    /// [`relay_debug_is_bounded`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/relay.rs).
+    /// [`relay_debug_is_bounded`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/relay.rs).
     #[inline]
     fn default() -> Self { Self::new() }
 }
@@ -202,7 +202,7 @@ impl Relay {
     /// Returns admission/drop counts for wire `bytes` at helper-relative `now` milliseconds, clamped by `RateGate`.
     ///
     /// A full mailbox consumes a slot before the next rate window in
-    /// [`nonblocking_mailbox_and_rate_drops_are_explicit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/relay.rs).
+    /// [`nonblocking_mailbox_and_rate_drops_are_explicit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/relay.rs).
     ///
     /// # Errors
     /// Decode, lock or framing failures return `Err`. Earlier sends and consumed slots are retained.

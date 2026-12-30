@@ -39,7 +39,7 @@ use windows_sys::Win32::{
 /// Reject inaccessible files, links and Windows handles of the wrong type.
 ///
 /// Holding the artifact blocks replacement. See
-/// [`held_file_and_parent_reject_overwrite_and_relocation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/file_locks.rs).
+/// [`held_file_and_parent_reject_overwrite_and_relocation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/file_locks.rs).
 pub(super) fn read_file(path: &Path) -> Result<File, String> {
     reject_reparse(path)?;
     #[cfg(windows)]
@@ -70,7 +70,7 @@ pub(super) fn read_file(path: &Path) -> Result<File, String> {
 /// Reject missing metadata and symbolic or reparse links.
 ///
 /// The ordinary temporary artifact is admitted for reading. See
-/// [`held_file_and_parent_reject_overwrite_and_relocation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/file_locks.rs).
+/// [`held_file_and_parent_reject_overwrite_and_relocation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/file_locks.rs).
 fn reject_reparse(path: &Path) -> Result<(), String> {
     let metadata = fs::symlink_metadata(path).map_err(|error| error.to_string())?;
     if metadata.file_type().is_symlink() {
@@ -95,7 +95,7 @@ fn reject_reparse(path: &Path) -> Result<(), String> {
 /// Return the first rejected path or unavailable handle.
 ///
 /// The retained parent resists relocation. See
-/// [`held_file_and_parent_reject_overwrite_and_relocation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/file_locks.rs).
+/// [`held_file_and_parent_reject_overwrite_and_relocation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/file_locks.rs).
 pub(super) fn ancestors(paths: &[PathBuf]) -> Result<Vec<File>, String> {
     let mut parents = BTreeSet::new();
     for path in paths {
@@ -128,7 +128,7 @@ impl DeleteFile {
     /// Reject non-files, links, sharing conflicts and unsupported hosts.
     ///
     /// A retained reader prevents admission for deletion. See
-    /// [`preflight_all_refuses_unknown_members_replacements_readers_and_protected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
+    /// [`preflight_all_refuses_unknown_members_replacements_readers_and_protected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_storage.rs).
     pub(super) fn open(path: &Path) -> Result<Self, String> { Self::open_kind(path, false) }
 
     /// Returns a held directory for `path`, rejecting links/wrong types/open errors.
@@ -138,7 +138,7 @@ impl DeleteFile {
     /// Reject non-directories, links, sharing conflicts and unsupported hosts.
     ///
     /// The attempt root is opened before pruning scratch. See
-    /// [`failure_disposes_generated_source_retains_diagnostics_and_frees_explicitly`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
+    /// [`failure_disposes_generated_source_retains_diagnostics_and_frees_explicitly`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_storage.rs).
     pub(super) fn directory(path: &Path) -> Result<Self, String> { Self::open_kind(path, true) }
 
     /// Open `path` without traversing its final reparse point and validate handle
@@ -151,7 +151,7 @@ impl DeleteFile {
     /// Reject a type mismatch or a missing, shared or linked object.
     ///
     /// A conflicting reader aborts the whole batch. See
-    /// [`preflight_all_refuses_unknown_members_replacements_readers_and_protected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
+    /// [`preflight_all_refuses_unknown_members_replacements_readers_and_protected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_storage.rs).
     fn open_kind(
         path: &Path,
         #[cfg(windows)] directory: bool,
@@ -187,7 +187,7 @@ impl DeleteFile {
     /// Report a failed handle query or unsupported platform.
     ///
     /// A same-size replacement has a different identity. See
-    /// [`preflight_all_refuses_unknown_members_replacements_readers_and_protected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
+    /// [`preflight_all_refuses_unknown_members_replacements_readers_and_protected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_storage.rs).
     pub(super) fn identity(&self) -> Result<String, String> { file_identity(&self.0) }
 
     /// Returns held-file length in bytes, or the metadata query error.
@@ -196,7 +196,7 @@ impl DeleteFile {
     /// Report unavailable file metadata.
     ///
     /// Both metadata lengths enter the retained charge. See
-    /// [`altered_record_charge_blocks_cleanup`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
+    /// [`altered_record_charge_blocks_cleanup`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_storage.rs).
     pub(super) fn len(&self) -> Result<u64, String> {
         self.0
             .metadata()
@@ -211,7 +211,7 @@ impl DeleteFile {
     /// Reject a failed read or a record beyond 64 KiB.
     ///
     /// A rejected sentinel leaves the original manifest readable. See
-    /// [`sentinel_overflow_leaves_the_cursor_untouched`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/file_locks.rs).
+    /// [`sentinel_overflow_leaves_the_cursor_untouched`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/file_locks.rs).
     pub(super) fn bytes(&self) -> Result<Vec<u8>, String> { self.bytes_bounded(0x0001_0000) }
 
     /// Returns bytes from the held handle's current cursor up to `limit`, advancing
@@ -223,7 +223,7 @@ impl DeleteFile {
     /// Reject an unrepresentable bound, read failure or oversized record.
     ///
     /// The maximum input limit is rejected before a read. See
-    /// [`sentinel_overflow_leaves_the_cursor_untouched`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/file_locks.rs).
+    /// [`sentinel_overflow_leaves_the_cursor_untouched`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/file_locks.rs).
     pub(super) fn bytes_bounded(
         &self,
         limit: usize,
@@ -242,7 +242,7 @@ impl DeleteFile {
     /// Report a refused deletion or unsupported host.
     ///
     /// Only the selected closed attempt disappears. See
-    /// [`failure_disposes_generated_source_retains_diagnostics_and_frees_explicitly`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
+    /// [`failure_disposes_generated_source_retains_diagnostics_and_frees_explicitly`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_storage.rs).
     pub(super) fn remove(self) -> Result<(), String> {
         #[cfg(windows)]
         {
@@ -286,7 +286,7 @@ impl DeleteFile {
 /// Report an OS query failure or unsupported host.
 ///
 /// A same-size file replacement invalidates the plan. See
-/// [`preflight_all_refuses_unknown_members_replacements_readers_and_protected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
+/// [`preflight_all_refuses_unknown_members_replacements_readers_and_protected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_storage.rs).
 pub(super) fn file_identity(
     #[cfg(windows)] file: &File,
     #[cfg(not(windows))] _: &File,
@@ -316,7 +316,7 @@ pub(super) fn file_identity(
 /// Report directory admission and identity failures.
 ///
 /// Fresh reservations retain distinct attempt roots. See
-/// [`artifact_count_and_exact_accounting_release_only_selected_capacity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
+/// [`artifact_count_and_exact_accounting_release_only_selected_capacity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_storage.rs).
 pub(super) fn directory_identity(path: &Path) -> Result<String, String> { file_identity(&directory_file(path)?) }
 /// Returns a Windows directory handle for `path`, denying delete sharing while held.
 ///
@@ -327,7 +327,7 @@ pub(super) fn directory_identity(path: &Path) -> Result<String, String> { file_i
 /// Reject inaccessible, linked or non-directory paths and unsupported hosts.
 ///
 /// The temporary parent stays locked during file use. See
-/// [`held_file_and_parent_reject_overwrite_and_relocation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/file_locks.rs).
+/// [`held_file_and_parent_reject_overwrite_and_relocation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/file_locks.rs).
 pub(super) fn directory_file(
     #[cfg(windows)] path: &Path,
     #[cfg(not(windows))] _: &Path,
@@ -361,7 +361,7 @@ pub(super) fn directory_file(
 /// Reject an unrepresentable sentinel before reading. Report I/O or size failures.
 ///
 /// An invalid length must leave the cursor untouched. See
-/// [`sentinel_overflow_leaves_the_cursor_untouched`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/file_locks.rs).
+/// [`sentinel_overflow_leaves_the_cursor_untouched`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/file_locks.rs).
 pub(super) fn read_bounded(
     file: &File,
     limit: usize,
@@ -390,7 +390,7 @@ pub(super) fn read_bounded(
 /// Return the filesystem error on an existing path or inaccessible parent.
 ///
 /// The temporary root starts as a new directory. See
-/// [`held_file_and_parent_reject_overwrite_and_relocation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/file_locks.rs).
+/// [`held_file_and_parent_reject_overwrite_and_relocation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/file_locks.rs).
 pub(super) fn create_exclusive(path: &Path) -> io::Result<()> { DirBuilder::new().recursive(false).create(path) }
 #[cfg(test)]
 #[cfg(windows)]

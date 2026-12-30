@@ -77,7 +77,7 @@ impl AppearanceSnapshot {
     /// Return success for valid portable fields before binding them to a widget.
     ///
     /// Invalid precision is rejected before editing. See
-    /// [`invalid_typed_snapshot_and_empty_view_have_no_editor_effects`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/appearance_presets.rs).
+    /// [`invalid_typed_snapshot_and_empty_view_have_no_editor_effects`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/appearance_presets.rs).
     ///
     /// # Errors
     ///
@@ -120,7 +120,7 @@ impl From<SnapshotIssue> for EditorError {
     /// Return the corresponding field-level diagnostic for `issue`.
     ///
     /// An excessive precision maps to the shared decimals field. See
-    /// [`preset_diagnostics_keep_names_private`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
+    /// [`preset_diagnostics_keep_names_private`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/state_contracts.rs).
     #[inline]
     fn from(issue: SnapshotIssue) -> Self {
         let (code, field) = match issue {
@@ -194,7 +194,7 @@ impl AppearanceRequest {
     /// The editor resolves `target` before construction and applies `scope` relative to it.
     ///
     /// A request captured before import cannot edit the imported document. See
-    /// [`stale_owner_pending_json_raw_pointer_and_import_cannot_apply_or_copy`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/appearance_presets.rs).
+    /// [`stale_owner_pending_json_raw_pointer_and_import_cannot_apply_or_copy`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/appearance_presets.rs).
     pub(crate) const fn new(
         stamp: EditorStamp,
         target: InspectionTarget,
@@ -212,13 +212,13 @@ impl AppearanceRequest {
     /// Returns the action stamp to check before accepting this request.
     ///
     /// An old action stamp prevents applying the request. See
-    /// [`stale_owner_pending_json_raw_pointer_and_import_cannot_apply_or_copy`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/appearance_presets.rs).
+    /// [`stale_owner_pending_json_raw_pointer_and_import_cannot_apply_or_copy`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/appearance_presets.rs).
     pub(crate) const fn stamp(self) -> EditorStamp { self.stamp }
 
     /// Returns the original inspection target for resolution against the current editor.
     ///
     /// A retired inspection target cannot be reused. See
-    /// [`parsed_valid_and_invalid_json_and_retired_inspection_epochs_reject_appearance`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/appearance_presets.rs).
+    /// [`parsed_valid_and_invalid_json_and_retired_inspection_epochs_reject_appearance`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/appearance_presets.rs).
     pub(crate) const fn target(self) -> InspectionTarget { self.target }
 
     /// Returns captured portable values; editor identity is retained in the request.
@@ -255,7 +255,7 @@ pub struct AppearancePreview {
 /// Caller validates the snapshot and complete configuration; no failure is returned by this field copier.
 ///
 /// Unsupported destination preferences survive the copy. See
-/// [`capabilities_use_the_resulting_style_and_preserve_unsupported_preferences`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/appearance_presets.rs).
+/// [`capabilities_use_the_resulting_style_and_preserve_unsupported_preferences`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/appearance_presets.rs).
 pub(crate) fn apply_snapshot(
     widget: &mut Widget,
     snapshot: AppearanceSnapshot,
@@ -435,7 +435,7 @@ impl Default for AppearanceSession {
     /// Returns an empty session sourcing the selected widget with no palette override or preview.
     ///
     /// A fresh offer starts with the selected widget and no override. See
-    /// [`preset_diagnostics_keep_names_private`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
+    /// [`preset_diagnostics_keep_names_private`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/state_contracts.rs).
     #[inline]
     fn default() -> Self {
         Self {
@@ -509,7 +509,7 @@ impl AppearanceSession {
     /// Advances choice identity and clears preview; returns exhaustion without mutation instead of wrapping.
     ///
     /// Replacing a source retires its confirmation. See
-    /// [`explicit_source_choices_retire_old_offers_and_confirmations`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/appearance_presets.rs).
+    /// [`explicit_source_choices_retire_old_offers_and_confirmations`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/appearance_presets.rs).
     ///
     /// # Errors
     /// Returns an exhaustion error if no new choice generation remains.
@@ -791,7 +791,7 @@ impl fmt::Debug for PresetStore {
     /// Return the first formatting error from `f`.
     ///
     /// A named preset contributes to the count without printing its name. See
-    /// [`preset_diagnostics_keep_names_private`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
+    /// [`preset_diagnostics_keep_names_private`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/state_contracts.rs).
     #[inline]
     fn fmt(
         &self,
@@ -807,7 +807,7 @@ impl fmt::Debug for PresetStore {
 /// Returns exact bounded `text` as a name; rejects nonprintable/non-ASCII, empty or all-space names.
 ///
 /// Invalid names cannot replace the library. See
-/// [`bounded_preset_import_names_capacity_duplicate_and_invalid_restore`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/appearance_presets.rs).
+/// [`bounded_preset_import_names_capacity_duplicate_and_invalid_restore`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/appearance_presets.rs).
 ///
 /// # Errors
 /// Rejects empty, nonprintable, overlong and all-space names.
@@ -825,7 +825,7 @@ fn name(text: &str) -> Result<heapless::String<32>, PresetError> {
 /// Any malformed, oversized or invalid record rejects the entire import.
 ///
 /// A duplicate wire field cannot partially replace the library. See
-/// [`exact_wire_limit_duplicate_fields_and_full_record_capacity_are_atomic`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/appearance_presets.rs).
+/// [`exact_wire_limit_duplicate_fields_and_full_record_capacity_are_atomic`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/appearance_presets.rs).
 ///
 /// # Errors
 /// Rejects oversized or malformed JSON, unknown versions and invalid or duplicate records.
@@ -849,7 +849,7 @@ fn decode(text: &str) -> Result<heapless::Vec<PresetRecord, MAX_PRESETS>, Preset
 /// Returns version-1 bounded JSON for already-admitted `records`, or serialization/size error.
 ///
 /// A full library must still fit its wire limit. See
-/// [`exact_wire_limit_duplicate_fields_and_full_record_capacity_are_atomic`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/appearance_presets.rs).
+/// [`exact_wire_limit_duplicate_fields_and_full_record_capacity_are_atomic`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/appearance_presets.rs).
 ///
 /// # Errors
 /// Reports a serialization error or encoded output above 32 KiB.
@@ -964,7 +964,7 @@ impl PresetStore {
     /// status.
     ///
     /// Revision exhaustion prevents record replacement. See
-    /// [`preset_revision_request_and_source_exhaustion_never_wrap_or_publish`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/appearance_presets.rs).
+    /// [`preset_revision_request_and_source_exhaustion_never_wrap_or_publish`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/appearance_presets.rs).
     ///
     /// # Errors
     /// Rejects encoding failure or identity exhaustion before committing the replacement.
@@ -1171,7 +1171,7 @@ impl PresetStore {
     /// Retires write authority and trusted baseline, recording admission `error` while retaining records.
     ///
     /// A failed reload retires the previous write authority. See
-    /// [`failed_reload_observations_retire_saved_status_and_old_write_authority`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/appearance_presets.rs).
+    /// [`failed_reload_observations_retire_saved_status_and_old_write_authority`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/appearance_presets.rs).
     fn failed_observation(
         &mut self,
         error: PresetError,
@@ -1207,7 +1207,7 @@ impl PresetStore {
     /// Encoding/owner/request exhaustion leaves state unchanged. Caller must have admitted the baseline's bound.
     ///
     /// An exhausted request issuer cannot publish a save. See
-    /// [`preset_revision_request_and_source_exhaustion_never_wrap_or_publish`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/appearance_presets.rs).
+    /// [`preset_revision_request_and_source_exhaustion_never_wrap_or_publish`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/appearance_presets.rs).
     ///
     /// # Errors
     /// Reports encoding failure or an unavailable owner or request identity.
@@ -1322,7 +1322,7 @@ mod exhaustion_tests {
     /// Returns a portable snapshot from the reviewed default widget.
     ///
     /// A valid captured style isolates the effect of exhausted counters. See
-    /// [`preset_revision_request_and_source_exhaustion_never_wrap_or_publish`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/appearance_presets.rs).
+    /// [`preset_revision_request_and_source_exhaustion_never_wrap_or_publish`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/appearance_presets.rs).
     ///
     /// # Errors
     /// Returns a missing-fixture error if the defaults have no widgets.

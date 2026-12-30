@@ -16,13 +16,13 @@ static DROPPED: AtomicBool = AtomicBool::new(false);
 /// Return whether stderr is interactive and the user has not set `NO_COLOR`.
 ///
 /// The default relay reads terminal colour policy before any write in
-/// [`relay_debug_is_bounded`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/relay.rs).
+/// [`relay_debug_is_bounded`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/relay.rs).
 pub(super) fn use_color() -> bool { io::stderr().is_terminal() && env::var_os("NO_COLOR").is_none() }
 
 /// Return the bounded sender after detaching the sink, or `None` if thread creation fails.
 ///
 /// The first build event initializes the queue before the missing-tool failure in
-/// [`build_rejects_stale_token_and_closes_prerequisite_failure_without_artifact`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+/// [`build_rejects_stale_token_and_closes_prerequisite_failure_without_artifact`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
 fn start() -> Option<SyncSender<(bool, String)>> {
     let (sender, receiver) = sync_channel::<(bool, String)>(64);
     let color = use_color();
@@ -44,7 +44,7 @@ fn start() -> Option<SyncSender<(bool, String)>> {
 /// Consume the prior `dropped` marker and restore it on failure, including partial writes.
 ///
 /// A closed writer marks the next visible line exactly once in
-/// [`line_recovery`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/terminal.rs).
+/// [`line_recovery`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/terminal.rs).
 fn line<Writer>(
     output: &mut Writer,
     dropped: &AtomicBool,
@@ -73,7 +73,7 @@ fn line<Writer>(
 /// Clip during collection so large inputs need no intermediate formatted copy.
 ///
 /// A Unicode message is clipped after control removal in
-/// [`line_recovery`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/terminal.rs).
+/// [`line_recovery`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/terminal.rs).
 fn sanitized(
     error: bool,
     context: &str,
@@ -96,7 +96,7 @@ fn sanitized(
 /// Callers never block on terminal writes. This function performs no secret redaction.
 ///
 /// A missing converter produces a local failure event as the build closes in
-/// [`build_rejects_stale_token_and_closes_prerequisite_failure_without_artifact`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+/// [`build_rejects_stale_token_and_closes_prerequisite_failure_without_artifact`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
 pub(super) fn event(
     error: bool,
     context: &str,

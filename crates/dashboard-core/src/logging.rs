@@ -69,7 +69,7 @@ impl Default for QualityTransitions {
     /// Returns a quiet, uninitialized quality observer.
     ///
     /// The initial unknown snapshot is quiet.
-    /// See [`busy_transition_preserves_fault_and_debug_privacy`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/logging.rs).
+    /// See [`busy_transition_preserves_fault_and_debug_privacy`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/logging.rs).
     #[inline]
     fn default() -> Self { Self::new() }
 }
@@ -272,7 +272,7 @@ impl fmt::Write for Message {
     /// prefix is final and every subsequent write fails without mutation.
     ///
     /// A four-byte glyph cannot occupy three remaining bytes.
-    /// See [`truncation_is_sticky_at_utf8_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/logging.rs).
+    /// See [`truncation_is_sticky_at_utf8_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/logging.rs).
     #[inline]
     fn write_str(
         &mut self,
@@ -472,7 +472,7 @@ impl Default for LogBuffer {
     /// Returns an empty ring with no issued sequences.
     ///
     /// The first accepted event receives sequence one.
-    /// See [`busy_transition_preserves_fault_and_debug_privacy`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/logging.rs).
+    /// See [`busy_transition_preserves_fault_and_debug_privacy`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/logging.rs).
     #[inline]
     fn default() -> Self { Self::new() }
 }
@@ -539,7 +539,7 @@ impl LogBuffer {
     /// Returns inclusive oldest/newest retained sequence bounds, or `None` when empty.
     ///
     /// At sequence exhaustion a full buffer retains exactly 128 events.
-    /// See [`terminal_ring_preserves_complete_windows`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/logging.rs).
+    /// See [`terminal_ring_preserves_complete_windows`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/logging.rs).
     fn bounds(&self) -> Option<(u64, u64)> {
         let previous = u64::try_from(self.count.checked_sub(1)?).ok()?;
         Some((self.sequence.checked_sub(previous)?, self.sequence))
@@ -549,7 +549,7 @@ impl LogBuffer {
     /// to retain a full available window; empty history returns `None`.
     ///
     /// An expired anchor clamps to the oldest complete twelve-row window.
-    /// See [`terminal_ring_preserves_complete_windows`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/logging.rs).
+    /// See [`terminal_ring_preserves_complete_windows`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/logging.rs).
     fn end(
         &self,
         anchor: Option<u64>,
@@ -674,7 +674,7 @@ pub struct Counters {
 /// Saturating-increments `counter` with relaxed atomic ordering; supplies statistics, not synchronization.
 ///
 /// A contended append cannot wrap an already saturated loss counter.
-/// See [`fault_survives_a_busy_history_and_counters_saturate`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/logging.rs).
+/// See [`fault_survives_a_busy_history_and_counters_saturate`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/logging.rs).
 fn count(counter: &AtomicU32) {
     if let Err(current) = counter.try_update(Ordering::Relaxed, Ordering::Relaxed, |value| value.checked_add(1)) {
         // checked_add returns None only at saturation. Do not retry a full counter.
@@ -720,7 +720,7 @@ impl<M: RawMutex> Default for LogStore<M> {
     /// Returns an empty store with no fault or recorded losses.
     ///
     /// Fresh storage starts without a protected fault or a recorded transition.
-    /// See [`busy_transition_preserves_fault_and_debug_privacy`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/logging.rs).
+    /// See [`busy_transition_preserves_fault_and_debug_privacy`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/logging.rs).
     #[inline]
     fn default() -> Self { Self::new() }
 }
@@ -916,7 +916,7 @@ impl fmt::Debug for Window {
     /// Returns any error writing this summary to `f`.
     ///
     /// A retained message stays out of diagnostic text.
-    /// See [`busy_transition_preserves_fault_and_debug_privacy`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/logging.rs).
+    /// See [`busy_transition_preserves_fault_and_debug_privacy`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/logging.rs).
     #[inline]
     fn fmt(
         &self,
@@ -938,7 +938,7 @@ impl fmt::Debug for LogBuffer {
     /// Returns any error writing this summary to `f`.
     ///
     /// A retained message stays out of diagnostic text.
-    /// See [`busy_transition_preserves_fault_and_debug_privacy`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/logging.rs).
+    /// See [`busy_transition_preserves_fault_and_debug_privacy`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/logging.rs).
     #[inline]
     fn fmt(
         &self,
@@ -959,7 +959,7 @@ impl<M: RawMutex> fmt::Debug for LogStore<M> {
     /// Returns any error writing this summary to `f`.
     ///
     /// The protected message stays out of diagnostic text.
-    /// See [`busy_transition_preserves_fault_and_debug_privacy`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/logging.rs).
+    /// See [`busy_transition_preserves_fault_and_debug_privacy`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/logging.rs).
     #[inline]
     fn fmt(
         &self,

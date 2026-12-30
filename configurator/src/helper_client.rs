@@ -110,7 +110,7 @@ impl fmt::Debug for PreparedBuild {
     /// Return the first formatting error from `f`.
     ///
     /// The captured options revision and project byte count are visible without hashes. See
-    /// [`build_diagnostics_track_cached_content`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
+    /// [`build_diagnostics_track_cached_content`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/state_contracts.rs).
     #[inline]
     fn fmt(
         &self,
@@ -632,7 +632,7 @@ impl fmt::Debug for Connection {
     /// Return the first formatting error from `f`.
     ///
     /// A live session reports credential presence without revealing its capability. See
-    /// [`closed_jobs_keep_their_terminal_evidence`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/helper_client.rs).
+    /// [`closed_jobs_keep_their_terminal_evidence`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/helper_client.rs).
     #[inline]
     fn fmt(
         &self,
@@ -785,7 +785,7 @@ impl fmt::Debug for JobFeed {
     /// Return the first formatting error from `f`.
     ///
     /// A sealed feed reports its empty history without printing a job identity. See
-    /// [`closed_jobs_keep_their_terminal_evidence`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/helper_client.rs).
+    /// [`closed_jobs_keep_their_terminal_evidence`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/helper_client.rs).
     #[inline]
     fn fmt(
         &self,
@@ -1179,7 +1179,7 @@ mod tests {
     /// Return a schema or credential-shape error.
     ///
     /// A valid session starts a feed but cannot change a closed job. See
-    /// [`closed_jobs_keep_their_terminal_evidence`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/helper_client.rs).
+    /// [`closed_jobs_keep_their_terminal_evidence`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/helper_client.rs).
     fn connection() -> Result<Connection, String> {
         let body = format!(
             r#"{{"protocol_version":2,"session_id":"{}","capability":"{}"}}"#,
@@ -1195,7 +1195,7 @@ mod tests {
     /// Return malformed job identity or stage bounds.
     ///
     /// A later failure cannot overwrite the success. See
-    /// [`closed_jobs_keep_their_terminal_evidence`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/helper_client.rs).
+    /// [`closed_jobs_keep_their_terminal_evidence`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/helper_client.rs).
     fn closed(session: &Connection) -> Result<JobSummary, String> {
         Ok(JobSummary {
             session_id: session.session().clone(),
@@ -1286,7 +1286,7 @@ mod tests {
     /// Return malformed fixture text or identity.
     ///
     /// Unsupported serial syntax prevents selection. See
-    /// [`unsupported_serial_never_retains_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/helper_client.rs).
+    /// [`unsupported_serial_never_retains_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/helper_client.rs).
     fn descriptor(serial: &str) -> Result<DeviceSummary, String> {
         Ok(DeviceSummary {
             device_id: DeviceId::new("d".repeat(32)).checked()?,

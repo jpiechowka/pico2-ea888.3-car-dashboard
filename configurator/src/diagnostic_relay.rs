@@ -183,7 +183,7 @@ impl fmt::Debug for Queue {
     /// Return the first formatting error from `f`.
     ///
     /// A leased warning reports an in-flight batch without exposing its message. See
-    /// [`event_metadata_omits_private_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
+    /// [`event_metadata_omits_private_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/state_contracts.rs).
     #[inline]
     fn fmt(
         &self,

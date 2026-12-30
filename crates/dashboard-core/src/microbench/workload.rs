@@ -85,7 +85,7 @@ impl Kernel {
 /// Returns the exact synthetic reading for `step` in the repeating -9 through +9 sequence.
 ///
 /// The seed spans -9 through +9, with -7 at the last step.
-/// See [`synthetic_history_exhaustion_invalidates_checksum`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/microbench/workload.rs).
+/// See [`synthetic_history_exhaustion_invalidates_checksum`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/microbench/workload.rs).
 fn sample(step: u64) -> f32 {
     // Only the low byte is significant because the residue lies in 0..=18.
     f32::from(step.rem_euclid(19).to_le_bytes()[0]) - 9.0
@@ -118,7 +118,7 @@ impl Default for Fixture {
     /// Returns the same deterministic seeded fixture as [`Self::new`].
     ///
     /// The initial fixture ends at step 59 and the first update uses step 60.
-    /// See [`synthetic_history_exhaustion_invalidates_checksum`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/microbench/workload.rs).
+    /// See [`synthetic_history_exhaustion_invalidates_checksum`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/microbench/workload.rs).
     #[inline]
     fn default() -> Self { Self::new() }
 }
@@ -373,7 +373,7 @@ impl fmt::Debug for Fixture {
     /// Returns any error writing this summary to `f`.
     ///
     /// A timestamp overflow marks the fixture invalid without printing sample data.
-    /// See [`synthetic_history_exhaustion_invalidates_checksum`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/microbench/workload.rs).
+    /// See [`synthetic_history_exhaustion_invalidates_checksum`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/microbench/workload.rs).
     #[inline]
     fn fmt(
         &self,

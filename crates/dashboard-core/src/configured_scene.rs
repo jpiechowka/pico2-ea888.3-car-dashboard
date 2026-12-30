@@ -815,7 +815,7 @@ pub(crate) fn panel_color(color: Color) -> Rgb565 { Rgb565::from(RawU16::new(col
 /// Check placement and prepared readings before any panel writes.
 ///
 /// Slot zero with readings for an absent view leaves every original byte intact.
-/// See [`missing_prepared_slot_preserves_pixels`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/configured_scene.rs).
+/// See [`missing_prepared_slot_preserves_pixels`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/configured_scene.rs).
 fn draw_widget_palette<D>(
     display: &mut D,
     scene: &DashboardScene<'_>,

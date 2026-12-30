@@ -44,7 +44,7 @@ impl Drop for Job {
     /// Closes the Job handle, requesting termination of remaining associated processes; explicit join is separate.
     ///
     /// The job leaves scope after the supervised child returns exit code 7. See
-    /// [`successful_and_failed_exit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+    /// [`successful_and_failed_exit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process/windows.rs).
     fn drop(&mut self) {
         // SAFETY: Job exclusively owns a non-null handle created by CreateJobObjectW.
         if unsafe { CloseHandle(self.0) } == 0_i32 {
@@ -59,7 +59,7 @@ impl Job {
     /// Release any acquired handle on a creation, structure-size or configuration failure.
     ///
     /// The overflow test relies on descendants joining the same job. See
-    /// [`descendant_is_observed_and_joined`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+    /// [`descendant_is_observed_and_joined`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process/windows.rs).
     fn new() -> io::Result<Self> {
         // SAFETY: CreateJobObjectW permits both arguments to be null, requesting
         // a non-inheritable handle with default security and no shared name.
@@ -92,7 +92,7 @@ impl Job {
     /// Return the Win32 accounting failure or an unrepresentable structure size.
     ///
     /// The retained process handle independently confirms termination. See
-    /// [`descendant_is_observed_and_joined`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+    /// [`descendant_is_observed_and_joined`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process/windows.rs).
     fn active(&self) -> io::Result<u32> {
         let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
         let size = u32::try_from(size_of_val(&info)).map_err(io::Error::other)?;
@@ -120,7 +120,7 @@ impl Job {
     /// Termination, accounting or deadline errors become fatal cleanup failures.
     ///
     /// A live descendant must be stopped before returning a quota error. See
-    /// [`descendant_is_observed_and_joined`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+    /// [`descendant_is_observed_and_joined`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process/windows.rs).
     fn terminate_and_join(&self) -> Result<(), Failure> {
         // SAFETY: the live Job handle is exclusively owned; exit code 1 is an ordinary termination status.
         if unsafe { TerminateJobObject(self.0, 1) } == 0_i32 {
@@ -170,7 +170,7 @@ impl Pipe {
     /// Report a framer configuration error before any child can be spawned.
     ///
     /// Separate decoders preserve the partial stdout and the complete stderr line. See
-    /// [`cancellation_finishes_both_streams_and_accounts_loss`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+    /// [`cancellation_finishes_both_streams_and_accounts_loss`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process/windows.rs).
     fn new(stderr: bool) -> Result<Self, Failure> {
         Ok(Self {
             frame: StreamFramer::new(&[]).map_err(|error| Failure::new(FailureKind::Io, error.to_string()))?,
@@ -191,7 +191,7 @@ impl Pipe {
     /// Return missing-handle, pipe, framing or quota errors. Count each known discarded byte.
     ///
     /// The child cannot exit until its first message reaches the observer. See
-    /// [`sanitized_output_is_delivered_before_child_exit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+    /// [`sanitized_output_is_delivered_before_child_exit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process/windows.rs).
     fn drain_to(
         &mut self,
         pipe: Option<&mut (impl Read + AsRawHandle)>,
@@ -265,7 +265,7 @@ impl Pipe {
     /// Return a framing error if the decoder has already closed unexpectedly.
     ///
     /// A truncated scalar becomes a replacement character at timeout. See
-    /// [`deadline_retains_sanitized_partial_line`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+    /// [`deadline_retains_sanitized_partial_line`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process/windows.rs).
     fn finish(
         &mut self,
         sink: &mut dyn FnMut(bool, &str),
@@ -289,7 +289,7 @@ impl Pipe {
 /// Return launch, stream, deadline, quota, cancellation or cleanup errors with bounded diagnostic tails.
 ///
 /// Exit 7 still yields both streams. See
-/// [`successful_and_failed_exit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+/// [`successful_and_failed_exit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process/windows.rs).
 pub(super) fn run(
     path: &Path,
     args: &[&str],
@@ -315,7 +315,7 @@ pub(super) fn run(
 /// A panic in `sink` unwinds through kill-on-close but bypasses explicit join and accounting.
 ///
 /// A child with a sleeping descendant exceeds its output budget. See
-/// [`descendant_is_observed_and_joined`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+/// [`descendant_is_observed_and_joined`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process/windows.rs).
 pub(super) fn run_stream(
     path: &Path,
     args: &[&str],
@@ -409,7 +409,7 @@ pub(super) fn run_stream(
 /// on `failure`. Secondary errors supplement but never replace the first cause or a fatal cleanup failure.
 ///
 /// A partial line at timeout reaches both the sink and the failure tail. See
-/// [`deadline_retains_sanitized_partial_line`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+/// [`deadline_retains_sanitized_partial_line`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process/windows.rs).
 fn recover(
     child: &mut Child,
     out: &mut Pipe,
@@ -469,7 +469,7 @@ mod tests {
     /// Return a fixture failure if the search path or Python is missing.
     ///
     /// The Python fixture waits for an explicit acknowledgement. See
-    /// [`sanitized_output_is_delivered_before_child_exit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+    /// [`sanitized_output_is_delivered_before_child_exit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process/windows.rs).
     fn cmd() -> Result<PathBuf, String> {
         split_paths(&var_os("PATH").checked()?)
             .map(|directory| directory.join("python.exe"))
@@ -483,7 +483,7 @@ mod tests {
     /// Report a clock before the Unix epoch or an existing path before spawning the child.
     ///
     /// The barrier must not open before the live process observation. See
-    /// [`descendant_is_observed_and_joined`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+    /// [`descendant_is_observed_and_joined`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process/windows.rs).
     fn marker_path(name: &str) -> Result<PathBuf, String> {
         let marker = temp_dir().join(format!(
             "studio-{name}-{}-{}",
@@ -712,7 +712,7 @@ mod tests {
     /// Return the Win32 failure if no such process can be observed.
     ///
     /// Keep the same process handle across the forced termination. See
-    /// [`descendant_is_observed_and_joined`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+    /// [`descendant_is_observed_and_joined`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process/windows.rs).
     fn observe(pid: u32) -> io::Result<OwnedHandle> {
         // SAFETY: OpenProcess accepts a numeric PID. Request only limited query
         // access, with inheritance disabled. No pointers are passed.
@@ -731,7 +731,7 @@ mod tests {
     /// Return the last system error on a failed status query.
     ///
     /// The sleeping Python child changes from active to exited. See
-    /// [`descendant_is_observed_and_joined`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process/windows.rs).
+    /// [`descendant_is_observed_and_joined`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process/windows.rs).
     fn exit_code(handle: &OwnedHandle) -> io::Result<u32> {
         let mut code = 0;
         // SAFETY: observe requested PROCESS_QUERY_LIMITED_INFORMATION. The borrow keeps

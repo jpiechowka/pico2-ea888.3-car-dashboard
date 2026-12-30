@@ -395,7 +395,7 @@ impl RejectedDeclaration {
     /// successful reconstruction preserves the original length without inventing tail data.
     ///
     /// An 18-byte prefix cannot represent a 20-byte declaration. See
-    /// [`retained_declaration_requires_full_bounded_prefix`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/failure.rs).
+    /// [`retained_declaration_requires_full_bounded_prefix`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/failure.rs).
     pub(crate) fn from_prefix(
         handle: u16,
         length: u16,

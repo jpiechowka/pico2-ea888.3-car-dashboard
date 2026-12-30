@@ -740,7 +740,7 @@ impl Default for Session {
     /// Returns an idle session with no attempt, request, clock or received evidence.
     ///
     /// The default session starts idle and issues one INFO permit after channel setup.
-    /// See [`cleanup_receipt_retains_clock_fault`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/canyonero/session.rs).
+    /// See [`cleanup_receipt_retains_clock_fault`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/canyonero/session.rs).
     #[inline]
     fn default() -> Self { Self::new() }
 }
@@ -878,7 +878,7 @@ impl Session {
     /// Returns the fixed post-INFO allowance for this explicit constructor policy.
     ///
     /// A normal INFO completion leaves five seconds for cleanup.
-    /// See [`cleanup_receipt_retains_clock_fault`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/canyonero/session.rs).
+    /// See [`cleanup_receipt_retains_clock_fault`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/canyonero/session.rs).
     const fn closing_budget_ms(&self) -> u64 {
         if self.collection_window {
             COLLECTION_CLOSING_MS
@@ -1498,7 +1498,7 @@ impl Session {
     /// A mismatched or absent active epoch returns `StaleEpoch`.
     ///
     /// An old generation cannot cancel the pending attempt.
-    /// See [`cleanup_receipt_retains_clock_fault`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/canyonero/session.rs).
+    /// See [`cleanup_receipt_retains_clock_fault`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/canyonero/session.rs).
     fn check_epoch(
         &self,
         epoch: Epoch,
@@ -1519,7 +1519,7 @@ impl Session {
     /// An inactive stage is rejected. Reversal and deadline expiry latch a fault.
     ///
     /// At the exact cleanup deadline a receipt is late even if it confirms idle.
-    /// See [`cleanup_receipt_retains_clock_fault`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/canyonero/session.rs).
+    /// See [`cleanup_receipt_retains_clock_fault`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/canyonero/session.rs).
     fn check_time(
         &mut self,
         now_ms: u64,
@@ -1553,7 +1553,7 @@ impl Session {
     /// An unrepresentable deadline fails the operation without claiming clean closure.
     ///
     /// An attempt at the maximum clock value cannot schedule connection expiry.
-    /// See [`overflow_cannot_arm_a_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/canyonero/session.rs).
+    /// See [`overflow_cannot_arm_a_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/canyonero/session.rs).
     fn set_deadline(
         &mut self,
         now_ms: u64,
@@ -1574,7 +1574,7 @@ impl Session {
     /// Repeated faults never reset the cleanup timer. Overflow ends as unconfirmed cleanup.
     ///
     /// A reversed cleanup timestamp records a clock fault even when cleanup succeeds.
-    /// See [`cleanup_receipt_retains_clock_fault`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/canyonero/session.rs).
+    /// See [`cleanup_receipt_retains_clock_fault`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/canyonero/session.rs).
     fn fail(
         &mut self,
         reason: Reason,
@@ -1607,7 +1607,7 @@ impl Session {
     /// Rejects a receipt outside closing or a previously failed or timed-out cleanup. Clock faults remain recorded.
     ///
     /// A late clean receipt releases the link without converting a timeout to success.
-    /// See [`cleanup_receipt_retains_clock_fault`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/canyonero/session.rs).
+    /// See [`cleanup_receipt_retains_clock_fault`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/canyonero/session.rs).
     fn confirm_cleanup(
         &mut self,
         now_ms: u64,
@@ -1653,7 +1653,7 @@ impl fmt::Debug for Session {
     /// Returns any error writing this summary to `f`.
     ///
     /// A completed INFO reply exposes status without including its serial number.
-    /// See [`cleanup_receipt_retains_clock_fault`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/canyonero/session.rs).
+    /// See [`cleanup_receipt_retains_clock_fault`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/canyonero/session.rs).
     #[inline]
     fn fmt(
         &self,

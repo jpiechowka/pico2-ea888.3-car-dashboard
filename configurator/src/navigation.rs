@@ -542,7 +542,7 @@ impl Command {
 /// None.
 ///
 /// The first selected widget binds a duplicate action to the original owner.
-/// See [`workspace_commands_check_current_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/navigation.rs).
+/// See [`workspace_commands_check_current_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/navigation.rs).
 fn selected_widget(
     editor: &Editor,
     target: InspectionTarget,
@@ -558,7 +558,7 @@ fn selected_widget(
 /// None.
 ///
 /// The default view can be duplicated while the editor is clean.
-/// See [`workspace_commands_check_current_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/navigation.rs).
+/// See [`workspace_commands_check_current_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/navigation.rs).
 fn selected_view(
     editor: &Editor,
     target: InspectionTarget,
@@ -574,7 +574,7 @@ fn selected_view(
 /// full/invalid.
 ///
 /// Availability checks free space for the selected widget size.
-/// See [`workspace_commands_check_current_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/navigation.rs).
+/// See [`workspace_commands_check_current_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/navigation.rs).
 fn free_placement(
     editor: &Editor,
     widget: &Widget,
@@ -973,7 +973,7 @@ impl Default for FocusRequests {
     /// Return a fresh queue with every nonzero identifier available.
     ///
     /// Issuing a second focus request retires the first.
-    /// See [`focus_replacement_retires_stale_tokens`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/navigation.rs).
+    /// See [`focus_replacement_retires_stale_tokens`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/navigation.rs).
     #[inline]
     fn default() -> Self {
         Self {
@@ -1320,7 +1320,7 @@ impl Default for WorkspaceState {
     /// Returns Views active/focused with Layout, Readout, Bindings, BLE, Channels and Files expanded.
     ///
     /// Arrow navigation from Views does not change the active panel.
-    /// See [`workspace_commands_check_current_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/navigation.rs).
+    /// See [`workspace_commands_check_current_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/navigation.rs).
     #[inline]
     fn default() -> Self {
         Self {

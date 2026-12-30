@@ -189,7 +189,7 @@ fn control_hints(
 /// Returns the recovery and navigation row for `probe` at boot-relative `now_ms`.
 ///
 /// `details` indicates the detail screen and `busy` a pending radio operation.
-/// [`footer_only_offers_inspection_when_the_input_path_accepts_it_and_fits_its_rows`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/render.rs)
+/// [`footer_only_offers_inspection_when_the_input_path_accepts_it_and_fits_its_rows`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/render.rs)
 /// checks Y remains available while selection changes.
 fn secondary_hint(
     probe: &Probe,
@@ -243,7 +243,7 @@ fn line(args: Arguments<'_>) -> String<50> {
 /// # Errors
 ///
 /// On capacity or formatter failure return the complete UTF-8 prefix already written.
-/// [`reused_line_lane_preserves_prefixes_and_replaces_prefilled_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/render.rs)
+/// [`reused_line_lane_preserves_prefixes_and_replaces_prefilled_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/render.rs)
 /// checks the deliberate formatter failure after writing "partial".
 fn format_lane<'lane>(
     scratch: &'lane mut String<50>,
@@ -258,7 +258,7 @@ fn format_lane<'lane>(
 
 /// Formats `args` into `scratch` and returns the retained prefix even on a formatting failure.
 ///
-/// [`reused_line_lane_preserves_prefixes_and_replaces_prefilled_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/render.rs)
+/// [`reused_line_lane_preserves_prefixes_and_replaces_prefilled_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/render.rs)
 /// checks the last complete UTF-8 write survives row overflow.
 fn line_into<'lane>(
     scratch: &'lane mut String<50>,
@@ -323,7 +323,7 @@ struct Reading<const N: usize>(
 );
 impl<const N: usize> Reading<N> {
     /// Returns the rendered text, including the absent marker for missing RSSI in
-    /// [`compact_rssi_label_preserves_signed_range_and_absence`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/render.rs).
+    /// [`compact_rssi_label_preserves_signed_range_and_absence`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/render.rs).
     fn as_str(&self) -> &str { self.0.as_deref().unwrap_or_else(|marker| *marker) }
 }
 
@@ -1392,7 +1392,7 @@ fn saved_details(
 /// Append inspection data from `view` to `emit` only for an explicitly requested inspection.
 ///
 /// A saved 0x2902 descriptor retains its own handle 4 and its parent handle 3 in
-/// [`saved_lines_preserve_extreme_numbers_raw_values_and_capture_provenance`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/render.rs).
+/// [`saved_lines_preserve_extreme_numbers_raw_values_and_capture_provenance`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/render.rs).
 #[inline]
 fn saved_gatt(
     view: &capture::CaptureView<'_>,
@@ -1512,7 +1512,7 @@ where
 /// # Errors
 ///
 /// Return the first draw error and stop writing pixels while the traversal finishes.
-/// [`all_screens_clip_larger_targets_and_propagate_first_draw_error`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/tests/discovery_render.rs)
+/// [`all_screens_clip_larger_targets_and_propagate_first_draw_error`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/tests/discovery_render.rs)
 /// checks that a failed write on the saved screen prevents any more pixel writes.
 #[inline]
 fn page_rows<D, Visit>(

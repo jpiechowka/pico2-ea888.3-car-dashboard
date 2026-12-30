@@ -712,7 +712,7 @@ pub enum UtcAvailability {
 impl From<bool> for UtcAvailability {
     /// Return the `UtcAvailability` variant for wire flag `value`.
     /// Both flag values decode to the same variants as Serde in
-    /// [`typed_policy_wire_is_strictly_boolean`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-helper-protocol/tests/wire.rs).
+    /// [`typed_policy_wire_is_strictly_boolean`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-helper-protocol/tests/wire.rs).
     #[inline]
     fn from(value: bool) -> Self { if value { Self::Unavailable } else { Self::Available } }
 }
@@ -720,7 +720,7 @@ impl From<bool> for UtcAvailability {
 impl From<UtcAvailability> for bool {
     /// Return the wire boolean for `value`.
     /// Both variants round-trip without changing their JSON spelling in
-    /// [`typed_policy_wire_is_strictly_boolean`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-helper-protocol/tests/wire.rs).
+    /// [`typed_policy_wire_is_strictly_boolean`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-helper-protocol/tests/wire.rs).
     #[inline]
     fn from(value: UtcAvailability) -> Self { matches!(value, UtcAvailability::Unavailable) }
 }
@@ -756,7 +756,7 @@ pub enum FirmwareObservation {
 impl From<bool> for FirmwareObservation {
     /// Return the `FirmwareObservation` variant for wire flag `value`.
     /// Both flag values decode to the same variants as Serde in
-    /// [`typed_policy_wire_is_strictly_boolean`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-helper-protocol/tests/wire.rs).
+    /// [`typed_policy_wire_is_strictly_boolean`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-helper-protocol/tests/wire.rs).
     #[inline]
     fn from(value: bool) -> Self { if value { Self::Observed } else { Self::Unobserved } }
 }
@@ -764,7 +764,7 @@ impl From<bool> for FirmwareObservation {
 impl From<FirmwareObservation> for bool {
     /// Return the wire boolean for `value`.
     /// Both variants round-trip without changing their JSON spelling in
-    /// [`typed_policy_wire_is_strictly_boolean`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-helper-protocol/tests/wire.rs).
+    /// [`typed_policy_wire_is_strictly_boolean`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-helper-protocol/tests/wire.rs).
     #[inline]
     fn from(value: FirmwareObservation) -> Self { matches!(value, FirmwareObservation::Observed) }
 }

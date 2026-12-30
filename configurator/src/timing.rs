@@ -127,7 +127,7 @@ impl Default for TraceCapture {
     /// Returns a stopped empty capture, or exhausted capture if the global issuer is full.
     ///
     /// A fresh recording starts stopped and accepts an ordered start and stop. See
-    /// [`preview_defaults_isolate_invalid_drafts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
+    /// [`preview_defaults_isolate_invalid_drafts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/state_contracts.rs).
     #[inline]
     fn default() -> Self { Self::with_issuer(&NEXT_TRACE_OWNER) }
 }
@@ -137,7 +137,7 @@ impl TraceCapture {
     /// owner-exhausted state without incrementing a saturated issuer.
     ///
     /// A saturated issuer cannot alias the previous live capture. See
-    /// [`timing_private_owner_issuer_exhaustion_never_wraps_or_mints_aliases`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/timing.rs).
+    /// [`timing_private_owner_issuer_exhaustion_never_wraps_or_mints_aliases`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/timing.rs).
     fn with_issuer(issuer: &AtomicUsize) -> Self {
         let owner = issuer
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
@@ -196,7 +196,7 @@ impl TraceCapture {
     /// Return the latched exhaustion reason without reopening admission.
     ///
     /// After run exhaustion, new input is rejected but the last render can finish. See
-    /// [`timing_last_valid_permit_finishes_after_run_id_exhaustion`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/timing.rs).
+    /// [`timing_last_valid_permit_finishes_after_run_id_exhaustion`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/timing.rs).
     const fn check_status(&self) -> Result<(), TraceError> {
         match self.status {
             TraceStatus::Exhausted(cause) => Err(TraceError::Exhausted(cause)),
@@ -208,7 +208,7 @@ impl TraceCapture {
     /// Retains the current run, evidence and outstanding permits for late completion.
     ///
     /// The final outstanding permit survives admission failure. See
-    /// [`timing_last_in_flight_slot_finishes_after_checked_admission_exhaustion`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/timing.rs).
+    /// [`timing_last_in_flight_slot_finishes_after_checked_admission_exhaustion`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/timing.rs).
     const fn exhaust(
         &mut self,
         cause: TraceExhaustion,
@@ -276,7 +276,7 @@ impl TraceCapture {
     /// run's inclusive interval; a recording run has no upper boundary yet.
     ///
     /// A delayed callback inside a stopped interval is eligible. See
-    /// [`timing_restart_stop_and_abandon_keep_callback_accounting_explicit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/timing.rs).
+    /// [`timing_restart_stop_and_abandon_keep_callback_accounting_explicit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/timing.rs).
     fn includes(
         &self,
         time: f64,
@@ -329,7 +329,7 @@ impl TraceCapture {
     /// Reject a foreign, obsolete or previously consumed permit before decrementing the count.
     ///
     /// A foreign permit cannot consume another outstanding slot. See
-    /// [`timing_duplicate_and_foreign_owner_permits_cannot_complete_other_work`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/timing.rs).
+    /// [`timing_duplicate_and_foreign_owner_permits_cannot_complete_other_work`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/timing.rs).
     fn complete(
         &mut self,
         permit: &TracePermit,
@@ -496,7 +496,7 @@ mod tests {
     /// Returns a valid one-widget trace at input/submission/opportunity times 1/2/3 ms.
     ///
     /// A mismatched timestamp consumes the slot without storing the sample. See
-    /// [`exact_echo_accepts_signed_zero_and_consumes_a_neighbor_mismatch`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/timing.rs).
+    /// [`exact_echo_accepts_signed_zero_and_consumes_a_neighbor_mismatch`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/timing.rs).
     fn sample() -> TraceSample {
         TraceSample {
             input_ms: 1.0,

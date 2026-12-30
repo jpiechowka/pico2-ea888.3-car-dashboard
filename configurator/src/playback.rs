@@ -94,7 +94,7 @@ static NEXT_SOURCE_OWNER: AtomicUsize = AtomicUsize::new(1);
 /// Returns a fresh nonzero owner or None at atomic counter exhaustion; never wraps or reclaims dropped owners.
 ///
 /// Equal documents in two simulators cannot share a pending frame. See
-/// [`same_content_new_simulator_cannot_consume_previous_owners_pending_pixels`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/preview.rs).
+/// [`same_content_new_simulator_cannot_consume_previous_owners_pending_pixels`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/preview.rs).
 fn issue_source_owner() -> Option<NonZeroUsize> {
     NEXT_SOURCE_OWNER
         .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| next.checked_add(1))
@@ -187,7 +187,7 @@ impl fmt::Debug for ControlSimulator {
     /// Return the first formatting error from `f`.
     ///
     /// The default accepted document starts with a valid synthetic source. See
-    /// [`preview_defaults_isolate_invalid_drafts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
+    /// [`preview_defaults_isolate_invalid_drafts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/state_contracts.rs).
     #[inline]
     fn fmt(
         &self,
@@ -205,7 +205,7 @@ impl fmt::Debug for ControlSimulator {
 /// Returns typed canonical quantity for `channel` containing `value`; performs no range/finite validation.
 ///
 /// Out-of-range inputs still pass through the channel gate. See
-/// [`scenarios_use_real_gate_without_refreshing_unselected_channels`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/simulator.rs).
+/// [`scenarios_use_real_gate_without_refreshing_unselected_channels`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/simulator.rs).
 const fn quantity(
     channel: Channel,
     value: f32,
@@ -240,7 +240,7 @@ impl ControlSimulator {
     /// samples.
     ///
     /// An unissued identity cannot consume pending pixels. See
-    /// [`exhausted_source_cannot_consume_unsubmitted_pixels`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/playback.rs).
+    /// [`exhausted_source_cannot_consume_unsubmitted_pixels`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/playback.rs).
     fn with_source(
         config: ValidatedConfig,
         source_owner: Option<NonZeroUsize>,
@@ -346,7 +346,7 @@ impl ControlSimulator {
     /// untouched.
     ///
     /// Replacing replay invalidates old callbacks. See
-    /// [`stalled_startup_frames_expire_without_forging_completion_and_old_replay_is_retired`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/startup_replay.rs).
+    /// [`stalled_startup_frames_expire_without_forging_completion_and_old_replay_is_retired`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/startup_replay.rs).
     ///
     /// # Errors
     /// Rejects source or generation exhaustion before retiring the old delivery.
@@ -397,7 +397,7 @@ impl ControlSimulator {
     /// when inactive.
     ///
     /// The newly captured profile starts at its own origin. See
-    /// [`replay_uses_a_fresh_relative_clock_and_reports_visible_startup_phase`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/startup_replay.rs).
+    /// [`replay_uses_a_fresh_relative_clock_and_reports_visible_startup_phase`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/startup_replay.rs).
     pub(crate) fn startup_frame(&self) -> Option<(StartupProfile, Phase, u64, Option<Asset<'_>>)> {
         let startup = self
             .simulation
@@ -473,7 +473,7 @@ impl ControlSimulator {
     /// session.
     ///
     /// Candidate navigation leaves accepted statistics unchanged. See
-    /// [`candidate_navigation_does_not_mutate_accepted_session_or_statistics`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/simulator.rs).
+    /// [`candidate_navigation_does_not_mutate_accepted_session_or_statistics`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/simulator.rs).
     fn begin_inspection(
         &mut self,
         map: ControlMap,
@@ -712,7 +712,7 @@ impl ControlSimulator {
     /// Returns accepted presentation-continuity epoch, or None after exhaustion; not a source-ownership capability.
     ///
     /// An unrendered page round trip still invalidates smoothing. See
-    /// [`hidden_control_page_round_trip_without_intermediate_render_snaps_same_view`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/preview.rs).
+    /// [`hidden_control_page_round_trip_without_intermediate_render_snaps_same_view`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/preview.rs).
     pub(crate) const fn presentation_epoch(&self) -> Option<u64> { self.simulation.presentation_epoch }
 
     /// Dispatches `pressed` levels and `encoder` at the already-selected session time, using shared gestures/control
@@ -721,7 +721,7 @@ impl ControlSimulator {
     /// summary-only completion never acknowledges warnings.
     ///
     /// Holding Y triggers recovery at the elapsed threshold. See
-    /// [`physical_simultaneous_cancel_and_y_recovery_use_actual_elapsed_boundary`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/simulator.rs).
+    /// [`physical_simultaneous_cancel_and_y_recovery_use_actual_elapsed_boundary`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/simulator.rs).
     fn sample(
         &mut self,
         pressed: [bool; 4],
@@ -817,7 +817,7 @@ impl ControlSimulator {
     /// further reset identity is available. Preserves unrelated controls and records losses.
     ///
     /// At exhaustion no phantom reset reaches the controls. See
-    /// [`exhausted_reset_counter_cannot_publish_phantom_session_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/playback.rs).
+    /// [`exhausted_reset_counter_cannot_publish_phantom_session_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/playback.rs).
     fn filter_exhausted_resets(
         &mut self,
         buttons: &mut ControlBatch,
@@ -853,7 +853,7 @@ impl ControlSimulator {
     /// readings. Suppresses held controls when startup exits so its gesture cannot leak into Dashboard.
     ///
     /// A held input spanning natural exit must not trigger on release. See
-    /// [`naturally_finished_startup_suppresses_a_held_buttons_release`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/startup_replay.rs).
+    /// [`naturally_finished_startup_suppresses_a_held_buttons_release`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/startup_replay.rs).
     fn advance_acquisition(
         &mut self,
         now_ms: u64,
@@ -893,7 +893,7 @@ impl ControlSimulator {
     /// Returns currently prepared eligible warning page, or None while suppressed/not active; not completion evidence.
     ///
     /// Expired feedback can expose a warning immediately. See
-    /// [`simulation_feedback_expiry_selects_warning_in_the_same_preparation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/preview.rs).
+    /// [`simulation_feedback_expiry_selects_warning_in_the_same_preparation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/preview.rs).
     pub(crate) const fn warning_page(&self) -> Option<WarningPage> { self.simulation.warning }
 
     /// Returns warning identity of the completed visible scene, including its empty-rule sentinel when no warning is
@@ -910,13 +910,13 @@ impl ControlSimulator {
     /// Returns immutable scene metadata to bind to a render; this does not itself claim completion.
     ///
     /// A discarded render cannot change the completed identity. See
-    /// [`deadline_interruption_and_dropped_preparation_never_change_completed_identity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/simulator.rs).
+    /// [`deadline_interruption_and_dropped_preparation_never_change_completed_identity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/simulator.rs).
     pub(crate) fn presented_scene(&self) -> PresentedScene { self.simulation.scene() }
 
     /// Returns shared accepted-session blink phase relative to its source origin.
     ///
     /// Simulated warning phase changes at the shared boundary. See
-    /// [`shared_blink_boundaries_match_appearance_simulation_and_palette`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/preview.rs).
+    /// [`shared_blink_boundaries_match_appearance_simulation_and_palette`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/preview.rs).
     pub(crate) const fn blink_on(&self) -> bool { self.simulation.blink_on() }
 
     /// Returns whether `token` can bind current immutable scene, enabling explicit transport and notifying
@@ -924,7 +924,7 @@ impl ControlSimulator {
     /// identity and excludes inspection.
     ///
     /// A failed canvas operation retains the original frame. See
-    /// [`canvas_failures_retry_exact_pending_bytes_and_never_complete_new_scratch`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/preview.rs).
+    /// [`canvas_failures_retry_exact_pending_bytes_and_never_complete_new_scratch`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/preview.rs).
     pub(crate) fn accept_rendered(
         &mut self,
         token: FrameToken,
@@ -944,7 +944,7 @@ impl ControlSimulator {
     /// authority.
     ///
     /// A pending submission cannot be replaced by a retry. See
-    /// [`canvas_failures_retry_exact_pending_bytes_and_never_complete_new_scratch`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/preview.rs).
+    /// [`canvas_failures_retry_exact_pending_bytes_and_never_complete_new_scratch`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/preview.rs).
     pub(crate) const fn can_accept_rendered(
         &self,
         token: FrameToken,
@@ -1026,7 +1026,7 @@ impl ControlSimulator {
     /// Saturating timestamp additions cannot wrap; source/inspection policy follows `physical_at`.
     ///
     /// Button gestures can navigate without losing the previous choices. See
-    /// [`gestures_navigate_preserve_choices_and_recover_from_off`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/simulator.rs).
+    /// [`gestures_navigate_preserve_choices_and_recover_from_off`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/simulator.rs).
     fn press(
         &mut self,
         button: ButtonId,

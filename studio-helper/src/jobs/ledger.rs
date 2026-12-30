@@ -118,7 +118,7 @@ impl fmt::Debug for JobStore {
     /// Return the first formatting error from `f`.
     ///
     /// The diagnostic shows one retained job without revealing its ID.
-    /// See [`escaped_log_round_trip_and_failed_append_are_atomic`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/jobs/ledger.rs).
+    /// See [`escaped_log_round_trip_and_failed_append_are_atomic`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/jobs/ledger.rs).
     #[inline]
     fn fmt(
         &self,
@@ -159,7 +159,7 @@ impl JobStore {
     /// An evicted ID still in the tombstones is expired. An unknown ID is unavailable.
     ///
     /// Polling the current ID returns its exact retained events.
-    /// See [`escaped_log_round_trip_and_failed_append_are_atomic`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/jobs/ledger.rs).
+    /// See [`escaped_log_round_trip_and_failed_append_are_atomic`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/jobs/ledger.rs).
     fn index(
         &self,
         id: &JobId,
@@ -183,7 +183,7 @@ impl JobStore {
     /// Lookup, closure, callback or candidate validation failure prevents publication.
     ///
     /// A cancelled setup step remains active after an attempted early seal.
-    /// See [`setup_step_remains_active_until_real_completion`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/jobs/ledger.rs).
+    /// See [`setup_step_remains_active_until_real_completion`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/jobs/ledger.rs).
     fn change(
         &mut self,
         id: &JobId,
@@ -302,7 +302,7 @@ impl JobStore {
     /// Busy, mismatched operation, repeated ID, invalid retry or rejected summary leaves retained jobs unchanged.
     ///
     /// A fresh scan starts without a prior job or setup plan.
-    /// See [`escaped_log_round_trip_and_failed_append_are_atomic`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/jobs/ledger.rs).
+    /// See [`escaped_log_round_trip_and_failed_append_are_atomic`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/jobs/ledger.rs).
     fn start_core(
         &mut self,
         id: JobId,
@@ -1722,7 +1722,7 @@ impl Job {
     /// Rejects a missing ledger or a projection outside the protocol bounds.
     ///
     /// The local version step remains projected while cancellation is pending.
-    /// See [`setup_step_remains_active_until_real_completion`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/jobs/ledger.rs).
+    /// See [`setup_step_remains_active_until_real_completion`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/jobs/ledger.rs).
     fn project_setup(&mut self) -> Result<(), Error> {
         let elapsed = self.elapsed();
         let ledger = self.setup.as_ref().ok_or(Error::InvalidState)?;
@@ -1758,7 +1758,7 @@ impl Job {
     /// observations.
     ///
     /// Success after sequence exhaustion still obtains a valid completion time.
-    /// See [`exhausted_sequence_keeps_mutable_summary_until_real_close`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/jobs/ledger.rs).
+    /// See [`exhausted_sequence_keeps_mutable_summary_until_real_close`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/jobs/ledger.rs).
     fn elapsed(&mut self) -> u64 {
         self.elapsed = monotonic_elapsed(
             self.elapsed,
@@ -1771,7 +1771,7 @@ impl Job {
     /// Adds observed dropped `chunks` and `bytes` to saturating summary counters, latching any overflow.
     ///
     /// At sequence exhaustion one omitted byte increments both loss counters.
-    /// See [`exhausted_sequence_keeps_mutable_summary_until_real_close`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/jobs/ledger.rs).
+    /// See [`exhausted_sequence_keeps_mutable_summary_until_real_close`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/jobs/ledger.rs).
     fn loss(
         &mut self,
         chunks: u64,
@@ -1797,7 +1797,7 @@ impl Job {
     /// Rejects more than 1024 text bytes or a stage absent from this operation.
     ///
     /// An oversized append cannot modify the previous batch.
-    /// See [`escaped_log_round_trip_and_failed_append_are_atomic`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/jobs/ledger.rs).
+    /// See [`escaped_log_round_trip_and_failed_append_are_atomic`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/jobs/ledger.rs).
     fn validate_input(
         &self,
         input: &LogInput,
@@ -1818,7 +1818,7 @@ impl Job {
     /// validation.
     ///
     /// Escaped control characters and multibyte scalars reconstruct the original message.
-    /// See [`escaped_log_round_trip_and_failed_append_are_atomic`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/jobs/ledger.rs).
+    /// See [`escaped_log_round_trip_and_failed_append_are_atomic`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/jobs/ledger.rs).
     fn append(
         &mut self,
         input: LogInput,
@@ -1888,7 +1888,7 @@ impl Job {
 /// backslashes.
 ///
 /// A three-byte scalar is retained only when all three bytes fit.
-/// See [`escaped_log_round_trip_and_failed_append_are_atomic`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/jobs/ledger.rs).
+/// See [`escaped_log_round_trip_and_failed_append_are_atomic`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/jobs/ledger.rs).
 fn json_text_prefix(
     text: &str,
     budget: usize,
@@ -1913,7 +1913,7 @@ fn json_text_prefix(
 /// unrepresentable.
 ///
 /// An additional drop at the maximum saturates without wrapping.
-/// See [`checked_drop_count_does_not_wrap`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/jobs/ledger.rs).
+/// See [`checked_drop_count_does_not_wrap`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/jobs/ledger.rs).
 fn checked_count(
     previous: u64,
     delta: u64,

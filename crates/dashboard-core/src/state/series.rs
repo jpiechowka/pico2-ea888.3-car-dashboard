@@ -331,14 +331,14 @@ impl History {
     /// Returns the current cache revision, or sticky `None` after counter exhaustion.
     ///
     /// The final revision still supplies a proof before a second clear exhausts it.
-    /// See [`exhausted_revision_publishes_without_sample_and_never_freezes_either_buffer`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`exhausted_revision_publishes_without_sample_and_never_freezes_either_buffer`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     pub(crate) const fn revision(&self) -> Option<u32> { self.revision }
 
     #[cfg(test)]
     /// Forces `revision` for exhaustion fixtures; bypasses normal monotonic issuance.
     ///
     /// Forcing the oil revision one below its maximum leaves exactly one tracked clear.
-    /// See [`exhausted_revision_publishes_without_sample_and_never_freezes_either_buffer`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`exhausted_revision_publishes_without_sample_and_never_freezes_either_buffer`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     pub(crate) const fn force_revision(
         &mut self,
         revision: u32,
@@ -349,7 +349,7 @@ impl History {
     /// Advances the cache revision, retaining permanent absence after overflow.
     ///
     /// A clear after the highest revision permanently disables identity reuse.
-    /// See [`exhausted_revision_publishes_without_sample_and_never_freezes_either_buffer`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`exhausted_revision_publishes_without_sample_and_never_freezes_either_buffer`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     fn changed(&mut self) { self.revision = self.revision.and_then(|revision| revision.checked_add(1)); }
 
     /// Clears all point validity and duplicate history, advancing revision even

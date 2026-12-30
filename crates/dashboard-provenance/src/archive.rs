@@ -153,7 +153,7 @@ pub fn verify_archive(
 /// Drain `bounded` through the gzip trailer, requiring two zero blocks after `end_of_members`.
 ///
 /// Return success only for a complete terminator with valid gzip framing.
-/// The test [`zero_file_data_cannot_substitute_for_tar_end_blocks`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs)
+/// The test [`zero_file_data_cannot_substitute_for_tar_end_blocks`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-provenance/tests/verification.rs)
 /// rejects a 1024-byte all-zero file followed by just one 512-byte terminator.
 ///
 /// # Errors
@@ -200,7 +200,7 @@ impl<R: Read> Read for Bounded<R> {
     /// Fill `buf` up to the remaining decoded allowance and return the number read.
     ///
     /// A final byte of 42 occupies slot 1023 in
-    /// [`decoded_reader_caps_requested_buffer_to_remaining_allowance`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/src/archive.rs).
+    /// [`decoded_reader_caps_requested_buffer_to_remaining_allowance`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-provenance/src/archive.rs).
     ///
     /// # Errors
     /// At the limit, consume one probe byte to distinguish EOF from excess data; excess returns
@@ -256,7 +256,7 @@ impl<R: Read> Read for Compressed<R> {
     /// Fill `buf` from the underlying reader; return its count and hash only returned bytes.
     ///
     /// Reading `abc` into two bytes hashes `ab` then `c` without reusing the stale second byte.
-    /// See [`compressed_digest_tracks_consumed_bytes_only`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/src/archive.rs).
+    /// See [`compressed_digest_tracks_consumed_bytes_only`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-provenance/src/archive.rs).
     ///
     /// # Errors
     /// Read errors propagate without advancing the digest; no rewind is supported by this wrapper.

@@ -111,7 +111,7 @@ pub fn repack_changed_views(
 /// in row-major order. Borrowed destinations are untouched during search.
 ///
 /// Mixed spans preserve their original widget order after a portrait repack in
-/// [`mixed_layout_repacking_is_complete_and_retains_overridden_views`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/orientation.rs).
+/// [`mixed_layout_repacking_is_complete_and_retains_overridden_views`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/orientation.rs).
 fn pack(
     geometry: Geometry,
     placements: &mut [(&mut Placement, Placement)],

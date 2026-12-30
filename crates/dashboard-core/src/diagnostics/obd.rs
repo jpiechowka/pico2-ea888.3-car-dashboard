@@ -313,7 +313,7 @@ impl Payload {
     /// The synthetic peer and generic decoder share this table. It cannot authorize a request.
     ///
     /// Only reviewed PIDs admit synthetic reads. See
-    /// [`synthetic_reads_match_only_the_reviewed_payloads`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/session.rs).
+    /// [`synthetic_reads_match_only_the_reviewed_payloads`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/session.rs).
     pub(crate) const fn for_pid(pid: u8) -> Option<Self> {
         match pid {
             0 | 0x20 | 0x40 => Some(Self::Bitmap),
@@ -328,7 +328,7 @@ impl Payload {
     /// Return the application byte count after the response service and PID echo.
     ///
     /// A voltage reply needs exactly two data bytes. See
-    /// [`synthetic_reads_match_only_the_reviewed_payloads`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/session.rs).
+    /// [`synthetic_reads_match_only_the_reviewed_payloads`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/session.rs).
     pub(crate) const fn width(self) -> u8 {
         match self {
             Self::Bitmap => 4,

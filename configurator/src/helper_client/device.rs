@@ -47,7 +47,7 @@ impl fmt::Debug for DeviceSelection {
     /// Return the first formatting error from `f`.
     ///
     /// A rejected replacement clears the selected flag without printing either serial. See
-    /// [`unsupported_serial_never_retains_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/helper_client.rs).
+    /// [`unsupported_serial_never_retains_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/helper_client.rs).
     #[inline]
     fn fmt(
         &self,

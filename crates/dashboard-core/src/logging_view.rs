@@ -79,7 +79,7 @@ impl fmt::Debug for LogPage {
     /// Return the sink error if the availability or anchor fields cannot be written.
     ///
     /// The diagnostic summary does not contain the message text.
-    /// See [`log_page_keeps_text_inside_one_row`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/logging_view.rs).
+    /// See [`log_page_keeps_text_inside_one_row`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/logging_view.rs).
     #[inline]
     fn fmt(
         &self,
@@ -370,7 +370,7 @@ impl LogPage {
 /// remains full-width. Chooses font and pixel offset by target geometry.
 ///
 /// A newline becomes a question mark and 100023 ms displays as 00023.
-/// See [`log_page_keeps_text_inside_one_row`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/logging_view.rs).
+/// See [`log_page_keeps_text_inside_one_row`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/logging_view.rs).
 fn draw_entry<D>(
     display: &mut D,
     entry: &Entry,
@@ -418,7 +418,7 @@ fn draw_entry<D>(
 /// Returns whether `display` has the exact shared portrait size, 240 by 320 pixels.
 ///
 /// The twelfth line uses the portrait spacing on the 240 by 320 panel.
-/// See [`complete_log_rows_fit_both_panels`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/logging_view.rs).
+/// See [`complete_log_rows_fit_both_panels`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/logging_view.rs).
 fn portrait<D>(display: &D) -> bool
 where
     D: Dimensions,

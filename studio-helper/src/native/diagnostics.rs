@@ -7,7 +7,7 @@ use dashboard_helper_protocol::Text;
 /// Reading at most one extra scalar distinguishes exact fit from overflow.
 /// This is for display text only. Keep the unmodified bytes for admission.
 ///
-/// [`report_controls_cannot_corrupt_a_wire_reason`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/diagnostics.rs)
+/// [`report_controls_cannot_corrupt_a_wire_reason`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/diagnostics.rs)
 /// retains both lines of a process failure without embedded terminal controls.
 pub(super) fn summary<const N: usize>(value: &str) -> Text<N> {
     let line: String = value

@@ -51,7 +51,7 @@ impl ArtifactDisplayIdentity {
     /// Returns the options and four display hashes from `build` without retaining upload bytes.
     ///
     /// A replaced startup asset hash makes the displayed artifact stale.
-    /// See [`display_identity_follows_converted_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/helper_client/display_identity.rs).
+    /// See [`display_identity_follows_converted_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/helper_client/display_identity.rs).
     pub(super) fn from_build(build: &PreparedBuild) -> Self {
         Self {
             options: build.options,
@@ -184,7 +184,7 @@ impl fmt::Debug for ArtifactDisplayCache {
     /// Return the first formatting error from `f`.
     ///
     /// A verified display identity changes the content presence indicator. See
-    /// [`build_diagnostics_track_cached_content`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
+    /// [`build_diagnostics_track_cached_content`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/state_contracts.rs).
     #[inline]
     fn fmt(
         &self,
@@ -274,7 +274,7 @@ impl ArtifactDisplayCache {
 /// (project/configuration/startup-profile/startup-asset); performs no authorization.
 ///
 /// A replaced startup asset hash makes the displayed artifact stale.
-/// See [`display_identity_follows_converted_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/helper_client/display_identity.rs).
+/// See [`display_identity_follows_converted_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/helper_client/display_identity.rs).
 pub(super) fn matches(
     options: &BuildOptions,
     hashes: &[String; 4],

@@ -194,21 +194,21 @@ pub struct SensorDisplayData<'samples> {
 /// Returns black/white foreground selected by shared RGB565 luma for `bg_color`.
 ///
 /// Black cell backgrounds use light text before and after a popup. See
-/// [`scene_cell_order_and_overlay_removal_match_a_fresh_frame`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/dashboard_scene.rs).
+/// [`scene_cell_order_and_overlay_removal_match_a_fresh_frame`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/dashboard_scene.rs).
 fn label_color_for_bg(bg_color: Rgb565) -> Rgb565 { readable_foreground(bg_color) }
 
 #[inline]
 /// Returns yellow for white `base_text`, otherwise black, to mark a recent peak.
 ///
 /// White base text selects a yellow peak in a black cell. See
-/// [`scene_cell_order_and_overlay_removal_match_a_fresh_frame`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/dashboard_scene.rs).
+/// [`scene_cell_order_and_overlay_removal_match_a_fresh_frame`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/dashboard_scene.rs).
 fn peak_highlight_for_text(base_text: Rgb565) -> Rgb565 { if base_text == WHITE { YELLOW } else { BLACK } }
 
 #[inline]
 /// Returns the shared white label style only for white `base_text`, otherwise black.
 ///
 /// The 13.8 V black cell keeps its white label across popup removal. See
-/// [`scene_cell_order_and_overlay_removal_match_a_fresh_frame`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/dashboard_scene.rs).
+/// [`scene_cell_order_and_overlay_removal_match_a_fresh_frame`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/dashboard_scene.rs).
 fn label_style_for_text(base_text: Rgb565) -> MonoTextStyle<'static, Rgb565> {
     if base_text == WHITE {
         LABEL_STYLE_WHITE
@@ -220,7 +220,7 @@ fn label_style_for_text(base_text: Rgb565) -> MonoTextStyle<'static, Rgb565> {
 /// Returns the transparent large-value style in `color`, reusing fixed black/white styles when possible.
 ///
 /// A reading in bar retains its maximum label. See
-/// [`bar_peak_label_is_preserved`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/ui_contract.rs).
+/// [`bar_peak_label_is_preserved`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/ui_contract.rs).
 fn value_style_for_color(color: Rgb565) -> MonoTextStyle<'static, Rgb565> {
     if color == WHITE {
         VALUE_STYLE_WHITE

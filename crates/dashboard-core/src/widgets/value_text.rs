@@ -165,7 +165,7 @@ where
 /// `max_scale`. Fixed lanes never use a returned height to shift the next row.
 ///
 /// Short values in wide gauges admit larger whole digits. See
-/// [`wide_compact_gauges_give_short_values_larger_complete_digits`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/gauge_rendering.rs).
+/// [`wide_compact_gauges_give_short_values_larger_complete_digits`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/gauge_rendering.rs).
 pub(crate) fn draw_fixed_value<D>(
     display: &mut D,
     text: &str,
@@ -183,7 +183,7 @@ pub(crate) fn draw_fixed_value<D>(
 /// Return a complete layout for `text` in `lane` up to `max_scale`, or `None` for invalid panel bounds.
 ///
 /// Oversized lanes produce no layout. See
-/// [`unrepresentable_or_nonpanel_lanes_cannot_overflow_coordinate_arithmetic`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/value_text.rs).
+/// [`unrepresentable_or_nonpanel_lanes_cannot_overflow_coordinate_arithmetic`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/value_text.rs).
 fn fitted_lane(
     text: &str,
     lane: Rectangle,
@@ -200,7 +200,7 @@ fn fitted_lane(
 /// Paint the pre-fitted `value` layout for `text` inside `lane` on `display` using `color`.
 ///
 /// The 156 by 64 lane fits 1.7 with a one-pixel outline. See
-/// [`enlarged_glyphs_match_independent_expansion_and_one_pixel_outline`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/value_text.rs).
+/// [`enlarged_glyphs_match_independent_expansion_and_one_pixel_outline`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/value_text.rs).
 fn paint_value<D>(
     display: &mut D,
     text: &str,
@@ -274,7 +274,7 @@ impl<D> OriginDimensions for Enlarged<'_, D> {
     /// Returns the unscaled source glyph-run dimensions.
     ///
     /// An enlarged 82C uses the original glyph dimensions as source bounds. See
-    /// [`enlarged_glyphs_match_independent_expansion_and_one_pixel_outline`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/value_text.rs).
+    /// [`enlarged_glyphs_match_independent_expansion_and_one_pixel_outline`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/value_text.rs).
     fn size(&self) -> Size { self.source }
 }
 
@@ -292,7 +292,7 @@ where
     /// pixels are skipped and earlier rectangles remain drawn on failure.
     ///
     /// An enlarged 82C keeps a one-pixel outline. See
-    /// [`enlarged_glyphs_match_independent_expansion_and_one_pixel_outline`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/value_text.rs).
+    /// [`enlarged_glyphs_match_independent_expansion_and_one_pixel_outline`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/value_text.rs).
     fn draw_iter<I>(
         &mut self,
         pixels: I,
@@ -335,7 +335,7 @@ where
     /// Return the first failed rectangle fill. Earlier runs remain painted.
     ///
     /// Scaling the 82C runs preserves the independent glyph mask. See
-    /// [`enlarged_glyphs_match_independent_expansion_and_one_pixel_outline`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/value_text.rs).
+    /// [`enlarged_glyphs_match_independent_expansion_and_one_pixel_outline`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/value_text.rs).
     fn flush(
         &mut self,
         start: Point,

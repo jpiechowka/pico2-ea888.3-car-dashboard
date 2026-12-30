@@ -121,7 +121,7 @@ impl State {
     ///
     /// # Errors
     /// Returns entropy/identity errors; does not validate the repository, bind a listener or start a native operation.
-    /// Restart invalidates older tokens. See [`duplicate_authority_query_and_restart_tokens_are_rejected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+    /// Restart invalidates older tokens. See [`duplicate_authority_query_and_restart_tokens_are_rejected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
     fn new(repo: PathBuf) -> Result<Arc<Self>, String> {
         let session = SessionId::new(random_hex::<16>()?).map_err(|_identity| "invalid session")?;
         Ok(Arc::new(Self {
@@ -149,7 +149,7 @@ impl State {
     /// # Errors
     /// Return `Busy` while held/closed or `InvalidState` after a fatal fault.
     /// Dropping the permit releases admission; callers move it into blocking work so HTTP cancellation cannot release
-    /// it early. See [`slow_storage_read_does_not_hold_status_owner`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+    /// it early. See [`slow_storage_read_does_not_hold_status_owner`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
     fn reserve(&self) -> Result<OwnedSemaphorePermit, Error> {
         if self.fatal.load(Ordering::SeqCst) {
             return Err(Error::InvalidState);
@@ -165,7 +165,7 @@ impl State {
 /// # Errors
 /// A held path without a UTF-8 final component invalidates the whole observation.
 /// The artifact download fixture exercises a cache with no native authority.
-/// See [`artifact_download_requires_capability_and_uses_retained_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+/// See [`artifact_download_requires_capability_and_uses_retained_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
 fn protected_attempts(artifacts: &[Artifact]) -> Result<BTreeSet<String>, &'static str> {
     artifacts
         .iter()
@@ -186,7 +186,7 @@ fn protected_attempts(artifacts: &[Artifact]) -> Result<BTreeSet<String>, &'stat
 ///
 /// # Errors
 /// Return the owner or lookup error without resuming poisoned state. See
-/// [`summary_rechecks_owner_after_dispatch_admission`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/admission_tests.rs).
+/// [`summary_rechecks_owner_after_dispatch_admission`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/admission_tests.rs).
 #[cfg(test)]
 fn summary(
     state: &State,
@@ -199,7 +199,7 @@ fn summary(
 ///
 /// # Errors
 /// Report contention, failed ownership or invalid storage. A dropped HTTP future
-/// cannot release a running reader's permit. See [`slow_storage_read_does_not_hold_status_owner`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+/// cannot release a running reader's permit. See [`slow_storage_read_does_not_hold_status_owner`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
 ///
 /// # Panics
 /// A Tokio runtime is required for [`spawn_blocking`].
@@ -230,7 +230,7 @@ where
 ///
 /// Reject absolute targets, conflicting proxy headers and compressed bodies.
 /// Credentials in an absolute URI never reach dispatch. See
-/// [`duplicate_authority_query_and_restart_tokens_are_rejected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+/// [`duplicate_authority_query_and_restart_tokens_are_rejected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
 fn accepted_origin(request: &Request<Body>) -> Option<&'static str> {
     let headers = request.headers();
     let candidate = one(headers, "origin")?;
@@ -253,7 +253,7 @@ fn accepted_origin(request: &Request<Body>) -> Option<&'static str> {
 /// Return the CORS decision for `request` from admitted `origin` without issuing a token.
 ///
 /// A query is legal only on a GET events poll with a valid job and cursor.
-/// See [`browser_poll_preflight_and_typed_build_route`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+/// See [`browser_poll_preflight_and_typed_build_route`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
 fn preflight(
     request: &Request<Body>,
     origin: Option<&str>,
@@ -296,7 +296,7 @@ fn preflight(
 ///
 /// Only explicit POST connect may return credentials. A session ownership failure
 /// preserves independent status and prevents new jobs. See
-/// [`poisoned_worker_keeps_session_status_and_refuses_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/operations.rs).
+/// [`poisoned_worker_keeps_session_status_and_refuses_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/operations.rs).
 ///
 /// # Panics
 /// Requires a Tokio runtime with timers for bounded body collection.
@@ -381,7 +381,7 @@ async fn dispatch(
 }
 
 /// Return serialized `value` with `status` for `origin`. Never leak a serialization error's payload.
-/// Successful empty job reads are arrays. See [`connect_is_explicit_and_does_not_start_jobs`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+/// Successful empty job reads are arrays. See [`connect_is_explicit_and_does_not_start_jobs`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
 fn encoded(
     status: StatusCode,
     value: serde_json::Result<Value>,
@@ -396,7 +396,7 @@ fn encoded(
 /// Return an accepted job from `result`, or its precise admission error for `origin`.
 ///
 /// A stale project token cannot create a build. See
-/// [`build_rejects_stale_token_and_closes_prerequisite_failure_without_artifact`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+/// [`build_rejects_stale_token_and_closes_prerequisite_failure_without_artifact`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
 fn accepted(
     result: Result<JobSummary, Error>,
     origin: Option<&str>,
@@ -410,7 +410,7 @@ fn accepted(
 /// Apply only the POST route in authorized `request` to `state`, returning a reply for `origin`.
 ///
 /// Reject invalid JSON before attempting to open a job. Flash requires separate
-/// artifact and device proof. See [`flash_route_requires_w_consent_before_artifact_lookup_or_work`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+/// artifact and device proof. See [`flash_route_requires_w_consent_before_artifact_lookup_or_work`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
 ///
 /// # Panics
 /// Requires the listener's Tokio runtime for deadlines and workers.
@@ -464,7 +464,7 @@ async fn json_action(
 ///
 /// HTTP cancellation cannot release the permit while decoding. Interrupted bodies
 /// preserve both prior token and allocation. See
-/// [`interrupted_body_keeps_previous_upload_and_allows_explicit_retry`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/upload_failure_tests.rs).
+/// [`interrupted_body_keeps_previous_upload_and_allows_explicit_retry`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/upload_failure_tests.rs).
 ///
 /// # Panics
 /// Requires Tokio body timers and a blocking pool.
@@ -516,7 +516,7 @@ async fn upload(
 /// Return the response for an authorized bodyless `method`, `path` and `query` from `origin`.
 /// Use `state` to distinguish cached reads from explicit asynchronous actions.
 ///
-/// A missing selection cannot start an inspection. See [`device_inspection_requires_cached_selected_id`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+/// A missing selection cannot start an inspection. See [`device_inspection_requires_cached_selected_id`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
 ///
 /// # Panics
 /// Requires the listener's Tokio runtime for blocking workers.
@@ -592,7 +592,7 @@ async fn empty_action(
 ///
 /// # Errors
 /// Invalid keys, expired jobs, absent evidence and invalid polls fail before launching
-/// work on `state`. No client path is opened. See [`artifact_download_requires_capability_and_uses_retained_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+/// work on `state`. No client path is opened. See [`artifact_download_requires_capability_and_uses_retained_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
 fn cached(
     state: &State,
     method: &str,
@@ -666,7 +666,7 @@ fn cached(
 /// Return the owned UF2 `bytes` for the admitted `origin` without a file reopen.
 ///
 /// Keep the immutable allocation even if its cache entry is retired. See
-/// [`artifact_download_requires_capability_and_uses_retained_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+/// [`artifact_download_requires_capability_and_uses_retained_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
 fn download(
     bytes: Arc<[u8]>,
     origin: Option<&str>,
@@ -738,7 +738,7 @@ pub fn serve(mut repo: PathBuf) -> Result<(), String> {
 ///
 /// Headers are limited to 64 and 16 KiB, with 10 s for headers and 30 s
 /// total per connection. Only an authenticated request can start work.
-/// See [`connect_is_explicit_and_does_not_start_jobs`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+/// See [`connect_is_explicit_and_does_not_start_jobs`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
 ///
 /// # Errors
 /// Return listener, reporting, signal, connection task, worker or cleanup failures.
@@ -814,7 +814,7 @@ async fn serve_async(state: Arc<State>) -> Result<(), String> {
 /// # Errors
 /// Report unproven ownership even if the outstanding worker could be joined.
 /// Only recover the handle from a poisoned mutex, never resume its state.
-/// See [`poisoned_worker_keeps_session_status_and_refuses_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/operations.rs).
+/// See [`poisoned_worker_keeps_session_status_and_refuses_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/operations.rs).
 async fn shutdown(
     state: &State,
     mut connections: JoinSet<()>,

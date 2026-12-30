@@ -178,7 +178,7 @@ impl Overlay {
     /// warnings and user feedback have no configured rule identity.
     ///
     /// A compact warning retains the complete rule mask. See
-    /// [`only_warning_overlays_retain_rules`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/instrument_panel.rs).
+    /// [`only_warning_overlays_retain_rules`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/instrument_panel.rs).
     pub(crate) const fn warning_rules(self) -> Option<u64> {
         match self {
             Self::SingleWarning(page) => Some(page.rules()),
@@ -421,7 +421,7 @@ impl DashboardScene<'_> {
     /// scene clock; missing layout/rule/prepared slot returns `None`.
     ///
     /// Blinking a warning preserves unavailability. See
-    /// [`ordinary_unacknowledged_warning_keeps_blink_and_unavailability`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/widget_warnings.rs).
+    /// [`ordinary_unacknowledged_warning_keeps_blink_and_unavailability`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/widget_warnings.rs).
     pub(crate) fn widget_warning(
         &self,
         cell: usize,
@@ -622,7 +622,7 @@ impl DashboardScene<'_> {
     /// order. Invalid slots and cylinder groups have no scalar identity.
     ///
     /// Slot two selects battery and slot eight has no source. See
-    /// [`legacy_sensor_order_and_invalid_indices`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/instrument_panel.rs).
+    /// [`legacy_sensor_order_and_invalid_indices`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/instrument_panel.rs).
     fn sensor_id(
         &self,
         cell: usize,
@@ -757,7 +757,7 @@ impl DashboardScene<'_> {
     /// Each content lane and its history share one clipped two-column interior.
     ///
     /// Missing portrait values retain a visible unavailable marker. See
-    /// [`portrait_fallback_missing_samples_keep_primary_marker_in_every_cell`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/orientation_render.rs).
+    /// [`portrait_fallback_missing_samples_keep_primary_marker_in_every_cell`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/orientation_render.rs).
     fn draw_portrait<D>(
         &self,
         display: &mut D,
@@ -830,7 +830,7 @@ impl DashboardScene<'_> {
     /// The one-pixel divider inset clips even a large numeric label.
     ///
     /// Removing an overlay restores all eight cells. See
-    /// [`scene_cell_order_and_overlay_removal_match_a_fresh_frame`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/dashboard_scene.rs).
+    /// [`scene_cell_order_and_overlay_removal_match_a_fresh_frame`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/dashboard_scene.rs).
     fn draw_landscape<D>(
         &self,
         display: &mut D,
@@ -967,7 +967,7 @@ impl DashboardScene<'_> {
     /// Dashboard feedback/warning priority evaluated at the scene's clock.
     ///
     /// When user feedback expires, the warning becomes visible again. See
-    /// [`user_feedback_precedes_warning_and_clear_restores_both_retained_buffers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/alarms.rs).
+    /// [`user_feedback_precedes_warning_and_clear_restores_both_retained_buffers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/alarms.rs).
     fn effective_overlay(&self) -> Option<Overlay> {
         // Configured scenes receive the single policy result used for both
         // pixels and completion-gated LEDs. Never choose a second warning here.
@@ -1042,7 +1042,7 @@ impl DashboardScene<'_> {
     /// nominally valid metadata lacking a qualified value becomes `InvalidPayload`.
     ///
     /// Expired samples must stop drawing their previous values. See
-    /// [`stale_fault_and_recovery_replay_both_buffers_without_old_numbers_or_graphs`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/quality_pixels.rs).
+    /// [`stale_fault_and_recovery_replay_both_buffers_without_old_numbers_or_graphs`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/quality_pixels.rs).
     pub(crate) fn quality(
         &self,
         cell: usize,
@@ -1083,7 +1083,7 @@ impl DashboardScene<'_> {
     /// not contribute; unavailable gauges still retain scale/badge dependencies.
     ///
     /// A change below display precision can leave both retained buffers clean. See
-    /// [`each_buffer_retains_exact_visible_values_and_ignores_hidden_precision`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/retained_scene.rs).
+    /// [`each_buffer_retains_exact_visible_values_and_ignores_hidden_precision`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/retained_scene.rs).
     fn cell_key(
         &self,
         cell: usize,
@@ -1171,7 +1171,7 @@ impl DashboardScene<'_> {
     /// Hidden boost maxima do not invalidate an animated cell.
     ///
     /// Peak and trend indicators can expire without a new sample. See
-    /// [`retained_peak_and_trend_expire_without_a_new_snapshot`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/retained_scene.rs).
+    /// [`retained_peak_and_trend_expire_without_a_new_snapshot`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/retained_scene.rs).
     fn legacy_key(
         &self,
         cell: usize,
@@ -1223,7 +1223,7 @@ impl DashboardScene<'_> {
 /// `display` at bounded legacy-cell pixel `left`, `top`.
 ///
 /// An expired sample loses both its old digits and its graph. See
-/// [`stale_fault_and_recovery_replay_both_buffers_without_old_numbers_or_graphs`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/quality_pixels.rs).
+/// [`stale_fault_and_recovery_replay_both_buffers_without_old_numbers_or_graphs`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/quality_pixels.rs).
 fn draw_unavailable<D>(
     display: &mut D,
     left: u32,
@@ -1264,7 +1264,7 @@ fn draw_unavailable<D>(
 /// from `state` at `now_ms` milliseconds, without changing acquisition statistics.
 ///
 /// A trend can expire on the display clock without acquisition. See
-/// [`retained_peak_and_trend_expire_without_a_new_snapshot`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/retained_scene.rs).
+/// [`retained_peak_and_trend_expire_without_a_new_snapshot`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/retained_scene.rs).
 fn display_data(
     state: &SensorSnapshot,
     now_ms: u64,
@@ -1336,7 +1336,7 @@ impl CachedFrame {
     /// Returns invalid/uninitialized metadata; default landscape does not imply valid pixels.
     ///
     /// An initial frame must reproduce a full repaint. See
-    /// [`alternating_retained_frames_and_partial_panel_equal_full_redraw_after_every_change`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/retained_scene.rs).
+    /// [`alternating_retained_frames_and_partial_panel_equal_full_redraw_after_every_change`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/retained_scene.rs).
     const fn new() -> Self {
         Self {
             header: None,

@@ -243,7 +243,7 @@ impl DebugLine {
     /// Returns landscape x/baseline-y/row-width pixels, with two full-width footer rows.
     ///
     /// The timing title occupies the first left row. See
-    /// [`complete_measured_screen_matches_independent_literal_bitmap`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/debug_view.rs).
+    /// [`complete_measured_screen_matches_independent_literal_bitmap`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/debug_view.rs).
     const fn position(self) -> (i32, i32, u32) {
         let (left, baseline): (i32, i32) = match self {
             Self::TimingHeader => (4, 12),
@@ -456,7 +456,7 @@ impl<'page> DebugPage<'page> {
     /// valid observations above 85 percent, leaving unknown rates white.
     ///
     /// The timing title remains green even with zero completions. See
-    /// [`complete_measured_screen_matches_independent_literal_bitmap`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/debug_view.rs).
+    /// [`complete_measured_screen_matches_independent_literal_bitmap`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/debug_view.rs).
     fn color(
         &self,
         line: DebugLine,
@@ -517,7 +517,7 @@ impl<'page> DebugPage<'page> {
     /// Timing and work are software observations only. Missing data stays distinct from zero.
     ///
     /// A measured zero frame count prints a zero. See
-    /// [`complete_measured_screen_matches_independent_literal_bitmap`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/debug_view.rs).
+    /// [`complete_measured_screen_matches_independent_literal_bitmap`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/debug_view.rs).
     fn format_line(
         &self,
         line: DebugLine,
@@ -626,7 +626,7 @@ impl<'page> DebugPage<'page> {
 /// text and representable coordinates; the pixel target is infallible.
 ///
 /// Long lines stay inside the admitted landscape column. See
-/// [`every_operation_clips_maximum_values_to_row_column_panel_and_actual_target`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/debug_view.rs).
+/// [`every_operation_clips_maximum_values_to_row_column_panel_and_actual_target`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/debug_view.rs).
 pub(crate) fn draw_row<D>(
     display: &mut D,
     x: i32,
@@ -655,7 +655,7 @@ impl LineText {
     /// field has a separate unavailable marker.
     ///
     /// Full brightness and the saved status share one row. See
-    /// [`complete_measured_screen_matches_independent_literal_bitmap`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/debug_view.rs).
+    /// [`complete_measured_screen_matches_independent_literal_bitmap`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/debug_view.rs).
     fn brightness(
         &mut self,
         brightness: Option<Brightness>,
@@ -673,7 +673,7 @@ impl LineText {
     /// A known good configuration leaves this row blank.
     ///
     /// A known healthy configuration clears the earlier fault. See
-    /// [`per_line_replay_clears_fault_and_sanitizes_bounded_utf8_labels`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/debug_view.rs).
+    /// [`per_line_replay_clears_fault_and_sanitizes_bounded_utf8_labels`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/debug_view.rs).
     fn config(
         &mut self,
         fault: Option<bool>,
@@ -693,7 +693,7 @@ impl LineText {
     /// the row and prevents a following suffix from masquerading as a value.
     ///
     /// An incomplete degree sign stops later suffixes. See
-    /// [`bounded_prefix_preserves_whole_scalars`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/debug_view.rs).
+    /// [`bounded_prefix_preserves_whole_scalars`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/debug_view.rs).
     fn append(
         &mut self,
         arguments: fmt::Arguments<'_>,
@@ -707,7 +707,7 @@ impl LineText {
     /// Returns an empty bounded formatter allowing at most `glyphs` Unicode scalars and 64 bytes.
     ///
     /// A four-glyph line admits the complete degree sign. See
-    /// [`bounded_prefix_preserves_whole_scalars`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/debug_view.rs).
+    /// [`bounded_prefix_preserves_whole_scalars`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/debug_view.rs).
     const fn new(glyphs: usize) -> Self {
         Self {
             value: String::new(),
@@ -721,7 +721,7 @@ impl Write for LineText {
     /// the suffix beyond the remaining glyph budget.
     ///
     /// A newline uses one question-mark glyph. See
-    /// [`bounded_prefix_preserves_whole_scalars`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/debug_view.rs).
+    /// [`bounded_prefix_preserves_whole_scalars`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/debug_view.rs).
     fn write_str(
         &mut self,
         s: &str,
@@ -747,7 +747,7 @@ impl<T: fmt::Display> fmt::Display for Available<T> {
     /// Writes the present value or `--` to `f`; returns the formatter's result.
     ///
     /// Absent stack measurements stay distinct from zero. See
-    /// [`unavailable_work_and_stack_observations_are_not_rendered_as_zero`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/debug_view.rs).
+    /// [`unavailable_work_and_stack_observations_are_not_rendered_as_zero`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/debug_view.rs).
     fn fmt(
         &self,
         f: &mut fmt::Formatter<'_>,
@@ -768,7 +768,7 @@ impl fmt::Display for Mhz {
     /// Writes exact decimal MHz to `f`; returns its write result without floating-point rounding.
     ///
     /// The CPU row retains meaningful fractional digits. See
-    /// [`exact_hz_preserves_fractional_and_sub100mhz_clocks_without_overflow`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/debug_view.rs).
+    /// [`exact_hz_preserves_fractional_and_sub100mhz_clocks_without_overflow`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/debug_view.rs).
     fn fmt(
         &self,
         f: &mut fmt::Formatter<'_>,
@@ -795,7 +795,7 @@ impl fmt::Display for SpiMhz {
     /// Writes rounded tenths of MHz to `f`; returns its formatting result.
     ///
     /// A 72.6 MHz SPI clock retains its tenth. See
-    /// [`complete_measured_screen_matches_independent_literal_bitmap`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/debug_view.rs).
+    /// [`complete_measured_screen_matches_independent_literal_bitmap`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/debug_view.rs).
     fn fmt(
         &self,
         f: &mut fmt::Formatter<'_>,
@@ -807,7 +807,7 @@ impl fmt::Display for SpiMhz {
 /// invalid/negative-rate admission and bounded destination clipping.
 ///
 /// Negative rates show no measured value. See
-/// [`negative_fps_is_unavailable_instead_of_a_negative_transfer_rate`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/debug_view.rs).
+/// [`negative_fps_is_unavailable_instead_of_a_negative_transfer_rate`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/debug_view.rs).
 fn fps(
     text: &mut LineText,
     label: &str,
@@ -819,7 +819,7 @@ fn fps(
 /// to `text`; missing observations show `--` without a fabricated duration.
 ///
 /// A zero render interval retains its unit. See
-/// [`complete_measured_screen_matches_independent_literal_bitmap`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/debug_view.rs).
+/// [`complete_measured_screen_matches_independent_literal_bitmap`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/debug_view.rs).
 fn duration(
     text: &mut LineText,
     label: &str,
@@ -834,7 +834,7 @@ fn duration(
 /// Appends `label` and slot `value` to `text`, rendering only indices 0 and 1 as buffers and all others as unavailable.
 ///
 /// Buffer indices over one lose the buffer label. See
-/// [`impossible_memory_and_buffer_observations_remain_unavailable`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/debug_view.rs).
+/// [`impossible_memory_and_buffer_observations_remain_unavailable`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/debug_view.rs).
 fn buffer(
     text: &mut LineText,
     label: &str,
@@ -850,7 +850,7 @@ fn buffer(
 /// and `used` must not exceed it. Invalid capacity suppresses both; valid zero usage remains zero.
 ///
 /// Usage above capacity is unavailable. See
-/// [`impossible_memory_and_buffer_observations_remain_unavailable`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/debug_view.rs).
+/// [`impossible_memory_and_buffer_observations_remain_unavailable`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/debug_view.rs).
 fn memory_pair(
     used: Option<u32>,
     total: Option<u32>,
@@ -865,7 +865,7 @@ fn memory_pair(
 /// missing or >1000 observations use the shared unavailable representation.
 ///
 /// Missing work observations remain unavailable. See
-/// [`unavailable_work_and_stack_observations_are_not_rendered_as_zero`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/debug_view.rs).
+/// [`unavailable_work_and_stack_observations_are_not_rendered_as_zero`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/debug_view.rs).
 fn util(
     text: &mut LineText,
     label: &str,
@@ -880,7 +880,7 @@ fn util(
 /// Caller supplies sanitized text/representable coordinates; the pixel target is infallible.
 ///
 /// In portrait all 32 rows must remain visible. See
-/// [`portrait_debug_keeps_every_cooperative_row_visible`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/orientation_render.rs).
+/// [`portrait_debug_keeps_every_cooperative_row_visible`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/orientation_render.rs).
 pub(crate) fn draw_compact_row<D>(
     display: &mut D,
     x: i32,
@@ -901,7 +901,7 @@ pub(crate) fn draw_compact_row<D>(
 /// with a shared `suffix`. Missing fields are shown independently as `--`.
 ///
 /// Configured 290.4 MHz precedes requested 290 MHz. See
-/// [`complete_measured_screen_matches_independent_literal_bitmap`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/debug_view.rs).
+/// [`complete_measured_screen_matches_independent_literal_bitmap`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/debug_view.rs).
 fn pair<T>(
     text: &mut LineText,
     label: &str,
@@ -922,7 +922,7 @@ fn pair<T>(
 /// A missing or impossible capacity invalidates both numbers.
 ///
 /// Zero used KiB remains visible beside a valid capacity. See
-/// [`complete_measured_screen_matches_independent_literal_bitmap`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/debug_view.rs).
+/// [`complete_measured_screen_matches_independent_literal_bitmap`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/debug_view.rs).
 fn memory(
     text: &mut LineText,
     label: &str,

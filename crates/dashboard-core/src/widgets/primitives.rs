@@ -85,7 +85,7 @@ pub fn draw_cell_background<D>(
 /// Origins and dimensions beyond the panel span return `None` before conversion.
 ///
 /// An unsigned maximum origin is rejected before the inset. See
-/// [`background_overflow_is_inert`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/widgets/primitives.rs).
+/// [`background_overflow_is_inert`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/widgets/primitives.rs).
 pub(super) fn cell_bounds(
     left: u32,
     top: u32,
@@ -341,7 +341,7 @@ pub fn draw_history_graph<D, F>(
 /// sample occupies the rightmost pixel, preserving the newest sample position.
 ///
 /// A nonfinite middle sample disconnects its neighbors. See
-/// [`nonfinite_graph_sample_breaks_the_line_without_fabricating_a_point`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/ui_contract.rs).
+/// [`nonfinite_graph_sample_breaks_the_line_without_fabricating_a_point`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/ui_contract.rs).
 fn draw_graph_points<D, F>(
     display: &mut D,
     area: Rectangle,
@@ -417,7 +417,7 @@ fn draw_graph_points<D, F>(
 /// Returns the shared high-contrast black/white outline choice for `text_color`.
 ///
 /// White glyphs receive black outline pixels. See
-/// [`enlarged_glyphs_match_independent_expansion_and_one_pixel_outline`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/value_text.rs).
+/// [`enlarged_glyphs_match_independent_expansion_and_one_pixel_outline`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/value_text.rs).
 pub(crate) fn outline_color_for_text(text_color: Rgb565) -> Rgb565 { readable_foreground(text_color) }
 
 #[cfg(feature = "simple-outline")]
@@ -489,7 +489,7 @@ pub fn draw_value_with_outline<D>(
 /// Coordinate admission at each widget keeps both sums within two panel spans.
 ///
 /// The two-pixel inset keeps the newest sample inside the right edge. See
-/// [`single_graph_sample_is_visible_at_the_newest_edge`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/ui_contract.rs).
+/// [`single_graph_sample_is_visible_at_the_newest_edge`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/ui_contract.rs).
 pub(super) const fn translated(
     origin: Point,
     dx: i32,
@@ -502,7 +502,7 @@ pub(super) const fn translated(
 /// negative origins for partially clipped cells. Each axis is at most 320 pixels.
 ///
 /// Extreme signed centers draw no arrow. See
-/// [`arrow_overflow_is_inert`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/widgets/primitives.rs).
+/// [`arrow_overflow_is_inert`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/widgets/primitives.rs).
 pub(super) fn panel_bounds(bounds: Rectangle) -> bool {
     (-320_i32..=320_i32).contains(&bounds.top_left.x)
         && (-320_i32..=320_i32).contains(&bounds.top_left.y)

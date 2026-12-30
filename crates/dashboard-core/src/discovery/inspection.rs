@@ -930,7 +930,7 @@ impl Inspection {
 
     /// Return whether `update` started or advanced the existing collection.
     /// A duplicate start must leave the saved authorization time unchanged in
-    /// [`evidence_starts_are_ordered_and_bound_to_one_inspection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/tests/discovery_evidence.rs).
+    /// [`evidence_starts_are_ordered_and_bound_to_one_inspection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/tests/discovery_evidence.rs).
     #[inline]
     fn accept_collection(
         &mut self,
@@ -945,7 +945,7 @@ impl Inspection {
     /// Return whether `update` has a current attempt and, for vendor reads,
     /// a complete inventory and a unique readable characteristic.
     /// Early and repeated starts are rejected in
-    /// [`evidence_starts_are_ordered_and_bound_to_one_inspection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/tests/discovery_evidence.rs).
+    /// [`evidence_starts_are_ordered_and_bound_to_one_inspection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/tests/discovery_evidence.rs).
     #[inline]
     fn accept_identity(
         &mut self,

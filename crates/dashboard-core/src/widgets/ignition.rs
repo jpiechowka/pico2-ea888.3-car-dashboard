@@ -149,7 +149,7 @@ pub fn text(
 /// quality tags occupy at most five bytes. An oversized future key is invalid.
 ///
 /// Changing a single cylinder must keep retained and full rendering equal. See
-/// [`retained_group_matches_full_renderer_on_each_cylinder_transition`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/ignition_render.rs).
+/// [`retained_group_matches_full_renderer_on_each_cylinder_transition`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/ignition_render.rs).
 fn append_key(
     key: &mut heapless::String<16>,
     tag: char,
@@ -165,7 +165,7 @@ fn append_key(
 /// `InvalidPayload`. This does not modify or refresh the frozen observation.
 ///
 /// A missing cylinder must not show OK. See
-/// [`modes_keep_signed_values_and_never_turn_missing_into_ok`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/ignition_render.rs).
+/// [`modes_keep_signed_values_and_never_turn_missing_into_ok`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/ignition_render.rs).
 fn effective_quality(
     snapshot: &DashboardSnapshot,
     cylinder: Cylinder,
@@ -201,7 +201,7 @@ fn effective_quality(
 /// Returns the first target error; earlier pixels may already have been written.
 ///
 /// A 76 by 51 area cannot fit both badges and stays empty. See
-/// [`native_bounds_error_propagation_and_invalid_geometry`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/widgets/ignition.rs).
+/// [`native_bounds_error_propagation_and_invalid_geometry`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/widgets/ignition.rs).
 pub(crate) fn draw<D>(
     display: &mut D,
     bounds: Rectangle,
@@ -264,7 +264,7 @@ where
 /// Return the first target error, leaving earlier cells drawn.
 ///
 /// Even the 116 by 69 grid keeps text clear of both dividers. See
-/// [`cylinder_ink_forms_compact_centered_pairs_in_every_native_size`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/widgets/ignition.rs).
+/// [`cylinder_ink_forms_compact_centered_pairs_in_every_native_size`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/widgets/ignition.rs).
 fn draw_grid<D>(
     display: &mut D,
     grid: Rectangle,
@@ -341,7 +341,7 @@ where
 /// Coordinates must fit i32, as checked by `draw` before quadrant construction.
 ///
 /// When the number fails the heading is already visible. See
-/// [`pair_tiny_geometry_and_partial_target_failure`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/widgets/ignition.rs).
+/// [`pair_tiny_geometry_and_partial_target_failure`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/widgets/ignition.rs).
 fn draw_pair<D>(
     display: &mut D,
     cell: Rectangle,
@@ -404,7 +404,7 @@ where
 /// [MonoFont metrics](https://docs.rs/embedded-graphics/0.8.2/embedded_graphics/mono_font/struct.MonoFont.html).
 ///
 /// A 35-pixel lane is too narrow for the signed extreme. See
-/// [`smallest_quadrants_fit_extremes_and_all_quality_labels`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/widgets/ignition.rs).
+/// [`smallest_quadrants_fit_extremes_and_all_quality_labels`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/widgets/ignition.rs).
 fn font(
     text: &str,
     bounds: Size,
@@ -432,7 +432,7 @@ fn font(
 /// Shared by measurement and drawing to avoid drift.
 ///
 /// LINK ERR fits 57 by 21 cells without dropping characters. See
-/// [`compact_pairs_preserve_full_glyph_masks`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/widgets/ignition.rs).
+/// [`compact_pairs_preserve_full_glyph_masks`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/widgets/ignition.rs).
 fn fitted_line(
     text: &str,
     bounds: Size,
@@ -453,7 +453,7 @@ fn fitted_line(
 /// allowing partial prior glyphs. Width overflow falls back to a bounded FIT!.
 ///
 /// The negative extreme uses the ASCII minus mask. See
-/// [`compact_pairs_preserve_full_glyph_masks`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/widgets/ignition.rs).
+/// [`compact_pairs_preserve_full_glyph_masks`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/widgets/ignition.rs).
 fn draw_line<D>(
     display: &mut D,
     bounds: Rectangle,

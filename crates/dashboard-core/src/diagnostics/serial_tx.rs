@@ -210,7 +210,7 @@ impl<T: Copy> Pump<T> {
     /// Quarantines the pump and returns `error` for any caller result type.
     ///
     /// A flush one millisecond late permanently revokes completion. See
-    /// [`partial_abort_keeps_original_deadline`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/serial_tx.rs).
+    /// [`partial_abort_keeps_original_deadline`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/serial_tx.rs).
     ///
     /// # Errors
     /// Always returns the supplied error after permanently quarantining the pump.
@@ -226,7 +226,7 @@ impl<T: Copy> Pump<T> {
     /// Returns success while usable; reversal/expiry quarantines, existing quarantine persists.
     ///
     /// A transfer starting at 10 ms can still drain at 110 ms. See
-    /// [`partial_abort_keeps_original_deadline`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/serial_tx.rs).
+    /// [`partial_abort_keeps_original_deadline`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/serial_tx.rs).
     ///
     /// # Errors
     /// Rejects quarantine, reversed time or expiration of the original transfer deadline.

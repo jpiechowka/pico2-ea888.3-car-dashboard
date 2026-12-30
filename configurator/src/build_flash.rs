@@ -141,7 +141,7 @@ impl ClockText {
     /// Rejects overlong text, missing digits, nondecimal input or overflow.
     ///
     /// A 32-byte decimal one parses, but an extra digit rejects even the same retained prefix.
-    /// See [`decimal_clock_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/build_flash.rs).
+    /// See [`decimal_clock_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/build_flash.rs).
     fn number(
         &self,
         field: &'static str,
@@ -200,7 +200,7 @@ impl Default for BuildSelection {
     /// Returns shared default options with custom mode off and 150 MHz/37.5 MHz/1.10 V text.
     ///
     /// Stock resolves to 150 MHz CPU and 37.5 MHz SPI. See
-    /// [`build_diagnostics_track_cached_content`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
+    /// [`build_diagnostics_track_cached_content`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/state_contracts.rs).
     #[inline]
     fn default() -> Self {
         Self {

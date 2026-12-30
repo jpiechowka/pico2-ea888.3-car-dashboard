@@ -269,7 +269,7 @@ impl fmt::Debug for ReferenceState {
     /// Write query, filters and the original selection ordinal to `f` without dumping card data.
     ///
     /// The disabled card remains ordinal one in the debug view in
-    /// [`selection_retains_catalogue_identity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/ecu_reference.rs).
+    /// [`selection_retains_catalogue_identity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/ecu_reference.rs).
     ///
     /// # Errors
     /// Return the first formatting error.
@@ -566,7 +566,7 @@ const GENERIC: &str = "Generic OBD; selected responder capability and deployment
 /// evidence URLs and an optional catalogue binding; no formula becomes executable.
 ///
 /// Every shipped definition retains a matching documentary card in
-/// [`query_is_utf8_bounded_and_definition_links_are_total`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/ecu_reference.rs).
+/// [`query_is_utf8_bounded_and_definition_links_are_total`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/ecu_reference.rs).
 macro_rules! card {
     (
         $id:literal,

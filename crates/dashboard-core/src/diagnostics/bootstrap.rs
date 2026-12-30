@@ -174,7 +174,7 @@ impl Step {
     /// Returns the exact static command bytes for this step; no EEPROM-setting command is included.
     ///
     /// Exactly three command strings are queued in handshake order. See
-    /// [`offline_handshake_admits_only_raw_records_before_parking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/service.rs).
+    /// [`offline_handshake_admits_only_raw_records_before_parking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/service.rs).
     const fn command(self) -> &'static [u8] {
         match self {
             Self::Enter => b"+++",
@@ -186,7 +186,7 @@ impl Step {
     /// Returns the complete expected reply, including line endings and final data-mode banner.
     ///
     /// The final OK and data-mode lines establish the boundary. See
-    /// [`offline_handshake_admits_only_raw_records_before_parking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/service.rs).
+    /// [`offline_handshake_admits_only_raw_records_before_parking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/service.rs).
     const fn reply(self) -> &'static [u8] {
         match self {
             Self::Enter => b"ENTER INTO SETTING MODE\r\n",
@@ -335,7 +335,7 @@ impl Bootstrap {
     /// Latches `error` subject to terminal-cause protection and returns Err(error).
     ///
     /// Exhausting the serial permanently closes the attempt. See
-    /// [`exhausted_command_identity_stays_closed_across_fault_and_restart`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/bootstrap.rs).
+    /// [`exhausted_command_identity_stays_closed_across_fault_and_restart`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/bootstrap.rs).
     ///
     /// # Errors
     /// Returns the supplied failure after closing the current attempt.
@@ -351,7 +351,7 @@ impl Bootstrap {
     /// success while admissible or latches/reports a clock/deadline error; existing faults persist.
     ///
     /// The initial 50 ms quiet period permits the enter command. See
-    /// [`offline_handshake_admits_only_raw_records_before_parking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/service.rs).
+    /// [`offline_handshake_admits_only_raw_records_before_parking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/service.rs).
     ///
     /// # Errors
     /// Rejects clock reversal, a latched failure or expiry of a quiet, transmit or reply budget.
@@ -488,7 +488,7 @@ impl Bootstrap {
     /// for final Quit completion, otherwise None; no command is issued here.
     ///
     /// The complete handshake ends in raw observation mode. See
-    /// [`offline_handshake_admits_only_raw_records_before_parking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/service.rs).
+    /// [`offline_handshake_admits_only_raw_records_before_parking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/service.rs).
     const fn advance(&mut self) -> Event {
         if let Phase::Wait {
             step,

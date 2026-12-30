@@ -82,7 +82,7 @@ impl Default for Settings {
     /// Returns Full/100% brightness, bar boost preference and FPS display Off.
     ///
     /// The default brightness fields both encode full scale.
-    /// See [`default_pages_reject_corruption`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/settings.rs).
+    /// See [`default_pages_reject_corruption`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/settings.rs).
     #[inline]
     fn default() -> Self {
         Self {
@@ -214,7 +214,7 @@ impl Settings {
     /// unit boolean and FPS code 0..3. Does not normalize legacy brightness.
     ///
     /// The default payload stores 100, 100, 0, 0.
-    /// See [`default_pages_reject_corruption`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/settings.rs).
+    /// See [`default_pages_reject_corruption`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/settings.rs).
     const fn bytes(self) -> [u8; 4] {
         [
             self.brightness,
@@ -233,7 +233,7 @@ impl Settings {
     /// width, noncanonical unit/FPS codes or brightness outside admitted ranges.
     ///
     /// Restore brightness zero is rejected.
-    /// See [`default_pages_reject_corruption`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/settings.rs).
+    /// See [`default_pages_reject_corruption`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/settings.rs).
     fn decode(bytes: &[u8]) -> Option<Self> {
         let [brightness, restore, unit, fps_code] = *bytes else {
             return None;
@@ -452,7 +452,7 @@ impl<'image> JournalImage<'image> {
     /// Rejects an absent, unrepresentable or out-of-image range before mutation.
     ///
     /// A page at offset one is rejected before modification.
-    /// See [`offline_recovery_preserves_committed_preferences`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/settings.rs).
+    /// See [`offline_recovery_preserves_committed_preferences`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/settings.rs).
     fn window(
         &mut self,
         range: Option<Range>,
@@ -477,7 +477,7 @@ impl fmt::Debug for JournalImage<'_> {
     /// Propagates formatting failures.
     ///
     /// The fixture shows the reservation length without exposing the journal magic.
-    /// See [`offline_recovery_preserves_committed_preferences`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/settings.rs).
+    /// See [`offline_recovery_preserves_committed_preferences`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/settings.rs).
     #[inline]
     fn fmt(
         &self,
@@ -499,7 +499,7 @@ impl Storage for JournalImage<'_> {
     /// An invalid range leaves `out` unchanged.
     ///
     /// An invalid final offset leaves a sentinel byte unchanged.
-    /// See [`offline_recovery_preserves_committed_preferences`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/settings.rs).
+    /// See [`offline_recovery_preserves_committed_preferences`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/settings.rs).
     #[inline]
     fn read(
         &mut self,
@@ -518,7 +518,7 @@ impl Storage for JournalImage<'_> {
     /// Misaligned, unreserved or occupied destinations fail without changing bytes.
     ///
     /// A committed data page cannot be overwritten without erasing its sector.
-    /// See [`offline_recovery_preserves_committed_preferences`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/settings.rs).
+    /// See [`offline_recovery_preserves_committed_preferences`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/settings.rs).
     #[inline]
     fn program(
         &mut self,
@@ -540,7 +540,7 @@ impl Storage for JournalImage<'_> {
     /// Misaligned or unreserved sectors fail before mutation.
     ///
     /// Erasing the second sector leaves the first generation readable.
-    /// See [`offline_recovery_preserves_committed_preferences`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/settings.rs).
+    /// See [`offline_recovery_preserves_committed_preferences`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/settings.rs).
     #[inline]
     fn erase(
         &mut self,
@@ -701,13 +701,13 @@ pub fn crc32(bytes: &[u8]) -> u32 {
 /// Returns whether every byte in `bytes` is erased 0xFF; empty input is vacuously erased.
 ///
 /// An all-ones page is erased. A data page is occupied.
-/// See [`default_pages_reject_corruption`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/settings.rs).
+/// See [`default_pages_reject_corruption`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/settings.rs).
 fn erased(bytes: &[u8]) -> bool { bytes.iter().all(|byte| *byte == 255) }
 /// Returns canonical `(data, commit)` pages for `record`, with 0xFF padding and linked
 /// CRC/generation fields. Caller supplies a nonzero generation; this encoder performs no I/O.
 ///
 /// Generation one uses separate data and commit pages.
-/// See [`default_pages_reject_corruption`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/settings.rs).
+/// See [`default_pages_reject_corruption`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/settings.rs).
 fn encode(record: Record) -> ([u8; PAGE_SIZE], [u8; PAGE_SIZE]) {
     let mut data = [255; PAGE_SIZE];
     data[..4].copy_from_slice(b"EA88");
@@ -740,7 +740,7 @@ fn encode(record: Record) -> ([u8; PAGE_SIZE], [u8; PAGE_SIZE]) {
 /// envelope whose schema/payload-width marker differs from supported v1/four bytes.
 ///
 /// Flipping any one commit or data bit invalidates the pair.
-/// See [`default_pages_reject_corruption`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/settings.rs).
+/// See [`default_pages_reject_corruption`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/settings.rs).
 fn decode(
     data: &[u8; PAGE_SIZE],
     commit: &[u8; PAGE_SIZE],

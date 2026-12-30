@@ -118,7 +118,7 @@ enum WidgetRequirement {
 /// generated documentation carries the same binding metadata.
 ///
 /// Each expanded key resolves to the same metadata as its catalogue row.
-/// See [`registry_inventory_preserves_numeric_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/field_registry.rs).
+/// See [`registry_inventory_preserves_numeric_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/field_registry.rs).
 macro_rules! registry {
     ($($key:ident, $scope:ident, $workspace:ident, $group:ident, $label:literal, $aliases:literal,$requirement:ident;)*) => {
         /// Stable field identity independent of candidate position or DOM lifetime.
@@ -138,14 +138,14 @@ macro_rules! registry {
         /// Returns the declared widget requirement for `key`, including unrestricted controls.
         ///
         /// Resolving all initial widget fields uses the compiled channel and style requirements.
-        /// See [`registry_inventory_preserves_numeric_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/field_registry.rs).
+        /// See [`registry_inventory_preserves_numeric_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/field_registry.rs).
         const fn widget_requirement(key: FieldKey)->WidgetRequirement{
             match key { $(FieldKey::$key=>WidgetRequirement::$requirement,)* }
         }
         /// Returns the stable DOM suffix for `key` before ASCII lowercasing.
         ///
         /// The generated descriptors retain their numeric ownership in
-        /// [`registry_inventory_preserves_numeric_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/field_registry.rs).
+        /// [`registry_inventory_preserves_numeric_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/field_registry.rs).
         const fn field_slug(key:FieldKey)->&'static str{
             match key { $(FieldKey::$key=>stringify!($key),)* }
         }
@@ -155,7 +155,7 @@ macro_rules! registry {
         /// Returns the static metadata for `key`. Each variant is paired with its own row at expansion.
         ///
         /// Each generated descriptor maps back to its own key and label.
-        /// See [`registry_inventory_preserves_numeric_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/field_registry.rs).
+        /// See [`registry_inventory_preserves_numeric_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/field_registry.rs).
         const fn descriptor_for(key:FieldKey)->&'static Descriptor{
           match key {
             $(FieldKey::$key=>&Descriptor{key:FieldKey::$key,scope:Scope::$scope,workspace:Workspace::$workspace,group:GroupId::$group,label:$label,aliases:$aliases},)*
@@ -402,7 +402,7 @@ impl TargetOwner {
     /// Returns the enclosing inspection object; LED/control subowners share root authority.
     ///
     /// A fuel setting is inspected at the root rather than a widget position.
-    /// See [`registry_inventory_preserves_numeric_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/field_registry.rs).
+    /// See [`registry_inventory_preserves_numeric_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/field_registry.rs).
     const fn inspection(self) -> InspectionOwner {
         match self {
             Self::View(index) => InspectionOwner::View { index },
@@ -415,7 +415,7 @@ impl TargetOwner {
     /// Returns a label-independent ASCII DOM prefix from numeric positions and enum indices.
     ///
     /// The fuel ratio target uses the root prefix without user labels.
-    /// See [`registry_inventory_preserves_numeric_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/field_registry.rs).
+    /// See [`registry_inventory_preserves_numeric_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/field_registry.rs).
     fn prefix(self) -> String {
         match self {
             Self::Root => "root".into(),
@@ -623,7 +623,7 @@ impl From<EditorError> for RegistryError {
     /// Returns `error` wrapped without changing its editor failure classification.
     ///
     /// A different editor rejects the captured fuel target as stale.
-    /// See [`registry_inventory_preserves_numeric_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/field_registry.rs).
+    /// See [`registry_inventory_preserves_numeric_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/field_registry.rs).
     #[inline]
     fn from(error: EditorError) -> Self { Self::Editor(error) }
 }
@@ -672,7 +672,7 @@ impl fmt::Debug for SearchQuery {
     /// Return the first formatting error from `f`.
     ///
     /// A private query contributes its length without printing the text.
-    /// See [`registry_inventory_preserves_numeric_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/field_registry.rs).
+    /// See [`registry_inventory_preserves_numeric_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/field_registry.rs).
     #[inline]
     fn fmt(
         &self,
@@ -1501,7 +1501,7 @@ impl Registry {
     /// IDs by position and excluding Y hold. Work follows schema-bounded object/band counts.
     ///
     /// Enumerating the default configuration returns more rows than the search cap.
-    /// See [`registry_inventory_preserves_numeric_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/field_registry.rs).
+    /// See [`registry_inventory_preserves_numeric_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/field_registry.rs).
     fn visit(
         config: &Config,
         mut visit: impl FnMut(&Descriptor, TargetOwner),
@@ -1836,7 +1836,7 @@ impl Registry {
     /// Returns the applicability of root control `key` for the declared fuel model in `config`.
     ///
     /// The default model does not expose a manual fuel ratio.
-    /// See [`registry_inventory_preserves_numeric_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/field_registry.rs).
+    /// See [`registry_inventory_preserves_numeric_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/field_registry.rs).
     fn root_capability(
         config: &Config,
         key: FieldKey,

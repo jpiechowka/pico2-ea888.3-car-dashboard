@@ -59,7 +59,7 @@ pub struct TeObservations {
 
 impl Default for TeObservations {
     /// Returns an empty ring with no gap or rejection counters, as checked by
-    /// [`repeated_gaps_keep_raw_history_and_require_two_new_edges`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/display/sync_pulses.rs).
+    /// [`repeated_gaps_keep_raw_history_and_require_two_new_edges`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/display/sync_pulses.rs).
     #[inline]
     fn default() -> Self { Self::new() }
 }
@@ -361,7 +361,7 @@ impl Debug for TeObservations {
     /// Returns any error writing this summary to `f`.
     ///
     /// Consecutive maintenance requests count as separate gaps in
-    /// [`repeated_gaps_keep_raw_history_and_require_two_new_edges`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/display/sync_pulses.rs).
+    /// [`repeated_gaps_keep_raw_history_and_require_two_new_edges`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/display/sync_pulses.rs).
     #[inline]
     fn fmt(
         &self,

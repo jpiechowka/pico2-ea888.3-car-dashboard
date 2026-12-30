@@ -90,7 +90,7 @@ mod tests {
     /// Return a wire-checked upload receipt from the original frozen `prepared` container.
     ///
     /// Changing the frozen component hashes prevents authorization in
-    /// [`build_upload_binds_editor_options_session_and_all_component_hashes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/helper_client.rs).
+    /// [`build_upload_binds_editor_options_session_and_all_component_hashes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/helper_client.rs).
     ///
     /// # Errors
     /// Return project decoding, profile encoding, identity or wire errors.
@@ -226,7 +226,7 @@ mod tests {
     /// Return a decoded protocol 2 connection with fixed synthetic session and capability.
     ///
     /// The accepted capability contains 64 hexadecimal digits in
-    /// [`connection_rejects_wrong_version_oversize_unknown_fields_and_non_hex_capability`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/helper_client.rs).
+    /// [`connection_rejects_wrong_version_oversize_unknown_fields_and_non_hex_capability`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/helper_client.rs).
     ///
     /// # Errors
     /// Return a connection decoding or schema failure.
@@ -245,7 +245,7 @@ mod tests {
     /// Returns one running prerequisite job with open events and no terminal/write/device evidence.
     ///
     /// The open job starts at cursor zero before any history is admitted in
-    /// [`malformed_gaps_and_terminal_regressions_leave_prior_state_intact`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/helper_client.rs).
+    /// [`malformed_gaps_and_terminal_regressions_leave_prior_state_intact`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/helper_client.rs).
     ///
     /// # Errors
     /// Return a connection, job identifier or stage collection failure.
@@ -285,7 +285,7 @@ mod tests {
     /// records from `oldest` and the summary is terminal only when `closed`.
     ///
     /// One sealed four-record snapshot supplies two pages in
-    /// [`closed_summary_is_not_drained_until_last_batch_arrives`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/helper_client.rs).
+    /// [`closed_summary_is_not_drained_until_last_batch_arrives`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/helper_client.rs).
     ///
     /// # Errors
     /// Reject zero or inconsistent positions, overflow, counts above 128 and invalid wire data.

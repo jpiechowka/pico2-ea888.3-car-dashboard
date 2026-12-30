@@ -432,6 +432,50 @@ mod tests {
     }
 
     #[test]
+    /// Retained and converted-only projects need different recovery instructions after rotation.
+    ///
+    /// # Errors
+    /// Returns the first failed project operation, missing guidance or broken undo/redo boundary.
+    fn splash_repair_instructions_follow_original_backing_and_history() -> Result<(), String> {
+        use dashboard_configurator::config::Orientation;
+
+        let mut editor = Editor::try_default().checked()?;
+        let original = backed_artwork("mismatch")?;
+        check_eq!(
+            editor.set_artwork_if_current(editor.stamp(), original),
+            Ok(editor.revision())
+        );
+        let converted = editor.export_project(ExportMode::ConvertedOnly).checked()?;
+        check_eq!(editor.artwork_repair_hint(), None);
+        check_eq!(
+            editor.apply(Edit::SetOrientation(Orientation::Portrait)),
+            Ok(editor.revision())
+        );
+        check!(editor.artwork_repair_hint().checked()?.contains("reconverting"));
+        check_eq!(editor.undo(), Ok(editor.revision()));
+        let token = editor.begin_import().checked()?;
+        check_eq!(editor.complete_project_import(token, &converted), Ok(editor.revision()));
+        check!(!editor.startup_artwork().checked()?.has_original());
+        check_eq!(editor.artwork_repair_hint(), None);
+        check_eq!(
+            editor.apply(Edit::SetOrientation(Orientation::Portrait)),
+            Ok(editor.revision())
+        );
+        let hint = editor.artwork_repair_hint().checked()?;
+        check!(hint.contains("Converted pixels only"));
+        check!(hint.contains("Reimport"));
+        check!(!hint.contains("reconverting"));
+        check!(editor.begin_save().is_err());
+        check!(editor.export_binary().is_err());
+        check_eq!(editor.undo(), Ok(editor.revision()));
+        check_eq!(editor.artwork_repair_hint(), None);
+        check_eq!(editor.export_project(ExportMode::ConvertedOnly).checked()?, converted);
+        check_eq!(editor.redo(), Ok(editor.revision()));
+        check_eq!(editor.artwork_repair_hint(), Some(hint));
+        Ok(())
+    }
+
+    #[test]
     /// Geometry changes retire conversion tokens, and even fresh callbacks cannot admit wrong-shape pixels.
     ///
     /// # Errors

@@ -165,14 +165,14 @@ impl ValidationReport {
     /// Returns whether one more raw or semantic diagnostic fits the shared cap.
     ///
     /// With 129 malformed fields, 128 are retained and semantic failures still count.
-    /// See [`invalid_history_and_shared_issue_limit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/rejections.rs).
+    /// See [`invalid_history_and_shared_issue_limit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/rejections.rs).
     const fn has_capacity(&self) -> bool { self.issues.len().saturating_add(self.raw_errors.len()) < ISSUE_LIMIT }
 
     /// Traverses all shared validation issues in `config`, retaining bounded entries and counting the remainder.
     /// This inspection visitor does not create a `ValidatedConfig` proof.
     ///
     /// With 129 malformed fields, 128 are retained and semantic failures still count.
-    /// See [`invalid_history_and_shared_issue_limit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/rejections.rs).
+    /// See [`invalid_history_and_shared_issue_limit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/rejections.rs).
     fn collect(
         &mut self,
         config: &Config,
@@ -338,7 +338,7 @@ impl fmt::Debug for Draft {
     /// Return the first formatting error from `f`.
     ///
     /// A rejected control delay reports one raw field without printing the input. See
-    /// [`preview_defaults_isolate_invalid_drafts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
+    /// [`preview_defaults_isolate_invalid_drafts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/state_contracts.rs).
     #[inline]
     fn fmt(
         &self,
@@ -777,7 +777,7 @@ impl Draft {
     /// Appends changes outside individual widgets to `lines`, comparing with `accepted`.
     ///
     /// A rejected zero-second history remains visible alongside the accepted duration.
-    /// See [`invalid_history_and_shared_issue_limit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/rejections.rs).
+    /// See [`invalid_history_and_shared_issue_limit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/rejections.rs).
     fn describe_global(
         &self,
         accepted: &ValidatedConfig,
@@ -828,7 +828,7 @@ impl Draft {
     /// Appends changed history lengths in seconds and source settings to `lines`, comparing with `accepted`.
     ///
     /// A rejected zero-second history remains visible alongside the accepted duration.
-    /// See [`invalid_history_and_shared_issue_limit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/rejections.rs).
+    /// See [`invalid_history_and_shared_issue_limit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/rejections.rs).
     fn describe_channels(
         &self,
         accepted: &Config,
@@ -860,7 +860,7 @@ impl Draft {
 /// or projection/admission failure. The fixture is never used as proof of the original rejected candidate.
 #[cfg(test)]
 /// A nonfinite reference is replaced in the projection without changing the source widget.
-/// See [`review_reference_projection_bounds_only_manual_and_always_bounds_nonfinite`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/rejections.rs).
+/// See [`review_reference_projection_bounds_only_manual_and_always_bounds_nonfinite`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/rejections.rs).
 pub(crate) fn isolated_widget(
     accepted: &ValidatedConfig,
     widget: &Widget,
@@ -880,7 +880,7 @@ pub(crate) fn isolated_widget(
 /// fails.
 ///
 /// A nonfinite reference is replaced in the projection without changing the source widget.
-/// See [`review_reference_projection_bounds_only_manual_and_always_bounds_nonfinite`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/rejections.rs).
+/// See [`review_reference_projection_bounds_only_manual_and_always_bounds_nonfinite`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/rejections.rs).
 pub(crate) fn isolated_widget_in(
     accepted: &ValidatedConfig,
     widget: &Widget,
@@ -987,7 +987,7 @@ pub(crate) fn isolated_widget_in(
 /// Does not alter the widget; finite inactive references are retained and therefore receive no fallback note.
 ///
 /// A nonfinite reference is replaced in the projection without changing the source widget.
-/// See [`review_reference_projection_bounds_only_manual_and_always_bounds_nonfinite`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/rejections.rs).
+/// See [`review_reference_projection_bounds_only_manual_and_always_bounds_nonfinite`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/rejections.rs).
 fn projection_notes(widget: &Widget) -> Vec<String> {
     let mut notes = Vec::new();
     let advanced = widget.advanced;
@@ -1035,7 +1035,7 @@ fn projection_notes(widget: &Widget) -> Vec<String> {
 ///
 ///
 /// Two bands may share an endpoint, but even a one-step overlap fails.
-/// See [`touching_bands_are_distinct_from_overlap`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/rejections.rs).
+/// See [`touching_bands_are_distinct_from_overlap`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/rejections.rs).
 fn valid_bands(
     bands: &[Band],
     low: f32,

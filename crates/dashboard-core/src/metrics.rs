@@ -126,7 +126,7 @@ struct Cursor {
 /// of two moves that interval forward by sixteen bins.
 ///
 /// The last upper edge maps to slot 975.
-/// See [`bins_cover_unsigned_domain`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/metrics.rs).
+/// See [`bins_cover_unsigned_domain`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/metrics.rs).
 const fn index(value: u64) -> u64 {
     let shift = if value < 32 { 0 } else { value.ilog2().strict_sub(4) };
     u64::from(shift).strict_mul(16).strict_add(value >> shift)
@@ -138,7 +138,7 @@ const fn index(value: u64) -> u64 {
 /// the discarded low bits, without computing one past `u64::MAX`.
 ///
 /// The final interval ends exactly at the unsigned maximum.
-/// See [`bins_cover_unsigned_domain`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/metrics.rs).
+/// See [`bins_cover_unsigned_domain`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/metrics.rs).
 const fn bounds(slot: u16) -> Bounds {
     let shift = (slot >> 4_u32).saturating_sub(1);
     let significant = if slot < 16 { slot } else { 16 | (slot & 15) };
@@ -157,7 +157,7 @@ impl<const N: usize> Default for Histogram<N> {
     /// Panics for the same invalid `N` as [`Self::new`].
     ///
     /// The first overflow in a fresh 32-bin histogram increments both counters.
-    /// See [`compact_debug_counts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/metrics.rs).
+    /// See [`compact_debug_counts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/metrics.rs).
     #[inline]
     fn default() -> Self { Self::new() }
 }
@@ -255,7 +255,7 @@ impl<const N: usize> Histogram<N> {
     /// room for all `N` delimiters, this one bit and the shifted suffix.
     ///
     /// Crossing the 24-bit limit shifts the delimiter even in the final bin.
-    /// See [`every_bin_carries_without_changing_dense_distribution`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/metrics.rs).
+    /// See [`every_bin_carries_without_changing_dense_distribution`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/metrics.rs).
     fn increment_high(
         high: &mut [u32; 39],
         slot: usize,
@@ -330,7 +330,7 @@ impl<const N: usize> Histogram<N> {
     /// ranks on one unchanged histogram. An incomplete unary stream returns `None`.
     ///
     /// The maximum sample can occupy the overflow bin at count exhaustion.
-    /// See [`compact_overflow_exhaustion_preserves_all_bins_and_extrema`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/metrics.rs).
+    /// See [`compact_overflow_exhaustion_preserves_all_bins_and_extrema`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/metrics.rs).
     #[inline]
     fn bounds_at_rank(
         &self,
@@ -358,7 +358,7 @@ impl<const N: usize> Histogram<N> {
     /// decoder once per query, avoiding a high-bit test on every low-only bin.
     ///
     /// A count with all 255 high units still admits the final low carry.
-    /// See [`exhausted_high_capacity_and_rejection_saturation_match_dense`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/metrics.rs).
+    /// See [`exhausted_high_capacity_and_rejection_saturation_match_dense`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/metrics.rs).
     #[inline]
     fn advance<const HIGH: bool>(
         &self,
@@ -458,7 +458,7 @@ impl<const N: usize> fmt::Debug for Histogram<N> {
     /// Returns any error writing this summary to `f`.
     ///
     /// One accepted overflow prints one sample and no rejections.
-    /// See [`compact_debug_counts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/metrics.rs).
+    /// See [`compact_debug_counts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/metrics.rs).
     #[inline]
     fn fmt(
         &self,

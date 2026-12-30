@@ -26,7 +26,7 @@ use std::process::ExitCode;
 use dashboard_provenance::{check_hal, check_radio, read_manifest_bytes, verify_tree};
 /// Parse exact OS-argument command shapes and return a verification or help message.
 ///
-/// The test [`cli_checks_real_sources_and_rejects_unknown_or_missing_options`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/cli.rs)
+/// The test [`cli_checks_real_sources_and_rejects_unknown_or_missing_options`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-provenance/tests/cli.rs)
 /// checks `hal --vendor-root PATH` and rejects `hal --vendor-root` with no path.
 /// Tree mode reads at most `MANIFEST_LIMIT + 1` stdin bytes. All commands are local.
 ///
@@ -61,7 +61,7 @@ fn run() -> Result<String, String> {
 }
 /// Return success after writing the report to stdout, or failure after a prefixed stderr diagnostic.
 ///
-/// See the [`cli_checks_real_sources_and_rejects_unknown_or_missing_options`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/cli.rs)
+/// See the [`cli_checks_real_sources_and_rejects_unknown_or_missing_options`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-provenance/tests/cli.rs)
 /// for a rejected `radio --archive x` and the observed failure code.
 ///
 /// # Panics

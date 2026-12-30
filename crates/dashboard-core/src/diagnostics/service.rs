@@ -372,7 +372,7 @@ impl<'config, P: Port> PreparedVehicle<'config, P> {
     /// The bound configuration must match the selected `CONFIGURED` variant.
     ///
     /// The unconfigured branch initially permits recovery only. See
-    /// [`offline_handshake_admits_only_raw_records_before_parking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/service.rs).
+    /// [`offline_handshake_admits_only_raw_records_before_parking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/service.rs).
     #[inline]
     fn assemble_variant<const CONFIGURED: bool>(self) -> Vehicle<'config, P> {
         let mut vehicle = Vehicle {
@@ -463,7 +463,7 @@ impl<'config, P: Port> Vehicle<'config, P> {
     /// `SessionError` before any hardware operation.
     ///
     /// The unqualified profile starts with the parser closed until handshake. See
-    /// [`offline_handshake_admits_only_raw_records_before_parking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/service.rs).
+    /// [`offline_handshake_admits_only_raw_records_before_parking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/service.rs).
     ///
     /// # Errors
     /// Returns the session address error if the responder cannot form a valid request pair.
@@ -595,7 +595,7 @@ impl<'config, P: Port> Vehicle<'config, P> {
     /// invalidating parser/session. Drain timeout or I/O/session fault quarantines.
     ///
     /// An idle pump after the last reply can park at 55 ms. See
-    /// [`offline_handshake_admits_only_raw_records_before_parking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/service.rs).
+    /// [`offline_handshake_admits_only_raw_records_before_parking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/service.rs).
     fn drain_for_pause(
         &mut self,
         cx: &mut Context<'_>,
@@ -675,7 +675,7 @@ impl<'config, P: Port> Vehicle<'config, P> {
     /// session/pump abort failures force it. Otherwise schedules 250ms..30s exponential recovery.
     ///
     /// A terminal clock error keeps the owner quarantined. See
-    /// [`a_wire_fault_latch_cannot_hide_terminal_session_failures`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/service.rs).
+    /// [`a_wire_fault_latch_cannot_hide_terminal_session_failures`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/service.rs).
     fn fail(
         &mut self,
         reason: Fault,
@@ -705,7 +705,7 @@ impl<'config, P: Port> Vehicle<'config, P> {
     /// while ordinary handshake failures enter recovery.
     ///
     /// The completed mode banner opens epoch 2. See
-    /// [`offline_handshake_admits_only_raw_records_before_parking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/service.rs).
+    /// [`offline_handshake_admits_only_raw_records_before_parking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/service.rs).
     fn boot_event(
         &mut self,
         result: Result<bootstrap::Event, bootstrap::Error>,
@@ -742,7 +742,7 @@ impl<'config, P: Port> Vehicle<'config, P> {
     /// A short internal diagnostic action is quarantined before any UART write.
     ///
     /// A short transmit action quarantines without a port write. See
-    /// [`short_diagnostic_action_quarantines_before_uart_access`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/service.rs).
+    /// [`short_diagnostic_action_quarantines_before_uart_access`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/service.rs).
     fn session_event(
         &mut self,
         result: Result<Option<TxAction>, SessionError>,
@@ -778,7 +778,7 @@ impl<'config, P: Port> Vehicle<'config, P> {
     /// any overlapping/invalid/clock/quarantine admission failure quarantines the owner.
     ///
     /// The three handshake commands occupy thirteen bytes in order. See
-    /// [`offline_handshake_admits_only_raw_records_before_parking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/service.rs).
+    /// [`offline_handshake_admits_only_raw_records_before_parking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/service.rs).
     fn enqueue(
         &mut self,
         token: Token,
@@ -795,7 +795,7 @@ impl<'config, P: Port> Vehicle<'config, P> {
     /// routes exact tickets except during maintenance drain, where new protocol work is suppressed.
     ///
     /// Only a flushed idle command lets the next reply advance the handshake. See
-    /// [`offline_handshake_admits_only_raw_records_before_parking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/service.rs).
+    /// [`offline_handshake_admits_only_raw_records_before_parking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/service.rs).
     fn transmit(
         &mut self,
         cx: &mut Context<'_>,
@@ -863,7 +863,7 @@ impl<'config, P: Port> Vehicle<'config, P> {
     /// bootstrap failure quarantines; discard faults retry with bounded backoff.
     ///
     /// The initial successful discard enters the quiet guard. See
-    /// [`offline_handshake_admits_only_raw_records_before_parking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/service.rs).
+    /// [`offline_handshake_admits_only_raw_records_before_parking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/service.rs).
     fn recover(
         &mut self,
         now: u64,
@@ -901,7 +901,7 @@ impl<'config, P: Port> Vehicle<'config, P> {
     /// unexpected responder under the qualified profile invalidates the transport.
     ///
     /// The final byte of a passive record is timestamped at 53 ms. See
-    /// [`offline_handshake_admits_only_raw_records_before_parking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/service.rs).
+    /// [`offline_handshake_admits_only_raw_records_before_parking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/service.rs).
     fn receive_byte(
         &mut self,
         byte: u8,
@@ -996,7 +996,7 @@ impl<'config, P: Port> Vehicle<'config, P> {
     /// Pending RX plus a complete record boundary, never merely after a short read.
     ///
     /// Parking after the handshake prevents further transmit work. See
-    /// [`offline_handshake_admits_only_raw_records_before_parking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/diagnostics/service.rs).
+    /// [`offline_handshake_admits_only_raw_records_before_parking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/diagnostics/service.rs).
     fn step_inputs(
         &mut self,
         cx: &mut Context<'_>,

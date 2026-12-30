@@ -35,7 +35,7 @@ pub struct TerminalRef<'capture> {
 /// Returns the closed manifest entry for canonical index `code`; arbitrary DIDs cannot be constructed.
 ///
 /// Index 28 lies outside the fixed manifest. See
-/// [`flow_control_and_remote_fault_keep_explicit_payloads`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive/collection_codec.rs).
+/// [`flow_control_and_remote_fault_keep_explicit_payloads`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive/collection_codec.rs).
 ///
 /// # Errors
 /// Rejects an index outside the compiled manifest.
@@ -48,7 +48,7 @@ fn read_id(code: u8) -> Result<ReadId, CaptureError> {
 /// Returns stable fault tag and auxiliary byte for `error`; no representation casts.
 ///
 /// Remote code 0xE0 is preserved after tag 7. See
-/// [`flow_control_and_remote_fault_keep_explicit_payloads`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive/collection_codec.rs).
+/// [`flow_control_and_remote_fault_keep_explicit_payloads`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive/collection_codec.rs).
 const fn fault_code(error: Error) -> (u8, u8) {
     match error {
         Error::Stale => (0, 0),
@@ -67,7 +67,7 @@ const fn fault_code(error: Error) -> (u8, u8) {
 /// Returns the recorded protocol error, or `InvalidData` for an unknown/noncanonical encoding.
 ///
 /// A local frame failure rejects a stray remote byte. See
-/// [`flow_control_and_remote_fault_keep_explicit_payloads`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive/collection_codec.rs).
+/// [`flow_control_and_remote_fault_keep_explicit_payloads`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive/collection_codec.rs).
 ///
 /// # Errors
 /// Rejects an unknown tag or a nonzero payload on a local error.
@@ -96,7 +96,7 @@ const fn fault(
 /// `writer` receives or measures the encoding. Returns unit on completion or its capacity error.
 ///
 /// A session read and its flow control encode as 3,0 and 4,0. See
-/// [`flow_control_and_remote_fault_keep_explicit_payloads`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive/collection_codec.rs).
+/// [`flow_control_and_remote_fault_keep_explicit_payloads`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive/collection_codec.rs).
 ///
 /// # Errors
 /// Rejects an unrepresentable read index or an exhausted writer.
@@ -122,7 +122,7 @@ fn write_command(
 /// Returns the decoded command or a truncation/invalid-data error after consuming its prefix.
 ///
 /// A flow-control tag rejects an out-of-range index. See
-/// [`flow_control_and_remote_fault_keep_explicit_payloads`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive/collection_codec.rs).
+/// [`flow_control_and_remote_fault_keep_explicit_payloads`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive/collection_codec.rs).
 ///
 /// # Errors
 /// Rejects a missing or unknown command or manifest index.
@@ -141,7 +141,7 @@ fn read_command(reader: &mut Reader<'_>) -> Result<Command, CaptureError> {
 /// `writer` receives or measures the summary. Returns unit on completion or its capacity error.
 ///
 /// A 7 ms start populates both initial timestamps. See
-/// [`summary_decode_retains_only_partial_destination_on_error`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive/collection_codec.rs).
+/// [`summary_decode_retains_only_partial_destination_on_error`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive/collection_codec.rs).
 ///
 /// # Errors
 /// An invalid command index or exhausted writer can leave a partial summary.
@@ -202,7 +202,7 @@ pub(super) fn write_summary(
 /// Full timestamp, response and cleanup relationships remain the outer decoder's responsibility.
 ///
 /// Omitting the final byte cannot publish a complete summary. See
-/// [`summary_decode_retains_only_partial_destination_on_error`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive/collection_codec.rs).
+/// [`summary_decode_retains_only_partial_destination_on_error`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive/collection_codec.rs).
 ///
 /// # Errors
 /// Rejects truncated metadata, an unexpected version, address or count, and noncanonical fields.
@@ -265,7 +265,7 @@ pub(super) fn read_summary(
 /// `writer` receives or measures the record. Returns unit on completion or its capacity error.
 ///
 /// A present zero adds all eight timestamp bytes. See
-/// [`row_timestamp_presence_and_extrema_keep_exact_wire_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive/collection_codec.rs).
+/// [`row_timestamp_presence_and_extrema_keep_exact_wire_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive/collection_codec.rs).
 ///
 /// # Errors
 /// Rejects an unrepresentable index or length, or exhausted output.
@@ -298,7 +298,7 @@ fn write_row(
 /// Reads one tag 5 body from `reader`, returning a borrowed row after primitive bounds validation.
 ///
 /// A maximum timestamp stays distinct from a missing timestamp. See
-/// [`row_timestamp_presence_and_extrema_keep_exact_wire_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive/collection_codec.rs).
+/// [`row_timestamp_presence_and_extrema_keep_exact_wire_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive/collection_codec.rs).
 ///
 /// # Errors
 /// Rejects unknown or mismatched DIDs, bad status or bounds, and truncated fields.
@@ -345,7 +345,7 @@ pub(super) fn read_row<'capture>(reader: &mut Reader<'capture>) -> Result<RowRef
 /// Returns unit on completion or the writer's capacity error; semantic admission is separate.
 ///
 /// A two-byte retained prefix preserves its declared length of three. See
-/// [`interrupted_terminal_keeps_the_declared_length`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive/collection_codec.rs).
+/// [`interrupted_terminal_keeps_the_declared_length`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive/collection_codec.rs).
 ///
 /// # Errors
 /// An unrepresentable length or insufficient space leaves an incomplete record.
@@ -369,7 +369,7 @@ fn write_terminal(
 /// the declared limit is 245 bytes for envelopes and 67 for diagnostic payloads.
 ///
 /// A diagnostic prefix declaring 68 bytes is invalid. See
-/// [`interrupted_terminal_keeps_the_declared_length`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive/collection_codec.rs).
+/// [`interrupted_terminal_keeps_the_declared_length`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive/collection_codec.rs).
 ///
 /// # Errors
 /// Rejects unknown kinds, invalid lengths or truncated data.
@@ -394,7 +394,7 @@ pub(super) fn read_terminal<'capture>(reader: &mut Reader<'capture>) -> Result<T
 /// `writer` receives or measures the records. Returns unit or a capacity error leaving a partial prefix.
 ///
 /// The envelope follows all 28 rows even with no read attempts. See
-/// [`interrupted_terminal_keeps_the_declared_length`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive/collection_codec.rs).
+/// [`interrupted_terminal_keeps_the_declared_length`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive/collection_codec.rs).
 ///
 /// # Errors
 /// Rejects unrepresentable row or terminal fields and insufficient space.
@@ -423,7 +423,7 @@ pub(super) fn write_records(
 /// Returns unit if the extension fits or a capacity error after advancing through the admitted prefix.
 ///
 /// A 3260-byte extension fits exactly at offset 4932. See
-/// [`maximum_reservation_uses_real_serializers_and_honors_8192_boundary`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive/collection_codec.rs).
+/// [`maximum_reservation_uses_real_serializers_and_honors_8192_boundary`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive/collection_codec.rs).
 ///
 /// # Errors
 /// Returns a capacity error if the extension exceeds the remaining record budget.

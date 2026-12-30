@@ -123,7 +123,7 @@ pub enum Slot {
 /// generation requires reset before replacement. This projection does not validate generation zero.
 ///
 /// The final nonzero generation remains readable and requires explicit reset.
-/// See [`final_generation_save_stays_readable_and_requires_reset_without_refresh`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_ui.rs).
+/// See [`final_generation_save_stays_readable_and_requires_reset_without_refresh`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_ui.rs).
 const fn readable_slot(
     generation: u64,
     replacement_blocked: bool,
@@ -615,7 +615,7 @@ impl Completion {
     /// Returns a non-listing reply carrying only the operation-specific `outcome`.
     ///
     /// An empty loaded page count cannot release the pending request.
-    /// See [`abandoned_results_keep_original_slot_and_reject_wrong_operation_or_empty_page_count`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_ui.rs).
+    /// See [`abandoned_results_keep_original_slot_and_reject_wrong_operation_or_empty_page_count`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_ui.rs).
     const fn single(outcome: Outcome) -> Self {
         Self {
             outcome,
@@ -866,7 +866,7 @@ impl Default for CaptureUi {
     /// Returns live-screen state with unknown slots and no pending operation.
     ///
     /// A completed save clears the pending field without including the saved identity in debug text.
-    /// See [`save_reply_checks_identity_before_retiring_the_owner`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture_ui.rs).
+    /// See [`save_reply_checks_identity_before_retiring_the_owner`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/capture_ui.rs).
     #[inline]
     fn default() -> Self { Self::new() }
 }
@@ -1136,7 +1136,7 @@ impl CaptureUi {
     /// Shows `error` in `self` and clears confirmation, returning unit; does not release I/O fencing.
     ///
     /// An expired overwrite prompt cannot start storage I/O.
-    /// See [`confirmation_expiry_preserves_slots_and_requires_fresh_intent`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_ui.rs).
+    /// See [`confirmation_expiry_preserves_slots_and_requires_fresh_intent`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_ui.rs).
     const fn fail(
         &mut self,
         error: UiError,
@@ -1149,7 +1149,7 @@ impl CaptureUi {
     /// its start-time slot. Returns unit; slot admission states are retained.
     ///
     /// A failed refresh removes all labels while a failed load clears only its original label.
-    /// See [`matching_io_failure_clears_only_affected_identity_and_refresh_failure_clears_directory`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_ui.rs).
+    /// See [`matching_io_failure_clears_only_affected_identity_and_refresh_failure_clears_directory`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_ui.rs).
     fn invalidate_identity(
         &mut self,
         pending: Pending,
@@ -1171,7 +1171,7 @@ impl CaptureUi {
     /// Caller validates operation-specific availability/confirmation before entering here.
     ///
     /// A live revision change prevents storage dispatch after an overwrite prompt.
-    /// See [`save_requires_current_revision_and_explicit_overwrite_then_stale_results_fail`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_ui.rs).
+    /// See [`save_requires_current_revision_and_explicit_overwrite_then_stale_results_fail`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_ui.rs).
     const fn start(
         &mut self,
         operation: Operation,
@@ -1427,7 +1427,7 @@ impl CaptureUi {
     /// Returns the selected directory state or [`Slot::Unavailable`] for an invalid index.
     ///
     /// A selected saved slot opens a read-only page. See
-    /// [`loading_pages_back_confirmation_cancel_and_clock_reversal_are_bounded`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_ui.rs).
+    /// [`loading_pages_back_confirmation_cancel_and_clock_reversal_are_bounded`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_ui.rs).
     fn selected_slot(&self) -> Slot {
         self.slots
             .get(usize::from(self.selected))
@@ -1437,7 +1437,7 @@ impl CaptureUi {
 
     /// Advance `self` by signed `delta` detents only in the directory or saved reader.
     ///
-    /// [`loading_pages_back_confirmation_cancel_and_clock_reversal_are_bounded`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_ui.rs)
+    /// [`loading_pages_back_confirmation_cancel_and_clock_reversal_are_bounded`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_ui.rs)
     /// checks movement across a page boundary. An inconsistent page count cannot authorize I/O.
     fn turn(
         &mut self,
@@ -1485,7 +1485,7 @@ impl CaptureUi {
     /// Protected/corrupt slots require reset confirmation, independently of live save readiness.
     ///
     /// A damaged slot requests confirmation rather than starting an immediate erase.
-    /// See [`damaged_or_unknown_schema_needs_erase_confirmation_and_busy_io_stays_fenced`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_ui.rs).
+    /// See [`damaged_or_unknown_schema_needs_erase_confirmation_and_busy_io_stays_fenced`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_ui.rs).
     fn short_x(
         &mut self,
         now_ms: u64,
@@ -1687,7 +1687,7 @@ impl CaptureUi {
     /// Return both mutable columns of `self` for the original request's `slot`, or neither.
     ///
     /// Hidden saves still update the original slot as in
-    /// [`hidden_final_generation_completion_updates_original_slot_and_keeps_screen`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_ui.rs).
+    /// [`hidden_final_generation_completion_updates_original_slot_and_keeps_screen`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_ui.rs).
     fn entry_mut(
         &mut self,
         slot: u8,
@@ -1699,14 +1699,14 @@ impl CaptureUi {
 
 /// Returns whether `identity` retains at most its fixed allocation of name bytes.
 ///
-/// [`save_reply_checks_identity_before_retiring_the_owner`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture_ui.rs)
+/// [`save_reply_checks_identity_before_retiring_the_owner`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/capture_ui.rs)
 /// rejects declared length 255 instead of silently clamping a malformed completion.
 const fn valid_name(identity: &SavedIdentity) -> bool { usize::from(identity.name.len) <= identity.name.bytes.len() }
 
 /// Checks the journal projection `slot` and optional frozen `identity` before publication.
 ///
 /// Returns false for zero generations, unprotected maximum generations and invalid readable
-/// labels. Unreadable slots discard stale labels. [`malformed_listings_cannot_authorize_storage`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture_ui.rs)
+/// labels. Unreadable slots discard stale labels. [`malformed_listings_cannot_authorize_storage`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/capture_ui.rs)
 /// verifies a bad last entry leaves earlier slots untouched.
 fn valid_listing(
     slot: Slot,
@@ -1723,7 +1723,7 @@ impl fmt::Debug for CaptureUi {
     /// Report navigation and pending state without disclosing stored peer labels.
     ///
     /// A completed save clears the pending field without including the saved identity in debug text.
-    /// See [`save_reply_checks_identity_before_retiring_the_owner`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture_ui.rs).
+    /// See [`save_reply_checks_identity_before_retiring_the_owner`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/capture_ui.rs).
     ///
     /// # Errors
     ///

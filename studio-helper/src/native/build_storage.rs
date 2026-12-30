@@ -42,7 +42,7 @@ const MAX_INDEX: usize = 32 * 1024 * 1024;
 /// Returns generated attempt and ownership-index directories beneath `repo`; creates neither.
 ///
 /// Unindexed legacy storage cannot be adopted. See
-/// [`unknown_legacy_storage_is_never_adopted`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
+/// [`unknown_legacy_storage_is_never_adopted`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_storage.rs).
 fn roots(repo: &Path) -> (PathBuf, PathBuf) {
     (
         repo.join("target/studio-helper/attempts"),
@@ -56,7 +56,7 @@ fn roots(repo: &Path) -> (PathBuf, PathBuf) {
 /// Reject unavailable, oversized or malformed JSON files.
 ///
 /// A JSON charge mismatch prevents cleanup. See
-/// [`altered_record_charge_blocks_cleanup`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
+/// [`altered_record_charge_blocks_cleanup`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_storage.rs).
 fn read(
     path: &Path,
     max: usize,
@@ -73,7 +73,7 @@ fn read(
 /// Reject serialization, exclusive creation, write, sync or replacement failure.
 ///
 /// A stale pending file preserves the committed record. See
-/// [`interrupted_metadata_publication_preserves_committed_file_and_quarantines_storage`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
+/// [`interrupted_metadata_publication_preserves_committed_file_and_quarantines_storage`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_storage.rs).
 fn publish(
     path: &Path,
     value: &Value,
@@ -124,7 +124,7 @@ fn publish(
 /// Reject links, unrepresentable capacity, excessive entries or enumeration failures.
 ///
 /// An unexpected note blocks explicit cleanup. See
-/// [`preflight_all_refuses_unknown_members_replacements_readers_and_protected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
+/// [`preflight_all_refuses_unknown_members_replacements_readers_and_protected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_storage.rs).
 fn checked_children(
     path: &Path,
     limit: usize,
@@ -176,7 +176,7 @@ struct Inventory {
 /// Reject over-budget paths, identities, traversal failures and invalid members.
 ///
 /// A seven-byte payload is charged with both metadata files. See
-/// [`artifact_count_and_exact_accounting_release_only_selected_capacity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
+/// [`artifact_count_and_exact_accounting_release_only_selected_capacity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_storage.rs).
 fn inventory(
     root: &Path,
     identities: bool,
@@ -239,7 +239,7 @@ fn inventory(
 /// Reject unknown, interrupted or conflicting ownership metadata.
 ///
 /// An unindexed directory leaves admission blocked. See
-/// [`unknown_legacy_storage_is_never_adopted`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
+/// [`unknown_legacy_storage_is_never_adopted`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_storage.rs).
 fn records(repo: &Path) -> Result<Vec<Value>, String> {
     let (attempts, index) = roots(repo);
     let indexed = index.try_exists().map_err(|error| error.to_string())?;
@@ -316,7 +316,7 @@ fn records(repo: &Path) -> Result<Vec<Value>, String> {
 /// Report any ownership validation, size or protocol error.
 ///
 /// The failed attempt disappears from the list only after cleanup. See
-/// [`failure_disposes_generated_source_retains_diagnostics_and_frees_explicitly`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
+/// [`failure_disposes_generated_source_retains_diagnostics_and_frees_explicitly`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_storage.rs).
 pub(super) fn list(
     repo: &Path,
     protected: &BTreeSet<String>,
@@ -374,7 +374,7 @@ pub(super) struct Reservation {
 /// Report unavailable capacity, failed identity checks or incomplete publication.
 ///
 /// Sixteen artifacts block a further reservation. See
-/// [`artifact_count_and_exact_accounting_release_only_selected_capacity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
+/// [`artifact_count_and_exact_accounting_release_only_selected_capacity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_storage.rs).
 pub(super) fn reserve(repo: &Path) -> Result<Reservation, String> {
     let report = list(repo, &BTreeSet::new())?;
     let mut count = 0_usize;
@@ -438,7 +438,7 @@ impl Reservation {
     /// Return this reservation's unique attempt root for snapshot creation.
     ///
     /// The protected fixture belongs under its attempt root. See
-    /// [`altered_record_charge_blocks_cleanup`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
+    /// [`altered_record_charge_blocks_cleanup`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_storage.rs).
     pub(super) fn path(&self) -> &Path { &self.path }
 
     /// Writes and syncs at most 256 KiB of `bytes` to an exclusively created diagnostic file.
@@ -448,7 +448,7 @@ impl Reservation {
     /// Reject an oversized log, an existing destination or a failed write.
     ///
     /// An existing log cannot be replaced. See
-    /// [`failure_disposes_generated_source_retains_diagnostics_and_frees_explicitly`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
+    /// [`failure_disposes_generated_source_retains_diagnostics_and_frees_explicitly`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_storage.rs).
     pub(super) fn write_diagnostics(
         &self,
         bytes: &[u8],
@@ -474,7 +474,7 @@ impl Reservation {
     /// Reject a linked or oversized log or failed copy.
     ///
     /// An oversized log prevents scratch disposal. See
-    /// [`oversized_failure_diagnostics_quarantine_without_pruning_source`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
+    /// [`oversized_failure_diagnostics_quarantine_without_pruning_source`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_storage.rs).
     fn retain_cargo_diagnostics(&self) -> Result<(), String> {
         // The fixed capture path belongs to this closed attempt, never a caller path.
         let source = self
@@ -513,7 +513,7 @@ impl Reservation {
     /// Reject any repeated close. Storage, identity or publication failures leave the reservation quarantined.
     ///
     /// Repeated closure leaves the published artifact intact. See
-    /// [`closing_twice_cannot_prune_a_published_artifact`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
+    /// [`closing_twice_cannot_prune_a_published_artifact`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_storage.rs).
     pub(super) fn close(
         &mut self,
         artifact: bool,
@@ -614,7 +614,7 @@ impl Reservation {
 /// Return the OS error when the volume or space cannot be queried.
 ///
 /// The reservation checks available space before creating each attempt. See
-/// [`artifact_count_and_exact_accounting_release_only_selected_capacity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
+/// [`artifact_count_and_exact_accounting_release_only_selected_capacity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_storage.rs).
 #[cfg(windows)]
 fn available_space(path: &Path) -> Result<u64, String> {
     use core::ptr::null_mut;
@@ -635,7 +635,7 @@ fn available_space(path: &Path) -> Result<u64, String> {
 /// # Errors
 /// Return traversal or volume failures and reject scratch above 4 GiB or free space below 256 MiB.
 /// A polling tick rejects an absent attempt directory. See
-/// [`scratch_scope_stops_polling_after_drop`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/process.rs).
+/// [`scratch_scope_stops_polling_after_drop`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/process.rs).
 #[cfg(windows)]
 pub(super) fn check_scratch(path: &Path) -> Result<(), String> {
     if inventory(path, false)?.bytes > 4 * GIB {
@@ -662,7 +662,7 @@ impl Tree {
     /// Reject any unsupported, unowned, changed or protected selection before removal.
     ///
     /// A same-length substitution is rejected before deletion. See
-    /// [`preflight_all_refuses_unknown_members_replacements_readers_and_protected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
+    /// [`preflight_all_refuses_unknown_members_replacements_readers_and_protected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_storage.rs).
     fn prepare(
         root: &Path,
         identity: &str,
@@ -739,7 +739,7 @@ impl Tree {
     /// Return the first unlink failure. Earlier scratch entries may already be gone.
     ///
     /// The short scratch path disappears while retained input survives. See
-    /// [`failure_disposes_generated_source_retains_diagnostics_and_frees_explicitly`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
+    /// [`failure_disposes_generated_source_retains_diagnostics_and_frees_explicitly`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_storage.rs).
     fn remove_scratch(self) -> Result<(), String> {
         for (name, _, file) in self.members.into_iter().rev() {
             if !Path::new(&name).starts_with("input")
@@ -760,7 +760,7 @@ impl Tree {
     /// Report the first failed handle deletion. Earlier deletions remain effective.
     ///
     /// The selected attempt is removed after its children. See
-    /// [`failure_disposes_generated_source_retains_diagnostics_and_frees_explicitly`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
+    /// [`failure_disposes_generated_source_retains_diagnostics_and_frees_explicitly`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_storage.rs).
     fn remove(self) -> Result<(), String> {
         for (_, _, file) in self.members.into_iter().rev() {
             file.remove()?;
@@ -785,7 +785,7 @@ impl Prepared {
     /// Report the first failed handle deletion. Earlier deletions remain effective.
     ///
     /// Removing one charged attempt releases capacity for one replacement. See
-    /// [`artifact_count_and_exact_accounting_release_only_selected_capacity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
+    /// [`artifact_count_and_exact_accounting_release_only_selected_capacity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_storage.rs).
     pub(super) fn remove(self) -> Result<(), String> {
         self.tree.remove()?;
         for file in self.metadata {
@@ -803,7 +803,7 @@ impl Prepared {
 /// Reject any unsupported, unowned, changed or protected selection before removal.
 ///
 /// An altered byte charge blocks cleanup even with unchanged members. See
-/// [`altered_record_charge_blocks_cleanup`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_storage.rs).
+/// [`altered_record_charge_blocks_cleanup`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_storage.rs).
 pub(super) fn prepare(
     repo: &Path,
     request: &CleanupRequest,

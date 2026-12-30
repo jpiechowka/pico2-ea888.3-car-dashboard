@@ -227,7 +227,7 @@ where
     /// Polls the pinned inner task with `cx`, records its elapsed interval and
     /// returns the same pending/ready result; callback execution is outside timing.
     ///
-    /// [`suspension_is_excluded_and_drop_does_not_poll_again`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/profiling/task_work.rs)
+    /// [`suspension_is_excluded_and_drop_does_not_poll_again`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/profiling/task_work.rs)
     /// records a pending poll from 10 to 11 and drops it before the second poll.
     fn poll(
         self: Pin<&mut Self>,

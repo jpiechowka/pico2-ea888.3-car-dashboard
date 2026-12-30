@@ -14,7 +14,7 @@ use crate::metrics::{Bounds, Distribution};
 /// this line.
 ///
 /// A 321-byte line fails without invoking the callback. See
-/// [`exact_metric_count_and_no_partial_line_on_overflow`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/telemetry_protocol.rs).
+/// [`exact_metric_count_and_no_partial_line_on_overflow`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/telemetry_protocol.rs).
 ///
 /// # Errors
 /// Formatting failure prevents this callback. Transport loss is outside its return contract.
@@ -127,7 +127,7 @@ impl fmt::Display for OptionalCycles {
 /// the borrowed callback line has no newline or delivery acknowledgment.
 ///
 /// An idle frame window still emits nine metric rows. See
-/// [`exact_metric_count_and_no_partial_line_on_overflow`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/telemetry_protocol.rs).
+/// [`exact_metric_count_and_no_partial_line_on_overflow`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/telemetry_protocol.rs).
 ///
 /// # Errors
 /// Reports a formatting failure before delivery of this metric.

@@ -36,7 +36,7 @@ pub(super) const MAX_ATTEMPT_FILES: usize = MAX_GENERATIONS.strict_mul(2);
 /// Shared history/cleanup admission rejects alternate spelling, unknown generations and unrelated files.
 ///
 /// A leading zero in 00.json disqualifies the attempt. See
-/// [`unknown_history_members_never_fall_back_to_verified`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash_intent.rs).
+/// [`unknown_history_members_never_fall_back_to_verified`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/flash_intent.rs).
 pub(super) fn record_name(name: &str) -> Option<(u8, bool)> {
     let (stem, published) = match name.strip_suffix(".json") {
         Some(value) => (value, true),
@@ -76,7 +76,7 @@ pub(super) struct Journal {
 /// Returns the private flash-attempt root below `repo` without creating it or admitting arbitrary paths.
 ///
 /// Two distinct job directories share the same history root. See
-/// [`legacy_and_current_journals_remain_read_only_history`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash_intent.rs).
+/// [`legacy_and_current_journals_remain_read_only_history`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/flash_intent.rs).
 pub(super) fn root(repo: &Path) -> PathBuf { repo.join("target/studio-helper/flash-attempts") }
 impl Journal {
     /// Creates one fresh attempt for `job` in `repo`, binding `session` and explicit `request` as historical evidence.
@@ -89,7 +89,7 @@ impl Journal {
     /// Return a directory, admission, sharing or capacity failure.
     ///
     /// A seventeenth attempt requires prior explicit cleanup. See
-    /// [`publication_is_coherent_and_retains_verified_history`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash_intent.rs).
+    /// [`publication_is_coherent_and_retains_verified_history`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/flash_intent.rs).
     pub(super) fn new(
         repo: &Path,
         job: &JobId,
@@ -134,7 +134,7 @@ impl Journal {
     /// Reject a repeated or late binding and return serialization failure before changing any in-memory fields.
     ///
     /// A repeat binding preserves the original ranges. See
-    /// [`artifact_binding_precedes_any_publication`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash_intent.rs).
+    /// [`artifact_binding_precedes_any_publication`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/flash_intent.rs).
     pub(super) fn bind_artifact(
         &mut self,
         artifact: &ArtifactSummary,
@@ -175,7 +175,7 @@ impl Journal {
     /// acknowledged generation or replacing its last record.
     ///
     /// An interruption closes the writer even when slots remain. See
-    /// [`terminal_attempt_cannot_be_reopened`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash_intent.rs).
+    /// [`terminal_attempt_cannot_be_reopened`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/flash_intent.rs).
     pub(super) fn publish(
         &mut self,
         phase: &str,
@@ -221,7 +221,7 @@ impl Journal {
     /// Return encoding, bound, file creation, sync, rename or readback failure.
     ///
     /// A failed second rename leaves generation zero intact. See
-    /// [`failed_rename_preserves_last_record_and_never_acknowledges_generation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash_intent.rs).
+    /// [`failed_rename_preserves_last_record_and_never_acknowledges_generation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/flash_intent.rs).
     fn commit(
         &self,
         candidate: &Value,
@@ -287,7 +287,7 @@ struct HistoricalRequest {
 /// Reject unrecognized fields, bad options and mismatched acknowledgments.
 ///
 /// The legacy Pico 2 board token grants no current consent. See
-/// [`legacy_and_current_journals_remain_read_only_history`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash_intent.rs).
+/// [`legacy_and_current_journals_remain_read_only_history`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/flash_intent.rs).
 fn historical_request(value: &Value) -> Result<HistoricalRequest, String> {
     /// Returns success only when JSON `value` is an object with exactly `names`; rejects missing and unknown fields.
     ///
@@ -295,7 +295,7 @@ fn historical_request(value: &Value) -> Result<HistoricalRequest, String> {
     /// Reject missing, additional or non-object fields.
     ///
     /// Extra acknowledgment fields are rejected. See
-    /// [`legacy_history_rejects_malformed_requests_and_unknown_versions`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash_intent.rs).
+    /// [`legacy_history_rejects_malformed_requests_and_unknown_versions`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/flash_intent.rs).
     fn fields(
         value: &Value,
         names: &[&str],
@@ -335,7 +335,7 @@ fn historical_request(value: &Value) -> Result<HistoricalRequest, String> {
     /// Decode the named object member as the supplied type, returning a bounded error on rejection.
     ///
     /// A malformed options object is rejected. See
-    /// [`legacy_history_rejects_malformed_requests_and_unknown_versions`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash_intent.rs).
+    /// [`legacy_history_rejects_malformed_requests_and_unknown_versions`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/flash_intent.rs).
     macro_rules! field {
         ($object:expr, $name:literal, $ty:ty) => {{
             let encoded = $object.get($name).ok_or(concat!("Missing historical ", $name))?;
@@ -349,7 +349,7 @@ fn historical_request(value: &Value) -> Result<HistoricalRequest, String> {
     /// Return a bounded error for a malformed documentary field without reconstructing consent.
     ///
     /// An invalid retry ID fails history admission. See
-    /// [`legacy_history_rejects_malformed_requests_and_unknown_versions`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash_intent.rs).
+    /// [`legacy_history_rejects_malformed_requests_and_unknown_versions`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/flash_intent.rs).
     macro_rules! check_field {
         ($object:expr, $name:literal, $ty:ty) => {{
             let _validated = field!($object, $name, $ty);
@@ -384,7 +384,7 @@ fn historical_request(value: &Value) -> Result<HistoricalRequest, String> {
 /// Reject inaccessible, excessive or contradictory evidence across all attempts.
 ///
 /// A corrupt earlier observation blocks a later success. See
-/// [`invalid_older_history_record_is_not_hidden_by_latest`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash_intent.rs).
+/// [`invalid_older_history_record_is_not_hidden_by_latest`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/flash_intent.rs).
 pub(super) fn history(repo: &Path) -> Result<FlashHistory, String> {
     let parent = root(repo);
     let mut result = Vec::new();
@@ -425,7 +425,7 @@ pub(super) fn history(repo: &Path) -> Result<FlashHistory, String> {
 /// Return the first open or validation failure, even for an older generation.
 ///
 /// A complete pending JSON document cannot supersede committed intent. See
-/// [`pending_generation_never_upgrades_recovered_write_outcome`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash_intent.rs).
+/// [`pending_generation_never_upgrades_recovered_write_outcome`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/flash_intent.rs).
 fn attempt_history(
     path: &Path,
     job: &JobId,
@@ -477,7 +477,7 @@ fn attempt_history(
 /// Returns empty historical evidence for `job`; it cannot authorize work or imply a write was performed.
 ///
 /// A pending-only attempt has no recovered artifact identity. See
-/// [`unpublished_and_pending_only_history_remain_unqualified`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash_intent.rs).
+/// [`unpublished_and_pending_only_history_remain_unqualified`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/flash_intent.rs).
 const fn unpublished(job: JobId) -> FlashAttemptSummary {
     FlashAttemptSummary {
         job_id: job,
@@ -512,7 +512,7 @@ impl Published {
     /// Reject malformed records, substituted requests, mismatched identities and reversed progress.
     ///
     /// Enumeration order cannot place a later generation after interruption. See
-    /// [`terminal_generation_is_final_in_either_directory_order`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash_intent.rs).
+    /// [`terminal_generation_is_final_in_either_directory_order`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/flash_intent.rs).
     pub(super) fn decode(
         &mut self,
         bytes: &[u8],
@@ -552,7 +552,7 @@ impl Published {
 /// Reject one-sided observations, wrong types, overflow or mismatched exit bits.
 ///
 /// One explicit null and one absent key are rejected. See
-/// [`paired_exit_evidence_is_mandatory`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash_intent.rs).
+/// [`paired_exit_evidence_is_mandatory`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/flash_intent.rs).
 fn exit_pair(record: &Value) -> Result<Option<RawExit>, String> {
     let raw = record.get("raw_exit").ok_or("Missing raw exit")?;
     let signed = record.get("interpreted_exit").ok_or("Missing interpreted exit")?;
@@ -573,7 +573,7 @@ fn exit_pair(record: &Value) -> Result<Option<RawExit>, String> {
 /// skip phases, but cannot undo a completed transfer, verification or reboot intent.
 ///
 /// Reversed load and verification records fail in either directory order. See
-/// [`journal_progress_survives_unordered_sparse_reads`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash_intent.rs).
+/// [`journal_progress_survives_unordered_sparse_reads`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/flash_intent.rs).
 const fn progresses(
     previous: FlashPhase,
     next: FlashPhase,
@@ -604,7 +604,7 @@ const fn progresses(
 /// Reject inconsistent phase, write status or exit evidence.
 ///
 /// A failed reboot preserves the original verification result. See
-/// [`interrupted_after_verification_preserves_exit_bits`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash_intent.rs).
+/// [`interrupted_after_verification_preserves_exit_bits`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/flash_intent.rs).
 fn validate_phase(
     phase: FlashPhase,
     outcome: WriteOutcome,
@@ -639,7 +639,7 @@ fn validate_phase(
 /// Reject invalid identity, request, qualification, exit or phase evidence.
 ///
 /// A record numbered zero cannot stand in for generation seven. See
-/// [`history_generation_is_bound_to_filename`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash_intent.rs).
+/// [`history_generation_is_bound_to_filename`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/flash_intent.rs).
 fn historical_record(
     value: &Value,
     job: &JobId,

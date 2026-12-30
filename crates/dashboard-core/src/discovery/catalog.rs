@@ -102,7 +102,7 @@ impl Device {
     /// the caller must synchronously replace its byte array and length before publishing.
     ///
     /// A newer complete GAP name displaces a shortened advertisement. See
-    /// [`gap_names_require_matching_address_type_and_current_observation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/catalog.rs).
+    /// [`gap_names_require_matching_address_type_and_current_observation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/catalog.rs).
     fn name_destination(
         &mut self,
         source: names::NameSource,
@@ -274,7 +274,7 @@ impl Catalog {
     /// borrowed only during the call and its bytes/length/truncation remain unchanged.
     ///
     /// A read for a different address type leaves the cached name intact. See
-    /// [`gap_names_require_matching_address_type_and_current_observation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/catalog.rs).
+    /// [`gap_names_require_matching_address_type_and_current_observation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/catalog.rs).
     pub(super) fn remember_gap_name(
         &mut self,
         peer: Peer,

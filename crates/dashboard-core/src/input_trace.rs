@@ -49,7 +49,7 @@ impl Observation {
     /// Returns one immediately accepted event at monotonic `now_us` microseconds.
     ///
     /// An instant observation at 50 microseconds can be combined with a delayed reset.
-    /// See [`deferred_consumption_and_pending_ownership`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/input_trace.rs).
+    /// See [`deferred_consumption_and_pending_ownership`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/input_trace.rs).
     pub(crate) const fn instant(now_us: u64) -> Self {
         Self {
             observed_us: now_us,
@@ -330,7 +330,7 @@ impl Default for InputTracker {
     /// Returns an empty tracker with zero identity/time/counters, as new.
     ///
     /// Two valid applications on a fresh tracker receive IDs one and two.
-    /// See [`deferred_consumption_and_pending_ownership`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/input_trace.rs).
+    /// See [`deferred_consumption_and_pending_ownership`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/input_trace.rs).
     #[inline]
     fn default() -> Self { Self::new() }
 }

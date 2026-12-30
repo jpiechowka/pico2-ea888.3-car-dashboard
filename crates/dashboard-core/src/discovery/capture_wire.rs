@@ -178,7 +178,7 @@ impl Default for RequestParser {
     /// Returns an empty parser without a partial command or overflow state.
     ///
     /// A partial line never exposes its input bytes through diagnostics.
-    /// See [`diagnostic_output_omits_partial_commands`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture_wire.rs).
+    /// See [`diagnostic_output_omits_partial_commands`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/capture_wire.rs).
     #[inline]
     fn default() -> Self { Self::new() }
 }
@@ -330,7 +330,7 @@ impl FrameHeader {
     /// it cannot check payload bytes that are not part of the header.
     ///
     /// Generation zero is invalid for a capture even with a valid header CRC.
-    /// See [`frame_matches_independent_struct_zlib_fixture_and_enforces_semantics_after_crc`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_wire.rs).
+    /// See [`frame_matches_independent_struct_zlib_fixture_and_enforces_semantics_after_crc`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_wire.rs).
     ///
     /// # Errors
     ///
@@ -600,7 +600,7 @@ pub fn list_payload(
 /// Admit a nonempty capture `length` in bytes before either encoding or decoding a directory entry.
 ///
 /// Empty and oversized captures cannot be listed.
-/// See [`list_and_error_frames_are_unambiguous_and_bound_payload_metadata`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_wire.rs).
+/// See [`list_and_error_frames_are_unambiguous_and_bound_payload_metadata`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_wire.rs).
 ///
 /// # Errors
 ///
@@ -651,7 +651,7 @@ impl fmt::Debug for RequestParser {
     /// Expose retained USB length and overflow status without the command prefix.
     ///
     /// A partial line never exposes its input bytes through diagnostics.
-    /// See [`diagnostic_output_omits_partial_commands`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/capture_wire.rs).
+    /// See [`diagnostic_output_omits_partial_commands`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/capture_wire.rs).
     ///
     /// # Errors
     ///

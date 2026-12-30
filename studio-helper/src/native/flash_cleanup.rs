@@ -19,7 +19,7 @@ use super::flash_intent::{MAX_ATTEMPT_FILES, MAX_RECORD, Published, record_name,
 /// Reject changed or malformed evidence before removal. Report the first failed handle deletion.
 ///
 /// Even a later malformed observation protects earlier files and pending evidence. See
-/// [`preflight_preserves_every_member_on_bad_exit_or_changed_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash_cleanup.rs).
+/// [`preflight_preserves_every_member_on_bad_exit_or_changed_request`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/flash_cleanup.rs).
 pub(super) fn remove(
     repo: &Path,
     attempt: &AttemptId,

@@ -128,7 +128,7 @@ impl Transition {
     /// arithmetic. Caller normally rejects time reversal before reaching this helper.
     ///
     /// A mid-fade retarget starts from the old trajectory, preserving independent cell clocks. See
-    /// [`retarget_evaluates_original_trajectory_and_cells_keep_separate_start_times`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/animation_timing.rs).
+    /// [`retarget_evaluates_original_trajectory_and_cells_keep_separate_start_times`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/animation_timing.rs).
     fn advance(
         &mut self,
         now_ms: u64,
@@ -211,7 +211,7 @@ impl ColorTransition {
     /// returns false without lowering the retained clock.
     ///
     /// An invalid slot does not consume time but an unchanged target does. See
-    /// [`rejected_slot_and_matching_target_have_different_clock_effects`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ui/animations.rs).
+    /// [`rejected_slot_and_matching_target_have_different_clock_effects`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ui/animations.rs).
     fn accept_time(
         last_update_ms: &mut Option<u64>,
         now_ms: u64,

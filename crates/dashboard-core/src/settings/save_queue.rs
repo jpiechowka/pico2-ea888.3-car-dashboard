@@ -136,7 +136,7 @@ impl SaveTicket {
     /// Consumes the one-shot ticket, returning its identifier and the exact submitted settings.
     ///
     /// A stale completion cannot retire the newer in-flight save.
-    /// See [`exhausted_and_replayed_ticket_cannot_start_or_acknowledge_another_save`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/settings/save_queue.rs).
+    /// See [`exhausted_and_replayed_ticket_cannot_start_or_acknowledge_another_save`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/settings/save_queue.rs).
     const fn into_parts(self) -> (u64, Settings) { (self.id, self.settings) }
 
     /// Returns `self`'s immutable settings snapshot for the journal transaction.
@@ -269,7 +269,7 @@ impl Policy {
     /// Clock reversal latches `Clock`. Any prior terminal fault takes precedence.
     ///
     /// Moving backwards from 10 ms to 9 ms disables all future attempts.
-    /// See [`clock_reversal_is_sticky`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/settings/save_queue.rs).
+    /// See [`clock_reversal_is_sticky`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/settings/save_queue.rs).
     const fn clock(
         &mut self,
         now: u64,
@@ -488,7 +488,7 @@ impl fmt::Debug for Policy {
     /// Returns any error writing this summary to `f`.
     ///
     /// A second attempt reports its count without exposing stored preferences.
-    /// See [`exhausted_and_replayed_ticket_cannot_start_or_acknowledge_another_save`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/settings/save_queue.rs).
+    /// See [`exhausted_and_replayed_ticket_cannot_start_or_acknowledge_another_save`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/settings/save_queue.rs).
     #[inline]
     fn fmt(
         &self,

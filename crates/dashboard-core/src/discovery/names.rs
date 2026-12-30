@@ -205,7 +205,7 @@ pub struct NameRef<'evidence> {
 /// kind 9 means complete. Returns `None` if absent or beyond malformed AD framing.
 ///
 /// An overlong field cannot supply a name. See
-/// [`packet_observation_borrows_selected_raw_field`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/names.rs).
+/// [`packet_observation_borrows_selected_raw_field`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/names.rs).
 fn packet_name(
     bytes: &[u8],
     truncated: bool,
@@ -237,7 +237,7 @@ fn packet_name(
 /// The returned bytes remain tied to `data`; no payload copy or cache mutation occurs.
 ///
 /// Complete name bytes including 0xFF win over a shortened name. See
-/// [`packet_observation_borrows_selected_raw_field`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/names.rs).
+/// [`packet_observation_borrows_selected_raw_field`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/names.rs).
 pub(super) fn packet_observation(
     data: &Payload<31>,
     source: NameSource,

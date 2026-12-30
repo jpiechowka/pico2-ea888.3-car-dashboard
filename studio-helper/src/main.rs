@@ -27,7 +27,7 @@ use studio_helper::{devices, prerequisites, server};
 /// never authorizes a device write. Unrepresentable child codes fail closed.
 ///
 /// A relative repository argument reaches usage rejection in
-/// [`relative_repository_is_usage_error_on_every_host`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/tests/prerequisites_cli.rs).
+/// [`relative_repository_is_usage_error_on_every_host`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/tests/prerequisites_cli.rs).
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
     let code = match args.split_first() {
@@ -53,7 +53,7 @@ fn main() -> ExitCode {
 /// absolute. Syntax errors return 2, cleanup failures 70 and other failures 1.
 ///
 /// A relative path returns status 2 before binding a listener in
-/// [`serve_status`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/main.rs).
+/// [`serve_status`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/main.rs).
 ///
 /// # Errors
 /// Return the command status paired with the failure to write its diagnostic.
@@ -84,7 +84,7 @@ where
 /// Write `message` to `errors` and return the original failure `status`.
 ///
 /// A closed diagnostic writer preserves fatal status 70 in
-/// [`serve_status`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/main.rs).
+/// [`serve_status`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/main.rs).
 ///
 /// # Errors
 /// Return the original status and write error when stderr is unavailable.

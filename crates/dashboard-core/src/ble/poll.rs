@@ -588,7 +588,7 @@ impl<const N: usize> Scheduler<N> {
     /// # Errors
     ///
     /// Always returns `error`. For example, reaching the exclusive deadline prevents
-    /// further admission in [`late_completion_clock_regression_and_stop_do_not_publish`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/poll.rs).
+    /// further admission in [`late_completion_clock_regression_and_stop_do_not_publish`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/poll.rs).
     const fn fail<T>(
         &mut self,
         error: Error,
@@ -652,7 +652,7 @@ pub fn utilization_permille(
 /// # Errors
 ///
 /// Returns [`Error::Configuration`] for any violation, including the zero period in
-/// [`latency_budget_exposes_unsustainable_fast_channel_load`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/poll.rs).
+/// [`latency_budget_exposes_unsustainable_fast_channel_load`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/poll.rs).
 fn validate(cadences: &[Cadence]) -> Result<(), Error> {
     if cadences.is_empty()
         || cadences.len() > MAX_CHANNELS

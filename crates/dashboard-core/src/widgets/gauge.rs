@@ -84,7 +84,7 @@ impl Reading {
     /// Returns the exact dynamic scale plus quantized indicator/peak dependencies for retained drawing.
     ///
     /// Motion inside one indicator bin can leave both retained buffers clean. See
-    /// [`prepared_subpixel_gauge_motion_keeps_both_buffers_clean`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/gauge_rendering.rs).
+    /// [`prepared_subpixel_gauge_motion_keeps_both_buffers_clean`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/gauge_rendering.rs).
     pub(crate) fn raster_key(self) -> RasterKey {
         RasterKey {
             min: self.min,
@@ -355,7 +355,7 @@ const CIRCLE: [(i32, i32); 63] = [
 /// toward zero on both sides of each axis. Gauge radii are at most 120 pixels.
 ///
 /// At radius 100 the final phase rounds toward the eastern axis. See
-/// [`clockwise_seam`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/widgets/gauge.rs).
+/// [`clockwise_seam`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/widgets/gauge.rs).
 fn polar(
     center: Point,
     radius: i32,
@@ -378,7 +378,7 @@ fn polar(
 /// Draw the inclusive stroke from `start` to `end` in `color` at `width` pixels on `display`.
 ///
 /// A half-bar peak must align with its 50 kPa equivalent. See
-/// [`reference_peak_and_adjacent_bands_share_affine_geometry_and_omit_outside_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/gauge_rendering.rs).
+/// [`reference_peak_and_adjacent_bands_share_affine_geometry_and_omit_outside_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/gauge_rendering.rs).
 fn line<D>(
     display: &mut D,
     start: Point,
@@ -395,7 +395,7 @@ fn line<D>(
 /// Fills nonempty `rect` on `display` in `color`; zero dimensions are inert and pixel writes infallible.
 ///
 /// Adjacent spans keep their positions after conversion to Fahrenheit. See
-/// [`reference_peak_and_adjacent_bands_share_affine_geometry_and_omit_outside_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/gauge_rendering.rs).
+/// [`reference_peak_and_adjacent_bands_share_affine_geometry_and_omit_outside_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/gauge_rendering.rs).
 fn fill<D>(
     display: &mut D,
     rect: Rectangle,
@@ -688,7 +688,7 @@ impl Face<'_> {
     /// Each tuple contains the 0..=1024 position, peak flag and marker color.
     ///
     /// A 0.5 bar peak occupies the same pixel as 50 kPa. See
-    /// [`reference_peak_and_adjacent_bands_share_affine_geometry_and_omit_outside_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/gauge_rendering.rs).
+    /// [`reference_peak_and_adjacent_bands_share_affine_geometry_and_omit_outside_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/gauge_rendering.rs).
     fn markers(&self) -> impl Iterator<Item = (u16, bool, Rgb565)> {
         let ticks = self.paint.colors.3;
         let reference = self.paint.decorations.and_then(|settings| {
@@ -710,7 +710,7 @@ impl Face<'_> {
     /// Return visible band endpoints on the 0..=1024 scale in configured paint order.
     ///
     /// Adjacent canonical ranges retain the shared endpoint after conversion. See
-    /// [`reference_peak_and_adjacent_bands_share_affine_geometry_and_omit_outside_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/gauge_rendering.rs).
+    /// [`reference_peak_and_adjacent_bands_share_affine_geometry_and_omit_outside_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/gauge_rendering.rs).
     fn bands(&self) -> impl Iterator<Item = (u16, u16, Rgb565)> {
         // The optional palette selects a single borrowed slice. Flattening
         // nested iterators retains another state machine in the ARM image.
@@ -726,7 +726,7 @@ impl Face<'_> {
     /// The scale uses 32 or 48 sectors. Only the final angular addition wraps at one turn.
     ///
     /// A 0.5 bar peak and a 50 kPa peak share an angle. See
-    /// [`reference_peak_and_adjacent_bands_share_affine_geometry_and_omit_outside_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/gauge_rendering.rs).
+    /// [`reference_peak_and_adjacent_bands_share_affine_geometry_and_omit_outside_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/gauge_rendering.rs).
     fn round<D>(
         &self,
         display: &mut D,
@@ -828,7 +828,7 @@ impl Face<'_> {
     /// Paint a continuous or `segmented` horizontal bar and markers on `display`.
     ///
     /// A 0.5 bar peak and a 50 kPa peak share a column. See
-    /// [`reference_peak_and_adjacent_bands_share_affine_geometry_and_omit_outside_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/gauge_rendering.rs).
+    /// [`reference_peak_and_adjacent_bands_share_affine_geometry_and_omit_outside_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/gauge_rendering.rs).
     fn horizontal<D>(
         &self,
         display: &mut D,
@@ -917,7 +917,7 @@ impl Face<'_> {
     /// Paint a vertical bar from the lower endpoint up, including visible markers on `display`.
     ///
     /// A 0.5 bar peak and a 50 kPa peak share a row. See
-    /// [`reference_peak_and_adjacent_bands_share_affine_geometry_and_omit_outside_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/gauge_rendering.rs).
+    /// [`reference_peak_and_adjacent_bands_share_affine_geometry_and_omit_outside_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/gauge_rendering.rs).
     fn vertical<D>(
         &self,
         display: &mut D,
@@ -995,14 +995,14 @@ impl Face<'_> {
 /// Return the RGB565 color of `band` without channel conversion.
 ///
 /// Band colors survive a change from Celsius to Fahrenheit. See
-/// [`reference_peak_and_adjacent_bands_share_affine_geometry_and_omit_outside_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/gauge_rendering.rs).
+/// [`reference_peak_and_adjacent_bands_share_affine_geometry_and_omit_outside_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/gauge_rendering.rs).
 fn band_color(band: &Band) -> Rgb565 { Rgb565::from(RawU16::new(band.color.0)) }
 
 /// Converts canonical `band` using decorations `decoration`, intersects it with `reading`,
 /// and returns quantized low/high positions; empty or invalid intersections return `None`.
 ///
 /// Zero Celsius and 32 Fahrenheit have the same normalized position. See
-/// [`reference_peak_and_adjacent_bands_share_affine_geometry_and_omit_outside_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/gauge_rendering.rs).
+/// [`reference_peak_and_adjacent_bands_share_affine_geometry_and_omit_outside_values`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/gauge_rendering.rs).
 fn band_levels(
     reading: Reading,
     decoration: Decorations<'_>,
@@ -1022,7 +1022,7 @@ fn band_levels(
 /// Returns `--` when invalid/unfittable; that fallback itself needs eight pixels.
 ///
 /// At 36 pixels, 1.234 keeps all three decimal places. See
-/// [`compact_endpoint_labels_distinguish_narrow_scales_and_fit_extremes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/widgets/gauge.rs).
+/// [`compact_endpoint_labels_distinguish_narrow_scales_and_fit_extremes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/widgets/gauge.rs).
 fn endpoint(
     value: f32,
     width: u32,
@@ -1081,7 +1081,7 @@ pub fn value_lane(bounds: Rectangle) -> Option<Rectangle> { regions(bounds).map(
 /// `None`; ordinary width caps at 156, exactly 236 is retained, and height caps at 198.
 ///
 /// An undersized region emits no pixels. See
-/// [`public_gauge_draw_caps_geometry_before_iteration_and_handles_tiny_regions`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/gauge_rendering.rs).
+/// [`public_gauge_draw_caps_geometry_before_iteration_and_handles_tiny_regions`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/gauge_rendering.rs).
 fn regions(bounds: Rectangle) -> Option<(Rectangle, Rectangle, Rectangle, u32)> {
     if !(-320_i32..=320_i32).contains(&bounds.top_left.x) || !(-320_i32..=320_i32).contains(&bounds.top_left.y) {
         return None;

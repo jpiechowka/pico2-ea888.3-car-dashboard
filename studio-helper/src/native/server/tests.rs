@@ -47,7 +47,7 @@ use crate::fixture_checks::{Checked as _, check, check_eq};
 /// Return a converted-only encoding of the validated default dashboard and startup profile.
 ///
 /// The missing-root build test uses this default project before prerequisite rejection. See
-/// [`browser_poll_preflight_and_typed_build_route`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+/// [`browser_poll_preflight_and_typed_build_route`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
 ///
 /// # Errors
 /// Return validation or encoding failures before any request is built.
@@ -62,7 +62,7 @@ pub(super) fn project_bytes() -> Result<Vec<u8>, String> {
 /// Return an authorized binary project request with `body` for `state`.
 ///
 /// A reset after the magic prefix fails without publishing replacement bytes in
-/// [`interrupted_body_keeps_previous_upload_and_allows_explicit_retry`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/upload_failure_tests.rs).
+/// [`interrupted_body_keeps_previous_upload_and_allows_explicit_retry`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/upload_failure_tests.rs).
 ///
 /// # Errors
 /// Return the request construction failure if a fixture header is invalid.
@@ -84,7 +84,7 @@ pub(super) fn upload(
 /// Return a reference-counted snapshot of the currently accepted project in `state`.
 ///
 /// The failed retry preserves the exact allocation in
-/// [`interrupted_body_keeps_previous_upload_and_allows_explicit_retry`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/upload_failure_tests.rs).
+/// [`interrupted_body_keeps_previous_upload_and_allows_explicit_retry`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/upload_failure_tests.rs).
 ///
 /// # Errors
 /// Return a poisoned owner or missing project without manufacturing a replacement.
@@ -98,7 +98,7 @@ pub(super) fn retained(state: &State) -> Result<Arc<UploadedProject>, String> {
 /// Submit `body` in `state` and return the snapshot bound to the complete 201 receipt.
 ///
 /// Identical bytes receive a fresh project token but the same project digest in
-/// [`project_upload_is_bounded_and_replacement_gets_a_new_token`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+/// [`project_upload_is_bounded_and_replacement_gets_a_new_token`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
 ///
 /// # Errors
 /// Return request or response errors, a missing project or mismatched identities.
@@ -200,7 +200,7 @@ async fn build_cleanup_requires_authority_and_a_closed_operation() -> Result<(),
 /// Verify `route` refuses unauthorized cleanup and conflicts with an unclosed build.
 ///
 /// Build cleanup sees the same open-job conflict as flash cleanup in
-/// [`build_cleanup_requires_authority_and_a_closed_operation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+/// [`build_cleanup_requires_authority_and_a_closed_operation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
 ///
 /// # Errors
 /// Return the failed fixture operation or any unexpected status or worker launch.

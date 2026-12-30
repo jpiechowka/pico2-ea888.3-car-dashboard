@@ -95,7 +95,7 @@ pub enum OutlineStyle {
 impl From<bool> for OutlineStyle {
     /// Return the `OutlineStyle` variant for wire flag `value`.
     /// Both flag values decode to the same variants as Serde in
-    /// [`typed_policy_wire_is_strictly_boolean`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-helper-protocol/tests/wire.rs).
+    /// [`typed_policy_wire_is_strictly_boolean`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-helper-protocol/tests/wire.rs).
     #[inline]
     fn from(value: bool) -> Self { if value { Self::Simple } else { Self::Detailed } }
 }
@@ -103,7 +103,7 @@ impl From<bool> for OutlineStyle {
 impl From<OutlineStyle> for bool {
     /// Return the wire boolean for `value`.
     /// Both variants round-trip without changing their JSON spelling in
-    /// [`typed_policy_wire_is_strictly_boolean`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-helper-protocol/tests/wire.rs).
+    /// [`typed_policy_wire_is_strictly_boolean`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-helper-protocol/tests/wire.rs).
     #[inline]
     fn from(value: OutlineStyle) -> Self { matches!(value, OutlineStyle::Simple) }
 }
@@ -139,7 +139,7 @@ pub enum DisplayTransfer {
 impl From<bool> for DisplayTransfer {
     /// Return the `DisplayTransfer` variant for wire flag `value`.
     /// Both flag values decode to the same variants as Serde in
-    /// [`typed_policy_wire_is_strictly_boolean`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-helper-protocol/tests/wire.rs).
+    /// [`typed_policy_wire_is_strictly_boolean`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-helper-protocol/tests/wire.rs).
     #[inline]
     fn from(value: bool) -> Self { if value { Self::Serial } else { Self::Pipelined } }
 }
@@ -147,7 +147,7 @@ impl From<bool> for DisplayTransfer {
 impl From<DisplayTransfer> for bool {
     /// Return the wire boolean for `value`.
     /// Both variants round-trip without changing their JSON spelling in
-    /// [`typed_policy_wire_is_strictly_boolean`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-helper-protocol/tests/wire.rs).
+    /// [`typed_policy_wire_is_strictly_boolean`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-helper-protocol/tests/wire.rs).
     #[inline]
     fn from(value: DisplayTransfer) -> Self { matches!(value, DisplayTransfer::Serial) }
 }
@@ -183,7 +183,7 @@ pub enum RepaintPolicy {
 impl From<bool> for RepaintPolicy {
     /// Return the `RepaintPolicy` variant for wire flag `value`.
     /// Both flag values decode to the same variants as Serde in
-    /// [`typed_policy_wire_is_strictly_boolean`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-helper-protocol/tests/wire.rs).
+    /// [`typed_policy_wire_is_strictly_boolean`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-helper-protocol/tests/wire.rs).
     #[inline]
     fn from(value: bool) -> Self { if value { Self::FullFrame } else { Self::PartialAllowed } }
 }
@@ -191,7 +191,7 @@ impl From<bool> for RepaintPolicy {
 impl From<RepaintPolicy> for bool {
     /// Return the wire boolean for `value`.
     /// Both variants round-trip without changing their JSON spelling in
-    /// [`typed_policy_wire_is_strictly_boolean`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-helper-protocol/tests/wire.rs).
+    /// [`typed_policy_wire_is_strictly_boolean`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-helper-protocol/tests/wire.rs).
     #[inline]
     fn from(value: RepaintPolicy) -> Self { matches!(value, RepaintPolicy::FullFrame) }
 }

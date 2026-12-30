@@ -229,7 +229,7 @@ struct FieldLayout {
 /// Returns the first framing, field length, UTF-8 or control character error.
 ///
 /// A proper prefix needs more bytes. A suffix after a complete frame fails.
-/// See [`cached_completion_matches_identity_after_every_transition`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/canyonero.rs).
+/// See [`cached_completion_matches_identity_after_every_transition`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/canyonero.rs).
 fn parse_layout(
     raw: &[u8],
     omitted: bool,
@@ -293,7 +293,7 @@ fn parse_layout(
 /// Rejects a range outside retained bytes or invalid text instead of substituting an empty field.
 ///
 /// Only a validated five-field reply exposes borrowed text.
-/// See [`cached_completion_matches_identity_after_every_transition`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/canyonero.rs).
+/// See [`cached_completion_matches_identity_after_every_transition`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/canyonero.rs).
 fn identity_view<'frame>(
     raw: &'frame [u8],
     fields: &[(u8, u8); 5],
@@ -321,7 +321,7 @@ fn identity_view<'frame>(
 /// Returns the initialized end, or `None` without writing on an invalid offset.
 ///
 /// Feeding the header one byte at a time retains the prefix for the body.
-/// See [`cached_completion_matches_identity_after_every_transition`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/canyonero.rs).
+/// See [`cached_completion_matches_identity_after_every_transition`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/canyonero.rs).
 fn append_prefix(
     storage: &mut [u8],
     offset: usize,
@@ -373,7 +373,7 @@ impl Default for FrameDecoder {
     /// Returns a new empty decoder with no received bytes or fault.
     ///
     /// A fresh decoder accepts an INFO frame containing only a serial number.
-    /// See [`decoder_debug_omits_serial`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/canyonero.rs).
+    /// See [`decoder_debug_omits_serial`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/canyonero.rs).
     #[inline]
     fn default() -> Self { Self::new() }
 }
@@ -611,7 +611,7 @@ impl FrameDecoder {
     /// Session predicates use this exact [`Self::identity`] availability condition.
     ///
     /// A suffix after a valid frame revokes the cached identity.
-    /// See [`cached_completion_matches_identity_after_every_transition`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/canyonero.rs).
+    /// See [`cached_completion_matches_identity_after_every_transition`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/canyonero.rs).
     const fn has_identity(&self) -> bool { self.complete && self.error.is_none() }
 
     /// Returns borrowed validated field text only while one whole frame remains valid.
@@ -652,7 +652,7 @@ impl FrameDecoder {
     /// Rejects malformed INFO while preserving the original receive buffer.
     ///
     /// A final field byte completes the view only after validation.
-    /// See [`cached_completion_matches_identity_after_every_transition`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/canyonero.rs).
+    /// See [`cached_completion_matches_identity_after_every_transition`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/canyonero.rs).
     fn parse(&mut self) -> Result<DecodeStatus, DecodeError> {
         let Some(layout) = parse_layout(self.raw(), self.evidence_truncated())? else {
             return Ok(DecodeStatus::NeedMore);
@@ -672,7 +672,7 @@ impl fmt::Debug for FrameDecoder {
     /// Returns any error writing this summary to `f`.
     ///
     /// A completed frame shows its status without exposing the serial number.
-    /// See [`decoder_debug_omits_serial`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/canyonero.rs).
+    /// See [`decoder_debug_omits_serial`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/canyonero.rs).
     #[inline]
     fn fmt(
         &self,

@@ -76,7 +76,7 @@ impl Default for FrameBuffer {
     /// Returns zeroed pixel storage, equivalent to [`Self::new`].
     ///
     /// A fresh default frame starts black.
-    /// See [`default_storage_and_diagnostics_are_bounded`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/display/framebuffer.rs).
+    /// See [`default_storage_and_diagnostics_are_bounded`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/display/framebuffer.rs).
     #[inline]
     fn default() -> Self { Self::new() }
 }
@@ -88,7 +88,7 @@ impl Deref for FrameBuffer {
     /// Returns shared access to all panel bytes.
     ///
     /// The first two bytes encode one blue pixel after clearing.
-    /// See [`default_storage_and_diagnostics_are_bounded`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/display/framebuffer.rs).
+    /// See [`default_storage_and_diagnostics_are_bounded`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/display/framebuffer.rs).
     #[inline]
     fn deref(&self) -> &Self::Target { &self.0 }
 }
@@ -97,7 +97,7 @@ impl DerefMut for FrameBuffer {
     /// Returns exclusive access to all bytes; callers preserve RGB565/geometry meaning.
     ///
     /// Mutating the first byte leaves its low byte unchanged.
-    /// See [`default_storage_and_diagnostics_are_bounded`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/display/framebuffer.rs).
+    /// See [`default_storage_and_diagnostics_are_bounded`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/display/framebuffer.rs).
     #[inline]
     fn deref_mut(&mut self) -> &mut Self::Target { &mut self.0 }
 }
@@ -106,7 +106,7 @@ impl DerefMut for FrameBuffer {
 /// coordinate arithmetic. This checks representability, not panel intersection.
 ///
 /// A one-pixel rectangle starting at `i32::MAX` consumes no colors.
-/// See [`portrait_edges_preserve_neighbors_and_source_position`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/display/framebuffer.rs).
+/// See [`portrait_edges_preserve_neighbors_and_source_position`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/display/framebuffer.rs).
 const fn representable_rectangle(area: &Rectangle) -> bool {
     // embedded-graphics first adds size, then subtracts one for the inclusive
     // bottom-right corner. That intermediate must also fit in i32.
@@ -124,7 +124,7 @@ const fn representable_rectangle(area: &Rectangle) -> bool {
 /// Return true for a complete skip, including zero without polling the iterator.
 ///
 /// A source starting at x = -1 consumes one hidden color before the first visible one.
-/// See [`portrait_edges_preserve_neighbors_and_source_position`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/display/framebuffer.rs).
+/// See [`portrait_edges_preserve_neighbors_and_source_position`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/display/framebuffer.rs).
 #[inline]
 fn skip_colors(
     source: &mut impl Iterator<Item = Rgb565>,
@@ -290,7 +290,7 @@ impl<'frame> St7789Renderer<'frame> {
     /// coordinates outside the current geometry without narrowing them first.
     ///
     /// A point at (240, 318) must not wrap into the next portrait row.
-    /// See [`portrait_edges_preserve_neighbors_and_source_position`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/display/framebuffer.rs).
+    /// See [`portrait_edges_preserve_neighbors_and_source_position`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/display/framebuffer.rs).
     fn set_pixel(
         &mut self,
         x: i32,
@@ -311,7 +311,7 @@ impl<'frame> St7789Renderer<'frame> {
     /// logical `row`, or `None` for an invalid position or an overflowing span.
     ///
     /// A three-pixel fill starting at column 239 reaches only one portrait pixel.
-    /// See [`portrait_edges_preserve_neighbors_and_source_position`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/display/framebuffer.rs).
+    /// See [`portrait_edges_preserve_neighbors_and_source_position`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/display/framebuffer.rs).
     #[inline]
     fn span(
         &mut self,
@@ -328,7 +328,7 @@ impl OriginDimensions for St7789Renderer<'_> {
     /// Returns logical pixel dimensions, 320x240 or 240x320.
     ///
     /// A landscape renderer reports 320 columns and 240 rows.
-    /// See [`default_storage_and_diagnostics_are_bounded`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/display/framebuffer.rs).
+    /// See [`default_storage_and_diagnostics_are_bounded`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/display/framebuffer.rs).
     #[inline]
     fn size(&self) -> Size { Size::new(self.geometry.width().into(), self.geometry.height().into()) }
 }
@@ -343,7 +343,7 @@ impl DrawTarget for St7789Renderer<'_> {
     /// Returns success; work is proportional to the iterator, which must terminate.
     ///
     /// The portrait bottom-right corner accepts a pixel, while x = 240 is clipped.
-    /// See [`portrait_edges_preserve_neighbors_and_source_position`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/display/framebuffer.rs).
+    /// See [`portrait_edges_preserve_neighbors_and_source_position`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/display/framebuffer.rs).
     #[inline]
     fn draw_iter<I>(
         &mut self,
@@ -364,7 +364,7 @@ impl DrawTarget for St7789Renderer<'_> {
     /// skipped to preserve source alignment. Huge clipped prefixes may be costly.
     ///
     /// The bottom portrait row accepts just the visible source prefix.
-    /// See [`portrait_edges_preserve_neighbors_and_source_position`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/display/framebuffer.rs).
+    /// See [`portrait_edges_preserve_neighbors_and_source_position`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/display/framebuffer.rs).
     #[inline]
     fn fill_contiguous<I>(
         &mut self,
@@ -427,7 +427,7 @@ impl DrawTarget for St7789Renderer<'_> {
     /// empty/unrepresentable rectangles are ignored and work is panel-bounded.
     ///
     /// A red fill across the right boundary leaves the preceding pixel black.
-    /// See [`portrait_edges_preserve_neighbors_and_source_position`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/display/framebuffer.rs).
+    /// See [`portrait_edges_preserve_neighbors_and_source_position`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/display/framebuffer.rs).
     #[inline]
     fn fill_solid(
         &mut self,
@@ -480,7 +480,7 @@ impl DrawTarget for St7789Renderer<'_> {
     /// Fills the whole frame with `color` and returns success; no panel I/O occurs.
     ///
     /// The blue clear writes 0x001F at the first pixel.
-    /// See [`default_storage_and_diagnostics_are_bounded`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/display/framebuffer.rs).
+    /// See [`default_storage_and_diagnostics_are_bounded`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/display/framebuffer.rs).
     #[inline]
     fn clear(
         &mut self,
@@ -498,7 +498,7 @@ impl Debug for FrameBuffer {
     ///
     /// Returns any error writing this summary to `f`.
     /// A full-sized frame fits the short diagnostic used by
-    /// [`default_storage_and_diagnostics_are_bounded`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/display/framebuffer.rs).
+    /// [`default_storage_and_diagnostics_are_bounded`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/display/framebuffer.rs).
     #[inline]
     fn fmt(
         &self,
@@ -517,7 +517,7 @@ impl Debug for St7789Renderer<'_> {
     ///
     /// Returns any error writing this summary to `f`.
     /// A full-sized frame fits the short diagnostic used by
-    /// [`default_storage_and_diagnostics_are_bounded`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/display/framebuffer.rs).
+    /// [`default_storage_and_diagnostics_are_bounded`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/display/framebuffer.rs).
     #[inline]
     fn fmt(
         &self,

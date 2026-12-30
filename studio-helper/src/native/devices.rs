@@ -49,7 +49,7 @@ use super::random_hex;
 /// Return the capacity observation before explicit board confirmation.
 ///
 /// Even a unique serial supplies no measured capacity. See
-/// [`missing_and_duplicate_serials_remain_unqualified`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/devices.rs).
+/// [`missing_and_duplicate_serials_remain_unqualified`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/devices.rs).
 pub(super) const fn descriptor_only() -> DeviceCapacity {
     DeviceCapacity {
         state: DeviceCapacityState::Unverified,
@@ -62,7 +62,7 @@ pub(super) const fn descriptor_only() -> DeviceCapacity {
 /// Missing, oversized and control-bearing values are never truncated into selectors.
 ///
 /// A 127-byte serial is omitted at the 126-byte limit. See
-/// [`descriptor_controls_and_oversize_are_not_displayed`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/devices.rs).
+/// [`descriptor_controls_and_oversize_are_not_displayed`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/devices.rs).
 fn text<const N: usize>(descriptor: Option<&str>) -> Option<Text<N>> {
     let value = descriptor.filter(|input| !input.is_empty() && !input.chars().any(char::is_control))?;
     Text::new(value).ok()
@@ -72,7 +72,7 @@ fn text<const N: usize>(descriptor: Option<&str>) -> Option<Text<N>> {
 /// Neither device absence nor capacity follows from an incomplete result.
 ///
 /// A long Unicode reason stays incomplete and fits the wire bound. See
-/// [`failure_reason_accepts_long_unicode_without_panicking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/devices.rs).
+/// [`failure_reason_accepts_long_unicode_without_panicking`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/devices.rs).
 pub(super) fn empty(
     session: SessionId,
     reason: &str,
@@ -92,7 +92,7 @@ pub(super) fn empty(
 /// Return the OS randomness failure or an encoding error before publishing a device.
 ///
 /// Each synthetic selection has a 32-digit lowercase hexadecimal token. See
-/// [`missing_and_duplicate_serials_remain_unqualified`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/devices.rs).
+/// [`missing_and_duplicate_serials_remain_unqualified`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/devices.rs).
 fn id() -> Result<DeviceId, String> { DeviceId::new(random_hex::<16>()?).map_err(|error| error.to_string()) }
 
 /// Mark duplicate serials in `devices` ambiguous and unusable serials unsupported.
@@ -101,7 +101,7 @@ fn id() -> Result<DeviceId, String> { DeviceId::new(random_hex::<16>()?).map_err
 /// status and reason only, preserving descriptor bytes, order and capacity.
 ///
 /// Three identical serials are all marked ambiguous. See
-/// [`missing_and_duplicate_serials_remain_unqualified`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/devices.rs).
+/// [`missing_and_duplicate_serials_remain_unqualified`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/devices.rs).
 fn qualify(devices: &mut [DeviceSummary]) {
     for index in 0..devices.len() {
         let (before, tail) = devices.split_at_mut(index);
@@ -131,7 +131,7 @@ fn qualify(devices: &mut [DeviceSummary]) {
 /// Return an error above `maximum` bytes or outside u32 before modifying `bytes`.
 ///
 /// A three-byte field rejected at a two-byte bound appends nothing. See
-/// [`descriptor_lengths_are_lossless`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/devices.rs).
+/// [`descriptor_lengths_are_lossless`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/devices.rs).
 fn field(
     bytes: &mut Vec<u8>,
     value: &[u8],
@@ -333,7 +333,7 @@ pub fn enumerate_child() -> i32 {
 /// decoding failures return incomplete reports. No picotool command is run.
 ///
 /// An exhausted process budget leaves the selection unconfirmed. See
-/// [`expired_scan_cannot_confirm_a_descriptor`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/device_inspection.rs).
+/// [`expired_scan_cannot_confirm_a_descriptor`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/device_inspection.rs).
 pub(super) fn scan(
     process: &mut ProcessContext,
     repo: &Path,

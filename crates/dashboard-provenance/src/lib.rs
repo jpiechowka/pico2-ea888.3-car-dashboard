@@ -84,7 +84,7 @@ pub(crate) struct Hashes(
 /// Deserialize `de` into at most `ENTRY_LIMIT` unique canonical path/digest pairs.
 ///
 /// Two `a` keys are rejected even if both claim the same digest.
-/// See [`manifest_rejects_noncanonical_paths_bad_hashes_duplicates_and_empty_original`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
+/// See [`manifest_rejects_noncanonical_paths_bad_hashes_duplicates_and_empty_original`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-provenance/tests/verification.rs).
 ///
 /// # Errors
 /// Return the deserializer's error for bad paths/hashes, duplicate keys or excessive entries.
@@ -140,7 +140,7 @@ pub(crate) struct Maps {
 /// Return the requested `Value` decoded from bounded JSON `bytes` without filesystem access.
 ///
 /// An input one byte above `MANIFEST_LIMIT` fails before JSON parsing.
-/// See [`resource_limits_fail_before_reading_unbounded_inputs`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
+/// See [`resource_limits_fail_before_reading_unbounded_inputs`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-provenance/tests/verification.rs).
 ///
 /// # Errors
 /// Reports oversize input or failed decoding.
@@ -157,7 +157,7 @@ where
 /// Return success for a nonempty relative slash-separated `path` of at most 4096 bytes.
 ///
 /// The path `a/../b` fails even when both names exist.
-/// See [`manifest_rejects_noncanonical_paths_bad_hashes_duplicates_and_empty_original`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
+/// See [`manifest_rejects_noncanonical_paths_bad_hashes_duplicates_and_empty_original`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-provenance/tests/verification.rs).
 ///
 /// # Errors
 /// Reject empty/dot/dot-dot components, backslash, colon and NUL. This checks lexical syntax,
@@ -177,7 +177,7 @@ pub(crate) fn canonical(path: &str) -> Result<(), String> {
 /// Return success only for a lowercase SHA256 digest in `hash`.
 ///
 /// A 64-character uppercase `A` digest is invalid.
-/// See [`manifest_rejects_noncanonical_paths_bad_hashes_duplicates_and_empty_original`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
+/// See [`manifest_rejects_noncanonical_paths_bad_hashes_duplicates_and_empty_original`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-provenance/tests/verification.rs).
 ///
 /// # Errors
 /// Rejects anything other than 64 lowercase ASCII hexadecimal characters.
@@ -194,8 +194,8 @@ pub(crate) fn valid_hash(hash: &str) -> Result<(), String> {
 /// Return success for `metadata` without symlink or reparse-point markers.
 ///
 /// Even a top-level `target` link fails before Cargo output can be skipped.
-/// See [`windows_junction_root_ancestor_and_ignored_target_are_rejected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs)
-/// and [`symlink_root_ancestor_source_and_ignored_target_are_rejected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
+/// See [`windows_junction_root_ancestor_and_ignored_target_are_rejected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-provenance/tests/verification.rs)
+/// and [`symlink_root_ancestor_source_and_ignored_target_are_rejected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-provenance/tests/verification.rs).
 ///
 /// # Errors
 /// Reject symlinks and Windows reparse points.
@@ -216,8 +216,8 @@ fn reject_link(metadata: &Metadata) -> Result<(), String> {
 /// Inspect `path` and every lexical ancestor without first normalizing away linked components.
 ///
 /// A linked ancestor of `link/src` fails even if the source contents match.
-/// See [`windows_junction_root_ancestor_and_ignored_target_are_rejected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs)
-/// and [`symlink_root_ancestor_source_and_ignored_target_are_rejected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
+/// See [`windows_junction_root_ancestor_and_ignored_target_are_rejected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-provenance/tests/verification.rs)
+/// and [`symlink_root_ancestor_source_and_ignored_target_are_rejected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-provenance/tests/verification.rs).
 ///
 /// # Errors
 /// Relative paths resolve against `current_dir`. Missing/unreadable components or links return an error.
@@ -237,7 +237,7 @@ pub(crate) fn checked_path(path: &Path) -> Result<(), String> {
 /// Return a read-only regular file for `path` after checking its ancestors, type, link count and size.
 ///
 /// Two directory entries sharing one file fail even with identical expected hashes.
-/// See [`hard_linked_source_is_rejected_even_when_its_bytes_match`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
+/// See [`hard_linked_source_is_rejected_even_when_its_bytes_match`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-provenance/tests/verification.rs).
 ///
 /// # Errors
 /// Reject multi-link files; Unix also compares device/inode across open. Windows obtains the handle's
@@ -286,7 +286,7 @@ pub(crate) fn open_regular(path: &Path) -> Result<File, String> {
 /// Consume `reader` through EOF and return (lowercase SHA256, total bytes), bounded by `limit`.
 ///
 /// Changing the final LF in `patched` to CRLF changes the digest.
-/// See [`exact_overlay_preserves_original_additions_and_rejects_changed_missing_extra_files`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
+/// See [`exact_overlay_preserves_original_additions_and_rejects_changed_missing_extra_files`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-provenance/tests/verification.rs).
 ///
 /// # Errors
 /// Return read/overflow/limit errors; a failed limit check may already have consumed an 8192-byte
@@ -314,7 +314,7 @@ pub(crate) fn hash_reader(
 /// Return all 32 digest `bytes` as exactly 64 lowercase hexadecimal characters.
 ///
 /// The three bytes `abc` produce a 64-digit hash beginning `ba7816bf`.
-/// See [`sample_tree_and_archive_cover_the_same_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
+/// See [`sample_tree_and_archive_cover_the_same_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-provenance/tests/verification.rs).
 ///
 /// # Errors
 /// Returns an error if formatting into the output string fails.
@@ -328,7 +328,7 @@ pub(crate) fn hex(bytes: [u8; 32]) -> Result<String, String> {
 /// Return bounded bytes from a checked regular file at `path` without parsing them.
 ///
 /// A readable HAL manifest with an altered release decodes before identity rejection.
-/// See [`pinned_release_and_overlay_inventory_cannot_be_changed_by_the_manifest`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
+/// See [`pinned_release_and_overlay_inventory_cannot_be_changed_by_the_manifest`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-provenance/tests/verification.rs).
 ///
 /// # Errors
 ///
@@ -429,7 +429,7 @@ pub fn verify_tree(
 /// Verify `root` using validated `original` and `modified` maps; overlay entries replace/add files.
 ///
 /// A modified `src/lib.rs` and added `helper.rs` are accepted only together.
-/// See [`exact_overlay_preserves_original_additions_and_rejects_changed_missing_extra_files`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
+/// See [`exact_overlay_preserves_original_additions_and_rejects_changed_missing_extra_files`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-provenance/tests/verification.rs).
 ///
 /// # Errors
 /// `ignore_target` admits one real top-level Cargo output directory, never links or nested targets.
@@ -514,7 +514,7 @@ pub(crate) fn tree(
 /// Return checked regular archive `path` rewound to byte zero after matching lowercase `expected` SHA256.
 ///
 /// A valid gzip with a claimed digest of 64 zeros fails before decoding.
-/// See [`archive_checks_original_not_overlay_and_rejects_duplicates_foreign_roots_links_and_bad_gzip`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-provenance/tests/verification.rs).
+/// See [`archive_checks_original_not_overlay_and_rejects_duplicates_foreign_roots_links_and_bad_gzip`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-provenance/tests/verification.rs).
 ///
 /// # Errors
 /// Reject malformed hashes, file/link/size/read mismatches or seek failure; no decompression occurs.

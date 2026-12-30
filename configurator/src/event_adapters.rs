@@ -141,7 +141,7 @@ impl<const CAP: usize> fmt::Debug for ConsoleCapture<CAP> {
     /// Returns any formatting error from `f`.
     ///
     /// A seven-byte capture retains the complete prefix before a two-byte character. See
-    /// [`console_capture_keeps_utf8_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
+    /// [`console_capture_keeps_utf8_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/state_contracts.rs).
     #[inline]
     fn fmt(
         &self,
@@ -157,7 +157,7 @@ impl<const CAP: usize> ConsoleSink for ConsoleCapture<CAP> {
     /// Retains `severity` and a complete UTF-8 prefix of `text`.
     ///
     /// A seven-byte capture retains the complete prefix before a two-byte character. See
-    /// [`console_capture_keeps_utf8_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
+    /// [`console_capture_keeps_utf8_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/state_contracts.rs).
     #[inline]
     fn write(
         &mut self,
@@ -233,7 +233,7 @@ impl<const CAP: usize> ConsoleCapture<CAP> {
 /// Returns `text` with Unicode control characters escaped so local diagnostics cannot inject console control sequences.
 ///
 /// An embedded newline becomes a visible escape in a delivered warning.
-/// See [`console_retains_delivered_lines`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/event_adapters.rs).
+/// See [`console_retains_delivered_lines`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/event_adapters.rs).
 fn console_text(text: &str) -> String {
     text.chars()
         .flat_map(|character| {
@@ -440,7 +440,7 @@ impl StorageArea {
     /// Returns the stable zero-based adapter-state slot in `0..3`.
     ///
     /// A successful read cannot recover a failed draft write.
-    /// See [`separate_failure_lanes_and_sensor_transitions`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/event_adapters.rs).
+    /// See [`separate_failure_lanes_and_sensor_transitions`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/event_adapters.rs).
     const fn index(self) -> usize {
         match self {
             Self::Draft => 0,
@@ -735,7 +735,7 @@ impl fmt::Display for RenderIssue {
     /// Writes bounded diagnostic text to `f`; returns any formatter failure.
     ///
     /// A missing canvas context gets its own readable explanation. See
-    /// [`console_capture_keeps_utf8_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
+    /// [`console_capture_keeps_utf8_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/state_contracts.rs).
     #[inline]
     fn fmt(
         &self,
@@ -793,7 +793,7 @@ impl RenderLane {
     /// Returns the stable zero-based render-state slot in `0..3`.
     ///
     /// Simulation success cannot clear a timing failure.
-    /// See [`separate_failure_lanes_and_sensor_transitions`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/event_adapters.rs).
+    /// See [`separate_failure_lanes_and_sensor_transitions`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/event_adapters.rs).
     const fn index(self) -> usize {
         match self {
             Self::Appearance => 0,
@@ -805,7 +805,7 @@ impl RenderLane {
     /// Returns the static lane label for diagnostic subjects.
     ///
     /// A timing failure identifies the performance timing lane.
-    /// See [`separate_failure_lanes_and_sensor_transitions`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/event_adapters.rs).
+    /// See [`separate_failure_lanes_and_sensor_transitions`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/event_adapters.rs).
     const fn label(self) -> &'static str {
         match self {
             Self::Appearance => "Appearance",
@@ -905,7 +905,7 @@ impl AdapterState {
     /// Returns typed failure/recovery notice, or `None` for repeated success; reads never clear write failures.
     ///
     /// Only a successful write recovers a draft write conflict.
-    /// See [`separate_failure_lanes_and_sensor_transitions`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/event_adapters.rs).
+    /// See [`separate_failure_lanes_and_sensor_transitions`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/event_adapters.rs).
     fn storage_at(
         &mut self,
         area: StorageArea,
@@ -2006,7 +2006,7 @@ impl PauseState {
 /// comparing `before` with `after` at their respective simulation times.
 ///
 /// An oil transport fault reports a quality change with the oil subject.
-/// See [`separate_failure_lanes_and_sensor_transitions`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/event_adapters.rs).
+/// See [`separate_failure_lanes_and_sensor_transitions`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/event_adapters.rs).
 fn sensor_changes(
     before: &SimulationObservation,
     after: &SimulationObservation,

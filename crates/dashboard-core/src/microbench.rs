@@ -302,7 +302,7 @@ impl Timebase {
     /// Returns whether this snapshot describes an unpaused independently sourced 1MHz timer.
     ///
     /// An oversized tick divisor cannot pass by overflowing the frequency calculation.
-    /// See [`timer_replay_preserves_failure_and_pause_word`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/microbench.rs).
+    /// See [`timer_replay_preserves_failure_and_pause_word`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/microbench.rs).
     const fn valid(self) -> bool {
         !self.paused
             && matches!(self.source, TimerSource::Tick)
@@ -389,14 +389,14 @@ impl TimerPort for Timebase {
     /// Returns the recorded settings, including any local pause-word edits.
     ///
     /// The callback sees only unrelated pause bits while the timer is armed.
-    /// See [`timer_replay_preserves_failure_and_pause_word`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/microbench.rs).
+    /// See [`timer_replay_preserves_failure_and_pause_word`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/microbench.rs).
     #[inline]
     fn read(&self) -> Timebase { *self }
 
     /// Replaces only the recorded debug-pause word with `value` without any register access.
     ///
     /// Even a drifted capture must restore its original pause word.
-    /// See [`timer_replay_preserves_failure_and_pause_word`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/microbench.rs).
+    /// See [`timer_replay_preserves_failure_and_pause_word`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/microbench.rs).
     #[inline]
     fn write_debug_pause(
         &mut self,

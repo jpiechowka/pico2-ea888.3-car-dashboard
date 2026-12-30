@@ -39,25 +39,25 @@ impl ArtifactLease {
     /// Return the immutable source and input locks for this lease.
     ///
     /// A synthetic lease retains the exact frozen workspace root. See
-    /// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
+    /// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_input.rs).
     pub(super) fn frozen(&self) -> &FrozenInput { &self.frozen }
 
     /// Return the checked linked executable's held path.
     ///
     /// The offline lease reports the held linked fixture path. See
-    /// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
+    /// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_input.rs).
     pub(super) fn elf(&self) -> &Path { &self.elf }
 
     /// Return the held converter pathname for this exact admission.
     ///
     /// The synthetic lease preserves the converter fixture path without executing it. See
-    /// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
+    /// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_input.rs).
     pub(super) fn converter_path(&self) -> &Path { &self.converter.path }
 
     /// Return sorted, disjoint physical address intervals, with exclusive ends.
     ///
     /// A single 256-byte interval is returned with its exclusive end. See
-    /// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
+    /// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_input.rs).
     pub(super) fn verification_ranges(&self) -> &[(u32, u32)] { &self.verification_ranges }
 }
 
@@ -69,7 +69,7 @@ impl Artifact {
     /// Report failed checks or missing authority. No device action occurs.
     ///
     /// Downloadable bytes alone do not provide a native lease. See
-    /// [`artifact_download_requires_capability_and_uses_retained_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+    /// [`artifact_download_requires_capability_and_uses_retained_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
     pub(super) fn verify_lease(&self) -> Result<&ArtifactLease, String> {
         self.check_lease()?;
         self.lease
@@ -85,7 +85,7 @@ impl Artifact {
     /// Reject a missing lease, inaccessible input, changed digest or absent verification ranges.
     ///
     /// A download-only artifact lacks authority to flash. See
-    /// [`artifact_download_requires_capability_and_uses_retained_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+    /// [`artifact_download_requires_capability_and_uses_retained_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
     pub(super) fn check_lease(&self) -> Result<(), String> {
         let lease = self.lease.as_deref().ok_or("Artifact has no retained native lease")?;
         lease.frozen.verify()?;
@@ -118,7 +118,7 @@ impl Converter {
     /// Return the canonical executable path protected by this converter's file and directory handles.
     ///
     /// The inert converter fixture retains its original path. See
-    /// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
+    /// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_input.rs).
     pub(super) fn path(&self) -> &Path { &self.path }
 }
 /// Validation stdout may be a machine report; stderr is always observable.
@@ -131,7 +131,7 @@ impl Converter {
 /// Return process setup, cancellation and timeout failures.
 ///
 /// Exit 9 relays stderr but keeps machine stdout private. See
-/// [`failed_validator_streams_stderr_but_preserves_machine_stdout_privately`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/artifacts.rs).
+/// [`failed_validator_streams_stderr_but_preserves_machine_stdout_privately`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/artifacts.rs).
 fn run_validation_tool(
     process: &mut ProcessContext,
     tool: &Path,
@@ -156,7 +156,7 @@ fn run_validation_tool(
 /// Reject missing, unreadable, unsupported or failed converters.
 ///
 /// A workspace without the pinned executable returns setup guidance. See
-/// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
+/// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_input.rs).
 pub(super) fn converter(
     process: &mut ProcessContext,
     repo: &Path,
@@ -197,7 +197,7 @@ pub(super) fn converter(
 /// Reject failed validation, cancellation or an unavailable retained identity.
 ///
 /// A missing capture directory rejects admission before converter dispatch. See
-/// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
+/// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_input.rs).
 pub(super) fn admit(
     process: &mut ProcessContext,
     frozen: Arc<FrozenInput>,
@@ -296,7 +296,7 @@ pub(super) fn admit(
 /// Reject inconsistent hashes, options, sizes, protocol fields or claims.
 ///
 /// Changing the image bytes without changing the report rejects the summary. See
-/// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/build_input.rs).
+/// [`snapshot_is_independent_and_detects_input_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/build_input.rs).
 fn summary_for(
     report: &Value,
     image: &[u8],
@@ -364,7 +364,7 @@ fn summary_for(
 /// Reject missing, malformed, empty or excessive ranges or addresses outside the image.
 ///
 /// An end address one byte into settings is rejected. See
-/// [`range_boundaries_preserve_settings`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/artifacts.rs).
+/// [`range_boundaries_preserve_settings`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/artifacts.rs).
 fn ranges(report: &Value) -> Result<Vec<(u32, u32)>, String> {
     let entries = report
         .pointer("/program_image/verification_ranges")
@@ -397,7 +397,7 @@ fn ranges(report: &Value) -> Result<Vec<(u32, u32)>, String> {
 /// Reject a missing or inconsistent qualification marker.
 ///
 /// A missing qualification marker blocks publication. See
-/// [`only_explicit_practical_receipts_are_admitted`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/artifacts.rs).
+/// [`only_explicit_practical_receipts_are_admitted`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/artifacts.rs).
 fn validate_qualification(report: &Value) -> Result<(), String> {
     if report.get("schema_version").and_then(Value::as_u64) != Some(2)
         || report.get("scope").and_then(Value::as_str) != Some("practical_software_artifact")

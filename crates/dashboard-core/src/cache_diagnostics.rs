@@ -279,7 +279,7 @@ impl fmt::Display for CacheExhaustionCause {
     /// Writes a human-readable cause to `f`, returning unit without retrying IDs.
     ///
     /// The warning event message fits a 40-byte log in
-    /// [`all_causes_survive_the_firmware_message_limit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/cache_diagnostics.rs).
+    /// [`all_causes_survive_the_firmware_message_limit`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/cache_diagnostics.rs).
     ///
     /// # Errors
     ///

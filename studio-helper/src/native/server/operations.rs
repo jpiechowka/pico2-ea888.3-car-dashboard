@@ -48,7 +48,7 @@ use crate::jobs::logs::{LogInput, StreamFramer};
 /// and record cleanup failure for open jobs only when the owner remains usable.
 ///
 /// A failed join leaves the job visibly incomplete. See
-/// [`failed_worker_preserves_visible_ownership_fault`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/operations.rs).
+/// [`failed_worker_preserves_visible_ownership_fault`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/operations.rs).
 fn worker_fault(state: &State) {
     state.fatal.store(true, Ordering::SeqCst);
     terminal::event(true, "worker", "Worker failed; ownership unproven, operations disabled");
@@ -77,7 +77,7 @@ fn worker_fault(state: &State) {
 /// boundary cannot catch process aborts.
 ///
 /// An update failure retains the permit until quarantine is recorded. See
-/// [`failed_publication_retains_permit_until_owner_records_fault`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/operations.rs).
+/// [`failed_publication_retains_permit_until_owner_records_fault`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/operations.rs).
 fn spawn_worker(
     state: &Arc<State>,
     permit: OwnedSemaphorePermit,
@@ -107,7 +107,7 @@ fn spawn_worker(
 /// Requires an active Tokio runtime for blocking worker creation.
 ///
 /// Even a build that fails its prerequisites has a joinable handle. See
-/// [`build_rejects_stale_token_and_closes_prerequisite_failure_without_artifact`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+/// [`build_rejects_stale_token_and_closes_prerequisite_failure_without_artifact`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
 fn install(
     state: &Arc<State>,
     mut inner: MutexGuard<'_, Inner>,
@@ -128,7 +128,7 @@ fn install(
 /// Return omitted bytes without truncating earlier diagnostics.
 ///
 /// A two-byte scalar cannot be split to fill a one-byte gap. See
-/// [`bounded_prefix_reserves_footer_and_validation_space`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/operations.rs).
+/// [`bounded_prefix_reserves_footer_and_validation_space`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/operations.rs).
 fn retain_diagnostic(
     bytes: &mut Vec<u8>,
     limit: usize,
@@ -144,7 +144,7 @@ fn retain_diagnostic(
 /// Return the unpoisoned status guard for `state`. Never hold it across a wait.
 ///
 /// A poisoned owner cannot authorize a fresh mutation. See
-/// [`poisoned_worker_keeps_session_status_and_refuses_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/operations.rs).
+/// [`poisoned_worker_keeps_session_status_and_refuses_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/operations.rs).
 ///
 /// # Errors
 /// A poisoned lock rejects both publication and fresh admission.
@@ -155,7 +155,7 @@ pub(super) fn owner(state: &State) -> Result<MutexGuard<'_, Inner>, Error> {
 /// Return the latest job summary for `id` from `store`, including cancellation.
 ///
 /// A failed worker exposes an unclosed summary. See
-/// [`failed_worker_preserves_visible_ownership_fault`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/operations.rs).
+/// [`failed_worker_preserves_visible_ownership_fault`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/operations.rs).
 ///
 /// # Errors
 /// Reject missing jobs and malformed event history before publishing completion.
@@ -170,7 +170,7 @@ pub(super) fn current(
 /// Missing fields use display defaults without conferring readiness.
 ///
 /// Formatting escapes are removed from prerequisite evidence. See
-/// [`report_rows_are_sanitized_without_assuming_readiness`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/operations.rs).
+/// [`report_rows_are_sanitized_without_assuming_readiness`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/operations.rs).
 ///
 /// # Errors
 /// Return the first decoder or log error. No incomplete row is treated as evidence of success.
@@ -215,7 +215,7 @@ fn log_report(
 /// and any stage explicitly `blocked` before dispatch by cancellation.
 ///
 /// A late request cannot turn an actual tool failure into cancellation. See
-/// [`cancellation_before_stage_admission_closes_without_starting_work`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/operations.rs).
+/// [`cancellation_before_stage_admission_closes_without_starting_work`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/operations.rs).
 fn flash_failure(
     job: &JobSummary,
     failure: Option<FailureKind>,
@@ -245,7 +245,7 @@ impl<'job> Worker<'job> {
     /// Return a worker bound to one `id` and owning `state` before starting work.
     ///
     /// Each operation starts with no earlier cancellation evidence. See
-    /// [`cancellation_before_stage_admission_closes_without_starting_work`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/operations.rs).
+    /// [`cancellation_before_stage_admission_closes_without_starting_work`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/operations.rs).
     const fn new(
         state: &'job State,
         id: &'job JobId,
@@ -260,7 +260,7 @@ impl<'job> Worker<'job> {
     /// Publish `status` for firmware `stage` after logging the transition attempt.
     ///
     /// A cancelled next stage never starts work. See
-    /// [`cancellation_before_stage_admission_closes_without_starting_work`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/operations.rs).
+    /// [`cancellation_before_stage_admission_closes_without_starting_work`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/operations.rs).
     /// # Errors
     /// Return a poisoned owner or rejected state change to stop dispatch before the next stage.
     fn transition(
@@ -296,7 +296,7 @@ impl<'job> Worker<'job> {
     /// Count skipped UTF-8 bytes and chunks in `loss` on lock contention or rejected input.
     ///
     /// A busy owner cannot stall child output. See
-    /// [`retained_log_separates_busy_stream_from_file_truncation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/operations.rs).
+    /// [`retained_log_separates_busy_stream_from_file_truncation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/operations.rs).
     fn log(
         &self,
         stage: StageId,
@@ -331,7 +331,7 @@ impl<'job> Worker<'job> {
     /// Otherwise cache a prerequisite report. Return after terminal job publication.
     ///
     /// The prerequisite path strips terminal escapes from rows before caching job events. See
-    /// [`report_rows_are_sanitized_without_assuming_readiness`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/operations.rs).
+    /// [`report_rows_are_sanitized_without_assuming_readiness`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/operations.rs).
     /// # Errors
     /// Return owner or history failures. An unjoined process never yields a closed job.
     fn check(
@@ -427,7 +427,7 @@ impl<'job> Worker<'job> {
     /// Return the admitted artifact. `reservation` retains partial storage and `log` collects diagnostic bytes.
     ///
     /// Missing tools prevent reserving snapshot storage. See
-    /// [`build_rejects_stale_token_and_closes_prerequisite_failure_without_artifact`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+    /// [`build_rejects_stale_token_and_closes_prerequisite_failure_without_artifact`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
     /// # Errors
     /// Return a platform, prerequisite, capture or validation failure. Storage closure belongs to the caller.
     fn compile(
@@ -485,7 +485,7 @@ impl<'job> Worker<'job> {
     /// Cancellation suppresses publication even if validation completed successfully.
     ///
     /// Failure in prerequisites closes the job without publishing an artifact. See
-    /// [`build_rejects_stale_token_and_closes_prerequisite_failure_without_artifact`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+    /// [`build_rejects_stale_token_and_closes_prerequisite_failure_without_artifact`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
     /// # Errors
     /// Report ownership, stage or publication failure. Unproven cleanup leaves the reservation quarantined.
     fn build(
@@ -525,7 +525,7 @@ impl<'job> Worker<'job> {
     /// # Errors
     /// Report owner, transition or producer failures before exposing any new artifact.
     /// Cancellation between stages skips the pending stage. See
-    /// [`cancellation_before_stage_admission_closes_without_starting_work`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/operations.rs).
+    /// [`cancellation_before_stage_admission_closes_without_starting_work`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/operations.rs).
     fn publish_build(
         &self,
         stage: FirmwareStage,
@@ -581,7 +581,7 @@ impl<'job> Worker<'job> {
     /// A dispatched transfer defers ordinary cancellation to its command boundary.
     ///
     /// The router refuses an obsolete consent token before this worker can run. See
-    /// [`flash_route_requires_w_consent_before_artifact_lookup_or_work`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+    /// [`flash_route_requires_w_consent_before_artifact_lookup_or_work`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
     /// # Errors
     /// Return publication or cleanup errors. Partial writes do not authorize a retry.
     fn flash(
@@ -652,7 +652,7 @@ impl<'job> Worker<'job> {
     /// Return whether cancellation stopped the loop between records.
     ///
     /// An open job prevents the cleanup worker from reaching storage. See
-    /// [`build_cleanup_requires_authority_and_a_closed_operation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+    /// [`build_cleanup_requires_authority_and_a_closed_operation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
     /// # Errors
     /// Report protection, preflight, removal or logging errors. Earlier removals remain effective.
     fn remove(
@@ -725,7 +725,7 @@ impl BuildLog {
     /// Record sanitized `text` from `stderr` or stdout for `stage` and try delivery through `worker`.
     ///
     /// Busy live delivery still preserves the diagnostic prefix. See
-    /// [`retained_log_separates_busy_stream_from_file_truncation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/operations.rs).
+    /// [`retained_log_separates_busy_stream_from_file_truncation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/operations.rs).
     fn push(
         &mut self,
         worker: &Worker<'_>,
@@ -748,7 +748,7 @@ impl BuildLog {
     /// Append a truncation notice when needed and return the bytes for one storage publication.
     ///
     /// Truncation preserves a later validation message and a footer. See
-    /// [`retained_log_separates_busy_stream_from_file_truncation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/operations.rs).
+    /// [`retained_log_separates_busy_stream_from_file_truncation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/operations.rs).
     fn finalize(mut self) -> Vec<u8> {
         if self.omitted > 0 {
             self.bytes.extend_from_slice(
@@ -768,7 +768,7 @@ impl BuildLog {
 /// `selected` additionally requests inspection and must be paired with `device_scan` by the private caller.
 ///
 /// An unrecognized selection cannot authorize a probe. See
-/// [`device_inspection_requires_cached_selected_id`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+/// [`device_inspection_requires_cached_selected_id`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
 ///
 /// # Errors
 /// Returns admission/selection/job errors before launch; inspection requires an exact cached candidate and clean
@@ -842,7 +842,7 @@ pub(super) async fn start_check(
 /// project/session.
 ///
 /// A stale upload token is refused before job assignment. See
-/// [`build_rejects_stale_token_and_closes_prerequisite_failure_without_artifact`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+/// [`build_rejects_stale_token_and_closes_prerequisite_failure_without_artifact`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
 ///
 /// # Errors
 /// Returns Busy/ownership, missing upload, stale/schema or job errors; upload decoding runs off-thread
@@ -883,7 +883,7 @@ pub(super) async fn start_build(
 /// evidence.
 ///
 /// Board consent is checked before artifact lookup. See
-/// [`flash_route_requires_w_consent_before_artifact_lookup_or_work`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+/// [`flash_route_requires_w_consent_before_artifact_lookup_or_work`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
 ///
 /// # Errors
 /// Returns admission, unavailable selection, consent/identity or job errors before launching; worker
@@ -946,7 +946,7 @@ pub(super) async fn start_flash(
 /// history.
 ///
 /// Even authorized cleanup cannot overlap an open producer. See
-/// [`build_cleanup_requires_authority_and_a_closed_operation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+/// [`build_cleanup_requires_authority_and_a_closed_operation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
 ///
 /// # Errors
 /// Returns activity/ownership/request/job errors before launch. Build cleanup preflights the whole batch and
@@ -990,7 +990,7 @@ pub(super) async fn start_cleanup(
 /// Returns `state`'s owner guard after reaping a finished prior worker.
 ///
 /// Reaping a failed worker latches the ownership fault. See
-/// [`failed_worker_preserves_visible_ownership_fault`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/operations.rs).
+/// [`failed_worker_preserves_visible_ownership_fault`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/operations.rs).
 ///
 /// # Errors
 /// Returns `Busy` if it still runs, `InvalidState` for

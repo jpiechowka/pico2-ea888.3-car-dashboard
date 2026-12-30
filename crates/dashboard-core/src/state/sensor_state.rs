@@ -513,7 +513,7 @@ impl SensorState {
     /// Forces graph `revision` for exhaustion fixtures without altering graph contents.
     ///
     /// Starting one below the maximum exposes the last tracked oil snapshot before overflow.
-    /// See [`exhausted_revision_publishes_without_sample_and_never_freezes_either_buffer`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`exhausted_revision_publishes_without_sample_and_never_freezes_either_buffer`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     pub(crate) const fn force_revision_for_test(
         &mut self,
         revision: u32,
@@ -524,7 +524,7 @@ impl SensorState {
     /// Returns checked graph revision, or sticky `None` after exhaustion.
     ///
     /// The second graph clear after forcing the penultimate revision publishes exhaustion.
-    /// See [`exhausted_revision_publishes_without_sample_and_never_freezes_either_buffer`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`exhausted_revision_publishes_without_sample_and_never_freezes_either_buffer`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     pub(crate) const fn graph_revision(&self) -> Option<u32> { self.graph.revision() }
 
     /// Returns empty statistics with default trend threshold and 120-second graph.
@@ -623,7 +623,7 @@ impl SensorState {
     /// Panics if the owner's bounded statistics have become nonfinite.
     ///
     /// After exhaustion, fresh oil samples publish without cache identity.
-    /// See [`exhausted_revision_publishes_without_sample_and_never_freezes_either_buffer`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/acquisition.rs).
+    /// See [`exhausted_revision_publishes_without_sample_and_never_freezes_either_buffer`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
     pub(crate) fn tracked_snapshot(
         &self,
         origin: Option<NonZeroU32>,
@@ -1171,7 +1171,7 @@ impl Default for SensorState {
     /// Returns empty state with the default trend threshold and graph duration.
     ///
     /// A default channel publishes an empty snapshot before its first measurement.
-    /// See [`default_state_debug_only_reports_occupancy_and_time`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/state/sensor_state.rs).
+    /// See [`default_state_debug_only_reports_occupancy_and_time`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/state/sensor_state.rs).
     #[inline]
     fn default() -> Self { Self::new() }
 }
@@ -1184,7 +1184,7 @@ impl fmt::Debug for SensorState {
     /// Returns any error writing this summary to `f`.
     ///
     /// The summary retains the sample time 12 ms and omits the measurement 987.
-    /// See [`default_state_debug_only_reports_occupancy_and_time`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/state/sensor_state.rs).
+    /// See [`default_state_debug_only_reports_occupancy_and_time`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/state/sensor_state.rs).
     #[inline]
     fn fmt(
         &self,
@@ -1206,7 +1206,7 @@ mod tests {
     /// Reference the full physical ring, independent of the fast two-slice scan.
     /// Return the direction for `sensor` using both inclusive age boundaries.
     ///
-    /// [`trend_windows_keep_full_scan_results_across_wrap`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/state/sensor_state.rs)
+    /// [`trend_windows_keep_full_scan_results_across_wrap`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/state/sensor_state.rs)
     /// checks the first eligible pair, a full ring and every wrap position.
     fn full_trend(sensor: &SensorState) -> Option<bool> {
         let latest = sensor.last_sample_ms?;

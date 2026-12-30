@@ -60,7 +60,7 @@ pub const WARNING_VALUES: [f32; 8] = [3.0, 150.0, 120.0, 130.0, 80.0, 1100.0, 10
 /// Returns the fixed synthetic history duration in milliseconds, independent of the configured window.
 ///
 /// A longer configured duration still requires bounded work. See
-/// [`appearance_history_stays_fixed_work_for_every_duration_and_has_its_own_origin`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/preview.rs).
+/// [`appearance_history_stays_fixed_work_for_every_duration_and_has_its_own_origin`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/preview.rs).
 ///
 /// # Errors
 /// Rejects unsupported history dimensions or period overflow.
@@ -243,7 +243,7 @@ impl fmt::Debug for Preview {
     /// Return the first formatting error from `f`.
     ///
     /// A fresh preview has no samples or pending display transfer. See
-    /// [`preview_defaults_isolate_invalid_drafts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
+    /// [`preview_defaults_isolate_invalid_drafts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/state_contracts.rs).
     #[inline]
     fn fmt(
         &self,
@@ -261,7 +261,7 @@ impl Default for Preview {
     /// Returns a newly allocated empty appearance preview.
     ///
     /// A fresh preview has no samples or pending display transfer. See
-    /// [`preview_defaults_isolate_invalid_drafts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
+    /// [`preview_defaults_isolate_invalid_drafts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/state_contracts.rs).
     #[inline]
     fn default() -> Self { Self::new() }
 }
@@ -404,7 +404,7 @@ impl Preview {
     /// previous snapshot/timestamp.
     ///
     /// Pending pixels retain their original dimensions across startup. See
-    /// [`pending_pixels_keep_shape_through_startup_transition`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/orientation.rs).
+    /// [`pending_pixels_keep_shape_through_startup_transition`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/orientation.rs).
     ///
     /// # Errors
     /// Rejects invalid artwork, an unrepresentable source count or inconsistent buffer lengths.
@@ -583,7 +583,7 @@ impl Preview {
     /// simulator.
     ///
     /// A replacement owner cannot consume the old submission. See
-    /// [`same_content_new_simulator_cannot_consume_previous_owners_pending_pixels`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/preview.rs).
+    /// [`same_content_new_simulator_cannot_consume_previous_owners_pending_pixels`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/preview.rs).
     fn synchronize_source(
         &mut self,
         simulation: &ControlSimulator,
@@ -663,7 +663,7 @@ impl Preview {
     /// scratch.
     ///
     /// Switching owners invalidates the previous filter. See
-    /// [`simulation_owner_replacement_and_mode_config_view_reset_never_adopt_old_filters`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/preview.rs).
+    /// [`simulation_owner_replacement_and_mode_config_view_reset_never_adopt_old_filters`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/preview.rs).
     ///
     /// # Errors
     /// Rejects a missing view or inconsistent buffer dimensions.
@@ -683,7 +683,7 @@ impl Preview {
     /// advance acquisition or authorize completion.
     ///
     /// A return to Dashboard matches a fresh full render. See
-    /// [`all_page_round_trips_equal_fresh_full_raster_and_inspection_reads_live_samples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/preview.rs).
+    /// [`all_page_round_trips_equal_fresh_full_raster_and_inspection_reads_live_samples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/preview.rs).
     ///
     /// # Errors
     /// Rejects a missing view or inconsistent buffer dimensions.
@@ -1003,7 +1003,7 @@ impl Preview {
     /// delegates seed/buffer errors.
     ///
     /// Each diagnostic preparation sees its isolated publication. See
-    /// [`diagnostic_preparation_observes_each_isolated_publication`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/rendering.rs).
+    /// [`diagnostic_preparation_observes_each_isolated_publication`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/rendering.rs).
     ///
     /// # Errors
     /// Reports failed seed or diagnostic rendering. Preparation can update cache diagnostics.
@@ -1027,7 +1027,7 @@ impl Preview {
     /// fallbacks and explicit watermark; candidate Off masks all. An observer failure cannot publish acceptance.
     ///
     /// An overlapping draft marks both cells. See
-    /// [`rejected_overlap_shows_attempt_and_marks_both_cells_then_discard_restores_pixels`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/diagnostic.rs).
+    /// [`rejected_overlap_shows_attempt_and_marks_both_cells_then_discard_restores_pixels`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/diagnostic.rs).
     ///
     /// # Errors
     /// Rejects failed preparation, absent metadata, invalid isolated geometry or buffer mismatch.
@@ -1131,7 +1131,7 @@ impl Preview {
 /// synthetic millisecond `now`. Returns the last sample with its history and warning state.
 ///
 /// A warning demo compresses dwell only in the temporary policy. See
-/// [`immediate_warning_demo_compresses_dwell_without_changing_the_export_document`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/preview.rs).
+/// [`immediate_warning_demo_compresses_dwell_without_changing_the_export_document`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/preview.rs).
 ///
 /// # Errors
 /// Rejects an unrepresentable sample index or unvalidated demonstration policy.
@@ -1184,7 +1184,7 @@ fn appearance_snapshot(
 /// Unsupported glyphs are replaced only in the rendered copy.
 ///
 /// A rejected label is drawn at the projected position. See
-/// [`rejected_label_and_placement_pixels_match_independent_geometry`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/diagnostic.rs).
+/// [`rejected_label_and_placement_pixels_match_independent_geometry`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/diagnostic.rs).
 fn draw_rejected_label(
     display: &mut St7789Renderer<'_>,
     draft: &Draft,
@@ -1234,7 +1234,7 @@ fn draw_rejected_label(
 /// accepted, invalid and unapplied controls. Off clears every layer last.
 ///
 /// Debug and Logs use their own raster instead of Dashboard. See
-/// [`diagnostic_pages_submit_real_shared_rasters_instead_of_dashboard_pixels`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/simulator.rs).
+/// [`diagnostic_pages_submit_real_shared_rasters_instead_of_dashboard_pixels`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/simulator.rs).
 fn draw_projection_page(
     display: &mut St7789Renderer<'_>,
     simulation: &ControlSimulator,
@@ -1281,7 +1281,7 @@ fn draw_projection_page(
 /// Returns the final synthetic millisecond for `options` after bounded history replay.
 ///
 /// Invalid elapsed time cannot replace the last preview. See
-/// [`invalid_view_samples_and_time_preserve_the_last_complete_preview`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/preview.rs).
+/// [`invalid_view_samples_and_time_preserve_the_last_complete_preview`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/preview.rs).
 ///
 /// # Errors
 /// Rejects clock overflow, nonfinite or overlarge scalars and invalid cylinder values.
@@ -1314,7 +1314,7 @@ fn appearance_time(options: PreviewOptions) -> Result<u64, PreviewError> {
 /// Uses `geometry` for clipping and compares the `selected_view` in `draft` against `accepted`.
 ///
 /// A rejected colour pair remains visible under the invalid banner. See
-/// [`invisible_widget_and_warning_colours_remain_inspectable_under_invalid_banner`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/diagnostic.rs).
+/// [`invisible_widget_and_warning_colours_remain_inspectable_under_invalid_banner`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/diagnostic.rs).
 fn draw_rejected_header(
     display: &mut St7789Renderer<'_>,
     geometry: Geometry,
@@ -1397,7 +1397,7 @@ fn draw_rejected_header(
 /// This is advisory for current scalar strings only.
 ///
 /// A portrait ignition group should not trigger a scalar width advisory. See
-/// [`portrait_ignition_extremes_fit_actual_pixels_and_have_no_scalar_advisory`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/ignition_widget.rs).
+/// [`portrait_ignition_extremes_fit_actual_pixels_and_have_no_scalar_advisory`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/ignition_widget.rs).
 fn portrait_fit_issues(
     scene: &DashboardScene<'_>,
     config: &ValidatedConfig,
@@ -1469,7 +1469,7 @@ pub fn rgb565_to_rgba(
 /// The fixed internal buffers and the public length check each guarantee equal counts.
 ///
 /// A maximal channel expands to full intensity. See
-/// [`rgb565_is_big_endian_and_expands_every_channel_to_full_rgba_range`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/preview.rs).
+/// [`rgb565_is_big_endian_and_expands_every_channel_to_full_rgba_range`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/preview.rs).
 fn expand_pixels(
     words: &[[u8; 2]],
     pixels: &mut [[u8; 4]],

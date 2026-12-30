@@ -318,7 +318,7 @@ impl WidgetMenu {
     /// Returns success for current editable `editor`, otherwise `StaleToken`; performs no mutation.
     ///
     /// A menu cannot move a widget in another editor, as shown in
-    /// [`moves_require_a_valid_source_and_current_editor`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/widget_actions.rs).
+    /// [`moves_require_a_valid_source_and_current_editor`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/widget_actions.rs).
     ///
     /// # Errors
     /// Return `EditorError::StaleToken` for a replaced editor, changed token or blocked layout.
@@ -551,7 +551,7 @@ pub fn menu_position(
     /// leading margin.
     ///
     /// A menu wider than a 100-pixel viewport starts at pixel 8 in
-    /// [`viewport_fit_handles_edges_oversized_menus_and_bad_measurements`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/widget_actions.rs).
+    /// [`viewport_fit_handles_edges_oversized_menus_and_bad_measurements`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/widget_actions.rs).
     fn axis(
         anchor: f64,
         size: f64,

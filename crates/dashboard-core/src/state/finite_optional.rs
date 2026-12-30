@@ -24,7 +24,7 @@ impl FiniteOptional {
     /// Returns `NonFinite` for either infinity or any NaN, without producing a replacement value.
     ///
     /// Even the reserved absence bit pattern is rejected when supplied as a number.
-    /// See [`nonfinite_patterns_are_rejected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/state/finite_optional.rs).
+    /// See [`nonfinite_patterns_are_rejected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/state/finite_optional.rs).
     pub(super) const fn try_from_option(value: Option<f32>) -> Result<Self, NonFinite> {
         match value {
             None => Ok(Self::NONE),
@@ -41,7 +41,7 @@ impl FiniteOptional {
     /// Panics if a statistic is infinite or NaN. Never substitutes absence for corrupted state.
     ///
     /// A missing statistic stays absent and negative zero keeps its sign bit.
-    /// See [`statistics_and_debug_preserve_absence_and_negative_zero`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/state/finite_optional.rs).
+    /// See [`statistics_and_debug_preserve_absence_and_negative_zero`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/state/finite_optional.rs).
     pub(super) const fn statistic(value: Option<f32>) -> Self {
         let Some(number) = value else { return Self::NONE };
         assert!(number.is_finite(), "snapshot statistic must remain finite");
@@ -51,7 +51,7 @@ impl FiniteOptional {
     /// Returns the original finite bits as a value, or `None` for absence.
     ///
     /// The smallest positive subnormal preserves its single low bit.
-    /// See [`compact_storage_preserves_absence_and_finite_boundary_bits`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/state/finite_optional.rs).
+    /// See [`compact_storage_preserves_absence_and_finite_boundary_bits`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/state/finite_optional.rs).
     pub(super) const fn get(self) -> Option<f32> {
         if self.bits == Self::NONE.bits {
             None
@@ -65,7 +65,7 @@ impl PartialEq for FiniteOptional {
     /// Returns the same equality as `Option<f32>` with `other`, including equal signed zeros.
     ///
     /// Signed zeros compare equal, just as they do inside an option.
-    /// See [`representative_patterns_match_optional_float_semantics`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/state/finite_optional.rs).
+    /// See [`representative_patterns_match_optional_float_semantics`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/state/finite_optional.rs).
     fn eq(
         &self,
         other: &Self,
@@ -82,7 +82,7 @@ impl fmt::Debug for FiniteOptional {
     /// Returns any failure writing the optional number.
     ///
     /// A missing value formats as None and a short sink returns an error.
-    /// See [`statistics_and_debug_preserve_absence_and_negative_zero`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/state/finite_optional.rs).
+    /// See [`statistics_and_debug_preserve_absence_and_negative_zero`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/state/finite_optional.rs).
     fn fmt(
         &self,
         f: &mut fmt::Formatter<'_>,

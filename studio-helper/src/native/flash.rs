@@ -32,7 +32,7 @@ use crate::flash_output::{Command, complete};
 /// capacity. This pure gate does not verify native leases, repeat device inspection or dispatch any command.
 ///
 /// A 4 MiB estimate fits while a single excess byte fails. See
-/// [`admission_binds_complete_project_session_options_and_inspection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash.rs).
+/// [`admission_binds_complete_project_session_options_and_inspection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/flash.rs).
 pub(super) fn admit(
     request: &FlashRequest,
     session: &SessionId,
@@ -86,7 +86,7 @@ pub(super) fn admit(
 /// Return a read, cancellation, capacity or identity failure before subsequent dispatch.
 ///
 /// An ambiguous selection cannot refresh an earlier complete inspection. See
-/// [`admission_binds_complete_project_session_options_and_inspection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash.rs).
+/// [`admission_binds_complete_project_session_options_and_inspection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/flash.rs).
 fn fresh(
     process: &mut ProcessContext,
     repo: &Path,
@@ -118,7 +118,7 @@ fn fresh(
 /// Return the cancellation cause and leave dispatch disabled when cancellation is observed.
 ///
 /// An uncancelled attempt still needs a native lease. See
-/// [`admission_binds_complete_project_session_options_and_inspection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash.rs).
+/// [`admission_binds_complete_project_session_options_and_inspection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/flash.rs).
 fn cancellation(process: &mut ProcessContext) -> Result<(), String> {
     if cancelled() {
         process.record_cancellation();
@@ -154,7 +154,7 @@ pub(super) struct Operation<'request> {
 /// Return both signed interpretation and original bits of a child exit `code`.
 ///
 /// A negative exit retains all four original bytes. See
-/// [`fixed_commands_and_signed_exit_are_lossless`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash.rs).
+/// [`fixed_commands_and_signed_exit_are_lossless`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/flash.rs).
 const fn raw_exit(code: i32) -> RawExit {
     RawExit {
         windows_u32: code.cast_unsigned(),
@@ -166,7 +166,7 @@ const fn raw_exit(code: i32) -> RawExit {
 /// The caller checks the selector and retains both artifact and converter leases until closure.
 ///
 /// A selector containing a space is kept in one argument. See
-/// [`fixed_commands_and_signed_exit_are_lossless`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash.rs).
+/// [`fixed_commands_and_signed_exit_are_lossless`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/flash.rs).
 fn arguments<'input>(
     command: Command,
     elf: &'input str,
@@ -192,7 +192,7 @@ impl Operation<'_> {
     /// or rejected transition. Previous transitions remain published.
     ///
     /// An absent native lease stops work before the first stage transition. See
-    /// [`admission_binds_complete_project_session_options_and_inspection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash.rs).
+    /// [`admission_binds_complete_project_session_options_and_inspection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/flash.rs).
     fn preflight(
         &self,
         process: &mut ProcessContext,
@@ -226,7 +226,7 @@ impl Operation<'_> {
 /// Errors after load may leave device flash partially/fully changed; no retry or resume occurs automatically.
 ///
 /// A valid request without a retained native lease produces no child exit or log. See
-/// [`admission_binds_complete_project_session_options_and_inspection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/flash.rs).
+/// [`admission_binds_complete_project_session_options_and_inspection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/flash.rs).
 pub(super) fn run(
     process: &mut ProcessContext,
     operation: &Operation<'_>,

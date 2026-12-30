@@ -893,7 +893,7 @@ impl Default for Decoder {
     /// Returns reusable decoder storage without any admitted capture.
     ///
     /// Fresh storage reports its size without exposing scratch fields.
-    /// See [`scratch_debug_omits_payloads`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+    /// See [`scratch_debug_omits_payloads`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
     #[inline]
     fn default() -> Self { Self::new() }
 }
@@ -1296,7 +1296,7 @@ impl<'capture> Iterator for Records<'capture> {
     /// entire immutable stream first, so no partial parse is exposed as evidence.
     ///
     /// The iterator yields both duplicated service records for rejection.
-    /// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+    /// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         if self.bytes.is_empty() {
@@ -1331,7 +1331,7 @@ impl Writer<'_> {
     /// or partially applying this individual write.
     ///
     /// The 31-byte buffer rejects a 32nd byte without advancing.
-    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
     ///
     /// # Errors
     ///
@@ -1357,7 +1357,7 @@ impl Writer<'_> {
     /// Appends raw octet `value` to `self`; returns unit or the bounded-write error without this byte.
     ///
     /// The record tag occupies exactly one octet with value four.
-    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
     ///
     /// # Errors
     ///
@@ -1372,7 +1372,7 @@ impl Writer<'_> {
     /// Appends `value` as canonical 0/1 to `self`; returns unit or the bounded-write error.
     ///
     /// The optional octet uses one for present and zero for absent.
-    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
     ///
     /// # Errors
     ///
@@ -1387,7 +1387,7 @@ impl Writer<'_> {
     /// Appends `value` as two little-endian bytes to `self`; returns unit or a bounded-write error.
     ///
     /// The 28-byte record body has length bytes 28 and zero.
-    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
     ///
     /// # Errors
     ///
@@ -1402,7 +1402,7 @@ impl Writer<'_> {
     /// Appends `value` as four little-endian bytes to `self`; returns unit or a bounded-write error.
     ///
     /// The low byte of `0x1234_5678` is stored first.
-    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
     ///
     /// # Errors
     ///
@@ -1417,7 +1417,7 @@ impl Writer<'_> {
     /// Appends `value` as eight little-endian bytes to `self`; returns unit or a bounded-write error.
     ///
     /// The eight distinct timestamp bytes decode in little-endian order.
-    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
     ///
     /// # Errors
     ///
@@ -1433,7 +1433,7 @@ impl Writer<'_> {
     /// Failure after presence may leave an incomplete optional field.
     ///
     /// The present octet 0xAB and absent octet remain distinct.
-    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
     ///
     /// # Errors
     ///
@@ -1453,7 +1453,7 @@ impl Writer<'_> {
     /// write error that may leave the presence byte without its value.
     ///
     /// The present word `0x1234_5678` survives alongside an absent word.
-    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
     ///
     /// # Errors
     ///
@@ -1473,7 +1473,7 @@ impl Writer<'_> {
     /// write error that may leave the presence byte without its value.
     ///
     /// The timestamp survives byte for byte and absence carries no timestamp.
-    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
     ///
     /// # Errors
     ///
@@ -1493,7 +1493,7 @@ impl Writer<'_> {
     /// fail before writing; bounded-write errors can leave only the width prefix.
     ///
     /// The two-byte service UUID survives full inspection admission.
-    /// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+    /// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
     ///
     /// # Errors
     ///
@@ -1519,7 +1519,7 @@ impl Writer<'_> {
     /// untrusted partial record. Global 8192-byte bounds make the u16 length cast exact.
     ///
     /// Tag four has an exact 28-byte test body and a three-byte envelope.
-    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
     ///
     /// # Errors
     ///
@@ -1555,7 +1555,7 @@ impl<'capture> Reader<'capture> {
     /// when insufficient bytes remain. Zero consumes nothing and returns an empty slice.
     ///
     /// One requested byte past the record end returns a truncation error.
-    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
     ///
     /// # Errors
     ///
@@ -1573,7 +1573,7 @@ impl<'capture> Reader<'capture> {
     /// Returns and consumes one octet from `self`, or Truncated without advancing.
     ///
     /// The record tag occupies exactly one octet with value four.
-    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
     ///
     /// # Errors
     ///
@@ -1590,7 +1590,7 @@ impl<'capture> Reader<'capture> {
     /// consumed then rejected as `InvalidData`. Missing byte returns Truncated.
     ///
     /// The optional octet uses one for present and zero for absent.
-    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
     ///
     /// # Errors
     ///
@@ -1606,7 +1606,7 @@ impl<'capture> Reader<'capture> {
     /// Returns and consumes a little-endian u16 from `self`, or Truncated without advancing.
     ///
     /// The 28-byte record body has length bytes 28 and zero.
-    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
     ///
     /// # Errors
     ///
@@ -1622,7 +1622,7 @@ impl<'capture> Reader<'capture> {
     /// Returns and consumes a little-endian u32 from `self`, or Truncated without advancing.
     ///
     /// The low byte of `0x1234_5678` is stored first.
-    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
     ///
     /// # Errors
     ///
@@ -1638,7 +1638,7 @@ impl<'capture> Reader<'capture> {
     /// Returns and consumes a little-endian u64 from `self`, or Truncated without advancing.
     ///
     /// The eight distinct timestamp bytes decode in little-endian order.
-    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
     ///
     /// # Errors
     ///
@@ -1655,7 +1655,7 @@ impl<'capture> Reader<'capture> {
     /// `None`. Errors can consume presence while leaving a missing/invalid value untrusted.
     ///
     /// The present octet 0xAB and absent octet remain distinct.
-    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
     ///
     /// # Errors
     ///
@@ -1668,7 +1668,7 @@ impl<'capture> Reader<'capture> {
     /// presence/truncation errors can leave the reader after the presence byte.
     ///
     /// The present word `0x1234_5678` survives alongside an absent word.
-    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
     ///
     /// # Errors
     ///
@@ -1681,7 +1681,7 @@ impl<'capture> Reader<'capture> {
     /// presence/truncation errors can leave the reader after the presence byte.
     ///
     /// The timestamp survives byte for byte and absence carries no timestamp.
-    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+    /// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
     ///
     /// # Errors
     ///
@@ -1694,7 +1694,7 @@ impl<'capture> Reader<'capture> {
     /// 2/4/16 or truncated bytes. Width/body prefixes may already be consumed on error.
     ///
     /// The two-byte service UUID survives full inspection admission.
-    /// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+    /// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
     ///
     /// # Errors
     ///
@@ -1707,7 +1707,7 @@ impl<'capture> Reader<'capture> {
     /// Only 2/4/16-byte bodies are returned, with no owned UUID array or normalization.
     ///
     /// A three-byte UUID fails both declaration projections.
-    /// See [`borrowed_gatt_fields_match_full_parser_and_share_envelope_errors`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+    /// See [`borrowed_gatt_fields_match_full_parser_and_share_envelope_errors`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
     ///
     /// # Errors
     ///
@@ -1727,15 +1727,15 @@ impl<'capture> Reader<'capture> {
 /// from an explicit stable schema mapping; generated functions carry their own contracts.
 ///
 /// The fault phase maps to seven and eight is rejected.
-/// See [`stable_capture_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// See [`stable_capture_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 macro_rules! codes {
     ($encode:ident,$decode:ident,$typ:ty,{$($variant:path=>$code:literal),+$(,)?})=>{
         #[doc = concat!("Returns the stable capture octet for `value` of type `", stringify!($typ), "`; mapping is exhaustive and performs no mutation.")]
-        #[doc = "\n\nSee the last assigned code and its next invalid value in [`stable_capture_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs)."]
+        #[doc = "\n\nSee the last assigned code and its next invalid value in [`stable_capture_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs)."]
         const fn $encode(value:$typ)->u8{match value{$($variant=>$code),+}}
         #[doc = concat!("Returns `", stringify!($typ), "` decoded from stable capture octet `value`; unknown codes return `CaptureError::InvalidData` without a fallback variant.")]
         #[doc = "\n\n# Errors\n\nRejects any unassigned capture code."]
-        #[doc = "\n\nSee the last assigned code and its next invalid value in [`stable_capture_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs)."]
+        #[doc = "\n\nSee the last assigned code and its next invalid value in [`stable_capture_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs)."]
         const fn $decode(value:u8)->Result<$typ,CaptureError>{match value{$($code=>Ok($variant)),+,_=>Err(CaptureError::InvalidData)}}
     }
 }
@@ -1749,7 +1749,7 @@ codes!(result_code,read_result,ReadResult,{ReadResult::Ok=>0,ReadResult::Protect
 /// No-reason/local reasons use code zero. Bounded-write errors may leave the tag prefix.
 ///
 /// ATT error five carries its raw octet while an absent reason carries zero.
-/// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 ///
 /// # Errors
 ///
@@ -1791,7 +1791,7 @@ fn write_reason(
 /// Truncated after any consumed prefix. Raw-code categories preserve all octet values.
 ///
 /// ATT error five carries its raw octet while an absent reason carries zero.
-/// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 ///
 /// # Errors
 ///
@@ -1832,7 +1832,7 @@ fn read_reason(reader: &mut Reader<'_>) -> Result<Option<FailureReason>, Capture
 /// Presence/first handle may remain on failure; handle ordering is not validated here.
 ///
 /// The handle range from one through twenty is present in wire order.
-/// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 ///
 /// # Errors
 ///
@@ -1852,7 +1852,7 @@ fn write_pair(
 /// Invalid presence/truncated members return errors after any consumed prefix.
 ///
 /// The handle range from one through twenty is present in wire order.
-/// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// See [`bounded_record_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 ///
 /// # Errors
 ///
@@ -1870,7 +1870,7 @@ fn read_pair(reader: &mut Reader<'_>) -> Result<Option<(u16, u16)>, CaptureError
 /// bounded-write errors can leave a partial packet field.
 ///
 /// The empty connectable advertisement retains its observation at 10 ms.
-/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 ///
 /// # Errors
 ///
@@ -1901,7 +1901,7 @@ fn write_packet(
 /// untruncated bytes. Errors may partially modify both reader position and destination.
 ///
 /// The empty connectable advertisement retains its observation at 10 ms.
-/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 ///
 /// # Errors
 ///
@@ -1940,7 +1940,7 @@ fn read_packet(
 
 /// Returns optional signed dBm RSSI from `reader`, accepting -127..=20 and preserving absence.
 ///
-/// For all 256 octets and missing values see [`signed_measurement_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// For all 256 octets and missing values see [`signed_measurement_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 /// Out-of-range values return `InvalidData` after consumption; prefix errors propagate.
 ///
 /// # Errors
@@ -1959,7 +1959,7 @@ fn read_rssi(reader: &mut Reader<'_>) -> Result<Option<i8>, CaptureError> {
 /// are validated against capture time by full decode, not by this serializer.
 ///
 /// Fresh scan diagnostics carry zero failures and no batch context.
-/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 ///
 /// # Errors
 ///
@@ -1994,7 +1994,7 @@ fn write_scan(
 /// against capture time later, not against selected-peer first-seen time.
 ///
 /// Fresh scan diagnostics carry zero failures and no batch context.
-/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 ///
 /// # Errors
 ///
@@ -2034,7 +2034,7 @@ fn read_scan(
 /// Full semantic checks follow encode by decode; any error leaves output untrusted.
 ///
 /// A stock capture retains the first latched fault on readback.
-/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 ///
 /// # Errors
 ///
@@ -2088,7 +2088,7 @@ fn write_metadata(
 /// Returns unit after appending `inspection` link data and `probe` failure and scan fields to `writer`.
 ///
 /// The selected peer has a started but unfinished inspection at 11 ms.
-/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 ///
 /// # Errors
 ///
@@ -2144,7 +2144,7 @@ fn write_inspection(
 
 /// Returns unit after appending `probe` fault, boot and identity fields and the `device` cached name to `writer`.
 ///
-/// A singleton mask must round-trip with the same first fault in [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// A singleton mask must round-trip with the same first fault in [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 ///
 /// # Errors
 ///
@@ -2199,7 +2199,7 @@ fn write_observations(
 /// progress; complete temporal/relationship validation occurs before any view is returned.
 ///
 /// A stock capture retains the first latched fault on readback.
-/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 ///
 /// # Errors
 ///
@@ -2258,7 +2258,7 @@ fn read_metadata(
 /// declarations.
 ///
 /// The selected peer has a started but unfinished inspection at 11 ms.
-/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 ///
 /// # Errors
 ///
@@ -2326,7 +2326,7 @@ fn read_inspection(
 /// Clears stale extensions in `metadata` and returns unit after consuming the fields for `version` from `reader`.
 ///
 /// A version-five inspection accepts each singleton fault mask with its matching code.
-/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 ///
 /// # Errors
 ///
@@ -2416,7 +2416,7 @@ fn read_extensions(
 /// Truncation can consume the header; body semantics and trailing bytes remain caller checks.
 ///
 /// An incomplete service envelope fails before projecting its UUID.
-/// See [`borrowed_gatt_fields_match_full_parser_and_share_envelope_errors`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// See [`borrowed_gatt_fields_match_full_parser_and_share_envelope_errors`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 ///
 /// # Errors
 ///
@@ -2439,7 +2439,7 @@ fn record_body<'capture>(reader: &mut Reader<'capture>) -> Result<(u8, Reader<'c
 /// ownership and ordering require the subsequent full-stream checks.
 ///
 /// A trailing byte in a service body fails both projections.
-/// See [`borrowed_gatt_fields_match_full_parser_and_share_envelope_errors`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// See [`borrowed_gatt_fields_match_full_parser_and_share_envelope_errors`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 ///
 /// # Errors
 ///
@@ -2514,7 +2514,7 @@ fn read_record<'capture>(reader: &mut Reader<'capture>) -> Result<Record<'captur
 /// before accepting this prefix; raw encoding alone does not establish metadata consistency.
 ///
 /// A version-five inspection accepts each singleton fault mask with its matching code.
-/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 ///
 /// # Errors
 ///
@@ -2580,7 +2580,7 @@ fn encode_bytes(
 // Share the serializer across writing, sizing and reservation even under the
 // utility binary's aggressive inlining policy; preserve one bounded call frame.
 /// A version-five inspection accepts each singleton fault mask with its matching code.
-/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 ///
 /// # Errors
 ///
@@ -2788,7 +2788,7 @@ impl<'capture> Iterator for Bodies<'capture> {
     /// Body semantics are established by `decode_into`'s preceding complete `read_record` pass.
     ///
     /// A truncated envelope ends the scan after a single framing error.
-    /// See [`borrowed_gatt_fields_match_full_parser_and_share_envelope_errors`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+    /// See [`borrowed_gatt_fields_match_full_parser_and_share_envelope_errors`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
     fn next(&mut self) -> Option<Self::Item> {
         while !self.reader.bytes.is_empty() {
             match record_body(&mut self.reader) {
@@ -2807,7 +2807,7 @@ impl<'capture> Iterator for Bodies<'capture> {
 /// Returns checked borrowed envelopes of `tag` from primitive-admitted `view`; no allocation.
 ///
 /// A second identical service fails the scan for overlapping ranges.
-/// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 const fn bodies<'capture>(
     view: &CaptureView<'capture>,
     tag: u8,
@@ -2842,7 +2842,7 @@ struct CharacteristicRef<'capture> {
     uuid: &'capture [u8],
 }
 
-/// A short declaration fails as in [`borrowed_gatt_fields_match_full_parser_and_share_envelope_errors`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// A short declaration fails as in [`borrowed_gatt_fields_match_full_parser_and_share_envelope_errors`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 ///
 /// Reads service `body` through shared primitive readers; requires exact consumption.
 /// Returns borrowed fields or the same truncation, width or trailing-byte error.
@@ -2862,7 +2862,7 @@ fn service_ref(mut body: Reader<'_>) -> Result<ServiceRef<'_>, CaptureError> {
     Ok(row)
 }
 
-/// A truncated declaration fails as in [`borrowed_gatt_fields_match_full_parser_and_share_envelope_errors`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// A truncated declaration fails as in [`borrowed_gatt_fields_match_full_parser_and_share_envelope_errors`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 ///
 /// Reads characteristic `body` through shared primitive readers; requires exact consumption.
 /// Returns borrowed fields or the same truncation, width or trailing-byte error.
@@ -2888,7 +2888,7 @@ fn characteristic_ref(mut body: Reader<'_>) -> Result<CharacteristicRef<'_>, Cap
 /// Returns None when absent; checked envelope/body errors propagate without mutation.
 ///
 /// A declaration pointing to missing service 99 is rejected.
-/// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 ///
 /// # Errors
 ///
@@ -2910,7 +2910,7 @@ fn find_service<'capture>(
 /// Returns None when absent; checked envelope/body errors propagate without mutation.
 ///
 /// The read on handle three must resolve to the original characteristic.
-/// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 ///
 /// # Errors
 ///
@@ -2927,7 +2927,7 @@ fn find_characteristic<'capture>(
     }
     Ok(None)
 }
-/// Duplicate handles or missing parents fail in [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// Duplicate handles or missing parents fail in [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 ///
 /// Returns unit if bounded, fully parsed `view` has coherent metadata and GATT relationships.
 ///
@@ -2949,7 +2949,7 @@ fn relationships(view: &CaptureView<'_>) -> Result<(), CaptureError> {
 /// Returns unit if vendor reads in `view` match the unique service and its readable declarations.
 ///
 /// An ordinary DIS inspection requires no vendor observations.
-/// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 ///
 /// # Errors
 ///
@@ -3012,7 +3012,7 @@ fn vendor_relationships(view: &CaptureView<'_>) -> Result<(), CaptureError> {
 /// Returns unit for ordered GATT ranges, valid ownership and monotonic collection progress in `view`.
 ///
 /// Two reads of handle three fail the uniqueness check.
-/// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 ///
 /// # Errors
 ///
@@ -3096,7 +3096,7 @@ fn record_relationships(view: &CaptureView<'_>) -> Result<(), CaptureError> {
 /// descriptors.
 ///
 /// A descriptor on handle five crosses the declaration at four.
-/// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 ///
 /// # Errors
 ///
@@ -3129,7 +3129,7 @@ fn descriptor_valid(
 /// Returns whether `value` matches a readable characteristic in `view` and none of the `prior` reads used its handle.
 ///
 /// The first manufacturer name is admitted but a second on the same handle fails.
-/// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 ///
 /// # Errors
 ///
@@ -3162,7 +3162,7 @@ fn value_valid(
 /// Returns unit when `collection_rows` and `terminal_rows` match the counts declared by `view`.
 ///
 /// An inspection without collection data admits zero collection rows and no terminal.
-/// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 ///
 /// # Errors
 ///
@@ -3189,7 +3189,7 @@ fn check_collection_counts(
 /// Returns unit if `view` carries no inspection or cleanup evidence without a corresponding request.
 ///
 /// Selecting the peer permits its inspection records.
-/// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 ///
 /// # Errors
 ///
@@ -3225,7 +3225,7 @@ fn inspection_state(view: &CaptureView<'_>) -> Result<(), CaptureError> {
 /// legacy termination claims or qualify raw link timing as a valid controller configuration.
 ///
 /// The observed report at 10 ms precedes the 11 ms inspection and 12 ms snapshot.
-/// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 ///
 /// # Errors
 ///
@@ -3376,7 +3376,7 @@ pub fn check_header(
 // Reuse the complete validator across UI and journal call sites without duplicating
 // its record traversal under the utility binary's aggressive inlining policy.
 /// A version-five inspection accepts each singleton fault mask with its matching code.
-/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+/// See [`first_fault_wire_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
 ///
 /// # Errors
 ///
@@ -3533,7 +3533,7 @@ impl fmt::Debug for Decoder {
     /// Report scratch capacity without exposing metadata left by a failed decode.
     ///
     /// A summary must expose only storage size or unread length.
-    /// See [`scratch_debug_omits_payloads`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+    /// See [`scratch_debug_omits_payloads`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
     ///
     /// # Errors
     ///
@@ -3553,7 +3553,7 @@ impl fmt::Debug for Records<'_> {
     /// Report the unread byte count, never captured values or identifiers.
     ///
     /// A summary must expose only storage size or unread length.
-    /// See [`scratch_debug_omits_payloads`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+    /// See [`scratch_debug_omits_payloads`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
     ///
     /// # Errors
     ///
@@ -3648,7 +3648,7 @@ mod borrowed_lookup_tests {
     /// Returns a synthetic inspection started at 11 ms with one DIS service and a readable characteristic.
     ///
     /// The selected peer starts inspection at 11 ms.
-    /// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+    /// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
     ///
     /// # Errors
     ///
@@ -3701,7 +3701,7 @@ mod borrowed_lookup_tests {
     /// Returns semantic/format errors without relying on the live model to reject invalid rows first.
     ///
     /// Duplicate services fail even when the checksums are valid.
-    /// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+    /// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
     ///
     /// # Errors
     ///
@@ -3726,7 +3726,7 @@ mod borrowed_lookup_tests {
     /// Returns the admission result after applying `edit` to a fresh inspection.
     ///
     /// Changing the parent to service 99 triggers a relationship failure.
-    /// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/archive.rs).
+    /// See [`borrowed_relationship_scans_keep_nonlocal_rejections`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive.rs).
     ///
     /// # Errors
     ///

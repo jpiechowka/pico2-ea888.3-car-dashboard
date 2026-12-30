@@ -112,7 +112,7 @@ impl SensorId {
     /// Each sensor selects a distinct array position without runtime index arithmetic.
     ///
     /// After each lane receives its index, the lambda lane reads back seven.
-    /// See [`canonical_lanes_round_trip`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/samples.rs).
+    /// See [`canonical_lanes_round_trip`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/samples.rs).
     pub(crate) const fn lane<T>(
         self,
         values: &[T; 8],
@@ -133,7 +133,7 @@ impl SensorId {
     /// Its position is the same as for [`Self::lane`].
     ///
     /// Writing to the oil lane leaves the coolant lane available for its own index.
-    /// See [`canonical_lanes_round_trip`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/samples.rs).
+    /// See [`canonical_lanes_round_trip`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/samples.rs).
     pub(crate) const fn lane_mut<T>(
         self,
         values: &mut [T; 8],

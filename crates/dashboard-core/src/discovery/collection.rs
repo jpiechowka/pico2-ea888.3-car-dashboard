@@ -546,7 +546,7 @@ impl Evidence {
     /// Only Storage uses this constructor; public Evidence construction always includes all 28 rows.
     ///
     /// An inactive slot exposes no resident rows. See
-    /// [`inactive_backing_initializes_rows_only_on_start`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/collection.rs).
+    /// [`inactive_backing_initializes_rows_only_on_start`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/collection.rs).
     const fn vacant() -> Self {
         Self {
             summary: Summary::new(0),
@@ -560,7 +560,7 @@ impl Evidence {
     /// Storage hides this private state before calling; no public borrow can observe missing rows.
     ///
     /// Clearing the first collection removes all initialized rows. See
-    /// [`inactive_backing_initializes_rows_only_on_start`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/collection.rs).
+    /// [`inactive_backing_initializes_rows_only_on_start`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/collection.rs).
     #[inline(never)]
     fn clear(&mut self) {
         self.summary = Summary::new(0);
@@ -575,7 +575,7 @@ impl Evidence {
     /// Returns false if the resident rows cannot hold the full manifest.
     ///
     /// Each activation initializes all 28 entries without timestamps. See
-    /// [`inactive_backing_initializes_rows_only_on_start`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/collection.rs).
+    /// [`inactive_backing_initializes_rows_only_on_start`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/collection.rs).
     #[inline(never)]
     fn reset(
         &mut self,
@@ -811,7 +811,7 @@ impl Evidence {
     /// Later entries require a default session and a complete previous reply.
     ///
     /// A two-byte session prefix cannot authorize the next read. See
-    /// [`row_publication_is_ordered_and_preserves_incomplete_evidence`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/collection.rs).
+    /// [`row_publication_is_ordered_and_preserves_incomplete_evidence`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/collection.rs).
     #[inline]
     fn current(
         &self,
@@ -837,7 +837,7 @@ impl Evidence {
     /// Returns false without mutation on ordering, bounds or timestamp errors.
     ///
     /// A second submission leaves a partially retained row unchanged. See
-    /// [`invalid_row_metadata_keeps_the_complete_resident_row`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/collection.rs).
+    /// [`invalid_row_metadata_keeps_the_complete_resident_row`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/collection.rs).
     #[inline]
     fn publish(
         &mut self,
@@ -900,7 +900,7 @@ impl Evidence {
     /// Returns false without publishing any bytes if bounds or classification fail.
     ///
     /// A wrong DID suffix cannot replace the two-byte prefix. See
-    /// [`invalid_completing_chunk_keeps_full_prior_row_and_summary`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/collection.rs).
+    /// [`invalid_completing_chunk_keeps_full_prior_row_and_summary`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/collection.rs).
     #[inline]
     fn append(
         &mut self,
@@ -971,7 +971,7 @@ impl Summary {
     /// Returns empty metadata at boot-relative `at_ms`; no timestamps imply transport submission.
     ///
     /// Starting at zero retains that exact boot time. See
-    /// [`inactive_backing_initializes_rows_only_on_start`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/collection.rs).
+    /// [`inactive_backing_initializes_rows_only_on_start`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/collection.rs).
     pub(super) const fn new(at_ms: u64) -> Self {
         Self {
             started_at_ms: at_ms,
@@ -1024,7 +1024,7 @@ impl Summary {
     /// Shared by stored-summary admission and End; returns false without changing evidence.
     ///
     /// Ending before cleanup finishes cannot publish the end time. See
-    /// [`invalid_end_keeps_summary_and_terminal_prefix_atomic`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/collection.rs).
+    /// [`invalid_end_keeps_summary_and_terminal_prefix_atomic`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/collection.rs).
     fn valid_state(
         &self,
         captured_at_ms: u64,
@@ -1330,7 +1330,7 @@ impl<'evidence> RowRef<'evidence> {
     /// changing metadata; the caller commits the row and summary timestamp only after true.
     ///
     /// An attempt at 2 ms is valid at 2 ms but premature at 1 ms. See
-    /// [`prospective_row_time_does_not_require_a_summary_copy`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/collection.rs).
+    /// [`prospective_row_time_does_not_require_a_summary_copy`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/collection.rs).
     fn valid_at(
         &self,
         summary: &Summary,

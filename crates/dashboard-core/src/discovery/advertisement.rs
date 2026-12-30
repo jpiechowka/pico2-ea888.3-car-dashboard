@@ -342,7 +342,7 @@ impl<'packet> Iterator for AdFields<'packet> {
     /// A malformed length returns `Some(Err(()))` once, then permanently exhausts the iterator.
     ///
     /// A type-only field before an invalid suffix remains accessible in
-    /// [`fields_stop_after_padding_or_one_error`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/advertisement.rs).
+    /// [`fields_stop_after_padding_or_one_error`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/advertisement.rs).
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         let (&length, tail) = self.remaining.split_first()?;
@@ -402,7 +402,7 @@ impl Debug for AdFields<'_> {
     /// Returns any error writing this summary to `f`.
     ///
     /// Three remaining bytes yield only a count in
-    /// [`fields_stop_after_padding_or_one_error`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/advertisement.rs).
+    /// [`fields_stop_after_padding_or_one_error`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/advertisement.rs).
     #[inline]
     fn fmt(
         &self,

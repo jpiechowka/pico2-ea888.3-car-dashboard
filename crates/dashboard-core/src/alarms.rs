@@ -739,7 +739,7 @@ impl Default for State {
     /// Returns unseen, invalid and inactive state with no remembered episode.
     ///
     /// A fresh state has zero flags and no consumed timestamp.
-    /// See [`constant_state_and_disabled_engine_match_original_default_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/alarms.rs).
+    /// See [`constant_state_and_disabled_engine_match_original_default_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/alarms.rs).
     fn default() -> Self { Self::EMPTY }
 }
 /// A sample identity has been consumed, including rejected-context samples.
@@ -849,7 +849,7 @@ impl State {
     /// latch clear may qualify after raw freshness was lost.
     ///
     /// A missing receipt cannot start dwell or replace an earlier deadline.
-    /// See [`missing_receipt_cannot_start_dwell`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/alarms.rs).
+    /// See [`missing_receipt_cannot_start_dwell`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/alarms.rs).
     fn advance(
         &mut self,
         rule: Rule,
@@ -1231,7 +1231,7 @@ fn evaluate_channels<'state>(
 /// revalidates every entry using the external rule admission path.
 ///
 /// The oil fixture uses 1000 ms on and 500 ms off.
-/// See [`synthetic_bank_is_valid_in_channel_order`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/alarms.rs).
+/// See [`synthetic_bank_is_valid_in_channel_order`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/alarms.rs).
 const fn synthetic(
     sensor: SensorId,
     limit: Limit,

@@ -31,7 +31,7 @@ pub const JOURNAL_BYTES: usize = SLOT_BYTES.strict_mul(usize::from(SLOT_COUNT));
 /// Run journal operations on the same immutable all-erased image without device access.
 ///
 /// An empty slot has no committed generation. See
-/// [`journal_image_matches_ram_and_never_mutates`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_recovery_ui.rs).
+/// [`journal_image_matches_ram_and_never_mutates`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_recovery_ui.rs).
 macro_rules! journal_example {
     ($example:literal) => {
         concat!(
@@ -273,7 +273,7 @@ impl<'backup> From<&'backup [u8; JOURNAL_BYTES]> for JournalImage<'backup> {
     /// Return a view borrowing the already size-checked `bytes` without allocating.
     ///
     /// All four blank slots can be inspected with the same borrowed reference.
-    /// See [`journal_image_matches_ram_and_never_mutates`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_recovery_ui.rs).
+    /// See [`journal_image_matches_ram_and_never_mutates`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_recovery_ui.rs).
     #[inline]
     fn from(bytes: &'backup [u8; JOURNAL_BYTES]) -> Self { Self { bytes } }
 }
@@ -281,7 +281,7 @@ impl fmt::Debug for JournalImage<'_> {
     /// Return the result of reporting only the backup length to `f`.
     ///
     /// No payload bytes appear in
-    /// [`image_bounds_and_redaction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_recovery_ui.rs).
+    /// [`image_bounds_and_redaction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_recovery_ui.rs).
     ///
     /// # Errors
     ///
@@ -303,7 +303,7 @@ impl Storage for JournalImage<'_> {
     /// Read `bytes` from physical byte `offset` and return unit on the first poll.
     ///
     /// Unaligned starts and empty reads are valid inside the reservation if the
-    /// request stays on one page. [`image_bounds_and_redaction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_recovery_ui.rs)
+    /// request stays on one page. [`image_bounds_and_redaction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_recovery_ui.rs)
     /// checks the last valid byte and an unaligned three-byte prefix.
     ///
     /// # Errors
@@ -341,7 +341,7 @@ impl Storage for JournalImage<'_> {
     /// # Errors
     ///
     /// Always returns [`ImageError::ReadOnly`], even outside the image.
-    /// See [`journal_image_matches_ram_and_never_mutates`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_recovery_ui.rs).
+    /// See [`journal_image_matches_ram_and_never_mutates`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_recovery_ui.rs).
     #[inline]
     fn erase_sector(
         &mut self,
@@ -358,7 +358,7 @@ impl Storage for JournalImage<'_> {
     /// # Errors
     ///
     /// Always returns [`ImageError::ReadOnly`]. The rejection exposes only
-    /// the attempted range as in [`journal_image_matches_ram_and_never_mutates`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_recovery_ui.rs).
+    /// the attempted range as in [`journal_image_matches_ram_and_never_mutates`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_recovery_ui.rs).
     #[inline]
     fn program_page(
         &mut self,
@@ -550,7 +550,7 @@ const COMMIT_OFFSET: usize = COPY_BYTES - PAGE_BYTES;
 /// Uses polynomial 0xEDB88320; callers supply initialization and final XOR.
 ///
 /// The standard nine-digit check string produces the published checksum.
-/// See [`crc_matches_published_iso_hdlc_check_and_empty_vector`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_store.rs).
+/// See [`crc_matches_published_iso_hdlc_check_and_empty_vector`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_store.rs).
 fn crc_update(
     mut crc: u32,
     bytes: &[u8],
@@ -582,12 +582,12 @@ pub fn crc32(bytes: &[u8]) -> u32 { !crc_update(u32::MAX, bytes) }
 /// Returns the envelope checksum of `bytes`, excluding its checksum field at bytes 32..36.
 ///
 /// The header and final page for abc match independent CRCs.
-/// See [`canonical_envelopes_match_independent_python_zlib_fixture`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_store.rs).
+/// See [`canonical_envelopes_match_independent_python_zlib_fixture`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_store.rs).
 fn page_crc(bytes: &[u8; PAGE_BYTES]) -> u32 { !crc_update(crc_update(u32::MAX, &bytes[..32]), &bytes[36..]) }
 
 /// Return the `WIDTH` wire bytes starting at `offset` within one journal `page`.
 ///
-/// [`metadata_and_commit_are_bound_to_slot_copy_generation_length_and_payload`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_store.rs)
+/// [`metadata_and_commit_are_bound_to_slot_copy_generation_length_and_payload`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_store.rs)
 /// checks both the generation field and its commit counterpart.
 ///
 /// # Errors
@@ -605,7 +605,7 @@ fn field<const WIDTH: usize>(
 
 /// Returns the physical flash address of a complete page at byte `offset` in `slot` and `copy`.
 ///
-/// [`four_slots_keep_independent_payloads_across_alternating_commits`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_store.rs)
+/// [`four_slots_keep_independent_payloads_across_alternating_commits`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_store.rs)
 /// checks that writing one copy never targets another logical slot.
 ///
 /// # Errors
@@ -635,7 +635,7 @@ fn page_address<E>(
 /// Writes canonical envelope for `capture` into `page`, filling reserved bytes with
 /// 0xFF, and returns its CRC. Does not validate supplied metadata or access flash.
 ///
-/// [`canonical_envelopes_match_independent_python_zlib_fixture`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_store.rs)
+/// [`canonical_envelopes_match_independent_python_zlib_fixture`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_store.rs)
 /// checks the fixed envelope for an ASCII abc payload.
 ///
 /// # Errors
@@ -667,7 +667,7 @@ fn header<E>(
 /// the separate whole-copy empty check and classify corrupt here.
 ///
 /// An unknown journal version blocks replacement even with a readable sibling.
-/// See [`unknown_schema_is_reported_and_never_overwritten_even_with_valid_other_copy`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_store.rs).
+/// See [`unknown_schema_is_reported_and_never_overwritten_even_with_valid_other_copy`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_store.rs).
 ///
 /// # Errors
 /// Returns an unsupported version for recognized foreign headers, otherwise
@@ -711,7 +711,7 @@ fn parse_header(
 /// filling reserved bytes with 0xFF and inserting the commit CRC. Returns unit; no flash I/O.
 ///
 /// The final page binds the abc payload to generation one.
-/// See [`canonical_envelopes_match_independent_python_zlib_fixture`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_store.rs).
+/// See [`canonical_envelopes_match_independent_python_zlib_fixture`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_store.rs).
 fn commit(
     page: &mut [u8; PAGE_BYTES],
     capture: StoredCapture,
@@ -734,7 +734,7 @@ fn commit(
 /// including version, reserved bytes and commit-page CRC.
 ///
 /// A damaged commit discards the newest copy without losing the previous generation.
-/// See [`corrupted_newest_header_payload_or_commit_falls_back_to_previous`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_store.rs).
+/// See [`corrupted_newest_header_payload_or_commit_falls_back_to_previous`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_store.rs).
 fn valid_commit(
     page: &[u8; PAGE_BYTES],
     capture: StoredCapture,
@@ -758,7 +758,7 @@ fn valid_commit(
 /// Read-only; cancellation may leave scratch changed.
 ///
 /// A nonerased byte prevents an apparently empty slot from being initialized.
-/// See [`garbage_is_not_empty_and_no_valid_copy_never_autoformats`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_store.rs).
+/// See [`garbage_is_not_empty_and_no_valid_copy_never_autoformats`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_store.rs).
 ///
 /// # Errors
 ///
@@ -791,7 +791,7 @@ where
 /// scratch only and never programs flash.
 ///
 /// Corruption in the newest payload leaves only the previous copy usable.
-/// See [`corrupted_newest_header_payload_or_commit_falls_back_to_previous`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_store.rs).
+/// See [`corrupted_newest_header_payload_or_commit_falls_back_to_previous`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_store.rs).
 ///
 /// # Errors
 ///
@@ -825,7 +825,7 @@ where
 /// Adapter read errors propagate; unknown journal versions remain protected without payload interpretation.
 ///
 /// The reader falls back to a prior generation after damage to the newest header.
-/// See [`corrupted_newest_header_payload_or_commit_falls_back_to_previous`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_store.rs).
+/// See [`corrupted_newest_header_payload_or_commit_falls_back_to_previous`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_store.rs).
 ///
 /// # Errors
 ///
@@ -919,7 +919,7 @@ where
 /// otherwise corrupt. Caller must already establish that `selected` is absent.
 ///
 /// A nonempty damaged slot is reported as corrupt.
-/// See [`garbage_is_not_empty_and_no_valid_copy_never_autoformats`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_store.rs).
+/// See [`garbage_is_not_empty_and_no_valid_copy_never_autoformats`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_store.rs).
 fn unavailable<E>(info: SlotInfo) -> Error<E> {
     for state in info.copies {
         if let Err(CopyIssue::UnsupportedSchema(version)) = state {
@@ -978,7 +978,7 @@ where
 /// Rejects out-of-range slot/copy and changed/invalid bytes; read failures propagate. Performs no writes.
 ///
 /// A forged copy cannot be read with unverified metadata.
-/// See [`checked_copy_reads_reject_forged_metadata_and_oversized_prefix`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_store.rs).
+/// See [`checked_copy_reads_reject_forged_metadata_and_oversized_prefix`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_store.rs).
 ///
 /// # Errors
 ///
@@ -1098,7 +1098,7 @@ where
 /// partial untrusted prefix. Caller supplies bounded slot/copy/length metadata.
 ///
 /// A short destination cannot be used to publish an incomplete capture.
-/// See [`rejects_invalid_slots_lengths_and_short_destination_without_writes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_store.rs).
+/// See [`rejects_invalid_slots_lengths_and_short_destination_without_writes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_store.rs).
 ///
 /// # Errors
 ///

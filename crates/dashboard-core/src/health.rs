@@ -240,7 +240,7 @@ impl From<MaintenanceTicket> for Maintenance {
     /// Consumes the single-use `ticket` and returns its window for comparison with the active permit.
     ///
     /// A forged second generation cannot retire the first active window.
-    /// See [`maintenance_generation_exhaustion_and_replayed_permits_fail_closed`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/health.rs).
+    /// See [`maintenance_generation_exhaustion_and_replayed_permits_fail_closed`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/health.rs).
     #[inline]
     fn from(ticket: MaintenanceTicket) -> Self {
         Self {
@@ -592,7 +592,7 @@ impl ProgressMonitor {
     /// Always returns the supplied terminal fault.
     ///
     /// A replay after successful resumption blocks subsequent feeds.
-    /// See [`maintenance_generation_exhaustion_and_replayed_permits_fail_closed`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/health.rs).
+    /// See [`maintenance_generation_exhaustion_and_replayed_permits_fail_closed`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/health.rs).
     const fn fail<T>(
         &mut self,
         fault: Fault,

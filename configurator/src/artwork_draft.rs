@@ -56,7 +56,7 @@ impl From<&Converted> for WorkerSummary {
     /// Return the metadata of `converted` without copying the animation bytes.
     ///
     /// Worker metadata survives reassembly with the original field order in
-    /// [`worker_metadata_and_private_draft_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/artwork_draft.rs).
+    /// [`worker_metadata_and_private_draft_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/artwork_draft.rs).
     #[inline]
     fn from(converted: &Converted) -> Self {
         Self(
@@ -192,7 +192,7 @@ impl fmt::Debug for Numbers {
     /// Write field byte counts without the editable strings to `f`.
     ///
     /// Numbers expose lengths without raw field contents in
-    /// [`worker_metadata_and_private_draft_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/artwork_draft.rs).
+    /// [`worker_metadata_and_private_draft_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/artwork_draft.rs).
     ///
     /// # Errors
     ///
@@ -211,7 +211,7 @@ impl Numbers {
     /// Return the slot for `field` in `fields` without depending on enum discriminants.
     ///
     /// Every field retains its exact 32-byte value independently in
-    /// [`worker_metadata_and_private_draft_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/artwork_draft.rs).
+    /// [`worker_metadata_and_private_draft_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/artwork_draft.rs).
     fn slot<Slot>(
         fields: [Slot; 6],
         field: Number,
@@ -384,7 +384,7 @@ impl fmt::Debug for ProjectFeedback {
     /// Write bounded state metadata for `ProjectFeedback` to `f`.
     ///
     /// Feedback hides user text while retaining its size in
-    /// [`worker_metadata_and_private_draft_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/artwork_draft.rs).
+    /// [`worker_metadata_and_private_draft_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/artwork_draft.rs).
     ///
     /// # Errors
     ///

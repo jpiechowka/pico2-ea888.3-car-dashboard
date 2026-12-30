@@ -301,7 +301,7 @@ impl fmt::Debug for ResourceCache {
     /// Return the first formatting error from `f`.
     ///
     /// A measured default project changes the cached-presence flag. See
-    /// [`build_diagnostics_track_cached_content`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/state_contracts.rs).
+    /// [`build_diagnostics_track_cached_content`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/state_contracts.rs).
     #[inline]
     fn fmt(
         &self,
@@ -355,7 +355,7 @@ impl ResourceCache {
 /// Reject admission, serialization, envelope-size and inconsistent layout failures without publishing a partial report.
 ///
 /// The accepted saved envelope and the measured byte count must agree. See
-/// [`actual_serializations_and_read_only_saved_envelope_share_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/resources.rs).
+/// [`actual_serializations_and_read_only_saved_envelope_share_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/resources.rs).
 fn measure_ready(editor: &Editor) -> Result<ConfigResources, EditorError> {
     let readiness = editor.action_readiness();
     // Recheck even if the caller inspected before this function. Export methods
@@ -495,7 +495,7 @@ impl IdentityView<'_> {
     /// Returns true only when every identity is present and nonempty; does not independently verify hashes.
     ///
     /// Missing provenance makes an otherwise matching artifact stale. See
-    /// [`every_option_family_and_required_provenance_mismatch_is_stale`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/resources.rs).
+    /// [`every_option_family_and_required_provenance_mismatch_is_stale`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/resources.rs).
     fn complete(self) -> bool {
         [self.source_inventory, self.compiler, self.toolchain, self.tools]
             .into_iter()
@@ -539,7 +539,7 @@ impl GateEvidence {
     /// Returns true only when every required gate explicitly passed.
     ///
     /// An unknown gate cannot qualify the artifact. See
-    /// [`every_option_family_and_required_provenance_mismatch_is_stale`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/resources.rs).
+    /// [`every_option_family_and_required_provenance_mismatch_is_stale`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/resources.rs).
     fn all_passed(self) -> bool {
         [
             self.elf,
@@ -556,7 +556,7 @@ impl TargetMeasurements {
     /// Returns whether every resource measurement is present; zero remains a supplied value, not absence.
     ///
     /// Absent target measurements must remain stale. See
-    /// [`one_matcher_requires_complete_current_local_and_manifest_identity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/resources.rs).
+    /// [`one_matcher_requires_complete_current_local_and_manifest_identity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/resources.rs).
     const fn complete(self) -> bool {
         self.static_ram_bytes.is_some()
             && self.flash_bytes.is_some()

@@ -227,7 +227,7 @@ fn scalar(
 /// Write negotiated and offered parameters from `trial` into `emit` when a channel exists.
 ///
 /// A missing peer MTU remains unavailable even when local credits are zero in
-/// [`channel_rows_distinguish_missing_peer_mtu_from_zero_credits`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/render/identity_view.rs).
+/// [`channel_rows_distinguish_missing_peer_mtu_from_zero_credits`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/render/identity_view.rs).
 fn channel_rows(
     trial: &Evidence,
     emit: &mut EvidenceLines<'_>,
@@ -251,7 +251,7 @@ fn channel_rows(
 /// Append each configured vendor UUID to `emit` with the bytes or absence observed in `trial`.
 ///
 /// A retained 64-byte read leaves the three absent UUIDs explicitly unobserved in
-/// [`vendor_status_and_maximum_scalars_remain_complete`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/discovery/render/identity_view.rs).
+/// [`vendor_status_and_maximum_scalars_remain_complete`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/render/identity_view.rs).
 fn vendor_rows(
     trial: &Evidence,
     emit: &mut EvidenceLines<'_>,

@@ -29,7 +29,7 @@ const TITLE_STYLE_RED: MonoTextStyle<'static, Rgb565> = MonoTextStyle::new(&FONT
 /// Halving before signed conversion preserves a positive coordinate on both axes.
 ///
 /// Portrait reset feedback centers at (120, 160). See
-/// [`portrait_popups_are_centered_on_actual_frame`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/orientation_render.rs).
+/// [`portrait_popups_are_centered_on_actual_frame`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/orientation_render.rs).
 const fn center(size: Size) -> Point {
     Point::new(
         size.width.strict_div(2).cast_signed(),
@@ -41,7 +41,7 @@ const fn center(size: Size) -> Point {
 /// The supplied `size` is the interior in pixels, up to 210 by 130.
 ///
 /// The view border remains centered on a 240 by 320 panel. See
-/// [`portrait_popups_are_centered_on_actual_frame`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/orientation_render.rs).
+/// [`portrait_popups_are_centered_on_actual_frame`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/orientation_render.rs).
 fn panel<D>(
     display: &mut D,
     mid: Point,
@@ -95,7 +95,7 @@ where
 /// Caller supplies text fitting the 10x20 font; this compatibility helper does not truncate it.
 ///
 /// Clearing the PSI popup restores the entire underlying scene. See
-/// [`scene_cell_order_and_overlay_removal_match_a_fresh_frame`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/dashboard_scene.rs).
+/// [`scene_cell_order_and_overlay_removal_match_a_fresh_frame`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/dashboard_scene.rs).
 fn draw_compact_popup<D>(
     display: &mut D,
     label: &str,

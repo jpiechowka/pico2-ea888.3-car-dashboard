@@ -263,7 +263,7 @@ impl<'storage> WireCapture<'storage> {
 
     /// Append optional command `opcode` and all `data` in one accepted operation.
     /// A two-byte buffer admits RAMWR but rejects a following RGB565 pixel.
-    /// See [`wire_capture_retains_only_complete_operations`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/panel_transfer.rs).
+    /// See [`wire_capture_retains_only_complete_operations`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/panel_transfer.rs).
     ///
     /// # Errors
     /// Return [`WireError::Capacity`] before modifying any byte if space runs out.

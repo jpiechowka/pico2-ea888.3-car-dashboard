@@ -40,7 +40,7 @@ mod tests {
         /// Returns the mutable fixture region of `length` bytes beginning at physical `offset`.
         ///
         /// The protected replacement case in
-        /// [`older_valid_capture_remains_loadable_and_unknown_sibling_requires_full_reset_confirmation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/probe_capture_recovery_ui.rs)
+        /// [`older_valid_capture_remains_loadable_and_unknown_sibling_requires_full_reset_confirmation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_recovery_ui.rs)
         /// reads the same physical slot before and after reset.
         ///
         /// # Errors

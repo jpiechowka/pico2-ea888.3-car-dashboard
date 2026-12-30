@@ -48,7 +48,7 @@ impl DerefMut for CellText {
 /// `--`, or a blank lane if even that marker exceeds the destination capacity.
 ///
 /// A transport fault replaces only the affected cylinder label. See
-/// [`bounded_precision_and_independent_faults`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/host/tests/ignition_render.rs).
+/// [`bounded_precision_and_independent_faults`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/ignition_render.rs).
 pub(crate) fn label<const CAPACITY: usize>(value: &str) -> String<CAPACITY> {
     String::try_from(value).unwrap_or_else(|_capacity| String::try_from("--").unwrap_or_default())
 }

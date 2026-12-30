@@ -22,7 +22,7 @@ impl Simulation {
     /// caller-managed.
     ///
     /// On restart both consumers share the replacement policy. See
-    /// [`restart_keeps_acquisition_and_control_policy_identical`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/playback.rs).
+    /// [`restart_keeps_acquisition_and_control_policy_identical`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/playback.rs).
     pub(super) fn new(
         config: ValidatedConfig,
         now_ms: u64,
@@ -53,14 +53,14 @@ impl Simulation {
     /// Returns the immutable policy shared with acquisition.
     ///
     /// Control and acquisition still return the same reference after a restart. See
-    /// [`restart_keeps_acquisition_and_control_policy_identical`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/playback.rs).
+    /// [`restart_keeps_acquisition_and_control_policy_identical`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/playback.rs).
     pub(super) fn configuration(&self) -> &ValidatedConfig { &self.policy }
 
     /// Preserve rejected simulation work in diagnostics without changing the
     /// producer clock. `accepted` indicates at least one admitted entry.
     ///
     /// Rejected samples cannot fill gaps in the history. See
-    /// [`missing_stale_fault_and_rejected_samples_keep_factual_gaps_and_raw_extrema`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/simulator.rs).
+    /// [`missing_stale_fault_and_rejected_samples_keep_factual_gaps_and_raw_extrema`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/simulator.rs).
     pub(super) const fn record_submission(
         &mut self,
         accepted: bool,
@@ -76,7 +76,7 @@ impl Simulation {
     /// never decreases and no elapsed-proportional replay runs.
     ///
     /// Advancing time without samples can still deliver a command result. See
-    /// [`capacity_one_queue_keeps_identity_and_publishes_result_without_samples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/simulation.rs).
+    /// [`capacity_one_queue_keeps_identity_and_publishes_result_without_samples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/simulation.rs).
     pub(super) fn advance_to(
         &mut self,
         now_ms: u64,
@@ -113,7 +113,7 @@ impl Simulation {
     /// episodes remain intact; checked continuity exhaustion becomes None rather than recycling identity.
     ///
     /// A fresh replay resets the relative startup clock. See
-    /// [`replay_uses_a_fresh_relative_clock_and_reports_visible_startup_phase`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/startup_replay.rs).
+    /// [`replay_uses_a_fresh_relative_clock_and_reports_visible_startup_phase`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/startup_replay.rs).
     pub(super) fn replay_startup(
         &mut self,
         project: &Project,
@@ -135,14 +135,14 @@ impl Simulation {
     /// Returns whether a captured replay remains in an active startup phase.
     ///
     /// Startup ends even if a pending frame stalls. See
-    /// [`stalled_startup_frames_expire_without_forging_completion_and_old_replay_is_retired`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/startup_replay.rs).
+    /// [`stalled_startup_frames_expire_without_forging_completion_and_old_replay_is_retired`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/startup_replay.rs).
     pub(super) fn startup_active(&self) -> bool { self.startup.as_ref().is_some_and(|replay| replay.state.active()) }
 
     /// Advances captured startup at `now` milliseconds using current qualified attention and no injected global fault.
     /// Phase changes retire continuity; this does not acknowledge a pending frame or advance acquisition.
     ///
     /// A stalled frame cannot manufacture a completion. See
-    /// [`stalled_startup_frames_expire_without_forging_completion_and_old_replay_is_retired`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/startup_replay.rs).
+    /// [`stalled_startup_frames_expire_without_forging_completion_and_old_replay_is_retired`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/startup_replay.rs).
     fn advance_startup(
         &mut self,
         now: u64,
@@ -170,7 +170,7 @@ impl Simulation {
     /// permanently disables continuity.
     ///
     /// Visibility exhaustion prevents reusing an old page trajectory. See
-    /// [`exhausted_visibility_epoch_never_recycles_old_continuity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/simulation.rs).
+    /// [`exhausted_visibility_epoch_never_recycles_old_continuity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/simulation.rs).
     pub(super) fn prepare(
         &mut self,
         view_changed: bool,
@@ -205,7 +205,7 @@ impl Simulation {
     /// hardware I/O.
     ///
     /// A completed warning changes LED duty before shutdown. See
-    /// [`led_follows_completed_warning_and_actual_backlight_shutdown`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/simulator.rs).
+    /// [`led_follows_completed_warning_and_actual_backlight_shutdown`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/simulator.rs).
     pub(super) fn update_led(&mut self) {
         let config = self.policy.as_ref().config();
         let duty = self.led.update(
@@ -224,7 +224,7 @@ impl Simulation {
     /// Returns the shared blink phase at saturating elapsed milliseconds since this owner's origin.
     ///
     /// An elapsed boundary flips phase in sync with the preview. See
-    /// [`shared_blink_boundaries_match_appearance_simulation_and_palette`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/preview.rs).
+    /// [`shared_blink_boundaries_match_appearance_simulation_and_palette`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/preview.rs).
     pub(super) const fn blink_on(&self) -> bool { animations::blink_on(self.now_ms.saturating_sub(self.start_ms)) }
 
     /// Requests acknowledgement only for the completed visible warning identity, publishes immediate request feedback
@@ -232,7 +232,7 @@ impl Simulation {
     /// acquisition warning state.
     ///
     /// An unseen warning cannot be acknowledged. See
-    /// [`warnings_require_render_acceptance_and_matching_completion_before_ack`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/simulator.rs).
+    /// [`warnings_require_render_acceptance_and_matching_completion_before_ack`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/simulator.rs).
     pub(super) fn request_acknowledgment(&mut self) {
         let result = self.requests.request_presented(self.presented.warning());
         self.session
@@ -244,7 +244,7 @@ impl Simulation {
     /// later retry.
     ///
     /// A full slot does not replace the first command. See
-    /// [`capacity_one_queue_keeps_identity_and_publishes_result_without_samples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/simulation.rs).
+    /// [`capacity_one_queue_keeps_identity_and_publishes_result_without_samples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/simulation.rs).
     pub(super) fn retry(&self) {
         if let Some(command) = self.requests.pending()
             && let Err(TrySendError::Full(deferred)) = self.queue.try_send(command)
@@ -261,7 +261,7 @@ impl Simulation {
     /// results do nothing.
     ///
     /// Command completion is visible even on an empty sample tick. See
-    /// [`capacity_one_queue_keeps_identity_and_publishes_result_without_samples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/simulation.rs).
+    /// [`capacity_one_queue_keeps_identity_and_publishes_result_without_samples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/simulation.rs).
     pub(super) fn observe_result(&mut self) {
         if let Some(feedback) = self.requests.observe(&self.model.snapshot()) {
             self.session.warning_feedback(feedback, self.now_ms);
@@ -272,7 +272,7 @@ impl Simulation {
     /// it completed.
     ///
     /// Only the matching completion can authorize an acknowledgment. See
-    /// [`warnings_require_render_acceptance_and_matching_completion_before_ack`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/simulator.rs).
+    /// [`warnings_require_render_acceptance_and_matching_completion_before_ack`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/simulator.rs).
     pub(super) fn scene(&self) -> PresentedScene {
         let overlay = Overlay::configured_for_page(
             self.session.page(),
@@ -296,7 +296,7 @@ impl Simulation {
     /// Returns one coherent acquisition publication, including sample quality, statistics and warning command result.
     ///
     /// A restart begins a new sample history. See
-    /// [`persistent_samples_keep_history_and_restart_resets_origin`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/simulator.rs).
+    /// [`persistent_samples_keep_history_and_restart_resets_origin`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/simulator.rs).
     pub(super) fn snapshot(&self) -> DashboardSnapshot { self.model.snapshot() }
 }
 

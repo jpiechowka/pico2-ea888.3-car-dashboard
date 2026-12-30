@@ -55,7 +55,7 @@ pub const DARK_TEAL: Rgb565 = Rgb565::new(0, 20, 10);
 /// Weights 77/150/29 sum to 256; this heuristic is not a WCAG contrast guarantee.
 ///
 /// Increasing blue from 30 to 31 at red zero and green 42 changes white text to black. See
-/// [`adjacent_blue_values_cross_luma_boundary`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ui/colors.rs).
+/// [`adjacent_blue_values_cross_luma_boundary`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ui/colors.rs).
 #[inline]
 pub(crate) fn readable_foreground(color: Rgb565) -> Rgb565 {
     let r5 = u32::from(color.r());

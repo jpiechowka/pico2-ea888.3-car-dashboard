@@ -115,19 +115,19 @@ impl PeakHolds {
     /// Returns a copy of current held values without advancing expiry.
     ///
     /// The retained zero at 199 ms stays visible in the old copy after expiry.
-    /// See [`exclusive_hold_deadline_and_equal_sample`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/peak_hold.rs).
+    /// See [`exclusive_hold_deadline_and_equal_sample`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/peak_hold.rs).
     pub(super) const fn snapshot(&self) -> PeakSnapshot { self.snapshot }
 
     /// Invalidates all holds; old values/deadlines remain inaccessible behind the mask.
     ///
     /// A statistics reset at generation one drops the held boost peak.
-    /// See [`exclusive_hold_deadline_and_equal_sample`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/peak_hold.rs).
+    /// See [`exclusive_hold_deadline_and_equal_sample`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/peak_hold.rs).
     pub(super) const fn clear(&mut self) { self.snapshot.valid = 0; }
 
     /// Invalidates all widgets in immutable `config` that use canonical `channel`.
     ///
     /// A boost transport fault at 202 ms makes the previous extremum unavailable.
-    /// See [`exclusive_hold_deadline_and_equal_sample`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/peak_hold.rs).
+    /// See [`exclusive_hold_deadline_and_equal_sample`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/peak_hold.rs).
     pub(super) fn clear_channel(
         &mut self,
         config: &ValidatedConfig,
@@ -147,7 +147,7 @@ impl PeakHolds {
     /// the same configuration for the entire owner's lifetime.
     ///
     /// A matching boost value at 100 ms leaves the first 200 ms deadline intact.
-    /// See [`exclusive_hold_deadline_and_equal_sample`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/peak_hold.rs).
+    /// See [`exclusive_hold_deadline_and_equal_sample`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/peak_hold.rs).
     pub(super) fn sample(
         &mut self,
         config: &ValidatedConfig,
@@ -179,7 +179,7 @@ impl PeakHolds {
     /// Returns whether validity changed; does not fabricate a replacement peak.
     ///
     /// A deadline saturated to the last millisecond expires exactly at that clock value.
-    /// See [`exclusive_hold_deadline_and_equal_sample`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/peak_hold.rs).
+    /// See [`exclusive_hold_deadline_and_equal_sample`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/peak_hold.rs).
     pub(super) fn expire(
         &mut self,
         config: &ValidatedConfig,

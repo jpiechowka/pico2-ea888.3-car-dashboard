@@ -119,7 +119,7 @@ impl Brightness {
     /// (49.95% duty), used only when deliberate Debug rotation leaves the preset.
     ///
     /// One detent down from Full yields 95 on the legacy slider in
-    /// [`deferred_off_cannot_survive_recovery`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/backlight.rs).
+    /// [`deferred_off_cannot_survive_recovery`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/backlight.rs).
     const fn legacy_percent(self) -> u8 {
         match self {
             Self::Full | Self::Percent(101..=u8::MAX) => 100,
@@ -135,7 +135,7 @@ impl Brightness {
     /// otherwise. A pending shutdown still counts as a zero request.
     ///
     /// Two clicks advance Full through Dim to Off in
-    /// [`deferred_off_cannot_survive_recovery`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/backlight.rs).
+    /// [`deferred_off_cannot_survive_recovery`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/backlight.rs).
     const fn next_dashboard(self) -> Self {
         match self.compare() {
             0 => Self::Full,
@@ -228,7 +228,7 @@ impl Default for Backlight {
     /// Returns the full-brightness boot policy, as new.
     ///
     /// A new controller starts at full duty before a double press in
-    /// [`deferred_off_cannot_survive_recovery`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/backlight.rs).
+    /// [`deferred_off_cannot_survive_recovery`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/backlight.rs).
     #[inline]
     fn default() -> Self { Self::new() }
 }
@@ -313,7 +313,7 @@ impl Backlight {
     /// it as restore policy when its compare is nonzero. No hardware I/O occurs here.
     ///
     /// Full recovery discards even an already submitted clear token in
-    /// [`deferred_off_cannot_survive_recovery`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/backlight.rs).
+    /// [`deferred_off_cannot_survive_recovery`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/backlight.rs).
     const fn apply(
         &mut self,
         value: Brightness,
@@ -330,7 +330,7 @@ impl Backlight {
     /// Internal callers supply Off/Percent(0); the prior nonzero request becomes restore policy.
     ///
     /// The second Dashboard click leaves exactly 5000 ticks applied in
-    /// [`deferred_off_cannot_survive_recovery`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/backlight.rs).
+    /// [`deferred_off_cannot_survive_recovery`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/backlight.rs).
     const fn defer_off(
         &mut self,
         popup: Popup,

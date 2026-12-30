@@ -103,7 +103,7 @@ mod accumulation {
         /// Return exclusive lanes in `WindowReport::metrics` order for one pass.
         ///
         /// A single frame contributes one render sample, even without an interval, in
-        /// [`count_sum_and_export_identity_exhaustion_do_not_partially_mutate`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/display/window.rs).
+        /// [`count_sum_and_export_identity_exhaustion_do_not_partially_mutate`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/display/window.rs).
         #[inline]
         const fn lanes(&mut self) -> [&mut Histogram<976>; METRICS] {
             [
@@ -264,7 +264,7 @@ mod accumulation {
         /// Return the next frame and payload byte counts after validating `trace`.
         ///
         /// The count at `u32::MAX` rejects the next frame before changing a bin in
-        /// [`count_sum_and_export_identity_exhaustion_do_not_partially_mutate`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/display/window.rs).
+        /// [`count_sum_and_export_identity_exhaustion_do_not_partially_mutate`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/display/window.rs).
         ///
         /// # Errors
         /// Reversed timing, repeated identities or overflowing counters reject the whole record.
@@ -300,7 +300,7 @@ mod accumulation {
         /// Commit preflighted `trace` with its next totals `frames` and `bytes`.
         ///
         /// An overflowing cycle sum leaves the frame and timing valid in
-        /// [`count_sum_and_export_identity_exhaustion_do_not_partially_mutate`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/display/window.rs).
+        /// [`count_sum_and_export_identity_exhaustion_do_not_partially_mutate`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/display/window.rs).
         ///
         /// # Panics
         /// A rejected bin would violate the internal invariant that every histogram
@@ -435,7 +435,7 @@ mod accumulation {
         /// Returns any error writing this summary to `f`.
         ///
         /// The two rejected records remain visible when the sequence reaches its limit in
-        /// [`count_sum_and_export_identity_exhaustion_do_not_partially_mutate`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/display/window.rs).
+        /// [`count_sum_and_export_identity_exhaustion_do_not_partially_mutate`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/display/window.rs).
         #[inline]
         fn fmt(
             &self,

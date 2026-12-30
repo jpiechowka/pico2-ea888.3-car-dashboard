@@ -101,7 +101,7 @@ impl fmt::Debug for StreamFramer {
     /// Return the first formatting error from `f`.
     ///
     /// A diagnostic during a split secret never includes its spelling.
-    /// See [`split_log_replay_handles_invalid_utf8_and_redaction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/jobs/logs.rs).
+    /// See [`split_log_replay_handles_invalid_utf8_and_redaction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/jobs/logs.rs).
     #[inline]
     fn fmt(
         &self,
@@ -292,7 +292,7 @@ impl StreamFramer {
     /// payload.
     ///
     /// A terminal title and colour sequence disappear before redaction.
-    /// See [`split_log_replay_handles_invalid_utf8_and_redaction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/jobs/logs.rs).
+    /// See [`split_log_replay_handles_invalid_utf8_and_redaction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/jobs/logs.rs).
     fn sanitize(
         &mut self,
         scalar: char,
@@ -349,7 +349,7 @@ impl StreamFramer {
     /// Keeps a bounded suffix for cross-chunk matches and substitutes `[redacted]` for each complete exact pattern.
     ///
     /// A 64-character secret split by an escape emits only the replacement marker.
-    /// See [`split_log_replay_handles_invalid_utf8_and_redaction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/jobs/logs.rs).
+    /// See [`split_log_replay_handles_invalid_utf8_and_redaction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/jobs/logs.rs).
     fn redact(
         &mut self,
         scalar: char,
@@ -383,7 +383,7 @@ impl StreamFramer {
     /// CR emits progress, LF emits ordinary text, CRLF emits once; empty delimiter-only lines are omitted.
     ///
     /// A carriage return followed by a line feed emits a single progress line.
-    /// See [`split_log_replay_handles_invalid_utf8_and_redaction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/jobs/logs.rs).
+    /// See [`split_log_replay_handles_invalid_utf8_and_redaction`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/jobs/logs.rs).
     fn frame(
         &mut self,
         scalar: char,

@@ -28,7 +28,7 @@ pub const VENDOR_UUIDS: [u16; 4] = [0x0081, 0x0082, 0xFFF2, 0xFFF3];
 /// Returns observation order for `stage`; this is not a serialized enum representation.
 ///
 /// A second closing report may retain the first connection timeout. See
-/// [`connection_failure_and_first_cause_survive_clean_teardown`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/tests/discovery_identity.rs).
+/// [`connection_failure_and_first_cause_survive_clean_teardown`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/tests/discovery_identity.rs).
 const fn stage_order(stage: Stage) -> u8 {
     match stage {
         Stage::Idle => 0,
@@ -368,7 +368,7 @@ impl Evidence {
     /// The decoder checks observation counts separately before publishing.
     ///
     /// A complete saved INFO frame returns its original bytes. See
-    /// [`identity_roundtrip_preserves_raw_parameters_and_missing_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/tests/discovery_identity.rs).
+    /// [`identity_roundtrip_preserves_raw_parameters_and_missing_fields`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/tests/discovery_identity.rs).
     pub(super) fn restore_prefix(
         &mut self,
         bytes: &[u8],

@@ -165,7 +165,7 @@ impl Owner {
     /// Returns this owner's unique bit in the required/acknowledged masks.
     ///
     /// An input reply cannot stand in for acquisition.
-    /// See [`write_expiry_survives_release`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/maintenance.rs).
+    /// See [`write_expiry_survives_release`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/maintenance.rs).
     const fn bit(self) -> u8 {
         match self {
             Self::Acquisition => 1,
@@ -265,7 +265,7 @@ impl Default for Gate {
     /// Returns an idle acquisition/input gate without a radio owner.
     ///
     /// The default barrier requires acquisition and input replies.
-    /// See [`write_expiry_survives_release`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/maintenance.rs).
+    /// See [`write_expiry_survives_release`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/maintenance.rs).
     #[inline]
     fn default() -> Self { Self::new() }
 }
@@ -476,7 +476,7 @@ impl Gate {
     /// Rejects a wrong phase, owner failure or time violation. Preparation expiry still allows cleanup.
     ///
     /// A write timeout remains fatal even when owners are released.
-    /// See [`write_expiry_survives_release`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/maintenance.rs).
+    /// See [`write_expiry_survives_release`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/maintenance.rs).
     fn check(
         &mut self,
         now: u64,

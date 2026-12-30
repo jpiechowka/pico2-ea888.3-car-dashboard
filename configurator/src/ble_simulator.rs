@@ -62,7 +62,7 @@ impl fmt::Debug for BleSimulator {
     /// Write bounded state metadata for `BleSimulator` to `f`.
     ///
     /// The initial debug view omits peer and session data in
-    /// [`fixture_clock_never_wraps`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/ble_simulator.rs).
+    /// [`fixture_clock_never_wraps`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/ble_simulator.rs).
     ///
     /// # Errors
     ///
@@ -221,7 +221,7 @@ impl BleSimulator {
     /// Advance by `delta` milliseconds and return success after updating fixture time.
     ///
     /// At the clock limit a response budget cannot advance the fixture in
-    /// [`fixture_clock_never_wraps`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/src/ble_simulator.rs).
+    /// [`fixture_clock_never_wraps`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/ble_simulator.rs).
     ///
     /// # Errors
     /// Return `Error::Exhausted` without changing time on overflow.
@@ -237,7 +237,7 @@ impl BleSimulator {
     /// TX. Return success only after the send acknowledgment.
     ///
     /// The synthetic fixture begins a read while adapter profiles request identity in
-    /// [`simulator_uses_profile_gate_and_fragmented_shared_parser`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/ble.rs).
+    /// [`simulator_uses_profile_gate_and_fragmented_shared_parser`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/ble.rs).
     ///
     /// # Errors
     /// Report clock or session errors. Elapsed gap time remains advanced even after admission failure.
@@ -258,7 +258,7 @@ impl BleSimulator {
     /// Update cumulative transactions and latency only on success. Never publish vehicle samples.
     ///
     /// Three notifications give a three-millisecond latency in
-    /// [`simulator_uses_profile_gate_and_fragmented_shared_parser`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/ble.rs).
+    /// [`simulator_uses_profile_gate_and_fragmented_shared_parser`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/ble.rs).
     ///
     /// # Errors
     /// Report exhaustion, invalid timing, parser or reply failures. Earlier counter and time changes persist.
@@ -295,7 +295,7 @@ impl BleSimulator {
     /// Retains elapsed time, epoch and cumulative counters for inspection.
     ///
     /// Notification loss clears latency and retires the stream in
-    /// [`simulator_faults_retire_stream_and_old_epochs_cannot_complete_new_work`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/configurator/tests/ble.rs).
+    /// [`simulator_faults_retire_stream_and_old_epochs_cannot_complete_new_work`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/tests/ble.rs).
     fn fail(
         &mut self,
         error: Error,

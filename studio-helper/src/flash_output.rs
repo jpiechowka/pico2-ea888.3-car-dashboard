@@ -43,7 +43,7 @@ pub enum Command {
 ///
 /// Check the exact `prefix`, bar length, fill ratio and decimal spelling in
 /// `input`. Missing CR, malformed ASCII or an overlong record returns `None`.
-/// [`mismatched_bars_and_numbers_fail`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/flash_output.rs)
+/// [`mismatched_bars_and_numbers_fail`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/flash_output.rs)
 /// rejects the otherwise plausible `01%` spelling.
 fn progress<'stream>(
     input: &'stream [u8],
@@ -77,7 +77,7 @@ fn progress<'stream>(
 
 /// Strip one LF or CRLF from `input`, returning `None` if incomplete.
 ///
-/// [`exact_complete_groups_and_windows_exit_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/flash_output.rs)
+/// [`exact_complete_groups_and_windows_exit_codes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/flash_output.rs)
 /// covers both newline forms and every truncated prefix.
 fn newline(input: &[u8]) -> Option<&[u8]> { input.strip_prefix(b"\r\n").or_else(|| input.strip_prefix(b"\n")) }
 

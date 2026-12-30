@@ -158,7 +158,7 @@ impl From<Fault> for RecoveryCause {
     /// Returns the matching retained recovery observation for supervisor `fault`.
     ///
     /// A display fault preserves its owner in a retained failure.
-    /// See [`retained_failure_rejects_torn_words`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/health/restarts.rs).
+    /// See [`retained_failure_rejects_torn_words`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/health/restarts.rs).
     #[inline]
     fn from(fault: Fault) -> Self {
         match fault {
@@ -357,7 +357,7 @@ impl ResetRecord {
     /// failure is already latched; returns unit. Does not validate monotonic progression.
     ///
     /// A later feed cannot clear a display failure recorded at 10 ms.
-    /// See [`retained_failure_rejects_torn_words`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/health/restarts.rs).
+    /// See [`retained_failure_rejects_torn_words`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/health/restarts.rs).
     fn update(
         &mut self,
         stage: ResetStage,
@@ -446,7 +446,7 @@ impl ResetRecord {
 /// each as little-endian u32. This validates record coherence rather than authenticity.
 ///
 /// Changing any one bit of a committed record invalidates it.
-/// See [`retained_failure_rejects_torn_words`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/health/restarts.rs).
+/// See [`retained_failure_rejects_torn_words`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/health/restarts.rs).
 fn checksum(
     payload: u32,
     elapsed_ms: u32,

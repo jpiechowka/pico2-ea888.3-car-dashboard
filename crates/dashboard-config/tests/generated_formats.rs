@@ -30,7 +30,7 @@ mod tests {
     /// Advance deterministic xorshift `state` and return the next u32; zero would remain zero.
     ///
     /// The fixed seed selects mutations for both publication paths in
-    /// [`seeded_resealed_eav_mutations_agree_with_boot_publication`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-config/tests/generated_formats.rs).
+    /// [`seeded_resealed_eav_mutations_agree_with_boot_publication`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/generated_formats.rs).
     fn next(state: &mut u32) -> u32 {
         *state ^= *state << 13_i32;
         *state ^= *state >> 17_i32;
@@ -41,7 +41,7 @@ mod tests {
     /// test.
     ///
     /// The case budget bounds each resealed payload sweep in
-    /// [`seeded_resealed_eav_mutations_agree_with_boot_publication`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-config/tests/generated_formats.rs).
+    /// [`seeded_resealed_eav_mutations_agree_with_boot_publication`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/generated_formats.rs).
     ///
     /// # Errors
     /// Returns the first fixture failure or violated comparison with its source location.
@@ -54,7 +54,7 @@ mod tests {
     /// Refresh CRC in complete current envelope `bytes` without validating the payload.
     ///
     /// A mutated payload with a repaired checksum reaches both decoders in
-    /// [`seeded_resealed_eav_mutations_agree_with_boot_publication`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-config/tests/generated_formats.rs).
+    /// [`seeded_resealed_eav_mutations_agree_with_boot_publication`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/generated_formats.rs).
     ///
     /// # Errors
     /// Returns a setup error for an incomplete header.

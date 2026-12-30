@@ -392,7 +392,7 @@ impl ReadId {
     /// Unknown identities and owner-only schemas have no invented width or scale.
     ///
     /// Active session uses DID F186 and is the first of exactly 28 entries.
-    /// See [`only_the_twenty_eight_reviewed_single_did_requests_can_be_built`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/canyonero/reads.rs).
+    /// See [`only_the_twenty_eight_reviewed_single_did_requests_can_be_built`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/canyonero/reads.rs).
     const fn metadata(self) -> (u16, &'static str, Option<usize>) {
         match self {
             Self::ActiveSession => (0xF186, "Active diagnostic session", None),

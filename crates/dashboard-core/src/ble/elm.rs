@@ -229,7 +229,7 @@ pub fn frame(line: &[u8]) -> Result<CanFrame, Error> {
 
 /// Returns the nibble 0..=15 represented by ASCII hex `byte`, accepting either case.
 ///
-/// [`all_bytes_have_exact_stream_and_hex_classifications`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/elm.rs)
+/// [`all_bytes_have_exact_stream_and_hex_classifications`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/elm.rs)
 /// checks both cases of F map to 15 and G is rejected.
 ///
 /// # Errors
@@ -255,7 +255,7 @@ impl fmt::Debug for Parser {
     ///
     /// Returns any error writing this summary to `f`.
     ///
-    /// [`all_bytes_have_exact_stream_and_hex_classifications`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-core/src/ble/elm.rs)
+    /// [`all_bytes_have_exact_stream_and_hex_classifications`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/ble/elm.rs)
     /// verifies that a pending line contributes only its length.
     #[inline]
     fn fmt(

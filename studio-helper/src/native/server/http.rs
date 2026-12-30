@@ -14,7 +14,7 @@ use super::ORIGINS;
 /// non-text or repeated. Security-sensitive callers must treat absence as rejection.
 ///
 /// Duplicate origin fields reject the connection. See
-/// [`connect_refuses_ambiguous_authority_and_nonempty_body`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+/// [`connect_refuses_ambiguous_authority_and_nonempty_body`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
 pub(super) fn one<'headers>(
     headers: &'headers HeaderMap,
     name: &str,
@@ -29,7 +29,7 @@ pub(super) fn one<'headers>(
 /// uses a complete XOR fold, though length/format rejection is deliberately early.
 ///
 /// A truncated expected token must fail. See
-/// [`exact_capability_length_on_both_sides`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/http.rs).
+/// [`exact_capability_length_on_both_sides`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/http.rs).
 pub(super) fn equal_capability(
     actual: &str,
     expected: &str,
@@ -53,7 +53,7 @@ pub(super) fn equal_capability(
 /// This also protects direct response construction outside the dispatcher.
 ///
 /// Malformed origins receive no CORS header. See
-/// [`invalid_response_origins_fail_closed`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/http.rs).
+/// [`invalid_response_origins_fail_closed`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/http.rs).
 pub(super) fn response(
     status: StatusCode,
     value: &Value,
@@ -97,7 +97,7 @@ pub(super) fn response(
 /// forwarding already-admitted `origin` to [`response`].
 ///
 /// Ambiguous authority returns no session identity. See
-/// [`connect_refuses_ambiguous_authority_and_nonempty_body`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+/// [`connect_refuses_ambiguous_authority_and_nonempty_body`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
 pub(super) fn error(
     status: StatusCode,
     code: &str,
@@ -110,7 +110,7 @@ pub(super) fn error(
 /// Other request contract violations use 400.
 ///
 /// A stale project token cannot create a build. See
-/// [`build_rejects_stale_token_and_closes_prerequisite_failure_without_artifact`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+/// [`build_rejects_stale_token_and_closes_prerequisite_failure_without_artifact`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
 pub(super) fn store_error(
     failure: Error,
     origin: Option<&str>,
@@ -133,7 +133,7 @@ pub(super) fn store_error(
 /// and malformed pairs return schema errors; protocol range failures propagate.
 ///
 /// An out-of-range event limit fails admission. See
-/// [`duplicate_authority_query_and_restart_tokens_are_rejected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+/// [`duplicate_authority_query_and_restart_tokens_are_rejected`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
 pub(super) fn poll_query(query: Option<&str>) -> Result<PollRequest, Error> {
     let mut after = None;
     let mut limit = None;
@@ -163,7 +163,7 @@ pub(super) fn poll_query(query: Option<&str>) -> Result<PollRequest, Error> {
 /// See [RFC 9112 section 6.3](https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3).
 ///
 /// Two lengths cannot count as no length. See
-/// [`repeated_or_ambiguous_length_is_not_absence`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/http.rs).
+/// [`repeated_or_ambiguous_length_is_not_absence`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/http.rs).
 pub(super) fn valid_framing(headers: &HeaderMap) -> bool {
     if headers.contains_key("transfer-encoding") {
         return !headers.contains_key("content-length") && one(headers, "transfer-encoding") == Some("chunked");
@@ -185,7 +185,7 @@ pub(super) fn valid_framing(headers: &HeaderMap) -> bool {
 /// Requires a Tokio runtime with timers, supplied by the helper listener.
 ///
 /// A reset before EOF cannot replace the last accepted upload. See
-/// [`interrupted_body_keeps_previous_upload_and_allows_explicit_retry`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/upload_failure_tests.rs).
+/// [`interrupted_body_keeps_previous_upload_and_allows_explicit_retry`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/upload_failure_tests.rs).
 pub(super) async fn bounded_body(
     mut body: Body,
     maximum: usize,
@@ -218,7 +218,7 @@ pub(super) async fn bounded_body(
 /// Requires a Tokio runtime with timers.
 ///
 /// Connect rejects a one-byte body. See
-/// [`connect_refuses_ambiguous_authority_and_nonempty_body`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/tests.rs).
+/// [`connect_refuses_ambiguous_authority_and_nonempty_body`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/tests.rs).
 pub(super) async fn empty_body(body: Body) -> bool { bounded_body(body, 0).await.is_ok() }
 
 /// Return exact JSON `request` bytes up to `maximum` bytes.
@@ -231,7 +231,7 @@ pub(super) async fn empty_body(body: Body) -> bool { bounded_body(body, 0).await
 /// Requires a Tokio runtime with timers.
 ///
 /// A declared length cannot coexist with transfer coding. See
-/// [`repeated_or_ambiguous_length_is_not_absence`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/http.rs).
+/// [`repeated_or_ambiguous_length_is_not_absence`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/http.rs).
 pub(super) async fn json_body(
     request: Request<Body>,
     maximum: usize,
@@ -254,7 +254,7 @@ pub(super) async fn json_body(
 /// # Errors
 /// Return 400 on conflicting lengths, 415 with `media_error` for the wrong type,
 /// or 413 with `declared_error` or `body_error` on declared or actual size/read failure.
-/// See [`declared_length_must_match_collected_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/studio-helper/src/native/server/admission_tests.rs).
+/// See [`declared_length_must_match_collected_bytes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/studio-helper/src/native/server/admission_tests.rs).
 ///
 /// # Panics
 /// The caller supplies the Tokio timer driver.

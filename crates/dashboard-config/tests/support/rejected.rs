@@ -13,7 +13,7 @@ pub(crate) trait Rejected {
     type Failure;
 
     /// Return the original error or report unexpected success, as checked by
-    /// [`unexpected_success_identifies_the_actual_value`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-config/tests/ble.rs).
+    /// [`unexpected_success_identifies_the_actual_value`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/ble.rs).
     ///
     /// # Errors
     /// Reports the caller and unexpected successful value when admission succeeded.
@@ -29,7 +29,7 @@ where
     type Failure = Failure;
 
     /// Return the rejected value or expose the successful output as in
-    /// [`unexpected_success_identifies_the_actual_value`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/codex/strict-nightly/crates/dashboard-config/tests/ble.rs).
+    /// [`unexpected_success_identifies_the_actual_value`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/ble.rs).
     ///
     /// # Errors
     /// Includes unexpected success and the caller that required failure.
