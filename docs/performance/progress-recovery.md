@@ -1,15 +1,24 @@
 # Progress supervision and RP2350 recovery
 
-The watchdog starts immediately after HAL initialization and before core 1 is
-launched. The initial 15-second limit bounds startup failure; there is no
-cosmetic boot delay. After display initialization, a core-0 task
-checks progress every 50 ms and feeds a two-second hardware deadline only while:
+The dashboard watchdog starts after HAL initialization and before core 1 is
+launched. The initial 15-second limit bounds startup failure. After display
+initialization, a core-0 task checks progress every 50 ms. Outside flash
+maintenance it feeds the watchdog with a two-second hardware deadline only
+when all progress checks pass.
 
-- acquisition task progress has changed within 500 ms;
-- rendering progress has changed within 500 ms;
-- input task progress has changed within 500 ms, including completed reconnect failures;
-- completed transfers have changed within 250 ms while display work is pending;
-- the supervisor itself has not missed more than 250 ms or seen time regress.
+- Acquisition, rendering and input must each advance within 500 ms.
+  A completed input reconnect failure counts as progress.
+- Pending display work requires a completed transfer within 250 ms.
+- The supervisor rejects gaps over 250 ms and backward time.
+
+With `ble-obd`, the [supervisor](../../firmware/pico2/src/tasks/recovery.rs)
+also checks the radio fatal flag and [progress counter](../../crates/dashboard-core/src/ble/runtime.rs).
+The first change has a 10 s budget. After that, 500 ms without observed
+progress latches a failure. During [flash maintenance](../hardware/flash-persistence.md)
+the supervisor rebases radio progress and feeds once on entry. The
+[maintenance monitor](../../crates/dashboard-core/src/health.rs) requires an idle,
+unchanged display and at most 1,000 ms for the pause. Feeding resumes only
+after a validated exit.
 
 Any fault latches until reset. No further feeding occurs, even if a counter
 later changes. This checks task operation: lack of valid ECU measurements must
@@ -29,11 +38,13 @@ progress. No software reset or unsafe lease release is attempted on timeout.
 
 The published Embassy RP 0.10.0 watchdog uses `0x0001fffc` for PSM.WDSEL, the
 RP2040 layout. On RP2350, ROSC/XOSC are bits 2/3 and the register extends through
-bit 24. The private `RecoveryWatchdog` wrapper immediately replaces that mask
-after HAL start with `0x01fffff3`, then checks the readback, enabled/running 1 MHz
+bit 24. The [`RecoveryWatchdog` wrapper](../../firmware/pico2/src/drivers/watchdog.rs)
+immediately replaces that mask after HAL start with `0x01fffff3`, then
+checks the readback, enabled/running 1 MHz
 tick, watchdog enable and disabled debug-pause bits.
-It exposes only feeding. Calling raw HAL start or trigger_reset afterward would
-restore the incorrect mask and is prohibited by this wrapper's interface.
+It exposes feeding, boot evidence and retained fault recording. The raw HAL
+watchdog stays private so callers cannot restore the incorrect mask by
+restarting it or calling `trigger_reset`.
 
 Cross-checked against:
 
@@ -49,9 +60,11 @@ The original mask is inconsistent with RP2350 and the SDK. Since PSM resets are
 sequenced, missing CPU bits alone does not prove a particular observed reset
 failure. No such physical failure has been reproduced here.
 
+The [October dependency review](../dependencies/upgrade-2026-10-11.md) tracked
 Embassy's [RP2350 lost-alarm report #6528](https://github.com/embassy-rs/embassy/issues/6528)
-remains relevant. Also, the [DMA EN-clear fix #6002](https://github.com/embassy-rs/embassy/pull/6002)
-is merged upstream but absent from the latest published HAL. This application
+and [DMA EN-clear fix #6002](https://github.com/embassy-rs/embassy/pull/6002).
+The [vendored HAL](../../firmware/vendor/embassy-rp/src/dma.rs) still writes
+the abort bit and waits for BUSY to clear without first clearing EN. This application
 does not chain or cancel payload DMA, and makes no general cancellation-safety
 claim for that HAL version.
 

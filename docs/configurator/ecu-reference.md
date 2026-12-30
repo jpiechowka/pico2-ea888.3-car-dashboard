@@ -20,8 +20,26 @@ Cards with a dashboard binding also show the authoritative runtime catalogue's r
 
 ## Diagnostic context while researching
 
-Use **Diagnostics** to inspect the existing event list, including severity, category, stable code, subject, sequence, elapsed time and repeated-event count. Warn/Error console output is enabled by default; Debug/Trace is opt-in and shares a ten-events-per-second allowance. Browser output uses fixed severity colours and keeps severity text; generated messages are data, not console formatting strings. The store holds at most512 events and exports at most2MiB of JSONL.
+Use **Diagnostics → Event log** to inspect severity, category, stable code,
+subject, sequence, elapsed time and repeated-event count. The browser console
+shows Warn/Error by default. Debug/Trace output is opt-in and shares a limit
+of ten events per rolling second. The console uses fixed severity colours
+alongside severity text and treats generated messages as data. The store
+holds up to 512 events. **Copy filtered JSONL** and **Download filtered JSONL**
+export up to 2 MiB.
 
 The browser developer console belongs to the browser. It cannot write directly into the PowerShell terminal running Trunk. Native helper job output has its own bounded stream and is separate from browser editing events. Enable **Forward Warn/Error context to local helper terminal** in Diagnostics after connecting the helper. This opt-in lasts only for the current browser session. It sends approved code/category/severity plus workspace, event sequence, client elapsed time and the accepted revision at event capture. Browser console lines include workspace/revision too; the stored event's local message remains available for correlation. The relay never sends messages, subjects, configuration, artwork or capability URLs in its body.
 
-The relay owns a separate request slot, a16-record queue and a two-second desired abort deadline. Both ends allow at most10 records per rolling second; each batch contains at most4 events. Disconnect or opting out clears pending context and aborts the request. An unsettled request keeps its lease, so a stalled relay cannot accumulate more requests. Unknown event codes, full queues, rate limits and uncertain delivery count as dropped; batches are not replayed. Native terminal output uses an independent32-record mailbox and never blocks job pipe readers. Colours respect `NO_COLOR` and terminal detection. An acknowledgement means mailbox admission, not proof of display. Controls report availability, queued, admitted, dropped and pending state; forwarding failures remain local and are not recursively forwarded. Reference browsing does not open a vehicle connection or produce per-frame logs. Do not paste VIN, capability URLs, full configuration or private correspondence into a diagnostic report.
+The relay owns one request slot, a 16-record queue and a two-second target
+for aborting a stalled request. Both ends allow up to 10 records per rolling
+second in batches of up to four. Disconnecting or opting out clears pending
+context and aborts the request. An unsettled request keeps its slot. Unknown
+event codes, full queues, rate limits and uncertain delivery count as drops.
+The relay never replays batches or forwards its own failures.
+
+The terminal uses an independent 32-record mailbox so job pipe readers can
+continue. Colours respect `NO_COLOR` and terminal detection. An acknowledgment
+confirms mailbox admission only. The relay controls report availability,
+queued, admitted, dropped and pending state. Reference browsing opens no
+vehicle connection and generates no per-frame logs. Keep VINs, capability
+URLs, full configurations and private correspondence out of diagnostic reports.

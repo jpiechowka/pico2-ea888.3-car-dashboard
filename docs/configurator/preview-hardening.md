@@ -88,7 +88,7 @@ changing the other three. See [sample quality](../vehicle/sample-quality.md).
 Implementation: `93d194b` (fonts), `f62f52f` (compact rendering optimization),
 and `25aa5c5` (diagnostic previews). The web application uses Leptos 0.8.22,
 custom HTML/CSS and Rust compiled to Wasm, with framework-generated JavaScript.
-The pinned compiler is nightly-2026-10-11, rustc `6f5da406b`.
+This run used nightly-2026-10-11, rustc `6f5da406b`. See the [current pin](../../rust-toolchain.toml).
 
 | Check | Result |
 |---|---|

@@ -100,8 +100,10 @@ Native contracts cover these transitions, all spans/display/fuel
 options, every catalogue definition and route, strict malformed/oversized
 imports, storage failures and binary equality after round trips. The
 [Windows review](../validation/strict-nightly-2026-12-27.md#windows-root-and-image-recheck)
-records native, Wasm and browser checks separately. Studio Clippy still
-reports four duplicate dependencies on both native and Wasm targets.
+records native, Wasm and browser checks separately. The current
+[lint policy](../../LINT_POLICY.md#decisions-before-remediation) excludes the
+duplicate-version check. Track dependency versions in the separate
+[dependency review](../dependencies/upgrade-2026-12-30.md).
 
 JSON parsing enables Serde's direct f32 rounding. Raw decimal input, imported
 JSON and restored drafts therefore produce the same device bytes even around

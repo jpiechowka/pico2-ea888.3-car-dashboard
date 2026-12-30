@@ -1,42 +1,37 @@
 # 2019 SEAT Leon Cupra DNUC dashboard for Pico 2 W
 
-Rust firmware for a Raspberry Pi Pico 2 W, Pimoroni PIM715 display and
-Adafruit 5880 I2C encoder, intended for a 2019 Seat Leon Cupra DNUC.
-**Exact ECU support, electrical installation and physical display FPS are
-unverified.** The default build shows unavailable vehicle channels. Demo data
-requires `demo`. The selected **USB-powered BLE prototype** retains the encoder.
-The `ble-obd` build initializes the onboard radio only when BLE is enabled in the
-configuration. MC+/CX profiles initialize and identify the adapter; they send no
-ECU requests. A separate test-peer service exercises synthetic protocol traffic
-without publishing vehicle readings. [Runtime and qualification limits](docs/vehicle/ble-runtime.md).
+Design a dashboard in **EA888 View Studio**, try it with synthetic data,
+then build the same layout for a Raspberry Pi Pico 2 W and Pimoroni PIM715.
+The shared Rust renderer drives both the browser preview and the display.
 
-Browse the offline **ECU Reference** workspace while configuring views: searchable source/scaling evidence, family limitations and unresolved definitions, with the shared preview retained. [Studio usage](docs/configurator/ecu-reference.md) · [Technical ECU library](docs/vehicle/ecu-reference/README.md).
+[![View Studio showing an eight-cell Timing view with four ignition corrections, oil, lambda, intake air and boost](docs/images/gallery/studio/timing-view.jpg)](docs/configurator/visual-guide.md#views)
 
-[Requirements](#requirements-and-first-run) · [Studio workflows](docs/configurator/gallery.md) · [Widgets](#widget-gallery) ·
-[Orientation](#landscape-and-portrait) · [Startup & controls](#controls-and-startup) · [Build & Flash](#build--flash-from-studio) ·
-[Bluetooth setup](#bluetooth-prototype-in-studio) · [BLE discovery utility](#standalone-ble-discovery-utility) ·
-[NGM identity utility](docs/vehicle/ngm-identity.md) ·
-[Confirmed ECU collector](docs/vehicle/ngm-collector.md) ·
-[Hardware & wiring](#hardware-protection-and-wiring-for-the-dnuc-cupra) ·
-[Architecture](#architecture) · [Validation](#firmware-build-and-validation) ·
-[Rust documentation](docs/validation/rust-documentation.md)
+*Demo data. The four cylinders share one 2×2 tile. The same readout also
+fits 1×1 and 2×1. [Compare all sizes](docs/configurator/gallery.md#ignition-retard-previews).*
 
-The [21 October Rust documentation audit](docs/validation/rust-documentation-audit-2026-10-21.md)
-records source coverage, tested corrections and validation limits. The
-documentation policy includes reproducible private-item and cross-target checks.
-The [2 November full firmware/tooling audit](docs/validation/full-firmware-audit-2026-11-02.md)
-traces both utilities, dashboard, drivers, Studio and helper through ownership,
-cancellation and failure handling, with paired review and explicit validation limits.
+**Start offline.** The default firmware shows unavailable vehicle channels. Demo generates
+readings. The BLE dashboard identifies supported adapter profiles but has no
+qualified live DNUC polling. Only the separate NGM collector offers a confirmed
+ECU read operation. Actual ECU compatibility, installation and physical display
+FPS remain unverified.
 
-[![Studio Views workspace with the shared dashboard preview](docs/images/gallery/workflows/editor.jpg)](docs/configurator/gallery.md#edit-and-repair)
+| Goal | Start here |
+| --- | --- |
+| Open the editor | [Windows setup](#windows-setup) · [Linux and browser scope](#linux-scope) |
+| Design a screen | [First view](#configure-dashboard-views) · [Illustrated guide to all six workspaces](docs/configurator/visual-guide.md) · [Widget gallery](#widget-gallery) |
+| Configure the device | [Orientation](#landscape-and-portrait) · [Buttons, LEDs and startup](#controls-and-startup) · [Bluetooth](#bluetooth-prototype-in-studio) |
+| Test and save | [Simulation and failures](docs/configurator/visual-guide.md#timing-simulation) · [Files and JSON](docs/configurator/visual-guide.md#files-and-json) · [Build & Flash](#build--flash-from-studio) |
+| Work with an adapter | [BLE discovery](#standalone-ble-discovery-utility) · [NGM identity](docs/vehicle/ngm-identity.md) · [Confirmed ECU reads](docs/vehicle/ngm-collector.md) · [Offline ECU reference](docs/vehicle/ecu-reference/README.md) |
 
-*Studio edits a shared-renderer dashboard. Preview readings are synthetic; they do not establish vehicle support.*
+[Hardware and wiring](#hardware-protection-and-wiring-for-the-dnuc-cupra) ·
+[Architecture](#architecture) · [Developer checks](#firmware-build-and-validation) ·
+[Rust documentation](docs/validation/rust-documentation.md) · [Repository layout](#layout)
 
 ## Requirements and first run
 
 | Use | Requirements |
 | --- | --- |
-| Dashboard hardware | Raspberry Pi **Pico 2 W**, Pimoroni **PIM715** display, USB power/data cable; retain the Adafruit **5880 I2C encoder** on the documented 3.3 V connection. No Longan, Pololu or covered power switch is needed for the selected BLE route. |
+| Dashboard hardware | Raspberry Pi **Pico 2 W**, Pimoroni **PIM715** display, USB power/data cable and Adafruit **5880 I2C encoder** on the documented 3.3 V connection. No Longan, Pololu or covered power switch is needed for the selected BLE route. |
 | Vehicle connection | A separately qualified BLE OBD adapter. MC+/CX profiles currently identify the adapter only; buying one does not enable DNUC measurements. [Qualification limits](docs/vehicle/ble-runtime.md). |
 | Edit an existing Studio build | A modern browser with Wasm, IndexedDB and Web Locks on localhost or a secure origin. No Rust, Node/npm or connected Pico is needed on that browser's computer. |
 | Build/serve/flash on Windows | Windows 10/11 x64; current supported **PowerShell 7** (`pwsh`, minimum 7.2); **Python 3.11+ on PATH**; rustup; Visual Studio C++ Build Tools and Windows SDK. Setup installs the repository's pinned compiler and editor/device tools. |
@@ -44,7 +39,7 @@ cancellation and failure handling, with paired review and explicit validation li
 
 ### Windows setup
 
-1. Install the manual prerequisites above. Use **PowerShell 7**, not the bundled
+1. Install the manual prerequisites above. Use **PowerShell 7**. The launcher rejects
    Windows PowerShell 5.1. Reopen the terminal after adding Python/rustup to PATH.
 2. From the repository root, run the explicit setup, then its read-only check:
 
@@ -64,7 +59,9 @@ cancellation and failure handling, with paired review and explicit validation li
    `./configurator/Studio.ps1 -Helper`, then connect from the workspace. Neither
    setup nor connection flashes a device. Stop each foreground process with Ctrl+C.
 
-Setup checks Python and the shell before installing. Concurrent setup runs are
+After a tool update, repeat **Setup** and **Check** to refresh the repository-local
+Trunk, wasm-bindgen, Binaryen and helper. Setup checks Python and the shell
+before installing. Concurrent setup runs are
 rejected; downloads are bounded, hash-checked and staged before publication.
 Normal serving does not silently install missing tools. Follow the actionable
 error and rerun Setup explicitly. [Installation and recovery details](docs/configurator/setup-tools.md).
@@ -80,17 +77,25 @@ or edit in a browser and export a complete project for a Windows build.
 
 ## Configure dashboard views
 
-Drag widgets onto a landscape 4×2 or portrait 2×4 grid, configure up to eight
-named views, and export a complete `.eavp` project. Dashboard-only JSON and compact
-`.eav` exports remain available. The preview
-uses the firmware renderer. See the [View Studio guide](docs/configurator/studio.md)
-for warnings, fuel/AFR, ECU source evidence, local saving and import/export.
-Choose numeric/history, circular, needle, horizontal, vertical or segmented
-gauges. [Gauge and colour controls](docs/configurator/gauges-and-colours.md) include
-fixed or expanding scales, per-widget palettes and separate combined warnings.
-The **Ignition retard** widget places all four cylinders in one cross layout,
-including a 1×1 cell. Studio preview and firmware Demo share its synthetic signals;
-choose numbers, OK/RET, or status and number together. [Examples and warnings](#four-cylinder-ignition-retard).
+### Build the Timing view in the screenshot
+
+1. Open **Views**. The default [Overview](docs/images/gallery/studio/views.jpg)
+   uses every cell. Choose **+ View** and name the empty view `Timing`.
+2. Add **IGN RETARD** with **+**. Under **Layout**, choose **2 × 2**.
+   In **Readout → Primary readout**, keep **Status + number**.
+3. Add **OIL**, **LAMBDA**, **IAT** and **BOOST REL** in that order. Each
+   starts at 1×1 and takes the next free cell. [See the result](docs/images/gallery/studio/timing-view.jpg).
+4. Try **Play** in Appearance. For a warning test, select **Data & warnings →
+   Combined warnings → Current view only**, then return to Views and choose
+   **Channel minima** and **Warnings**. [Compare both popup modes](docs/configurator/visual-guide.md#warning-rules).
+5. Choose **Set as boot** if you want Timing to open first. **Export project**
+   saves a portable `.eavp` copy, including startup and available artwork.
+
+Each of up to eight named views has a 4×2 landscape or 2×4 portrait grid.
+[Find a sensor](docs/configurator/visual-guide.md#widget-by-widget) or
+[compare gauge styles](docs/configurator/gallery.md#scalar-styles-and-sizes).
+The [settings guide](docs/configurator/gauges-and-colours.md) lists defaults,
+units, available detail by size and behavior when a reading goes stale.
 
 A practical native build and verified download succeeded on Windows 11 Pro with an i9-13900HX and
 31.8 GiB RAM; a minimum RAM specification has not been established. The earlier
@@ -99,7 +104,7 @@ A practical native build and verified download succeeded on Windows 11 Pro with 
 
 For a complete project, use **Build & Flash** or **Download build recipe** so
 startup settings and converted artwork are included. For a dashboard-only `.eav`
-export, build with the user's observed working profile:
+export, the following optional Expert example uses the 280/70 profile tested by the owner.
 
 ```powershell
 ./firmware/scripts/Build-Dashboard.ps1 -Name my-views -Profile 280-70 -Mode Demo -Config ./dashboard.eav -Expert
@@ -150,9 +155,16 @@ See [projects and storage](docs/configurator/projects.md),
 [editor state](docs/configurator/editor-state.md) and the
 [editing screenshots](docs/configurator/gallery.md#edit-and-repair).
 
+| I need to… | Open this screen |
+| --- | --- |
+| Repair two overlapping widgets | [Invalid preview](docs/images/gallery/studio/repair.jpg) · [Select a covered tile](docs/images/gallery/studio/covered.jpg) |
+| Copy a look to other widgets | [Preview changes](docs/images/gallery/studio/preset-review.jpg) · [Save a preset](docs/images/gallery/studio/named.jpg) |
+| Review the exact configuration change | [JSON diff](docs/images/gallery/studio/diff.jpg) · [Export choices](docs/images/gallery/studio/files.jpg) |
+| Change a splash after rotation | [Original available](docs/images/gallery/studio/artwork-source.jpg) · [Converted pixels only](docs/images/gallery/studio/artwork-converted.jpg) |
+
 ### Landscape and portrait
 
-**Device → Default screen orientation** chooses 320×240 landscape or 240×320
+**Device → Buttons & encoder → Default screen orientation** chooses 320×240 landscape or 240×320
 portrait, with an optional 180° mounting flip. Boot info, Splash and each named
 view can override it; Debug and Logs follow the device default. Each screen is
 rendered at its native dimensions, including warnings and feedback popups.
@@ -173,7 +185,7 @@ rendered at its native dimensions, including warnings and feedback popups.
 [Physical mounting and display checks](docs/hardware/display-orientation.md).
 Browser previews and host tests do not establish panel scanout, tearing or physical FPS.
 
-[![Portrait 2 by 4 dashboard with shared graph and widget rendering](docs/images/orientation/portrait-editor.jpg)](docs/configurator/orientation.md)
+[![Portrait 2 by 4 dashboard with shared graph and widget rendering](docs/images/gallery/studio/portrait.jpg)](docs/configurator/orientation.md)
 
 *The portrait editor keeps eight cells, native pixel rendering and the same widget
 settings. Orientation changes preview their placement before one undoable Apply.*
@@ -197,7 +209,7 @@ projects preserve their existing settings. Invalid addresses or
 timings remain visible for repair and block export/build. Existing dashboard,
 startup, LED and encoder settings stay available.
 
-[![Studio BLE configuration with CX security guidance and an illustrative peer address](docs/images/gallery/workflows/ble-settings.jpg)](docs/configurator/ble-prototype.md)
+[![Studio BLE configuration with CX security guidance and an illustrative peer address](docs/images/gallery/studio/cx.jpg)](docs/configurator/ble-prototype.md)
 
 **Open synthetic BLE diagnostics** jumps directly to the shared parser/session
 fixture. Exercise fragmented replies, stale epochs, lost notifications, deadlines
@@ -205,7 +217,7 @@ and reconnects without an adapter. Its elapsed times are simulated; Studio does
 not report a physical BLE connection. CX requires encryption and prototype bonds
 are volatile, so a Pico restart requires pairing again.
 
-[![Synthetic BLE diagnostics after a fragmented fixture response](docs/images/gallery/workflows/ble-diagnostics.jpg)](docs/configurator/ble-prototype.md#exercise-the-protocol)
+[![Synthetic BLE diagnostics after a fragmented fixture response](docs/images/gallery/studio/ble-fixture.jpg)](docs/configurator/ble-prototype.md#exercise-the-protocol)
 
 Choose **BLE prototype · wireless adapter** in Build & Flash. The accepted BLE
 settings enter the complete project and firmware build identity. MC+/CX currently
@@ -214,7 +226,7 @@ The test peer uses its own service and never publishes synthetic vehicle reading
 The two-second identity loop can prevent adapter sleep, and USB off does not turn
 off the dongle. Unplug it for long parking.
 
-[![BLE firmware mode with stock clock settings in Studio](docs/images/gallery/workflows/ble-build.jpg)](docs/configurator/building.md#ble-prototype-mode)
+[![BLE firmware mode with stock clock settings in Studio](docs/images/gallery/studio/profile.jpg)](docs/configurator/building.md#ble-prototype-mode)
 
 [Setup and failure-simulation workflow](docs/configurator/ble-prototype.md) ·
 [Radio ownership and qualification limits](docs/vehicle/ble-runtime.md) ·
@@ -223,8 +235,8 @@ off the dongle. Unplug it for long parking.
 ## Widget gallery
 
 These are native shared-renderer crops with synthetic inputs, not live readings
-or recommended DNUC thresholds. Click a crop for its full 320×240 frame. Each
-channel below uses a 2×1 numeric/history widget; the renderer and reproducible
+or recommended DNUC thresholds. Click a crop for the full frame in its native orientation. Each
+scalar example below uses a 2×1 numeric/history widget. The renderer and reproducible
 fixture are described in the [gallery](docs/configurator/gallery.md#shared-renderer-widgets).
 
 | Measurement | Measurement |
@@ -232,13 +244,13 @@ fixture are described in the [gallery](docs/configurator/gallery.md#shared-rende
 | **Relative boost**<br>[![Synthetic Relative boost: 1.20 bar with PSI companion](docs/images/gallery/widgets/widget-boost.png)](docs/images/gallery/widgets/full/widget-boost.png)<br>1.20 bar with PSI companion | **Engine oil**<br>[![Synthetic Engine oil: 95 °C](docs/images/gallery/widgets/widget-oil.png)](docs/images/gallery/widgets/full/widget-oil.png)<br>95 °C |
 | **Coolant**<br>[![Synthetic Coolant: 90 °C](docs/images/gallery/widgets/widget-coolant.png)](docs/images/gallery/widgets/full/widget-coolant.png)<br>90 °C | **DSG oil**<br>[![Synthetic DSG oil: 80 °C; vehicle source unqualified](docs/images/gallery/widgets/widget-dsg.png)](docs/images/gallery/widgets/full/widget-dsg.png)<br>80 °C; vehicle source unqualified |
 | **Intake air**<br>[![Synthetic Intake air: 30 °C](docs/images/gallery/widgets/widget-iat.png)](docs/images/gallery/widgets/full/widget-iat.png)<br>30 °C | **Exhaust gas**<br>[![Synthetic Exhaust gas: 700 °C; vehicle source unqualified](docs/images/gallery/widgets/widget-egt.png)](docs/images/gallery/widgets/full/widget-egt.png)<br>700 °C; vehicle source unqualified |
-| **ECU voltage**<br>[![Synthetic ECU voltage: 13.8 V; not a battery-post measurement](docs/images/gallery/widgets/widget-ecu-voltage.png)](docs/images/gallery/widgets/full/widget-ecu-voltage.png)<br>13.8 V; not a battery-post measurement | **Lambda & AFR**<br>[![Synthetic Lambda & AFR: Lambda 1.00; gasoline-equivalent AFR 14.7](docs/images/gallery/widgets/widget-lambda-afr.png)](docs/images/gallery/widgets/full/widget-lambda-afr.png)<br>Lambda 1.00; gasoline-equivalent AFR 14.7 |
+| **ECU voltage**<br>[![Synthetic ECU voltage: 13.8 V; not a battery-post measurement](docs/images/gallery/widgets/widget-ecu-voltage.png)](docs/images/gallery/widgets/full/widget-ecu-voltage.png)<br>13.8 V; not a battery-post measurement | **Lambda & AFR**<br>[![Synthetic Lambda & AFR: Lambda 1.000 and gasoline-equivalent AFR 14.70](docs/images/gallery/widgets/widget-lambda-afr.png)](docs/images/gallery/widgets/full/widget-lambda-afr.png)<br>Lambda 1.000 and gasoline-equivalent AFR 14.70 |
 
 ### Four-cylinder ignition retard
 
-[![Ignition widget controls and synthetic Studio preview](docs/images/gallery/ignition/studio-combined.jpg)](docs/configurator/gallery.md#ignition-retard-previews)
+[![Ignition widget controls and synthetic Studio preview](docs/images/gallery/studio/ignition.jpg)](docs/configurator/gallery.md#ignition-retard-previews)
 
-Add **Ignition retard** from the widget library. The cross orders cylinders 1/2
+Add **IGN RETARD** from the sensor library. The cross orders cylinders 1/2
 above 3/4, independent of firing order. Each cell shows a signed correction in
 degrees, **OK/RET**, or both, such as **RET −2.5°** and **OK 0.0°**. All three
 modes support 1×1, 2×1 and 2×2 in landscape or portrait, including mounting flips.
@@ -318,30 +330,34 @@ sample. Numeric companions work at every size; gauge companions need 2×1 or 2×
 - **Markers and bands:** peak holds, manual references and up to three bands are
   configurable. A manual reference is your setting, not an ECU-requested target.
 
+[All widget inspectors and settings](docs/configurator/visual-guide.md#widget-by-widget) ·
 [Units, history and warning details](docs/configurator/advanced-controls.md) ·
 [Gauge colours and scales](docs/configurator/gauges-and-colours.md)
 
 ## Build & Flash from Studio
 
 In a second terminal, run `./configurator/Studio.ps1 -Helper`. Open **Build & Flash**,
-connect the helper and check prerequisites. Choose Demo or Vehicle (BLE), a named
-profile or validated custom clocks, and inspect the actual frequencies and
+connect the helper and check prerequisites. Choose **Demo · synthetic engine values**
+or **BLE prototype · wireless adapter**. Select a named profile or validated
+custom clocks, and inspect the actual frequencies and
 compiler options before building the accepted project. Invalid drafts block a
 new build; changes after a build mark its firmware as different. Identity includes
 startup and converted artwork as well as dashboard configuration. Requested clocks
 may differ from actual PLL/divider results; inspect CPU, peripheral and SPI values.
 Payload-only transfer estimates do not measure physical display FPS.
 
-[![Build and Flash workspace with profile options and artifact workflow](docs/images/gallery/workflows/build-flash.jpg)](docs/configurator/gallery.md#build-and-flash)
+[![Checked stock Demo UF2 and matching project hashes in Build and Flash](docs/images/gallery/studio/admission.jpg)](docs/configurator/gallery.md#build-and-flash)
 
-*Build, artifact validation and device operations are separate stages. See the
-[profile and clock screenshots](docs/configurator/gallery.md#build-and-flash).*
+*The Windows helper compiled the Demo project and checked the image. No device
+was scanned. [Compare the file after changing options](docs/images/gallery/studio/older-build.jpg)
+or [walk through the build controls](docs/configurator/visual-guide.md#build-and-flash).*
 
 After a build passes its artifact checks, Studio offers a checked UF2 download
 and explicit flashing. The [practical image checks](docs/performance/memory-layout.md#practical-image-checks-and-experimental-proof)
 bind source/configuration identities, ELF/UF2 contents, memory limits and
 conservative stack bounds. The unfinished instruction-level proof is a separate
 research check. Neither establishes physical hardware behavior.
+If Windows reports a path too long for MSVC, use a [shorter checkout path](docs/configurator/building.md#accepted-project-upload-and-native-capture) and rebuild.
 The [validator allocation repair](docs/performance/memory-layout.md#experimental-validator-allocation-repair-2026-10-17)
 records its measured memory/CPU tradeoff and the remaining proof work.
 
@@ -385,9 +401,10 @@ research candidate, not a value discovered from the adapter.
 The separate [`ngm-collector` image](docs/vehicle/ngm-collector.md) retains
 adapter-only Inspect and adds **hold B → confirm ECU reads**. It collects a fixed
 28-entry engine manifest once: session/identity information, existing widget
-research channels and the twelve owner-observed OBDeleven channels. It first
-requires a fresh valid INFO reply, space for all bounded evidence and an observed
-default ECU session. No unlock, session-change, ECU write, flashing, fault clearing,
+research channels and the twelve owner-observed OBDeleven channels. A fresh, valid INFO reply and enough capture space are required
+before opening the diagnostic route. The first ECU read requests `F186`.
+Only an exact `62 F1 86 01` reply allows the remaining 27 reads.
+No unlock, session-change, ECU write, flashing, fault clearing,
 arbitrary command or automatic retry is available. Reads and their required
 flow-control replies are active CAN traffic; private adapter behavior and exact
 ECU support remain unverified. Raw results and explicitly unqualified candidate
@@ -421,7 +438,7 @@ export them later over normal USB as binary, JSON and text.
 | Y | Pause/resume scanning; keep the device list | Cancel any inspection and return to scanning |
 | Hold Y for 2 seconds | Clear the LED error latch, device list and live GATT evidence, then restart scanning; saved slots remain | Same recovery action |
 
-**Why three pages with X but nine with encoder click?** Advertisement packets
+**Why does Inspect show more pages than X?** Advertisement packets
 need fewer pages. Inspection adds the device's GATT records. The headings now
 say **ADVERTISEMENT** or **ADVERTISEMENT + GATT**, and an advertisement-only view
 says **GATT not inspected**, rather than implying that discovery failed. Page
@@ -445,7 +462,7 @@ fresh advertisement before inspection. [Error meanings and limits](docs/vehicle/
 
 | Scan and select | Inspect services and characteristics |
 | --- | --- |
-| ![Synthetic BLE scan list](docs/images/ble-probe/scan-synthetic.png) | ![Synthetic GATT detail page](docs/images/ble-probe/details-2-synthetic.png) |
+| ![Synthetic BLE scan list](docs/images/ble-probe/scan-synthetic.png) | ![Synthetic GATT detail page](docs/images/ble-probe/details-5-synthetic.png) |
 
 | X: advertisement only | Encoder click / X in details: GATT |
 | --- | --- |
@@ -455,7 +472,7 @@ These are actual shared-renderer captures with synthetic peers. Names, signal
 strength, address types, raw advertising bytes, UUIDs, handles, properties and
 readable standard information remain available for photographs and saved export. Pausing
 keeps the list stable; limits, protected fields and partial results stay explicit.
-There are no automatic connections, pairing or OBD commands. A successful GATT
+The standard probe never connects automatically, pairs or sends OBD commands. A successful GATT
 inspection does not establish adapter or ECU compatibility.
 
 To save, wait for Paused, **hold X for two seconds**, choose slot 1–4 with A/B or
@@ -533,7 +550,7 @@ The utility stays **outside Studio** and replaces the dashboard until you flash
 the dashboard back. It uses both cores, two fixed framebuffers, Cortex-M33
 instructions and bounded operation-specific policies. The wrapper builds/checks only;
 flashing is a separate explicit operation. The display stays full-brightness
-landscape. Its RGB status is:
+landscape. The LED shows the following states.
 
 | Colour | Probe state |
 | --- | --- |
@@ -555,7 +572,7 @@ Clean termination requires controller reason `0x13` or `0x16`; a missing reason
 or a timeout such as `0x22` cannot qualify. The [termination follow-up](docs/validation/probe-termination-followup-2026-10-20.md)
 fixes false green after completed inventory and preserves abnormal disconnects
 during dashboard maintenance. These are reporting fixes; the first-boot red
-observation and missing TV remain unqualified hardware questions.
+observation and intermittent TV discovery remain unqualified hardware questions.
 The latest [name/reset follow-up](docs/validation/probe-slot3-discovery-2026-10-20.md)
 preserves observed names across nameless packets and retains a successful GAP
 Device Name after explicit Inspect. It adds saved device name/address/generation
@@ -609,8 +626,9 @@ zero age. Synthetic Studio FPS displays `--` because it has no Pico transfer mea
 The historical October audit's traced BLE dashboard images retain 65,768 bytes of core-0 headroom,
 232 bytes above the unchanged admission floor; the probe retains 117,856 bytes.
 [Exact images, stack assumptions and verification](docs/validation/full-code-audit-2026-10-20.md#final-linked-images).
-Current source-bound results are recorded separately in the
-[November audit](docs/validation/full-firmware-audit-2026-11-02.md#verification-record-and-remaining-gates).
+See the [November audit](docs/validation/full-firmware-audit-2026-11-02.md#verification-record-and-remaining-gates)
+and [December linked-image checks](docs/validation/strict-nightly-2026-12-27.md#windows-results-and-limitations)
+for later snapshots. Recheck each image before use.
 
 The [2026-10-19 audit and validation record](docs/validation/probe-offline-audit-2026-10-19.md)
 maps fixes to both firmware routes, records tests and linked memory, and separates
@@ -715,8 +733,8 @@ BLE settings default to disabled and require an explicit peer address.
 All Rust workspaces pin
 `nightly-2026-12-27`, installed after `rustup update`; firmware also requests
 `thumbv8m.main-none-eabihf` and `target-cpu=cortex-m33`. The root `rustfmt.toml` applies to the workspaces.
-The [dependency review](docs/dependencies/upgrade-2026-10-18.md) records the October
-releases, compatibility constraints and reviewed local HAL corrections.
+The [December dependency review](docs/dependencies/upgrade-2026-12-30.md)
+records compatible releases, the two direct version holds and the PNG fix.
 
 Run shared correctness checks from `host/`:
 
@@ -759,6 +777,8 @@ process, concurrency and failure-path fixes, source coverage and the remaining
 physical-validation boundaries. Vendor source/archive verification now uses
 the typed, bounded [Rust verifier](crates/dashboard-provenance/README.md).
 
+The [October Rust documentation audit](docs/validation/rust-documentation-audit-2026-10-21.md)
+records the original source coverage and tested documentation corrections.
 The [20 October full-code audit](docs/validation/full-code-audit-2026-10-20.md)
 records shared runtime, vendor, tool and test corrections. The
 [copied-input review](docs/dependencies/full-code-audit-2026-10-20.md) retains
@@ -969,13 +989,18 @@ Full brightness. Defaults apply when no valid journal exists. Persistence failur
 visible. See [startup status](docs/vehicle/startup-status.md) and
 [settings](docs/performance/settings-journal.md).
 
+[Button mappings](docs/images/gallery/studio/buttons.jpg) ·
+[RGB indicator](docs/images/gallery/studio/indicator.jpg) ·
+[Startup and artwork](docs/configurator/visual-guide.md#startup-and-artwork) ·
+[All ten themes](docs/configurator/startup-gallery.md)
+
 The following tables show defaults. Accepted per-screen tap/hold and encoder
 remaps follow [the controls and recovery contract](docs/configurator/control-mapping-design.md).
 Ordinary assigned holds default to 800 ms and suppress the release tap. Dashboard
 A/B holds select previous/next view; Debug A/B/X holds lower/raise/toggle brightness;
 Logs A/B/X holds scroll older/newer/return live. A fixed two-second Y hold always
 recovers Dashboard, the selected view and Full brightness, even from Off.
-The [v4 release](docs/configurator/advanced-v4-release.md) describes advanced
+The [historical v4 release](docs/configurator/advanced-v4-release.md) describes advanced
 units/history/markers/warnings/RGB. Studio also includes organized workspaces,
 the ECU reference, startup artwork and local Build & Flash.
 
@@ -1052,12 +1077,12 @@ completions. Appearance preview uses synthetic reconstructed history; use the
 simulator for timing and completion behavior. Resources distinguish encoded file
 sizes from artifact-bound target figures; absent measurements remain explicit.
 
-[![Mixed landscape and portrait resource diagnostics beside the synthetic preview](docs/images/gallery/workflows/maintenance-occupancy.jpg)](docs/configurator/gallery.md#check-layout-and-file-budgets)
+[![Mixed landscape and portrait resource diagnostics beside the synthetic preview](docs/images/gallery/studio/mixed.jpg)](docs/configurator/gallery.md#check-layout-and-file-budgets)
 
 **Diagnostics → Measurements** reports each view's effective grid, occupied cells
 and actual serialization budgets. Landscape and portrait overrides are resolved
 independently. The panel also distinguishes configured source definitions from
-qualified live measurements. [Narrow-layout example](docs/images/gallery/workflows/maintenance-occupancy-narrow.jpg).
+qualified live measurements. [Narrow-layout example](docs/images/gallery/studio/narrow.jpg).
 
 Warning rules support hysteresis, dwell, priority, latching and snooze. Dwell needs
 new qualified measurements. Acknowledging an active warning does not clear it;
@@ -1067,7 +1092,7 @@ completed. A new episode interrupts snooze.
 The offline ECU Reference provides searchable request/decoder definitions, source
 links, runtime availability and qualification limits. Family evidence and candidate
 signals do not establish exact-controller support or activate a decoder.
-[Browse diagnostic and reference screenshots](docs/configurator/gallery.md#diagnostics-and-source-evidence),
+[Browse diagnostic and reference screenshots](docs/configurator/visual-guide.md#diagnostics),
 [workspace guide](docs/configurator/workspace-and-diagnostics-design.md) and
 [warning controls](docs/configurator/advanced-controls.md).
 
@@ -1089,6 +1114,9 @@ See [the shared catalogue and build options](docs/configurator/building.md) and
 ## Layout
 
 ```text
+crates/dashboard-build-profiles/  Clock catalogue, PLL and SPI validation
+crates/dashboard-helper-protocol/  Typed Studio and helper messages
+crates/dashboard-provenance/  Host archive and vendor source verification
 crates/dashboard-core/  Shared no_std rendering, models and diagnostic contracts
 crates/dashboard-config/  Bounded schema, catalogue, fuel model and binary codec
 crates/dashboard-config-tools/  Host validation and build snapshot tools
@@ -1097,6 +1125,7 @@ configurator/       Rust/Wasm view editor, shared pixel preview and local saving
 studio-helper/      Native prerequisites, builds, device inspection and flashing
 configs/            Reviewed default JSON and compact runtime configuration
 firmware/pico2/src/  Hardware application, tasks, profiling and drivers
+firmware/ble-probe/  Standalone BLE, NGM identity and confirmed-read tools
 firmware/vendor/    Reviewed HAL/BLE/radio source, radio binaries and provenance
 firmware/scripts/   Build, ownership, logging, vendor and ELF gates
 host/               Same pure Rust modules, replay/pixel tests and Criterion

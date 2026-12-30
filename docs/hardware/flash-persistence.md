@@ -114,7 +114,7 @@ need the exact-image hardware runbook.
 
 ## Runtime ownership contract
 
-The integrated save path enforces these rules before writing:
+The dashboard settings save path coordinates both cores throughout each write.
 
 1. One core0 flash owner limits all operations to the two journal sectors and
    verifies identity QMI mapping. No outer critical section/IRQ context: HAL
@@ -122,19 +122,21 @@ The integrated save path enforces these rules before writing:
    cross-core spinlock/IRQ deadlock is possible.
 2. Stop display admission and drain the actual affine DMA lease; leave CS high,
    SPI idle, all owned DMA idle, no chained transfers and XIP STREAM_CTR zero.
-3. Let the encoder finish I2C. Never cancel a live locked-HAL I2C/DMA future.
-   Core1's UART owner drains TX/BUSY, invalidates its diagnostic epoch and parks
-   its application work while retaining IRQ availability for HAL lockout.
-4. A finite one-shot supervisor maintenance ticket starts only while healthy,
-   never clears a latched fault, and never renews itself. Keep the hardware
-   watchdog active; no feed loop inside synchronous flash writes.
+3. Obtain a finite maintenance ticket from the supervisor while healthy.
+   The ticket cannot clear a latched fault or renew itself. Keep the hardware
+   watchdog active and never feed it inside a synchronous flash operation.
+4. Let the encoder finish I2C and park core1 acquisition with IRQs available
+   for HAL lockout. On `longan-rx12`, drain UART TX/BUSY and invalidate the
+   diagnostic epoch. On `ble-obd`, park the core0 radio owner at a completed
+   bus boundary. Never cancel a live HAL I2C or DMA future.
 5. A two-sector journal uses distinct 256-byte data and commit pages, binds
    schema/length/generation/CRC, checks value ranges, and verifies blank erase,
    programmed data and committed readback. Never erase the latest valid sector
    before a replacement commits. Torn slots remain consumed.
-6. Resume UART only through discard and a fresh qualified handshake; the 32-byte
-   hardware FIFO cannot bridge a flash erase. Preserve actual sample ages and
-   explicitly break TE interval measurements across maintenance.
+6. On the wired backend, resume UART through discard and a fresh qualified
+   handshake because the 32-byte hardware FIFO cannot bridge a flash erase.
+   On BLE, invalidate sessions spanning the pause. Preserve actual sample
+   ages and explicitly break TE interval measurements across maintenance.
 
 HAL async erase/write call blocking operations. Timer cancellation cannot bound
 their ROM waits. W25Q32RV's manufacturer AC table gives 240 ms maximum 4 KiB erase
@@ -176,12 +178,15 @@ later integrated artifact measurements. Hardware validation remains separate.
 
 ## Checked owner barrier and physical range
 
-The shared `maintenance::Gate` adds a generation and phase checked barrier for
-the input and acquisition owners. Both must acknowledge the current Park before
-writing; stale, duplicate, failed or previous-phase replies cannot grant it.
+The [dashboard barrier](../../firmware/pico2/src/tasks/maintenance.rs) uses
+[`Gate::with_radio`](../../crates/dashboard-core/src/maintenance.rs) to require
+input and acquisition acknowledgments in every build. With `ble-obd`, it
+also requires the radio owner even when the configuration disables BLE.
+Each required owner must acknowledge the current Park generation before
+writing. Stale, duplicate, failed or previous-phase replies cannot grant it.
 Preparation has 400 ms, synchronous work has 500 ms from admission, and the
 existing health ticket caps the whole window at 1000 ms. Release also works
-after rejected preparation, but both owners must acknowledge Resume before the
+after rejected preparation, but every required owner must acknowledge Resume before the
 ticket can end. Write/resume expiry and backwards initiator time remain fatal
 across release. No lock or hardware wait is hidden in this model.
 
@@ -220,9 +225,12 @@ Main waits for the exact outstanding display completion and retains both affine
 leases before requesting maintenance. The supervisor grants one entry feed and
 then withholds all feeds until matching completion; the 2-second hardware
 watchdog remains active. Input acknowledges only between complete I2C iterations
-and after the peripheral reports idle. Acquisition stops admission, drains the
-whole UART command/flush/BUSY, invalidates transport samples and parks its work
-with IRQs enabled. Neither owner fakes normal progress while parked.
+and after the peripheral reports idle. Acquisition stops admission and parks
+with IRQs enabled. The wired owner first drains the whole UART command,
+flushes, waits for BUSY to clear and invalidates transport samples. The
+[BLE owner](../../firmware/pico2/src/tasks/ble.rs) checks radio CS and DMA1,
+invalidates earlier sessions even on a rejected save and acknowledges Resume
+before new bus work. See the [radio pause contract](../vehicle/ble-runtime.md#flash-cancellation-and-watchdog).
 
 Every page/erase rechecks the live 500 ms write permit, range/mapping/profile,
 all DMA channels idle, display DMA chaining disabled, SPI idle/TX empty, CS high
@@ -233,17 +241,19 @@ restoration stays in RAM without feeding; failed owner resumption retains the
 health ticket until watchdog recovery.
 
 After the final synchronous operation and before yielding, TE records a gap.
-UART resumes through fresh discard/bootstrap. Encoder events/debounce and all
+The optional UART resumes through fresh discard/bootstrap. Encoder events/debounce and all
 four button states reset, while sample timestamps retain wall-clock age. Main
 discards the pre-maintenance render, invalidates its cache and renders again
 from the current quality/link state before submitting another frame.
 
-Independent source and linked-code reviews found no additional blocker. Both
-outlines pass 237 host runtime tests and two compile-fail checks; strict host
-and Longan Clippy pass. Release static SRAM is 380368 B stock, 383656 B Longan
-with TE, and 387160 B Demo300 with both traces; corresponding core0 headroom is
-143920, 140632 and 137128 B. These are linked allocations, not measured peak
-stack use. Serial/full-frame also passes the byte/layout gates.
+At the original settings integration checkpoint, source and linked-code
+reviews found no additional blocker. Both outlines passed 237 host runtime
+tests and two compile-fail checks. Strict host and Longan Clippy passed.
+Release static SRAM was 380368 B stock, 383656 B Longan with TE, and 387160 B
+Demo300 with both traces. Corresponding core0 headroom was 143920, 140632
+and 137128 B. These figures describe linked allocations at that checkpoint.
+Peak stack use requires hardware measurement. Serial/full-frame also passed
+the byte/layout gates.
 
 ## Hardware acceptance boundary
 

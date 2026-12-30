@@ -1,0 +1,539 @@
+{
+  "date": "2026-12-30",
+  "source": "a4bb345a1152800d8d5a8703ab4b214fc3d45a2f",
+  "browser": "Edge 159.0.4402.78 on Windows x64, isolated loopback origins",
+  "device_scale_factor": 1,
+  "synthetic_readings": true,
+  "device_access": false,
+  "helper": "Windows x64, stock Demo offline build, matched SHA-256 on download",
+  "tools": {
+    "toolchain": "nightly-2026-12-27",
+    "trunk": "0.22.3",
+    "wasm-bindgen": "0.2.131"
+  },
+  "wasm": {
+    "dashboard-configurator-e779635564d56353_bg.wasm": "4defaceb87de305daec84f62c1b960713367714d59639d9e48f1df1ef3215605",
+    "startup-worker_bg.wasm": "352586a2246b5bf82de6d3b7fcafdf8b7170b79eba4acf6df320fd54e6a58194"
+  },
+  "demo": {
+    "uf2_bytes": 1239040,
+    "uf2_sha256": "5e9ce32833ea2f7afee2aa95749ddf271ff72280db856ce18f770763a540dfe7"
+  },
+  "screens": {
+    "ack.jpg": {
+      "width": 1440,
+      "height": 1210,
+      "sha256": "32a9ef8cb0a3908700bbf752e854ae57b49d9be334a3e5c8f9ae8a789dab194b"
+    },
+    "admission.jpg": {
+      "width": 1440,
+      "height": 1200,
+      "sha256": "512bd384daa872c1b5d5bd92b3cb4ccdd213031c3ff4369e57bb334675214dd6"
+    },
+    "afr.jpg": {
+      "width": 1440,
+      "height": 1480,
+      "sha256": "892315a2a5fa736d013ff39839ab2d74a95de8dae99112c142559d3714f8d8a5"
+    },
+    "artwork-converted.jpg": {
+      "width": 1440,
+      "height": 1350,
+      "sha256": "8ea515df0608fa4f72e84876d66d15764ef90bfaccb6047e453a13ebc43853d2"
+    },
+    "artwork-source.jpg": {
+      "width": 1440,
+      "height": 1350,
+      "sha256": "a5cd43f873748900b0fada547c1b2e392a34152637d3959540d062fc022b1179"
+    },
+    "ble.jpg": {
+      "width": 1440,
+      "height": 1630,
+      "sha256": "c466303ca89aa15fe69347e7b902e51d45e5d35322e206afc484e26ae478e41e"
+    },
+    "ble-fixture.jpg": {
+      "width": 1440,
+      "height": 1210,
+      "sha256": "29947ea2fe5f3171ecc3642847d8ccbeafdab31f680a25977f936a30f71fb22c"
+    },
+    "ble-loss.jpg": {
+      "width": 1440,
+      "height": 1420,
+      "sha256": "6acff862a807a2ad4b8389453fa841469082b72dfc6fa582e332918225fbd268"
+    },
+    "ble-repair.jpg": {
+      "width": 1440,
+      "height": 1759,
+      "sha256": "85dcbff8223187d6fec6e4e416bd92bd0f384d4e77621d2644408e9ebf273782"
+    },
+    "blend.jpg": {
+      "width": 1440,
+      "height": 1300,
+      "sha256": "857d7d5eea7ea3786b357d79a086e8c5c0ff9383bda76142d404cd11ed9e0451"
+    },
+    "build.jpg": {
+      "width": 1440,
+      "height": 3405,
+      "sha256": "49487634b58ffd4f21dfb0dfa515485164459de03207cefc06820f3dc19654b9"
+    },
+    "button.jpg": {
+      "width": 1440,
+      "height": 1250,
+      "sha256": "2f9cec9ae36198d583c8e3fa81992105c9bccd13f91ca83109ad73808ed38fe9"
+    },
+    "buttons.jpg": {
+      "width": 1440,
+      "height": 2784,
+      "sha256": "ef1b6dbddb5d1fd2f06809ad065eccf9367055c720411daf9a972b6e67544ea3"
+    },
+    "channel-boost.jpg": {
+      "width": 1440,
+      "height": 1550,
+      "sha256": "4a459e467994c03cb3b0d320b5131d7390f9baeac9edd0a1073dfdab2d08f525"
+    },
+    "channel-coolant.jpg": {
+      "width": 1440,
+      "height": 1474,
+      "sha256": "07657f374baa1a7c6dfa551433b1cb7fbf26e2a436b9804c7882e5ddd1809ca3"
+    },
+    "channel-dsg.jpg": {
+      "width": 1440,
+      "height": 1474,
+      "sha256": "34a32384c1a2ff064ee103b2d5fc2d4b578de9ecb8711333fce73262aed3722c"
+    },
+    "channel-ecu-voltage.jpg": {
+      "width": 1440,
+      "height": 1474,
+      "sha256": "ec7045c17ac996fbe8397633c41d1e3dbc61bb47468221add8030a13a4a5c2ce"
+    },
+    "channel-egt.jpg": {
+      "width": 1440,
+      "height": 1474,
+      "sha256": "33e146f34c64ecc4e0fe85fc90dd32870ed088b3f7e303415c64eac13aa28b6f"
+    },
+    "channel-iat.jpg": {
+      "width": 1440,
+      "height": 1474,
+      "sha256": "1cd4cfa917313e3c123a4b3b8cc35ea58b75187f772953e31844d1652cac7bd1"
+    },
+    "channel-lambda.jpg": {
+      "width": 1440,
+      "height": 1480,
+      "sha256": "ff0238e513170ff038e96cb7e7a6f4a9a49e37e577400cfd282981876e07f7eb"
+    },
+    "channel-oil.jpg": {
+      "width": 1440,
+      "height": 1474,
+      "sha256": "0f590bfe81c7f105a15a1fd239c0158a2cd4eb6c476be049defc736bc5123147"
+    },
+    "colors.jpg": {
+      "width": 1440,
+      "height": 2994,
+      "sha256": "62f508d911141c50a4c4683e4df16586e4b03a9cd43a5cceaabe77597fd14f0f"
+    },
+    "combined.jpg": {
+      "width": 1440,
+      "height": 1608,
+      "sha256": "ad6a46b6009c4192e8147fb9bdabfa3b54e9aad36016b65e1dfa7582190650d2"
+    },
+    "connected.jpg": {
+      "width": 1440,
+      "height": 3472,
+      "sha256": "a624150e7d711c52ad9292fcbb25a99f0920dbbefd4409acb4d20ef5776a2978"
+    },
+    "covered.jpg": {
+      "width": 1440,
+      "height": 1320,
+      "sha256": "6962fe7ab16cb504f114db77a3adef694291fc8a1df8f72e3ef8901e87e77e0e"
+    },
+    "custom.jpg": {
+      "width": 1440,
+      "height": 1210,
+      "sha256": "9cc039ebcd62bea261de8203d223a8e9b5bf5762ca773938c29fa2eb10b4f531"
+    },
+    "custom-clocks.jpg": {
+      "width": 1440,
+      "height": 1420,
+      "sha256": "72931db77d2dfd735ca8b64403c7eceeb0cac2536f1f8eb59cd100f56becc478"
+    },
+    "cx.jpg": {
+      "width": 1440,
+      "height": 1630,
+      "sha256": "cd0180a71d55bbf94b7d799878138077ecfeb67a0572bef7c35c001067c8533c"
+    },
+    "data.jpg": {
+      "width": 1440,
+      "height": 1330,
+      "sha256": "950ced01c35642412de93a31c6f0b57e726b06982e54412184377c369cc88fe9"
+    },
+    "debug.jpg": {
+      "width": 1440,
+      "height": 1190,
+      "sha256": "1db6584b3f7f755e62b5ba18212a9f53b746362d7e69344c8bc10dd6f87edc8c"
+    },
+    "dial.jpg": {
+      "width": 1440,
+      "height": 2554,
+      "sha256": "e32f315b596dadf4ac830044a498ee547c49d96ab9493ea9ca48c3f5afc30f41"
+    },
+    "diff.jpg": {
+      "width": 1440,
+      "height": 1420,
+      "sha256": "596ca1e9a7dab781175cabc8ec30591dd75276e1603f8dd8fae2ff7f3d2edc3e"
+    },
+    "drag.jpg": {
+      "width": 1440,
+      "height": 1420,
+      "sha256": "f577c97eaa841d94619a1a3348f5b130baf4cb2761a36b8111680a4cc4ba0a77"
+    },
+    "dual.jpg": {
+      "width": 1440,
+      "height": 1550,
+      "sha256": "1d72ec0845483dee48225fcda9b9cd76741c467ce7aec43ade303802557fcaf7"
+    },
+    "ecu.jpg": {
+      "width": 1440,
+      "height": 1827,
+      "sha256": "df0023de34e2a51cee480956e090bae54acd3400e28ce973e328e3777a03a255"
+    },
+    "events.jpg": {
+      "width": 1440,
+      "height": 1260,
+      "sha256": "860d0723cd57e751ecc873114e1f52018f203f2a0ca7bdccdb858625ca1ff7a1"
+    },
+    "fault.jpg": {
+      "width": 1440,
+      "height": 1280,
+      "sha256": "705ba29ea2dd357b0185708e18a67525659b7bcbd54748680e85ea7e2bf2ad0a"
+    },
+    "files.jpg": {
+      "width": 1440,
+      "height": 1638,
+      "sha256": "2decb5bf5941e55432cd2ebe3b632b356cb9c87038237f38540cf38fb18bb12b"
+    },
+    "find.jpg": {
+      "width": 1440,
+      "height": 1000,
+      "sha256": "1f1b36c9007ad36c1fcdd31f9314b39829080dc61eff59043e85b358e9c7f6a5"
+    },
+    "gauge.jpg": {
+      "width": 1440,
+      "height": 1420,
+      "sha256": "fe0f7ade6807a7b2590da19a156b7e028c086645f792511d768a61b22fb250cf"
+    },
+    "gif.jpg": {
+      "width": 1440,
+      "height": 1420,
+      "sha256": "f3bd3913f7bf648cfddce22756dc7ce78709ba0c0af1f617f6c7ab82f6e6ed88"
+    },
+    "global-popup.jpg": {
+      "width": 1440,
+      "height": 1410,
+      "sha256": "cf15a669ba833555bbcb455e7941478a90e3bd436db372c19fe66e0743c5ca44"
+    },
+    "graph.jpg": {
+      "width": 1440,
+      "height": 1381,
+      "sha256": "afefe5fa2cad1ead5c3d9d10b40ef6fda00d9b6701b9d9609f6c82264c1b311c"
+    },
+    "history.jpg": {
+      "width": 1440,
+      "height": 1420,
+      "sha256": "f6756ce0dabb12ec485132c17818e18cd5830305acc3da1c6925acf5b3cbb2ed"
+    },
+    "ignition.jpg": {
+      "width": 1440,
+      "height": 1381,
+      "sha256": "758f9eb0094581e2fb36753a238ad777a874f235246df1ac6567be46a814d229"
+    },
+    "ignition-alert.jpg": {
+      "width": 1440,
+      "height": 2231,
+      "sha256": "1c9c0afcde1235b73efdc3a7ad946b853588a50a0034338afba0ce350a0338de"
+    },
+    "ignition-degrees.jpg": {
+      "width": 1440,
+      "height": 1381,
+      "sha256": "41a5ab8dd1a38b4bbf84c6b3d02d7e2b58a377ba6daed075a10de8975d0d9a38"
+    },
+    "ignition-lines.jpg": {
+      "width": 1440,
+      "height": 2231,
+      "sha256": "1795b74077b2ea9d1234d978af658483e2a31839bcf9ca1e63b4eeabe7b84e92"
+    },
+    "ignition-status.jpg": {
+      "width": 1440,
+      "height": 1381,
+      "sha256": "7ed5b384dedf1d9f86e700d2380aa3dc1b0c4c8f224e400c8611f070c490d83f"
+    },
+    "import-error.jpg": {
+      "width": 1440,
+      "height": 1638,
+      "sha256": "55882c2428555cf12eab92c835a42e4efb573205d4091f18ead5e38e8b31fa63"
+    },
+    "indicator.jpg": {
+      "width": 1440,
+      "height": 2190,
+      "sha256": "2ba5ada529e1c8cbd5e18bf73ccc4c2c082b0609f98688a6c35452df66eb1118"
+    },
+    "inspect-field.jpg": {
+      "width": 1440,
+      "height": 3069,
+      "sha256": "db552c1f0c430b4391403876869f7f90cc6693d3809ed3de473e5eadf08f1351"
+    },
+    "issues.jpg": {
+      "width": 1440,
+      "height": 2014,
+      "sha256": "312106b6d540b2db70466902e90344556d910d90827e7d8936ddf8669517022e"
+    },
+    "json.jpg": {
+      "width": 1440,
+      "height": 2564,
+      "sha256": "9fb0c3a7873ab666b75352f4d328a2fe06b927d2063d06da0978725509b1be1e"
+    },
+    "json-invalid.jpg": {
+      "width": 1440,
+      "height": 1320,
+      "sha256": "3e7a60f6e008c38201ef5663f75b3564bdefd496baeb34a7bc75721090b7dc72"
+    },
+    "lambda-rule.jpg": {
+      "width": 1440,
+      "height": 2283,
+      "sha256": "689f4b3e055f1d7b87f3b919d34dc06b331491e0b4fd5e895ba284973dcfdcc1"
+    },
+    "lines-popup.jpg": {
+      "width": 1440,
+      "height": 1410,
+      "sha256": "a7a323d6c42d1582379350110679b68908d1fc101533daf15daf06cc024566c9"
+    },
+    "list.jpg": {
+      "width": 1440,
+      "height": 1608,
+      "sha256": "276f317587343e49bf05dc3a24e99a24d9106524d844455fb726355427bba295"
+    },
+    "logs.jpg": {
+      "width": 1440,
+      "height": 1190,
+      "sha256": "38cdfe2bea2aa6d37600e72291b7443e9e0aaae7ec5d964006eb4892af7d75e1"
+    },
+    "mapping.jpg": {
+      "width": 1440,
+      "height": 2784,
+      "sha256": "d6503b7c2a2b31c5bbb7627c13e03eccf479603f1124712c2d3c2967c5b78558"
+    },
+    "maxima.jpg": {
+      "width": 1440,
+      "height": 1320,
+      "sha256": "67d0baae43820fe27acadf2b1849f89a81291e30ba9858aa9c61653e2dabe1ba"
+    },
+    "measure.jpg": {
+      "width": 1440,
+      "height": 3476,
+      "sha256": "a4b0c7e0e20267955ea39efcf3c2cbe77c148013ddb86d4d4bd5115d6222ed97"
+    },
+    "menu.jpg": {
+      "width": 1440,
+      "height": 1420,
+      "sha256": "18a49ab752f3de399e886faa18758f8073883e95f090a46bcbaa94cefd753954"
+    },
+    "missing.jpg": {
+      "width": 1440,
+      "height": 1280,
+      "sha256": "e47f6cfa6775b6089cd5151bbbb809903647d51f0ba1f20ba135120da40f34f8"
+    },
+    "mixed.jpg": {
+      "width": 1440,
+      "height": 1290,
+      "sha256": "09bf7b7024b20a8b35cfe23ed6f7cfd1949c9040830c73d2525e9e845bad294d"
+    },
+    "named.jpg": {
+      "width": 1440,
+      "height": 2161,
+      "sha256": "b64f6a51cd0f50736ea96c7f69eae19ad7b57033eb7d39968b361eea43e36d5f"
+    },
+    "narrow.jpg": {
+      "width": 760,
+      "height": 5220,
+      "sha256": "87f80142ae952f06487ea863ac93c4963b30bec0fead81aa94c365159b686629"
+    },
+    "occupancy.jpg": {
+      "width": 1440,
+      "height": 1240,
+      "sha256": "1dbea6a30039acd57c608d4ea361121ab5f4afc3ace21d4d5a3aa34f264aba95"
+    },
+    "older-build.jpg": {
+      "width": 1440,
+      "height": 1200,
+      "sha256": "631a6f591d408eea01e0fc0a37cd212212c6448a134ba3904123272aadb5fabc"
+    },
+    "options.jpg": {
+      "width": 1440,
+      "height": 4294,
+      "sha256": "64e5577bac6c098f326d55bf54c4a3228f5b55c20e03c45a22fa61a970927159"
+    },
+    "pending.jpg": {
+      "width": 1440,
+      "height": 1140,
+      "sha256": "b27e4bcd95afff122f89079c70e1381753682739bc686becb41b53bc6ac08138"
+    },
+    "perf.jpg": {
+      "width": 1440,
+      "height": 1140,
+      "sha256": "8f5b314bdb0f8cd51f6f30143bc24d3b89aa441614a901a8fdb82b3a0910ea19"
+    },
+    "playback.jpg": {
+      "width": 1440,
+      "height": 1190,
+      "sha256": "7e925890841297c51bba37dfbcd8c9bf0678506383c1085112264fca76439497"
+    },
+    "portrait.jpg": {
+      "width": 1440,
+      "height": 1584,
+      "sha256": "438d56a5b1b3647e89a5fa08285c12c937048a1b7c6fcc9587ea41b8e7de7c5a"
+    },
+    "preset-review.jpg": {
+      "width": 1440,
+      "height": 2914,
+      "sha256": "24c7fb6c8f4861bbe2a9dc20a1aaf74488879db855742e9adb80b6890290cb53"
+    },
+    "presets.jpg": {
+      "width": 1440,
+      "height": 2034,
+      "sha256": "00d9e1b0dc3a7b07db0b478b9a4b9e65789b7c6c2d73ef663caa9505e737b108"
+    },
+    "profile.jpg": {
+      "width": 1440,
+      "height": 1420,
+      "sha256": "588319eb61b6968c47e213950f7f1e75c603118d0394fdb3d6e2968448ad4cb9"
+    },
+    "quality.jpg": {
+      "width": 1440,
+      "height": 1424,
+      "sha256": "a8571f97127fb4e55cbce8023636acb07c1f392503ba5f90ff6cac3077631e2a"
+    },
+    "ready.jpg": {
+      "width": 1440,
+      "height": 3504,
+      "sha256": "98982200e8767c4e224e6d9740ed6bab361f91ea3c1e79b645e3d033997e7e67"
+    },
+    "repack.jpg": {
+      "width": 1440,
+      "height": 1874,
+      "sha256": "8e81499140cc16aba30e505ffcf971d7b5e2ccb487d3afa217475900c455b115"
+    },
+    "repair.jpg": {
+      "width": 1440,
+      "height": 1931,
+      "sha256": "a00471417fa725e94433f85bc764f1f23c41efef076efa670f326871a56cb8af"
+    },
+    "replay.jpg": {
+      "width": 1440,
+      "height": 1360,
+      "sha256": "7a767012e2762c3a193d0bff2a4b09ca9ee1c86a2c65e89e8ddb422a3040af0e"
+    },
+    "samples.jpg": {
+      "width": 1440,
+      "height": 1190,
+      "sha256": "8756d0775fd2ed565c71384f97694b9ac9b83594d31cf2fd45bedc31cf49fb56"
+    },
+    "search.jpg": {
+      "width": 1440,
+      "height": 1320,
+      "sha256": "9467c2e62f0a7b1cdc8c1db0941ea61a0df601813b6712eee2fc440b0dafe297"
+    },
+    "seek.jpg": {
+      "width": 1440,
+      "height": 2057,
+      "sha256": "27d8a5597861ed4a3f00718330ebb8829ea35b22f6abec4a93a464139d9484d4"
+    },
+    "sheet.jpg": {
+      "width": 1440,
+      "height": 1420,
+      "sha256": "15533f489d4567b636677aa7cfed7a07e21cd0bb654d1920045b644edfdb7fc6"
+    },
+    "sources.jpg": {
+      "width": 1440,
+      "height": 1263,
+      "sha256": "d6df0ca11add3c58c3bb2f6922c734c31e1ef5858b62b008db4e6fadd4d0986f"
+    },
+    "stale.jpg": {
+      "width": 1440,
+      "height": 1170,
+      "sha256": "9eca2cc45dd82b315e6d34b3c42f550cbae02bd58982538f19dd416c80ffc074"
+    },
+    "startup.jpg": {
+      "width": 1440,
+      "height": 2057,
+      "sha256": "93ec380a960a4cbfc9acfc4f0531e2f18114b2692260da057718070cfd13c686"
+    },
+    "storage.jpg": {
+      "width": 1440,
+      "height": 1200,
+      "sha256": "96e3c56ec8eaf0a1f24cadb3e9beb080214f2ead13d10907538c676cc6dd6923"
+    },
+    "style-arc.jpg": {
+      "width": 1440,
+      "height": 1420,
+      "sha256": "1b0c10357b429abaea08c798e21e455c07d7859be1b8142ced313c7abc82d72e"
+    },
+    "style-horizontal.jpg": {
+      "width": 1440,
+      "height": 1420,
+      "sha256": "0828f6592024370db2dcc0f424402377f56858b2e148e55dd43b0065c8433589"
+    },
+    "style-segmented.jpg": {
+      "width": 1440,
+      "height": 1420,
+      "sha256": "a051964af45037bfc7a976642f2e3ac90ff4c80c0d19eb45984faebcfa0b3d78"
+    },
+    "style-vertical.jpg": {
+      "width": 1440,
+      "height": 1420,
+      "sha256": "4cee1aafd42bf2ce41ab17c7b5a2da1facd39c17bece9aed331786837e7d6c98"
+    },
+    "timing-draft.jpg": {
+      "width": 1440,
+      "height": 2170,
+      "sha256": "85e3cf3e4213268e635cee747efb1a755c3afd4070e64d6995819df22ecdf19e"
+    },
+    "timing-view.jpg": {
+      "width": 1440,
+      "height": 1424,
+      "sha256": "0056208a74103ea81ce2d35523309919866cd60ca5749432a31c261ddb0d0ccd"
+    },
+    "views.jpg": {
+      "width": 1440,
+      "height": 1855,
+      "sha256": "7251b00bb8babbca4427ffa172e001378ac0b5b42e773f428175b68023a8585f"
+    },
+    "warning.jpg": {
+      "width": 1440,
+      "height": 2151,
+      "sha256": "c769cf65cb288e1459984882df2d7aae570df4e60f370a5594effb531c06068d"
+    },
+    "warning-sim.jpg": {
+      "width": 1440,
+      "height": 1280,
+      "sha256": "3b9af623c45b6c070707fd3c2a70f125dc60e1f02779f0348b40d9d65ae79e56"
+    },
+    "wide.jpg": {
+      "width": 1440,
+      "height": 2408,
+      "sha256": "6de44ac9bafb8f7a7797b8022af12801aec0afb5b949bdb9f7f558c9301e79f7"
+    },
+    "widths.jpg": {
+      "width": 1440,
+      "height": 1320,
+      "sha256": "702be4c1809c4305d8f3af0097c6c6cd5c567fb041738403d120bc1a819dcc6b"
+    },
+    "window.jpg": {
+      "width": 1440,
+      "height": 2377,
+      "sha256": "37a01b34909f89fa77cde1b2c9e21e9016d5747f9239d5600e1f32a8a7228a59"
+    },
+    "zero.jpg": {
+      "width": 1440,
+      "height": 1381,
+      "sha256": "4010c1bcbdc7930f55a55589a997e7dcef5102f69c32cf343272ed78fe99a535"
+    }
+  }
+}

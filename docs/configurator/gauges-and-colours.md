@@ -2,53 +2,195 @@
 
 ## Using the controls
 
-Start `./configurator/Studio.ps1 -Serve`, open `http://127.0.0.1:8080`, select a
-widget and choose **Gauge style**. Set **Scale minimum/maximum** in canonical
-units and optionally enable **Expand with observed values**. Expansion never
-shrinks the configured range; turning it off clamps the indicator again. The
-numeric reading and warning thresholds remain independent of that scale.
+The default **Overview** uses all eight cells. To try a new tile without
+changing that view, open [Studio](studio.md) and follow these steps.
 
-| Presentation | Sizes | History / trend | Average / extrema |
-| --- | --- | --- | --- |
-| Scalar Numeric & history | 1×1, 2×1, 2×2 | Optional | Optional |
-| Circular arc, needle dial, horizontal, vertical, segmented bar | 1×1, 2×1, 2×2 | Replaced by gauge | Optional at 2×2 |
-| Four-cylinder ignition correction | 1×1, 2×1, 2×2 | Unavailable | Unavailable |
+1. Choose **Views → + View**. In **Sensor library**, drag a signal onto an
+   empty cell or use **+** to fill the first free cell with a 1×1 widget.
+   **Find a sensor** matches the short labels below.
+2. Select the tile. Under **Layout**, set **Size**, **Column**, **Row** and
+   **Label**. Positions start at 1 in Studio. Use nonblank printable ASCII,
+   up to 12 characters for 1×1 or 24 for either wider size. A 2×1 stays
+   horizontal in [both orientations](orientation.md).
+3. Choose **Readout → Primary readout** and **Decimal places** (0–3).
+   Scalar widgets also offer **Gauge → Gauge style**. Start with
+   **Numeric & history** to see how values change over time.
+4. Check **Appearance → Test values** in the preview dock. Try **Channel minima**,
+   **Channel maxima**, **Extreme digit widths** and **Zero / unavailable AFR**.
+   Use [timing simulation](#check-sample-quality-and-warnings) for faults and
+   warning dwell.
 
-**IGN RETARD** uses Numeric style with four cross-separated cells. Choose signed
-degrees, OK/RET, or both together; combined mode places status by the cylinder
-heading and degrees below. Each label/value pair is vertically centered together;
-short cells use tighter gaps and insets without shrinking the existing fitted fonts.
-Each cylinder keeps its own unavailable/stale indication.
-The group has no scalar scale indicator, history, smoothing, bands or markers.
-Widget colours and shared Demo-only warning settings remain editable. See
-[advanced controls](advanced-controls.md) for thresholds and cylinder-line popups.
+## Sensor library and defaults
 
-Every style retains fitted values, labels and unavailable-state feedback.
-Lambda offers lambda, AFR estimate or both with declared fuel assumptions;
-boost offers Follow dashboard bar/PSI or fixed bar, PSI and kPa. Only Follow
-dashboard responds to the physical/preview toggle. Equal primary/secondary units
-are omitted. Compact gauges retain secondary choices for wider sizes.
-Hidden numeric-view preferences remain stored when changing gauge styles.
-Round gauges use a bounded line lookup; bars use fixed geometry. None adds a
-frame-count-driven animation or a second data generator.
+Each row describes a newly added tile. The first eight also form the default
+landscape view, in row order. The gauge limits below are stored even when
+Numeric is selected. They are display settings, **never recommended vehicle
+limits**. The [gallery](gallery.md#shared-renderer-widgets) uses deliberately
+different settings to show more features.
 
-Open **Widget colours** for the separate text, graph, scale and warning roles.
-Colour pickers and hex fields use the same validator. Hex values show the
-actual RGB565 representation after quantization. In **Warning display**, set
-the separate combined-warning pair for list mode; cycle mode uses the active
-warning widget's pair. A background change can invalidate several existing
-colours, so all stored roles remain editable even if the current style hides them.
+| Find a sensor | What it shows | Initial readout and decimal places | Initial gauge limits | Demo warning on a new tile |
+| --- | --- | --- | --- | --- |
+| **BOOST REL** | Pressure relative to ambient, including vacuum | Follow dashboard, 2 | −1 to 3 bar | Off |
+| **LAMBDA** | Mixture ratio with optional calculated air/fuel ratio | Lambda + AFR estimate, 3 | 0.7 to 1.3 lambda | Deviation from target |
+| **ECU V** | ECU module voltage, distinct from battery-terminal voltage | Volts, 1 | 8 to 16 V | Low |
+| **COOL** | Engine coolant temperature | Celsius, 0 | 40 to 130 °C | High |
+| **OIL** | Engine oil temperature | Celsius, 0 | 0 to 150 °C | High |
+| **DSG OIL** | Gearbox oil temperature | Celsius, 0 | 0 to 140 °C | High |
+| **IAT** | Intake air temperature | Celsius, 0 | −20 to 80 °C | High |
+| **EGT** | Exhaust gas temperature | Celsius, 0 | 0 to 1200 °C | High |
+| **IGN RETARD** | Four independent cylinder corrections in one tile | Status + number, 1 | No scale | Below shared ignition threshold |
 
-Rejected edits appear automatically in the clearly marked **INVALID PREVIEW**.
-Invalid colours remain visible for diagnosis with safe geometry; invalid rules
-or geometry never become the accepted device configuration. Save/export remain
-blocked until repaired or discarded. Use the stress-value selector to inspect
-channel endpoints, extreme digit widths and unavailable AFR. Export JSON for
-editing and `.eav` for a firmware build. Historical v1 through v6 files migrate to the
-current v7 schema. Native landscape/portrait grids and per-screen overrides are
-described in [screen orientation](orientation.md). See
-[advanced controls](advanced-controls.md) for smoothing, history, markers,
-bands and warning acknowledgment.
+The temperature tiles start with the graph, average, extrema and trend enabled.
+ECU V starts with the graph, extrema and trend. BOOST REL initially shows
+extrema only alongside its reading, and LAMBDA shows the graph and AFR.
+Each new rule starts as **Demo only**, with 1000 ms on dwell and 500 ms off
+dwell. The default **Combined warnings** settings cycle one message every two
+seconds across all views.
+
+**BOOST REL** follows the preview **bar / PSI** button or the configured
+Dashboard unit action (default A tap). Fixed bar, PSI and kPa ignore that action.
+The [renderer](../../crates/dashboard-core/src/configured_scene.rs) omits a
+suffix on the primary boost number and its statistics. A fixed-unit label such
+as `BOOST kPa` can make a fixed choice explicit. Leave the label unit-neutral
+when following the toggle. **Secondary boost unit** adds a labelled reading
+unless it matches the current primary unit.
+
+**LAMBDA** offers Lambda, AFR estimate, or both. The companion AFR always uses
+two decimals. **Data & warnings → Fuel & AFR** supplies the multiplier for
+`AFR = lambda × stoichiometric ratio`. The footer identifies gasoline-equivalent
+(`EQ 14.70`), an explicit ratio (`S`), or an ethanol blend estimate (`E… EST`).
+An E5 label alone cannot establish fuel composition. Changing this conversion
+leaves the warning in lambda units.
+
+All five **temperature** tiles offer Celsius or Fahrenheit. Enter graph and
+gauge limits, bands, references and warning thresholds in °C even when reading
+°F. The other scalar inputs use relative bar, volts or lambda. The same channel
+can appear in different units on different tiles.
+
+**IGN RETARD** orders cylinders 1/2 above 3/4. Choose Numeric for signed
+degrees, Status for OK/RET, or Status + number to see both in each quadrant.
+RET means a fresh value below zero, even when it rounds to −0.0°. OK describes
+only that sample. Each cylinder expires independently after 500 ms. This group
+has no scalar history, smoothing, gauge or second unit.
+[See all three modes and both warning layouts](gallery.md#ignition-retard-previews).
+
+[Default widgets](../../crates/dashboard-config/src/defaults.rs) ·
+[Layout and channel labels](../../crates/dashboard-config/src/model.rs) ·
+[Gauge limits and palette](../../crates/dashboard-config/src/appearance.rs)
+
+## Choose a style and size
+
+| Layout | Boost or AFR companion | History and trend | Average and extrema | Gauge markers and bands |
+| --- | --- | --- | --- | --- |
+| Numeric & history, all sizes | Yes | Optional | Optional | Hidden |
+| Gauge, 1×1 | Hidden | Hidden | Hidden | Graphics only |
+| Gauge, 2×1 | Yes | Hidden | Hidden | Graphics only |
+| Gauge, 2×2 | Yes | Hidden | Optional | Graphics and band labels |
+| IGN RETARD, all sizes | Unavailable | Unavailable | Unavailable | Unavailable |
+
+[Compare each style at three sizes](gallery.md#scalar-styles-and-sizes).
+**Circular arc** fills a 270° sweep. **Needle dial** points across a 180°
+scale. **Horizontal bar** fills left to right, **Vertical bar** fills from the
+bottom and **Segmented bar** divides the horizontal range into 12 blocks.
+Hidden preferences survive switching styles or sizes.
+
+### Read a graph or gauge
+
+- **History & statistics → Graph range** sets the numeric graph to Automatic
+  (bounds of the available history) or Fixed canonical range. Change the
+  duration in **Data & warnings → Channel history**. All tiles of that channel
+  share 60 buckets across 10–900 seconds, initially 120 seconds. Each bucket
+  keeps its last qualified sample. Empty buckets break the line.
+- **AVG** uses up to 60 accepted samples at least five seconds apart. **MIN**
+  and **MAX** track every accepted value. The trend arrow compares the most
+  recent two seconds with the preceding two, requiring data in both windows
+  and a change above the channel threshold. See [sensor history](../performance/sensor-history.md).
+- **Gauge → Scale minimum** and **Scale maximum** must be at least 0.001
+  apart in canonical units. A fixed scale clamps the indicator while the
+  number continues to report the reading. **Expand with observed values**
+  includes observed minima and maxima until statistics reset. Reset seeds
+  the extrema from the retained reading, which can still be outside the
+  configured range.
+- **Peak marker** holds a recent maximum or minimum. **Reference marker**
+  marks zero or a manual value chosen by the user. Out-of-scale markers
+  disappear. Up to three non-overlapping **Gauge bands** can touch at
+  their endpoints. Optional band labels use up to five printable ASCII
+  characters. These decorations neither expand the range nor trigger a warning.
+- **Current-value smoothing** affects the number and gauge together. Raw
+  measurements still drive history, statistics, peaks and warning rules.
+  See [advanced controls](advanced-controls.md) for timing and reset behavior.
+
+## Colours and appearance reuse
+
+Open the inspector's **Appearance → Widget colours**. The colour picker and
+`#RRGGBB` field resolve to the panel's RGB565 palette. The 3:1 contrast
+check uses those quantized colours. Text and indicators must contrast with
+the background. The indicator and bands also need contrast against the
+track. Border and track can be subtle. Hidden roles still undergo validation.
+
+Set **Data & warnings → Combined warnings → Combined warning colours** for
+**List up to three warnings**, even if only one ordinary message is visible.
+**Cycle one warning** and dedicated ignition cylinder pages use the tile's
+own warning pair. Each pair needs 3:1 contrast. Popup blinking swaps its
+foreground and background.
+
+To reuse styling, open **Copy appearance and presets**. Choose the selected
+widget, a copied appearance or a saved snapshot, then preview **Selected
+widget**, **This view** or **All widgets**. Check target and omitted-field
+counts before **Apply appearance**. One Undo reverses the applied edit.
+The [snapshot](../../configurator/src/appearance_presets.rs) covers colours,
+gauge style, precision and supported graph, average, extrema and trend
+visibility. Each destination keeps its label, units, scale, bands, placement,
+source and warning rules. Save or export named presets separately.
+
+**INVALID PREVIEW** retains rejected values for repair. If a background change
+invalidates a hidden text colour, reopen **Widget colours** and repair that
+role. Save, export and build wait for valid, applied edits. For startup and
+artwork, use a [complete project](projects.md). Dashboard-only JSON and
+`.eav` use [schema 7](configuration-format.md) with host migration from v1–v6.
+
+## Check sample quality and warnings
+
+The preview and firmware Demo use synthetic inputs. The BLE dashboard has
+no qualified DNUC measurement producer. Selecting a source or a warning's
+**Vehicle and demo** applicability cannot enable polling or qualify alarms.
+See [source evidence](ecu-reference.md) and [sample quality](../vehicle/sample-quality.md).
+
+| Tile status | Meaning |
+| --- | --- |
+| NO DATA | No sample yet |
+| STALE | The last observation exceeded its freshness limit |
+| N/A | Unsupported source |
+| LINK ERR | Transport error |
+| INVALID | Invalid payload |
+
+Scalar tiles replace a missing current number with `--` and show its status.
+Ignition shows the status in the affected quadrant. A latched warning can
+remain visible when fresh data is unavailable.
+
+1. In **Views → Warnings**, choose a rule and message. Scalar High and Low
+   include equality at the trigger. Window rules use separate entry and
+   exit bounds. ECU V needs a running engine signal. EGT needs measured
+   manifold provenance. Lambda compares absolute deviation from a qualified
+   target with running, warm, load and fuel-cut checks. Ignition triggers
+   strictly below the shared threshold and needs all four cylinders fresh
+   and at or above the clear value to clear.
+2. Use **Appearance → Warnings** for a quick visual check with compressed
+   dwell. For configured timing, open **Diagnostics → Timing simulation**.
+   A scenario change starts a new synthetic source session. **Warnings**
+   exercises rules in turn. **Source fault** injects a link error for COOL and
+   cylinder 2 after the first sample. **Missing data** supplies no samples. **Stale
+   data** supplies an initial sample and lets it age.
+3. While paused, advance **Next sample (manual +50 ms)**, then **Render /
+   submit current screen** and **Complete submitted frame**. Repeat as
+   needed for dwell. Rendering alone never advances it. The LED state and
+   acknowledgment target follow the completed frame. Acknowledging a warning
+   cannot clear an active condition. A statistics reset is a separate action.
+   See [warning controls](advanced-controls.md) for latch, snooze and the
+   required onboard acknowledgment route.
+
+The remaining sections record the October 2026 implementation and measured
+builds. Their schema, toolchain and resource figures apply to that checkpoint.
 
 ## Implementation plan, 2026-10-12
 

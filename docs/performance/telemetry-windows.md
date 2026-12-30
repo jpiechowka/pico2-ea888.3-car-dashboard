@@ -3,9 +3,11 @@
 `frame-trace` enables one fixed-memory histogram owner in the display task.
 It records successful HAL completions and publishes nonoverlapping windows of
 at least 30 seconds. A one-second receive timeout also publishes empty windows.
-No timeout surrounds DMA. Locked Embassy time 0.5.1 polls the inner receive
-first; sync 0.8.0 removes an item only when returning `Ready`. A pending receive
-holds no framebuffer, consistent with [Embassy cancellation semantics](https://docs.embassy.dev/embassy-futures/0.1.2/default/select/fn.select.html).
+The [display task](../../firmware/pico2/src/tasks/flush.rs) times out only
+channel receives. In `embassy-time` 0.5.2, `TimeoutFuture::poll` polls the receive
+before the timer. In `embassy-sync` 0.9.0, `ChannelState::poll_receive` removes
+an item only when returning `Ready`. A pending receive holds no framebuffer,
+and the timeout never cancels DMA.
 
 The initial window starts at boot zero. Exclude it from claims about operation
 after warmup. Previous completion identity survives window resets, so an interval

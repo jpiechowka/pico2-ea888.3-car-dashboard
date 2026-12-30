@@ -1,36 +1,41 @@
 # Studio workflow gallery
 
-[Back to project overview](../../README.md) · [Studio guide](studio.md) ·
+[All Studio controls in pictures](visual-guide.md) · [Studio guide](studio.md) ·
+[Project overview](../../README.md) ·
 [Widget comparisons](../../README.md#widget-gallery) · [Build guide](building.md)
 
 Browser screenshots illustrate Studio controls and their visible state. Preview
 readings and shared-renderer fixtures are synthetic. No screenshot establishes
 DNUC source support, physical FPS, electrical safety or a successful device flash.
-Click any image to open it at full size.
+Click any image to open it at full size. The [visual guide](visual-guide.md)
+indexes each widget inspector and all six workspaces, including import errors,
+draft repair, presets, performance traces and a checked Demo build.
 
 ## Edit and repair
 
 ### Arrange a dashboard
 
-[![Studio: arrange a dashboard](../images/gallery/workflows/editor.jpg)](../images/gallery/workflows/editor.jpg)
+[![Studio: arrange a dashboard](../images/gallery/studio/views.jpg)](../images/gallery/studio/views.jpg)
 
-Views combines the widget library, shared preview and inspector. Name/order views and choose the boot view; returning from Debug or Logs preserves the selected view.
+The Views workspace combines the sensor library, preview and inspector. Name
+and order views and choose the boot view. Returning from Debug or Logs
+preserves the selected view. [Compare the nine inspectors](visual-guide.md#widget-by-widget).
 
 ### Repair rejected placement
 
-[![Studio: repair rejected placement](../images/gallery/workflows/invalid-overlap.jpg)](../images/gallery/workflows/invalid-overlap.jpg)
+[![Studio: repair rejected placement](../images/gallery/studio/repair.jpg)](../images/gallery/studio/repair.jpg)
 
 An invalid candidate remains inspectable. Repair overlapping placement or discard the rejected edits before export; accepted configuration remains protected.
 
 ### Reach covered widgets
 
-[![Studio: reach covered widgets](../images/gallery/workflows/widget-actions.jpg)](../images/gallery/workflows/widget-actions.jpg)
+[![Studio: reach covered widgets](../images/gallery/studio/covered.jpg)](../images/gallery/studio/covered.jpg)
 
 The widget menu exposes move/delete actions and selection alternatives when a widget is covered. Resize and placement obey the effective 4×2 landscape or 2×4 portrait grid.
 
 ### Review JSON before applying
 
-[![Studio: review JSON before applying](../images/gallery/workflows/json-editor.jpg)](../images/gallery/workflows/json-editor.jpg)
+[![Structural diff before applying a view name change](../images/gallery/studio/diff.jpg)](../images/gallery/studio/diff.jpg)
 
 JSON is a draft until Apply. Syntax/semantic errors and a valid unapplied candidate block project export; Discard returns to accepted state. Diff and resource views help inspect changes.
 
@@ -44,7 +49,7 @@ this origin and is not a portable backup. See [project storage](projects.md).
 
 ### Configure status, animations and artwork
 
-[![Studio: configure status, animations and artwork](../images/gallery/workflows/startup.jpg)](../images/gallery/workflows/startup.jpg)
+[![Studio: configure status, animations and artwork](../images/gallery/studio/startup.jpg)](../images/gallery/studio/startup.jpg)
 
 Status and splash have separate timing. Splash zero leaves the independent status setting unchanged; Loop off holds the final frame. Retained originals support reconversion; only converted pixels enter firmware. Timing drafts require Apply/Discard, while malformed conversion options block conversion without replacing accepted artwork.
 
@@ -52,7 +57,9 @@ The [native animation gallery](startup-gallery.md) shows all ten procedural
 themes in landscape and portrait, with matching stills and a source-hash manifest.
 These shared-renderer exports are separate from the browser workflow captures below.
 
-[![Studio: brainlet and spinning turbo selected with a live shared-renderer preview](../images/gallery/workflows/startup-brainlet.jpg)](../images/gallery/workflows/startup-brainlet.jpg)
+The October capture below shows the turbo theme in the editor at that revision.
+
+[![Turbo theme selected with a shared-renderer preview](../images/gallery/workflows/startup-brainlet.jpg)](../images/gallery/workflows/startup-brainlet.jpg)
 
 The theme selector includes OOGA BOOGA: SMOL SNAIL. Selecting a theme updates the
 shared preview and creates an undoable project change. Seek and reduced-motion
@@ -60,19 +67,19 @@ preview let you inspect the art independently of the startup deadline.
 
 ### Map controls and preserve recovery
 
-[![Studio: map controls and preserve recovery](../images/gallery/workflows/controls.jpg)](../images/gallery/workflows/controls.jpg)
+[![Studio: map controls and preserve recovery](../images/gallery/studio/buttons.jpg)](../images/gallery/studio/buttons.jpg)
 
 Tap/hold and encoder actions are per screen. A fixed two-second Y hold restores Dashboard and Full brightness, including from Off. Full/Dim are 100%/50%; Off waits for completed feedback and its clearing frame.
 
 ### Choose normal and warning indication
 
-[![Studio: choose normal and warning indication](../images/gallery/workflows/led.jpg)](../images/gallery/workflows/led.jpg)
+[![Studio: choose normal and warning indication](../images/gallery/studio/indicator.jpg)](../images/gallery/studio/indicator.jpg)
 
 Configure normal and warning colours/patterns. During startup, warning text can wait while the LED indicates attention; hidden warnings cannot be acknowledged. Reduced motion holds Breathe solid and preserves explicit Blink.
 
 ### Configure qualified warnings
 
-[![Studio: configure qualified warnings](../images/gallery/workflows/warnings.jpg)](../images/gallery/workflows/warnings.jpg)
+[![Studio outside-window thresholds on a synthetic boost widget](../images/gallery/studio/window.jpg)](../images/gallery/studio/window.jpg)
 
 High/Low/window rules, dwell, priority, latch and snooze use qualified raw samples. Acknowledgment targets a completed warning page, does not force an active rule clear, and is separate from statistics reset. Thresholds shown are configuration examples, not DNUC recommendations.
 
@@ -82,7 +89,7 @@ High/Low/window rules, dwell, priority, latch and snooze use qualified raw sampl
 
 ### Check layout and file budgets
 
-[![Mixed-orientation occupancy and resource budgets](../images/gallery/workflows/maintenance-occupancy.jpg)](../images/gallery/workflows/maintenance-occupancy.jpg)
+[![Mixed-orientation occupancy and resource budgets](../images/gallery/studio/mixed.jpg)](../images/gallery/studio/mixed.jpg)
 
 Open **Diagnostics → Measurements** to see the accepted configuration's encoded
 size, saved-envelope overhead, view/widget counts and per-view occupancy. Each
@@ -91,21 +98,21 @@ contains a 4×2 Overview and a 2×4 Portrait view, each using all eight cells.
 Drafts cannot supply export sizes; invalid edits remain repairable in the preview.
 Source definitions below the table explain their runtime qualification limits.
 
-[![Resource diagnostics at the 760-pixel breakpoint](../images/gallery/workflows/maintenance-occupancy-narrow.jpg)](../images/gallery/workflows/maintenance-occupancy-narrow.jpg)
+[![Resource diagnostics at the 760-pixel breakpoint](../images/gallery/studio/narrow.jpg)](../images/gallery/studio/narrow.jpg)
 
 At narrower widths the budget cards wrap and the occupancy table stays readable.
-The 760×1000 check had no document-wide horizontal overflow. These are browser
+The 760×1110 check had no document-wide horizontal overflow. These are browser
 layout and configuration measurements, not Pico memory or vehicle telemetry.
 
 ### Configure and exercise the BLE prototype
 
-[![BLE peer settings with CX encryption help](../images/gallery/workflows/ble-settings.jpg)](../images/gallery/workflows/ble-settings.jpg)
+[![BLE peer settings with CX encryption help](../images/gallery/studio/cx.jpg)](../images/gallery/studio/cx.jpg)
 
 Device keeps the profile, explicit peer, reconnect policy and bounded timing in
 the same validated project as views and controls. The address shown is illustrative.
 MC+/CX are adapter-identity profiles; no live DNUC source is enabled.
 
-[![Shared BLE fixture after a fragmented reply](../images/gallery/workflows/ble-diagnostics.jpg)](../images/gallery/workflows/ble-diagnostics.jpg)
+[![Shared BLE fixture after a fragmented reply](../images/gallery/studio/ble-fixture.jpg)](../images/gallery/studio/ble-fixture.jpg)
 
 The direct diagnostics shortcut focuses the protocol fixture. Its synthetic
 milliseconds, loss/timeout/old-epoch controls and explicit reconnect exercise the
@@ -114,23 +121,24 @@ See the [BLE workflow](ble-prototype.md) for repair and failure paths.
 
 ### Inspect events and simulation
 
-[![Studio: inspect events and simulation](../images/gallery/workflows/diagnostics.jpg)](../images/gallery/workflows/diagnostics.jpg)
+[![Timing simulation after completing a Debug frame](../images/gallery/studio/debug.jpg)](../images/gallery/studio/debug.jpg)
 
-Filter bounded browser events and inspect shared Dashboard/Debug/Logs simulation. Optional warning/error context relay requires a connected helper; bounded drops are reported. Raw messages, configuration and artwork are not relayed.
+Open the [event log](../images/gallery/studio/events.jpg) to filter browser events.
+Use Timing simulation for the Dashboard, Debug and Logs screens. Optional warning/error context relay requires a connected helper; bounded drops are reported. Raw messages, configuration and artwork are not relayed.
 
 The Debug preview deliberately shows `--` for hardware measurements unavailable
 in the browser. `Static` identifies linked allocations on the actual firmware;
 it is not a browser memory reading. [Measurement definitions](../performance/diagnostic-measurements.md)
 explain FPS, scoped work percentages and sampled stack depth.
 
-[![Synthetic Logs screen reached through the configured Y button](../images/gallery/workflows/logs-simulator.jpg)](../images/gallery/workflows/logs-simulator.jpg)
+[![Synthetic Logs screen reached through the configured Y button](../images/gallery/studio/logs.jpg)](../images/gallery/studio/logs.jpg)
 
 This second capture shows Logs after the configured Y action and an explicit
 simulated frame completion. These are host-generated log rows, not device telemetry.
 
 ### Browse ECU definitions and qualification
 
-[![Studio: browse ECU definitions and qualification](../images/gallery/workflows/ecu-reference.jpg)](../images/gallery/workflows/ecu-reference.jpg)
+[![Studio: browse ECU definitions and qualification](../images/gallery/studio/ecu.jpg)](../images/gallery/studio/ecu.jpg)
 
 Search the offline evidence library and inspect requests, decoder/scaling details and sources. Runtime availability, family-level evidence and exact-controller qualification remain distinct.
 
@@ -140,7 +148,7 @@ Search the offline evidence library and inspect requests, decoder/scaling detail
 
 ### Select wireless firmware
 
-[![BLE firmware mode and resolved clock settings](../images/gallery/workflows/ble-build.jpg)](../images/gallery/workflows/ble-build.jpg)
+[![BLE firmware mode and resolved clock settings](../images/gallery/studio/profile.jpg)](../images/gallery/studio/profile.jpg)
 
 BLE prototype mode uses the accepted Device settings. Demo remains a separate
 build mode; disconnecting BLE never substitutes demo measurements. Stock stays
@@ -149,13 +157,13 @@ has no connected helper or admitted firmware and performs no device operation.
 
 ### Build the accepted project
 
-[![Studio: build the accepted project](../images/gallery/workflows/build-flash.jpg)](../images/gallery/workflows/build-flash.jpg)
+[![Local Demo image and verified UF2 download with no device inspected](../images/gallery/studio/admission.jpg)](../images/gallery/studio/admission.jpg)
 
 Connect the local helper, check prerequisites, choose options and build an immutable accepted snapshot. Artifact identity includes dashboard, startup and converted artwork. Changed edits make a previous artifact different; logs and retained outcomes explain failures. A ready artifact is not proof of a flashed or running board.
 
 ### Inspect actual clock results
 
-[![Studio: inspect actual clock results](../images/gallery/workflows/clocks.jpg)](../images/gallery/workflows/clocks.jpg)
+[![Studio comparing requested and actual SPI with the selected toolchain](../images/gallery/studio/options.jpg)](../images/gallery/studio/options.jpg)
 
 Compare requested and actual CPU/peripheral/SPI frequencies and divisors, toolchain and build options. Experimental choices need explicit admission. Payload throughput estimates and compilation do not qualify electrical margins or panel FPS.
 
@@ -170,81 +178,158 @@ operation additionally needs the supported Windows setup and pinned tools; see
 
 ## Shared-renderer widgets
 
-The [README comparison](../../README.md#widget-gallery) shows eight scalar channels,
-all six scalar styles at three spans, and the four-cylinder ignition group. Crops retain native dimensions and link to their
-full 320×240 source frames. The fixture uses synthetic observations every 50 ms to
-118,000 ms with FPS hidden, warnings disabled and a labelled SYNTHETIC view.
-Boost is 1.20 bar with a PSI companion; temperatures are 95/90/80/30/700 °C,
-ECU voltage 13.8 V and lambda 1.00. AFR 14.7 is gasoline-equivalent conversion,
-not measured fuel composition or a target. These values are not recommended limits.
+[Sensor defaults and settings](gauges-and-colours.md#sensor-library-and-defaults) ·
+[Six scalar styles](#scalar-styles-and-sizes) ·
+[Ignition retard](#ignition-retard-previews) ·
+[Reproduce the images](#reproduce-the-widget-gallery)
 
-Reproduce the pixel source from the repository root:
+These stills use synthetic data and the shared Rust renderer. Select a crop
+to see its full **DEMO / SYNTHETIC** frame, 320×240 in landscape or 240×320
+in portrait. The sample values illustrate formatting and layout. They give
+no DNUC operating limits or evidence of live source support.
 
-```text
-cargo run --locked --manifest-path host/Cargo.toml --example widget_gallery -- target/widget-gallery
-```
+### Scalar channels
 
-The [example](../../host/examples/widget_gallery.rs) writes full frames, exact
-widget crops, configuration EAVs and coverage.tsv. Committed PNGs are lossless
-conversions of those PPM pixels. Rendering stills do not establish animation,
-physical scanout or warning timing. The distinct measured performance pass is
-separate; [benchmark scope](../performance/benchmark-coverage.md) remains explicit.
+Find these eight names in the **Sensor library**. Each example uses a 2×1
+landscape tile with **Numeric & history**. The fixture enables the graph,
+average, extrema and trend options on every scalar, and disables warnings.
+New tiles [start with channel-specific options](../../crates/dashboard-config/src/defaults.rs).
+
+| Sensor | Synthetic reading | Native crop |
+| --- | --- | --- |
+| **BOOST REL** | 1.20 bar with 17.40 PSI | [![BOOST REL showing 1.20 bar with 17.40 PSI](../images/gallery/widgets/widget-boost.png)](../images/gallery/widgets/full/widget-boost.png) |
+| **LAMBDA** | 1.000 with AFR 14.70 | [![LAMBDA showing 1.000 with AFR 14.70](../images/gallery/widgets/widget-lambda-afr.png)](../images/gallery/widgets/full/widget-lambda-afr.png) |
+| **ECU V** | 13.8 V at the module | [![ECU V showing 13.8 V at the module](../images/gallery/widgets/widget-ecu-voltage.png)](../images/gallery/widgets/full/widget-ecu-voltage.png) |
+| **COOL** | 90 °C coolant | [![COOL showing 90 °C coolant](../images/gallery/widgets/widget-coolant.png)](../images/gallery/widgets/full/widget-coolant.png) |
+| **OIL** | 95 °C engine oil | [![OIL showing 95 °C engine oil](../images/gallery/widgets/widget-oil.png)](../images/gallery/widgets/full/widget-oil.png) |
+| **DSG OIL** | 80 °C gearbox oil | [![DSG OIL showing 80 °C gearbox oil](../images/gallery/widgets/widget-dsg.png)](../images/gallery/widgets/full/widget-dsg.png) |
+| **IAT** | 30 °C intake air | [![IAT showing 30 °C intake air](../images/gallery/widgets/widget-iat.png)](../images/gallery/widgets/full/widget-iat.png) |
+| **EGT** | 700 °C exhaust gas | [![EGT showing 700 °C exhaust gas](../images/gallery/widgets/widget-egt.png)](../images/gallery/widgets/full/widget-egt.png) |
+
+**BOOST REL** uses fixed bar with a PSI companion here. The primary number has
+no unit suffix. **LAMBDA** shows the gasoline-equivalent calculation
+`1.000 × 14.70 = 14.70`. The `EQ` footer gives the assumed scale. The
+[readout guide](gauges-and-colours.md#sensor-library-and-defaults) explains
+how to change units and fuel assumptions.
+
+### Scalar styles and sizes
+
+The same 1.20 bar sample drives each tile below. The five gauge styles use
+a fixed −1 to 3 bar scale. **1×1** gauges show the primary reading and
+scale. **2×1** restores the PSI companion and **2×2** adds statistics.
+Numeric can show all of these text
+fields at every size. [Style and size options](gauges-and-colours.md#choose-a-style-and-size).
+
+| Gauge style | 1×1 · 80×107 | 2×1 · 160×107 | 2×2 · 160×214 |
+| --- | --- | --- | --- |
+| Numeric & history | [![Synthetic Numeric & history, 1x1](../images/gallery/widgets/gauge-numeric-1x1.png)](../images/gallery/widgets/full/gauge-numeric-1x1.png) | [![Synthetic Numeric & history, 2x1](../images/gallery/widgets/gauge-numeric-2x1.png)](../images/gallery/widgets/full/gauge-numeric-2x1.png) | [![Synthetic Numeric & history, 2x2](../images/gallery/widgets/gauge-numeric-2x2.png)](../images/gallery/widgets/full/gauge-numeric-2x2.png) |
+| Circular arc | [![Synthetic Circular arc, 1x1](../images/gallery/widgets/gauge-circular-1x1.png)](../images/gallery/widgets/full/gauge-circular-1x1.png) | [![Synthetic Circular arc, 2x1](../images/gallery/widgets/gauge-circular-2x1.png)](../images/gallery/widgets/full/gauge-circular-2x1.png) | [![Synthetic Circular arc, 2x2](../images/gallery/widgets/gauge-circular-2x2.png)](../images/gallery/widgets/full/gauge-circular-2x2.png) |
+| Needle dial | [![Synthetic Needle dial, 1x1](../images/gallery/widgets/gauge-needle-1x1.png)](../images/gallery/widgets/full/gauge-needle-1x1.png) | [![Synthetic Needle dial, 2x1](../images/gallery/widgets/gauge-needle-2x1.png)](../images/gallery/widgets/full/gauge-needle-2x1.png) | [![Synthetic Needle dial, 2x2](../images/gallery/widgets/gauge-needle-2x2.png)](../images/gallery/widgets/full/gauge-needle-2x2.png) |
+| Horizontal bar | [![Synthetic Horizontal bar, 1x1](../images/gallery/widgets/gauge-horizontal-1x1.png)](../images/gallery/widgets/full/gauge-horizontal-1x1.png) | [![Synthetic Horizontal bar, 2x1](../images/gallery/widgets/gauge-horizontal-2x1.png)](../images/gallery/widgets/full/gauge-horizontal-2x1.png) | [![Synthetic Horizontal bar, 2x2](../images/gallery/widgets/gauge-horizontal-2x2.png)](../images/gallery/widgets/full/gauge-horizontal-2x2.png) |
+| Vertical bar | [![Synthetic Vertical bar, 1x1](../images/gallery/widgets/gauge-vertical-1x1.png)](../images/gallery/widgets/full/gauge-vertical-1x1.png) | [![Synthetic Vertical bar, 2x1](../images/gallery/widgets/gauge-vertical-2x1.png)](../images/gallery/widgets/full/gauge-vertical-2x1.png) | [![Synthetic Vertical bar, 2x2](../images/gallery/widgets/gauge-vertical-2x2.png)](../images/gallery/widgets/full/gauge-vertical-2x2.png) |
+| Segmented bar | [![Synthetic Segmented bar, 1x1](../images/gallery/widgets/gauge-segmented-1x1.png)](../images/gallery/widgets/full/gauge-segmented-1x1.png) | [![Synthetic Segmented bar, 2x1](../images/gallery/widgets/gauge-segmented-2x1.png)](../images/gallery/widgets/full/gauge-segmented-2x1.png) | [![Synthetic Segmented bar, 2x2](../images/gallery/widgets/gauge-segmented-2x2.png)](../images/gallery/widgets/full/gauge-segmented-2x2.png) |
 
 ### Ignition retard previews
 
+Choose **Views → + View** if the current grid is full. Add **IGN RETARD**,
+then open **Readout → Primary readout**. Each mode shows cylinders 1 and 2
+above 3 and 4. In combined mode each quadrant keeps the status beside the
+cylinder number and the correction below.
+
 [![Studio ignition readout selector and shared Demo rendering](../images/gallery/ignition/studio-combined.jpg)](../images/gallery/ignition/studio-combined.jpg)
 
-The readout selector offers numbers, status or both. These controls use the same
-renderer and synthetic producer as firmware Demo. The following browser captures
-show one global warning and all four separate cylinder lines; each uses the
-explicit Channel minima test pattern, not a vehicle measurement.
+The native fixtures below use 0°, −2.5°, 0° and −1.25° for cylinders 1–4.
+At one decimal, cylinder 4 displays −1.2°. Both negative readings show RET
+when status is enabled.
+A missing or stale value has its own quality label. The fixtures turn off
+warnings for these 18 comparisons. Portrait crops start in the first row
+and measure 120×73, 240×73 or 240×147 pixels.
+
+| Readout and orientation | 1×1 | 2×1 | 2×2 |
+| --- | --- | --- | --- |
+| Numeric, landscape | [![Synthetic Numeric, landscape, 1x1](../images/gallery/ignition/ignition-numeric-landscape-1x1.png)](../images/gallery/ignition/full/ignition-numeric-landscape-1x1.png) | [![Synthetic Numeric, landscape, 2x1](../images/gallery/ignition/ignition-numeric-landscape-2x1.png)](../images/gallery/ignition/full/ignition-numeric-landscape-2x1.png) | [![Synthetic Numeric, landscape, 2x2](../images/gallery/ignition/ignition-numeric-landscape-2x2.png)](../images/gallery/ignition/full/ignition-numeric-landscape-2x2.png) |
+| Status, landscape | [![Synthetic Status, landscape, 1x1](../images/gallery/ignition/ignition-status-landscape-1x1.png)](../images/gallery/ignition/full/ignition-status-landscape-1x1.png) | [![Synthetic Status, landscape, 2x1](../images/gallery/ignition/ignition-status-landscape-2x1.png)](../images/gallery/ignition/full/ignition-status-landscape-2x1.png) | [![Synthetic Status, landscape, 2x2](../images/gallery/ignition/ignition-status-landscape-2x2.png)](../images/gallery/ignition/full/ignition-status-landscape-2x2.png) |
+| Status + number, landscape | [![Synthetic Status + number, landscape, 1x1](../images/gallery/ignition/ignition-combined-landscape-1x1.png)](../images/gallery/ignition/full/ignition-combined-landscape-1x1.png) | [![Synthetic Status + number, landscape, 2x1](../images/gallery/ignition/ignition-combined-landscape-2x1.png)](../images/gallery/ignition/full/ignition-combined-landscape-2x1.png) | [![Synthetic Status + number, landscape, 2x2](../images/gallery/ignition/ignition-combined-landscape-2x2.png)](../images/gallery/ignition/full/ignition-combined-landscape-2x2.png) |
+| Numeric, portrait | [![Synthetic Numeric, portrait, 1x1](../images/gallery/ignition/ignition-numeric-portrait-1x1.png)](../images/gallery/ignition/full/ignition-numeric-portrait-1x1.png) | [![Synthetic Numeric, portrait, 2x1](../images/gallery/ignition/ignition-numeric-portrait-2x1.png)](../images/gallery/ignition/full/ignition-numeric-portrait-2x1.png) | [![Synthetic Numeric, portrait, 2x2](../images/gallery/ignition/ignition-numeric-portrait-2x2.png)](../images/gallery/ignition/full/ignition-numeric-portrait-2x2.png) |
+| Status, portrait | [![Synthetic Status, portrait, 1x1](../images/gallery/ignition/ignition-status-portrait-1x1.png)](../images/gallery/ignition/full/ignition-status-portrait-1x1.png) | [![Synthetic Status, portrait, 2x1](../images/gallery/ignition/ignition-status-portrait-2x1.png)](../images/gallery/ignition/full/ignition-status-portrait-2x1.png) | [![Synthetic Status, portrait, 2x2](../images/gallery/ignition/ignition-status-portrait-2x2.png)](../images/gallery/ignition/full/ignition-status-portrait-2x2.png) |
+| Status + number, portrait | [![Synthetic Status + number, portrait, 1x1](../images/gallery/ignition/ignition-combined-portrait-1x1.png)](../images/gallery/ignition/full/ignition-combined-portrait-1x1.png) | [![Synthetic Status + number, portrait, 2x1](../images/gallery/ignition/ignition-combined-portrait-2x1.png)](../images/gallery/ignition/full/ignition-combined-portrait-2x1.png) | [![Synthetic Status + number, portrait, 2x2](../images/gallery/ignition/ignition-combined-portrait-2x2.png)](../images/gallery/ignition/full/ignition-combined-portrait-2x2.png) |
+
+### Ignition warning layouts
+
+Open the tile's **Warnings → Ignition warning popup**. The first choice
+shows a shared message. The second gives each affected cylinder a line on
+one dedicated page. Both use a single warning rule. The full frames show
+the entire popup, which extends beyond the widget.
+
+| Frame | One warning for any cylinder | Separate affected-cylinder lines |
+| --- | --- | --- |
+| Landscape | [![Synthetic landscape ignition warning, global message](../images/gallery/ignition/full/ignition-warning-global-landscape.png)](../images/gallery/ignition/full/ignition-warning-global-landscape.png)<br>[Widget crop](../images/gallery/ignition/ignition-warning-global-landscape.png) | [![Synthetic landscape ignition warning, separate lines for cylinders 2 and 4](../images/gallery/ignition/full/ignition-warning-cylinders-landscape.png)](../images/gallery/ignition/full/ignition-warning-cylinders-landscape.png)<br>[Widget crop](../images/gallery/ignition/ignition-warning-cylinders-landscape.png) |
+| Portrait | [![Synthetic portrait ignition warning, global message](../images/gallery/ignition/full/ignition-warning-global-portrait.png)](../images/gallery/ignition/full/ignition-warning-global-portrait.png)<br>[Widget crop](../images/gallery/ignition/ignition-warning-global-portrait.png) | [![Synthetic portrait ignition warning, separate lines for cylinders 2 and 4](../images/gallery/ignition/full/ignition-warning-cylinders-portrait.png)](../images/gallery/ignition/full/ignition-warning-cylinders-portrait.png)<br>[Widget crop](../images/gallery/ignition/ignition-warning-cylinders-portrait.png) |
+
+The default threshold and dwell flag cylinders 2 and 4 in these fixtures.
+The **Studio** captures below use **Test values → Channel minima** instead,
+so all four corrections are negative. The preview's **Warnings** button
+compresses dwell. Use [Timing simulation](gauges-and-colours.md#check-sample-quality-and-warnings)
+to exercise elapsed time, sample quality and completed-page acknowledgment.
 
 | Global message | Separate cylinder lines |
 | --- | --- |
 | [![Studio global ignition warning](../images/gallery/ignition/studio-global-warning.jpg)](../images/gallery/ignition/studio-global-warning.jpg) | [![Studio four cylinder warning lines](../images/gallery/ignition/studio-cylinder-warning.jpg)](../images/gallery/ignition/studio-cylinder-warning.jpg) |
 
-The same gallery command also emits all three ignition readouts at all three
-spans in landscape and portrait, plus Global/CylinderLines warning frames.
-The fixture admits signed degrees `[0,-2.5,0,-1.25]` every 50 ms for two seconds.
-Readout examples disable warnings; warning examples use the shared default dwell
-and actual warning pager. The SYNTHETIC label and hidden FPS avoid attributing
-these pixels to a vehicle or physical display measurement.
+The ignition browser images come from the optimized 27 October 2026 build
+on an isolated loopback origin. [Capture identities](../images/gallery/ignition/capture.json)
+record the Wasm, image and selected source hashes. The
+[validation record](../validation/ignition-retard-widget-2026-10-27.md)
+covers the compact spacing and fit corrections, modes, spans, mountings,
+faults, invalid edits, reload and export/reimport.
 
-| Combined readout | 1×1 | 2×1 | 2×2 |
-|---|---|---|---|
-| Landscape | [![Combined landscape 1x1](../images/gallery/ignition/ignition-combined-landscape-1x1.png)](../images/gallery/ignition/full/ignition-combined-landscape-1x1.png) | [![Combined landscape 2x1](../images/gallery/ignition/ignition-combined-landscape-2x1.png)](../images/gallery/ignition/full/ignition-combined-landscape-2x1.png) | [![Combined landscape 2x2](../images/gallery/ignition/ignition-combined-landscape-2x2.png)](../images/gallery/ignition/full/ignition-combined-landscape-2x2.png) |
-| Portrait | [![Combined portrait 1x1](../images/gallery/ignition/ignition-combined-portrait-1x1.png)](../images/gallery/ignition/full/ignition-combined-portrait-1x1.png) | [![Combined portrait 2x1](../images/gallery/ignition/ignition-combined-portrait-2x1.png)](../images/gallery/ignition/full/ignition-combined-portrait-2x1.png) | [![Combined portrait 2x2](../images/gallery/ignition/ignition-combined-portrait-2x2.png)](../images/gallery/ignition/full/ignition-combined-portrait-2x2.png) |
+### Reproduce the widget gallery
 
-The [native PNG directory](../images/gallery/ignition/) contains every numeric,
-status and combined case with full-frame counterparts. The smallest portrait
-example still shows status and number together in each quadrant. Full portrait
-frames are 240×320, landscape 320×240. Captions retain the signed input values;
-one decimal rounds −1.25° to the renderer's visible −1.2°.
-The compact-spacing revision centers each heading/value pair together, moving
-cylinder/status headings down and keeping the number close. All three sizes use
-the same layout rule, including short portrait cells with warning badges.
+Run the [host example](../../host/examples/widget_gallery.rs) from `host/`
+with the pinned compiler. Choose a fresh output directory to keep previous
+evidence. The example replaces matching files.
 
-[![Four-cylinder warning in portrait](../images/gallery/ignition/full/ignition-warning-cylinders-portrait.png)](../images/gallery/ignition/full/ignition-warning-cylinders-portrait.png)
+```text
+cargo run --locked --example widget_gallery -- target/widget-gallery
+```
 
-CylinderLines uses one bounded page with a separate line for each affected
-cylinder, sharing threshold/message settings. These default examples identify
-cylinders 2 and 4. Maximum text, all four lines, stale data, ACK/latch and retained
-redraw boundaries have separate tests; optical legibility on the physical panel
-is not established by a native PNG.
+1. Check `coverage.tsv` for the expected 48 cases. There are eight channel
+   examples, 18 scalar style/size combinations, 18 ignition mode/size/orientation
+   combinations and four ignition warnings. Each row gives the top-left
+   coordinates, size and canonical input for one crop.
+2. Use `configs/<stem>.eav` to inspect the admitted dashboard configuration.
+   The example supplies the samples separately. Scalars use a sawtooth every
+   50 ms from 0 through 118,000 ms. Ignition uses 50 ms steps from 116,000
+   through 118,000 ms. Its warning cases use the default dwell and shared
+   warning pager. FPS is hidden throughout.
+3. Compare `<stem>.ppm` and `full/<stem>.ppm` against the corresponding
+   [scalar PNGs](../images/gallery/widgets/) or [ignition PNGs](../images/gallery/ignition/).
+   Check dimensions and decoded RGB values without resizing. File hashes
+   differ between PPM and PNG.
 
-Captured from the optimized production bundle on 27 October 2026, on an isolated
-loopback origin. [Capture identities](../images/gallery/ignition/capture.json)
-record the Wasm, image and selected source hashes. Actual browser checks include
-export/reimport, reload, all modes/spans/mountings, invalid-edit repair, extreme
-text and independent missing/stale/faulted samples. The false scalar-only
-portrait fit advisory was reproduced and corrected before final browser capture.
-The later compact-spacing refresh repeats real size/mode/orientation checks and
-preserves the existing font sizes; complete-glyph and partial-draw-failure tests
-cover its constrained layouts. All 26 existing scalar gallery crops remain
-pixel-identical. See the
-[validation record](../validation/ignition-retard-widget-2026-10-27.md).
+At `5c1c4caf`, a locked offline run matched **all 48 crops and 48 full
+frames** pixel for pixel. This check covers the native stills above. Browser
+screenshots have their own capture records. Physical panel readability,
+scanout and [performance](../performance/benchmark-coverage.md) require
+separate evidence.
 
 ## Capture record
+
+The primary workflow screenshots now come from the [30 December production
+build](visual-guide.md#capture-record). The [current image manifest](../images/gallery/studio/capture.json)
+also records the Demo UF2 digest. The stock helper build used the repository's
+pinned tools in an isolated copy. The previous captures below remain available
+to reproduce the older reports.
+
+### Historical workflow screenshots
+
+| Area | Archived screens |
+| --- | --- |
+| Editor | [editor](../images/gallery/workflows/editor.jpg) · [invalid overlap](../images/gallery/workflows/invalid-overlap.jpg) · [widget actions](../images/gallery/workflows/widget-actions.jpg) · [JSON editor](../images/gallery/workflows/json-editor.jpg) |
+| Device | [startup](../images/gallery/workflows/startup.jpg) · [controls](../images/gallery/workflows/controls.jpg) · [LED](../images/gallery/workflows/led.jpg) · [warnings](../images/gallery/workflows/warnings.jpg) |
+| Storage and layout | [maintenance occupancy](../images/gallery/workflows/maintenance-occupancy.jpg) · [maintenance occupancy narrow](../images/gallery/workflows/maintenance-occupancy-narrow.jpg) |
+| Bluetooth and diagnostics | [BLE settings](../images/gallery/workflows/ble-settings.jpg) · [BLE diagnostics](../images/gallery/workflows/ble-diagnostics.jpg) · [diagnostics](../images/gallery/workflows/diagnostics.jpg) · [logs simulator](../images/gallery/workflows/logs-simulator.jpg) |
+| Build and reference | [ECU Reference](../images/gallery/workflows/ecu-reference.jpg) · [BLE build](../images/gallery/workflows/ble-build.jpg) · [Build & Flash](../images/gallery/workflows/build-flash.jpg) · [clocks](../images/gallery/workflows/clocks.jpg) |
 
 The Diagnostics capture was refreshed on 19 October 2026 from the production
 bundle at `319ba79`, using an isolated origin at 1280×720. The configured Y button
@@ -269,7 +354,7 @@ the Wasm and image hashes. The real browser checks included accepted peer edits,
 CX help, the direct shortcut, a fragmented reply, old-epoch rejection, notification
 loss and BLE build selection. The existing user project and server were preserved.
 
-The following record describes the browser workflow images. Native startup
+The following notes cover the earlier browser workflow images. Native startup
 animations have their own current [capture manifest](../images/gallery/startup/capture.json)
 and [reproduction steps](startup-gallery.md#reproduce-the-captures).
 
@@ -294,7 +379,7 @@ collapsed. The [capture manifest](../images/gallery/workflows/build-flash-captur
 records the production Wasm and screenshot hashes. No USB access, transfer or
 reboot occurred during this capture.
 
-The remaining workflow images were captured from the actual local Studio release
+The remaining October workflow images were captured from the actual local Studio release
 built at `6b051b1` on 16 October 2026. The invalid-overlap capture uses the preceding
 `4d692f8` release; its placement behavior is unchanged. These dated captures
 predate the Pico 2 W identity correction and retain their original pixels. They

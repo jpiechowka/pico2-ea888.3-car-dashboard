@@ -50,11 +50,20 @@ Cancellation completes only after native cleanup. A descriptor scan cannot prove
 flash capacity, exact board identity or readiness to flash. No programming command
 is issued by connection, tool checks or descriptor discovery.
 
-Choose Demo or Vehicle (BLE), one of the eight shared clock profiles, or exact custom
-CPU/SPI frequencies and a supported voltage setpoint. Expert mode is explicit
+Under **Firmware & profile**, choose **Demo · synthetic engine values** or
+**BLE prototype · wireless adapter**. The PowerShell wrapper calls the latter
+`-Mode Vehicle`. Select one of the eight shared clock profiles or enter a
+custom CPU frequency, maximum SPI frequency and supported voltage setpoint.
+Expert mode is explicit
 and resets on reload. The workspace shows requested and resolved clocks, SPI
 divisors and neighboring rates, repository toolchain, compiler target and exact
 normalized options. Installed tools are reported separately by the native check.
+
+Use **Build accepted project** for a native build. Check **Admitted firmware
+files** for the project and UF2 hashes. **Download verified UF2** downloads
+that specific file, including an older file marked **DIFFERENT PROJECT /
+OPTIONS**. For the current setup, look for **MATCHES ACCEPTED PROJECT**.
+Flashing additionally requires inspection and genuine-board confirmation.
 
 The transfer estimate covers a full 153,600-byte RGB565 payload only. It excludes
 rendering, synchronization, command overhead and panel scanout, so it is not
@@ -438,6 +447,18 @@ read-only descriptors. Without `--devices`, the HTTP test does not enumerate USB
 
 ### Accepted project upload and native capture
 
+See the [build screenshots](visual-guide.md#build-and-flash) for the accepted
+snapshot, matching download, stale options and storage protection.
+
+**Windows path limit.** A passing prerequisites check cannot guarantee an
+MSVC build. The [build directory check](../../firmware/scripts/capture_target_bench.py)
+reserves 145 UTF-16 code units for Cargo and MSVC suffixes. Each absolute
+attempt scratch path, including `b/f`, `b/h` or `b/n`, must be shorter than
+115 units before that allowance. If the log reports `native build path too long
+for MSVC`, put the checkout in a shorter directory and start a fresh build.
+The same input failed with 123 units and passed with 113 during the December
+Studio check. This guard concerns host paths only.
+
 `POST /api/v1/projects` takes `application/octet-stream` converted-only EAVP,
 maximum 589824 bytes. It returns 201 `ProjectUploadResponse` with session ID,
 fresh project ID and project/configuration/startup profile/startup asset SHA256s.
@@ -497,7 +518,7 @@ They contain no capabilities or raw project data.
 cached descriptor ID; the browser cannot supply a serial or tool arguments.
 `GET /api/v1/devices/{id}/inspection` returns cached `DeviceInspection` only.
 Refresh invalidates all inspection reports. The job shares the existing
-operation permit and cancellation path. A single30-second inspection budget
+operation permit and cancellation path. A single 30-second inspection budget
 covers the fixed subprocess sequence; owned cleanup has its separate watchdog.
 
 The fixed commands are `info -d --debug` and `partition info`, with exact

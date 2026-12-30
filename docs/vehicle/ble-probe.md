@@ -581,33 +581,33 @@ measurements or observations of an actual adapter:
 | --- | --- | --- |
 | ![Synthetic slow-red scan-error hint](../images/ble-probe/scan-latched-synthetic.png) | ![Synthetic rejected tuple, not a TV diagnosis](../images/ble-probe/rejected-declaration-synthetic.png) | ![Synthetic paginated failure context](../images/ble-probe/rejected-context-synthetic.png) |
 
-| Global first/all fault sources and radio clock |
+| Latched encoder fault and configured radio clock |
 | --- |
-| ![Synthetic encoder-first and scan fault ledger](../images/ble-probe/fault-ledger-synthetic.png) |
+| ![Synthetic encoder I2C error with a configured 2.5 MHz radio clock](../images/ble-probe/fault-ledger-synthetic.png) |
 
 | Raw reset / ROM boot type | Retained previous stage and limits |
 | --- | --- |
 | ![Synthetic watchdog metadata, not a physical reset diagnosis](../images/ble-probe/reset-evidence-0-synthetic.png) | ![Synthetic prior stage and boot-relative observation time](../images/ble-probe/reset-evidence-1-synthetic.png) |
 
-| Scanning | Paused photo view | Advertisement bytes |
+| Scanning | Paused photo view | Peer and name source |
 | --- | --- | --- |
-| ![Synthetic scan list](../images/ble-probe/scan-synthetic.png) | ![Synthetic paused list](../images/ble-probe/paused-synthetic.png) | ![Synthetic advertisement](../images/ble-probe/details-0-synthetic.png) |
+| ![Synthetic scan list](../images/ble-probe/scan-synthetic.png) | ![Synthetic paused list](../images/ble-probe/paused-synthetic.png) | ![Synthetic peer address, name source and observation times](../images/ble-probe/details-0-synthetic.png) |
 
 | Fresh advertisement view | No GATT inspection requested | Explicit inspection running |
 | --- | --- | --- |
 | ![X opens advertisement-only evidence](../images/ble-probe/advertisement-synthetic.png) | ![Not-inspected status and connection hint](../images/ble-probe/not-inspected-synthetic.png) | ![GATT discovery with busy hints and cancellation](../images/ble-probe/inspecting-synthetic.png) |
 
-| Raw advertisement / service data | Name / scan response | GATT summary / connection timing |
+| Raw advertisement / service UUID | Name / scan response | GATT summary / connection timing |
 | --- | --- | --- |
-| ![Synthetic packet decoding and scan response](../images/ble-probe/details-1-synthetic.png) | ![Synthetic manufacturer/service data and GATT summary](../images/ble-probe/details-2-synthetic.png) | ![Synthetic negotiated link and stage evidence](../images/ble-probe/details-3-synthetic.png) |
+| ![Synthetic advertisement bytes and Device Information UUID](../images/ble-probe/details-1-synthetic.png) | ![Synthetic scan response and manufacturer ID](../images/ble-probe/details-2-synthetic.png) | ![Synthetic inventory counts and connection time](../images/ble-probe/details-3-synthetic.png) |
 
 | Link / stages / cleanup | Services / characteristics | Characteristic properties |
 | --- | --- | --- |
-| ![Synthetic stage completion and services](../images/ble-probe/details-4-synthetic.png) | ![Synthetic service and characteristic inventory](../images/ble-probe/details-5-synthetic.png) | ![Synthetic characteristic and descriptor inventory](../images/ble-probe/details-6-synthetic.png) |
+| ![Synthetic MTU, inventory stages and disconnect reason](../images/ble-probe/details-4-synthetic.png) | ![Synthetic service and characteristic inventory](../images/ble-probe/details-5-synthetic.png) | ![Synthetic characteristic handles and read properties](../images/ble-probe/details-6-synthetic.png) |
 
-| Descriptor / standard read | Raw bytes / ATT 05 / database hash |
-| --- | --- |
-| ![Synthetic standard read and raw bytes](../images/ble-probe/details-7-synthetic.png) | ![Synthetic exact ATT failure, hash and global ledger heading](../images/ble-probe/details-8-synthetic.png) |
+| Descriptor / standard read | Raw bytes / ATT 05 | Database hash / fault mask |
+| --- | --- | --- |
+| ![Synthetic descriptor and manufacturer read](../images/ble-probe/details-7-synthetic.png) | ![Synthetic manufacturer bytes and protected System ID read](../images/ble-probe/details-8-synthetic.png) | ![Synthetic database hash bytes and empty LED fault mask](../images/ble-probe/details-9-synthetic.png) |
 
 | Four slots | Confirm replacement | Confirm destructive Reset |
 | --- | --- | --- |
@@ -632,9 +632,9 @@ These scenes use fabricated peers and timing; they do not measure a physical sav
 | --- | --- |
 | ![Frozen synthetic raw bytes and exact ATT failure](../images/ble-probe/saved-9-synthetic.png) | ![Frozen synthetic producer identity](../images/ble-probe/saved-11-synthetic.png) |
 
-| Failure stage and retained context | Global scan errors without a peer |
+| Failure stage and retained context | Global faults without a peer |
 | --- | --- |
-| ![Synthetic ATT failure, not a TV diagnosis](../images/ble-probe/failure-synthetic.png) | ![Synthetic global HCI parser diagnostics](../images/ble-probe/scan-errors-synthetic.png) |
+| ![Synthetic ATT failure, not a TV diagnosis](../images/ble-probe/failure-synthetic.png) | ![Synthetic first fault, latched sources and radio clock without a selected peer](../images/ble-probe/scan-errors-synthetic.png) |
 
 | Separate local/terminal evidence | Numeric report-length evidence |
 | --- | --- |
@@ -644,23 +644,47 @@ These scenes use fabricated peers and timing; they do not measure a physical sav
 | --- | --- |
 | ![Synthetic LL timeout retained as a failure](../images/ble-probe/termination-failure-synthetic.png) | ![Synthetic saved cleanup acknowledgment with separate timeout warning](../images/ble-probe/saved-abnormal-termination-synthetic.png) |
 
-Regenerate the lossless RGB captures from `host/`:
+### More probe states and saved pages
+
+These fixtures let you compare recovery states without provoking a fault or
+overwriting a real slot. The header reports the current Pico. The body of a
+saved page retains the capture's observations.
+
+| State | Synthetic screens |
+| --- | --- |
+| Scan and recovery | [Paused with no peers](../images/ble-probe/empty-paused-synthetic.png) · [Latched error during scanning](../images/ble-probe/error-latched-synthetic.png) · [Fault with peers](../images/ble-probe/fault-synthetic.png) · [Fault with no peers](../images/ble-probe/empty-fault-synthetic.png) · [Scan diagnostics](../images/ble-probe/reset-evidence-2-synthetic.png) |
+| Browse slots | [Loading directory](../images/ble-probe/slots-loading-synthetic.png) · [Saved entry](../images/ble-probe/saved-slot-synthetic.png) · [Reading capture](../images/ble-probe/capture-loading-synthetic.png) · [Back to slots](../images/ble-probe/slots-back-synthetic.png) |
+| Protect existing bytes | [Damaged or unsupported record](../images/ble-probe/slots-damaged-synthetic.png) · [Explicit protected-slot reset confirmation](../images/ble-probe/blocked-erase-confirm-synthetic.png) · [Reset pending](../images/ble-probe/resetting-synthetic.png) |
+| Saved advertising data | [Reset and observation context](../images/ble-probe/saved-1-synthetic.png) · [Advertisement bytes](../images/ble-probe/saved-2-synthetic.png) · [Name and scan response](../images/ble-probe/saved-3-synthetic.png) |
+| Saved inspection data | [Inventory totals](../images/ble-probe/saved-4-synthetic.png) · [Cleanup and services](../images/ble-probe/saved-6-synthetic.png) · [Characteristic properties](../images/ble-probe/saved-7-synthetic.png) · [Read result and global scan evidence](../images/ble-probe/saved-10-synthetic.png) |
+
+### Reproduce the gallery
+
+Regenerate the lossless RGB captures from `host/`.
 
 ```text
 cargo run --locked --example ble_probe_gallery -- target/ble-probe-gallery
 ```
 
-The generator writes synthetic PPM scenes, including identity/legacy boundary pages.
-To update the PNG documentation copies, use Python
-with Pillow installed, from the same `host/` directory:
+The generator writes 229 synthetic PPM scenes, including the identity and
+legacy boundary cases. The gallery publishes a subset, with two
+[identity pages](ngm-identity.md#synthetic-renderer-gallery) under shorter
+names. To refresh only the existing PNGs, use Python with Pillow installed
+from the same `host/` directory:
 
 ```python
 from pathlib import Path
 from PIL import Image
 
-for source in Path("target/ble-probe-gallery").glob("*.ppm"):
-    with Image.open(source) as picture:
-        picture.save(Path("../docs/images/ble-probe") / source.with_suffix(".png").name)
+gallery = Path("target/ble-probe-gallery")
+aliases = {
+    "ngm-identity-success-synthetic": "ngm-success-live-05-synthetic",
+    "ngm-identity-failure-synthetic": "ngm-refused-live-01-synthetic",
+}
+for target in Path("../docs/images/ble-probe").glob("*-synthetic.png"):
+    stem = aliases.get(target.stem, target.stem)
+    with Image.open(gallery / f"{stem}.ppm") as picture:
+        picture.save(target)
 ```
 
 ## Implementation and verification

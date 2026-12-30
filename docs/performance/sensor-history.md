@@ -8,7 +8,7 @@ one-million-unit guard, and timestamps that do not advance. Rendering evaluates
 immutable `SensorSnapshot::is_new_peak_at` and `get_trend_at` against current time;
 it never inserts a sample or mutates the producer history. The demo
 producer attaches `embassy_time::Instant::now().as_millis()` at capture. In the
-locked Embassy Time 0.5.1 source, `Instant` is MCU ticks since startup and
+locked `embassy-time` 0.5.2 source, `Instant` is MCU ticks since startup and
 `as_millis()` converts that common clock to `u64` milliseconds
 (`instant.rs:8-23,112-115`). Typed samples carry an independent sequence; per-channel time guards still
 reject non-advancing millisecond timestamps.

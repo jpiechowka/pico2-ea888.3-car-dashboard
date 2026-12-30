@@ -27,8 +27,11 @@ the recovery hint but does not simulate button handling.
 
 ## Reproduce the captures
 
-From the repository root, using the pinned Rust toolchain and Python with
-Pillow **12.3.0 or newer**:
+Run from the repository root with the pinned Rust toolchain and Python with
+the [hash-locked Pillow version](../../python-quality-requirements.txt) used in
+the current [capture manifest](../images/gallery/startup/capture.json). The
+December refresh reproduced all 40 PNG and GIF files byte for byte and updated
+the recorded source hashes after the renderer moved to `boot_sequence/scene.rs`.
 
 ```text
 cargo run --locked --release --manifest-path host/Cargo.toml --example startup_gallery -- target/startup-gallery --animation

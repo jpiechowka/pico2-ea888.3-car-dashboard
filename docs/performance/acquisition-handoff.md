@@ -62,21 +62,24 @@ does not enable ECU requests. See [sample quality](../vehicle/sample-quality.md)
 
 ## Source checks
 
-1. Embassy's [Watch contract](https://docs.embassy.dev/embassy-sync/0.8.0/default/watch/index.html)
-   permits overwrite before a receiver reads. This reproduced a missed peak in
-   the old production handoff. Its published 0.8.0 `watch.rs` was checked: send
-   replaces the value and increments a u64 revision under the mutex; receive
-   clones the snapshot under the same mutex. Statistics run outside that lock.
-2. The [Signal contract](https://docs.embassy.dev/embassy-sync/0.8.0/default/signal/index.html)
-   and published `signal.rs` confirm overwrite/take semantics. They fit an
-   idempotent latest reset generation with a single producer and consumer.
+The [acquisition task](../../firmware/pico2/src/tasks/acquisition.rs) and
+[host tests](../../host/Cargo.toml) use `embassy-sync` 0.9.0 directly.
+
+1. In `watch.rs`, `send` replaces the value and increments a u64 revision under
+   the mutex. The renderer's `try_changed` clones a new snapshot under the same
+   mutex. This can coalesce publications, which caused a missed peak in the old
+   handoff. Statistics now run before publication, outside that lock.
+2. In `signal.rs`, `signal` replaces the previous value. The acquisition task
+   uses `try_take` to consume the latest reset generation. Repeated generations
+   are idempotent.
 3. Published `embassy-rp` 0.10.0 `critical_section_impl.rs` uses spinlock 31,
    core ownership and interrupt masking/restoration, including nested calls.
    Host tests use the std critical-section implementation and do not validate
    RP2350 spinlock latency. Tests bound DashboardSnapshot at 4160 bytes and the
-   acquisition owner at 16384 bytes. The admitted advanced ARM snapshot is
-   4144 bytes; these bounds are separate from linked task/stack admission. No allocation or callback is
-   introduced inside the Watch lock. Target critical-section duration still
+   acquisition owner at 16384 bytes. The [advanced options measurement](advanced-options-admission.md)
+   recorded a 4144-byte ARM snapshot. Linked task and stack admission remain
+   separate. Watch wakes registered receivers under the lock. The dashboard
+   keeps statistics and rendering outside it. Target critical-section duration still
    requires measurement. Watch's own u64 revision has no wrap recovery; at
    100 Hz its exhaustion is far beyond a vehicle service life.
 

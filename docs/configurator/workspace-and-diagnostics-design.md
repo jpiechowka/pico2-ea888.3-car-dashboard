@@ -11,9 +11,9 @@ The primary navigation has six workspaces:
 | Workspace | Contents |
 | --- | --- |
 | Views | Named views, widget library, drag/drop canvas, selected-widget inspector, appearance copy/presets |
-| Device | Per-screen buttons and encoder, protected recovery, normal/warning RGB behavior, reduced motion, startup and artwork |
+| Device | Default orientation, per-screen buttons and encoder, protected recovery, Bluetooth connection, normal/warning RGB behavior, reduced motion, startup and artwork |
 | Data & warnings | Channel sources, polling/freshness, channel history, fuel/AFR basis, combined warnings and a rule summary |
-| Diagnostics | All-screen simulator, event log, performance trace, JSON editor/diff, configuration and source inspector |
+| Diagnostics | All-screen simulator, synthetic BLE protocol fixture, event log, performance trace, project and dashboard files, JSON editor/diff, configuration and source inspector |
 | Build & Flash | Local prerequisites, profiles, accepted-project builds, admitted firmware, explicit device inspection and transfer/verify/reboot, logs and retained build storage |
 | ECU Reference | Offline research, source/decoder details, evidence and qualification limits |
 
@@ -33,7 +33,7 @@ The command palette opens with Ctrl/Cmd+K or its visible button. It includes wor
 
 Search and inspection present resolved human labels rather than internal owner/debug syntax. LED contexts read Normal operation and Warning; event categories read Import / export and Host tools. Inspection shows a JSON path or known view/widget/channel index when available, without inventing an absent location. Changed accepted edits clear stale inspection detail; invalid raw inspection remains available for repair.
 
-Use a bounded native dialog with a visible close button, Escape, focus containment and focus restoration. [WAI dialog guidance](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/) supplies the keyboard/focus contract. Ignore global editing shortcuts while composing text or inside an input, textarea, select or editable region. Ctrl/Cmd+Z in the JSON textarea edits its text; it must not undo the accepted dashboard. Keep browser reload, address bar and other standard browser commands intact.
+Use a bounded native dialog with a visible close button, Escape, focus containment and focus restoration. [WAI dialog guidance](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/) supplies the keyboard/focus contract. Ignore repeat, composing and Alt-modified events. Ctrl/Cmd+K can open the palette even from an editable field. Project Undo (Ctrl/Cmd+Z) and Redo (Ctrl/Cmd+Shift+Z) require an available action, a closed palette and focus outside editable regions. In the JSON textarea these keys edit the text. Keep browser reload, address bar and other standard browser commands intact.
 
 The error navigator shows bounded shared validation diagnostics, raw parse errors and the current JSON syntax location. Semantic validation retains one source of truth: extract checks into a visitor that can stop at the first error for firmware or collect up to 128 entries for Studio, with a visible omitted count. Preserve the existing first-error order. Invalid references or geometry skip dependent accesses rather than indexing nonexistent views or shifting invalid cells. Do not obtain extra errors by repeatedly mutating the candidate to suppress earlier failures.
 

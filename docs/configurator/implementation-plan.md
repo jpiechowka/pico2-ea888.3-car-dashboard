@@ -1,5 +1,9 @@
 # Configurable views implementation plan
 
+Historical design. File names and proposed steps below describe the initial
+plan. For the shipped editor, use the [Studio guide](studio.md) and
+[illustrated workspace reference](visual-guide.md).
+
 > Execute in reviewable stages with the test-driven-development and requesting-code-review skills. Track live progress in uncommitted TODO.md. User authorized implementation after end-to-end plan review and continued work on master.
 
 **Goal:** Deliver a Rust browser editor and bounded runtime configuration that

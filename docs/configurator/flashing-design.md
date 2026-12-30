@@ -41,13 +41,28 @@ relevant selection and consent boundaries independently.
 
 ## Workflow
 
-The Build & Flash workspace sits alongside Views, Device, Data & warnings and Diagnostics, with a link from Device settings. The build uses the accepted configuration only; invalid or unapplied JSON edits block a new build or flash and remain visible in the diagnostic preview. The user chooses Demo or Vehicle, a named clock profile or Custom, and supported build options. A read-only details panel shows the actual rustup toolchain, `rustc -Vv`, Cargo version, target, features, optimization/outline/trace options, configuration hash, and exact executable arguments and relevant environment overrides.
+Open **Build & Flash** from the workspace tabs or **Open Build & Flash** in
+Device. Choose **Demo · synthetic engine values** or **BLE prototype · wireless
+adapter**, then a named clock profile or **Custom**. Build and flash require
+an accepted project. Repair invalid edits, resolve pending JSON or startup
+timing and finish any active placement first.
+
+**Compiler & options** shows the expected repository toolchain, target,
+optimization and rendering/trace switches. Expand **Exact normalized build
+options** to inspect the resolved JSON. Use **Check prerequisites** for the
+installed tools and **Admitted firmware files** for project and UF2 digests.
+The options panel does not display a full command line or environment.
 
 The project's dated nightly is required. Resolve it and report the installed compiler used by the build. A toolchain update is a separate visible operation: an in-flight build keeps its resolved compiler. Missing components, unavailable nightly, build failures and unsupported options are reported without silently selecting another compiler or profile.
 
 Custom firmware embeds the selected configuration, so it requires a local build. Studio's static server runs on loopback port 8080; the native Rust helper exposes its typed API separately on 127.0.0.1:8765. It launches fixed Cargo/build-validation/picotool operations with argument arrays. It never accepts arbitrary shell text, arbitrary executable paths or unrestricted environment variables. The PowerShell entry point starts each service explicitly. The static editor remains usable for configuration export and command inspection without the helper.
 
-Flashing is initiated from the web UI after a successful build, device selection and review of the artifact summary. The approved native path uses BOOTSEL and verified picotool loading; this also works in Firefox. If native USB access fails, offer a validated UF2 download and a specific driver/access diagnostic. Never silently choose another connected device. The user selected the local helper workflow; direct WebUSB is outside this delivery.
+Flash requires an explicit action after a successful build, device inspection,
+confirmation of the selected board and review of the matching artifact. The
+Windows helper owns BOOTSEL and picotool access. Browser WebUSB support is
+unnecessary. If native USB access fails, offer a validated UF2 download and
+a specific driver/access diagnostic. Never silently choose another connected
+device. Physical USB compatibility remains a separate validation step.
 
 ## Prerequisite setup
 
@@ -71,7 +86,7 @@ Preserve these existing profiles, showing requested and achievable clocks separa
 | legacy 290-72.5 | 290 / 72.5 | 290.4 / 48.4 | 1.30 V | User reports failure; PLL rounding changes SPI divisor; never recommend automatically |
 | 300-75 | 300 / 75 | 300 / 75 | 1.30 V | Experimental and unverified; voltage exceeds absolute maximum |
 
-Add candidate profiles 132/66/1.10 V and 140/70/1.10 V, plus a 150/15/1.10 V timing reference. The first two use SPI divisor two and nominal core voltage; their panel clock remains outside the generic controller specification. They are test candidates, not proven improvements. The timing reference is for comparison and does not claim whole-device electrical qualification.
+The catalogue also includes candidate profiles 132/66/1.10 V and 140/70/1.10 V, plus a 150/15/1.10 V timing reference. The first two use SPI divisor two and nominal core voltage. Their panel clock remains outside the generic controller specification. The timing reference is for comparison and does not claim whole-device electrical qualification.
 
 Custom settings are bounded integer values, with checked parsing and arithmetic. Resolve the 12 MHz crystal, legal PLL feedback/post dividers, peripheral clock, SPI prescaler and serial clock rate before building. New custom CPU requests must be exactly representable: do not silently use Embassy's nearest-frequency fallback. Show attainable SPI alternatives and the selected actual rate when a requested maximum rounds down. Do not permit zero, non-finite, overflowing or out-of-range inputs. Keep independent USB/ADC clock sources and flash timing assumptions unchanged unless separately reviewed.
 
@@ -113,23 +128,69 @@ cannot advance the cursor.
 
 ### Visible status and stage logs
 
+The current **Computer & devices** panel shows the connection state, job
+message and a list of stages with status and available reasons. Expand
+**Job logs** for elapsed milliseconds and output, plus retained and omitted
+counts. **Download logs** saves the retained lines with elapsed times and
+severity. The filtering, pause and JSONL controls in **Diagnostics → Event
+log** apply to browser events only.
+
+Studio schedules its next poll after 800 ms. Browser scheduling can delay it.
+It follows a job through the final event batch. **Reconnect** selects a job
+with an open event stream, otherwise the last listed job if one exists.
+A new helper session clears the prior feed, reports, devices and artifact list.
+After a connection failure, check the job status again before retrying.
+**Cancel job** requests cooperative cancellation. If a browser request is in
+flight, Studio first waits for that request to finish.
+
+Artifact matching uses the accepted build inputs and options. A selection
+change alone does not require a rebuild. A blocked draft or changed inputs
+can show **DIFFERENT PROJECT / OPTIONS**. Resolve the draft or restore the
+matching inputs to check again. Downloading an admitted file does not require
+it to match the current project. **Flash selected Pico 2 W** does.
+
+### Stage and log design requirements
+
+The following requirements include planned UI details. The current helper
+panel lacks per-stage log filtering, a job picker, adaptive polling for hidden
+tabs, auto-scroll and pause controls, and a live elapsed-time counter. The
+design below does not establish that these features have shipped.
+
 Always show the current operation, a textual status, elapsed time, and a stage timeline. The stages are prerequisite checks, configuration snapshot, compilation, artifact validation, device detection and selection, transfer, verification, and reboot request. Setup/toolchain installation runs through the explicit PowerShell bootstrap with terminal progress; no browser Setup endpoint is exposed. Each job stage is Pending, Running, Succeeded, Failed, Cancelled, or Skipped with a reason. Do not rely on colour alone. Flash success requires successful verification; reboot requested and observed running firmware are separate facts.
 
 Each operation has a fixed typed stage layout. Build shows Prerequisites, Snapshot, Compilation and Validation. Flash shows Prerequisites, Validation, Device selection, Transfer, Verification and Reboot. The retained typed Setup model defines Check, Download, Verify, Install and Validate with bounded per-tool substeps, but is not a deployed HTTP operation. A prerequisite check or device scan has its own single stage. Only stages belonging to that operation appear; interrupted pending stages show Skipped with a reason.
 
 Every stage emits timestamped start, meaningful progress, and terminal records with a job ID and stage ID. Stream bounded stdout/stderr and structured tool results into the stage's expandable log, with filtering, copy and export. Show a truncation/dropped-record count when bounds are reached. Preserve failed and completed jobs through navigation and browser reconnection while the helper remains alive; an expired or restarted helper session is explicitly unavailable, not a successful job. Redact session capabilities and avoid dumping unrelated environment variables.
 
-Build and Flash are distinct explicit operations linked by the immutable artifact ID. A successful Build ends at Ready to flash; it does not imply a device was written. A Flash job checks that artifact and the selected device again, then runs separate transfer, verification and reboot commands so the timeline represents actual stage boundaries. There is no combined load-and-reboot command that could reboot before the separately displayed verification stage. A failed verification leaves reboot skipped. A reboot-command failure preserves the fact that bytes verified and reports that the device has not been confirmed running.
+Build and Flash are distinct explicit operations linked by the immutable artifact
+ID. A successful build admits a file without authorizing a device write. A flash
+job checks that artifact and the selected device again, then runs separate
+transfer, verification and reboot commands. Failed verification skips reboot.
+A reboot-command failure preserves the verified-byte result. The application
+still needs a physical startup check.
 
 Keep at most 16 job summaries and 1,024 log records per retained job, each with at most 1,024 UTF-8 bytes. Retain the latest terminal summary separately from the rolling log. Events carry a monotonically increasing sequence, UTC timestamp and monotonic elapsed time. Poll batches contain at most 128 records and explicit oldest/next cursors and dropped counts. Splitting long output lines and carriage-return progress must remain bounded; do not wait for an unlimited newline or collect the complete process output before publishing it. Render all tool output as text. Redact the session capability before records reach either the rolling buffer or console.
 
-The browser polls while the helper is connected and a job is active, with slower polling while hidden. Finalization closes the event stream and publishes its immutable final cursor after draining or accounting for pending output. The browser drains the remaining bounded batches, then stops automatic polling; Refresh explicitly fetches completed history. It deduplicates records by session/job/sequence and cancels obsolete requests. Network errors display Disconnected while retaining the last known status; they cannot complete a stage. A different helper session ID marks old jobs Unavailable until explicitly selected from any retained evidence. The log view has a pinned stage summary, collapsible output, level/stage filters, copy/export, auto-scroll toggle and a new-record count while paused. Stage transitions use a polite live region; streaming every log line through that region would drown out meaningful announcements.
+Poll while the helper is connected and a job is active. Finalization closes
+the event stream and publishes its immutable final cursor after accounting
+for pending output. Drain remaining batches before stopping automatic polling.
+Deduplicate records by session, job and sequence. A network error cannot
+complete a stage. Keep old jobs unavailable after a session change.
+
+Further design targets include slower hidden-tab polling, explicit refresh of
+completed history, pinned summaries, level and stage filters, copy, auto-scroll
+and a new-record count while paused. Announce stage transitions in a polite
+live region and keep the high-volume log stream out of it.
 
 Parse protocol responses as text through Rust serde so 64-bit sequence, revision and elapsed counters stay exact. UTC is optional when the host clock cannot produce a valid timestamp. Browser date formatting uses checked conversion and retains exact integer text outside its supported range; unavailable time is never displayed as a fabricated epoch timestamp. Ordering follows sequence and monotonic elapsed time.
 
 Only display percentages when the underlying operation supplies a meaningful total. Use an indeterminate indicator for Cargo compilation and device waiting; never invent an overall percentage from unrelated stages. Keep the log pane responsive through bounded batching and optional auto-scroll, with a visible new-record indicator when the user scrolls back. Failure identifies the failed stage, actionable cause, command exit status when available, and retry prerequisites. A retry creates a new job linked to the previous attempt; it cannot hide a failed verification or silently reuse stale firmware.
 
-Each build snapshots the configuration bytes, compiler identity, profile resolution and option list. Its ID identifies an immutable artifact plus source/configuration/ELF/UF2 hashes and validation results. Changes during compilation cannot replace the pending request. A changed editor revision makes the previous artifact visibly stale and requires rebuilding before flashing the current configuration.
+Each build snapshots the configuration bytes, compiler identity, profile
+resolution and option list. Its ID identifies an immutable artifact plus source,
+configuration, ELF and UF2 hashes and validation results. Changes during
+compilation cannot replace the pending request. Build again if no admitted
+artifact matches the current project and options.
 
 Use the existing ELF, flash-helper, static RAM and stack gates. No failed, incomplete or mismatched artifact becomes flashable. Reject wrong chip/family, unexpected flash ranges, reserved settings/partition/OTP writes, ambiguous devices and changed device identity. Firmware selection and configuration data cannot supply paths or shell arguments. Do not expose erase-all, OTP, boot security changes or a generic memory-writing interface.
 

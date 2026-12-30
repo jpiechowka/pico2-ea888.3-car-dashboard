@@ -2,9 +2,11 @@
 
 ## Choose the effective screen
 
-**Device → Default screen orientation** sets the device default. **Boot info**,
-**Splash** and each **View** can independently select **Use device default** or
-an explicit orientation. Debug and Logs always use the device default. Warnings,
+Open **Device → Buttons & encoder → Default screen orientation** to set the
+device default. **Device → Startup** has separate **Boot info orientation**
+and **Splash orientation** controls. Each named view has a **View orientation**
+control under **Views**. Choose **Use device default** or an explicit orientation
+for each. Debug and Logs always use the device default. Warnings,
 feedback and brightness popups use the orientation of the screen beneath them.
 Choosing the boot view does not change Boot info or Splash orientation.
 
@@ -46,7 +48,7 @@ shape; portrait is a native layout rather than a stretched landscape image.
 
 Conversion targets the **effective Splash shape**, independent of the selected
 view and Boot info. A shape change retains the existing converted pixels and
-original source, but marks mismatched artwork invalid and blocks save, export and
+any original source, but marks mismatched artwork invalid and blocks save, export and
 build until repaired. Equal byte counts do not make a landscape asset portrait.
 A 180° flip needs no reconversion because its logical dimensions are unchanged.
 
@@ -57,10 +59,13 @@ Successful conversion is another undoable transaction. Cancelled, failed or stal
 worker results retain the previous artwork. An orientation change invalidates
 pending operations so old geometry cannot be published by a delayed completion.
 
-A converted-only project has no source to reconvert: reimport the original,
-restore the previous orientation or Undo the change. Original bytes and converted
-assets are immutable and shared with history; conversion does not rewrite the
-source or its provenance. [Project storage](projects.md) explains retained sources,
+When **SPLASH SHAPE MISMATCH** appears, open **Device → Startup → Custom artwork**.
+The [original-backed prompt](../images/gallery/studio/artwork-source.jpg)
+offers reconversion. If the stored original cannot be read, reimport the source.
+The [converted-only prompt](../images/gallery/studio/artwork-converted.jpg)
+offers reimport, restoring the previous shape or Undo. Converted pixels cannot
+recreate the original. Immutable artwork is shared with history, so conversion
+does not rewrite the original or its provenance. [Project storage](projects.md) explains retained sources,
 full/converted-only exports and missing-source failures. Firmware decoding,
 project admission and direct Cargo startup inputs reject mismatched Splash assets.
 

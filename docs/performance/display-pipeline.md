@@ -17,9 +17,13 @@ render. A generic executor yield is not the start condition. The compile-time
 `serial-display` feature preserves the same ownership checks but waits for
 completion before rendering another frame.
 
-Channel-receive deadlines are 250 ms. A timeout does not cancel the SPI/DMA
-future or return its lease. The application stops on a protocol/transfer fault;
-independent watchdog recovery is described in `progress-recovery.md`. The HAL's synchronous
+The renderer sets a 250 ms deadline for each start or completion event. With
+`frame-trace`, the [flusher](../../firmware/pico2/src/tasks/flush.rs) also
+wakes after one second without a request to check for a due
+[telemetry report](telemetry-windows.md). Without tracing it waits indefinitely
+for a request. A receive timeout never cancels the SPI/DMA future or returns
+its lease. The application stops on a protocol/transfer fault.
+See [independent watchdog recovery](progress-recovery.md). The HAL's synchronous
 BSY and abort loops cannot be preempted by an async timeout.
 
 ## Offline transfer checks
@@ -52,10 +56,12 @@ using [Waker::noop](https://doc.rust-lang.org/core/task/struct.Waker.html#method
   chained channel. This pipeline never cancels its payload future or chains DMA.
   The locked HAL Drop implementation waits synchronously for busy to clear;
   that is another reason to retain ownership and reset on a stall.
-- `embassy-sync` 0.8.0 Channel rejects a full slot and retains a message until
-  received, unlike Signal's overwrite semantics. Host tests use this exact
-  channel with `critical-section` 1.2.0's host implementation. RP2350 spinlocks,
-  IRQ delivery and real DMA ordering still require device tests.
+- The original review covered `embassy-sync` 0.8.0. The [dashboard](../../firmware/pico2/Cargo.toml)
+  and [host tests](../../host/Cargo.toml) now use 0.9.0 directly. A full
+  channel returns the unsent message from `try_send` and keeps the queued
+  message until receive. Host tests use `critical-section` 1.2.0's host
+  implementation. RP2350 spinlocks, IRQ delivery and real DMA ordering
+  still require device tests.
 
 ## Evidence and remaining measurements
 

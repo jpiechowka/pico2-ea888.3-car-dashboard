@@ -10,7 +10,12 @@ Use **Diagnostics → Configuration files → Export complete project (.eavp)** 
 
 Startup settings and artwork share the dashboard's accepted state and Undo/Redo history. A profile change or accepted conversion is one undoable transaction. Invalid raw dashboard edits, pending JSON, active placement and in-progress imports block project export and new startup changes. Startup timing text is an editor-owned draft: invalid text remains visible with an INVALID preview label, while pixels and accepted settings retain their last valid values. Even valid unapplied text blocks save/export/build until **Apply timing** or **Discard timing**. Applying both timing fields is one history entry; discarding adds none. Project changes and stale asynchronous completions cannot overwrite the draft. Startup-only edits do not restart acquisition simulation.
 
-Changing from custom artwork to a procedural theme replaces the current custom artwork; Undo restores it. Complete project import is atomic. A malformed file or stale callback leaves current accepted state intact. File reads have format-specific limits checked before reading and again before parsing.
+Changing from custom artwork to a procedural theme replaces the current custom artwork. Undo restores it. Complete project import is atomic. A malformed file or stale callback leaves current accepted state intact.
+
+The browser checks file size before reading and again before parsing. The
+`.eavp` extension allows up to 9 MiB. Other names have a 128 KiB read limit,
+even if the file later proves to be a project. The binary dashboard decoder
+enforces its own 16 KiB limit. Keep the original file extension when importing.
 
 Studio saves the current project, selection and original-artwork reference together in **IndexedDB**, per browser and origin. Original images live in a separate immutable Blob store. Startup has no independent mutable save path. Earlier dashboard drafts and the earlier separate startup profile are migration inputs; an existing complete project takes priority unless editing began before the asynchronous restore completed. In that case current edits are kept and the user chooses whether to replace the stored project.
 

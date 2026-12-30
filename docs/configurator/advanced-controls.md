@@ -5,7 +5,7 @@ share the advanced runtime; exports use the normal strict configuration codec.
 See [historical v4 release evidence](advanced-v4-release.md) and
 [current orientation controls](orientation.md).
 
-Select a widget and open **Units & current value**. Temperatures offer Celsius
+Select a widget and open **Readout → Primary readout**. Temperatures offer Celsius
 and Fahrenheit. Boost offers **Follow dashboard bar / PSI button** or fixed bar,
 PSI and kPa. Only Follow dashboard responds to the physical or preview toggle.
 An equal primary and secondary unit appears once. Lambda offers lambda,
@@ -30,8 +30,8 @@ smoothing** offers Off, Gentle (250 ms), Strong (750 ms), or 50–5000 ms. The
 current number and gauge share the prepared reading. Recorded history,
 statistics, peaks and warning rules remain unsmoothed.
 
-**Channel-shared history** offers 10, 30, 120 and 300 second presets or an integer
-10–900 seconds. Every associated widget uses the same duration. Changing it
+In **Data & warnings → Channel history**, enter a whole number of seconds
+from 10 to 900. Every associated widget uses the same duration. Changing it
 clears that channel's history while preserving independent extrema. Sixty timed
 buckets take the last qualified sample in each. Empty buckets remain gaps;
 values are never backfilled. A fault can remove the prior point to make a brief
@@ -104,7 +104,7 @@ It suppresses attention while retaining active/latch indication. A new episode
 interrupts snooze.
 
 Enabled latch or snooze requires an onboard Dashboard button assigned to
-**Acknowledge warnings** in **Device controls**. Acknowledgment identifies the
+**Acknowledge warnings** in **Device → Buttons & encoder**. Acknowledgment identifies the
 warning page actually completed, never a newer prepared page. Pending and Busy
 remain visible until the producer result arrives. Protected Y recovery remains
 available from dark screens.

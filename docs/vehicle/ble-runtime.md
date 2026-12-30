@@ -15,8 +15,10 @@ sleep or display-timing test is established by this software prototype.
 
 `ble-obd` selects the firmware transport. Studio's Vehicle build route uses it;
 `demo`, `ble-obd` and historical `longan-rx12` cannot be combined. A no-backend
-build remains valid and displays unavailable vehicle channels. BLE settings
-default to disabled, including migrated projects. Enabling requires an explicit
+build remains valid and displays unavailable vehicle channels. BLE is disabled
+in new configurations and imports from dashboard schemas 1–5. The
+[schema 6 migration](../../crates/dashboard-config/src/legacy_v6.rs) preserves
+the BLE settings, including the enable flag. Enabling requires an explicit
 public or static-random peer address; rotating private peer addresses are not
 supported. Matching a name is insufficient.
 

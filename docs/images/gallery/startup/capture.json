@@ -1,14 +1,14 @@
 {
-  "pillow": "12.3.0",
+  "pillow": "13.0.0",
   "sample_ms": 50,
   "cycle_ms": 2000,
   "still_ms": 1200,
   "lossless_rgb_verified": true,
   "source_hash_line_endings": "LF",
   "source_sha256": {
-    "crates/dashboard-core/src/startup/scene.rs": "9c11907073c492f1ed35fcfc8e1274cfe199c156dc998d6c4fac170fe3ce5c46",
-    "crates/dashboard-config/src/startup.rs": "57a8488fe45fd862c93cb802d034b472959eaa5bc09c2db6ae177e089234965c",
-    "host/examples/startup_gallery.rs": "908545d520d6c5aeb8268958e76fdf14239cbbc379048a5c453d5f1a566465ac"
+    "crates/dashboard-core/src/boot_sequence/scene.rs": "4f0a37905197e8361239afb08d5c095ef9e1660cf59437dbbe605829118cdd24",
+    "crates/dashboard-config/src/startup.rs": "34703228538afade481681386b344f73035a28ed0d7f208c8f9209eec076c043",
+    "host/examples/startup_gallery.rs": "6d3c4bbe55aa5a5dab64e8402e1105c6ac5183696bccf0786d7f0550bb2d0fff"
   },
   "captures": [
     {

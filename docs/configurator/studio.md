@@ -32,11 +32,41 @@ Trunk expects `true` or `false`, not `1`.
 
 Serve the files over HTTP on localhost or HTTPS on a static host. Opening
 `index.html` directly as a local file is not supported. Browser saving requires
-Web Locks and permitted local storage; file export remains usable without them.
+Web Locks and IndexedDB access. Dashboard-only and converted-only exports
+can still work without storage. Complete export of a project that includes an
+original image requires Studio to retrieve and verify that image.
 
-## Build views
+## Find a workspace or setting
 
-**Device controls** edits A/B/X/Y tap and hold bindings independently on
+[Browse the six workspaces in pictures](visual-guide.md) or go directly to
+the [widget inspector screenshots](visual-guide.md#widget-by-widget).
+
+| Workspace | Where to start |
+| --- | --- |
+| **Views** | Add or reorder views, arrange widgets and use the inspector. |
+| **Device** | Open **Buttons & encoder** for the default orientation and mappings, **Bluetooth connection** for a peer, **RGB indicator** for patterns or **Startup** for artwork and timing. |
+| **Data & warnings** | Set **Channel history**, **Channel sources**, **Fuel & AFR** and **Combined warnings**. |
+| **Diagnostics** | Filter the **Event log**, exercise **Timing simulation**, open **Configuration files** for imports, exports, JSON and browser traces, or inspect **Measurements**. |
+| **Build & Flash** | Review firmware options, download a build recipe or connect the Windows helper. |
+| **ECU Reference** | Search offline evidence and review source limitations. |
+
+With focus on a workspace tab, use **Left/Right** or **Home/End** to move
+focus, then **Enter** or **Space** to open it. Changing workspaces retains drafts.
+
+- Use **Find / Commands** or **Ctrl+K** (**⌘K** on Mac) to search settings
+  and actions. **Esc** closes the dialog. A query above 128 UTF-8 bytes leaves
+  the last accepted query in place. Use the dedicated Device and Build & Flash
+  panels for startup, artwork and build options.
+- **Inspect setting** can show another view's fields while the preview keeps
+  its current selection. Choose **Return to selected widget** to end inspection.
+- Outside editable fields, **Ctrl+Z** undoes an accepted change and
+  **Ctrl+Shift+Z** redoes it. Use **⌘** in place of **Ctrl** on Mac.
+  Text fields keep their own editing shortcuts. Resolve pending drafts before
+  using project history.
+
+## Map and test controls
+
+**Device → Buttons & encoder** edits A/B/X/Y tap and hold bindings independently on
 Dashboard, Debug and Logs, plus encoder rotation and click. Menus use the shared
 action catalogue and offer only compatible assignments. Ordinary holds accept
 400–1500 ms. Y hold remains a fixed two-second recovery to Dashboard, the last
@@ -46,28 +76,40 @@ Invalid mappings remain editable, with linked errors, while save/export stay
 blocked. Mapping repairs retain incomplete hold text and its parse blocker until
 corrected; they cannot silently clear unrelated raw input.
 
-The control simulator runs deterministic press/debounce/release traces through
-the firmware's shared gestures and action dispatcher. Its readout shows page,
-view, brightness/PWM, FPS, units, popup, log anchor and discarded events. Tap,
-Hold, Recover and encoder controls advance a fixed sample clock. Statistics
-reset feedback appears only after **Acknowledge statistics reset**. Off feedback
-uses synthetic completed presentations, including its clear phase. Changing
-the accepted configuration restarts the simulator explicitly; navigating device
-pages retains view/units/FPS choices. Rejected bindings are inspection only under
-**INVALID SIMULATION**, with the accepted layout and protected recovery. This
-simulator also offers Dashboard, Debug and Logs pixels with explicit submit and
-completion, sample/fault/stale/recovery controls, shared-history gaps/duration,
-and warning latch/acknowledgment state. **Device → Startup → Replay full startup**
+Choose **Simulation** beside the preview to open **Diagnostics → Timing
+simulation**. The simulator uses the firmware's gestures and action dispatcher.
+Its readout includes page, view, brightness/PWM, FPS mode, units, popup, log
+anchor and ignored events. The browser has no Pico FPS measurement.
+
+1. Choose a scenario to start a new source session. **Play active elapsed time**
+   advances automatically. **Next sample (manual +50 ms)** advances virtual
+   time by 50 ms. Use **Tap**, **Hold** or the encoder, or combine **Press /
+   keep** and **Release** for simultaneous inputs.
+2. Use **Render / submit current screen** and **Complete submitted frame**
+   to inspect presentation effects. **Dropped display completion** holds a
+   frame pending. Off needs completed feedback and its clearing frame.
+   **Protected Y recovery (manual 2 s)** restores Dashboard at Full.
+3. In **Delayed reset acknowledgment**, request a statistics reset with its
+   mapped button. Choose **Acknowledge current reset** or enter the request's
+   token and choose **Deliver exact reset acknowledgment**. An unmatched
+   token leaves the request pending. **Acknowledge completed warning page**
+   is separate and targets the last completed accepted Dashboard warning page.
+
+Changing the accepted dashboard configuration restarts the source session.
+Switching pages retains the selected view, units and FPS mode. Under **INVALID
+SIMULATION**, controls and presentation are for inspection and acquisition
+keeps its accepted settings. **Device → Startup → Replay full startup**
 exercises the shared status/splash controller. Startup-only edits cancel replay
-without discarding acquisition history; dashboard configuration changes restart
-the configured source session.
+without discarding acquisition history.
+
+## Build views
 
 1. Start with Overview or add an empty view. Name it using 1–14 printable ASCII
    characters. Reorder view tabs using the arrows; that is the Pico encoder order.
    Choose the view displayed after reboot with **Set as boot**.
 2. Drag a sensor from the library onto a free cell, or use its **+** button.
-   Drag existing widgets to move them. Esc cancels. Invalid drops preserve the
-   accepted layout and show the rejected placement as an invalid diagnostic
+   Drag existing widgets to move them. Esc cancels. Dropping outside the grid
+   leaves the layout unchanged. A collision inside the grid creates an invalid
    draft. Drag again, use the context menu or edit placement fields to repair it.
    Keyboard users can select a widget and use arrows to move it or
    Delete to remove it. Size, column and row fields provide another alternative.
@@ -81,7 +123,7 @@ the configured source session.
    or lambda deviation, clear threshold, lambda load guard, activation/clear dwell,
    message and applicability. Changing high/low swaps the two endpoints to
    preserve strict hysteresis. Warning order buttons move it within its view.
-5. **Warning display** chooses all-view/current-view scope and one-message or
+5. **Data & warnings → Combined warnings** chooses all-view/current-view scope and one-message or
    three-message pages. Ignition cylinder-line warnings use their own page with
    up to four lines. Feedback popups take precedence on the Pico. Warnings
    resume afterward. The configured interval uses elapsed time. Ordinary combined
@@ -91,7 +133,7 @@ the configured source session.
    an ethanol estimate with declared mass/volume basis, composition origin,
    component ratios/densities and common reference temperature when required.
    E5 alone does not identify the actual ethanol percentage in the tank.
-7. **ECU sources** shows catalogue evidence, requests, decoding and references.
+7. **Data & warnings → Channel sources** shows catalogue evidence, requests, decoding and references.
    A channel has one source shared by all its widgets. Route, polling and
    freshness remain bounded. Changing a source selects its catalogue defaults.
    Unimplemented/candidate sources remain unavailable in vehicle mode.
@@ -104,8 +146,8 @@ use the current v7 schema. See
 markers, priorities/latch/snooze and the RGB indicator panel.
 
 Add **IGN RETARD** from the library for four synthetic cylinder corrections in
-one tile. All sizes show cylinders 1/2 above 3/4, separated by a cross. **Units &
-current value** selects signed degrees, OK/RET, or status and number together
+one tile. All sizes show cylinders 1/2 above 3/4, separated by a cross. **Readout →
+Primary readout** selects signed degrees, OK/RET, or status and number together
 (the default). A raw negative value is RET regardless of display rounding;
 zero and positive values are OK. Each cylinder can independently show missing,
 stale or faulted data. Vehicle mode has no ignition decoder or qualified source.
@@ -149,7 +191,7 @@ draft is saved, exported or passed to the firmware configuration parser.
 
 ## Preview and save
 
-**Play** advances synthetic data using monotonic elapsed time; scheduling delays
+In **Appearance**, **Play** advances synthetic data using monotonic elapsed time. Scheduling delays
 do not slow the simulation. **Next sample** advances one second while paused.
 Playback starts paused and CSS respects reduced motion. **bar / PSI** uses the
 same canonical boost conversion as the Pico. **Warnings** demonstrates their
@@ -173,7 +215,12 @@ your work or explicitly use **Save here**. A denied/quota write never says Saved
 Other pages on the same origin that ignore the studio's lock are outside this
 coordination contract. Always export a portable backup.
 
-**Diagnostics → Configuration files** imports/exports complete `.eavp` projects,
+Under **Diagnostics → Configuration files**, choose **Open JSON** to edit the
+current dashboard schema. **Apply JSON** commits a valid change in one Undo
+step. **Discard JSON** restores the accepted preview. Even valid unapplied
+changes block save, export and build. Use file import to migrate older schemas.
+
+The same panel imports and exports complete `.eavp` projects,
 dashboard-only JSON and compact `.eav` runtime files. Complete projects retain
 startup settings and original artwork by default; an explicit smaller export
 keeps only converted animation. See [project storage](projects.md). Imports

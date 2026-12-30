@@ -2,9 +2,9 @@
 
 ## Configure the peer
 
-Open **Device → Bluetooth connection**. BLE is disabled by default. Enable it,
-choose the adapter profile, then enter the peer's six-pair address and address
-kind. The example address in the hint is illustrative; use the actual peer's
+Open **Device → Bluetooth connection**. BLE is disabled by default. Choose
+a profile, enter the peer's six-pair address and address kind, then enable BLE.
+[See the settings and invalid address example](visual-guide.md#bluetooth). The example address in the hint is illustrative; use the actual peer's
 address. Random static addresses must meet the shared validation rules. Rotating
 private addresses and automatic discovery are unsupported.
 
@@ -34,7 +34,7 @@ authentication qualification remain separate. Current configuration is manual.
 ## Exercise the protocol
 
 Choose **Open synthetic BLE diagnostics**, or open **Diagnostics → Timing
-simulation**. These controls run the shared bounded protocol with simulated
+simulation → Synthetic BLE protocol diagnostics**. These controls run the shared bounded protocol with simulated
 milliseconds, without opening browser Bluetooth:
 
 1. **Connect synthetic peer** runs initialization and identity fixtures.
@@ -46,8 +46,9 @@ milliseconds, without opening browser Bluetooth:
    **Disconnect fixture** explicitly ends the synthetic connection.
 
 The state, completed response count, lost notifications and response duration
-are all synthetic. No fixture publishes vehicle measurements. Accepted project
-changes reset the fixture; invalid edits and unapplied JSON disable its actions.
+are all synthetic. No fixture publishes vehicle measurements. Accepted dashboard
+configuration changes reset the fixture. Startup-only changes retain the session.
+Invalid dashboard edits, unapplied JSON and disabled BLE block fixture actions.
 Encryption, real radio timing and automatic reconnect need device testing.
 
 ## Repeatable browser regressions

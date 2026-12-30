@@ -8,12 +8,20 @@ continues throughout; faults and protected recovery exit startup immediately.
 See [startup settings and previews](../configurator/startup.md). Demo remains an
 explicit synthetic data build, with no automatic fallback.
 
-The header distinguishes NO LINK, STARTING, RETRY, RAW ONLY, WAIT ECU, DATA,
-STALE and RESET REQ. DATA requires at least one fresh source-matching typed
-measurement; it does not mean all channels work or that this ECU software is
-qualified. Staleness is reevaluated from time even without a new publication.
-RAW ONLY never implies ECU communication. RESET REQ is terminal transport
-quarantine; reset/power cycling is required while the UI continues to run.
+The [header status](../../crates/dashboard-core/src/vehicle_status.rs) depends
+on the acquisition mode. Demo leaves the transport label blank. Both vehicle
+transports share `NO LINK`, `STARTING`, `RETRY`, `MAINT` and `RESET REQ`.
+`MAINT` marks a maintenance pause. `RESET REQ` marks a terminal transport fault
+requiring reset or power cycling while the UI continues to run.
+
+- The [BLE prototype](ble-runtime.md) shows `PAIRING` during security setup,
+  `BLE ONLY` for a ready adapter or `TEST PEER` for a ready synthetic peer.
+  Neither ready state supplies vehicle measurements.
+- The legacy wired transport can show `RAW ONLY`, `WAIT ECU`, `DATA` or
+  `STALE`. Raw framing alone cannot establish ECU communication. `DATA`
+  requires at least one fresh source-matching typed measurement. Other
+  channels and the exact ECU software can remain unqualified. Staleness is
+  reevaluated from time even without a new publication.
 
 The Debug page and startup log use the shared `BootEvidence` classifier over
 the raw RP2350 WATCHDOG_REASON and validated ROM boot metadata. Labels are

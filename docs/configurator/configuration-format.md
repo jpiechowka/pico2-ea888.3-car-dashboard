@@ -10,9 +10,10 @@ shared by all consumers. See the current v7 contract below, [schema v2](schema-v
 
 - 1 to 8 named views, 64 widget instances total, at most 8 occupied cells per
   view on its effective 4-column, 2-row landscape or 2-column, 4-row portrait
-  grid. Supported spans are1x1,2x1,2x2;2x1 remains horizontal.
-- Printable ASCII: view names14 bytes, one-column labels12, two-column labels24,
-  warning messages20. No controls, newlines, blank-only strings or truncation.
+  grid. Choose 1×1, 2×1 or 2×2. A 2×1 tile stays horizontal.
+- Use printable ASCII. View names allow 14 bytes, widget labels 12 bytes
+  per column and warning messages 20 bytes. Blank-only strings, control
+  characters and newlines are rejected. Longer input fails validation.
 - Whole-document validation rejects overlapping/out-of-bounds geometry,
   duplicate/zero IDs, dangling views, invalid precision, nonfinite numbers,
   invalid graph ranges, incompatible AFR/rules and reversed hysteresis.

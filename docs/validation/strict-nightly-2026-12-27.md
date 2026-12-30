@@ -1205,3 +1205,18 @@ feature combination was rejected. Three updated Windows BLE dashboard links
 passed the practical checks and 952 negative controls. The source visitor
 reported 26,400 items in 792 files and zero uncovered structural contracts.
 The full release matrix and hardware checks remain separate.
+
+### Normal push checks and documentation follow-up
+
+The [layout and lifetime fixes](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/actions/runs/52654457629)
+and the [lint grouping change](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/actions/runs/52663907526)
+each passed all 41 normal jobs. The two release jobs stayed idle. Group labels
+left the parsed settings in all five manifests and the 49,516-job plan unchanged.
+
+The [artwork repair and link update](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/commit/a4bb345a1152800d8d5a8703ab4b214fc3d45a2f)
+changed two reviewed source files covering 22 existing expectation IDs. Review
+and unsuppressed replay covered the updated Leptos expansion and the NGM task
+owners. No expectation was added. The [transition run](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/actions/runs/52666807292)
+passed 40 jobs and flagged the changed policy hashes against the previous base.
+The structural check at that revision covered 26,402 items across 792 files
+with no uncovered items. It checks structure, leaving semantic review to readers.
