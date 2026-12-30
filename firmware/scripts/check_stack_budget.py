@@ -12,6 +12,7 @@ from typing import NotRequired, TypeAlias, TypedDict
 from config_build_source import SourceContext, inspect_source_context
 from elf_image import InspectableImage
 import hashlib
+import os
 import re
 import struct
 from validation import require
@@ -1229,6 +1230,90 @@ def _check_paired_emitters(
         require(expected_name in functions, "primitive formatter emitter differs: " + tag)
 
 
+# Windows M33 disassembly of the four core Debug adapters. Only named
+# instruction sites are normalized, for diagnostics, never for admission.
+_MOVES = {
+    "b": ((10, 14), (24, 28)),
+    "h": ((20, 26), (66, 74), (102, 110), (246, 250)),
+    "t": ((30, 38), (106, 114), (228, 232)),
+    "u": ((2, 6),),
+}
+_BRANCHES = {
+    "b": ((20, "pad"), (34, "pad")),
+    "h": ((214, "integral"), (264, "integral")),
+    "t": ((24, "display"), (246, "integral")),
+    "u": ((12, "pad"),),
+}
+_TARGETS = {
+    "pad": "_RNvMsb_NtCs_4core3fmtNtB5_9Formatter3pad",
+    "integral": "_RNvMsb_NtCs_4core3fmtNtB5_9Formatter17pad_integral_slow",
+    "display": "_RNvXs3_NtNtNtCs_4core3fmt3num3imptNtB9_7Display3fmt",
+}
+
+
+def _formatter_digest(tag: str, address: int, raw: bytes, targets: Mapping[str, int]) -> str:
+    """Fingerprint a fixed-size Thumb body without publishing its contents or constants."""
+    require(len(raw) == _PRIMITIVE_BOUNDS[tag][0], "wrong formatter diagnostic extent")
+    normalized = bytearray(raw)
+    details = [
+        f"{tag}@{address:08x}/{len(raw)}/{_PRIMITIVE_BOUNDS[tag][1]} sha256={hashlib.sha256(raw).hexdigest()}"
+    ]
+    for lower, upper in _MOVES[tag]:
+        register = raw[lower + 3] & 15
+        for offset, opcode in ((lower, 0xF240), (upper, 0xF2C0)):
+            first, second = struct.unpack_from("<HH", raw, offset)
+            if first & 0xFBF0 != opcode or second & 0x8F00 != register << 8:
+                return details[0] + f" unknown-move@{offset}"
+            struct.pack_into("<HH", normalized, offset, opcode, register << 8)
+    for offset, callee in _BRANCHES[tag]:
+        target = targets.get(callee)
+        if target is None:
+            return details[0] + f" unknown-target@{offset}"
+        delta = target - address - offset - 4
+        # The same bounded Thumb displacement as the snapshot tail, with
+        # BL for pad_integral_slow and B.W for the two tail-call targets.
+        opcode = 0xF800 if callee == "integral" else 0xB800
+        expected = (0xF000 | ((delta >> 12) & 0x7FF), opcode | ((delta >> 1) & 0x7FF))
+        if not -(1 << 21) <= delta < 1 << 21 or struct.unpack_from("<HH", raw, offset) != expected:
+            return details[0] + f" unknown-branch@{offset}"
+        struct.pack_into("<HH", normalized, offset, 0xF000, opcode)
+        details.append(f"+{offset}->{callee}@{target:08x}")
+    details.append("normalized=" + hashlib.sha256(normalized).hexdigest())
+    return " ".join(details)
+
+
+def _formatter_evidence(image: InspectableImage, primitives: Mapping[str, str]) -> str:
+    """Only public Linux workflow failures receive fixed-field code fingerprints."""
+    repo = "jpiechowka/pico2-ea888.3-car-dashboard"
+    if not (
+        os.environ.get("GITHUB_ACTIONS") == "true"
+        and os.environ.get("RUNNER_OS") == "Linux"
+        and os.environ.get("GITHUB_REPOSITORY") == repo
+        and os.environ.get("GITHUB_WORKFLOW_REF", "").startswith(
+            repo + "/.github/workflows/ci.yml@"
+        )
+    ):
+        return ""
+    _check_configuration_text(image)
+    targets: dict[str, int] = {}
+    for name, (entry, _, _) in image.functions.items():
+        identity = re.sub(r"Cs[A-Za-z0-9]+_", "Cs_", name)
+        for role, expected in _TARGETS.items():
+            if identity == expected and entry & 1:
+                require(role not in targets, "ambiguous formatter diagnostic target")
+                targets[role] = entry & ~1
+    return "".join(
+        "\n"
+        + _formatter_digest(
+            tag,
+            image.functions[primitives[tag]][0] & ~1,
+            image.function_bytes(primitives[tag]),
+            targets,
+        )
+        for tag in "bhtu"
+    )
+
+
 def _december_configuration_frames(
     functions: FunctionTable,
     sizes: FrameSizes,
@@ -1246,6 +1331,7 @@ def _december_configuration_frames(
     debug: set[str] = set()
     shared: set[str] = set()
     primitive_owners: dict[str, str] = {}
+    primitives: dict[str, str] = {}
     measurements_owner = False
     addresses: set[int] = set()
     for name, (entry, length, _) in functions.items():
@@ -1295,6 +1381,7 @@ def _december_configuration_frames(
                 (length, frame) == _PRIMITIVE_BOUNDS[tag], "primitive formatter changed: " + name
             )
             primitive_owners[tag] = _FORMAT_OWNERS[owner]
+            primitives[tag] = name
             continue
         if "5Debug3fmt" in identity:
             require(not identity.endswith(".copy"), "invalid formatter suffix")
@@ -1351,6 +1438,7 @@ def _december_configuration_frames(
     # without the newer code-generation boundaries. A standalone function
     # table has no section or log evidence and cannot qualify an image.
     radio_evidence = None
+    placement_error = ""
     if context is not None:
         captured_backend, benchmark, frame_trace = context.dashboard_recipe(
             require_benchmark_flag=shared_bench or paired or split
@@ -1362,21 +1450,31 @@ def _december_configuration_frames(
             benchmark == (batch is not None), "captured features disagree with linked benchmark"
         )
         if split:
-            require(
-                owners in _OWNER_PLACEMENTS.get((backend, benchmark, frame_trace), ()),
-                "unreviewed split dashboard formatter placement",
-            )
-            if image is not None and backend != "ble-obd":
-                _owner_reports(image, backend, frame_trace)
+            if owners not in _OWNER_PLACEMENTS.get((backend, benchmark, frame_trace), ()):
+                placement_error = (
+                    f"unreviewed split dashboard formatter placement: backend={backend} "
+                    f"benchmark={benchmark} trace={frame_trace} owners={owners}"
+                )
+                require(
+                    "?" not in owners and ("r" not in owners or backend == "ble-obd"),
+                    placement_error,
+                )
             paired = True
-        if backend == "ble-obd" and image is not None:
-            radio_evidence = _radio_log_identity(image, frame_trace=frame_trace)
-        if batch is not None:
-            entry, length, _ = functions[batch]
-            require(
-                (length, sizes.get(entry & ~1)) == (220, 48),
-                "changed or missing benchmark batch metadata",
-            )
+        try:
+            if split and image is not None and backend != "ble-obd":
+                _owner_reports(image, backend, frame_trace)
+            if backend == "ble-obd" and image is not None:
+                radio_evidence = _radio_log_identity(image, frame_trace=frame_trace)
+            if batch is not None:
+                entry, length, _ = functions[batch]
+                require(
+                    (length, sizes.get(entry & ~1)) == (220, 48),
+                    "changed or missing benchmark batch metadata",
+                )
+        except AssertionError as issue:
+            if placement_error:
+                raise AssertionError(placement_error + " reports-or-batch=failed") from issue
+            raise
     elif backend == "ble-obd" and image is not None:
         raise AssertionError("missing recipe for BLE image")
     # Ordinary Linux BLE can retain the same four pico2 copies as a benchmark.
@@ -1398,9 +1496,14 @@ def _december_configuration_frames(
     # Require exact Join/RX widths and frames for that measurements-era
     # placement, too. Legacy acquisition builds include a different Join body.
     if context is not None and (paired or (captured_ordinary and measurements_owner)):
-        _check_paired_emitters(
-            functions, sizes, backend, owners, batch, radio_evidence, frame_trace=frame_trace
-        )
+        try:
+            _check_paired_emitters(
+                functions, sizes, backend, owners, batch, radio_evidence, frame_trace=frame_trace
+            )
+        except AssertionError as issue:
+            if placement_error:
+                raise AssertionError(placement_error + " paired=failed") from issue
+            raise
     require(
         owners in _REVIEWED_OWNERS[profile]
         or captured_ordinary
@@ -1410,6 +1513,12 @@ def _december_configuration_frames(
     )
     require(debug == _DECEMBER_DEBUG, "unreviewed or missing config formatters for " + backend)
     startup_frames(functions, sizes)
+    if placement_error:
+        if image is None or image.functions != functions:
+            raise AssertionError(placement_error)
+        raise AssertionError(
+            placement_error + " paired=passed" + _formatter_evidence(image, primitives)
+        )
     return sum(sizes[address] for address in addresses)
 
 

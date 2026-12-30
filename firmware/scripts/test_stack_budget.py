@@ -633,6 +633,69 @@ class StackBudget(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError, "frame trace"):
                     read(wrong, enabled)
 
+    def test_formatter_diagnostic_normalizes_only_reviewed_relocations(self) -> None:
+        """Known M33 instructions and tail destination must match before normalization."""
+        from check_stack_budget import _formatter_digest
+
+        raw = bytes.fromhex("084647f6ac31c1f211010222f8f740bb")
+        targets = {"pad": 0x10089B44}
+        detail = _formatter_digest("u", 0x100914B4, raw, targets)
+        self.assertIn("+12->pad@10089b44", detail)
+        self.assertIn(
+            "normalized=c8e00e742060d6857b193d98656460e57c71a9e52d508a37207403798919c7d2", detail
+        )
+        self.assertNotIn(raw.hex(), detail)
+        moved = bytearray(raw)
+        moved[4] ^= 1
+        other = _formatter_digest("u", 0x100914B4, bytes(moved), targets)
+        self.assertNotEqual(detail, other)
+        self.assertEqual(detail.split("normalized=")[1], other.split("normalized=")[1])
+        for offset in (3, 7, 12, 15):
+            altered = bytearray(raw)
+            altered[offset] ^= 1
+            self.assertNotIn(
+                "normalized=", _formatter_digest("u", 0x100914B4, bytes(altered), targets)
+            )
+        self.assertNotIn(
+            "normalized=", _formatter_digest("u", 0x100914B4, raw, {"pad": 0x10089B46})
+        )
+        with self.assertRaises(AssertionError):
+            _formatter_digest("u", 0x100914B4, raw + b"private", targets)
+
+    def test_formatter_fingerprints_require_public_linux_workflow_and_mapped_text(self) -> None:
+        """No local, fork, other workflow or non-text evidence reaches public diagnostics."""
+        import os
+        from check_stack_budget import _formatter_evidence
+        from image_test_support import ImageFixture
+
+        repo = "jpiechowka/pico2-ea888.3-car-dashboard"
+        env = {
+            "GITHUB_ACTIONS": "true",
+            "GITHUB_REPOSITORY": repo,
+            "GITHUB_WORKFLOW_REF": repo + "/.github/workflows/ci.yml@refs/heads/master",
+            "RUNNER_OS": "Linux",
+        }
+        image = ImageFixture(data=b"private")
+        for key in env:
+            with patch.dict(os.environ, env | {key: "other"}):
+                self.assertEqual(_formatter_evidence(image, {}), "")
+        with patch.dict(os.environ, env):
+            with self.assertRaisesRegex(AssertionError, "missing configuration text"):
+                _formatter_evidence(image, {})
+            text = (0, 1, 6, 0x10000000, 0, 1024, 0, 0, 4, 0)
+            image.data = bytes(1024) + b"private"
+            image.sections = [text, text]
+            image.named = {".text": text}
+            image.segments = [(1, 0, 0x10000000, 0x10000000, 1024, 1024, 5, 4)]
+            tags = self.add_primitive_formatters(image.functions, {}, "pppp")
+            for i, (tag, length) in enumerate(zip(tags, (38, 288, 272, 16), strict=True)):
+                image.functions[tag] = (0x10000001 + 300 * i, length, 1)
+            evidence = _formatter_evidence(image, dict(zip("bhtu", tags, strict=True)))
+            self.assertEqual(evidence.count("sha256="), 4)
+            self.assertLess(len(evidence), 1024)
+            self.assertNotIn("private", evidence)
+            self.assertNotIn("00000000" * 4, evidence)
+
     def test_owner_runtime_requires_matching_modules_and_all_outlined_children(self) -> None:
         """Replay the split traced demo, including both core1 launch frames."""
         from check_stack_budget import _owner_frames
