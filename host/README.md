@@ -12,7 +12,7 @@ audited baseline intentionally has failing correctness contracts; the current
 regression suite is expected to pass. Save new candidate runs under a new name:
 
 ```text
-python scripts/capture_benchmark.py candidate-name --runner-id ea888-workstation-01 --filter 'scene/|acquisition/'
+cargo run --locked --manifest-path ../Cargo.toml -p dashboard-tools -- bench capture candidate-name --runner-id ea888-workstation-01 --filter 'scene/|acquisition/'
 ```
 
 The capture runner freezes source and compiler inputs before execution and rejects source changes during the run. Do not run builds/tests or other benchmarks concurrently with timing collection. Raw samples and the source archive are saved under `baselines/`.
@@ -23,7 +23,7 @@ do not infer an isolated optimization from different semantics. To inspect an
 old Criterion baseline without overwriting its committed evidence:
 
 ```text
-python scripts/restore_baseline.py ae94c721
+cargo run --locked --manifest-path ../Cargo.toml -p dashboard-tools -- bench restore ae94c721
 ```
 
 This restores committed measurements into Criterion's ignored `target/` tree.

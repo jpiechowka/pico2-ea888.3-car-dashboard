@@ -93,5 +93,5 @@ To capture the current operation with current source/compiler evidence:
 ```text
 cd host
 cargo test --locked
-python scripts/capture_benchmark.py history-new-run --runner-id ea888-workstation-01 --filter sensor_state
+cargo run --locked --manifest-path ../Cargo.toml -p dashboard-tools -- bench capture history-new-run --runner-id ea888-workstation-01 --filter sensor_state
 ```

@@ -65,5 +65,5 @@ compiler on both sides. For a new current-code run from `host/`:
 
 ```text
 cargo test --locked --test ui_contract
-python scripts/capture_benchmark.py ui-new-run --runner-id ea888-workstation-01 --filter '^(framebuffer|clipped_contiguous|boost_cell|mini_graph)/'
+cargo run --locked --manifest-path ../Cargo.toml -p dashboard-tools -- bench capture ui-new-run --runner-id ea888-workstation-01 --filter '^(framebuffer|clipped_contiguous|boost_cell|mini_graph)/'
 ```

@@ -750,7 +750,7 @@ cargo test --locked
 cargo test --locked --no-default-features
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --benches
-python scripts/test_benchmark_comparison.py
+cargo test --locked --manifest-path ../Cargo.toml -p dashboard-tools bench
 cargo test --locked --manifest-path ../Cargo.toml -p dashboard-tools telemetry
 ```
 

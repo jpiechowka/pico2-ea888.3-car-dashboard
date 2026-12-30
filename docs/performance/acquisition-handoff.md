@@ -107,6 +107,6 @@ These establish a new baseline for the new contract. They are not a speedup
 comparison with the old raw-value handoff, and are not RP2350 cycle counts.
 The historical baseline retains its original host/toolchain/fixture and raw
 samples. For a current capture, use a new name from `host`:
-`python scripts/capture_benchmark.py acquisition-new-run --runner-id ea888-workstation-01 --filter acquisition`.
+`cargo run --locked --manifest-path ../Cargo.toml -p dashboard-tools -- bench capture acquisition-new-run --runner-id ea888-workstation-01 --filter acquisition`.
 Use [the comparison policy](benchmark-policy.md) for matched pairs; never relabel
 current expanded workloads as the old stage04 capture.

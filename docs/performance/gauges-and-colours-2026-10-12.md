@@ -56,7 +56,7 @@ changed. Do not disable that protection to obtain a passing result.
 Reproduction of the unchanged-source comparison:
 
 ```powershell
-python host/scripts/compare_benchmarks.py host/baselines/gauges_after_a host/baselines/gauges_after_b --budget-percent 20 --gate
+cargo run --locked -p dashboard-tools -- bench compare host/baselines/gauges_after_a host/baselines/gauges_after_b --budget-percent 20 --gate
 ```
 
 ## CPU 2 replay and confirmed cache regression
@@ -161,9 +161,9 @@ Run the final pair on one otherwise idle machine, without builds or edits:
 ```powershell
 $taskProcess = [Diagnostics.Process]::GetCurrentProcess()
 $taskProcess.ProcessorAffinity = [IntPtr]4
-python host/scripts/capture_benchmark.py my_gauges_a --runner-id my-desktop-cpu2 --filter '^views/(default|wide)'
-python host/scripts/capture_benchmark.py my_gauges_b --runner-id my-desktop-cpu2 --filter '^views/(default|wide)'
-python host/scripts/compare_benchmarks.py host/baselines/my_gauges_a host/baselines/my_gauges_b --budget-percent 20 --gate
+cargo run --locked -p dashboard-tools -- bench capture my_gauges_a --runner-id my-desktop-cpu2 --filter '^views/(default|wide)'
+cargo run --locked -p dashboard-tools -- bench capture my_gauges_b --runner-id my-desktop-cpu2 --filter '^views/(default|wide)'
+cargo run --locked -p dashboard-tools -- bench compare host/baselines/my_gauges_a host/baselines/my_gauges_b --budget-percent 20 --gate
 ```
 
 Choose the affinity and runner name for the actual machine. Source and workload

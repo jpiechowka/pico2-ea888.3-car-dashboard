@@ -22,8 +22,8 @@ need repeat evidence before attributing gains or regressions.
 From `host`, each capture uses:
 
 ```powershell
-python scripts/capture_benchmark.py configurator_before_a --runner-id ea888-workstation-01
-python scripts/compare_benchmarks.py baselines/configurator_before_a baselines/configurator_before_b --budget-percent 20
+cargo run --locked --manifest-path ../Cargo.toml -p dashboard-tools -- bench capture configurator_before_a --runner-id ea888-workstation-01
+cargo run --locked --manifest-path ../Cargo.toml -p dashboard-tools -- bench compare baselines/configurator_before_a baselines/configurator_before_b --budget-percent 20
 ```
 
 For a new pinned run, set the current PowerShell process `ProcessorAffinity`

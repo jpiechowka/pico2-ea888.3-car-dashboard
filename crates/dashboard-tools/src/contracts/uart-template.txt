@@ -1,0 +1,34 @@
+#![feature(
+    marked_unchecked_type_aliases,
+    multiple_supertrait_upcastable,
+    must_not_suspend,
+    non_exhaustive_omitted_patterns_lint,
+    strict_provenance_lints,
+    supertrait_item_shadowing,
+    unqualified_local_imports
+)]
+#![no_std]
+#![no_main]
+//! Compile-only checks for UART0 and IRQ ring ownership. Never run this fixture.
+use panic_probe as _;
+use embassy_rp::{peripherals as p, bind_interrupts};
+use embassy_rp::uart::{BufferedUart, BufferedInterruptHandler, Config};
+use static_cell::ConstStaticCell;
+
+bind_interrupts!(
+    /// Exclusive UART0 interrupt binding for this fixture.
+    struct Irqs { UART0_IRQ => BufferedInterruptHandler<p::UART0>; }
+);
+@CONVERSION@
+/// Type-check construction, use and destruction of the port on a single core.
+#[cortex_m_rt::entry]
+fn main() -> ! {
+    let peripherals = embassy_rp::init(Default::default());
+    @UART@
+    @TX@
+    @RX@
+    @PORT@
+    @CONSTRAINT@
+    drop(port);
+    loop { cortex_m::asm::wfi(); }
+}

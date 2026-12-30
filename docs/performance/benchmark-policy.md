@@ -3,13 +3,14 @@
 Correctness tests and Rust Criterion benchmarks run on the host. Their timings
 do not establish RP2350 cycles, physical display FPS or ECU support.
 
-Run from `host`, with no concurrent builds or source edits:
+Run from the repository root with the pinned Rust compiler and no concurrent
+builds, other benchmarks or source edits. Use new names on each run.
 
 ```text
-python scripts/capture_benchmark.py before-change --runner-id ea888-workstation-01 --filter 'scene/|acquisition/'
-# Apply the implementation change, keeping workload and capture scripts fixed.
-python scripts/capture_benchmark.py after-change --runner-id ea888-workstation-01 --filter 'scene/|acquisition/'
-python scripts/compare_benchmarks.py baselines/before-change baselines/after-change --budget-percent 20
+cargo run --locked -p dashboard-tools -- bench capture before-change --runner-id ea888-workstation-01 --filter 'scene/|acquisition/'
+# Apply the implementation change, keeping the workload and capture tools fixed.
+cargo run --locked -p dashboard-tools -- bench capture after-change --runner-id ea888-workstation-01 --filter 'scene/|acquisition/'
+cargo run --locked -p dashboard-tools -- bench compare host/baselines/before-change host/baselines/after-change --budget-percent 20
 ```
 
 `runner-id` is an operator attestation identifying one physical controlled
@@ -28,19 +29,39 @@ value is recorded and must match between captures. Cargo uses the exact resolved
 rustup compiler recorded by path and `-Vv`; the wrapper pins `RUSTC` internally
 after rejecting caller overrides. The dated toolchain,
 manifests, lockfiles, Rust implementation, all benchmark files and capture
-scripts are archived before execution and checked again afterward. A failed
-run retains its inputs but does not produce accepted completion metadata.
-Names cannot reuse an existing capture or Criterion raw directory.
+tools are archived before execution and checked again afterward. Keep
+`CARGO_TARGET_DIR` and `CRITERION_HOME` unset. Set `--features` or
+`--no-default-features` identically on both captures. A filter must be a single
+argument and cannot begin with a dash. The default `--timeout-seconds` is
+3,600. Each child stream is capped at 8 MiB.
+
+The [native collector](../../crates/dashboard-tools/src/bench/capture.rs)
+saves `source.zip` and `run-inputs.json` before starting Criterion. A failed
+benchmark retains those inputs and any available raw data. Only a rechecked
+run receives `metadata.json`. Inspect the exit status and diagnostics even if
+files exist. Names cannot reuse an existing capture or Criterion raw directory.
 
 The comparison checks ZIP CRC, all archived hashes, complete raw files, at
 least 30 finite positive samples per case, and identical measurement coverage.
 It independently derives the median from Criterion's `time / iterations`
 samples. Runner identity, OS/CPU, compiler, environment, Cargo configuration,
 build options, host manifest/lock/toolchain, every benchmark helper and capture
-scripts must match, including the shared source inventory and process supervisor
+tools must match, including the shared source inventory and process supervisor
 when present. A newly introduced shared helper also changes workload identity.
 An implementation difference is allowed; a changed workload requires separate
 review and a new matched pair. Source archives also make such review possible.
+
+New policy-2 records identify `dashboard-tools/bench` in `capture_tool`. They
+bind the native CLI, runner, root Cargo inputs and source inventory. Historical
+policy-2 pairs retain their original Python producer identity. Mixing producers
+is rejected. The separate `bench compare-selected` command reproduces only the
+[archived orientation review](orientation-landscape-2026-10-17.md#evidence-and-reproduction).
+It cannot produce a passing strict comparison.
+
+To restore an archived measurement into the local Criterion tree, use
+`cargo run --locked -p dashboard-tools -- bench restore ae94c721`.
+Repeated restoration verifies byte equality and rejects conflicting files.
+The [host guide](../../host/README.md) shows the equivalent commands from `host/`.
 
 The supplied percentage budget is explicit. Changes within budget pass; a
 larger point estimate requires review. Disjoint 95% median intervals beyond

@@ -104,8 +104,8 @@ rows, including every review/regression label. The ordinary full comparisons
 can be regenerated from `host/`:
 
 ```text
-python scripts/compare_benchmarks.py baselines/audit2_before baselines/audit2_fill_candidate --budget-percent 20
-python scripts/compare_benchmarks.py baselines/audit2_pinned_before baselines/audit2_pinned_after --budget-percent 20
+cargo run --locked --manifest-path ../Cargo.toml -p dashboard-tools -- bench compare baselines/audit2_before baselines/audit2_fill_candidate --budget-percent 20
+cargo run --locked --manifest-path ../Cargo.toml -p dashboard-tools -- bench compare baselines/audit2_pinned_before baselines/audit2_pinned_after --budget-percent 20
 ```
 
 Adding `--gate` fails for both, as expected. For a filtered experiment, first

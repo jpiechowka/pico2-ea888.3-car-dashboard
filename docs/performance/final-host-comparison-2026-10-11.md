@@ -7,7 +7,7 @@ The predeclared 20% review threshold passes for every row (exit 0).
 
 ```text
 # Run from host/
-python scripts/compare_benchmarks.py baselines/stage08_final_a baselines/stage08_final_b --budget-percent 20 --gate
+cargo run --locked --manifest-path ../Cargo.toml -p dashboard-tools -- bench compare baselines/stage08_final_a baselines/stage08_final_b --budget-percent 20 --gate
 ```
 
 Raw measurements and source archives: [run A](../../host/baselines/stage08_final_a/metadata.json)

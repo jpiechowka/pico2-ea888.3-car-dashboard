@@ -1,0 +1,22 @@
+#![no_std]
+core::arch::global_asm!(r#"
+.syntax unified
+.thumb
+.section .vector_table,"a",%progbits
+.word 0
+.section .start_block,"a",%progbits
+.word 0
+.section .text.fixture,"ax",%progbits
+.p2align @POWER@
+.global fixture
+.type fixture,%function
+.thumb_func
+fixture:
+bx lr
+@DASHBOARD@.section .uninit,"aw",%nobits
+.space 8
+.section .scratch8,"aw",%nobits
+.space @FIRST@
+.section .scratch9,"aw",%nobits
+.space @SECOND@
+"#);

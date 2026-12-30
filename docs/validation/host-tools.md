@@ -17,6 +17,32 @@ Use fresh output directories for review. A failed conversion before publication
 leaves earlier files untouched. An interrupted group of final replacements can
 leave a mixture of generations. Regenerate and verify the whole set together.
 
+## Controlled benchmarks
+
+Follow the [benchmark policy](../performance/benchmark-policy.md) for paired
+`bench capture` and `bench compare` runs. Capture records compiler, source and
+runner identity before starting Criterion. The strict comparison checks the
+source ZIP and reconstructs medians from the raw observations. Use `--gate`
+only on a quiet, controlled runner. To run the deterministic contracts without
+taking new measurements, use `cargo test --locked -p dashboard-tools bench`.
+
+## Firmware contracts
+
+Run these checks at the repository root. They never invoke the hardware runner.
+
+```text
+cargo run --locked -p dashboard-tools -- contracts profiles
+cargo run --locked -p dashboard-tools -- contracts clock-aliases
+cargo run --locked -p dashboard-tools -- contracts uart
+cargo run --locked -p dashboard-tools -- contracts logging
+cargo run --locked -p dashboard-tools -- contracts linker
+cargo run --locked -p dashboard-tools -- contracts probe-security --target x86_64-pc-windows-msvc
+```
+
+Use the host triple for the last command. The [contract checks](../../crates/dashboard-tools/src/contracts.rs)
+verify the profile catalogue, option rejections, UART ownership, logging
+policy, linker boundaries and the standalone build’s pairing guard.
+
 ## Telemetry
 
 ```text

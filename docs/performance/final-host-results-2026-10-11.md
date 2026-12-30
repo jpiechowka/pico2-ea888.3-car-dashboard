@@ -40,9 +40,9 @@ and per-file hashes are identical.
 
 ```text
 # Run from host/, using new names for any future capture.
-python scripts/capture_benchmark.py stage08_final_a --runner-id ea888-workstation-01
-python scripts/capture_benchmark.py stage08_final_b --runner-id ea888-workstation-01
-python scripts/compare_benchmarks.py baselines/stage08_final_a baselines/stage08_final_b --budget-percent 20 --gate
+cargo run --locked --manifest-path ../Cargo.toml -p dashboard-tools -- bench capture stage08_final_a --runner-id ea888-workstation-01
+cargo run --locked --manifest-path ../Cargo.toml -p dashboard-tools -- bench capture stage08_final_b --runner-id ea888-workstation-01
+cargo run --locked --manifest-path ../Cargo.toml -p dashboard-tools -- bench compare baselines/stage08_final_a baselines/stage08_final_b --budget-percent 20 --gate
 ```
 
 The capture tool deliberately refuses those names now that they exist.

@@ -1,0 +1,7 @@
+use {defmt as logger}; fn bad() { logger::flush(); }
+use ::defmt::{flush as drain}; fn bad() { drain(); }
+pub use {core::fmt, defmt as output};
+use defmt::*;
+use defmt::flush as drain;
+extern crate defmt as logger;
+::defmt :: flush();

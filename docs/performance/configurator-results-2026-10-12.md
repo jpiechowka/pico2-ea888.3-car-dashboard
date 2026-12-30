@@ -130,9 +130,9 @@ FPS. The retained/full rows intentionally perform different drawing work.
 From the repository root, validate the saved comparisons without rerunning:
 
 ```powershell
-python host/scripts/compare_benchmarks.py host/baselines/configurator_final_a host/baselines/configurator_final_b --budget-percent 20 --gate
+cargo run --locked -p dashboard-tools -- bench compare host/baselines/configurator_final_a host/baselines/configurator_final_b --budget-percent 20 --gate
 # Expected exit 1: preserve the recorded repeatability failure.
-python host/scripts/compare_benchmarks.py host/baselines/configurator_postaudit_a host/baselines/configurator_postaudit_b --budget-percent 20 --gate
+cargo run --locked -p dashboard-tools -- bench compare host/baselines/configurator_postaudit_a host/baselines/configurator_postaudit_b --budget-percent 20 --gate
 # Expected exit 0: seven-case focused comparison only.
 ```
 

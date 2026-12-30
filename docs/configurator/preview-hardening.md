@@ -154,11 +154,11 @@ retained rendering measure different work; neither measures the panel or DMA.
 Reproduce from the repository root:
 
 ```powershell
-python host/scripts/compare_benchmarks.py host/baselines/configurator_font_before host/baselines/configurator_font_optimized_b --budget-percent 20 --gate
-python host/scripts/compare_benchmarks.py host/baselines/configurator_font_optimized_a host/baselines/configurator_font_optimized_b --budget-percent 20 --gate
+cargo run --locked -p dashboard-tools -- bench compare host/baselines/configurator_font_before host/baselines/configurator_font_optimized_b --budget-percent 20 --gate
+cargo run --locked -p dashboard-tools -- bench compare host/baselines/configurator_font_optimized_a host/baselines/configurator_font_optimized_b --budget-percent 20 --gate
 ```
 
-To take new timings, use `host/scripts/capture_benchmark.py` with a fresh capture
+To take new timings, use `cargo run --locked -p dashboard-tools -- bench capture` with a fresh capture
 name, the same runner/CPU affinity and `--filter '^views/'`. Keep source files
 unchanged and other builds/animation stopped until capture completes.
 

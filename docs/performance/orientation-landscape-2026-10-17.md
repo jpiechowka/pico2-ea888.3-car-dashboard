@@ -120,11 +120,14 @@ $env:RUSTUP_TOOLCHAIN = 'nightly-2026-10-16'
 python host/scripts/capture_benchmark.py fresh_orientation_run --runner-id johnny-desktop-cpu2 --filter '^views/(default_full|default_retained_stationary|Circular_default_retained_moving)$'
 ```
 
-With the full original capture directories, validate the selected comparison:
+The historical command above belongs to the original checkout. For fresh
+native captures, use the [current collector](benchmark-policy.md) and a new
+matched pair. To recheck the archived selection with the full original
+capture directories, use the current repository and its own pinned compiler.
 
 ```powershell
-python docs/performance/orientation-landscape-2026-10-17/compare-selected.py host/baselines/orientation_landscape_before_a host/baselines/orientation_landscape_after_a
-python docs/performance/orientation-landscape-2026-10-17/compare-selected.py host/baselines/orientation_landscape_before_b host/baselines/orientation_landscape_after_b
+cargo run --locked -p dashboard-tools -- bench compare-selected host/baselines/orientation_landscape_before_a host/baselines/orientation_landscape_after_a
+cargo run --locked -p dashboard-tools -- bench compare-selected host/baselines/orientation_landscape_before_b host/baselines/orientation_landscape_after_b
 ```
 
 That audit requires the local source ZIPs; the committed compact evidence alone
