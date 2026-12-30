@@ -86,6 +86,9 @@ pub(crate) struct ProgramRecord {
 
 /// Merge or append the new byte range from `start` up to but excluding `end` into sorted `ranges` according to
 /// `join`, which compares the previous exclusive end with the new start.
+///
+/// Adjacent spans coalesce while a physical gap remains distinct. See
+/// [`physical_extents_and_coalescing`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests.rs).
 fn append_range(
     ranges: &mut Vec<(u32, u32)>,
     start: u32,
@@ -102,6 +105,9 @@ fn append_range(
 /// Copy `data` at validated physical range from `start` up to but excluding `end` into `pages`.
 /// Preserve other fragments sharing a page.
 /// Return success when all bytes have been mapped to their pages.
+///
+/// Adjacent spans coalesce while a physical gap remains distinct. See
+/// [`physical_extents_and_coalescing`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests.rs).
 ///
 /// # Errors
 /// Fail on any range or length inconsistency.
@@ -132,6 +138,9 @@ fn populate(
 
 /// Construct the sorted physical LOAD map for `elf`.
 /// Return ordered payload, erase and verification ranges, pages and digest.
+///
+/// Adjacent spans coalesce while a physical gap remains distinct. See
+/// [`physical_extents_and_coalescing`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests.rs).
 ///
 /// # Errors
 /// Reject overlaps, empty maps, invalid extents or any data or erase sector in reserved flash.
@@ -200,6 +209,9 @@ pub(super) fn program_map(elf: &Elf) -> Result<ProgramMap, String> {
 
 /// Return the verified map and boot record for `elf`.
 ///
+/// A second complete boot root makes the program identity ambiguous. See
+/// [`boot_window_discovery`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests.rs).
+///
 /// # Errors
 /// Fail before emitting evidence
 /// if the payload or boot-window checks reject this image.
@@ -225,12 +237,18 @@ pub(crate) fn inspect_program(elf: &Elf) -> Result<(ProgramMap, ProgramRecord), 
 /// Read UF2 `path` with a one-byte oversize probe.
 /// Return all raw UF2 bytes within the file limit.
 ///
+/// A file one byte beyond the maximum UF2 size is never admitted. See
+/// [`bounds_and_arguments`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests.rs).
+///
 /// # Errors
 /// Propagate file errors and reject
 /// files exceeding the maximum stored page count before comparison.
 pub(crate) fn read_uf2(path: &Path) -> Result<Vec<u8>, String> { bounded(path, UF2_LIMIT, "UF2") }
 
 /// Compare UF2 `data` to `map` in canonical ascending page order and return equality evidence.
+///
+/// A modified page header, payload or trailer must fail even when the remaining pages are correct. See
+/// [`sparse_payload_and_uf2_mutations`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests.rs).
 ///
 /// # Errors
 /// Reject any mismatched byte, including nonzero extension space.

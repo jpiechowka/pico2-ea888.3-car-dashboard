@@ -33,6 +33,9 @@ const ARM: &str = "thumbv8m.main-none-eabihf";
 const TOOL: &str = "dashboard-build";
 
 /// Return the operating system failure `error` as a contextual build diagnostic.
+///
+/// The inventory includes unselected firmware siblings and radio binaries. See
+/// [`dashboard::tests::snapshot_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard/tests.rs).
 fn io<Problem>(error: Problem) -> String
 where
     Problem: Display,
@@ -42,12 +45,18 @@ where
 
 /// Return stable UTF-8 for `path` without lossy conversion.
 ///
+/// An occupied or misplaced scratch directory must fail. See
+/// [`dashboard::tests::private_target`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard/tests.rs).
+///
 /// # Errors
 /// Return a path encoding error.
 fn path_text(path: &Path) -> Result<&str, String> { path.to_str().ok_or_else(|| "non-UTF8 capture path".into()) }
 
 /// Resolve an existing `path` for external Cargo and MSVC use. Return the ordinary
 /// path only when resolving it preserves the original filesystem identity.
+///
+/// An occupied or misplaced scratch directory must fail. See
+/// [`dashboard::tests::private_target`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard/tests.rs).
 ///
 /// # Errors
 /// Reject unsupported Windows device namespaces and identity changes.
@@ -72,6 +81,9 @@ fn external(path: &Path) -> Result<PathBuf, String> {
 
 /// Return the verified source set under `root`. Include all firmware workspace members,
 /// build scripts, radio binaries and shared crate inputs even when not selected.
+///
+/// The inventory includes unselected firmware siblings and radio binaries. See
+/// [`dashboard::tests::snapshot_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard/tests.rs).
 ///
 /// # Errors
 /// Return any incomplete inventory, ambiguous or nonportable path or size failure.
@@ -130,6 +142,9 @@ fn snapshot(root: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
 /// Reject ambient selectors in `names` by presence, including empty values.
 /// Return success for configuration chosen by the typed command only.
 ///
+/// A present but empty override must still be rejected. See
+/// [`dashboard::tests::inherited`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard/tests.rs).
+///
 /// # Errors
 /// Return the first forbidden override family without logging inherited values.
 fn clean<Names>(names: Names) -> Result<(), String>
@@ -150,6 +165,9 @@ where
 }
 
 /// Return the observed Cargo settings for `firmware`, binding each section to the checked-in file.
+///
+/// Partial snapshots and invalid image receipts must not admit a build. See
+/// [`dashboard::tests::worktree_guard`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard/tests.rs).
 ///
 /// # Errors
 /// Reject changed flags, inherited settings, unavailable tools and unrecognized error output.
@@ -226,6 +244,9 @@ struct Attempt {
 impl Attempt {
     /// Return the checked attempt for `request`, having reserved all destination names.
     ///
+    /// Partial snapshots and invalid image receipts must not admit a build. See
+    /// [`dashboard::tests::worktree_guard`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard/tests.rs).
+    ///
     /// # Errors
     /// Return invalid configuration, toolchain, inventory or filesystem failures.
     fn open(request: Request) -> Result<Self, String> {
@@ -275,6 +296,9 @@ impl Attempt {
 
     /// Return explicit compiler variables for this attempt. All custom clock values come from the normalized request.
     ///
+    /// Partial snapshots and invalid image receipts must not admit a build. See
+    /// [`dashboard::tests::worktree_guard`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard/tests.rs).
+    ///
     /// # Errors
     /// Return path encoding errors.
     fn variables(&self) -> Result<BTreeMap<String, String>, String> {
@@ -299,6 +323,9 @@ impl Attempt {
 
     /// Return success after rereading the entire preflight inventory and generated `members`.
     ///
+    /// Partial snapshots and invalid image receipts must not admit a build. See
+    /// [`dashboard::tests::worktree_guard`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard/tests.rs).
+    ///
     /// # Errors
     /// Reject changes during compilation or independent validation.
     fn stable(
@@ -322,6 +349,9 @@ impl Attempt {
     }
 
     /// Run the same installed binary against the frozen files and return the exact receipt bytes.
+    ///
+    /// Partial snapshots and invalid image receipts must not admit a build. See
+    /// [`dashboard::tests::worktree_guard`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard/tests.rs).
     ///
     /// # Errors
     /// Reject nonzero, interrupted, reused, missing or oversized child evidence.
@@ -359,6 +389,9 @@ impl Attempt {
 
     /// Validate `elf` against `sidecar` and the child `receipt`. Return the verified program and memory pair.
     ///
+    /// Partial snapshots and invalid image receipts must not admit a build. See
+    /// [`dashboard::tests::worktree_guard`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard/tests.rs).
+    ///
     /// # Errors
     /// Reject changed source identity, mismatched memory evidence, embedded configuration or startup bytes.
     fn replay(
@@ -378,6 +411,9 @@ impl Attempt {
 }
 
 /// Compile, inspect and seal the one frozen `attempt`. Return success only after manifest readback.
+///
+/// Malformed operations fail before writing evidence or opening a device. See
+/// [`tests::invalid_dispatch`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/main.rs).
 ///
 /// # Errors
 /// Preserve partial files under a failed attempt name. Never publish a success from stale inputs.
@@ -470,6 +506,9 @@ fn build(mut attempt: Attempt) -> Result<(), String> {
 
 /// Dispatch `args` for a new hardware-free dashboard build. Return success after admission.
 ///
+/// Malformed operations fail before writing evidence or opening a device. See
+/// [`tests::invalid_dispatch`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/main.rs).
+///
 /// # Errors
 /// Return invalid input, compilation, drift, image, publication or cancellation failures.
 pub(crate) fn run(args: &[OsString]) -> Result<(), String> {
@@ -479,6 +518,9 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), String> {
 
 /// Return success after writing the normalized selection from `args` to stdout.
 /// No directories or subprocesses are created by this command.
+///
+/// Malformed operations fail before writing evidence or opening a device. See
+/// [`tests::invalid_dispatch`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/main.rs).
 ///
 /// # Errors
 /// Return a rejected selection, encoding error or failed output write.

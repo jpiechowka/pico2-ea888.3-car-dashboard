@@ -19,6 +19,9 @@ pub(super) enum Radio {
 }
 impl Radio {
     /// Return the Join and RX pairs of code length and stack bytes.
+    ///
+    /// An archived BLE layout cannot supply a missing linked task owner. See
+    /// [`emitter_and_transport_ownership`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/transport.rs).
     pub(super) const fn sizes(self) -> [(u32, u32); 2] {
         match self {
             Self::Filtered => [(15_428, 3488), (14_452, 880)],
@@ -31,6 +34,9 @@ impl Radio {
 
 /// Require a unique nonloaded report section in `scope`.
 /// Return the matched metadata section.
+///
+/// A benchmark record must have its own valid storage and the expected payload. See
+/// [`benchmark_reports`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/logging.rs).
 ///
 /// # Errors
 /// Reject truncated, allocated or LOAD-overlapping metadata.
@@ -57,6 +63,9 @@ fn section<'image>(scope: &Scope<'image>) -> Result<&'image Section, String> {
 
 /// Check a one-byte global `row` belongs to `table` and lies in its address range.
 /// Return true on a match.
+///
+/// A benchmark record must have its own valid storage and the expected payload. See
+/// [`benchmark_reports`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/logging.rs).
 fn valid(
     row: &Symbol,
     table: &Section,
@@ -71,6 +80,9 @@ fn valid(
 }
 
 /// Return whether the `row` extent intersects `slot` in the same `table`. Boundaries have zero size.
+///
+/// A benchmark record must have its own valid storage and the expected payload. See
+/// [`benchmark_reports`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/logging.rs).
 fn overlap(
     row: &Symbol,
     table: &Section,
@@ -81,6 +93,9 @@ fn overlap(
 
 /// Bind all six benchmark records to the unique batch in `scope`.
 /// Return success if the batch and report selection agree.
+///
+/// A benchmark record must have its own valid storage and the expected payload. See
+/// [`benchmark_reports`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/logging.rs).
 ///
 /// # Errors
 /// Reject absent, unexpected, overlapping or differently shaped records.
@@ -139,6 +154,9 @@ const DIAGNOSTIC: &str =
 
 /// Join the trusted literal `prefix` and reviewed `id` into the exact expected defmt name.
 /// Return the resulting symbol name.
+///
+/// The selected tracing mode must match the complete local report inventory. See
+/// [`split_local`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/logging.rs).
 fn name(
     prefix: &str,
     id: &str,
@@ -148,6 +166,9 @@ fn name(
 
 /// Match split local or wired dashboard reports in `scope` to `backend` and `traced` recipes.
 /// Return success for the expected slot layout.
+///
+/// The selected tracing mode must match the complete local report inventory. See
+/// [`split_local`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/logging.rs).
 ///
 /// # Errors
 /// Reject mismatched slots, section lengths, record values and aliases.
@@ -198,6 +219,9 @@ pub(super) fn local(
 }
 
 /// Return complete ordered frame info/error disambiguator pairs for `split` and `bench`.
+///
+/// A modified record or a trace pair from different layouts must invalidate radio evidence. See
+/// [`radio_layouts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/logging.rs).
 const fn identifiers(
     split: bool,
     bench: bool,
@@ -223,6 +247,9 @@ const fn identifiers(
 }
 
 /// Validate the full telemetry pair or its absence in the `table` from `scope`.
+///
+/// A modified record or a trace pair from different layouts must invalidate radio evidence. See
+/// [`radio_layouts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/logging.rs).
 ///
 /// The `bench` and `split` flags select the reviewed pair for the supplied `positions`.
 /// Return success when both records agree with those selections.
@@ -279,6 +306,9 @@ fn telemetry(
 /// to a reviewed logging family and ordered telemetry positions.
 /// Return the matching family and expected offsets.
 ///
+/// A modified record or a trace pair from different layouts must invalidate radio evidence. See
+/// [`radio_layouts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/logging.rs).
+///
 /// # Errors
 /// Reject unknown combinations, even with a known record count.
 fn layout(
@@ -304,6 +334,9 @@ fn layout(
 
 /// Bind `scope` to a radio logging family and the captured `traced` flag.
 /// Return the matched layout.
+///
+/// A modified record or a trace pair from different layouts must invalidate radio evidence. See
+/// [`radio_layouts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/logging.rs).
 ///
 /// # Errors
 /// Reject malformed symbols, mixed log identities, overlapping slots or changed telemetry.

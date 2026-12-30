@@ -34,6 +34,9 @@ pub(super) struct Request {
 
 /// Return the option producer arguments after consuming the legacy overrides in `fields`.
 ///
+/// Conflicting selectors must fail before any compiler launch. See
+/// [`dashboard::tests::selectors`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard/tests.rs).
+///
 /// # Errors
 /// Return a conflict for mixed raw and normalized options.
 fn options(fields: &mut BTreeMap<String, OsString>) -> Result<Vec<OsString>, String> {
@@ -64,6 +67,9 @@ fn options(fields: &mut BTreeMap<String, OsString>) -> Result<Vec<OsString>, Str
 }
 
 /// Return the single dashboard build selected by `args`. Default to the traced vehicle benchmark.
+///
+/// Conflicting selectors must fail before any compiler launch. See
+/// [`dashboard::tests::selectors`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard/tests.rs).
 ///
 /// # Errors
 /// Reject argument duplication, unknown gates, clock conflicts and missing benchmark opt-out.
@@ -133,6 +139,9 @@ pub(super) fn parse(args: &[OsString]) -> Result<Request, String> {
 
 /// Return a fresh build directory path for `request` relative to `repo` and reserved `out`.
 ///
+/// An occupied or misplaced scratch directory must fail. See
+/// [`dashboard::tests::private_target`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard/tests.rs).
+///
 /// # Errors
 /// Reject native directory changes, stale contents and MSVC path overruns.
 pub(super) fn target(
@@ -178,6 +187,9 @@ pub(super) struct Project {
 impl Project {
     /// Return the project selected by `request` under `firmware`. Decode the held
     /// bytes exactly once and use the same validators as the configuration tool.
+    ///
+    /// Legacy upgrades retain the user's original bytes and startup profile. See
+    /// [`dashboard::tests::migration`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard/tests.rs).
     ///
     /// # Errors
     /// Reject malformed or oversize files, unsupported versions and mismatched startup geometry.
@@ -227,6 +239,9 @@ impl Project {
     }
 
     /// Return the configuration receipt for the exact original selection and canonical bytes.
+    ///
+    /// Legacy upgrades retain the user's original bytes and startup profile. See
+    /// [`dashboard::tests::migration`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard/tests.rs).
     pub(super) fn config(&self) -> Value {
         let embedded = sha(&self.eav);
         self.selected.as_ref().map_or_else(||json!({"selection":"default","embedded_sha256":embedded}), |selection| {
@@ -238,12 +253,18 @@ impl Project {
     }
 
     /// Return both independent startup input identities for the manifest.
+    ///
+    /// Legacy upgrades retain the user's original bytes and startup profile. See
+    /// [`dashboard::tests::migration`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard/tests.rs).
     pub(super) fn startup(&self) -> Value {
         json!({"startup_profile.bin":{"bytes":self.profile.len(),"sha256":sha(&self.profile)},
         "startup_asset.bin":{"bytes":self.asset.len(),"sha256":sha(&self.asset)}})
     }
 
     /// Return exact build files, including unmodified originals for a migrated EAV.
+    ///
+    /// Legacy upgrades retain the user's original bytes and startup profile. See
+    /// [`dashboard::tests::migration`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard/tests.rs).
     pub(super) fn members(&self) -> BTreeMap<String, Vec<u8>> {
         let mut result = BTreeMap::from([
             ("dashboard.eav".to_owned(), self.eav.clone()),
@@ -259,6 +280,9 @@ impl Project {
     }
 
     /// Return an explicit build environment under `out`. Keep custom artwork absent for empty input.
+    ///
+    /// Legacy upgrades retain the user's original bytes and startup profile. See
+    /// [`dashboard::tests::migration`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard/tests.rs).
     ///
     /// # Errors
     /// Return path encoding errors without changing the parent environment.

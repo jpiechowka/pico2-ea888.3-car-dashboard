@@ -131,6 +131,9 @@ struct Capture {
 
 /// Return the repository containing the invoking shell's current directory, either root or `host/`.
 ///
+/// A restore outside the supported working directories cannot write a baseline. See
+/// [`comparison_command_routes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
+///
 /// # Errors
 /// Reject other working directories and incomplete checkouts before touching any captures.
 fn root() -> Result<PathBuf, String> {
@@ -144,6 +147,9 @@ fn root() -> Result<PathBuf, String> {
 }
 
 /// Return success for a portable alphanumeric run `name` with optional interior dashes and underscores.
+///
+/// Device names such as COM1 cannot become portable run directories. See
+/// [`simple_names`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
 ///
 /// # Errors
 /// Reject separators, dot names, empty names or CLI option prefixes.
@@ -159,6 +165,9 @@ pub(crate) fn simple(name: &str) -> Result<(), String> {
 }
 
 /// Return success for a repository or measurement `name` with canonical UTF-8 POSIX components.
+///
+/// Device names such as COM1 cannot become portable run directories. See
+/// [`simple_names`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
 ///
 /// # Errors
 /// Reject absolute paths, traversal, control characters, aliases and Windows drive or stream selectors.
@@ -176,6 +185,9 @@ fn relative(name: &str) -> Result<(), String> {
 }
 
 /// Return true when a component `part` aliases a reserved Windows device on a portable checkout.
+///
+/// Device names such as COM1 cannot become portable run directories. See
+/// [`simple_names`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
 fn reserved(part: &str) -> bool {
     let name = part.split_once('.').map_or(part, |(stem, _)| stem).to_ascii_lowercase();
     matches!(name.as_str(), "con" | "nul" | "aux" | "prn")
@@ -186,6 +198,9 @@ fn reserved(part: &str) -> bool {
 }
 
 /// Check the lexical ancestors of `directory` below `root`, returning success for ordinary or absent directories.
+///
+/// Restoring an existing run preserves its original directory and rejects conflicting samples. See
+/// [`fresh_samples_and_repeat_restore`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
 ///
 /// # Errors
 /// Reject links, non-directory collisions or unexpected filesystem errors before any publication.
@@ -208,6 +223,9 @@ fn directories(
 }
 
 /// Return a bounded file under `directory` with checked relative `name` and directory components.
+///
+/// A missing Tukey file invalidates the run before comparison. See
+/// [`raw_integrity_and_counts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
 ///
 /// # Errors
 /// Refuse path escapes, non-regular files, links and reads over the shared file limit.
@@ -234,6 +252,9 @@ pub(crate) fn read(
 
 /// Execute the selected host-only benchmark operation from native `args` and return its outcome.
 ///
+/// A restore outside the supported working directories cannot write a baseline. See
+/// [`comparison_command_routes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
+///
 /// # Errors
 /// Propagate argument, evidence, process, gate and output errors. A failed capture retains its initial inputs.
 pub(crate) fn run(args: &[OsString]) -> Result<(), String> {
@@ -246,7 +267,7 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), String> {
         "capture" => capture::run(&root()?, options),
         "restore" => restore::run(&root()?, options),
         "compare" => compare::run(options),
-        "compare-selected" => selected::run(options),
+        "compare-selected" => selected::run(options, output),
         _ => Err(USAGE.into()),
     }
 }

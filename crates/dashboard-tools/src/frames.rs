@@ -6,6 +6,9 @@ use crate::image::Elf;
 
 /// Return one canonical unsigned 32-bit LEB128 from `input`, consuming its bytes.
 ///
+/// The largest 32-bit value is valid, but an overflowing or incomplete final group must fail. See
+/// [`boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/frames.rs).
+///
 /// # Errors
 /// Truncation, overflow, redundant zero groups and missing terminators fail without retry.
 fn size(input: &mut &[u8]) -> Result<u32, String> {
@@ -30,6 +33,9 @@ fn size(input: &mut &[u8]) -> Result<u32, String> {
 
 /// Return a unique-address table decoded from `input`.
 ///
+/// Two names for one address share a charge only when their stack sizes agree. See
+/// [`aliases`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/frames.rs).
+///
 /// # Errors
 /// Reject empty, partial or contradictory metadata. Equal-size aliases share one charge.
 fn decode(mut input: &[u8]) -> Result<BTreeMap<u32, u32>, String> {
@@ -50,6 +56,9 @@ fn decode(mut input: &[u8]) -> Result<BTreeMap<u32, u32>, String> {
 }
 
 /// Return the only `.stack_sizes` table in `elf`. Match physical file ranges, including RAM initializers.
+///
+/// Executor frames must come from nonloaded metadata and a unique named poll. See
+/// [`actual_frame_table`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/stack.rs).
 ///
 /// # Errors
 /// Reject absent, allocated, malformed, or loadable metadata before charging stack frames.
@@ -79,6 +88,9 @@ pub(crate) fn read(elf: &Elf) -> Result<BTreeMap<u32, u32>, String> {
 
 /// Return the sum of `sizes` for distinct function `addresses` in bytes. Use this for resident shims and children.
 ///
+/// Two names for one address share a charge only when their stack sizes agree. See
+/// [`aliases`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/frames.rs).
+///
 /// # Errors
 /// Unknown addresses or a total above the 32-bit evidence format reject the image.
 pub(crate) fn charge(
@@ -98,6 +110,9 @@ pub(crate) fn charge(
 
 /// Return the total charge of all functions in `elf` associated with a unique Embassy task `token` using `sizes`.
 /// Exclude write-in-place initialization from the task poll. Count outlined closures and shims.
+///
+/// Executor frames must come from nonloaded metadata and a unique named poll. See
+/// [`actual_frame_table`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/stack.rs).
 ///
 /// # Errors
 /// Fail on absent or ambiguous polls, incomplete frames or arithmetic overflow.

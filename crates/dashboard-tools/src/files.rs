@@ -8,6 +8,9 @@ use serde::Serialize;
 
 /// Return `path` bytes for `role` within `limit` bytes.
 ///
+/// An oversized report and a second write cannot replace the original bytes. See
+/// [`exclusive`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/files.rs).
+///
 /// # Errors
 /// Return a read or extent error without echoing private data.
 pub(crate) fn read(
@@ -19,6 +22,9 @@ pub(crate) fn read(
 }
 
 /// Exclusively publish `bytes` at `path`, returning success after sync and independent readback.
+///
+/// An oversized report and a second write cannot replace the original bytes. See
+/// [`exclusive`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/files.rs).
 ///
 /// # Errors
 /// Return any I/O or content mismatch. Leave existing paths untouched. Failure after creation
@@ -44,6 +50,9 @@ pub(crate) fn create(
 
 /// Serialize `record` within `limit` bytes and return success after publishing at a new `path`.
 ///
+/// An oversized report and a second write cannot replace the original bytes. See
+/// [`exclusive`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/files.rs).
+///
 /// # Errors
 /// Return serialization, size or publication failures.
 pub(crate) fn json<T>(
@@ -62,6 +71,9 @@ where
 }
 
 /// Return the verified source root, accepting explicit `root` for a frozen checkout.
+///
+/// Every mandatory toolchain, manifest and configuration path must be present in the checkout. See
+/// [`complete_project_root`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/files.rs).
 ///
 /// # Errors
 /// Return an error if the requested checkout is missing, unresolvable or incomplete.
@@ -98,5 +110,36 @@ mod tests {
         check!(read(&path, 4, "fixture").is_err());
         check_eq!(read(&path, 5, "fixture")?, b"first");
         dir.close().checked()
+    }
+
+    /// Resolve a complete checkout and reject every missing mandatory file individually.
+    ///
+    /// # Errors
+    /// Return setup, path resolution or unexpected validation failures.
+    #[test]
+    fn complete_project_root() -> Result<(), String> {
+        use std::fs;
+
+        use super::repo;
+        let dir = tempfile::tempdir().checked()?;
+        let root = dir.path();
+        fs::create_dir_all(root.join("firmware/.cargo")).checked()?;
+        let inputs = [
+            "Cargo.toml",
+            "Cargo.lock",
+            "firmware/.cargo/config.toml",
+            "firmware/rust-toolchain.toml",
+        ];
+        for path in inputs {
+            create(&root.join(path), b"fixture")?;
+        }
+        check_eq!(repo(root)?, root.canonicalize().checked()?);
+        for path in inputs {
+            let file = root.join(path);
+            fs::remove_file(&file).checked()?;
+            check!(repo(root).is_err_and(|error| error.contains(path)));
+            create(&file, b"fixture")?;
+        }
+        Ok(())
     }
 }

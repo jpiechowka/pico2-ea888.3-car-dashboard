@@ -55,6 +55,9 @@ struct Record {
 
 /// Return one complete compile-only Rust crate for the trusted `case`.
 ///
+/// Each control substitutes its own lifetimes and storage into the compiler fixture. See
+/// [`contracts::tests::uart_controls`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/tests.rs).
+///
 /// # Errors
 /// Reject unknown cases so adding a control requires an explicit source change.
 pub(super) fn source(case: &str) -> Result<String, String> {
@@ -89,6 +92,9 @@ pub(super) fn source(case: &str) -> Result<String, String> {
 }
 
 /// Return whether the compiler `success` and every `diagnostic` agree with `expected`.
+///
+/// A wrong diagnostic cannot count as a successful ownership rejection. See
+/// [`contracts::tests::uart_controls`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/tests.rs).
 pub(super) fn matches(
     success: bool,
     diagnostic: &[cargo::Diagnostic],
@@ -102,6 +108,9 @@ pub(super) fn matches(
 
 /// Compile a disposable `case` under `firmware` and check its `expected` error code.
 /// No pre-existing file is overwritten. The owned path is removed after Cargo returns.
+///
+/// A pre-existing example survives an attempted reservation unchanged. See
+/// [`contracts::uart::tests::uart_publication`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/uart.rs).
 ///
 /// # Errors
 /// Reject staging, supervision, diagnostic, cleanup or logging failures.
@@ -163,6 +172,9 @@ fn control(
 
 /// Publish all UART `records` in the `firmware` target directory via a private staging file.
 ///
+/// The written report preserves the failed outcome and its final newline. See
+/// [`contracts::uart::tests::uart_publication`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/uart.rs).
+///
 /// # Errors
 /// Return I/O or serialization failures without truncating prior evidence.
 fn publish(
@@ -183,6 +195,9 @@ fn publish(
 }
 
 /// Run every ownership example for the selected `firmware` tree without invoking a device runner.
+///
+/// A colliding example prevents the suite from publishing incomplete evidence. See
+/// [`contracts::uart::tests::uart_publication`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/uart.rs).
 ///
 /// # Errors
 /// Return errors for failed controls, incomplete compilation and missing or failed evidence.
@@ -209,4 +224,50 @@ pub(super) fn check(firmware: &Path) -> Result<(), String> {
         "uart",
         format_args!("all eight ownership controls matched"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    //! Serial peripheral ownership regressions.
+    use std::{fs, process};
+
+    use tempfile::tempdir;
+
+    use super::{CASES, Record, check, publish};
+    use crate::checks::{Checked as _, check, check_eq};
+    use crate::evidence;
+
+    /// A colliding example belongs to its creator. Keep it byte-for-byte intact
+    /// and never turn a failed control into a passing JSON record.
+    ///
+    /// # Errors
+    /// Return a hidden collision, lost source or different persisted status.
+    #[test]
+    fn uart_publication() -> Result<(), String> {
+        let directory = tempdir().checked()?;
+        let root = directory.path();
+        let examples = root.join("pico2/examples");
+        fs::create_dir_all(&examples).checked()?;
+        let (case, expected_error) = *CASES.first().checked()?;
+        let occupied = examples.join(format!("__uart_guard_{}_{case}.rs", process::id()));
+        fs::write(&occupied, b"reserved source").checked()?;
+        let report = root.join("target/uart-api-guards.json");
+        check!(check(root).err().checked()?.contains("reserve UART example"));
+        check_eq!(fs::read(occupied).checked()?, b"reserved source");
+        check!(!report.exists());
+        publish(
+            root,
+            &[Record {
+                case,
+                expected_error,
+                passed: false,
+            }],
+        )?;
+        let raw = fs::read(report).checked()?;
+        check!(raw.ends_with(b"\n"));
+        let data = evidence::parse(&raw, "UART controls")?;
+        check_eq!(data.pointer("/0/passed").checked()?.as_bool(), Some(false));
+        check_eq!(data.pointer("/0/case").checked()?.as_str(), Some(case));
+        directory.close().checked()
+    }
 }

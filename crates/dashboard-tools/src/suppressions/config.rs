@@ -4,6 +4,9 @@ use toml::{Table, Value};
 use super::{Issue, flags};
 
 /// Return whether `value` is a nonempty configured option.
+///
+/// Nonempty formatting exclusions are rejected in the formatter fixtures.
+/// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 fn enabled(value: &Value) -> bool {
     match *value {
         Value::Boolean(flag) => flag,
@@ -17,6 +20,9 @@ fn enabled(value: &Value) -> bool {
 }
 
 /// Check `section` under `prefix` for lint levels, appending to `issues`.
+///
+/// Workspace and package lint declarations cannot weaken a required level.
+/// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 ///
 /// # Errors
 /// Return a malformed tool or lint table.
@@ -49,6 +55,9 @@ fn lints(
 }
 
 /// Append Clippy or formatter option violations from `doc` at `name` to `issues`.
+///
+/// The fixtures exercise extra Clippy settings and disabled formatting.
+/// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 fn tools(
     name: &str,
     doc: &Table,
@@ -89,6 +98,9 @@ fn tools(
 }
 
 /// Return policy findings for TOML `text` at lowercase filename `name`.
+///
+/// The TOML mutations cover both compiler overrides and formatter exclusions.
+/// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 ///
 /// # Errors
 /// Reject malformed TOML or unexpected policy table shapes.

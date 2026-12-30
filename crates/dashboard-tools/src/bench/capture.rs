@@ -58,6 +58,9 @@ struct Complete {
 
 /// Parse `args` and return the validated request without allowing option-like filter or feature values.
 ///
+/// A filter starting with an option cannot change Criterion sampling. See
+/// [`capture_rejects_argument_injection_and_invalid_deadlines`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
+///
 /// # Errors
 /// Reject unsafe names, missing values, repeated options, unknown flags or invalid timeouts.
 pub(super) fn request(args: &[OsString]) -> Result<Request, String> {
@@ -125,6 +128,9 @@ pub(super) fn request(args: &[OsString]) -> Result<Request, String> {
 
 /// Run a trusted benchmark `command` with a finite `timeout`, emitting quota-bounded chunks through `sink`.
 ///
+/// A deadline must reclaim the benchmark and its lingering descendants. See
+/// [`owned_benchmark_deadline`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests/process.rs).
+///
 /// # Errors
 /// Return launch, stream, cancellation, deadline, cleanup and nonzero exit failures.
 pub(super) fn execute(
@@ -149,6 +155,9 @@ pub(super) fn execute(
 
 /// Forward trusted benchmark `bytes` from `stream` and return the escaped event sink's status.
 ///
+/// A split message and a partial UTF-8 sequence can both reach the terminal. See
+/// [`criterion_stream_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/capture.rs).
+///
 /// # Errors
 /// Propagate sink failures immediately to the owner so descendants are reclaimed.
 fn diagnostic(
@@ -167,6 +176,9 @@ fn diagnostic(
 }
 
 /// Validate raw `baseline` outputs under `criterion` and copy them to `destination`, returning a complete index.
+///
+/// Reusing an existing capture name must preserve every prior measurement. See
+/// [`fresh_samples_and_repeat_restore`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
 ///
 /// # Errors
 /// Reject missing, partial, duplicated or invalid measurements. Earlier raw copies may already exist on failure.
@@ -194,6 +206,9 @@ pub(super) fn collect(
 }
 
 /// Execute a fresh capture under repository `root` according to `args`, returning publication status.
+///
+/// Reusing an existing capture name must preserve every prior measurement. See
+/// [`fresh_samples_and_repeat_restore`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
 ///
 /// # Errors
 /// Fail on existing names, changed sources or settings, process, data, validation and publication failures.
@@ -283,4 +298,23 @@ pub(super) fn run(
         format_args!("fixtures={} hardware_validation=false", complete.index.median_ns.len()),
     )?;
     output(&serde_json::to_vec_pretty(&complete.index.median_ns).map_err(|error| error.to_string())?)
+}
+
+#[cfg(test)]
+mod tests {
+    //! The terminal relay accepts binary and split benchmark streams.
+    use dashboard_runner::Stream;
+
+    use super::diagnostic;
+    use crate::checks::Checked as _;
+
+    /// Exercise both stream labels across a chunk boundary, including invalid UTF-8 bytes.
+    ///
+    /// # Errors
+    /// Return any actual logging failure.
+    #[test]
+    fn criterion_stream_boundaries() -> Result<(), String> {
+        diagnostic(Stream::Stdout, &[b'.'; 513]).checked()?;
+        diagnostic(Stream::Stderr, b"partial \xff\n").checked()
+    }
 }

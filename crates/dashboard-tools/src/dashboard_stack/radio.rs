@@ -8,6 +8,9 @@ use super::{Scope, frames, sum};
 /// Select the single non-drop-glue function with `tokens` in `scope`.
 /// Return its measured address as a singleton.
 ///
+/// Older radio layouts still require one coherent set of task and host boundaries. See
+/// [`archived_radio`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/wireless.rs).
+///
 /// # Errors
 /// Reject missing, ambiguous or unmeasured bodies.
 fn select(
@@ -18,6 +21,9 @@ fn select(
 }
 
 /// Charge the reviewed newer dependency's synchronous pairing children in `scope`.
+///
+/// An additional worker frame increases the current radio charge, while equal-address aliases count once. See
+/// [`current_radio`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/wireless.rs).
 ///
 /// Product, reduction, SEC1 decoding and inversion have separate resident paths.
 /// Return the heaviest set including the `key` and `multiply` parents where resident.
@@ -81,6 +87,9 @@ fn modern(
 
 /// Return the largest synchronous radio path in bytes for `scope`, or no bound if
 /// neither a BLE owner nor a radio task is present.
+///
+/// Older radio layouts still require one coherent set of task and host boundaries. See
+/// [`archived_radio`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/wireless.rs).
 ///
 /// # Errors
 /// Reject a mixed dependency shape, partial task, incomplete frames or overflowing path.

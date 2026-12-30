@@ -1,11 +1,15 @@
 //! Inert mutation corpus, review consumption, environment controls and complete vendor owner checks.
 use alloc::collections::{BTreeMap, BTreeSet};
+use core::time::Duration;
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
+use dashboard_runner::{Options, run_bounded};
 use serde::Deserialize;
 
-use super::{REGISTRY, examples, flags, inspect, inventory, lex, read, registry, source_findings};
+use super::{REGISTRY, examples, flags, inspect, inventory, lex, read, registry, run, source_findings};
 use crate::checks::{Checked as _, check, check_eq};
 
 /// One inert legacy negative control or clean counterexample. No input is compiled or executed.
@@ -337,4 +341,57 @@ fn vendor_changes() -> Result<(), String> {
     write_fixture(&owner, &original)?;
     check!(inventory::check(checkout, &inputs, BTreeMap::new())?.is_empty());
     folder.close().checked()
+}
+
+/// One untracked nested Rust source must block both direct inspection and a complete Git inventory.
+/// A reviewed owner in the same disposable repository still consumes its exact two matching approvals.
+///
+/// # Errors
+/// Return repository setup, source, inspection, missing issue or unexpected approval failures.
+#[test]
+fn untracked_mutation() -> Result<(), String> {
+    let directory = tempfile::tempdir().checked()?;
+    let checkout = directory.path();
+    let init = run_bounded(
+        Command::new("git").current_dir(checkout).args(["init", "--quiet"]),
+        Options {
+            timeout: Duration::from_secs(10),
+            ..Options::default()
+        },
+    )
+    .checked()?;
+    check!(init.status.success());
+    let original = root();
+    let owner = "firmware/pico2/src/view_config.rs";
+    let rows = registry::approvals(&original)?
+        .into_values()
+        .filter(|row| row.contains(owner))
+        .collect::<Vec<_>>();
+    check_eq!(rows.len(), 2_usize);
+    write_fixture(
+        &checkout.join("LINT_POLICY.md"),
+        &format!("{REGISTRY}\n{}", rows.join("\n")),
+    )?;
+    for file in [owner, "Cargo.toml", "docs/validation/rust-lint-inventory.json"] {
+        write_fixture(&checkout.join(file), &read(&original.join(file))?)?;
+    }
+    let file = checkout.join("nested/source.rs");
+    let controls = [OsString::from("--source"), file.as_os_str().to_owned()];
+    write_fixture(&file, "pub struct Accepted;")?;
+    run(&controls)?;
+    let cases: Vec<Case> = serde_json::from_str(include_str!("fixtures.json")).checked()?;
+    write_fixture(&file, &cases.first().checked()?.source)?;
+    check!(run(&controls).err().checked()?.contains("1 suppression audit failures"));
+    let issues = inventory::audit(checkout)?;
+    check!(
+        issues
+            .iter()
+            .any(|message| message.contains("nested/source.rs:2: forbidden allow attribute"))
+    );
+    check!(
+        !issues
+            .iter()
+            .any(|message| message.contains(owner) || message.contains("stale registered"))
+    );
+    directory.close().checked()
 }

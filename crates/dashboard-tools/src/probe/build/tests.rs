@@ -1,10 +1,12 @@
 //! Utility command, attempt, clock and conversion preflight regressions.
 use std::ffi::OsString;
 use std::fs;
+use std::path::Path;
 
 use dashboard_config_tools::clocks::{CUSTOM_KEYS, generate, selection};
 
 use super::{
+    Attempt,
     BINARY_FLAGS,
     OVERCLOCK,
     Request,
@@ -16,6 +18,7 @@ use super::{
     parse,
     reserve,
     retain,
+    run,
     valid_name,
 };
 use crate::checks::{Checked as _, check, check_eq};
@@ -28,6 +31,12 @@ use crate::sha;
 #[test]
 fn cli() -> Result<(), String> {
     let initial = ["attempt"].map(OsString::from);
+    check!(
+        run(&["rejected", "--profile", "280-70"].map(OsString::from))
+            .err()
+            .checked()?
+            .contains("--expert")
+    );
     let default = parse(&initial)?;
     check_eq!(default.tool, "ble-probe");
     check_eq!(default.profile, "stock");
@@ -211,4 +220,81 @@ fn clock_identity() -> Result<(), String> {
         directory.close().checked()?;
     }
     Ok(())
+}
+
+/// A partial checkout keeps its reserved attempt. An isolated full preflight records tool identities but
+/// rejects a missing converter before compilation. Failed compiler staging also remains inspectable.
+///
+/// # Errors
+/// Return I/O, missing evidence, premature tool invocation or an accepted incomplete build.
+#[test]
+fn retained_preflight_failure() -> Result<(), String> {
+    let directory = tempfile::tempdir().checked()?;
+    let repo = directory.path().canonicalize().checked()?;
+    let firmware = repo.join("firmware");
+    fs::create_dir_all(&firmware).checked()?;
+    let toolchain = include_str!("../../../../../rust-toolchain.toml");
+    for folder in [&repo, &firmware] {
+        fs::write(folder.join("rust-toolchain.toml"), toolchain).checked()?;
+    }
+    check!(Attempt::new(repo.clone(), "partial").is_err());
+    let partial = firmware.join("target/ble-probe-captures/partial");
+    check!(partial.join("commands.log").is_file() && !partial.join("image-result.json").exists());
+    check!(reserve(&firmware, "partial").is_err());
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for folder in [
+        ".cargo",
+        "firmware/.cargo",
+        "firmware/ble-probe",
+        "firmware/pico2/src",
+        "firmware/vendor",
+        "crates",
+        "host/scripts",
+        "firmware/scripts",
+    ] {
+        fs::create_dir_all(repo.join(folder)).checked()?;
+    }
+    for file in [
+        "Cargo.toml",
+        ".cargo/config.toml",
+        "Cargo.lock",
+        "firmware/Cargo.toml",
+        "firmware/Cargo.lock",
+        "firmware/pico2/Cargo.toml",
+        "firmware/pico2/build.rs",
+        "firmware/pico2/build_support.rs",
+        "firmware/pico2/defmt_checks.rs",
+        "firmware/pico2/memory.x",
+        "firmware/pico2/rp235x_riscv.x",
+    ] {
+        let _bytes = fs::copy(checkout.join(file), repo.join(file)).checked()?;
+    }
+    let mut attempt = Attempt::new(repo, "preflight")?;
+    check!(attempt.out.join("sources-before.json").is_file());
+    let log_path = attempt.out.join("commands.log");
+    let failed = attempt
+        .build(Request {
+            name: "preflight",
+            tool: "ble-probe",
+            profile: "stock",
+        })
+        .err()
+        .checked()?;
+    check!(failed.contains("missing pinned picotool"), "unexpected gate: {failed}");
+    let evidence = fs::read_to_string(&log_path).checked()?;
+    check!(evidence.contains("rustc") && evidence.contains("cargo") && evidence.matches("exit=").count() == 2);
+    check!(!attempt.out.join("build").exists() && !attempt.out.join("manifest.json").exists());
+    let invalid = attempt
+        .compile(&["rustc".into(), "missing-source.rs".into()])
+        .err()
+        .checked()?;
+    check!(
+        invalid.contains("compile failed"),
+        "unexpected compilation result: {invalid}"
+    );
+    check!(attempt.out.join("build").is_dir());
+    check!(fs::read_to_string(&log_path).checked()?.contains("missing-source.rs"));
+    check!(!attempt.out.join("image-result.json").exists());
+    drop(attempt);
+    directory.close().checked()
 }

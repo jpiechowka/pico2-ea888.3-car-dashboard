@@ -32,9 +32,15 @@ const SPLIT: &[&str] = &[
 ];
 
 /// Return whether `scope` contains any marker for the split dashboard.
+///
+/// A measured local inventory must agree with the captured transport and benchmark selection. See
+/// [`captured_recipe_matches_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
 pub(super) fn split(scope: &Scope<'_>) -> bool { scope.elf.functions().any(|body| any(&body.name, SPLIT)) }
 
 /// Return the linked BLE marker in `scope`, or no marker for non-radio images.
+///
+/// A missing radio task owner or ambiguous crate identity must not authorize BLE accounting. See
+/// [`emitter_and_transport_ownership`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/transport.rs).
 ///
 /// # Errors
 /// Reject a mixture of split and legacy task ownership.
@@ -50,6 +56,9 @@ pub(super) fn ble(scope: &Scope<'_>) -> Result<Option<&'static str>, String> {
 /// Identify the linked backend in `scope` independently of the captured recipe.
 /// Return the canonical backend label.
 ///
+/// A measured local inventory must agree with the captured transport and benchmark selection. See
+/// [`captured_recipe_matches_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
+///
 /// # Errors
 /// Reject mixed BLE and wired implementation markers.
 pub(super) fn backend(scope: &Scope<'_>) -> Result<&'static str, String> {
@@ -63,6 +72,9 @@ pub(super) fn backend(scope: &Scope<'_>) -> Result<&'static str, String> {
 
 /// Require a unique Thumb benchmark batch in `scope` when the marker exists.
 /// Return its symbol or None without a marker.
+///
+/// A measured local inventory must agree with the captured transport and benchmark selection. See
+/// [`captured_recipe_matches_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
 ///
 /// # Errors
 /// Reject malformed, duplicated or aliased markers.
@@ -88,6 +100,9 @@ pub(super) fn batch<'image>(scope: &Scope<'image>) -> Result<Option<&'image Symb
 /// Find one concrete Rust v0 crate disambiguator for `token` across `scope`.
 /// Return the borrowed disambiguator.
 ///
+/// A missing radio task owner or ambiguous crate identity must not authorize BLE accounting. See
+/// [`emitter_and_transport_ownership`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/transport.rs).
+///
 /// # Errors
 /// Reject a missing or ambiguous identity or a malformed internal expression.
 pub(super) fn issuer<'image>(
@@ -106,6 +121,9 @@ pub(super) fn issuer<'image>(
 /// Resolve the only function in `scope` containing every literal `token`.
 /// Return its borrowed ELF symbol.
 ///
+/// A one-byte change in the snapshot tail must not redirect a reviewed publication path. See
+/// [`snapshot_tail`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/code.rs).
+///
 /// # Errors
 /// Reject missing or duplicated entries, even if they have the same address.
 pub(super) fn body<'image>(
@@ -118,6 +136,9 @@ pub(super) fn body<'image>(
 
 /// Return the reviewed `name` section with `flags` in a unique executable or
 /// read-only `mode` segment of `scope`. Addresses are physical flash bytes.
+///
+/// A conflicting mapping or overlapping symbol invalidates executable ownership. See
+/// [`executable_mapping`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/code.rs).
 ///
 /// # Errors
 /// Reject overlapping, relocated, truncated or non-flash sections and segments.
@@ -153,6 +174,9 @@ pub(super) fn mapped<'image>(
 }
 
 /// Return whether `name` is one of the four primitive debug formatter families.
+///
+/// Each primitive formatter must have its own measured address and recognized issuer. See
+/// [`current_inventory`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
 pub(super) fn primitive(name: &str) -> bool {
     any(
         name,
@@ -168,6 +192,9 @@ pub(super) fn primitive(name: &str) -> bool {
 /// Select reviewed text by raw `name` and normalized `identity` for `separate` owner
 /// builds and optional formatter `targets`.
 /// Return true for an included function.
+///
+/// A conflicting mapping or overlapping symbol invalidates executable ownership. See
+/// [`executable_mapping`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/code.rs).
 fn selected(
     name: &str,
     identity: &str,
@@ -199,6 +226,9 @@ fn selected(
 
 /// Sweep all function extents in `scope`, optionally checking formatter `targets`.
 /// Return success after validating all applicable bodies.
+///
+/// A conflicting mapping or overlapping symbol invalidates executable ownership. See
+/// [`executable_mapping`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/code.rs).
 ///
 /// # Errors
 /// Reject aliases or partial overlaps involving any selected Thumb body, missing
@@ -256,6 +286,9 @@ pub(super) struct Snapshot<'image> {
 /// `offset` in the source and second-halfword `opcode`. Thumb bits must agree.
 /// Return both little-endian halfwords.
 ///
+/// A one-byte change in the snapshot tail must not redirect a reviewed publication path. See
+/// [`snapshot_tail`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/code.rs).
+///
 /// # Errors
 /// Reject odd or out-of-window displacements. The 2 MiB program bound fixes both J bits.
 pub(super) fn branch(
@@ -281,6 +314,9 @@ pub(super) fn branch(
 
 /// Match the snapshot emitter, state body and exact load plus tail branch in `scope`.
 /// Return the verified snapshot identity.
+///
+/// A one-byte change in the snapshot tail must not redirect a reviewed publication path. See
+/// [`snapshot_tail`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/code.rs).
 ///
 /// # Errors
 /// Reject unknown compiler ownership, ambiguous bodies or changed metadata and instructions.
@@ -332,6 +368,9 @@ pub(super) fn snapshot<'image>(scope: &Scope<'image>) -> Result<Snapshot<'image>
 }
 
 /// Return the first and second halfwords of a reviewed Thumb move with `opcode` and `value`.
+///
+/// An altered linked artwork address cannot match the frozen startup header. See
+/// [`startup_header`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/code.rs).
 const fn move_words(
     opcode: u32,
     value: u32,
@@ -344,6 +383,9 @@ const fn move_words(
 
 /// Bind the optional custom startup header in `scope` to its exact `config` crate and asset.
 /// Return false only for the single zero storage byte of an empty asset.
+///
+/// An altered linked artwork address cannot match the frozen startup header. See
+/// [`startup_header`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/code.rs).
 ///
 /// # Errors
 /// Reject altered symbols, mapping, data, lengths, instructions or frame size.
@@ -387,6 +429,9 @@ pub(super) fn custom(
 
 /// Bind the normalized functions in `scope` chosen by `select` to the exact `expected`
 /// inventory of code lengths and frame sizes. Return the observed frames by identity.
+///
+/// Split execution must account for both launch paths and every reviewed runtime task. See
+/// [`split_runtime`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/code.rs).
 ///
 /// # Errors
 /// Reject missing, repeated, changed, non-Thumb or overlapping functions.
@@ -433,6 +478,9 @@ where
 }
 
 /// Return additional dashboard and core 1 resident bytes for the split runtime in `scope`.
+///
+/// Split execution must account for both launch paths and every reviewed runtime task. See
+/// [`split_runtime`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/code.rs).
 ///
 /// # Errors
 /// Reject changed task boundaries, missing or misaligned stack data and ambiguous crate issuers.

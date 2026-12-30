@@ -28,6 +28,9 @@ pub(super) struct Inventory<'image> {
 /// Resolve a recognized normalized primitive `issuer` into its reviewed placement letter.
 /// Return the matched layout code.
 ///
+/// A duplicated primitive issuer or an unmeasured helper invalidates the combined frame inventory. See
+/// [`current_inventory`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
+///
 /// # Errors
 /// Reject other emitters. A matching frame size alone cannot identify a library.
 fn source(issuer: &str) -> Result<char, String> {
@@ -43,6 +46,9 @@ fn source(issuer: &str) -> Result<char, String> {
 
 /// Gather every relevant body in `scope`, normalizing only approved suffixes.
 /// Return the measured function inventory.
+///
+/// A duplicated primitive issuer or an unmeasured helper invalidates the combined frame inventory. See
+/// [`current_inventory`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
 ///
 /// # Errors
 /// Reject missing frame metadata, duplicate names or addresses, wrong Thumb
@@ -117,6 +123,9 @@ fn inventory<'image>(scope: &Scope<'image>) -> Result<Inventory<'image>, String>
 /// Check `scope` implementation markers independently of the selected `backend` and `bench`.
 /// Return success for an exact match.
 ///
+/// A local linked image cannot satisfy captured BLE features or contain an unexplained benchmark workload. See
+/// [`captured_recipe_matches_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
+///
 /// # Errors
 /// Reject a benchmark workload, wired service or radio path without its owner.
 fn markers(
@@ -142,6 +151,9 @@ fn markers(
 }
 
 /// Return whether `profile` independently admits the complete archived `owners` tuple.
+///
+/// The traced local pppc tuple still requires separate publisher and formatter evidence. See
+/// [`traced_local_requires_bound_fingerprint`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/current.rs).
 fn reviewed(
     profile: &str,
     owners: &str,
@@ -159,6 +171,9 @@ fn reviewed(
 }
 
 /// Return whether `profile`, `bench` and `owners` require independent emitter evidence.
+///
+/// The traced local pppc tuple still requires separate publisher and formatter evidence. See
+/// [`traced_local_requires_bound_fingerprint`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/current.rs).
 fn requires_pair(
     profile: &str,
     bench: bool,
@@ -172,6 +187,9 @@ fn requires_pair(
 }
 
 /// Return whether `owners` is a reviewed split placement for `backend`, `bench` and `traced`.
+///
+/// The traced local pppc tuple still requires separate publisher and formatter evidence. See
+/// [`traced_local_requires_bound_fingerprint`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/current.rs).
 fn placement(
     backend: &str,
     bench: bool,
@@ -190,6 +208,9 @@ fn placement(
 
 /// Pair `scope` with `context`, the raw `snapshot` origin and verified primitive `items`.
 /// Return success when the feature selections and linked issuers agree.
+///
+/// A local linked image cannot satisfy captured BLE features or contain an unexplained benchmark workload. See
+/// [`captured_recipe_matches_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
 ///
 /// # Errors
 /// Reject mismatched backend, benchmark, telemetry, issuer and code evidence.
@@ -286,6 +307,9 @@ fn recipe<'image>(
 /// Sum every emitted configuration and formatting frame in `scope`, including
 /// siblings. Bind the independent `context` and verified `snapshot` before returning bytes.
 ///
+/// A local linked image cannot satisfy captured BLE features or contain an unexplained benchmark workload. See
+/// [`captured_recipe_matches_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
+///
 /// # Errors
 /// Reject any missing or changed inventory, incompatible capture, or oversized total.
 pub(super) fn configuration<'image>(
@@ -305,6 +329,9 @@ pub(super) fn configuration<'image>(
 
 /// Check the exact inventory in `scope`, including an independently verified
 /// `custom` header if present. Return identities and cumulative frame bytes.
+///
+/// A duplicated primitive issuer or an unmeasured helper invalidates the combined frame inventory. See
+/// [`current_inventory`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
 ///
 /// # Errors
 /// Reject missing, duplicated, changed or oversized frame evidence.
@@ -328,4 +355,30 @@ pub(super) fn checked_frames<'image>(
     let _bounded = names::startup(scope)?;
     let total = frames::charge(scope.sizes, &items.addresses)?;
     Ok((items, total))
+}
+
+#[cfg(test)]
+mod tests {
+    //! The traced local exception requires the same positive fingerprint as its verified capture.
+    use super::{placement, requires_pair, reviewed};
+    use crate::checks::check;
+    use crate::dashboard_stack::formatters;
+
+    /// Require independent emission and code evidence for the traced Windows demo placement.
+    ///
+    /// # Errors
+    /// Return any accidental extension to untraced or benchmark profiles.
+    #[test]
+    fn traced_local_requires_bound_fingerprint() -> Result<(), String> {
+        check!(!reviewed("local", "pppc"));
+        check!(reviewed("longan-rx12", "pppc"));
+        check!(requires_pair("local", false, "pppc"));
+        check!(!requires_pair("local", true, "pppc"));
+        check!(!placement("local", false, true, "pppc"));
+        check!(placement("local", false, true, "pppp"));
+        check!(formatters::required("local", false, true, "pppc"));
+        check!(!formatters::required("local", false, false, "pppc"));
+        check!(!formatters::required("local", true, true, "pppc"));
+        Ok(())
+    }
 }

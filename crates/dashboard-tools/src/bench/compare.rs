@@ -6,6 +6,9 @@ use std::path::Path;
 use super::{BUILD, Capture, Estimate, Identity, LEGACY, NATIVE, OPTIONAL, PRODUCER, USAGE, event, output, records};
 
 /// Return true when archive `name` belongs to the workload or the selected `native` or legacy producer.
+///
+/// Changing the supervisor or adding a workload helper invalidates an otherwise matched pair. See
+/// [`workload_and_supervisor_are_part_of_identity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
 fn bound(
     name: &str,
     native: bool,
@@ -21,6 +24,9 @@ fn bound(
 }
 
 /// Return the Cargo options from `identity` up to the Criterion separator.
+///
+/// Changing the supervisor or adding a workload helper invalidates an otherwise matched pair. See
+/// [`workload_and_supervisor_are_part_of_identity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
 ///
 /// # Errors
 /// Reject missing producer sources, unknown capture policies, blank operators or commands without a separator.
@@ -52,6 +58,9 @@ fn cargo_options(identity: &Identity) -> Result<&[String], String> {
 }
 
 /// Return the sorted set of changed controlled source names for `before` and `after`.
+///
+/// Changing the supervisor or adding a workload helper invalidates an otherwise matched pair. See
+/// [`workload_and_supervisor_are_part_of_identity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
 ///
 /// # Errors
 /// Reject mismatched host, operator, compiler, configuration, workload coverage and Cargo feature identity.
@@ -94,6 +103,9 @@ pub(super) fn changed<'capture>(
 
 /// Return percent change and gate verdict for `old` versus `new` under percentage `budget`.
 ///
+/// A confidence interval overlapping the budget still requires review when its median exceeds the limit. See
+/// [`controlled_gate_decisions`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
+///
 /// # Errors
 /// Reject nonpositive or nonfinite budgets, or a nonfinite ratio or confidence cutoff.
 pub(super) fn decision(
@@ -118,6 +130,9 @@ pub(super) fn decision(
 }
 
 /// Return the Markdown table and whether all `before` and `after` intervals pass `budget` percent.
+///
+/// A confidence interval overlapping the budget still requires review when its median exceeds the limit. See
+/// [`controlled_gate_decisions`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
 ///
 /// # Errors
 /// Reject changes to workload inputs, malformed comparison data or formatting errors.
@@ -146,6 +161,9 @@ pub(super) fn compare(
 }
 
 /// Compare two directories named in `args` with an explicit positive budget and return the gate result.
+///
+/// The strict command rejects the historical orientation exception. See
+/// [`comparison_command_routes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
 ///
 /// # Errors
 /// Reject malformed arguments, incompatible captures or a review/regression under the requested gate.

@@ -58,6 +58,10 @@ struct Interval {
 
 /// Return the finite positive `value` from a measurement, ratio or explicit budget.
 ///
+/// Reconstructed sample medians, declared counts and metadata must agree even after an individual file changes.
+/// See
+/// [`raw_integrity_and_counts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
+///
 /// # Errors
 /// Reject zero, negative and nonfinite numbers.
 pub(super) fn positive(value: f64) -> Result<f64, String> {
@@ -69,6 +73,10 @@ pub(super) fn positive(value: f64) -> Result<f64, String> {
 }
 
 /// Return the median nanoseconds per iteration and count derived independently from `samples`.
+///
+/// Reconstructed sample medians, declared counts and metadata must agree even after an individual file changes.
+/// See
+/// [`raw_integrity_and_counts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
 ///
 /// # Errors
 /// Reject mismatched lengths, fewer than 30 observations and invalid, zero or overflowing numeric inputs.
@@ -94,6 +102,10 @@ fn derive(samples: Samples) -> Result<(f64, usize), String> {
 }
 
 /// Return the verified median interval and raw count from the four `files` in Criterion order.
+///
+/// Reconstructed sample medians, declared counts and metadata must agree even after an individual file changes.
+/// See
+/// [`raw_integrity_and_counts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
 ///
 /// # Errors
 /// Reject invalid JSON, malformed samples, disagreement with the raw median or bad confidence bounds.
@@ -133,6 +145,10 @@ fn validate(files: &[Vec<u8>; 4]) -> Result<(Estimate, usize), String> {
 /// Read the four required files from `name` below `root`, returning the verified estimate and count.
 /// If `publish` is set, create the new raw measurement directory and copy only these verified bytes.
 ///
+/// Reconstructed sample medians, declared counts and metadata must agree even after an individual file changes.
+/// See
+/// [`raw_integrity_and_counts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
+///
 /// # Errors
 /// Return path, JSON, sample or I/O errors. Partial destinations are retained for diagnosis.
 pub(super) fn measurement(
@@ -160,6 +176,10 @@ pub(super) fn measurement(
 }
 
 /// Validate the entire source archive, metadata and raw index in `directory`, returning a verified capture.
+///
+/// Reconstructed sample medians, declared counts and metadata must agree even after an individual file changes.
+/// See
+/// [`raw_integrity_and_counts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
 ///
 /// # Errors
 /// Reject missing or inconsistent metadata, archive or measurement files, counts or median estimates.

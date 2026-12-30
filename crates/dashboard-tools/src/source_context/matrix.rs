@@ -19,9 +19,15 @@ const FIELDS: [&str; 13] = [
 ];
 
 /// Return whether `record` bears any job-specific fields.
+///
+/// A changed argument or feature breaks the job identity. See
+/// [`source_context::tests::matrix_contract`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/source_context/tests.rs).
 pub(super) fn job(record: &Value) -> bool { FIELDS.iter().any(|key| record.get(*key).is_some()) }
 
 /// Return the release flags from `argv` only for the exact reviewed Cargo command.
+///
+/// A changed argument or feature breaks the job identity. See
+/// [`source_context::tests::matrix_contract`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/source_context/tests.rs).
 ///
 /// # Errors
 /// Return a failure for a changed toolchain, package, target or release flag.
@@ -51,6 +57,9 @@ fn flags(argv: &Value) -> Result<&[Value], String> {
 
 /// Return whether `env` specifies the sole reviewed custom clock triplet.
 ///
+/// A changed argument or feature breaks the job identity. See
+/// [`source_context::tests::matrix_contract`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/source_context/tests.rs).
+///
 /// # Errors
 /// Reject modified, partial and extra environment variables.
 fn custom_clock(env: &Value) -> Result<bool, String> {
@@ -72,6 +81,9 @@ fn custom_clock(env: &Value) -> Result<bool, String> {
 
 /// Recover sorted effective feature names from `record` after matching `attempt`, job,
 /// executable targets, variant, environment and arguments independently.
+///
+/// A changed argument or feature breaks the job identity. See
+/// [`source_context::tests::matrix_contract`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/source_context/tests.rs).
 ///
 /// # Errors
 /// Return an error if independent fields disagree or a clock or feature is unknown.

@@ -1,4 +1,6 @@
 //! Negative controls exercise the raw record boundary without relying on a host compiler.
+use alloc::collections::BTreeMap;
+
 use serde_json::{Value, json};
 
 use super::{INPUT_CAP, KIND, PATHS, SourceContext, boot, recipe};
@@ -46,6 +48,16 @@ fn paired() -> Result<(), String> {
     raw.push(b'\n');
     let context = SourceContext::parse(&raw, &elf, Some(("build-23", br#"{"features":[]}"#)))?;
     context.validate(&elf)?;
+    let sources = PATHS
+        .into_iter()
+        .zip(context.sources.each_ref())
+        .map(|(name, item)| (name.to_owned(), item.utf8.as_bytes().to_vec()))
+        .collect();
+    let captured = SourceContext::capture(&elf, "build-23", context.build_options.utf8.as_bytes(), &sources)?;
+    check_eq!(captured.main_rs(), context.main_rs());
+    check_eq!(captured.bytes()?, raw);
+    check_eq!(captured.binding().get("attempt"), Some(&Value::from("build-23")));
+    check!(SourceContext::capture(&elf, "build-23", b"{}", &BTreeMap::new()).is_err());
     check_eq!(context.bytes()?, raw);
     check_eq!(context.dashboard_recipe(false)?, ("local", false, false));
     check!(context.dashboard_recipe(true).is_err());

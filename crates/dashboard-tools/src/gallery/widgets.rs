@@ -16,6 +16,9 @@ const CASES: usize = 48;
 /// Read the sole widget from `source` for `stem` and check its `span` and pixel `rect`.
 /// Return the orientation used to decode the full frame.
 ///
+/// A shifted TSV crop is rejected against the encoded widget configuration. See
+/// [`placement_is_bound_to_the_configuration`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/gallery/widgets.rs).
+///
 /// # Errors
 /// Reject missing or inadmissible EAVs, multiple widgets, incorrect orientation, span or crop coordinates.
 fn layout(
@@ -46,6 +49,9 @@ fn layout(
 }
 
 /// Compare `crop` with `rect` in the complete `frame`, row by row using its native stride.
+///
+/// Changing the last RGB pixel must invalidate a crop even with matching dimensions. See
+/// [`crop_must_match_native_rows`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/gallery/widgets.rs).
 ///
 /// # Errors
 /// Return an error if dimensions, bounds or any RGB values disagree.
@@ -79,6 +85,9 @@ fn compare(
 
 /// Stage the verified PNG pair for a coverage `row` from `source` in `batch`, recording the name in `seen`.
 /// Return success only after staging both full and cropped images.
+///
+/// A duplicate TSV name blocks publication before either member of a PNG pair is replaced. See
+/// [`widget_pairs_publish_together`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/gallery/tests.rs).
 ///
 /// # Errors
 /// Reject malformed rows, bad names or placements, duplicate inputs, mismatched pixels and write errors.
@@ -126,6 +135,9 @@ fn pair(
 
 /// Read the complete coverage TSV in `source` and stage its full frames and crops under `batch`.
 /// Return success once every case has been staged and logged.
+///
+/// A duplicate TSV name blocks publication before either member of a PNG pair is replaced. See
+/// [`widget_pairs_publish_together`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/gallery/tests.rs).
 ///
 /// # Errors
 /// Reject TSVs over 64 KiB, bad headers, wrong case counts, invalid pairs and staging failures.

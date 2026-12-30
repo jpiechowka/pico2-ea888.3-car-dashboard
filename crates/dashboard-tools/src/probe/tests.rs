@@ -176,3 +176,33 @@ fn journal() -> Result<(), String> {
     check!(layout::reservation(&elf, &map).is_err());
     Ok(())
 }
+
+/// Refuse an unqualified tool marker and preserve the output when the input is not an ELF.
+///
+/// # Errors
+/// Return unexpected acceptance or publication.
+#[test]
+fn rejected_utility_never_publishes() -> Result<(), String> {
+    use std::fs;
+
+    use tempfile::tempdir;
+
+    use super::{inspect, run};
+    let identity = fixture();
+    check!(inspect(&identity, (Some("ble-probe"), None)).is_err_and(|error| error.contains(".probe_tool")));
+    let dir = tempdir().checked()?;
+    let input = dir.path().join("input.elf");
+    let result = dir.path().join("result.json");
+    fs::write(&input, b"invalid").checked()?;
+    let arguments = [
+        input.into_os_string(),
+        "--elf-only".into(),
+        "--expected-tool".into(),
+        "ble-probe".into(),
+        "--result".into(),
+        result.as_os_str().to_owned(),
+    ];
+    check!(run(&arguments).is_err_and(|error| error.contains("truncated ELF")));
+    check!(!result.try_exists().checked()?);
+    Ok(())
+}

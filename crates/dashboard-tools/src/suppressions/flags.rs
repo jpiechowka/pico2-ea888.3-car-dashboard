@@ -3,6 +3,9 @@ use super::{Issue, lexer, syntax};
 
 /// Return whether `key` names a compiler, wrapper, bootstrap or Clippy configuration override.
 ///
+/// An external bootstrap override is reported by key alone.
+/// See [`suppressions::tests::ambient`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
+///
 /// # Errors
 /// Return a pattern construction failure.
 pub(super) fn override_key(key: &str) -> Result<bool, String> {
@@ -10,9 +13,15 @@ pub(super) fn override_key(key: &str) -> Result<bool, String> {
 }
 
 /// Return whether `scalar` can extend a hyphenated option name.
+///
+/// The flag controls distinguish options from text embedded in a longer name.
+/// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 fn attached(scalar: char) -> bool { scalar == '-' || scalar == '_' || scalar.is_alphanumeric() }
 
 /// Return whether `flag` between `before` and `after` denotes a prohibited override.
+///
+/// Help output must remain available while real level changes are blocked.
+/// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 ///
 /// # Errors
 /// Propagate invalid recognition patterns.
@@ -47,6 +56,9 @@ fn rejected(
 
 /// Return one finding per forbidden flag in `text`, offset to `first_line`.
 ///
+/// An encoded list can contain a forbidden flag after a valid architecture selection.
+/// See [`suppressions::tests::ambient`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
+///
 /// # Errors
 /// Return an invalid matcher or byte-boundary failure.
 pub(super) fn findings(
@@ -72,6 +84,9 @@ pub(super) fn findings(
 }
 
 /// Return findings for `key` and `value`, including encoded flags, without revealing private values.
+///
+/// Opaque response files and wrapper overrides must fail without disclosing their values.
+/// See [`suppressions::tests::ambient`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 ///
 /// # Errors
 /// Return matcher construction errors.
@@ -102,6 +117,9 @@ pub(super) fn environment(
 }
 
 /// Return lint violations in `text` after scanning generated attributes and joining shell continuations.
+///
+/// The script fixtures cover continued flags and generated attributes.
+/// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 ///
 /// # Errors
 /// Reject malformed generated Rust and failed matchers before treating scripts as clean.

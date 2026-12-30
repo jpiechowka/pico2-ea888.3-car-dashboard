@@ -29,6 +29,10 @@ const OUTPUT:&str="_RNvMNtCs_15embassy_futures4joinINtB2_9MaybeDoneNCINvMs0_NtCs
 /// Bind the two separate embassy-sync inventories in `scope` to `radio` and `traced`.
 /// Return success for a matched pair.
 ///
+/// A shared issuer cannot distinguish runner and watch families, and two names alone do not prove their
+/// fingerprints. See
+/// [`emitter_and_transport_ownership`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/transport.rs).
+///
 /// # Errors
 /// Reject mixed generic owners, incomplete or malformed code or stack entries and changed inventories.
 fn sync(
@@ -103,6 +107,9 @@ fn sync(
 /// supplied `radio` family and its `traced` status. Check `dashboard` and `core` issuers.
 /// Return success for the expected issuer set.
 ///
+/// Missing transport markers, task owners or executor issuers must each prevent acceptance. See
+/// [`emitter_and_transport_ownership`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/transport.rs).
+///
 /// # Errors
 /// Reject mixed or absent bodies, changed bytes or frames and unknown sync families.
 fn split(
@@ -162,6 +169,9 @@ fn split(
 /// `dashboard` and `core` with the supplied `radio` logging family when present.
 /// Return success for reviewed combinations.
 ///
+/// Missing transport markers, task owners or executor issuers must each prevent acceptance. See
+/// [`emitter_and_transport_ownership`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/transport.rs).
+///
 /// # Errors
 /// Reject missing, duplicate or unreviewed suffixes and mismatched frames.
 fn archived(
@@ -206,6 +216,9 @@ fn archived(
 
 /// Check `scope` radio crate issuers and RX sizes for `layout`. Bind `pico`, `core` and
 /// optional const-oid `owners` to the required formatter `emitters`.
+///
+/// Missing transport markers, task owners or executor issuers must each prevent acceptance. See
+/// [`emitter_and_transport_ownership`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/transport.rs).
 ///
 /// Return success for matching linked issuers and emitter shapes.
 ///
@@ -262,6 +275,9 @@ fn radio_emitters<'image>(
 /// Bind all primitive `owners` in `scope` to `snapshot`, any `batch` and the selected
 /// `backend`, `radio` logging family and frame telemetry switch `traced`.
 /// Return success when all selected authorities agree.
+///
+/// Moving the last formatter to another crate invalidates an otherwise complete local emitter set. See
+/// [`emitter_and_transport_ownership`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/transport.rs).
 ///
 /// # Errors
 /// Reject changed emitters, foreign identities, missing or ambiguous bodies and sizes.
@@ -327,4 +343,134 @@ pub(super) fn paired<'image>(
             .function(&format!("_RNvXs1g_Nt{core}3fmtR{tag}NtB6_5Debug3fmt{emitter}"))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    //! Distinguish missing, incomplete and foreign transport evidence.
+    use super::{BTreeMap, Radio, Scope, archived, owner, paired, radio_emitters, split, sync};
+    use crate::checks::{Checked as _, check};
+    use crate::image::Elf;
+    use crate::image::elf::Symbol;
+
+    /// Add a local `name` at `address` with exact `code` and `frame` byte lengths to `elf` and `sizes`.
+    /// Return success after both records are present.
+    ///
+    /// # Errors
+    /// Reject duplicate synthetic addresses.
+    fn measured(
+        elf: &mut Elf,
+        sizes: &mut BTreeMap<u32, u32>,
+        name: &str,
+        address: u32,
+        code: u32,
+        frame: u32,
+    ) -> Result<(), String> {
+        check!(sizes.insert(address, frame).is_none());
+        elf.symbols.push(Symbol {
+            name: name.to_owned(),
+            value: address | 1,
+            size: code,
+            index: 0,
+            info: 2,
+        });
+        Ok(())
+    }
+
+    /// Check a complete local emitter set and reject foreign names, mixed ownership and missing transport evidence.
+    ///
+    /// # Errors
+    /// Return missing expected boundaries or an accepted incomplete owner family.
+    #[test]
+    fn emitter_and_transport_ownership() -> Result<(), String> {
+        let mut elf = Elf {
+            data: vec![],
+            segments: vec![],
+            sections: vec![],
+            symbols: vec![],
+        };
+        let mut sizes = BTreeMap::new();
+        let pico = "CsP_5pico2";
+        let config = "CsD_16dashboard_config";
+        let dashboard = "CsC_14dashboard_core";
+        let core = "CsR_4core";
+        let snapshot = owner::Snapshot {
+            module: "11acquisition",
+            pico: Some(pico),
+            config,
+            dashboard,
+        };
+        measured(
+            &mut elf,
+            &mut sizes,
+            &format!("_RNvNtNt{pico}{}", owner::PUBLISH),
+            0x1000_1000,
+            130,
+            4192,
+        )?;
+        measured(
+            &mut elf,
+            &mut sizes,
+            &format!("_RNvMs2_Nt{config}8validateNtB5_15ValidatedConfig12validate_ref"),
+            0x1000_2000,
+            10_770,
+            280,
+        )?;
+        measured(
+            &mut elf,
+            &mut sizes,
+            &format!("_RNvNtNt{core}3str8converts9from_utf8"),
+            0x1000_5000,
+            550,
+            32,
+        )?;
+        for (address, (tag, emitter)) in (0x1000_6000_u32..)
+            .step_by(512)
+            .zip("bhtu".chars().zip([pico, pico, pico, dashboard]))
+        {
+            measured(
+                &mut elf,
+                &mut sizes,
+                &format!("_RNvXs1g_Nt{core}3fmtR{tag}NtB6_5Debug3fmt{emitter}"),
+                address,
+                8,
+                4,
+            )?;
+        }
+        let scope = Scope::new(&elf, &sizes)?;
+        paired(&scope, &snapshot, "local", "pppc", None, None, true)?;
+        check!(paired(&scope, &snapshot, "local", "pppd", None, None, true).is_err());
+        check!(
+            paired(&scope, &snapshot, "ble-obd", "pppc", None, None, true)
+                .is_err_and(|error| error.contains("missing radio logging"))
+        );
+        check!(
+            archived(&scope, None, pico, dashboard, core)
+                .is_err_and(|error| error.contains("missing dashboard transport markers"))
+        );
+        check!(
+            archived(&scope, Some(Radio::Filtered), pico, dashboard, core)
+                .is_err_and(|error| error.contains("missing BLE owner"))
+        );
+        check!(
+            split(&scope, Some(Radio::OwnerDebug), true, dashboard, core)
+                .is_err_and(|error| error.contains("missing split radio owner"))
+        );
+        check!(
+            radio_emitters(&scope, Radio::Filtered, pico, core, "prpp", &mut BTreeMap::new())
+                .is_err_and(|error| error.contains("16embassy_executor"))
+        );
+        measured(&mut elf, &mut sizes, "CsOne_12embassy_sync8RxRunner", 0x1000_8000, 4, 8)?;
+        measured(&mut elf, &mut sizes, "CsOne_12embassy_sync5Watch", 0x1000_8010, 4, 8)?;
+        check!(
+            sync(&Scope::new(&elf, &sizes)?, Radio::OwnerDebug, true)
+                .is_err_and(|error| error.contains("ambiguous radio"))
+        );
+        elf.symbols.last_mut().checked()?.name = "CsTwo_12embassy_sync5Watch".into();
+        check!(
+            sync(&Scope::new(&elf, &sizes)?, Radio::OwnerDebug, true)
+                .is_err_and(|error| error.contains("unreviewed radio sync identities"))
+        );
+        Ok(())
+    }
 }

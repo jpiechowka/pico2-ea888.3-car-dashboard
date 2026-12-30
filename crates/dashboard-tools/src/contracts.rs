@@ -31,6 +31,9 @@ const SHORT_LIMIT: usize = 64 * 1024;
 ///
 /// Return both streams and status. Expected compiler failures are evaluated by each caller.
 ///
+/// An unavailable working directory fails supervision before a compiler can run. See
+/// [`contracts::tests::unavailable_contract_inputs`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/tests.rs).
+///
 /// # Errors
 /// Return cancellation, timeout, excess output and process ownership errors.
 /// The runner owns cleanup, and unsanitized compiler output stays private.
@@ -58,6 +61,9 @@ fn execute(
 
 /// Require a successful `result` from `stage` and return the captured bytes.
 ///
+/// Compiler version queries return stdout before the map check starts. See
+/// [`contracts::linker::tests::bank_limits`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/linker.rs).
+///
 /// # Errors
 /// Return the exit status and bounded channel counts on failure.
 fn success(
@@ -79,6 +85,9 @@ fn success(
 ///
 /// Return decoded source text.
 ///
+/// A changed clock adapter is detected in the temporary firmware copy. See
+/// [`contracts::clocks::tests::clock_consumers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/clocks.rs).
+///
 /// # Errors
 /// Reject inaccessible, oversized or non-UTF-8 sources.
 fn text(path: &Path) -> Result<String, String> {
@@ -91,6 +100,9 @@ fn text(path: &Path) -> Result<String, String> {
 ///
 /// Return success when the chosen contract holds.
 ///
+/// Invalid target names and surplus options fail before resolving a checkout. See
+/// [`contracts::tests::unavailable_contract_inputs`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/tests.rs).
+///
 /// # Errors
 /// Reject malformed arguments, checkout or compiler failures, missed negative controls
 /// and incomplete evidence. UART writes its result file after all cases have run.
@@ -100,8 +112,7 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), String> {
     }
     let mut words = args.iter();
     let action = words.next().and_then(|value| value.to_str()).ok_or(USAGE)?;
-    let root = files::repo(&env::current_dir().map_err(|error| format!("working directory: {error}"))?)?;
-    let firmware = root.join("firmware");
+    let checkout = || files::repo(&env::current_dir().map_err(|error| format!("working directory: {error}"))?);
     if action == "probe-security" {
         let flag = words.next().ok_or(USAGE)?;
         let target = words.next().and_then(|value| value.to_str()).ok_or(USAGE)?;
@@ -119,16 +130,16 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), String> {
             "probe-security",
             format_args!("checking the no-pairing feature guard"),
         )?;
-        return cargo::probe(&root, target);
+        return cargo::probe(&checkout()?, target);
     }
     if words.next().is_some() {
         return Err(USAGE.into());
     }
     match action {
-        "clock-aliases" | "profiles" => clocks::check(&root, action == "profiles"),
-        "uart" => uart::check(&firmware),
-        "logging" => logging::check(&root),
-        "linker" => linker::check(&root),
+        "clock-aliases" | "profiles" => clocks::check(&checkout()?, action == "profiles"),
+        "uart" => uart::check(&checkout()?.join("firmware")),
+        "logging" => logging::check(&checkout()?),
+        "linker" => linker::check(&checkout()?),
         _ => Err(USAGE.into()),
     }
 }

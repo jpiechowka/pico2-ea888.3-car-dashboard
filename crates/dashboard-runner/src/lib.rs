@@ -65,12 +65,14 @@ static CANCELLED: AtomicBool = AtomicBool::new(false);
 /// # Examples
 ///
 /// ```
+/// use core::ptr;
+///
 /// use dashboard_runner::cancellation;
 ///
 /// let first = cancellation();
 /// let second = cancellation();
 /// assert!(
-///     matches!((first, second), (Ok(left), Ok(right)) if core::ptr::eq(left, right)),
+///     matches!((first, second), (Ok(left), Ok(right)) if ptr::eq(left, right)),
 ///     "repeated subscriptions share a flag"
 /// );
 /// ```

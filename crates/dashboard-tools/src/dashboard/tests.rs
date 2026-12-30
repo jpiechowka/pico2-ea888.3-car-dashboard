@@ -1,4 +1,5 @@
 //! Capture selection, publication, drift and typed Cargo output regressions.
+use alloc::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
 use std::path::Path;
@@ -7,9 +8,11 @@ use dashboard_config_tools::{build_options, clocks};
 use serde_json::{Value, json};
 use tempfile::tempdir;
 
-use super::{ARM, Project, cargo, clean, external, inputs, snapshot};
+use super::{ARM, Attempt, Project, cargo, clean, external, inputs, snapshot};
 use crate::checks::{Checked as _, check, check_eq};
-use crate::{build_tools, sha};
+use crate::image::Elf;
+use crate::source_context::{PATHS, SourceContext};
+use crate::{build_tools, practical, sha};
 
 /// Return a mismatch on a bad default, selector or duplicate argument.
 ///
@@ -134,6 +137,14 @@ fn migration() -> Result<(), String> {
     let mut request = inputs::parse(&["a", "--dashboard-config", "old.eav"].map(OsString::from))?;
     let migrated = Project::read(firmware, &request)?;
     let members = migrated.members();
+    let startup = migrated.startup();
+    check_eq!(
+        startup.pointer("/startup_profile.bin/bytes").and_then(Value::as_u64),
+        Some(16)
+    );
+    let env = migrated.variables(firmware)?;
+    check!(!env.contains_key("DASHBOARD_STARTUP_ASSET"));
+    check!(env.contains_key("DASHBOARD_CONFIG"));
     check_eq!(members.get("selected.eav").checked()?.as_slice(), legacy.as_slice());
     check!(migrated.eav != legacy.as_slice());
     check_eq!(members.get("normalized.eav"), Some(&migrated.eav));
@@ -281,4 +292,79 @@ fn snapshot_boundaries() -> Result<(), String> {
     check!(build_tools::reserve(dir.path(), "reserved", "bench-captures").is_err());
     check!(build_tools::reserve(dir.path(), "escape", "../").is_err());
     dir.close().checked()
+}
+
+/// Keep the child's private byte evidence on a real nonzero exit.
+///
+/// # Errors
+/// Return any unexpected success, malformed retained diagnostic or success receipt.
+#[test]
+fn compiler_failure() -> Result<(), String> {
+    let temp = tempdir().checked()?;
+    let root = temp.path();
+    let args = ["rustc", "--definitely-not-a-valid-option"].map(str::to_owned);
+    let status = cargo::execute(root, &args, &BTreeMap::new(), root);
+    check!(status.err().is_some_and(|error| error.contains("Cargo failed")));
+    check!(root.join("cargo-messages.jsonl").is_file());
+    check!(!fs::read(root.join("cargo-stderr.log")).checked()?.is_empty());
+    check!(!root.join("manifest.json").exists());
+    temp.close().checked()
+}
+
+/// Return any admission of a partial local attempt, stale source tree or invalid child evidence.
+///
+/// # Errors
+/// Return an unexpected selection, launch, digest or cleanup result.
+#[test]
+fn worktree_guard() -> Result<(), String> {
+    let temp = tempdir().checked()?;
+    let root = external(temp.path())?;
+    let mut request = inputs::parse(&["local"].map(OsString::from))?;
+    request.config = None;
+    let project = Project::read(&root, &request)?;
+    let mut attempt = Attempt {
+        root: root.clone(),
+        firmware: root.clone(),
+        out: root.clone(),
+        request,
+        project,
+        recipe: Vec::new(),
+        sources: BTreeMap::new(),
+        compiler: (String::new(), String::new()),
+        settings: Value::Null,
+    };
+    check!(super::configuration(&root).is_err());
+    check!(attempt.stable(&BTreeMap::new()).is_err());
+    check!(attempt.variables()?.contains_key("RUSTC"));
+    let elf = Elf {
+        data: vec![0],
+        sections: Vec::new(),
+        segments: Vec::new(),
+        symbols: Vec::new(),
+    };
+    check!(attempt.replay(&elf, b"{}", b"{}").is_err());
+    check!(
+        practical::check(
+            &elf,
+            &SourceContext::capture(&elf, "local", b"{}", &boot_sources())?,
+            None
+        )
+        .is_err()
+    );
+    attempt.request.native = true;
+    check!(super::build(attempt).is_err());
+    check!(!root.join("manifest.json").exists());
+    temp.close().checked()
+}
+
+/// Return the exact checkout boot modules keyed by the schema filenames.
+fn boot_sources() -> BTreeMap<String, Vec<u8>> {
+    PATHS
+        .into_iter()
+        .zip([
+            include_bytes!("../../../../firmware/pico2/src/main.rs").to_vec(),
+            include_bytes!("../../../../firmware/pico2/src/view_config.rs").to_vec(),
+        ])
+        .map(|(name, bytes)| (name.to_owned(), bytes))
+        .collect()
 }

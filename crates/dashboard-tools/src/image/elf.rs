@@ -92,11 +92,17 @@ impl Elf {
     /// Read and parse one bounded ELF at `path`.
     /// Return an owned snapshot with decoded headers and symbols.
     ///
+    /// The SRAM helpers must have one matching flash copy and complete file backing. See
+    /// [`reviewed_lockout_tuples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests/lockout.rs).
+    ///
     /// # Errors
     /// Propagate file errors and malformed input.
     pub(crate) fn read(path: &Path) -> Result<Self, String> { Self::parse(bounded(path, ELF_LIMIT, "ELF")?) }
 
     /// Take ownership of `data` and return a validated ARM snapshot.
+    ///
+    /// Truncated tables, impossible segment sizes and unterminated strings must reject the input. See
+    /// [`elf_header_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests.rs).
     ///
     /// # Errors
     /// Reject malformed
@@ -129,6 +135,9 @@ impl Elf {
     /// Resolve exactly one section by `name`.
     /// Return the matching section including its raw table index.
     ///
+    /// The SRAM helpers must have one matching flash copy and complete file backing. See
+    /// [`reviewed_lockout_tuples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests/lockout.rs).
+    ///
     /// # Errors
     /// Reject missing or duplicate rows.
     pub(crate) fn section(
@@ -142,6 +151,9 @@ impl Elf {
     /// Resolve exactly one symbol by `name`, including non-functions and declarations.
     /// Return the matching symbol with the original Thumb bit intact.
     ///
+    /// Repeated local mapping names cannot mask an ambiguous executable function. See
+    /// [`elf_symbol_collisions_and_mapping_symbols`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests.rs).
+    ///
     /// # Errors
     /// Missing and ambiguous names both fail.
     pub(crate) fn symbol(
@@ -154,6 +166,9 @@ impl Elf {
 
     /// Iterate over sized function definitions in ELF order, retaining the raw Thumb bit.
     /// Return an iterator that preserves the ELF row order.
+    ///
+    /// Repeated local mapping names cannot mask an ambiguous executable function. See
+    /// [`elf_symbol_collisions_and_mapping_symbols`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests.rs).
     pub(crate) fn functions(&self) -> impl Iterator<Item = &Symbol> {
         self.symbols
             .iter()
@@ -162,6 +177,9 @@ impl Elf {
 
     /// Resolve exactly one sized function by `name`.
     /// Return the unique nonempty function definition.
+    ///
+    /// Repeated local mapping names cannot mask an ambiguous executable function. See
+    /// [`elf_symbol_collisions_and_mapping_symbols`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests.rs).
     ///
     /// # Errors
     /// Reject absent or ambiguous functions without exposing the input name.
@@ -175,6 +193,9 @@ impl Elf {
 
     /// Borrow the entire section named `name`.
     /// Return a slice with the exact file-backed extent.
+    ///
+    /// The SRAM helpers must have one matching flash copy and complete file backing. See
+    /// [`reviewed_lockout_tuples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests/lockout.rs).
     ///
     /// # Errors
     /// Reject absent, duplicate or unbacked bytes.
@@ -191,6 +212,9 @@ impl Elf {
 
     /// Borrow the sized function named `name`, clearing the Thumb bit only for byte access.
     /// Return bytes from the defining section only.
+    ///
+    /// The SRAM helpers must have one matching flash copy and complete file backing. See
+    /// [`reviewed_lockout_tuples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests/lockout.rs).
     ///
     /// # Errors
     /// Reject missing definitions and extents outside their owning file-backed sections.
@@ -211,6 +235,9 @@ impl Elf {
     }
 
     /// Return the physical byte address of the first `size` bytes of `section`.
+    ///
+    /// The SRAM helpers must have one matching flash copy and complete file backing. See
+    /// [`reviewed_lockout_tuples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests/lockout.rs).
     ///
     /// # Errors
     /// Require one complete initialized LOAD, matching both virtual and file offsets.
@@ -245,6 +272,9 @@ impl Elf {
 /// Decode one little-endian halfword at byte `offset` in `data`.
 /// Return the complete 16-bit value.
 ///
+/// Truncated tables, impossible segment sizes and unterminated strings must reject the input. See
+/// [`elf_header_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests.rs).
+///
 /// # Errors
 /// Reject truncated halfwords.
 fn half(
@@ -260,6 +290,9 @@ fn half(
 
 /// Read the ASCII name at byte `offset` in `strings`.
 /// Return an owned name excluding the terminator.
+///
+/// Truncated tables, impossible segment sizes and unterminated strings must reject the input. See
+/// [`elf_header_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests.rs).
 ///
 /// # Errors
 /// Reject invalid offsets, non-ASCII names or a missing terminator within 4097 bytes.
@@ -283,6 +316,9 @@ fn read_name(
 
 /// Return the complete string table bytes of `section` in `data`.
 ///
+/// Truncated tables, impossible segment sizes and unterminated strings must reject the input. See
+/// [`elf_header_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests.rs).
+///
 /// # Errors
 /// Reject another section type or a truncated table.
 fn strings<'image>(
@@ -297,6 +333,9 @@ fn strings<'image>(
 
 /// Read all section headers from ELF `data`.
 /// Return headers in original index order, including the null section.
+///
+/// Truncated tables, impossible segment sizes and unterminated strings must reject the input. See
+/// [`elf_header_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests.rs).
 ///
 /// # Errors
 /// Reject invalid table geometry, names or file-backed extents.
@@ -337,6 +376,9 @@ fn read_sections(data: &[u8]) -> Result<Vec<Section>, String> {
 
 /// Read and validate all static symbol tables in `data` using indexed `sections`.
 /// Return raw symbols in table order, retaining distinct local mapping entries.
+///
+/// Repeated local mapping names cannot mask an ambiguous executable function. See
+/// [`elf_symbol_collisions_and_mapping_symbols`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests.rs).
 ///
 /// # Errors
 /// Reject bad string tables, oversized or malformed rows and ambiguous function names.
@@ -398,6 +440,9 @@ impl Segment {
     /// Check file bounds in `data` and validate LOAD geometry.
     /// Return success if every referenced extent is representable and present.
     ///
+    /// Truncated tables, impossible segment sizes and unterminated strings must reject the input. See
+    /// [`elf_header_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests.rs).
+    ///
     /// # Errors
     /// Reject truncation, 32-bit address overflow, excessive file size, invalid
     /// alignment and file-to-virtual incongruence.
@@ -430,6 +475,9 @@ impl Segment {
 
 /// Read all program headers from ELF `data`.
 /// Return the validated segments in table order.
+///
+/// Truncated tables, impossible segment sizes and unterminated strings must reject the input. See
+/// [`elf_header_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests.rs).
 ///
 /// # Errors
 /// Reject malformed tables and load mappings.

@@ -22,7 +22,7 @@ No shortcuts. No cheating. No silent compromises. No relaxing the rules to make 
 
 Fix the code.
 
-Run `python host/scripts/verify_rust.py --quick` at the repository root for pushes and pull requests. The full `python host/scripts/verify_rust.py` is mandatory for release verification. Published GitHub releases and manual dispatch run it in parallel shards. Keep the duplicate-version lint out of every invocation. Review dependency currency separately. See [policy and scope](LINT_POLICY.md).
+Run `cargo run --locked -p dashboard-tools -- verify --quick` at the repository root for pushes and pull requests. The full `cargo run --locked -p dashboard-tools -- verify` is mandatory for release verification. Published GitHub releases and manual dispatch run it in parallel shards. Keep the duplicate-version lint out of every invocation. Review dependency currency separately. See [policy and scope](LINT_POLICY.md).
 
 ## Start, track and deliver work
 
@@ -117,7 +117,7 @@ Keep the existing `pico2` package, path and command identifiers compatible. Use 
   Keep shell entry points thin. Do not add a Python dependency, a Python
   wrapper around Rust, or embedded Python in another file. Keep retained
   experimental research isolated from normal build, flash and validation
-  paths. Maintain existing Python checks until all their consumers migrate.
+  paths. Keep the retained research and vendor generator typed and verified.
   Preserve upstream files and historical evidence. Ask the owner before
   making a new exception.
 - Application code is Rust; generated Wasm browser glue is allowed. Do not add a
@@ -181,7 +181,8 @@ use `cargo build` for compilation without device operations.
 
 - All tracked Python, including tests, vendored generators and deferred research,
   uses hash-locked Ruff formatting/linting and strict Mypy. Run
-  `host/scripts/check_python.py` with `lint`, `format` and `mypy`; its Git-based
+  `cargo run --locked -p dashboard-tools -- check-python` with `lint`, `format`
+  and `mypy`. Its Git-based
   inventory prevents newly added scripts from bypassing checks. Preserve precise
   types and regression coverage. Typed instruction research remains unfinished
   proof work, separate from practical image admission.
@@ -189,7 +190,8 @@ use `cargo build` for compilation without device operations.
   for gallery, telemetry, benchmarks, builds and artifact checks. Reuse
   `dashboard-runner` in host Rust. Preserve installation receipts and the Windows
   bootstrap process tree. Studio and practical admission require no Python.
-- Until the Python consumers migrate, use `host/scripts/owned_process.py` for bounded Python execution. Keep
+- Only the [experimental proof](firmware/research/README.md) retains the Python
+  supervisor in `firmware/research/owned_process.py`. Keep
   process-tree ownership, output limits, diagnostic tails and cancellation cleanup
   coherent across wrappers. Bind supervisor source into benchmark identity.
 - Linux support is optional at this stage: maintain browser editing, portable

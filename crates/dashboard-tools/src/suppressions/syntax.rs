@@ -5,9 +5,15 @@ use super::lexer::Token;
 use super::{EXPECT_ERROR, Issue, flags, lex, markdown};
 
 /// Return true when `word` is a lint level that can weaken the build.
+///
+/// Inactive attributes remain visible to the lint-level check.
+/// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 fn forbidden(word: &str) -> bool { matches!(word, "allow" | "warn" | "expect") }
 
 /// Return a bounded slice of `words` starting at `offset`, empty past the end.
+///
+/// The mutation cases include shortened and malformed attribute bodies.
+/// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 fn tail<'source>(
     words: &'source [&'source str],
     offset: usize,
@@ -16,6 +22,9 @@ fn tail<'source>(
 }
 
 /// Return true for a Clippy-specific predicate in `words` at `index`, including the original literal in `token`.
+///
+/// Clippy-only conditions must fail even inside an inactive branch.
+/// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 fn predicate(
     words: &[&str],
     index: usize,
@@ -36,6 +45,9 @@ struct Forwarded<'input> {
 
 impl<'input> Forwarded<'input> {
     /// Return all eligible macro metavariables in `words`.
+    ///
+    /// The macro cases distinguish forwarding a complete attribute from inventing a name.
+    /// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
     fn collect(words: &[&'input str]) -> Self {
         let mut meta = BTreeSet::new();
         let mut tokens = BTreeSet::new();
@@ -53,6 +65,9 @@ impl<'input> Forwarded<'input> {
     }
 
     /// Return whether the exact `body` forms a known whole attribute forwarding construct.
+    ///
+    /// A computed attribute cannot acquire permission from unrelated macro tokens.
+    /// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
     fn permits(
         &self,
         body: &[&str],
@@ -65,6 +80,9 @@ impl<'input> Forwarded<'input> {
 }
 
 /// Return the violation for `token` at `index` in attribute `body` under the known `forwarded` meta patterns.
+///
+/// Each mutation requires the expected violation at the original line.
+/// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 fn reason(
     body: &[&str],
     index: usize,
@@ -97,6 +115,9 @@ fn reason(
 }
 
 /// Return any Clippy-specific `tokens` in a cfg macro at `start`, using `words` with masked string data.
+///
+/// A Clippy-specific conditional expression cannot bypass source review.
+/// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 fn cfg_expression(
     tokens: &[Token],
     words: &[&str],
@@ -121,6 +142,9 @@ fn cfg_expression(
 }
 
 /// Return all level changes and exclusions in `tokens`, including attributes inside inactive macro bodies.
+///
+/// Inactive, generated and nested meta items all reach the attribute scanner.
+/// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 ///
 /// # Errors
 /// Return an unterminated attribute or internal position mismatch.
@@ -189,6 +213,9 @@ pub(super) fn attributes(tokens: &[Token]) -> Result<Vec<Issue>, String> {
 }
 
 /// Return the number of tokens consumed and the folded literal for a static concat macro in `tokens`.
+///
+/// Concatenated source fragments must not hide an emitted attribute.
+/// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 fn concat(tokens: &[Token]) -> Option<(usize, Token)> {
     let head = tokens.first()?;
     if head.kind != "ident" || head.text != "concat" || tokens.get(1)?.text != "!" || tokens.get(2)?.text != "(" {
@@ -218,6 +245,9 @@ fn concat(tokens: &[Token]) -> Option<(usize, Token)> {
 }
 
 /// Return the token count and source-mapped document for a literal doc attribute in `tokens`.
+///
+/// An explicit documentation attribute receives the same checks as a comment.
+/// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 fn doc(tokens: &[Token]) -> Option<(usize, Token)> {
     if tokens.first()?.word() != "#" {
         return None;
@@ -245,6 +275,9 @@ fn doc(tokens: &[Token]) -> Option<(usize, Token)> {
 
 /// Return the sequence after applying `group` to each prefix of `tokens`, retaining unmatched tokens exactly.
 ///
+/// Split generated literals are rejoined before inspecting their contents.
+/// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
+///
 /// # Errors
 /// Reject an invalid grouping length.
 fn fold(
@@ -268,6 +301,9 @@ fn fold(
 
 /// Return violations in literal `text` at `line`, marking generated diagnostics without recursively expanding data.
 ///
+/// An emitted lint attribute remains a violation inside a generator string.
+/// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
+///
 /// # Errors
 /// Reject malformed generated Rust.
 pub(super) fn template(
@@ -287,6 +323,9 @@ pub(super) fn template(
 }
 
 /// Return the violations in `source`, with `generator` checking every text template and `nested` restricting recursion.
+///
+/// The Rust fixtures cover direct attributes, nested documentation and generator inputs.
+/// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 ///
 /// # Errors
 /// Reject malformed Rust, generator literals and documentation fences.

@@ -11,7 +11,7 @@ diagnostics. These are engineering decisions. No claim of a Clippy false
 positive is implied. Keep each attribute on the narrowest applicable expression
 or item with an adjacent `CLIPPY-LOCAL` ID, explanation and specific reason.
 Review a changed owner in context before updating its SHA-256. Do not blanket
-a crate, generated tree, lint group or build with an exemption. The [guard](host/scripts/rust_suppressions.py)
+a crate, generated tree, lint group or build with an exemption. The [guard](crates/dashboard-tools/src/suppressions.rs)
 matches each [registered site](#registered-sites) once against the pinned
 inventory and full LF-normalized source. Rust's [unfulfilled expectations](https://doc.rust-lang.org/reference/attributes/diagnostics.html#the-expect-attribute)
 remain errors when Clippy runs the applicable configuration. Delete the
@@ -19,10 +19,15 @@ attribute and row as soon as the trigger goes away.
 
 ## Push checks and release verification
 
-- For development use `python host/scripts/verify_rust.py --quick`. It checks
+- For development use `cargo run --locked -p dashboard-tools -- verify --quick`. It checks
   policy continuity, inventory, sources, negative controls, ABI, five format
   checks and shared Clippy. [CI](.github/workflows/ci.yml) runs the other
   native, browser, firmware, driver, Python and image checks in parallel.
+- CI builds the [verifier](crates/dashboard-tools/src/policy/verify.rs) in a
+  separate checkout of the preceding trusted revision. A change to a protected
+  input requires independent review. The command records a failure if the
+  approval inputs differ. See [verification](docs/validation/host-tools.md#verification)
+  for local scope, evidence and prerequisites.
 - A published release or manual dispatch runs the same independent jobs and
   the full verification plan. `--preflight` checks the shared prerequisites
   first. Then 128 Windows jobs partition the plan, preserving native execution
@@ -35,7 +40,7 @@ attribute and row as soon as the trigger goes away.
 
 ## Frozen scope
 
-Use `python host/scripts/verify_rust.py` from the repository root.
+Use `cargo run --locked -p dashboard-tools -- verify` from the repository root.
 A partial replay, a plan and a compiler-only check cannot establish acceptance.
 See [the machine-readable inventory](docs/validation/rust-lint-inventory.json)
 for the rule names, groups, defaults, gates, selected levels, conflicts and
@@ -105,7 +110,7 @@ The five graphs use Edition 2024. The retained upstream graphs also use
 
 ### Coverage and verification
 
-`python host/scripts/rust_matrix.py plan` writes an exact command per
+`cargo run --locked -p dashboard-tools -- matrix plan` writes an exact command per
 workspace, target, profile and feature set. Inspect `plan.json` before using
 `--only` or `--shard I/N` to reproduce a failure. A partial selection always
 remains partial. Use isolated output for same-named targets and inspect

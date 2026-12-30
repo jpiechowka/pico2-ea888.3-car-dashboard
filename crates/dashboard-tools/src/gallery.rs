@@ -27,6 +27,9 @@ const USAGE: &str = "usage: dashboard-tools gallery startup|probe|widgets SOURCE
 /// Run one gallery conversion from `args` (kind, PPM input directory, destination directory).
 /// Return success after all verified files and the completion event are published.
 ///
+/// A complete export publishes every theme in both orientations and the checked manifest. See
+/// [`complete_startup_export`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/gallery/tests.rs).
+///
 /// # Errors
 /// Reject malformed arguments, missing or inconsistent fixtures, codec failures and I/O errors.
 /// A failed final rename may leave earlier verified files replaced. The startup manifest goes last.
@@ -86,6 +89,9 @@ struct Batch {
 impl Batch {
     /// Stage `bytes` at a checked relative `name`, returning success after an exact reread.
     ///
+    /// A directory occupying a later output path must leave an earlier manifest unchanged. See
+    /// [`missing_coverage_or_bad_destination_preserves_prior_results`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/gallery/tests.rs).
+    ///
     /// # Errors
     /// Reject duplicate paths, failed writes or a readback mismatch before publication.
     fn stage(
@@ -111,6 +117,9 @@ impl Batch {
 
     /// Replace each verified file under `destination` after inspecting all target paths.
     /// Return success after replacing every target and closing the staging directory.
+    ///
+    /// A directory occupying a later output path must leave an earlier manifest unchanged. See
+    /// [`missing_coverage_or_bad_destination_preserves_prior_results`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/gallery/tests.rs).
     ///
     /// # Errors
     /// Reject linked subdirectories, non-file targets and I/O failures. Directory creation can precede
@@ -163,6 +172,9 @@ impl Image {
     /// Read a host PPM at `path` with expected `width` and `height` in pixels.
     /// Return the exact RGB pixels in row-major order.
     ///
+    /// A mismatched P6 size cannot be interpreted as the expected RGB frame. See
+    /// [`p6_requires_exact_rgb_and_dimensions`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/gallery/tests.rs).
+    ///
     /// # Errors
     /// Reject a non-file, wrong header, empty geometry, overflow, truncated pixels or trailing bytes.
     fn read(
@@ -191,6 +203,9 @@ impl Image {
 
     /// Read the `stem` PPM under `directory`, returning its complete native `geometry`.
     ///
+    /// A renamed BLE scene must use its recorded source pixels without publishing unrelated captures. See
+    /// [`probe_aliases_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/gallery/tests.rs).
+    ///
     /// # Errors
     /// Return PPM read or validation errors with the fixture name.
     fn full(
@@ -207,6 +222,9 @@ impl Image {
     }
 
     /// Return the encoded PNG after checking dimensions, RGB depth and every decoded pixel.
+    ///
+    /// A renamed BLE scene must use its recorded source pixels without publishing unrelated captures. See
+    /// [`probe_aliases_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/gallery/tests.rs).
     ///
     /// # Errors
     /// Propagate header, pixel, trailer and decode errors or any mismatch with the source frame.
@@ -249,6 +267,9 @@ impl Image {
 /// Check a single lowercase ASCII `stem` before using it as a generated filename or log field.
 /// Return success for one safe path component.
 ///
+/// A reserved device name or path separator cannot become an output stem. See
+/// [`missing_coverage_or_bad_destination_preserves_prior_results`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/gallery/tests.rs).
+///
 /// # Errors
 /// Reject empty, long, noncanonical and reserved device names, separators and control characters.
 fn check_stem(stem: &str) -> Result<(), String> {
@@ -269,6 +290,9 @@ fn check_stem(stem: &str) -> Result<(), String> {
 }
 
 /// Return sorted fixture names from `directory` after removing the exact `suffix`.
+///
+/// A renamed BLE scene must use its recorded source pixels without publishing unrelated captures. See
+/// [`probe_aliases_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/gallery/tests.rs).
 ///
 /// # Errors
 /// Reject unreadable directories, malformed names, an empty selection or more than `limit` fixtures.
@@ -297,6 +321,9 @@ fn names(
 }
 
 /// Convert each curated PNG name in `published` from its `source` PPM into the unpublished `batch`.
+///
+/// A renamed BLE scene must use its recorded source pixels without publishing unrelated captures. See
+/// [`probe_aliases_and_selection`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/gallery/tests.rs).
 ///
 /// # Errors
 /// Return inventory, input, codec or staging errors. Previously staged images remain private.

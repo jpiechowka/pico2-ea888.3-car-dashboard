@@ -46,9 +46,15 @@ struct Request<'args> {
 }
 
 /// Return true for a portable attempt `name`, rejecting path traversal and Windows device names.
+///
+/// The boundary test admits 64 characters and rejects reserved Windows names.
+/// See [`probe::build::tests::cli`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/build/tests.rs).
 fn valid_name(name: &str) -> bool { name.len() <= 64 && bench::simple(name).is_ok() }
 
 /// Return a complete validated build request parsed from `args` before creating any files.
+///
+/// A nonstock clock selection requires explicit Expert consent.
+/// See [`probe::build::tests::cli`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/build/tests.rs).
 ///
 /// # Errors
 /// Reject malformed names, unknown or duplicate options, unrecognized profiles and implicit overclocks.
@@ -84,6 +90,9 @@ fn parse(args: &[OsString]) -> Result<Request<'_>, String> {
 }
 
 /// Return Cargo arguments for `request` with explicit target, binary, utility features and binary-only flags.
+///
+/// The complete argument sequence is checked for all six binary and profile combinations.
+/// See [`probe::build::tests::command`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/build/tests.rs).
 fn build_command(request: Request<'_>) -> Vec<String> {
     let mut words = [
         "cargo",
@@ -116,6 +125,9 @@ fn build_command(request: Request<'_>) -> Vec<String> {
 
 /// Return the unique attempt directory under `firmware` for `name`.
 ///
+/// A duplicate attempt fails without replacing the existing directory.
+/// See [`probe::build::tests::exclusive_attempt`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/build/tests.rs).
+///
 /// # Errors
 /// Reject nonportable or reused directory names and unsafe output parents.
 fn reserve(
@@ -129,6 +141,9 @@ fn reserve(
 }
 
 /// Move `stage` into an unused `retained` path only after resolving both parents under `scratch`.
+///
+/// A second staged tree cannot replace a retained build.
+/// See [`probe::build::tests::short_staging_preserves_long_attempt`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/build/tests.rs).
 ///
 /// # Errors
 /// Return an unexpected path, stale destination, link, or failed rename, retaining original bytes.
@@ -158,6 +173,9 @@ fn retain(
 }
 
 /// Return the only clock sidecar in `root`. Accept the flat and nested Cargo package-hash directory layouts.
+///
+/// Two valid Cargo layout candidates must fail as ambiguous.
+/// See [`probe::build::tests::clock_layouts`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/build/tests.rs).
 ///
 /// # Errors
 /// Reject missing or duplicate matches, links, non-files and excessive directory depth or entry counts.
@@ -201,6 +219,9 @@ fn find_clock(root: &Path) -> Result<PathBuf, String> {
 
 /// Validate generated clocks under `build` against the shared `profile` resolver and persist copies to `attempt`.
 /// Return the decoded metadata and exact source hash.
+///
+/// A one-byte metadata change blocks copying the generated clock pair.
+/// See [`probe::build::tests::clock_identity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/build/tests.rs).
 ///
 /// # Errors
 /// Reject mismatched frequencies, voltages, features, optimization, generated source or missing sidecars.
@@ -248,6 +269,9 @@ struct Attempt {
 impl Attempt {
     /// Return a fresh `name` attempt below `repo` with immutable source evidence and the pinned channel.
     ///
+    /// An incomplete source tree leaves a single reserved attempt without an image receipt.
+    /// See [`probe::build::tests::retained_preflight_failure`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/build/tests.rs).
+    ///
     /// # Errors
     /// Return any reservation, pin, source enumeration or evidence write error.
     fn new(
@@ -279,6 +303,9 @@ impl Attempt {
 
     /// Run `args` under `stage` and `timeout`, with Cargo output in `target`. Return trimmed standard output.
     ///
+    /// The isolated preflight records pinned compiler and Cargo version output.
+    /// See [`probe::build::tests::retained_preflight_failure`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/build/tests.rs).
+    ///
     /// # Errors
     /// Reject empty commands, setup errors, child failures and logging errors.
     fn command(
@@ -299,6 +326,9 @@ impl Attempt {
     /// Compile `args` outside the potentially long attempt name, then return the retained build tree.
     ///
     /// This keeps MSVC intermediate object paths short without sharing an existing target directory.
+    ///
+    /// A real compiler error preserves the short staging tree under the attempt.
+    /// See [`probe::build::tests::retained_preflight_failure`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/build/tests.rs).
     ///
     /// # Errors
     /// Return staging, compilation and retention failures. Preserve the short directory on a move failure.
@@ -323,6 +353,9 @@ impl Attempt {
     }
 
     /// Build `request` and return the new checked image receipt after independent source and UF2 verification.
+    ///
+    /// A missing trusted converter stops the build before any firmware compilation.
+    /// See [`probe::build::tests::retained_preflight_failure`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/build/tests.rs).
     ///
     /// # Errors
     /// Return compiler, vendor, converter, source drift, artifact or image-admission failures.
@@ -387,6 +420,9 @@ impl Attempt {
 }
 
 /// Parse `args` and return success only after publishing the complete checked receipt for a new attempt.
+///
+/// Implicit overclock selection fails before a build directory is created.
+/// See [`probe::build::tests::cli`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/build/tests.rs).
 ///
 /// # Errors
 /// Return usage, cancellation, compilation or admission failures. Partial attempt directories are retained.

@@ -17,6 +17,10 @@ dashboard-config-tools = { path = "../dashboard-config-tools" }
 ruff_python_parser = "=0.0.25"
 ruff_python_ast = "=0.0.25"
 ruff_text_size = "=0.0.25"
+base64 = "=0.22.1"
+flate2 = "=1.2.0"
+httparse = "=1.10.1"
+glob = "=0.3.4"
 regex = "=1.13.2"
 gif = "=0.14.2"
 png = { version = "=0.18.1", git = "https://github.com/image-rs/image-png", rev = "b2f10c6a7e3127d4aaf231f3eae731a33e6eb0bc" }

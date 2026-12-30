@@ -46,6 +46,9 @@ const OWNED: [&str; 11] = [
 
 /// Return the unique dated toolchain from `text` in the checked-in canonical declaration format.
 ///
+/// Duplicate quoted channel keys and malformed dates fail pin selection.
+/// See [`build_tools::tests::pins`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/build_tools.rs).
+///
 /// # Errors
 /// Reject missing, duplicate, noncanonical or otherwise ambiguous channel assignments.
 fn channel(text: &str) -> Result<&str, String> {
@@ -75,6 +78,9 @@ fn channel(text: &str) -> Result<&str, String> {
 
 /// Return the compiled channel after checking both host and firmware pins at `repo`.
 ///
+/// A mismatched firmware channel fails before launching a tool.
+/// See [`build_tools::tests::pins`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/build_tools.rs).
+///
 /// # Errors
 /// Reject missing, oversized or nonmatching toolchain files before launch.
 pub(crate) fn toolchain(repo: &Path) -> Result<&'static str, String> {
@@ -89,6 +95,9 @@ pub(crate) fn toolchain(repo: &Path) -> Result<&'static str, String> {
 }
 
 /// Return whether `key` identifies a compiler, output or application override that may not be inherited.
+///
+/// Compiler and application overrides are removed while ordinary path lookup survives.
+/// See [`build_tools::tests::child_settings`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/build_tools.rs).
 fn owned(key: &OsStr) -> bool {
     let upper = key.to_ascii_uppercase();
     OWNED
@@ -100,6 +109,9 @@ fn owned(key: &OsStr) -> bool {
 ///
 /// Run from `firmware` with `pin`, fresh `target` directory, `jobs` workers and `defmt` filter.
 /// Return the configured command for adding explicit build inputs.
+///
+/// The configured command keeps the explicit M33 target, release settings and job limit.
+/// See [`build_tools::tests::child_settings`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/build_tools.rs).
 pub(crate) fn configure<'cmd>(
     command: &'cmd mut Command,
     firmware: &Path,
@@ -129,6 +141,9 @@ pub(crate) fn configure<'cmd>(
 ///
 /// Return trimmed UTF-8 stdout. Use `tool` and `stage` only for fixed, public context.
 /// Do not pass commands containing private argument values or machine payloads.
+///
+/// The log records two successful tool queries and a later compiler failure.
+/// See [`probe::build::tests::retained_preflight_failure`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/build/tests.rs).
 ///
 /// # Errors
 /// Return a logging, supervision, decoding or child status failure. Earlier bytes remain in the attempt log.
@@ -182,6 +197,9 @@ pub(crate) fn run(
 
 /// Return the configured converter path at `repo` only if its bytes match the pinned official executable.
 ///
+/// An existing executable with unexpected bytes is never run.
+/// See [`build_tools::tests::untrusted_converter`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/build_tools.rs).
+///
 /// # Errors
 /// Reject missing, linked, oversized, changed or unexpected files before invoking any conversion command.
 fn converter(repo: &Path) -> Result<PathBuf, String> {
@@ -197,6 +215,9 @@ fn converter(repo: &Path) -> Result<PathBuf, String> {
 }
 
 /// Check converter version and supported flags under `repo`. Retain the command evidence in `log` for `tool`.
+///
+/// A bad digest prevents even the first version query.
+/// See [`build_tools::tests::untrusted_converter`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/build_tools.rs).
 ///
 /// # Errors
 /// Return a changed executable, missing capability, launch, output or child-status failure.
@@ -232,6 +253,9 @@ pub(crate) fn check_converter(
 
 /// Convert an existing local `elf` to a new `uf2` under `repo` without device arguments.
 /// Record command bytes in `log` and stage events for `tool`. The caller independently verifies the result.
+///
+/// An existing UF2 survives a refused conversion byte for byte.
+/// See [`build_tools::tests::untrusted_converter`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/build_tools.rs).
 ///
 /// # Errors
 /// Return a reused path, changed converter, child, logging or missing-file error.
@@ -272,6 +296,9 @@ pub(crate) fn convert(
 
 /// Return whether `path` names a plain directory without a symbolic link or Windows reparse point.
 ///
+/// A fresh firmware directory permits only one attempt at a given path.
+/// See [`probe::build::tests::exclusive_attempt`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/build/tests.rs).
+///
 /// # Errors
 /// Return unavailable metadata instead of treating access errors as missing directories.
 pub(crate) fn ordinary_directory(path: &Path) -> Result<bool, String> {
@@ -287,6 +314,9 @@ pub(crate) fn ordinary_directory(path: &Path) -> Result<bool, String> {
 }
 
 /// Reserve one new directory named `name` in `family` below `firmware`. Return its path and retain failed attempts.
+///
+/// Retrying the same attempt cannot replace its original directory.
+/// See [`probe::build::tests::exclusive_attempt`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/build/tests.rs).
 ///
 /// # Errors
 /// Reject unsafe components, links, non-directories, existing attempts, and I/O failures.
@@ -326,7 +356,7 @@ mod tests {
     use std::path::Path;
     use std::process::Command;
 
-    use super::{ARM_FLAGS, channel, configure, converter, owned, toolchain};
+    use super::{ARM_FLAGS, channel, check_converter, configure, convert, converter, owned, toolchain};
     use crate::checks::{Checked as _, check, check_eq};
 
     /// Keep intended environment settings and strip inherited compiler, target and identity overrides.
@@ -419,6 +449,24 @@ mod tests {
         fs::create_dir_all(&bin).checked()?;
         fs::write(bin.join("picotool.exe"), b"unexpected").checked()?;
         check!(converter(root.path()).is_err());
+        let mut log = tempfile::tempfile().checked()?;
+        let elf = root.path().join("input.elf");
+        let uf2 = root.path().join("output.uf2");
+        fs::write(&elf, b"local input").checked()?;
+        let refused = check_converter(root.path(), &mut log, "probe-build").err().checked()?;
+        check!(refused.contains("hash mismatch"));
+        let invalid = convert(root.path(), &elf, &uf2, &mut log, "probe-build")
+            .err()
+            .checked()?;
+        check!(invalid.contains("hash mismatch"));
+        check!(!uf2.exists());
+        fs::write(&uf2, b"retained").checked()?;
+        let collision = convert(root.path(), &elf, &uf2, &mut log, "probe-build")
+            .err()
+            .checked()?;
+        check!(collision.contains("fresh UF2"));
+        check_eq!(fs::read(&uf2).checked()?, b"retained");
+        check_eq!(log.metadata().checked()?.len(), 0_u64);
         root.close().checked()
     }
 }

@@ -8,6 +8,9 @@ use super::{RAW, USAGE, event, files, output, read, simple, sources};
 
 /// Restore the named measurement set in `args` under `root`, requiring byte equality on repeated restores.
 ///
+/// A second restore accepts identical samples but refuses to replace altered evidence. See
+/// [`fresh_samples_and_repeat_restore`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
+///
 /// # Errors
 /// Return malformed name, missing files, conflict and I/O errors. An interrupted copy can leave partial new files.
 pub(super) fn run(

@@ -4,6 +4,9 @@ use super::{Diagnostic, DiagnosticHeader, Group, Histogram, PIDS};
 /// Verify eight lifetime `counters` in PID1 order and their correlated `metric` in milliseconds.
 /// Return success when the correlations hold.
 ///
+/// Contradictory terminal outcomes cannot enter accepted diagnostic history. See
+/// [`impossible_diagnostic_states`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/telemetry/tests.rs).
+///
 /// # Errors
 /// Reject excess counts, impossible outcomes and missing or surplus timing samples.
 fn counters_match(
@@ -44,6 +47,9 @@ fn counters_match(
 
 /// Validate a closed diagnostic `group` with `header` against the last accepted `previous` snapshot.
 /// Return the validated snapshot.
+///
+/// Contradictory terminal outcomes cannot enter accepted diagnostic history. See
+/// [`impossible_diagnostic_states`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/telemetry/tests.rs).
 ///
 /// # Errors
 /// Reject incomplete PID sets, implausible outcomes or clocks, regressed counters and inconsistent histograms.

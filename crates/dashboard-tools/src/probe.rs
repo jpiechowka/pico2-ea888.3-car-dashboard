@@ -26,6 +26,9 @@ const USAGE: &str = "probe-image ELF (--elf-only [--expected-tool TOOL] | UF2 MA
 
 /// Return the checked ELF-only record for `elf` under the optional tool and source `expected` binding.
 ///
+/// A source marker alone cannot identify a tool, and a malformed ELF cannot publish a receipt. See
+/// [`rejected_utility_never_publishes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/tests.rs).
+///
 /// # Errors
 /// Reject malformed program layout, incorrect policy markers, stack or flash helper evidence.
 pub(crate) fn inspect(
@@ -58,6 +61,9 @@ pub(crate) fn inspect(
 }
 
 /// Return the verified source identity for a bounded schema-2 `manifest` in `root`.
+///
+/// Changing one source invalidates the capture before either artifact can be opened. See
+/// [`stale_manifest_before_image_io`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/source.rs).
 ///
 /// # Errors
 /// Reject alternate gates, wrong targets, duplicate keys, type coercion and changed source bytes.
@@ -107,6 +113,9 @@ fn manifest_digest(
 /// Verify `executable` and `converted` against the exact `manifest_path` and `root` source tree.
 /// Return a full schema-1 receipt only after independent UF2 equality.
 ///
+/// Changing one source invalidates the capture before either artifact can be opened. See
+/// [`stale_manifest_before_image_io`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/source.rs).
+///
 /// # Errors
 /// Fail on altered inputs, unexpected targets or any incomplete admission evidence.
 fn full(
@@ -142,6 +151,9 @@ fn full(
 }
 
 /// Dispatch bounded `args` and return success only for a newly persisted receipt.
+///
+/// A source marker alone cannot identify a tool, and a malformed ELF cannot publish a receipt. See
+/// [`rejected_utility_never_publishes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/tests.rs).
 ///
 /// # Errors
 /// Reject unsupported argument shapes, nonmatching images, IO failures and reused outputs.

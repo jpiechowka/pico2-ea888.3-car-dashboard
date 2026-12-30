@@ -9,6 +9,9 @@ use crate::{evidence, sha};
 
 /// Return the unique approved rows from `root`. Only individual denied nursery or restriction members qualify.
 ///
+/// Duplicate IDs, wrong lint groups and path traversal cannot qualify for approval.
+/// See [`suppressions::tests::registry_scope`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
+///
 /// # Errors
 /// Return missing, malformed, duplicated or out-of-scope records and invalid tool inventories.
 pub(super) fn approvals(root: &Path) -> Result<BTreeMap<String, String>, String> {
@@ -51,6 +54,9 @@ pub(super) fn approvals(root: &Path) -> Result<BTreeMap<String, String>, String>
 }
 
 /// Return the rows and expectation lines for `name` and LF-normalized source `text`.
+///
+/// A missing rationale, malformed attribute or orphaned identifier breaks the review.
+/// See [`suppressions::tests::reviewed_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 ///
 /// # Errors
 /// Reject orphaned markers, invalid rationale, conditional scope mismatches and unparseable sites.
@@ -102,6 +108,9 @@ fn sites(
 }
 
 /// Remove only exact registered `issues` in `text` at `name`, consuming `remaining` entries once.
+///
+/// Changing an unrelated line of the owner invalidates the original approval.
+/// See [`suppressions::tests::reviewed_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 ///
 /// # Errors
 /// Return an unexpected scope, changed owner, missing or ambiguous observation. Earlier rows may be consumed.

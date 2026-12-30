@@ -68,6 +68,9 @@ const REVIEWED: [([(u32, &str); 4], u32); 5] = [
 /// Return aligned static allocation and remaining core 0 headroom in bytes for `elf`.
 /// Actual stack consumption is unmeasured.
 ///
+/// Alignment at the last available byte can change whether the minimum stack reserve still fits. See
+/// [`memory_geometry_and_reserves`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests.rs).
+///
 /// # Errors
 /// Reject missing, ambiguous or moved boundaries and less than 64 KiB of headroom.
 pub(crate) fn geometry(elf: &Elf) -> Result<(u32, u32), String> {
@@ -117,6 +120,9 @@ pub(crate) fn geometry(elf: &Elf) -> Result<(u32, u32), String> {
 /// Verify `elf` has a single initialized SRAM copy of the complete executable
 /// data section and return that section.
 ///
+/// A wrapper and FIFO from different approved builds cannot form a new accepted pair. See
+/// [`reviewed_lockout_tuples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests/lockout.rs).
+///
 /// # Errors
 /// Fail on any size, mapping or symbol mismatch.
 fn initialized(elf: &Elf) -> Result<&Section, String> {
@@ -150,6 +156,9 @@ fn initialized(elf: &Elf) -> Result<&Section, String> {
 /// Flash entry thunks are excluded from inner helper matches.
 /// Return references in wrapper, FIFO, JEDEC and write order.
 ///
+/// A wrapper and FIFO from different approved builds cannot form a new accepted pair. See
+/// [`reviewed_lockout_tuples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests/lockout.rs).
+///
 /// # Errors
 /// Reject missing or ambiguous definitions.
 pub(super) fn bodies(elf: &Elf) -> Result<[&Symbol; 4], String> {
@@ -172,6 +181,9 @@ pub(super) fn bodies(elf: &Elf) -> Result<[&Symbol; 4], String> {
 /// Require one matching review for `actual` body sizes and hashes in tuple order.
 /// Return the matching branch displacement in bytes.
 ///
+/// A wrapper and FIFO from different approved builds cannot form a new accepted pair. See
+/// [`reviewed_lockout_tuples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests/lockout.rs).
+///
 /// # Errors
 /// Reject unreviewed, mixed and ambiguous tuples.
 fn displacement(actual: &[(u32, String); 4]) -> Result<u32, String> {
@@ -188,6 +200,9 @@ fn displacement(actual: &[(u32, String); 4]) -> Result<u32, String> {
 /// Check the SRAM helpers, startup copy, secure vector and settings reservation
 /// in `elf`. This never executes the target.
 /// Return success only for an exact reviewed tuple and branch target.
+///
+/// A wrapper and FIFO from different approved builds cannot form a new accepted pair. See
+/// [`reviewed_lockout_tuples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests/lockout.rs).
 ///
 /// # Errors
 /// Reject changed code or metadata.
@@ -225,6 +240,9 @@ pub(crate) fn check_flash_lockout(elf: &Elf) -> Result<(), String> {
 /// Verify the boot footer, physical LOADs, all pause handlers and complete lockout
 /// in `elf`.
 /// Return success when all checked boundaries and handler locations are valid.
+///
+/// A wrapper and FIFO from different approved builds cannot form a new accepted pair. See
+/// [`reviewed_lockout_tuples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests/lockout.rs).
 ///
 /// # Errors
 /// Fail on misplaced data, missing handlers or changed reviewed helpers.

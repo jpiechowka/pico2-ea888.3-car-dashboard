@@ -22,6 +22,7 @@ use super::{
     verify_uf2,
 };
 use crate::checks::{Checked as _, check, check_eq};
+mod lockout;
 
 /// Write `bytes` to `data` at byte `offset` to construct a fixture.
 ///

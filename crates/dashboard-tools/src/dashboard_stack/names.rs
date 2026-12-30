@@ -120,6 +120,9 @@ pub(super) const DEBUG:&[&str]=&[
 
 /// Build the required normalized configuration inventory for a linked `custom` startup helper.
 /// Return the expected name set.
+///
+/// A missing or extra current configuration helper invalidates the recorded inventory. See
+/// [`current_inventory`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
 pub(super) fn required(custom: bool) -> BTreeSet<String> {
     let mut result: BTreeSet<_> = REQUIRED.iter().copied().chain([SNAPSHOT]).map(String::from).collect();
     if custom {
@@ -140,6 +143,9 @@ pub(super) struct Startup<'image> {
 }
 
 /// Validate each startup identity in `scope` and return all its emitted boundaries.
+///
+/// A startup callback must retain its parent frame and remain within its own reviewed ceiling. See
+/// [`startup_ceilings`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
 ///
 /// # Errors
 /// Reject multiple distinct addresses, missing metadata or growth beyond the reviewed ceiling.

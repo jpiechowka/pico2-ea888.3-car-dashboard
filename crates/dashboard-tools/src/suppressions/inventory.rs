@@ -37,6 +37,9 @@ pub(crate) const VENDOR_DIGESTS: [(&str, &str); 4] = [
 ];
 
 /// Return whether the filename `base` must be inspected. Include extensionless scripts and editor configuration.
+///
+/// Extra Rust files in nested and vendor directories enter the same audit.
+/// See [`suppressions::tests::discovery`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 fn selected(base: &str) -> bool {
     let lowercase = base.to_lowercase();
     Path::new(base).extension().is_none_or(OsStr::is_empty)
@@ -88,6 +91,9 @@ fn selected(base: &str) -> bool {
 
 /// Return canonical in-tree source paths from Git's `listing` relative to canonical `root`.
 ///
+/// Traversal, missing files and incomplete Git records fail before the source scan.
+/// See [`suppressions::tests::discovery`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
+///
 /// # Errors
 /// Reject malformed, oversized, missing, linked, nonportable or escaping paths and incomplete scope.
 pub(super) fn select(
@@ -134,6 +140,9 @@ pub(super) fn select(
 
 /// Return inherited settings affecting the selected `files`, workspace `root` and Cargo `home`.
 ///
+/// Workspace ancestors and a separate Cargo home can both supply inherited settings.
+/// See [`suppressions::tests::discovery`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
+///
 /// # Errors
 /// Reject inaccessible candidate files rather than reporting them absent.
 pub(super) fn inherited(
@@ -179,6 +188,9 @@ pub(super) fn inherited(
 
 /// Resolve the POSIX name of `path` under `root`, redacting inherited paths. Return whether it is internal.
 ///
+/// An external Cargo warning setting still reports its policy violation.
+/// See [`suppressions::tests::discovery`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
+///
 /// # Errors
 /// Reject configuration names that cannot be represented in UTF-8.
 fn display(
@@ -197,6 +209,9 @@ fn display(
 }
 
 /// Return per-site failures from `files` under `root`, consuming `reviewed` exactly once per authorized site.
+///
+/// A new upstream finding invalidates the previously reviewed aggregate.
+/// See [`suppressions::tests::vendor_changes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 ///
 /// # Errors
 /// Return invalid path metadata or internal ownership errors. Individual file failures stay visible in the report.
@@ -274,6 +289,9 @@ pub(super) fn check(
 }
 
 /// Return all suppression findings for `root`, including new files, inherited settings and ambient environment.
+///
+/// A fresh Git repository exposes an untracked violation while both reviewed sites remain valid.
+/// See [`suppressions::tests::untracked_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 ///
 /// # Errors
 /// Reject Git enumeration failures, invalid policy records, uninspectable inputs and partial inventories.

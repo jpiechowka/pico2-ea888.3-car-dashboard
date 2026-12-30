@@ -56,7 +56,7 @@ pico2-290-72-1v30-run = "run -p dashboard-pico2 --release --features simple-outl
 pico2-300-75-1v30 = "build -p dashboard-pico2 --release --features simple-outline,cpu300-spi75-1v30"
 pico2-300-75-1v30-run = "run -p dashboard-pico2 --release --features simple-outline,cpu300-spi75-1v30"
 
-# Unchecked developer utility builds; use scripts/build_ble_probe.py for admission.
+# Unchecked developer utility builds; use dashboard-tools probe-build for admission.
 ble-probe = "build -p dashboard-ble-probe --bin ble-probe --release"
 ble-probe-280-70-1v30 = "build -p dashboard-ble-probe --bin ble-probe --release --features cpu280-spi70-1v30"
 ngm-identity = "build -p dashboard-ble-probe --bin ngm-identity --release --features ngm-identity"

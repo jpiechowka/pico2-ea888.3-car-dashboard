@@ -315,3 +315,60 @@ fn current_inventory() -> Result<(), String> {
     }
     Ok(())
 }
+
+/// Couple the frozen inventory to actual dashboard sources and reject an ELF, workload or backend mismatch.
+///
+/// # Errors
+/// Return source read, recipe or unexpected admission errors.
+#[test]
+fn captured_recipe_matches_owners() -> Result<(), String> {
+    use alloc::collections::BTreeMap;
+    use std::fs;
+    use std::path::Path;
+
+    use crate::dashboard_stack::{check, owner};
+    use crate::source_context::{PATHS, SourceContext};
+
+    let mut fixture = december()?;
+    fixture.elf.data = vec![42];
+    for body in &mut fixture.elf.symbols {
+        if body.name.contains("3fmtRhNtB6_5Debug3fmtCsTarget_") {
+            body.name = body.name.replace("14dashboard_core", "5pico2");
+        }
+        if body.name.contains("3fmtRuNtB6_5Debug3fmtCsTarget_") {
+            body.name = body.name.replace("5pico2", "16dashboard_config");
+        }
+    }
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut sources = BTreeMap::new();
+    for path in PATHS {
+        sources.extend([(path.to_owned(), fs::read(repo.join(path)).checked()?)]);
+    }
+    let local = SourceContext::capture(&fixture.elf, "local", br#"{"features":[],"benchmark":false}"#, &sources)?;
+    let wireless = SourceContext::capture(
+        &fixture.elf,
+        "wireless",
+        br#"{"features":["ble-obd"],"benchmark":false}"#,
+        &sources,
+    )?;
+    let snapshot = owner::Snapshot {
+        module: "11acquisition",
+        pico: None,
+        dashboard: "CsLocal_14dashboard_core",
+        config: "CsLocal_16dashboard_config",
+    };
+    check_eq!(current::configuration(&fixture.scope()?, &local, &snapshot)?, 5048_u32);
+    check!(
+        current::configuration(&fixture.scope()?, &wireless, &snapshot)
+            .is_err_and(|error| error.contains("backend or benchmark"))
+    );
+    let mut extra = fixture.clone();
+    extra.add("10microbench8workload", 0x3001_0000, 4, 0);
+    check!(
+        current::configuration(&extra.scope()?, &local, &snapshot)
+            .is_err_and(|error| error.contains("benchmark workload"))
+    );
+    fixture.elf.data.push(0);
+    check!(check(&fixture.elf, 0x0001_0000, &local).is_err_and(|error| error.contains("ELF identity mismatch")));
+    Ok(())
+}

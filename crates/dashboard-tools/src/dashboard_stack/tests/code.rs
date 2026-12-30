@@ -296,3 +296,48 @@ fn fingerprint_recipes() -> Result<(), String> {
     }
     Ok(())
 }
+
+/// Require complete executable and read-only backing and limit extra diagnostics to the public Linux workflow.
+///
+/// # Errors
+/// Return a missing mapping rejection, child process failure or overly broad workflow classification.
+#[test]
+fn formatter_evidence_and_diagnostic_scope() -> Result<(), String> {
+    use std::env;
+    use std::process::Command;
+
+    use dashboard_runner::{Options, run_stream};
+    /// Expected public-workflow classification for a single supervised child process.
+    const CHILD: &str = "DASHBOARD_FORMATTER_SCOPE_CHILD";
+    if let Some(expected) = env::var_os(CHILD) {
+        check_eq!(formatters::public_workflow(), expected == "public");
+        return Ok(());
+    }
+    let fixture = Capture::new();
+    check!(formatters::verify(&fixture.scope()?, &BTreeMap::new(), true).is_err());
+    let owner = "jpiechowka/pico2-ea888.3-car-dashboard";
+    for (repository, platform, scope) in [
+        (owner, "Linux", "public"),
+        ("fork/dashboard", "Linux", "private"),
+        (owner, "Windows", "private"),
+    ] {
+        let mut cmd = Command::new(env::current_exe().checked()?);
+        let child = cmd
+            .args([
+                "--exact",
+                "dashboard_stack::tests::code::formatter_evidence_and_diagnostic_scope",
+            ])
+            .env(CHILD, scope)
+            .env("GITHUB_ACTIONS", "true")
+            .env("RUNNER_OS", platform)
+            .env("GITHUB_REPOSITORY", repository)
+            .env(
+                "GITHUB_WORKFLOW_REF",
+                format!("{owner}/.github/workflows/ci.yml@refs/heads/master"),
+            );
+        let output = run_stream(child, Options::default(), &mut |_, _| Ok(())).checked()?;
+        check!(output.status.success());
+        check!(str::from_utf8(&output.stdout).checked()?.contains("1 passed"));
+    }
+    Ok(())
+}

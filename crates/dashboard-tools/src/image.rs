@@ -30,6 +30,9 @@ const USAGE: &str =
     "usage: dashboard-tools image ELF [--uf2 FILE] [--flash-lockout] [--config EAV] [--profile EASP --asset EASA]";
 
 /// Return the only element of `entries`, or no value if missing or ambiguous.
+///
+/// Repeated local mapping names may coexist but cannot identify one unambiguous symbol. See
+/// [`elf_symbol_collisions_and_mapping_symbols`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests.rs).
 fn unique<Entries>(mut entries: Entries) -> Option<Entries::Item>
 where
     Entries: Iterator,
@@ -40,6 +43,9 @@ where
 
 /// Return the regular file at `path` up to `limit` bytes. Report the trusted
 /// input role `label` without disclosing paths.
+///
+/// An incomplete startup pair or a file exceeding its byte limit fails before image admission. See
+/// [`bounds_and_arguments`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests.rs).
 ///
 /// # Errors
 /// Reject oversized inputs, non-files and read errors.
@@ -53,6 +59,9 @@ fn bounded(
 }
 
 /// Return `size` bytes at byte `offset` in `data`.
+///
+/// A short file or an out-of-range section header must stop decoding. See
+/// [`elf_header_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests.rs).
 ///
 /// # Errors
 /// Reject unrepresentable or truncated extents.
@@ -70,6 +79,9 @@ fn extent(
 
 /// Decode a little-endian word at byte `offset` in `data`.
 /// Return the complete 32-bit value.
+///
+/// A short file or an out-of-range section header must stop decoding. See
+/// [`elf_header_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests.rs).
 ///
 /// # Errors
 /// Reject a missing or partial field.
@@ -103,6 +115,9 @@ struct Options<'args> {
 
 /// Parse `args` without resolving paths.
 /// Return the requested checks with borrowed paths.
+///
+/// An incomplete startup pair or a file exceeding its byte limit fails before image admission. See
+/// [`bounds_and_arguments`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests.rs).
 ///
 /// # Errors
 /// Reject repeated switches, missing files and unpaired startup inputs.
@@ -149,6 +164,9 @@ fn options(args: &[OsString]) -> Result<Options<'_>, String> {
 /// receipts to `record`.
 /// Return success after all selected inputs match.
 ///
+/// A checked lockout layout still cannot supply a missing embedded dashboard configuration. See
+/// [`reviewed_lockout_tuples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests/lockout.rs).
+///
 /// # Errors
 /// Reject malformed or mismatched startup, artwork and EAV bytes.
 /// On failure the in-memory record is incomplete and must not be published.
@@ -191,6 +209,9 @@ fn inputs(
 /// Check a local executable and optional files selected by `args`.
 /// Successful output is one JSON record. No hardware connection is opened.
 /// Return success once the selected checks and output have completed.
+///
+/// A checked lockout layout still cannot supply a missing embedded dashboard configuration. See
+/// [`reviewed_lockout_tuples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests/lockout.rs).
 ///
 /// # Errors
 /// Reject invalid arguments, file access, validation, serialization or diagnostic failures.

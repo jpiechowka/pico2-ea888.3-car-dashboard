@@ -12,6 +12,9 @@ const START: u32 = 0x101E_6000;
 
 /// Verify that the half-open interval from `start` to `end` is below captured evidence.
 ///
+/// A program page inside the reserved capture journal must fail image admission. See
+/// [`journal`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/tests.rs).
+///
 /// # Errors
 /// Return a range error on empty intervals, invalid flash addresses or overlap.
 fn program(
@@ -26,6 +29,9 @@ fn program(
 }
 
 /// Return the verified capture reservation for `elf` and `map`.
+///
+/// A program page inside the reserved capture journal must fail image admission. See
+/// [`journal`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/tests.rs).
 ///
 /// # Errors
 /// Reject missing or duplicate boundary symbols, conflicting physical mappings, erases or pages.
@@ -77,6 +83,9 @@ pub(crate) fn reservation(
 
 /// Return the physical address and bytes for a single `name` section with one `owner` in `elf`.
 ///
+/// A duplicate symbol or overlapping physical mapping cannot establish a trusted source marker. See
+/// [`markers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/tests.rs).
+///
 /// # Errors
 /// Reject wrong lengths, mutable or executable sections, aliases or mismatched LOAD mappings.
 fn marker<const N: usize>(
@@ -111,6 +120,9 @@ fn marker<const N: usize>(
 
 /// Return the linked operation in `elf`, checking `expected` when provided.
 ///
+/// All 256 possible linked byte values must select exactly the supported utility or fail. See
+/// [`policy`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/tests.rs).
+///
 /// # Errors
 /// Never substitute a filename for a missing or conflicting policy marker.
 pub(crate) fn tool(
@@ -126,6 +138,9 @@ pub(crate) fn tool(
 }
 
 /// Return the source marker from `elf` with the optional `expected` digest binding.
+///
+/// A duplicate symbol or overlapping physical mapping cannot establish a trusted source marker. See
+/// [`markers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/tests.rs).
 ///
 /// # Errors
 /// Only layout checks accept a zero identity. Reject mismatches in admitted images.
@@ -145,6 +160,9 @@ pub(super) fn identity(
 }
 
 /// Return the expected byte sizes after checking the two framebuffers and render stack of `elf`.
+///
+/// Linked utility objects must satisfy their individual storage constraints. See
+/// [`ram`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/tests.rs).
 ///
 /// # Errors
 /// Reject aliases, non-objects, wrong sizes and any range outside main SRAM.

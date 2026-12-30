@@ -15,10 +15,16 @@ pub(crate) struct Token {
 
 impl Token {
     /// Return the syntax word, masking all string payloads before attribute matching.
+    ///
+    /// An apparent attribute inside inert string data must stay masked.
+    /// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
     pub(super) fn word(&self) -> &str { if self.kind == "literal" { "\"\"" } else { &self.text } }
 }
 
 /// Return a UTF-8 suffix of `source` starting at `offset` bytes.
+///
+/// The lexer advances across comments, a raw identifier and a raw byte string.
+/// See [`suppressions::tests::tokens_and_examples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 ///
 /// # Errors
 /// Reject invalid boundaries detected while processing a token.
@@ -30,6 +36,9 @@ fn suffix(
 }
 
 /// Return an ordinary decoded Rust string from `text` without its delimiters.
+///
+/// Escaped generated source must not hide an attribute from the scanner.
+/// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 ///
 /// # Errors
 /// Reject invalid Unicode escape values and impossible token boundaries.
@@ -63,6 +72,9 @@ fn unescape(text: &str) -> Result<String, String> {
 }
 
 /// Return the consumed byte count and optional documentation for a nested block `source` starting on `line`.
+///
+/// The comment cases distinguish inert text from an unterminated block.
+/// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 ///
 /// # Errors
 /// Reject unfinished comments and invalid delimiters.
@@ -102,6 +114,9 @@ fn block(
 /// Return decoded string content and the number of bytes consumed by a string starting at `source` on `line`.
 /// `prefix` includes the opening quote and any byte or raw prefix.
 ///
+/// A raw byte string keeps its content while dropping the hash delimiters.
+/// See [`suppressions::tests::tokens_and_examples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
+///
 /// # Errors
 /// Reject malformed escapes, missing closing delimiters and invalid offsets.
 fn string(
@@ -132,6 +147,9 @@ fn string(
 
 /// Return the length of the initial matching token and any relevant contents for `source` at `line`.
 /// `pattern` recognizes string prefixes, complete character literals and identifiers.
+///
+/// A raw identifier retains its name without the source prefix.
+/// See [`suppressions::tests::tokens_and_examples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 ///
 /// # Errors
 /// Reject empty input, unterminated strings or invalid nested comments.
@@ -189,6 +207,9 @@ fn next(
 
 /// Return the tokens of `source` up to an optional single attribute boundary selected by `one_attribute`.
 ///
+/// The token stream keeps source line numbers after skipped comments.
+/// See [`suppressions::tests::tokens_and_examples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
+///
 /// # Errors
 /// Reject malformed strings, invalid offsets or unfinished block comments.
 pub(super) fn scan(
@@ -233,6 +254,9 @@ pub(super) fn scan(
 }
 
 /// Return all Rust tokens for `text`, preserving one-based source line numbers and documentation.
+///
+/// A doc comment stays visible while an ordinary line comment disappears.
+/// See [`suppressions::tests::tokens_and_examples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 ///
 /// # Errors
 /// Reject unterminated comments or strings and invalid Unicode escapes.

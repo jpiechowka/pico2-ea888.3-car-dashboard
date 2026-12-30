@@ -34,6 +34,9 @@ pub(crate) struct CheckedImage {
 /// Return a complete practical receipt for `elf` and its `context`. If present,
 /// `expected` must contain exactly the EAV bytes accepted by the user.
 ///
+/// Partial snapshots and invalid image receipts must not admit a build. See
+/// [`dashboard::tests::worktree_guard`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard/tests.rs).
+///
 /// # Errors
 /// Return the first mapping, identity, current schema, stack, lockout or size error.
 /// No adjacent-file search or fallback to the current source checkout is made.
@@ -96,6 +99,9 @@ pub(crate) fn check(
 
 /// Return success after checking a dashboard ELF and creating the new result file named by `args`.
 ///
+/// Malformed operations fail before writing evidence or opening a device. See
+/// [`tests::invalid_dispatch`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/main.rs).
+///
 /// # Errors
 /// Reject malformed arguments, stale inputs, invalid software artifacts and publication errors.
 pub(crate) fn run(args: &[OsString]) -> Result<(), String> {
@@ -138,6 +144,9 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), String> {
 
 /// Read a bounded object at `path` and return its fields for `role` within `limit` bytes.
 ///
+/// Provisional or wrongly typed receipts never reach the ELF reader. See
+/// [`practical::tests::incomplete`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/practical/tests.rs).
+///
 /// # Errors
 /// Reject duplicates, scalar documents or input errors.
 fn object(
@@ -154,6 +163,9 @@ fn object(
 
 /// Return success when the completed `manifest` contains exactly the frozen `attempt`
 /// bytes as a digest plus the decoded options, including the accepted `options`.
+///
+/// Semantic and byte comparisons both reject substituted evidence. See
+/// [`practical::tests::identity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/practical/tests.rs).
 ///
 /// # Errors
 /// Reject missing selections, ambiguous option encodings or mismatched identities.
@@ -175,6 +187,9 @@ fn options_match(
 /// Require the recomputed `memory` to agree with both `raw` receipt and `manifest`.
 /// Return success only for an exact match including all limitation flags and raw hash.
 ///
+/// Semantic and byte comparisons both reject substituted evidence. See
+/// [`practical::tests::identity`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/practical/tests.rs).
+///
 /// # Errors
 /// Reject stale, substituted or structurally ambiguous receipts.
 fn verify_memory(
@@ -193,6 +208,9 @@ fn verify_memory(
 
 /// Recompute the software receipt for a completed `capture` directory using separate
 /// accepted `inputs` and the converted `uf2` path. Return the schema 2 comparison.
+///
+/// Provisional or wrongly typed receipts never reach the ELF reader. See
+/// [`practical::tests::incomplete`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/practical/tests.rs).
 ///
 /// # Errors
 /// Reject incomplete, substituted, oversized, ambiguous or mismatched evidence,
@@ -270,6 +288,9 @@ fn validate(
 }
 
 /// Return success after writing the verified receipt for the three paths in `args`.
+///
+/// Malformed operations fail before writing evidence or opening a device. See
+/// [`tests::invalid_dispatch`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/main.rs).
 ///
 /// # Errors
 /// Reject invalid paths, mismatched capture artifacts, invalid arguments or an output error.

@@ -74,10 +74,16 @@ const TARGETS: [(&str, &str, (u32, u32)); 3] = [
 ];
 
 /// Return whether a normalized `identity` names a reviewed branch target.
+///
+/// A formatter overlapping a second executable symbol lacks a unique instruction range. See
+/// [`executable_mapping`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/code.rs).
 pub(super) fn target(identity: &str) -> bool { TARGETS.iter().any(|entry| entry.1 == identity) }
 
 /// Return the only recipe and `owners` combinations requiring the extra fingerprint.
 /// `backend`, `bench` and `traced` must come from the captured build options.
+///
+/// Each combination of transport, benchmark and tracing flags selects the exact reviewed issuer shapes. See
+/// [`fingerprint_recipes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/code.rs).
 pub(super) fn required(
     backend: &str,
     bench: bool,
@@ -100,6 +106,9 @@ pub(super) fn required(
 /// Borrow one mutable instruction at byte `offset` in the detached `body`.
 /// Return the four bytes to normalize in the private copy.
 ///
+/// A changed literal or branch target in a relocated formatter must fail the fingerprint. See
+/// [`formatter_relocations`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/code.rs).
+///
 /// # Errors
 /// Reject a missing or partial four-byte instruction.
 fn instruction(
@@ -113,6 +122,9 @@ fn instruction(
 
 /// Validate a MOVW/MOVT pair at `lower` and `upper` in `body`. Preserve the register
 /// in normalized bytes and return the full 32-bit literal address.
+///
+/// A changed literal or branch target in a relocated formatter must fail the fingerprint. See
+/// [`formatter_relocations`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/code.rs).
 ///
 /// # Errors
 /// Fail on truncated, wrong-opcode or mismatched-register moves.
@@ -143,6 +155,9 @@ fn moves(
 /// Verify `raw` at `address` matches `spec` and calls `targets`. When `literals` are
 /// supplied, require all references inside their mapped bytes and the reviewed digest.
 /// Return only fixed-field diagnostic evidence.
+///
+/// A changed literal or branch target in a relocated formatter must fail the fingerprint. See
+/// [`formatter_relocations`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/code.rs).
 ///
 /// # Errors
 /// Reject wrong sizes, instructions, branches, references or formatting failures.
@@ -204,6 +219,10 @@ pub(super) fn fingerprint(
 
 /// Match `primitives` in `scope` against the known call targets. `enforce`
 /// requires complete call-frame and literal evidence. Return bounded details.
+///
+/// Missing executable storage fails verification, and an unrelated fork cannot request the public diagnostic
+/// detail. See
+/// [`formatter_evidence_and_diagnostic_scope`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/code.rs).
 ///
 /// # Errors
 /// Reject ambiguous symbols or bad mappings. Enforced admission also rejects
@@ -276,6 +295,10 @@ pub(super) fn verify(
 
 /// Permit extra code fingerprints only in the public Linux workflow.
 /// Return true when building for the reviewed platform.
+///
+/// Missing executable storage fails verification, and an unrelated fork cannot request the public diagnostic
+/// detail. See
+/// [`formatter_evidence_and_diagnostic_scope`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/code.rs).
 pub(super) fn public_workflow() -> bool {
     let repo = "jpiechowka/pico2-ea888.3-car-dashboard";
     env::var("GITHUB_ACTIONS").as_deref() == Ok("true")

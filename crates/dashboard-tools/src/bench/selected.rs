@@ -6,7 +6,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use super::{Capture, USAGE, compare, event, output, records};
+use super::{Capture, USAGE, compare, event, records};
 
 /// The only approved changed workloads in this historical comparison.
 pub(super) const FILES: [&str; 3] = [
@@ -51,6 +51,9 @@ struct HistoricalResult<'capture> {
 
 /// Return LF-normalized historical UTF-8 bytes for `name` from `sources`.
 ///
+/// An extra edit in the selected fixture invalidates the historical exception. See
+/// [`selected_review_is_narrow`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
+///
 /// # Errors
 /// Reject missing or undecodable archived fixture source.
 fn text(
@@ -63,6 +66,9 @@ fn text(
 }
 
 /// Return success when the selected changes between `before` and `after` match the dated review exactly.
+///
+/// An extra edit in the selected fixture invalidates the historical exception. See
+/// [`selected_review_is_narrow`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
 ///
 /// # Errors
 /// Reject different fixture sets, runner, supervisor or build inputs, or an unapproved source change.
@@ -105,6 +111,9 @@ pub(super) fn admit(
 
 /// Return the final directory name of a historical result at `path`.
 ///
+/// Historical output identifies both archive directories after their source differences pass review. See
+/// [`comparison_command_routes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
+///
 /// # Errors
 /// Reject unnamed or non-UTF8 paths to keep the archived JSON labels explicit.
 fn label(path: &Path) -> Result<&str, String> {
@@ -113,11 +122,20 @@ fn label(path: &Path) -> Result<&str, String> {
         .ok_or_else(|| "missing capture name".into())
 }
 
-/// Emit the original review JSON for the two historical directories specified by `args`.
+/// Send the review JSON for the two historical directories in `args` to `emit`, returning its status.
+///
+/// Historical output identifies both archive directories after their source differences pass review. See
+/// [`comparison_command_routes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
 ///
 /// # Errors
 /// Return argument, capture validation, admission, arithmetic, JSON or output failures.
-pub(super) fn run(args: &[OsString]) -> Result<(), String> {
+pub(super) fn run<Emit>(
+    args: &[OsString],
+    emit: Emit,
+) -> Result<(), String>
+where
+    Emit: FnOnce(&[u8]) -> Result<(), String>,
+{
     let mut words = args.iter();
     let [Some(base), Some(candidate), None] = from_fn(|_| words.next()) else {
         return Err(USAGE.into());
@@ -155,5 +173,5 @@ pub(super) fn run(args: &[OsString]) -> Result<(), String> {
         "historical",
         format_args!("orientation_review fixtures={} gate=false", review.rows.len()),
     )?;
-    output(&serde_json::to_vec_pretty(&review).map_err(|error| error.to_string())?)
+    emit(&serde_json::to_vec_pretty(&review).map_err(|error| error.to_string())?)
 }

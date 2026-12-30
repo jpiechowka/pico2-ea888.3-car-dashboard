@@ -19,6 +19,9 @@ const ORIGINAL: &str = include_str!("legacy-private.json");
 ///
 /// The anchored `lexer` accepts only reviewed literal forms.
 ///
+/// Test inputs cover legacy pairs, altered reasons and concealed declarations. See
+/// [`source_context::tests::boot_declarations`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/source_context/tests.rs).
+///
 /// # Errors
 /// Return a lexical error for unsupported or incomplete constructs, including raw
 /// identifiers, block comments, character literals and unknown escape sequences.
@@ -55,6 +58,9 @@ fn tokens<'src>(
 }
 
 /// Return the position immediately following a unique top-level `part` in `all`.
+///
+/// Test inputs cover legacy pairs, altered reasons and concealed declarations. See
+/// [`source_context::tests::boot_declarations`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/source_context/tests.rs).
 ///
 /// # Errors
 /// Reject nesting, mismatched delimiters, extra visibility, attributes or duplicates.
@@ -95,6 +101,9 @@ fn declaration(
 
 /// Return the exact reviewed tokens stored as JSON `data`, without lexing the reference with the candidate lexer.
 ///
+/// Test inputs cover legacy pairs, altered reasons and concealed declarations. See
+/// [`source_context::tests::boot_declarations`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/source_context/tests.rs).
+///
 /// # Errors
 /// Return a contract error for a malformed or empty reference.
 fn reviewed_tokens(data: &str) -> Result<Vec<String>, String> {
@@ -107,6 +116,9 @@ fn reviewed_tokens(data: &str) -> Result<Vec<String>, String> {
 
 /// Return success for a reviewed combination of `entry` entrypoint and `config` module.
 /// Frozen JSON arrays contain data only. Compare complete tokens, including the reviewed reason strings.
+///
+/// Test inputs cover legacy pairs, altered reasons and concealed declarations. See
+/// [`source_context::tests::boot_declarations`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/source_context/tests.rs).
 ///
 /// # Errors
 /// Reject altered attributes, unmatched versions, ambiguous dispatch or suffix changes.

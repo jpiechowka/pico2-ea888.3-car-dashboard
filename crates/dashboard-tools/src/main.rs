@@ -14,7 +14,9 @@
 //! Offline dashboard command-line tools. No device action is implicit.
 extern crate alloc;
 pub mod bench;
+pub mod browser;
 pub mod build_tools;
+pub mod check_python;
 #[cfg(test)]
 #[path = "../../dashboard-config/tests/support/checks.rs"]
 pub mod checks;
@@ -27,8 +29,12 @@ pub mod frames;
 pub mod gallery;
 pub mod image;
 pub mod log;
+pub mod matrix;
+pub mod policy;
 pub mod practical;
 pub mod probe;
+pub mod quality_fixtures;
+pub mod release;
 pub mod source_context;
 pub mod suppressions;
 pub mod telemetry;
@@ -46,9 +52,15 @@ use sha2::{Digest as _, Sha256};
 use self::log::event;
 
 /// Return the lowercase SHA-256 identity of the complete `bytes` snapshot.
+///
+/// Replay binds the original bytes and shape to a single executable. See
+/// [`source_context::tests::paired`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/source_context/tests.rs).
 fn sha(bytes: &[u8]) -> String { dashboard_config_tools::hex_bytes(&Sha256::digest(bytes)) }
 
 /// Write all bytes in `payload` plus a newline to stdout.
+///
+/// The version command publishes its machine-readable result through this path. See
+/// [`tests::invalid_dispatch`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/main.rs).
 ///
 /// # Errors
 /// Return write and flush errors.
@@ -62,6 +74,9 @@ fn output(payload: &[u8]) -> Result<(), String> {
 
 /// Print a stable JSON map of local tool identities. No device or network access.
 ///
+/// Malformed operations fail before writing evidence or opening a device. See
+/// [`tests::invalid_dispatch`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/main.rs).
+///
 /// # Errors
 /// Return serialization or output errors.
 fn version() -> Result<(), String> {
@@ -70,14 +85,18 @@ fn version() -> Result<(), String> {
 }
 
 /// Static usage keeps user input, paths and flags out of error labels.
-const USAGE: &str = "usage: dashboard-tools --version | suppressions | dashboard-options [OPTIONS] | dashboard-build \
-                     NAME [OPTIONS] | contracts CHECK | bench OPERATION | gallery startup|probe|widgets SOURCE DEST | \
-                     probe-build NAME [OPTIONS] | probe-image ELF INPUTS --result FILE | dashboard-image ELF \
-                     --source-context SOURCE --result FILE [--config EAV] | artifact CAPTURE INPUTS UF2 | telemetry \
-                     CAPTURE --output JSON | image ELF [OPTIONS] | provenance (hal|radio) VENDOR_ROOT | exec \
-                     [OPTIONS] -- PROGRAM ARGS...";
+const USAGE: &str = "usage: dashboard-tools --version | browser-tests --browser EXE | helper-http | check-python MODE \
+                     | verify [--quick|--preflight] | matrix MODE | release ACTION | examples | abi | probes | \
+                     suppressions | dashboard-options [OPTIONS] | dashboard-build NAME [OPTIONS] | contracts CHECK | \
+                     bench OPERATION | gallery startup|probe|widgets SOURCE DEST | probe-build NAME [OPTIONS] | \
+                     probe-image ELF INPUTS --result FILE | dashboard-image ELF --source-context SOURCE --result FILE \
+                     [--config EAV] | artifact CAPTURE INPUTS UF2 | telemetry CAPTURE --output JSON | image ELF \
+                     [OPTIONS] | provenance (hal|radio) VENDOR_ROOT | exec [OPTIONS] -- PROGRAM ARGS...";
 
 /// Return a bounded provenance report for the single vendor tree specified by `args`.
+///
+/// Malformed operations fail before writing evidence or opening a device. See
+/// [`tests::invalid_dispatch`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/main.rs).
 ///
 /// # Errors
 /// Return usage, unexpected archive, missing or changed source or output error.
@@ -99,6 +118,9 @@ fn provenance(args: &[OsString]) -> Result<(), String> {
 /// Dispatch native `args` for `command`, preserving non-Unicode paths.
 /// Retain portable child statuses 0 through 255. Return failure on signal termination or wider statuses.
 ///
+/// Malformed operations fail before writing evidence or opening a device. See
+/// [`tests::invalid_dispatch`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/main.rs).
+///
 /// # Errors
 /// Return usage, validation or publication failures.
 fn run(
@@ -111,6 +133,13 @@ fn run(
         "dashboard-options" => dashboard::selection(args)?,
         "dashboard-build" => dashboard::run(args)?,
         "suppressions" => suppressions::run(args)?,
+        "release" => release::run(args)?,
+        "verify" => policy::run(args)?,
+        "examples" | "abi" | "probes" => quality_fixtures::run(command, args)?,
+        "matrix" => matrix::run(args)?,
+        "browser-tests" => browser::run(args)?,
+        "check-python" => return check_python::run(args),
+        "helper-http" => browser::helper::run(args)?,
         "telemetry" => telemetry::run(args)?,
         "dashboard-image" => practical::run(args)?,
         "artifact" => practical::artifact(args)?,
@@ -138,6 +167,9 @@ fn run(
 }
 /// Exit successfully only after every requested operation and output write succeeds.
 /// Return a nonzero process status on validation, command or output errors.
+///
+/// Malformed operations fail before writing evidence or opening a device. See
+/// [`tests::invalid_dispatch`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/main.rs).
 fn main() -> ExitCode {
     let mut args = args_os().skip(1);
     let command = args.next();
@@ -147,6 +179,15 @@ fn main() -> ExitCode {
         Some("dashboard-options") => "dashboard-options",
         Some("dashboard-build") => "dashboard-build",
         Some("suppressions") => "suppressions",
+        Some("release") => "release",
+        Some("verify") => "verify",
+        Some("examples") => "examples",
+        Some("probes") => "probes",
+        Some("abi") => "abi",
+        Some("matrix") => "matrix",
+        Some("browser-tests") => "browser-tests",
+        Some("check-python") => "check-python",
+        Some("helper-http") => "helper-http",
         Some("telemetry") => "telemetry",
         Some("dashboard-image") => "dashboard-image",
         Some("artifact") => "artifact",
@@ -169,5 +210,43 @@ fn main() -> ExitCode {
                 Err(_unavailable) => ExitCode::from(2),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Command-line grammar and error propagation without a connected device.
+    use std::process::ExitCode;
+
+    use super::{run, sha};
+    use crate::checks::{check, check_eq};
+    /// Return an error if incomplete commands succeed or the identity utility cannot be invoked.
+    ///
+    /// # Errors
+    /// Return unexpected status codes, diagnostics or invalid hashes.
+    #[test]
+    fn invalid_dispatch() -> Result<(), String> {
+        for name in [
+            "dashboard-build",
+            "artifact",
+            "dashboard-image",
+            "probe-image",
+            "provenance",
+            "gallery",
+            "image",
+            "unknown",
+        ] {
+            check!(run(name, &[]).is_err());
+        }
+        check!(run("verify", &["invalid".into()]).is_err());
+        check!(run("dashboard-options", &["--mode".into()]).is_err());
+        check!(run("provenance", &["hal".into(), "missing".into()]).is_err());
+        check_eq!(run("--version", &[])?, ExitCode::SUCCESS);
+        check!(run("--version", &["unexpected".into()]).is_err());
+        check_eq!(
+            sha(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        Ok(())
     }
 }

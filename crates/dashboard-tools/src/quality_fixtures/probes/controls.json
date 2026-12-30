@@ -1,0 +1,298 @@
+{
+  "package": "[package]\nname = \"dashboard-lint-probe\"\nversion = \"0.0.0\"\nedition = \"2024\"\ndescription = \"Verify dashboard diagnostics with isolated compile-only fixtures\"\nlicense = \"MIT\"\nrepository = \"https://github.com/jpiechowka/pico2-ea888.3-car-dashboard\"\nkeywords = [\"dashboard\", \"lint\"]\ncategories = [\"development-tools::testing\"]\n\n[lints]\nworkspace = true\n",
+  "documented": "/// Counts set bits in `input`.\n///\n/// # Examples\n/// ```rust\n/// assert_eq!(dashboard_lint_probe::count(3), 2);\n/// ```\n#[inline]\n#[must_use = \"Use the population count.\"]\npub const fn count(input: u32) -> u32 { input.count_ones() }",
+  "probes": [
+    {
+      "route": "check",
+      "expected": [
+        "unused_variables"
+      ],
+      "original": "extra }",
+      "replacement": "0 }",
+      "control": "/// Counts active slots.\npub fn count() -> u32 { let extra = 1; extra }"
+    },
+    {
+      "route": "check",
+      "expected": [
+        "let_underscore_drop"
+      ],
+      "original": "drop(String::new())",
+      "replacement": "let _ = String::new()",
+      "control": "/// Releases an empty string.\npub fn reset() { drop(String::new()); }"
+    },
+    {
+      "route": "check",
+      "expected": [
+        "implicit_provenance_casts"
+      ],
+      "original": "core::ptr::without_provenance(address)",
+      "replacement": "address as *const i32",
+      "control": "/// Converts `address` without dereferencing it.\npub fn pointer(address: usize) -> *const i32 { core::ptr::without_provenance(address) }"
+    },
+    {
+      "route": "check",
+      "expected": [
+        "multiple_supertrait_upcastable"
+      ],
+      "original": "Bridge: Source",
+      "replacement": "Bridge: Source + Sink",
+      "control": "/// Input.\npub trait Source {}\n/// Output.\npub trait Sink {}\n/// A bridge between devices.\npub trait Bridge: Source {}"
+    },
+    {
+      "route": "check",
+      "expected": [
+        "must_not_suspend"
+      ],
+      "original": "drop(guard);\n    core::future::pending::<()>().await;",
+      "replacement": "core::future::pending::<()>().await;\n    drop(guard);",
+      "control": "/// An exclusive lock that must be released before suspension.\n#[must_not_suspend]\n#[derive(Debug)]\npub struct Guard;\nimpl Drop for Guard {\n    fn drop(&mut self) {}\n}\n/// Waits for an event after releasing the guard.\npub async fn wait() {\n    let guard = Guard;\n    drop(guard);\n    core::future::pending::<()>().await;\n}"
+    },
+    {
+      "route": "check",
+      "expected": [
+        "non_exhaustive_omitted_patterns"
+      ],
+      "original": "kind == std::io::ErrorKind::NotFound",
+      "replacement": "match kind { std::io::ErrorKind::NotFound => true, _ => false }",
+      "control": "/// Tests whether `kind` identifies a missing file.\npub fn missing(kind: std::io::ErrorKind) -> bool { kind == std::io::ErrorKind::NotFound }"
+    },
+    {
+      "route": "check",
+      "expected": [
+        "shadowing_supertrait_items"
+      ],
+      "original": "fn extended",
+      "replacement": "fn channel",
+      "control": "/// Base channel.\npub trait Base {\n    /// Returns the base channel number.\n    fn channel(&self) -> u8 { 0 }\n}\nimpl Base for bool {}\n/// Extended channel.\npub trait Extra: Base {\n    /// Returns the extended channel number.\n    fn extended(&self) -> u8 { 1 }\n}\nimpl Extra for bool {}"
+    },
+    {
+      "route": "check",
+      "expected": [
+        "shadowing_supertrait_items",
+        "resolving_to_items_shadowing_supertrait_items"
+      ],
+      "original": "fn extended",
+      "replacement": "fn channel",
+      "control": "/// Base channel.\npub trait Base {\n    /// Returns the base channel number.\n    fn channel(&self) -> u8 { 0 }\n}\nimpl Base for bool {}\n/// Extended channel.\npub trait Extra: Base {\n    /// Returns the extended channel number.\n    fn extended(&self) -> u8 { 1 }\n}\nimpl Extra for bool {}\n/// Reads the active channel.\npub fn active() -> u8 { true.channel() }"
+    },
+    {
+      "route": "check",
+      "expected": [
+        "unmarked_unchecked_type_aliases"
+      ],
+      "original": "const COUNT: u32 = 4",
+      "replacement": "type Count = u32",
+      "control": "/// Pixel count.\npub const COUNT: u32 = 4;"
+    },
+    {
+      "route": "check",
+      "expected": [
+        "unqualified_local_imports"
+      ],
+      "original": "use crate::first",
+      "replacement": "use first",
+      "control": "/// Constants.\npub mod first {\n    /// Number of columns.\n    pub const COLUMNS: u8 = 8;\n}\nuse crate::first::COLUMNS;\n/// Pixels per row.\npub const WIDTH: u8 = COLUMNS;"
+    },
+    {
+      "route": "clippy",
+      "expected": [
+        "clippy::missing_docs_in_private_items"
+      ],
+      "original": "/// Counts set bits in `value`.\n",
+      "replacement": "",
+      "control": "/// Counts set bits in `value`.\nconst fn population(value: u32) -> u32 { value.count_ones() }\n/// Returns the number of set bits in `input`.\n#[inline]\n#[must_use = \"Use the population count.\"]\npub const fn count(input: u32) -> u32 { population(input) }"
+    },
+    {
+      "route": "clippy",
+      "expected": [
+        "clippy::missing_errors_doc"
+      ],
+      "original": "///\n/// # Errors\n/// Returns an error when `input` is zero.\n",
+      "replacement": "",
+      "control": "/// Checks the width in `input`.\n///\n/// # Errors\n/// Returns an error when `input` is zero.\nconst fn checked(input: u8) -> Result<u8, &'static str> {\n    if input == 0 { Err(\"zero width\") } else { Ok(input) }\n}\n/// Validates a width of `input` pixels.\n///\n/// # Errors\n/// Rejects a width of zero.\n#[inline]\npub const fn width(input: u8) -> Result<u8, &'static str> { checked(input) }"
+    },
+    {
+      "route": "clippy",
+      "expected": [
+        "clippy::missing_panics_doc"
+      ],
+      "original": "///\n/// # Panics\n/// Panics on zero width.\n",
+      "replacement": "",
+      "control": "/// Checks a width of `input` pixels.\n///\n/// # Panics\n/// Panics on zero width.\nconst fn checked(input: u8) -> u8 {\n    assert!(input > 0, \"zero width\");\n    input\n}\n/// Returns a positive width of `input` pixels.\n///\n/// # Panics\n/// Panics if `input` is zero.\n#[inline]\n#[must_use = \"Use the validated width.\"]\npub const fn width(input: u8) -> u8 { checked(input) }"
+    },
+    {
+      "route": "clippy",
+      "expected": [
+        "clippy::missing_safety_doc"
+      ],
+      "original": "///\n/// # Safety\n/// The caller must provide a readable byte throughout the call.\n",
+      "replacement": "",
+      "control": "/// Reads one byte at `ptr`.\n///\n/// # Safety\n/// The caller must provide a readable byte throughout the call.\nconst unsafe fn byte(ptr: *const u8) -> u8 {\n    // SAFETY: The caller guarantees that the byte is readable.\n    unsafe { *ptr }\n}\n/// Reads the first byte of `input`.\n#[inline]\n#[must_use = \"Use the byte.\"]\npub const fn first(input: &[u8; 32]) -> u8 {\n    // SAFETY: The array contains at least one initialized byte.\n    unsafe { byte(input.as_ptr()) }\n}"
+    },
+    {
+      "route": "clippy",
+      "expected": [
+        "clippy::let_and_return"
+      ],
+      "original": "input.count_ones()",
+      "replacement": "let total = input.count_ones(); total",
+      "control": "/// Counts set bits in `input`.\n///\n/// # Examples\n/// ```rust\n/// assert_eq!(dashboard_lint_probe::count(3), 2);\n/// ```\n#[inline]\n#[must_use = \"Use the population count.\"]\npub const fn count(input: u32) -> u32 { input.count_ones() }"
+    },
+    {
+      "route": "clippy",
+      "expected": [
+        "clippy::unreadable_literal"
+      ],
+      "original": "123_456",
+      "replacement": "123456",
+      "control": "/// Number of samples to process.\npub const SAMPLES: u32 = 123_456;"
+    },
+    {
+      "route": "clippy",
+      "expected": [
+        "clippy::missing_const_for_fn"
+      ],
+      "original": "const fn count",
+      "replacement": "fn count",
+      "control": "/// Counts set bits in `input`.\n///\n/// # Examples\n/// ```rust\n/// assert_eq!(dashboard_lint_probe::count(3), 2);\n/// ```\n#[inline]\n#[must_use = \"Use the population count.\"]\npub const fn count(input: u32) -> u32 { input.count_ones() }"
+    },
+    {
+      "route": "clippy",
+      "expected": [
+        "clippy::cargo_common_metadata"
+      ],
+      "original": "keywords = [\"dashboard\", \"lint\"]\n",
+      "replacement": "",
+      "control": "[package]\nname = \"dashboard-lint-probe\"\nversion = \"0.0.0\"\nedition = \"2024\"\ndescription = \"Verify dashboard diagnostics with isolated compile-only fixtures\"\nlicense = \"MIT\"\nrepository = \"https://github.com/jpiechowka/pico2-ea888.3-car-dashboard\"\nkeywords = [\"dashboard\", \"lint\"]\ncategories = [\"development-tools::testing\"]\n\n[lints]\nworkspace = true\n"
+    },
+    {
+      "route": "clippy",
+      "expected": [
+        "clippy::unwrap_used"
+      ],
+      "original": "assert!(input > 0, \"zero\"); input.saturating_sub(1)",
+      "replacement": "input.checked_sub(1).unwrap()",
+      "control": "/// Returns the predecessor of `input`.\n///\n/// # Panics\n/// Panics when `input` is zero.\n#[inline]\n#[must_use = \"Use the value.\"]\npub const fn read(input: u32) -> u32 { assert!(input > 0, \"zero\"); input.saturating_sub(1) }"
+    },
+    {
+      "route": "clippy",
+      "expected": [
+        "clippy::eq_op"
+      ],
+      "original": "input == 0",
+      "replacement": "input == input",
+      "control": "/// Tests for a zero `input`.\n#[inline]\n#[must_use = \"Observe the comparison.\"]\npub const fn equal(input: u32) -> bool { input == 0 }"
+    },
+    {
+      "route": "clippy",
+      "expected": [
+        "clippy::not_unsafe_ptr_arg_deref"
+      ],
+      "original": "ptr.is_null()",
+      "replacement": "// SAFETY: The required validity guarantee is deliberately absent in this compile-only negative case.\n    unsafe { *ptr == 0 }",
+      "control": "/// Checks the address in `ptr` without reading memory.\n#[inline]\n#[must_use = \"Use the result.\"]\npub const fn check(ptr: *const u8) -> bool {\n    ptr.is_null()\n}"
+    },
+    {
+      "route": "clippy",
+      "expected": [
+        "clippy::manual_contains"
+      ],
+      "original": "input.contains(&0)",
+      "replacement": "input.iter().any(|byte| *byte == 0)",
+      "control": "/// Checks for an unset byte in `input`.\n#[inline]\n#[must_use = \"Observe the result.\"]\npub fn check(input: &[u8]) -> bool { input.contains(&0) }"
+    },
+    {
+      "route": "check",
+      "expected": [
+        "cargo::manual_readme"
+      ],
+      "original": "[lints]",
+      "replacement": "readme = \"README.md\"\n[lints]",
+      "control": "[package]\nname = \"dashboard-lint-probe\"\nversion = \"0.0.0\"\nedition = \"2024\"\ndescription = \"Verify dashboard diagnostics with isolated compile-only fixtures\"\nlicense = \"MIT\"\nrepository = \"https://github.com/jpiechowka/pico2-ea888.3-car-dashboard\"\nkeywords = [\"dashboard\", \"lint\"]\ncategories = [\"development-tools::testing\"]\n\n[lints]\nworkspace = true\n"
+    },
+    {
+      "route": "check",
+      "expected": [
+        "cargo::missing_lints_inheritance"
+      ],
+      "original": "[lints]\nworkspace = true\n",
+      "replacement": "",
+      "control": "[package]\nname = \"dashboard-lint-probe\"\nversion = \"0.0.0\"\nedition = \"2024\"\ndescription = \"Verify dashboard diagnostics with isolated compile-only fixtures\"\nlicense = \"MIT\"\nrepository = \"https://github.com/jpiechowka/pico2-ea888.3-car-dashboard\"\nkeywords = [\"dashboard\", \"lint\"]\ncategories = [\"development-tools::testing\"]\n\n[lints]\nworkspace = true\n"
+    },
+    {
+      "route": "doc",
+      "expected": [
+        "rustdoc::unescaped_backticks"
+      ],
+      "original": "`input`.",
+      "replacement": "`input.",
+      "control": "/// Counts set bits in `input`.\n///\n/// # Examples\n/// ```rust\n/// assert_eq!(dashboard_lint_probe::count(3), 2);\n/// ```\n#[inline]\n#[must_use = \"Use the population count.\"]\npub const fn count(input: u32) -> u32 { input.count_ones() }"
+    },
+    {
+      "route": "doc",
+      "expected": [
+        "rustdoc::missing_doc_code_examples"
+      ],
+      "original": "/// Counts set bits in `input`.\n///\n/// # Examples\n/// ```rust\n/// assert_eq!(dashboard_lint_probe::count(3), 2);\n/// ```\n",
+      "replacement": "/// Counts set bits in `input`.\n",
+      "control": "/// Counts set bits in `input`.\n///\n/// # Examples\n/// ```rust\n/// assert_eq!(dashboard_lint_probe::count(3), 2);\n/// ```\n#[inline]\n#[must_use = \"Use the population count.\"]\npub const fn count(input: u32) -> u32 { input.count_ones() }"
+    },
+    {
+      "route": "example",
+      "expected": [
+        "missing visible use and nontrivial assertion for count"
+      ],
+      "original": "assert_eq!(dashboard_lint_probe::count(3), 2);",
+      "replacement": "let _count = dashboard_lint_probe::count(3);",
+      "control": "/// Counts set bits in `input`.\n///\n/// # Examples\n/// ```rust\n/// assert_eq!(dashboard_lint_probe::count(3), 2);\n/// ```\n#[inline]\n#[must_use = \"Use the population count.\"]\npub const fn count(input: u32) -> u32 { input.count_ones() }"
+    },
+    {
+      "route": "test",
+      "expected": [
+        "doctest assertion"
+      ],
+      "original": "count(3), 2",
+      "replacement": "count(3), 1",
+      "control": "/// Counts set bits in `input`.\n///\n/// # Examples\n/// ```rust\n/// assert_eq!(dashboard_lint_probe::count(3), 2);\n/// ```\n#[inline]\n#[must_use = \"Use the population count.\"]\npub const fn count(input: u32) -> u32 { input.count_ones() }"
+    },
+    {
+      "route": "fmt",
+      "expected": [
+        "doctest formatting"
+      ],
+      "original": "assert_eq!(",
+      "replacement": "assert_eq!  (",
+      "control": "/// Counts set bits in `input`.\n///\n/// # Examples\n/// ```rust\n/// assert_eq!(dashboard_lint_probe::count(3), 2);\n/// ```\n#[inline]\n#[must_use = \"Use the population count.\"]\npub const fn count(input: u32) -> u32 { input.count_ones() }"
+    }
+  ],
+  "source_cases": [
+    {
+      "label": "forbidden allow",
+      "body": "#[allow(dead_code)]\nfn idle() {}"
+    },
+    {
+      "label": "stale expectation",
+      "body": "#[expect(clippy::unwrap_used, reason = \"OLD\")] fn idle() {}"
+    },
+    {
+      "label": "missing comment",
+      "body": "#[expect(clippy::unwrap_used, reason = \"OLD\")] fn read(item: Option<u8>) -> u8 { item.unwrap() }"
+    },
+    {
+      "label": "missing reason",
+      "body": "// CLIPPY-FP OLD\n#[expect(clippy::unwrap_used)] fn idle() {}"
+    },
+    {
+      "label": "unregistered ID",
+      "body": "// CLIPPY-FP OLD\n#[expect(clippy::unwrap_used, reason = \"OLD\")] fn idle() {}"
+    },
+    {
+      "label": "broad scope",
+      "body": "#![expect(clippy::pedantic, reason = \"OLD\")]"
+    },
+    {
+      "label": "second hidden hit",
+      "body": "#[expect(clippy::unwrap_used, reason = \"OLD\")] fn read(pair: (Option<u8>, Option<u8>)) -> (u8,u8) { (pair.0.unwrap(), pair.1.unwrap()) }"
+    }
+  ]
+}

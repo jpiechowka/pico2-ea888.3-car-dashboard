@@ -6,6 +6,9 @@ use std::path::Path;
 use crate::{event, files, log};
 
 /// Cache each fixed matcher separately, returning its construction error to the caller.
+///
+/// The mutation corpus exercises the matchers across multiple source formats.
+/// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 macro_rules! regex {
     ($expression:literal) => {{
         /// Compiled once, including a failed construction.
@@ -33,6 +36,9 @@ pub(crate) use self::lexer::lex;
 
 /// Return source, language and starting line for each block of `text`, counted from `first_line`.
 ///
+/// Quoted fences and indented examples keep their original first lines.
+/// See [`suppressions::tests::tokens_and_examples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
+///
 /// # Errors
 /// Reject an unfinished fence.
 pub(crate) fn examples(
@@ -43,6 +49,9 @@ pub(crate) fn examples(
 }
 
 /// Return true for a raw Rust suffix on `name`, preserving the registry's exact spelling.
+///
+/// An untracked nested Rust file receives the same checks as a tracked owner.
+/// See [`suppressions::tests::untracked_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 fn is_rust(name: &str) -> bool { name.rsplit_once('.').is_some_and(|(_, ext)| ext == "rs") }
 
 /// Inclusive per-file input maximum, in bytes before BOM stripping and newline normalization.
@@ -63,6 +72,9 @@ pub(crate) struct Issue {
 
 impl Issue {
     /// Return a failure at `line` with public `message`.
+    ///
+    /// A disabled branch still reports the exact line of its prohibited attribute.
+    /// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
     fn new<Message>(
         line: usize,
         message: Message,
@@ -79,6 +91,9 @@ impl Issue {
 
 /// Return bounded UTF-8 data from `path` with any UTF-8 BOM removed and CRLF normalized to LF.
 ///
+/// The owner comparison checks the same reviewed file with either LF or CRLF.
+/// See [`suppressions::tests::reviewed_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
+///
 /// # Errors
 /// Return read, file type, size or UTF-8 failures.
 fn read(path: &Path) -> Result<String, String> {
@@ -89,6 +104,9 @@ fn read(path: &Path) -> Result<String, String> {
 }
 
 /// Dispatch `text` at `path` and return source-positioned findings without granting any waivers.
+///
+/// The same corpus checks diagnostics, locations and clean controls across languages.
+/// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 ///
 /// # Errors
 /// Return input, parser or matcher errors.
@@ -132,6 +150,9 @@ pub(crate) fn inspect(
 
 /// Return unreviewed finding messages in Rust `text`. `nested` restricts recursion inside documentation examples.
 ///
+/// Inactive attributes and generated Rust are checked without expansion.
+/// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
+///
 /// # Errors
 /// Reject malformed fragments, comments and examples.
 pub(crate) fn rust(
@@ -145,6 +166,9 @@ pub(crate) fn rust(
 }
 
 /// Return exact unreviewed diagnostic messages for an isolated source `name` and `text`.
+///
+/// The isolated-source API must retain the required finding for every mutation.
+/// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 ///
 /// # Errors
 /// Return errors from the selected source parser.
@@ -166,6 +190,9 @@ pub(crate) fn source_findings(
 }
 
 /// Check the local checkout, or inspect a single source requested by `args` for mutation testing.
+///
+/// A direct source check accepts a clean file and rejects its mutated contents.
+/// See [`suppressions::tests::untracked_mutation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 ///
 /// # Errors
 /// Return failures for malformed controls, partial coverage and every unsanctioned finding.

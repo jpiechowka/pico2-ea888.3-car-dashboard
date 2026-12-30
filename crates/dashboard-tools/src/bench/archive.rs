@@ -11,11 +11,17 @@ use super::{BENCH, read, relative, selected};
 use crate::{files, sha};
 
 /// Return SHA-256 identities for the exact bytes in `sources`.
+///
+/// The source archive survives repeated restores of the raw Criterion files. See
+/// [`fresh_samples_and_repeat_restore`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
 pub(crate) fn hashes(sources: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, String> {
     sources.iter().map(|(name, bytes)| (name.clone(), sha(bytes))).collect()
 }
 
 /// Write `sources` to a new ZIP under `directory`, then return the archive verification result against `expected`.
+///
+/// The source archive survives repeated restores of the raw Criterion files. See
+/// [`fresh_samples_and_repeat_restore`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
 ///
 /// # Errors
 /// Return path, ZIP, I/O, extent or content mismatch errors. The source archive may remain after failure.
@@ -31,6 +37,9 @@ pub(super) fn save(
 }
 
 /// Return success after rereading the new ZIP in `directory` against `expected` identities for all `sources`.
+///
+/// The source archive survives repeated restores of the raw Criterion files. See
+/// [`fresh_samples_and_repeat_restore`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
 ///
 /// # Errors
 /// Return serialization, write, size or content mismatch errors. Failed evidence is retained.
@@ -61,6 +70,9 @@ pub(crate) fn save_checked(
 /// Validate the ZIP under `directory` against `expected`, returning only the three orientation fixture sources if
 /// present.
 ///
+/// Matching local and central ZIP headers still fail if the computed CRC differs. See
+/// [`malformed_archive_or_metadata`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
+///
 /// # Errors
 /// Reject missing, duplicate, linked, encrypted, overlapping, malformed, oversized or altered entries.
 /// Reading one extra byte forces the decoder to finish its CRC check even when the declared size is exact.
@@ -76,6 +88,9 @@ pub(super) fn verify(
 
 /// Reopen the ZIP in `directory` and verify all `expected` members.
 /// Return only orientation fixtures used by the controlled historical comparison.
+///
+/// Matching local and central ZIP headers still fail if the computed CRC differs. See
+/// [`malformed_archive_or_metadata`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
 ///
 /// # Errors
 /// Return invalid inventory, archive, extent, CRC or digest failures.

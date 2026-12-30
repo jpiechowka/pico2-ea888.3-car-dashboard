@@ -2,6 +2,9 @@
 use super::{Issue, flags, syntax};
 
 /// Return the optional opening fence and trimmed language tag for `line`, ignoring quotation prefixes.
+///
+/// A fenced Rust example in a quote keeps its language tag.
+/// See [`suppressions::tests::tokens_and_examples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 fn marker(line: &str) -> Option<(&str, &str)> {
     let mut current = line.trim_start();
     while let Some(quoted) = current.strip_prefix('>') {
@@ -20,6 +23,9 @@ fn marker(line: &str) -> Option<(&str, &str)> {
 }
 
 /// Return blocks in `text` as source, language string, and first code line counted from `first_line`.
+///
+/// One source combines a quoted fence with a separate indented example.
+/// See [`suppressions::tests::tokens_and_examples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 ///
 /// # Errors
 /// Return the opening line of any unclosed Markdown fence.
@@ -79,6 +85,9 @@ pub(super) fn parse(
 }
 
 /// Return visible Rust source from `line` as compiled by rustdoc, including de-hidden lines.
+///
+/// Hidden rustdoc lines must pass the same lint checks as displayed examples.
+/// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 fn dehide(line: &str) -> String {
     let code = line.trim_start_matches([' ', '\t']);
     let (indent, _) = line.split_at(line.len().saturating_sub(code.len()));
@@ -90,6 +99,9 @@ fn dehide(line: &str) -> String {
 }
 
 /// Return violations in `text` with one-based offsets relative to `first_line`.
+///
+/// The documentation controls distinguish executable Rust from other fence languages.
+/// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 ///
 /// # Errors
 /// Reject malformed examples or an invalid, embedded Rust fragment.

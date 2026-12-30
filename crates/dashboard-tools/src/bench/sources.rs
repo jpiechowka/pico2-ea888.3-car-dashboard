@@ -10,6 +10,9 @@ use super::{BENCH, BUILD, NATIVE, read, relative};
 
 /// Return a canonical UTF-8 repository-relative path for `path` beneath `root`.
 ///
+/// A nested non-Rust input must appear under its portable repository-relative name. See
+/// [`portable_source_inventory`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
+///
 /// # Errors
 /// Reject noncanonical or nonportable paths without disclosing their contents.
 pub(crate) fn key(
@@ -27,6 +30,9 @@ pub(crate) fn key(
 }
 
 /// Return immediate children of `path` under the shared inventory limit.
+///
+/// A nested non-Rust input must appear under its portable repository-relative name. See
+/// [`portable_source_inventory`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
 ///
 /// # Errors
 /// Reject unreadable or linked directories, excessive fanout or failed directory enumeration.
@@ -49,11 +55,17 @@ pub(crate) fn entries(path: &Path) -> Result<Vec<PathBuf>, String> {
 
 /// Return all ordinary files below `tree` in stable relative order, including non-Rust fixtures.
 ///
+/// A nested non-Rust input must appear under its portable repository-relative name. See
+/// [`portable_source_inventory`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
+///
 /// # Errors
 /// Reject links, special files, filesystem errors and excessive path depth, length or file count.
 pub(super) fn tree_files(tree: &Path) -> Result<BTreeSet<String>, String> { matching(tree, "") }
 
 /// Return the regular files under `tree` with `suffix`, traversing unrelated Criterion outputs without retaining them.
+///
+/// The selected run must include its Criterion samples without taking another run's files. See
+/// [`fresh_samples_and_repeat_restore`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
 ///
 /// # Errors
 /// Reject links, excessive depth, more than one million directory entries or excessive matching files.
@@ -91,6 +103,9 @@ pub(super) fn matching(
 
 /// Add every ordinary source under `name` within `root` to `paths`, preserving directory prefixes.
 ///
+/// A nested non-Rust input must appear under its portable repository-relative name. See
+/// [`portable_source_inventory`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
+///
 /// # Errors
 /// Return invalid path, tree traversal or duplicate-entry errors.
 fn add_tree(
@@ -108,6 +123,9 @@ fn add_tree(
 
 /// Return canonical POSIX source names under `root`, including root manifests/configuration and each shared
 /// crate's root files and complete source tree.
+///
+/// A nested non-Rust input must appear under its portable repository-relative name. See
+/// [`portable_source_inventory`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
 ///
 /// # Errors
 /// Reject missing required inputs, linked or nonportable names, excessive inventories or traversal failures.
@@ -136,6 +154,9 @@ pub(crate) fn shared_inputs(root: &Path) -> Result<BTreeSet<String>, String> {
 }
 
 /// Return the exact pre- or post-run input bytes at `root`, including local patched dependencies.
+///
+/// All mandatory native producer and workload inputs must retain their exact file contents. See
+/// [`native_snapshot_and_host_probes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
 ///
 /// # Errors
 /// Reject missing, oversized or inaccessible inventory members. Callers must compare before and after the run.
@@ -187,6 +208,9 @@ pub(super) fn snapshot(root: &Path) -> Result<BTreeMap<String, Vec<u8>>, String>
 }
 
 /// Return the exact source bytes for the checked relative `paths` below `root`.
+///
+/// All mandatory native producer and workload inputs must retain their exact file contents. See
+/// [`native_snapshot_and_host_probes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
 ///
 /// # Errors
 /// Return size, I/O and identity failures.

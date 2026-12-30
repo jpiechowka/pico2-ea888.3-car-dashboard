@@ -26,6 +26,9 @@ pub(super) struct Diagnostic {
 ///
 /// Return the ordered diagnostic list.
 ///
+/// Mixed Cargo messages retain the compiler error code and its rendered diagnostic. See
+/// [`contracts::tests::compiler_diagnostics`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/tests.rs).
+///
 /// # Errors
 /// Reject invalid UTF-8 and malformed or ambiguous Cargo records, including code and rendered fields.
 pub(super) fn errors(bytes: &[u8]) -> Result<Vec<Diagnostic>, String> {
@@ -85,6 +88,9 @@ pub(super) fn errors(bytes: &[u8]) -> Result<Vec<Diagnostic>, String> {
 ///
 /// Return success only for this rejection.
 ///
+/// Unrelated compiler errors invalidate an otherwise matching feature guard. See
+/// [`contracts::tests::security_diagnostic`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/tests.rs).
+///
 /// # Errors
 /// Reject compiler success, unrelated diagnostics and missing or extra errors.
 pub(super) fn rejection(
@@ -104,6 +110,9 @@ pub(super) fn rejection(
 /// Verify the no-pairing guard against the vendor source in `root` for compiler `target`.
 ///
 /// Return success for the expected compiler rejection.
+///
+/// An absent checkout must never satisfy the expected security rejection. See
+/// [`contracts::tests::unavailable_contract_inputs`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/tests.rs).
 ///
 /// # Errors
 /// Report execution, logging and exact diagnostic mismatches.

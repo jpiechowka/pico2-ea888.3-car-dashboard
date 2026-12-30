@@ -520,3 +520,92 @@ fn portable_source_inventory() -> Result<(), String> {
     check!(sources::shared_inputs(root).is_err());
     Ok(())
 }
+
+/// Replay complete matched archives through the strict and historical command routes.
+///
+/// # Errors
+/// Return evidence, admission or unexpected command status failures.
+#[test]
+fn comparison_command_routes() -> Result<(), String> {
+    let folder = tempdir().checked()?;
+    let before = folder.path().join("before");
+    let after = folder.path().join("after");
+    create_fixture(&before).map(drop)?;
+    create_fixture(&after).map(drop)?;
+    let base = before.as_os_str().to_owned();
+    let candidate = after.as_os_str().to_owned();
+    let args = [
+        "compare".into(),
+        base.clone(),
+        candidate.clone(),
+        "--budget-percent=5".into(),
+        "--gate".into(),
+    ];
+    check!(compare::compare(&records::load(&before)?, &records::load(&after)?, 5.0)?.1);
+    let historical = ["compare-selected".into(), base, candidate];
+    check!(super::run(&historical).is_err());
+    let [config, rules, view] = selected::FILES;
+    for (path, new) in [(&before, false), (&after, true)] {
+        let mut fixture = legacy();
+        let migration = if new {
+            "                orientation: None,\n"
+        } else {
+            ""
+        };
+        for name in [config, rules] {
+            fixture
+                .selected
+                .extend([(name.into(), format!("struct C {{}}\n{migration}").into_bytes())]);
+        }
+        let standalone = if new {
+            "\nfn orientation(c: &mut Criterion) {\n}\n"
+        } else {
+            ""
+        };
+        fixture
+            .selected
+            .extend([(view.into(), format!("fn view() {{}}\n{standalone}").into_bytes())]);
+        let hashes = archive::hashes(&fixture.selected);
+        fs::remove_file(path.join("source.zip")).checked()?;
+        archive::save(path, &fixture.selected, &hashes)?;
+        let metadata = path.join("metadata.json");
+        let mut contents: Value = serde_json::from_slice(&fs::read(&metadata).checked()?).checked()?;
+        *contents.get_mut("sha256").checked()? = json!(hashes);
+        fs::write(metadata, serde_json::to_vec(&contents).checked()?).checked()?;
+    }
+    check!(super::run(&args).is_err_and(|error| error.contains("fixture or capture source changed")));
+    let (_kind, paths) = historical.split_first().checked()?;
+    let mut recorded = Vec::new();
+    selected::run(paths, |bytes| {
+        recorded.extend_from_slice(bytes);
+        Ok(())
+    })?;
+    let report: Value = serde_json::from_slice(&recorded).checked()?;
+    check_eq!(report.get("before").checked()?, "before");
+    check_eq!(report.get("after").checked()?, "after");
+    check_eq!(report.pointer("/rows/0/workload").checked()?, "fixture");
+    check_eq!(report.pointer("/rows/0/median_ci_overlap").checked()?, &true);
+    check!(super::run(&["restore".into(), "../outside".into()]).is_err());
+    Ok(())
+}
+
+/// Verify real source capture includes all required inputs plus binaries and shares the same file hashes.
+///
+/// # Errors
+/// Return missing source or mismatch against an independent file read.
+#[test]
+fn native_snapshot_and_host_probes() -> Result<(), String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let snapshot = sources::snapshot(&root)?;
+    for name in once(BENCH).chain(BUILD).chain(NATIVE) {
+        check_eq!(snapshot.get(name).checked()?, &fs::read(root.join(name)).checked()?);
+    }
+    let (platform, cpu) = environment::platform()?;
+    check!(!platform.trim().is_empty() && !cpu.trim().is_empty());
+    let directory = tempdir().checked()?;
+    let missing = directory.path().join("unavailable");
+    check!(environment::revision(&missing).is_err());
+    check!(environment::configuration(&missing).is_err());
+    check!(environment::compiler(&missing).is_err());
+    Ok(())
+}

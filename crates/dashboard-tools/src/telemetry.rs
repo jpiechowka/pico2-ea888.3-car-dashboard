@@ -56,6 +56,9 @@ struct Rejection {
 
 /// Return the accepted groups, errors and gap counts in UTF-8 `reader`, accepting CR, LF and CRLF.
 ///
+/// Real producer output must decode and round-trip through the report encoder. See
+/// [`actual_rust_producer_and_encoder_roundtrip`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/telemetry/tests.rs).
+///
 /// # Errors
 /// Reject invalid UTF-8, I/O failures or line number overflow without publishing the partial read.
 fn parse<Source>(reader: Source) -> Result<Report, String>
@@ -75,6 +78,9 @@ where
 }
 
 /// Return the native input and output paths selected by `args` without resolving relative components.
+///
+/// A report cannot overwrite its capture, and invalid UTF-8 leaves the previous report intact. See
+/// [`command_roundtrip_and_publication_guards`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/telemetry/tests.rs).
 ///
 /// # Errors
 /// Reject absent, empty, repeated or unknown arguments before opening either file.
@@ -106,6 +112,9 @@ fn paths(args: &[OsString]) -> Result<(&Path, &Path), String> {
 
 /// Open the regular `capture` only after ensuring that `destination` cannot overwrite the same path.
 /// Return its open input handle.
+///
+/// A report cannot overwrite its capture, and invalid UTF-8 leaves the previous report intact. See
+/// [`command_roundtrip_and_publication_guards`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/telemetry/tests.rs).
 ///
 /// # Errors
 /// Refuse unreadable input, nonregular files, linked or read-only output, and aliased paths.
@@ -153,6 +162,9 @@ fn open(
 
 /// Publish `report` at `destination` only after a complete pretty-printed JSON document has been synced.
 ///
+/// A report cannot overwrite its capture, and invalid UTF-8 leaves the previous report intact. See
+/// [`command_roundtrip_and_publication_guards`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/telemetry/tests.rs).
+///
 /// # Errors
 /// Return output creation, serialization, write, sync or replacement errors. The previous report
 /// is retained until the final rename. Directory metadata is not synced.
@@ -186,6 +198,9 @@ fn publish(
 }
 
 /// Collect a single capture according to `args` and return success only for a report without errors.
+///
+/// A report cannot overwrite its capture, and invalid UTF-8 leaves the previous report intact. See
+/// [`command_roundtrip_and_publication_guards`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/telemetry/tests.rs).
 ///
 /// # Errors
 /// Report argument, file and logging failures. Invalid groups still produce JSON with the accepted

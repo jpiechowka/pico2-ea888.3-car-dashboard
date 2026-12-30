@@ -43,6 +43,9 @@ struct WarningPolicy {
 
 /// Return only the permitted identity variables in `entries`, never echoing values on failure.
 ///
+/// Build overrides must be rejected without exposing their values. See
+/// [`compiler_and_configuration_policy`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
+///
 /// # Errors
 /// Reject compiler, wrapper, Cargo and Criterion output overrides or unreadable recorded values.
 pub(super) fn checked_env<Entries>(entries: Entries) -> Result<BTreeMap<String, String>, String>
@@ -71,6 +74,9 @@ where
 
 /// Return private stdout and stderr for `command`, including the real exit status.
 ///
+/// A real platform query must return both a version and a CPU descriptor. See
+/// [`native_snapshot_and_host_probes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
+///
 /// # Errors
 /// Return a supervision failure without forwarding secret Cargo configuration diagnostics.
 fn private(command: &mut Command) -> Result<Output, String> {
@@ -78,6 +84,9 @@ fn private(command: &mut Command) -> Result<Output, String> {
 }
 
 /// Return UTF-8 stdout from `command`, with its trusted `role` in any failure message.
+///
+/// A real platform query must return both a version and a CPU descriptor. See
+/// [`native_snapshot_and_host_probes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
 ///
 /// # Errors
 /// Return launch, supervision, nonzero exit, empty output or encoding failures.
@@ -93,6 +102,9 @@ fn query(
 }
 
 /// Return the accepted policy label for Cargo's `key` from its `success` status and private `stdout` and `stderr`.
+///
+/// Build overrides must be rejected without exposing their values. See
+/// [`compiler_and_configuration_policy`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
 ///
 /// # Errors
 /// Reject unexpected configuration, missing warning denial or unrelated command failures.
@@ -120,6 +132,9 @@ pub(super) fn setting(
 
 /// Return the effective Cargo policy labels for `host`, including ancestors, user settings and includes.
 ///
+/// Probing a missing workspace cannot establish a trusted toolchain or revision. See
+/// [`native_snapshot_and_host_probes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
+///
 /// # Errors
 /// Reject overrides or configuration probe failures without recording raw settings.
 pub(crate) fn configuration(host: &Path) -> Result<BTreeMap<String, String>, String> {
@@ -144,6 +159,9 @@ pub(crate) fn configuration(host: &Path) -> Result<BTreeMap<String, String>, Str
 
 /// Return the exact rustup compiler executable and verbose version selected under `host`.
 ///
+/// Probing a missing workspace cannot establish a trusted toolchain or revision. See
+/// [`native_snapshot_and_host_probes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
+///
 /// # Errors
 /// Reject prohibited environment overrides, missing executables or failed toolchain probes.
 pub(crate) fn compiler(host: &Path) -> Result<(String, String), String> {
@@ -162,6 +180,9 @@ pub(crate) fn compiler(host: &Path) -> Result<(String, String), String> {
 
 /// Return the platform descriptor and processor identity for matched host comparisons.
 ///
+/// A real platform query must return both a version and a CPU descriptor. See
+/// [`native_snapshot_and_host_probes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
+///
 /// # Errors
 /// Return a failing OS probe or unavailable compiler identity.
 pub(super) fn platform() -> Result<(String, String), String> {
@@ -174,6 +195,9 @@ pub(super) fn platform() -> Result<(String, String), String> {
 }
 
 /// Return the Git HEAD for the source checkout `root` before capture.
+///
+/// Probing a missing workspace cannot establish a trusted toolchain or revision. See
+/// [`native_snapshot_and_host_probes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/bench/tests.rs).
 ///
 /// # Errors
 /// Reject failed Git queries or noncanonical object names.

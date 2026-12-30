@@ -90,6 +90,9 @@ struct Manifest {
 
 /// Parse a bounded host catalogue from JSON `bytes` and return eight ordered rows.
 ///
+/// Repeated feature names or a short catalogue make the export invalid. See
+/// [`contracts::tests::profile_inventory`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/tests.rs).
+///
 /// # Errors
 /// Reject malformed types, duplicate keys and duplicate or multi-feature selections.
 pub(super) fn profiles(bytes: &[u8]) -> Result<[Profile; 8], String> {
@@ -115,6 +118,9 @@ pub(super) fn profiles(bytes: &[u8]) -> Result<[Profile; 8], String> {
 
 /// Parse bounded TOML at `path` as `Record`.
 ///
+/// The exported profiles are compared with the checked-in board manifests. See
+/// [`contracts::clocks::tests::clock_consumers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/clocks.rs).
+///
 /// # Errors
 /// Return a read or structure error without exposing source content.
 fn manifest<Record>(path: &Path) -> Result<Record, String>
@@ -128,6 +134,9 @@ where
 /// `aliases`. Remove each matched alias so extra unreviewed entries can be detected.
 ///
 /// Return success when the utility matrix agrees.
+///
+/// Changing a probe alias to a run command must fail before execution. See
+/// [`contracts::clocks::tests::clock_consumers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/clocks.rs).
 ///
 /// # Errors
 /// Reject changed defaults, binaries or feature mappings and any unexpected command token.
@@ -186,6 +195,9 @@ fn utilities(
 /// Remove one verified dashboard `alias` from `aliases`, checking exact action,
 /// package, profile and the unordered selected `features`.
 ///
+/// The checked-in dashboard aliases select the exact features of each named row. See
+/// [`contracts::clocks::tests::clock_consumers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/clocks.rs).
+///
 /// # Errors
 /// Return a missing or changed alias, extra argument or duplicate feature.
 fn dashboard(
@@ -225,6 +237,9 @@ fn dashboard(
 /// Compare `rows` with the selected `firmware` manifests, defaults, alias inventory and M33 flags.
 ///
 /// Return success for an exact match.
+///
+/// A changed utility action invalidates the combined catalogue and alias check. See
+/// [`contracts::clocks::tests::clock_consumers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/clocks.rs).
 ///
 /// # Errors
 /// Reject target drift, missing or surplus commands and unsupported feature defaults.
@@ -282,6 +297,9 @@ fn aliases(
 ///
 /// Return success for the reviewed source bindings.
 ///
+/// An extra PLL override is rejected even with the reviewed setup still present. See
+/// [`contracts::clocks::tests::clock_consumers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/clocks.rs).
+///
 /// # Errors
 /// Reject missing clock setup, unintended PLL or voltage overrides, and clock-specific display paths.
 fn adapter(firmware: &Path) -> Result<(), String> {
@@ -320,6 +338,9 @@ fn adapter(firmware: &Path) -> Result<(), String> {
 /// Build a compile-only command in `firmware` for `features`. Clear custom selectors
 /// before applying the optional CPU, SPI and voltage `custom` tuple.
 /// Return the unexecuted command.
+///
+/// The named build clears all inherited custom values and the custom build sets all three. See
+/// [`contracts::tests::profile_compiler_inputs`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/tests.rs).
 pub(super) fn command(
     firmware: &Path,
     features: &str,
@@ -340,6 +361,9 @@ pub(super) fn command(
 }
 
 /// Match `success` and UTF-8 `stderr` to an optional `expected` compiler rejection.
+///
+/// A successful compile cannot pass a negative control even with matching stderr. See
+/// [`contracts::tests::profile_compiler_inputs`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/tests.rs).
 ///
 /// # Errors
 /// Return failure for an unrelated error, an accepted conflict or a rejected positive.
@@ -366,6 +390,9 @@ pub(super) fn accepted(
 /// `expected` is the diagnostic required for a negative control.
 ///
 /// Return success for the expected outcome.
+///
+/// An unavailable firmware directory stops the initial positive control. See
+/// [`contracts::clocks::tests::clock_consumers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/clocks.rs).
 ///
 /// # Errors
 /// Propagate supervisor, diagnostic and logging failures with selection context.
@@ -405,6 +432,9 @@ fn compile(
 /// named/custom conflicts for the `rows` selected in `firmware`.
 ///
 /// Return success for all 50 outcomes.
+///
+/// The complete series stops if the control build cannot start. See
+/// [`contracts::clocks::tests::clock_consumers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/clocks.rs).
 ///
 /// # Errors
 /// Stop at the first incorrect compiler outcome.
@@ -451,6 +481,9 @@ fn matrix(
 /// Verify the catalogue exported at `root` and all consumers, including the compiler
 /// matrix when `full` is requested. Host tools run in the repository root.
 ///
+/// Failure to launch the profile exporter prevents acceptance of the firmware catalogue. See
+/// [`contracts::tests::unavailable_contract_inputs`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/tests.rs).
+///
 /// # Errors
 /// Return the first export, input, alias, configuration or compile failure.
 pub(super) fn check(
@@ -491,4 +524,59 @@ pub(super) fn check(
         matrix(&firmware, &rows)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    //! Catalogue and alias consistency across build consumers.
+    use std::fs;
+    use std::path::Path;
+
+    use dashboard_config_tools::build_options::profiles_json;
+    use tempfile::tempdir;
+
+    use super::{adapter, aliases, matrix, profiles};
+    use crate::checks::{Checked as _, check};
+
+    /// Validate the exported clock rows against both actual firmware manifests.
+    /// A utility alias changing from build to run and an unintended PLL override
+    /// must each invalidate the reviewed source contracts.
+    ///
+    /// # Errors
+    /// Return missing inputs, rejected reference files or an accepted mutation.
+    #[test]
+    fn clock_consumers() -> Result<(), String> {
+        let firmware = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../firmware");
+        let rows = profiles(&profiles_json()?)?;
+        aliases(&firmware, &rows)?;
+        adapter(&firmware)?;
+        let dir = tempdir().checked()?;
+        let root = dir.path();
+        for path in [
+            ".cargo/config.toml",
+            "pico2/Cargo.toml",
+            "ble-probe/Cargo.toml",
+            "pico2/src/clock_profile.rs",
+            "pico2/src/main.rs",
+            "pico2/src/drivers/display.rs",
+        ] {
+            let copy = root.join(path);
+            fs::create_dir_all(copy.parent().checked()?).checked()?;
+            let _bytes = fs::copy(firmware.join(path), copy).checked()?;
+        }
+        let config = root.join(".cargo/config.toml");
+        let before = fs::read_to_string(&config).checked()?;
+        let run = before.replacen("build -p dashboard-ble-probe", "run -p dashboard-ble-probe", 1);
+        check!(before != run);
+        fs::write(&config, run).checked()?;
+        check!(aliases(root, &rows).err().checked()?.contains("build-only"));
+        fs::write(config, before).checked()?;
+        aliases(root, &rows)?;
+        let clock = root.join("pico2/src/clock_profile.rs");
+        let source = fs::read_to_string(&clock).checked()?;
+        fs::write(clock, format!("{source}\nmanual_pll();\n")).checked()?;
+        check!(adapter(root).err().checked()?.contains("override"));
+        check!(matrix(&root.join("missing-firmware"), &rows).is_err());
+        dir.close().checked()
+    }
 }

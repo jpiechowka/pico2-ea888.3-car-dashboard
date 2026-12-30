@@ -34,9 +34,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@v7.1.0
-        with:
-          python-version: '3.11'
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: nightly-2026-12-27
@@ -55,20 +52,28 @@ jobs:
               export RUST_POLICY_BASE="$(git rev-parse "${GITHUB_SHA}^")"
             fi
           fi
-          # Check the gate itself before running any candidate Python. A future
-          # protection change needs independent base review. This first parent
-          # predates all verification scripts.
+          # Check control continuity, then build the verifier from the trusted
+          # tree in its own Cargo context before inspecting the candidate.
+          # The original migration parent is the only pre-policy bootstrap.
           if [[ "$RUST_POLICY_BASE" != c1a546d5de90587d35e45785bd261b241568a4eb ]]; then
-            git cat-file -e "$RUST_POLICY_BASE:host/scripts/verify_rust.py"
+            git cat-file -e "$RUST_POLICY_BASE:crates/dashboard-tools/src/policy/verify.rs"
             git diff --exit-code "$RUST_POLICY_BASE" HEAD -- \
-              .github/workflows/ci.yml 'host/scripts/*rust*.py' \
-              host/scripts/benchmark_environment.py host/scripts/owned_process.py \
-              firmware/scripts/script_values.py docs/validation/rust-lint-inventory.json
+              .github/workflows/ci.yml crates/dashboard-tools crates/dashboard-runner crates/dashboard-config/tests/support \
+              'host/scripts/*rust*.py' host/scripts/benchmark_environment.py \
+              host/scripts/owned_process.py firmware/scripts/script_values.py \
+              firmware/research/owned_process.py firmware/research/script_values.py \
+              .cargo/config .cargo/config.toml firmware/.cargo/config firmware/.cargo/config.toml Cargo.lock docs/validation/rust-lint-inventory.json
           fi
+
+          verifier_root="$(mktemp -d "$(cygpath -u "$RUNNER_TEMP")/policy.XXXXXXXX")"
+          git worktree add --detach "$verifier_root" "$RUST_POLICY_BASE"
+          (cd "$verifier_root" && cargo build --locked -p dashboard-tools)
+          verifier="$verifier_root/target/debug/dashboard-tools.exe"
           if [[ "$GITHUB_EVENT_NAME" == release || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            python host/scripts/verify_rust.py --preflight
+            "$verifier" verify --preflight
+            echo "TRUSTED_VERIFIER=$verifier" >> "$GITHUB_ENV"
           else
-            python host/scripts/verify_rust.py --quick
+            "$verifier" verify --quick
           fi
       - name: Plan release partitions after all prerequisites pass
         id: plan
@@ -76,7 +81,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          shards="$(python host/scripts/rust_release.py --list)"
+          shards="$("$TRUSTED_VERIFIER" release --list)"
           echo "shards=$shards" >> "$GITHUB_OUTPUT"
 
   release-matrix:
@@ -95,15 +100,12 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7.1.0
-        with:
-          python-version: '3.11'
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: nightly-2026-12-27
           components: clippy,rustfmt,llvm-tools-preview
           targets: thumbv8m.main-none-eabihf,thumbv6m-none-eabi,wasm32-unknown-unknown
-      - run: python host/scripts/rust_release.py --shard ${{ matrix.shard }}
+      - run: cargo run --locked -p dashboard-tools -- release --shard ${{ matrix.shard }}
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: release-check-${{ github.run_attempt }}-${{ matrix.shard }}
@@ -122,9 +124,6 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7.1.0
-        with:
-          python-version: '3.11'
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: nightly-2026-12-27
@@ -135,7 +134,7 @@ jobs:
           pattern: release-check-${{ github.run_attempt }}-*
           merge-multiple: true
           path: target/release-receipts
-      - run: python host/scripts/rust_release.py --merge
+      - run: cargo run --locked -p dashboard-tools -- release --merge
 
   python-quality:
     name: Python quality (${{ matrix.os }}, ${{ matrix.python }})
@@ -152,44 +151,28 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: pip
           cache-dependency-path: python-quality-requirements.txt
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-12-27
+      - uses: Swatinem/rust-cache@v2.9.3
       - name: Install hash-locked quality tools
         run: python -m pip install --require-hashes -r python-quality-requirements.txt
       - name: Lint all Python sources
-        run: python host/scripts/check_python.py lint
+        run: cargo run --locked -p dashboard-tools -- check-python lint
       - name: Check Python formatting
-        run: python host/scripts/check_python.py format
+        run: cargo run --locked -p dashboard-tools -- check-python format
       - name: Strict types for all Python sources
-        run: python host/scripts/check_python.py mypy
+        run: cargo run --locked -p dashboard-tools -- check-python mypy
       - name: Python inventory coverage
-        # Bash fails on every native command, including on Windows runners.
+        run: cargo test --locked -p dashboard-tools check_python
+      - name: Experimental proof contracts with assertions enabled and disabled
+        working-directory: firmware/research
         shell: bash
         run: |
-          python host/scripts/test_python_inventory.py
-          python -O host/scripts/test_python_inventory.py
-      - name: ELF and UF2 admission regressions
-        run: python firmware/scripts/test_program_image.py
-      - name: BLE utility admission regressions
-        shell: bash
-        run: |
-          python firmware/scripts/test_ble_probe_image.py
-          python -O firmware/scripts/test_ble_probe_image.py
-          python firmware/scripts/test_probe_security_guard.py
-          python -O firmware/scripts/test_probe_security_guard.py
-      - name: Browser process ownership regressions
-        run: python -m unittest discover -s configurator/scripts -p test_browser_process.py
-      - name: Shared process ownership and stream bounds
-        run: python -m unittest discover -s host/scripts -p test_owned_process.py
-      - name: Typed tools and export regressions
-        shell: bash
-        run: |
-          python firmware/scripts/test_cargo_diagnostics.py
-          python firmware/scripts/test_image_fixture.py
-          python host/scripts/test_benchmark_capture.py
-          python host/scripts/test_selected_comparison.py
-          python -O firmware/scripts/test_cargo_diagnostics.py
-          python -O firmware/scripts/test_image_fixture.py
-          python -O host/scripts/test_benchmark_capture.py
-          python -O host/scripts/test_selected_comparison.py
+          set -euo pipefail
+          suites=(test_image_fixture test_llvm_stack test_owned_process test_stack_budget test_validation_policy test_experimental_gate test_proof_evidence test_ordinary_result_migration test_config_stack.FirstBootSourceContract test_config_sources.SourcePhaseSnapshot test_phase_comparison test_startup_assembly)
+          python -B -m unittest "${suites[@]}"
+          python -B -O -m unittest "${suites[@]}"
 
   host-tools:
     name: Dashboard host tools (${{ matrix.os }})
@@ -203,14 +186,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: nightly-2026-12-27
-          components: clippy
+          components: clippy,rustfmt,llvm-tools-preview
+          targets: thumbv6m-none-eabi
       - uses: Swatinem/rust-cache@v2.9.3
       - name: Native process, artifact and gallery contracts
         run: cargo test --locked -p dashboard-tools -p dashboard-runner
       - name: Strict host tool checks
         run: cargo clippy --locked -p dashboard-tools -p dashboard-runner --all-targets -- -D warnings
-      - name: Optimized gallery regressions
-        run: cargo test --release --locked -p dashboard-tools gallery
+      - name: Optimized runner, gallery, firmware and evidence regressions
+        run: cargo test --release --locked -p dashboard-tools -p dashboard-runner
 
   fmt:
     name: Format
@@ -366,12 +350,15 @@ jobs:
         working-directory: .
         shell: pwsh
         run: |
-          python firmware/scripts/test_target_capture.py
+          cargo build --locked --manifest-path studio-helper/Cargo.toml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m unittest discover -s studio-helper/tests -p 'test_*.py'
+          cargo test --locked -p dashboard-tools dashboard
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m unittest discover -s configurator/scripts -p 'test_browser_process.py'
+          cargo run --locked -p dashboard-tools -- helper-http
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p dashboard-tools browser
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 
   configurator:
     name: Configurator state and native tests
@@ -455,7 +442,7 @@ jobs:
           trunk --version
           trunk build --release --locked
       - name: Browser process cleanup contracts
-        run: python3 -m unittest discover -s scripts -p 'test_browser_process.py'
+        run: cargo test --locked --manifest-path ../Cargo.toml -p dashboard-tools browser
       - name: Browser storage, worker, transport and rendering failures
         timeout-minutes: 15
         env:
@@ -468,7 +455,8 @@ jobs:
             exit 1
           fi
           "$browser" --version
-          python3 scripts/browser_failure_tests.py --browser "$browser" --dist target/browser-tests --timeout 90
+          cd ..
+          cargo run --locked -p dashboard-tools -- browser-tests --browser "$browser" --dist configurator/target/browser-tests --timeout 90
 
   host:
     name: Host contracts and benchmark smoke
@@ -506,11 +494,9 @@ jobs:
         run: cargo test --locked --benches
         working-directory: host
       - name: Benchmark comparison contracts
-        run: python3 scripts/test_benchmark_comparison.py
-        working-directory: host
+        run: cargo test --locked -p dashboard-tools bench
       - name: Telemetry collector and producer contracts
-        run: python3 scripts/test_telemetry_export.py
-        working-directory: host
+        run: cargo test --locked -p dashboard-tools telemetry
 
   image-contracts:
     name: Image admission and snapshot regressions
@@ -520,28 +506,21 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: nightly-2026-12-27
+          components: clippy,rustfmt,llvm-tools-preview
+          targets: thumbv6m-none-eabi
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           cache-targets: 'false'
           prefix-key: image-contracts-downloads
       - name: Target artifact capture contracts
         run: |
-          cargo fetch --locked --manifest-path ../Cargo.toml
-          python3 scripts/test_target_capture.py
-          python3 scripts/test_practical_image.py
-          python3 -O scripts/test_practical_image.py
-          python3 scripts/test_clock_profiles.py
-          python3 -m unittest discover -s scripts -p test_config_stack.py -k FirstBootSourceContract
-          python3 -O -m unittest discover -s scripts -p test_config_stack.py -k FirstBootSourceContract
-          python3 scripts/test_stack_budget.py
-          python3 -O scripts/test_stack_budget.py
-          python3 -O scripts/test_validation_policy.py
-        working-directory: firmware
+          cargo test --locked -p dashboard-tools
+          cargo run --locked -p dashboard-tools -- contracts clock-aliases
       - name: Experimental snapshot regressions
         run: |
           python3 -B -m unittest test_config_sources.SourcePhaseSnapshot test_phase_comparison
           python3 -B -O -m unittest test_config_sources.SourcePhaseSnapshot test_phase_comparison
-        working-directory: firmware/scripts
+        working-directory: firmware/research
 
   vendor-radio:
     name: Radio source, driver and security contracts
@@ -562,8 +541,8 @@ jobs:
       - name: Verify radio source and firmware provenance
         run: |
           target/release/dashboard-provenance radio --vendor-root firmware/vendor
-          python3 firmware/scripts/test_radio_vendor.py
-          python3 -O firmware/scripts/test_radio_vendor.py
+          cargo test --locked -p dashboard-provenance
+          cargo test --release --locked -p dashboard-provenance
       - name: HCI controller boundary regressions
         run: cargo test --locked --manifest-path firmware/vendor/bt-hci/Cargo.toml --target x86_64-unknown-linux-gnu --lib
       - name: Strict HCI controller lint
@@ -591,7 +570,7 @@ jobs:
         run: |
           cargo test --locked --manifest-path firmware/vendor/trouble-host/Cargo.toml --target x86_64-unknown-linux-gnu --lib --no-default-features --features central,gatt,scan,discovery-no-security,default-packet-pool -- --test-threads=1
           cargo test --locked --manifest-path firmware/vendor/trouble-host/Cargo.toml --target x86_64-unknown-linux-gnu --lib --no-default-features --features central,gatt,scan,discovery-no-security,default-packet-pool-size-8,default-packet-pool-mtu-251,gatt-client-notification-queue-size-4 -- --test-threads=1
-          python3 firmware/scripts/check_probe_security_guard.py --target x86_64-unknown-linux-gnu
+          cargo run --locked -p dashboard-tools -- contracts probe-security --target x86_64-unknown-linux-gnu
       - name: Strict radio and BLE documentation
         env:
           RUSTDOCFLAGS: -D warnings
@@ -620,7 +599,10 @@ jobs:
           components: llvm-tools-preview,clippy,rustfmt
           targets: thumbv6m-none-eabi
       - name: Verify the ARMv6-M compile-only fixture and artifact selector
-        run: python host/scripts/test_rust_abi.py
+        run: |
+          cargo test --locked -p dashboard-tools quality_fixtures::abi
+          cargo run --locked -p dashboard-tools -- abi
+        shell: bash
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: firmware/vendor/embassy-rp
@@ -652,7 +634,7 @@ jobs:
           host="$(rustc -vV | sed -n 's/^host: //p')"
           tools="$sysroot/lib/rustlib/$host/bin"
           libs="$sysroot/lib/rustlib/thumbv6m-none-eabi/lib"
-          archive="$(python host/scripts/rust_abi.py --hal-artifact "$out/hal-artifacts.jsonl")"
+          archive="$(cargo run --locked -p dashboard-tools -- abi --hal-artifact "$out/hal-artifacts.jsonl")"
           test -f "$archive"
           rustc --edition=2024 --crate-name rp2040_di_abi --target thumbv6m-none-eabi -C opt-level=2 -C panic=abort --emit=obj host/tests/fixtures/rp2040_di_abi.rs -o "$out/probe.o"
           "$tools/llvm-nm" -A --defined-only "$archive" > "$out/hal-symbols.txt"
@@ -714,19 +696,14 @@ jobs:
         run: cargo clippy --locked -p dashboard-pico2 --target thumbv8m.main-none-eabihf -- -D warnings
         working-directory: firmware
       - name: UART ownership compile guards
-        run: python3 scripts/check_uart_api.py
-        working-directory: firmware
+        run: cargo run --locked -p dashboard-tools -- contracts uart
       - name: Actual ARM linker alignment and reserved regions
-        run: |
-          python3 scripts/test_linker_layout.py
-          python3 -O scripts/test_linker_layout.py
-        working-directory: firmware
+        run: cargo run --locked -p dashboard-tools -- contracts linker
       - name: Logging feature and flush policy
         run: |
-          python3 scripts/test_logging_policy.py
-          python3 -O scripts/test_logging_policy.py
-          python3 scripts/check_logging_policy.py
-        working-directory: firmware
+          cargo test --locked -p dashboard-tools contracts
+          cargo run --locked -p dashboard-tools -- contracts logging
+
       - name: Vehicle transport Clippy
         run: cargo clippy --locked -p dashboard-pico2 --features ble-obd -- -D warnings
         working-directory: firmware
@@ -760,10 +737,7 @@ jobs:
           cargo doc --locked --manifest-path vendor/trouble-host/Cargo.toml --target thumbv8m.main-none-eabihf --features security-p256-cortex-m4,legacy-pairing,scan,subrating,connection-metrics --no-deps --document-private-items
         working-directory: firmware
       - name: Mutually exclusive profile guards
-        run: |
-          cargo fetch --locked --manifest-path ../Cargo.toml
-          python3 scripts/check_feature_profiles.py
-        working-directory: firmware
+        run: cargo run --locked -p dashboard-tools -- contracts profiles
 
   build-pico2:
     name: Build Pico 2 W (${{ matrix.profile }})
@@ -830,20 +804,22 @@ jobs:
           # not immutable captures or their private compiler output directories.
           cache-targets: 'false'
           prefix-key: v1-capture-downloads
-      - name: Fetch capture-tool workspace dependencies
-        run: cargo fetch --locked
-      - name: Build pico2
-        # rust-cache sets CARGO_INCREMENTAL=0. Capture owns compiler/profile inputs,
-        # including strip=none; do not pass ambient overrides through its strict gate.
+      - name: Build native capture tools
+        run: cargo build --locked -p dashboard-tools
+      - name: Build pico2 from a new attempt
         run: |
+          # Capture owns the compiler overrides, including the cache's default.
           unset CARGO_INCREMENTAL
-          python3 scripts/capture_target_bench.py "$CAPTURE_NAME" --firmware --image-gate practical --features "${{ matrix.features }}" ${{ matrix.extra_args }}
-        working-directory: firmware
-      # Capture runs the practical image gate with its explicit pre-build source context.
+          target/debug/dashboard-tools dashboard-build "$CAPTURE_NAME" --firmware --image-gate practical --features "${{ matrix.features }}" ${{ matrix.extra_args }}
       - name: Check captured flash lockout contracts
+        run: target/debug/dashboard-tools image --test-flash-lockout "$CAPTURE_ROOT/$CAPTURE_NAME/pico2.elf"
+
+      - name: Replay linker and corruption checks with optimized host tools
+        if: matrix.profile == 'stock'
         run: |
-          python3 firmware/scripts/test_flash_lockout.py "$CAPTURE_ROOT/$CAPTURE_NAME/pico2.elf"
-          python3 -O firmware/scripts/test_flash_lockout.py "$CAPTURE_ROOT/$CAPTURE_NAME/pico2.elf"
+          cargo build --locked --release -p dashboard-tools
+          target/release/dashboard-tools contracts linker
+          target/release/dashboard-tools image --test-flash-lockout "$CAPTURE_ROOT/$CAPTURE_NAME/pico2.elf"
 
   ble-probe:
     name: BLE utility ${{ matrix.tool }} (${{ matrix.profile }})
@@ -894,15 +870,17 @@ jobs:
           RUSTDOCFLAGS: -D warnings -C target-cpu=cortex-m33
         run: cargo doc --locked -p dashboard-ble-probe --bin ${{ matrix.tool }} --target thumbv8m.main-none-eabihf --features "${{ matrix.features }}" --no-deps --document-private-items
       - name: Build optimized utility with Cortex-M33 flags from Cargo config
-        # Match build_ble_probe.py; extra rustc options apply only to this binary.
+        # Match the Rust probe builder; extra rustc options apply only to this binary.
         run: cargo rustc --locked -p dashboard-ble-probe --bin ${{ matrix.tool }} --release --target thumbv8m.main-none-eabihf --features "${{ matrix.features }}" -- -C llvm-args=--inline-threshold=100000
       - name: Check linked layout and conservative stack paths
         # This is explicitly the ELF-only CI stage. CLI captures additionally
         # bind sources/options and check pinned-converter UF2 equality.
-        run: python3 scripts/ble_probe_image.py target/thumbv8m.main-none-eabihf/release/${{ matrix.tool }} --elf-only --expected-tool ${{ matrix.tool }} --result target/${{ matrix.tool }}-layout.json
+        working-directory: .
+        run: cargo run --locked -p dashboard-tools -- probe-image firmware/target/thumbv8m.main-none-eabihf/release/${{ matrix.tool }} --elf-only --expected-tool ${{ matrix.tool }} --result firmware/target/${{ matrix.tool }}-layout.json
       - name: Standard binary retains standard policy with collection feature enabled
         if: matrix.tool == 'ble-probe' && matrix.profile == 'stock'
         # Features make shared code available; only the selected binary fixes traffic policy.
         run: |
           cargo rustc --locked -p dashboard-ble-probe --bin ble-probe --release --target thumbv8m.main-none-eabihf --features ngm-collector -- -C llvm-args=--inline-threshold=100000
-          python3 scripts/ble_probe_image.py target/thumbv8m.main-none-eabihf/release/ble-probe --elf-only --expected-tool ble-probe --result target/ble-probe-collector-feature-layout.json
+          cd ..
+          cargo run --locked -p dashboard-tools -- probe-image firmware/target/thumbv8m.main-none-eabihf/release/ble-probe --elf-only --expected-tool ble-probe --result firmware/target/ble-probe-collector-feature-layout.json

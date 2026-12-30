@@ -14,6 +14,9 @@ const USAGE: &str = "usage: dashboard-tools image --test-flash-lockout ELF... [-
 
 /// Return the unique mutable symbol in `elf` previously resolved by `name`.
 ///
+/// Changing a single byte at either end of a reviewed function must prevent admission. See
+/// [`reviewed_lockout_tuples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests/lockout.rs).
+///
 /// # Errors
 /// Fail if the fixture no longer contains the requested symbol.
 fn symbol_mut<'image>(
@@ -28,6 +31,9 @@ fn symbol_mut<'image>(
 
 /// Borrow `size` loaded bytes from `elf` at virtual `address` in `section`.
 /// Return the writable, file-backed region of the test copy.
+///
+/// Moving an intact SRAM helper or truncating its load backing must invalidate the fixture. See
+/// [`reviewed_lockout_tuples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests/lockout.rs).
 ///
 /// # Errors
 /// Reject arithmetic overflow, memory outside the section or incomplete file backing.
@@ -53,6 +59,9 @@ fn storage<'image>(
 /// Run `change` on a private copy of `elf` and require the modified `label` case to fail.
 /// Return success only for a constructed and rejected mutation.
 ///
+/// Changing a single byte at either end of a reviewed function must prevent admission. See
+/// [`reviewed_lockout_tuples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests/lockout.rs).
+///
 /// # Errors
 /// Report fixture construction errors separately from an unexpected acceptance.
 fn reject<Change>(
@@ -74,6 +83,9 @@ where
 /// Flip one byte at `offset` in the protected `body` of a detached copy of `elf`.
 /// Return success when the modified helper is rejected.
 ///
+/// Changing a single byte at either end of a reviewed function must prevent admission. See
+/// [`reviewed_lockout_tuples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests/lockout.rs).
+///
 /// # Errors
 /// Reject out-of-range controls or an accepted instruction change.
 fn flip(
@@ -92,6 +104,9 @@ fn flip(
 
 /// Check all four functions in `elf` for name, location, state, length and byte changes.
 /// Return success when each individual mutation fails admission.
+///
+/// Changing a single byte at either end of a reviewed function must prevent admission. See
+/// [`reviewed_lockout_tuples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests/lockout.rs).
 ///
 /// # Errors
 /// Fail on an unusable fixture or any accepted change, including the last byte.
@@ -151,6 +166,9 @@ fn body_controls(elf: &Elf) -> Result<(), String> {
 /// Move the complete pause helper to a different aligned address within the copied data of `elf`.
 /// Return success when the original branch no longer reaches the helper and validation fails.
 ///
+/// Moving an intact SRAM helper or truncating its load backing must invalidate the fixture. See
+/// [`reviewed_lockout_tuples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests/lockout.rs).
+///
 /// # Errors
 /// Reject a fixture that cannot contain the change, or acceptance of the displaced target.
 fn displaced(elf: &Elf) -> Result<(), String> {
@@ -171,6 +189,9 @@ fn displaced(elf: &Elf) -> Result<(), String> {
 
 /// Corrupt the complete initialized LOAD mapping for `elf` without executing any bytes.
 /// Return success only when the mapping mutations are rejected.
+///
+/// Moving an intact SRAM helper or truncating its load backing must invalidate the fixture. See
+/// [`reviewed_lockout_tuples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests/lockout.rs).
 ///
 /// # Errors
 /// Reject missing fixture metadata or an accepted copy, backing or capacity error.
@@ -232,6 +253,9 @@ fn copy_controls(elf: &Elf) -> Result<(), String> {
 /// Exercise section, settings, copy, vector and stack metadata controls on `elf`.
 /// Return success after verifying rejection of each malformed fixture.
 ///
+/// Moving an intact SRAM helper or truncating its load backing must invalidate the fixture. See
+/// [`reviewed_lockout_tuples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests/lockout.rs).
+///
 /// # Errors
 /// Fail on fixture errors, missed mutations or an unrelated stack rejection.
 fn layout_controls(elf: &Elf) -> Result<(), String> {
@@ -279,6 +303,9 @@ fn layout_controls(elf: &Elf) -> Result<(), String> {
 /// Read the four complete instruction bodies in `elf` and the wrapper branch displacement.
 /// Return borrowed bytes in tuple order and the unsigned displacement in bytes.
 ///
+/// Both donor directions must reject mixed wrapper and FIFO pairs without changing either source ELF. See
+/// [`reviewed_lockout_tuples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests/lockout.rs).
+///
 /// # Errors
 /// Reject missing bodies, invalid section extents and reversed branch targets.
 fn instructions(elf: &Elf) -> Result<([&[u8]; 4], u32), String> {
@@ -300,6 +327,9 @@ fn instructions(elf: &Elf) -> Result<([&[u8]; 4], u32), String> {
 
 /// Repack `parts` consecutively into a detached `elf` starting at its existing wrapper.
 /// The verified `delta` in bytes travels with that wrapper even if its length changes.
+///
+/// Both donor directions must reject mixed wrapper and FIFO pairs without changing either source ELF. See
+/// [`reviewed_lockout_tuples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests/lockout.rs).
 ///
 /// Return success after copying the bodies and updating their symbol entries.
 ///
@@ -340,6 +370,9 @@ fn repack(
 /// Replace one body at a time in `recipient` with that of a validated `donor`.
 /// Return success when each unreviewed combination is rejected.
 ///
+/// Both donor directions must reject mixed wrapper and FIFO pairs without changing either source ELF. See
+/// [`reviewed_lockout_tuples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests/lockout.rs).
+///
 /// # Errors
 /// Fail on malformed fixtures, rejection of identical bytes or acceptance of a changed tuple.
 fn mixed(
@@ -366,6 +399,9 @@ fn mixed(
 
 /// Run the lockout regression suite on positive ELF paths in `args` and optional
 /// historical negatives following `--rejected`. Read at most two original ELFs at once.
+///
+/// Both donor directions must reject mixed wrapper and FIFO pairs without changing either source ELF. See
+/// [`reviewed_lockout_tuples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests/lockout.rs).
 ///
 /// Return success after checking every image and both directions of each positive pair.
 ///

@@ -26,6 +26,9 @@ impl Kind {
     /// Decode the numeric stream `value` carried by a metric or end marker.
     /// Return the corresponding stream kind.
     ///
+    /// Interleaved frame and diagnostic records must close only their own groups. See
+    /// [`complete_interleaved_groups_and_empty_window`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/telemetry/tests.rs).
+    ///
     /// # Errors
     /// Reject any number except zero or one.
     const fn decode(value: u64) -> Result<Self, &'static str> {
@@ -37,6 +40,9 @@ impl Kind {
     }
 
     /// Return the stable stream label used by incomplete-group errors.
+    ///
+    /// Two unfinished streams are reported in their opening order at EOF. See
+    /// [`ambiguous_corruption_and_eof_order`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/telemetry/tests.rs).
     const fn label(self) -> &'static str {
         match self {
             Self::Frames => "frames",
@@ -124,6 +130,9 @@ enum Header {
 
 impl Header {
     /// Return the stream and sequence of this header.
+    ///
+    /// Interleaved frame and diagnostic records must close only their own groups. See
+    /// [`complete_interleaved_groups_and_empty_window`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/telemetry/tests.rs).
     const fn identity(self) -> (Kind, u64) {
         match self {
             Self::Frame(header) => (Kind::Frames, header.sequence),
@@ -167,6 +176,9 @@ pub(super) struct Collector {
 
 /// Return the first recognized word-boundary tag and its unmodified payload from `line`.
 /// Return `None` for unrelated traces. Prefix timestamps and severity labels are permitted.
+///
+/// Unrelated trace lines cannot create a telemetry record. See
+/// [`unrecognized_input`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/telemetry/tests.rs).
 fn record(line: &str) -> Option<(&str, &str)> {
     let mut remaining = line;
     while let Some((head, tail)) = remaining.split_once(',') {
@@ -186,6 +198,9 @@ fn record(line: &str) -> Option<(&str, &str)> {
 
 /// Parse exactly `COUNT` unsigned decimal fields from `data`. Only `frame2` accepts the sixth token as
 /// unavailable. Its numeric placeholder is never published as a real cycle count.
+///
+/// An explicitly unavailable cycle count retains its timing and record version. See
+/// [`unavailable_cycles_preserve_timing_and_version`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/telemetry/tests.rs).
 ///
 /// Return the numeric row in wire order.
 ///
@@ -223,6 +238,9 @@ fn numbers<const COUNT: usize>(
 
 impl Collector {
     /// Consume one decoded `text` line at one-based `number`, recording errors without the raw input.
+    ///
+    /// Unrelated trace lines cannot create a telemetry record. See
+    /// [`unrecognized_input`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/telemetry/tests.rs).
     pub(super) fn line(
         &mut self,
         number: usize,
@@ -242,6 +260,9 @@ impl Collector {
     }
 
     /// Route `tag` and `data` at line `number` to an independent group.
+    ///
+    /// Interleaved frame and diagnostic records must close only their own groups. See
+    /// [`complete_interleaved_groups_and_empty_window`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/telemetry/tests.rs).
     ///
     /// # Errors
     /// Return the first invalid field, sequence or group violation. The caller poisons all remaining open groups.
@@ -320,6 +341,9 @@ impl Collector {
     /// Start `header` on line `number`, reporting and discarding an unfinished predecessor of the same kind.
     /// Return success after recording the new group.
     ///
+    /// Interleaved frame and diagnostic records must close only their own groups. See
+    /// [`complete_interleaved_groups_and_empty_window`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/telemetry/tests.rs).
+    ///
     /// # Errors
     /// Reject replayed or reset sequences after accounting for the displaced group.
     fn begin(
@@ -364,6 +388,9 @@ impl Collector {
 
     /// Return the open group matching `kind` and `sequence` for mutable row admission.
     ///
+    /// Interleaved frame and diagnostic records must close only their own groups. See
+    /// [`complete_interleaved_groups_and_empty_window`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/telemetry/tests.rs).
+    ///
     /// # Errors
     /// Return a foreign-sequence error without creating a group for the orphan.
     fn current(
@@ -379,6 +406,9 @@ impl Collector {
 
     /// Close `kind` at its matching `sequence` and retain only a coherent, validated result.
     /// Return success for accepted groups.
+    ///
+    /// Interleaved frame and diagnostic records must close only their own groups. See
+    /// [`complete_interleaved_groups_and_empty_window`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/telemetry/tests.rs).
     ///
     /// # Errors
     /// A foreign end leaves the group open. A matching end consumes even a rejected group.
@@ -412,6 +442,9 @@ impl Collector {
     }
 
     /// Return accepted observations plus all line and EOF errors, counting missing sequences per stream.
+    ///
+    /// Two unfinished streams are reported in their opening order at EOF. See
+    /// [`ambiguous_corruption_and_eof_order`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/telemetry/tests.rs).
     ///
     /// # Errors
     /// Reject an unrepresentable result count or inconsistent internal sequence accounting.

@@ -39,6 +39,9 @@ pub(super) struct Histogram {
 /// Return the decoded histogram for the eleven numeric `fields` after the metric key.
 /// A `compact` histogram uses the diagnostic millisecond overflow bucket.
 ///
+/// The last admissible frame bucket must retain both of its exact endpoints. See
+/// [`largest_frame_bins_and_exact_rate_rounding`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/telemetry/tests.rs).
+///
 /// # Errors
 /// Reject impossible counts, altered empty statistics, invalid extrema or inconsistent quantile bins.
 pub(super) fn distribution(
@@ -147,6 +150,9 @@ pub(super) fn distribution(
 /// Verify that `bin` is an exact producer interval for `compact` mode and `overflow` rank membership.
 /// Return success for a valid bound.
 ///
+/// The last admissible frame bucket must retain both of its exact endpoints. See
+/// [`largest_frame_bins_and_exact_rate_rounding`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/telemetry/tests.rs).
+///
 /// # Errors
 /// Reject invalid alignment, width or compact overflow boundaries, including the last u64 interval.
 fn validate_bin(
@@ -177,11 +183,17 @@ fn validate_bin(
 
 impl Histogram {
     /// Return the admitted sample count, excluding any exhausted-histogram rejections.
+    ///
+    /// Compact overflow and saturated reply counters must remain consistent without wrapping. See
+    /// [`diagnostic_overflow_and_independent_saturation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/telemetry/tests.rs).
     pub(super) const fn count(self) -> u64 { self.samples }
 
     /// Correlate this diagnostic histogram with the total terminal `replies`.
     /// `saturated` means at least one underlying outcome counter may hide further replies.
     /// Return success for compatible counts.
+    ///
+    /// Compact overflow and saturated reply counters must remain consistent without wrapping. See
+    /// [`diagnostic_overflow_and_independent_saturation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/telemetry/tests.rs).
     ///
     /// # Errors
     /// Reject mismatched sample and exhausted-histogram rejection counts.
@@ -205,6 +217,9 @@ impl Histogram {
 
     /// Check lifetime histogram growth since `old` for the same PID.
     /// Return success for coherent monotone observations.
+    ///
+    /// Previously observed extrema cannot contract when a PID receives more samples. See
+    /// [`cumulative_growth_and_saturated_histogram_freeze`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/telemetry/tests.rs).
     ///
     /// # Errors
     /// Reject regressed counts, impossible new overflows, contracted extrema or changes without samples.

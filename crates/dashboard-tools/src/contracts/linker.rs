@@ -17,6 +17,9 @@ const INPUTS: &str = ".section .dashboard_config,\"a\",%progbits\n.word 1\n.sect
 
 /// Read the selected compiler's UTF-8 output for `arguments` at `root`.
 ///
+/// The host compiler supplies both its sysroot and verbose version before linking. See
+/// [`contracts::linker::tests::bank_limits`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/linker.rs).
+///
 /// # Errors
 /// Return a bounded process, status or text-decoding failure.
 fn rustc(
@@ -36,6 +39,9 @@ fn rustc(
 /// Resolve the matching host linker under the pinned compiler selected by `root`.
 ///
 /// Return its executable path.
+///
+/// The pinned host linker must resolve before validating the temporary map. See
+/// [`contracts::linker::tests::bank_limits`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/linker.rs).
 ///
 /// # Errors
 /// Reject compiler failures, invalid host identities and missing linker binaries.
@@ -61,6 +67,9 @@ fn linker(root: &Path) -> Result<PathBuf, String> {
 /// in bytes, enforcing both journal and scratch-bank boundaries.
 ///
 /// Return success for compliant geometry.
+///
+/// Growing one scratch bank by one byte invalidates the otherwise aligned map. See
+/// [`contracts::linker::tests::bank_limits`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/linker.rs).
 ///
 /// # Errors
 /// Reject changes to startup placement, RAM bounds, linker symbols or physical payload ranges.
@@ -114,6 +123,9 @@ fn layout(
 /// byte `sizes` and a physical flash `limit`. `overflow` names a bank expected to fail.
 ///
 /// Return success for the requested link outcome.
+///
+/// A missing memory map aborts staging and leaves no temporary object. See
+/// [`contracts::linker::tests::bank_limits`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/linker.rs).
 ///
 /// # Errors
 /// Reject a compiler or linker failure, a missing or unrelated negative diagnostic,
@@ -193,6 +205,9 @@ fn fixture(
 ///
 /// Return success for the full map matrix.
 ///
+/// A missing dashboard map stops the series before any later fixture. See
+/// [`contracts::linker::tests::bank_limits`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/linker.rs).
+///
 /// # Errors
 /// Propagate build, layout, cleanup and logging failures.
 pub(super) fn check(root: &Path) -> Result<(), String> {
@@ -217,4 +232,84 @@ pub(super) fn check(root: &Path) -> Result<(), String> {
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    //! Compile and link boundary cases for reserved memory banks.
+    use tempfile::tempdir;
+
+    use super::{Elf, SETTINGS_START, check, layout};
+    use crate::checks::{Checked as _, check};
+    use crate::image::elf::{Section, Symbol};
+
+    /// A missing memory map stops before ARM compilation. An exact pair of
+    /// 4 KiB scratch banks and a 256-byte text alignment admit the supplied map.
+    ///
+    /// # Errors
+    /// Return a missing tool, wrong rejection, stale output or accepted bank drift.
+    #[test]
+    fn bank_limits() -> Result<(), String> {
+        let dir = tempdir().checked()?;
+        let rejected = check(dir.path()).err().checked()?;
+        check!(rejected.contains("memory map read"));
+        check!(
+            dir.path()
+                .join("firmware/target")
+                .read_dir()
+                .checked()?
+                .next()
+                .is_none()
+        );
+        let sections = [
+            (".start_block", 0x1000_0100, 20),
+            (".text", 0x1000_0200, 100),
+            (".scratch8", 0x2008_0000, 4096),
+            (".scratch9", 0x2008_1000, 4096),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (name, address, size))| {
+            Section {
+                name: name.into(),
+                index,
+                kind: 1,
+                flags: 2,
+                address,
+                offset: 0,
+                size,
+                link: 0,
+                entry_size: 0,
+            }
+        })
+        .collect();
+        let symbols = [
+            ("__settings_start", SETTINGS_START),
+            ("__settings_end", 0x1020_0000),
+            ("__sheap", 0x2007_8000),
+            ("_stack_start", 0x2008_0000),
+        ]
+        .map(|(name, value)| {
+            Symbol {
+                name: name.into(),
+                value,
+                size: 0,
+                info: 0,
+                index: 0,
+            }
+        })
+        .to_vec();
+        let mut elf = Elf {
+            data: Vec::new(),
+            sections,
+            segments: Vec::new(),
+            symbols,
+        };
+        layout(&elf, 8, SETTINGS_START)?;
+        check!(layout(&elf, 32, SETTINGS_START).is_err());
+        check!(layout(&elf, 8, 0x101E_6000).is_err());
+        elf.sections.last_mut().checked()?.size = 4097;
+        check!(layout(&elf, 8, SETTINGS_START).err().checked()?.contains(".scratch9"));
+        dir.close().checked()
+    }
 }

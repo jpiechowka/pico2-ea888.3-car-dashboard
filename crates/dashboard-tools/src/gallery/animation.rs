@@ -12,6 +12,9 @@ pub(super) const SAMPLE_MS: u16 = SAMPLE_CS * 10;
 
 /// Return a looping GIF for a nonempty sequence of equally sized RGB `samples`.
 ///
+/// Repeated images can share a GIF frame while preserving the original interval duration. See
+/// [`gif_merges_identical_intervals_without_losing_time`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/gallery/tests.rs).
+///
 /// # Errors
 /// Reject geometry, colour or delay overflow and any encode or round-trip failure.
 pub(super) fn encode(samples: &[Image]) -> Result<Vec<u8>, String> {
@@ -65,6 +68,9 @@ pub(super) fn encode(samples: &[Image]) -> Result<Vec<u8>, String> {
 
 /// Decode the GIF `bytes` as RGBA, matching each 50 ms interval to its original RGB frame in `samples`.
 /// Return success after the last interval with no surplus samples.
+///
+/// The decoder must consume an end code even if it occupies a separate GIF data block. See
+/// [`gif_end_code_in_a_separate_sub_block`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/gallery/tests.rs).
 ///
 /// # Errors
 /// Reject codec failures, finite loops, transparency, offsets, altered pixels, invalid delays and missing or extra

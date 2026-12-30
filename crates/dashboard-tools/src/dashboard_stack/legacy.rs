@@ -21,6 +21,9 @@ impl<'image> Slot<'image> {
     /// configuration symbols when `config` is set. `required` demands one address.
     /// Return unique Thumb-cleared instruction addresses.
     ///
+    /// The archived slot path retains each reviewed child even if a later build outlines another decoder. See
+    /// [`slot_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
+    ///
     /// # Errors
     /// Reject absent or ambiguous required entries and all missing metadata.
     fn select(
@@ -49,6 +52,9 @@ impl<'image> Slot<'image> {
     /// Require the configuration body matching `tokens` in `scope`.
     /// Return its single measured address.
     ///
+    /// The archived slot path retains each reviewed child even if a later build outlines another decoder. See
+    /// [`slot_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
+    ///
     /// # Errors
     /// Reject absent, ambiguous or unmeasured entries.
     fn needed(
@@ -62,6 +68,9 @@ impl<'image> Slot<'image> {
     /// Count all optional outlines matching `tokens` in `scope`.
     /// Return an empty set for an inlined path.
     ///
+    /// The archived slot path retains each reviewed child even if a later build outlines another decoder. See
+    /// [`slot_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
+    ///
     /// # Errors
     /// Reject missing frame metadata.
     fn outlines(
@@ -74,6 +83,10 @@ impl<'image> Slot<'image> {
 
     /// Count a reviewed wrapper matching `tokens` in `scope`, allowing inlining.
     /// Return its unique addresses, if emitted.
+    ///
+    /// Orientation and ignition layouts must retain the parent frame when field decoding moves between helpers.
+    /// See
+    /// [`frozen_field_shapes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
     ///
     /// # Errors
     /// Reject multiple emitted addresses or missing frame metadata.
@@ -92,6 +105,10 @@ impl<'image> Slot<'image> {
     /// Resolve the `field` element decoder from `scope`.
     /// Return its measured addresses.
     ///
+    /// Orientation and ignition layouts must retain the parent frame when field decoding moves between helpers.
+    /// See
+    /// [`frozen_field_shapes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
+    ///
     /// # Errors
     /// Reject absent, ambiguous or unmeasured entries.
     fn decode(
@@ -105,6 +122,9 @@ impl<'image> Slot<'image> {
     /// Resolve the `field` serializer from `scope`.
     /// Return its measured addresses.
     ///
+    /// A serializer outline must include its parent frame before sibling path costs are compared. See
+    /// [`advanced_display_and_visitor_siblings`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
+    ///
     /// # Errors
     /// Reject absent, ambiguous or unmeasured entries.
     fn encode(
@@ -116,6 +136,10 @@ impl<'image> Slot<'image> {
     }
 
     /// Return the heaviest widget path in `scope`, including nested `utf8` and `color` frames.
+    ///
+    /// Orientation and ignition layouts must retain the parent frame when field decoding moves between helpers.
+    /// See
+    /// [`frozen_field_shapes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
     ///
     /// # Errors
     /// Reject unreviewed shapes, missing metadata or overflowing sums.
@@ -158,6 +182,10 @@ impl<'image> Slot<'image> {
     }
 
     /// Return the maximum resident seed path from `scope` including `utf8` where called.
+    ///
+    /// Orientation and ignition layouts must retain the parent frame when field decoding moves between helpers.
+    /// See
+    /// [`frozen_field_shapes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
     ///
     /// # Errors
     /// Reject absent required children, unmeasured bodies or overflow.
@@ -206,6 +234,9 @@ impl<'image> Slot<'image> {
     /// Charge the largest serialization path in `scope`, retaining a folded orientation
     /// serializer under the widget and including `utf8` on advanced widgets.
     /// Return the resident address set.
+    ///
+    /// A serializer outline must include its parent frame before sibling path costs are compared. See
+    /// [`advanced_display_and_visitor_siblings`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
     ///
     /// # Errors
     /// Reject unreviewed outlines, absent metadata or an overflowing path.
@@ -266,6 +297,9 @@ impl<'image> Slot<'image> {
     /// Bind exactly the reviewed gauge-domain method in `scope` if it was outlined.
     /// Return the optional method address set.
     ///
+    /// A separately emitted gauge validator adds its frame to the active parent path. See
+    /// [`frozen_field_shapes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
+    ///
     /// # Errors
     /// Reject multiple bodies or any missing metadata.
     fn gauge(
@@ -288,6 +322,9 @@ impl<'image> Slot<'image> {
 
     /// Select the heaviest validation branch from `scope`, preserving historical guard shapes.
     /// Return the resident address set.
+    ///
+    /// A separately emitted gauge validator adds its frame to the active parent path. See
+    /// [`frozen_field_shapes`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
     ///
     /// # Errors
     /// Reject ambiguous or missing required frames and overflow.
@@ -330,6 +367,9 @@ impl<'image> Slot<'image> {
 }
 
 /// Return whether `name` belongs to the reviewed runtime-only comparisons or snapshot.
+///
+/// The archived slot path retains each reviewed child even if a later build outlines another decoder. See
+/// [`slot_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
 fn runtime(name: &str) -> bool {
     (name.contains("3cmp9PartialEq2eq")
         && any(name, &["14DisplayOptionsNt", "15WarningSettingsNt", "12WidgetColorsNt"]))
@@ -344,6 +384,9 @@ fn runtime(name: &str) -> bool {
 }
 
 /// Return the largest reviewed slot path in `scope` plus all optional startup frames, in bytes.
+///
+/// The archived slot path retains each reviewed child even if a later build outlines another decoder. See
+/// [`slot_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
 ///
 /// # Errors
 /// Reject missing, unmeasured, enlarged or unknown configuration boundaries and overflow.

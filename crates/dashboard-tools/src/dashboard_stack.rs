@@ -38,6 +38,9 @@ impl<'image> Scope<'image> {
     /// Pair an `elf` with its LLVM frame `sizes` and prepare bounded name matching.
     /// Return the paired lookup scope.
     ///
+    /// Removing one measured helper or duplicating a normalized name must invalidate the December inventory. See
+    /// [`current_inventory`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
+    ///
     /// # Errors
     /// Report a failure compiling the fixed crate pattern.
     fn new(
@@ -52,6 +55,9 @@ impl<'image> Scope<'image> {
     }
 
     /// Return the normalized Rust v0 `name`, erasing only crate disambiguators.
+    ///
+    /// Removing one measured helper or duplicating a normalized name must invalidate the December inventory. See
+    /// [`current_inventory`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
     fn normal(
         &self,
         name: &str,
@@ -61,6 +67,9 @@ impl<'image> Scope<'image> {
 
     /// Test whether any emitted function contains all of `tokens`.
     /// Return true on a complete match.
+    ///
+    /// An extra benchmark workload cannot appear without the matching captured feature. See
+    /// [`captured_recipe_matches_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
     fn has(
         &self,
         tokens: &[&str],
@@ -70,6 +79,9 @@ impl<'image> Scope<'image> {
 
     /// Resolve `body` to its emitted stack bytes using the Thumb-cleared address.
     /// Return its recorded frame size, including a valid zero.
+    ///
+    /// Removing one measured helper or duplicating a normalized name must invalidate the December inventory. See
+    /// [`current_inventory`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
     ///
     /// # Errors
     /// Reject a missing LLVM entry, distinguishing it from an explicit zero.
@@ -85,6 +97,9 @@ impl<'image> Scope<'image> {
 
     /// Require one concrete `name` with the reviewed `expected` code and frame sizes in bytes.
     /// Return success only for a matching Thumb body.
+    ///
+    /// A local emitter set must bind the exact publisher and conversion function before the formatter check. See
+    /// [`emitter_and_transport_ownership`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/transport.rs).
     ///
     /// # Errors
     /// Reject missing, ambiguous or non-Thumb entries and changed lengths.
@@ -102,6 +117,9 @@ impl<'image> Scope<'image> {
 
     /// Return the unique normalized address matching all `tokens`, optionally excluding
     /// compiler drop glue when `skip_drop` is set. Aliases may share a frame.
+    ///
+    /// Losing the size or identity of an archived child must invalidate the parent charge. See
+    /// [`slot_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
     ///
     /// # Errors
     /// Reject absent or ambiguous bodies, or an address without emitted metadata.
@@ -128,6 +146,9 @@ impl<'image> Scope<'image> {
     /// Include each address once per candidate. Earlier siblings win equal weights.
     /// Return its deduplicated instruction addresses.
     ///
+    /// Losing the size or identity of an archived child must invalidate the parent charge. See
+    /// [`slot_boundaries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
+    ///
     /// # Errors
     /// Reject absent metadata or an overflowing path total.
     fn branch(
@@ -151,12 +172,18 @@ impl<'image> Scope<'image> {
 
 /// Compile an internal `expression` for exact and bounded matching.
 ///
+/// Removing one measured helper or duplicating a normalized name must invalidate the December inventory. See
+/// [`current_inventory`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
+///
 /// # Errors
 /// Return the regex compiler diagnostic if the reviewed pattern is invalid.
 fn pattern(expression: &str) -> Result<Regex, String> { Regex::new(expression).map_err(|error| error.to_string()) }
 
 /// Require all literal `tokens` in the same `name`, regardless of occurrence order.
 /// Return true only for the complete conjunction.
+///
+/// A local emitter set must bind the exact publisher and conversion function before the formatter check. See
+/// [`emitter_and_transport_ownership`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/transport.rs).
 fn contains(
     name: &str,
     tokens: &[&str],
@@ -166,6 +193,9 @@ fn contains(
 
 /// Test whether at least one of the literal `tokens` appears in `name`.
 /// Return false for an empty selection.
+///
+/// An extra benchmark workload cannot appear without the matching captured feature. See
+/// [`captured_recipe_matches_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
 fn any(
     name: &str,
     tokens: &[&str],
@@ -174,6 +204,9 @@ fn any(
 }
 
 /// Return the only item of `entries`, or no value for an absent or ambiguous result.
+///
+/// A local emitter set must bind the exact publisher and conversion function before the formatter check. See
+/// [`emitter_and_transport_ownership`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/transport.rs).
 fn only<Entries>(mut entries: Entries) -> Option<Entries::Item>
 where
     Entries: Iterator,
@@ -184,6 +217,9 @@ where
 
 /// Add resident frame byte counts in `terms` without saturating evidence.
 /// Return the checked total in bytes.
+///
+/// One byte of extra demand at either reserve floor must reject the path. See
+/// [`reserves`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests.rs).
 ///
 /// # Errors
 /// Reject totals outside the unsigned 32-bit record.
@@ -229,6 +265,9 @@ pub(crate) struct FrameBounds {
 /// Check `bounds` against available core 0 `headroom` and the fixed core 1 allocation.
 /// Both units are bytes. Return the complete conservative schema 1 record.
 ///
+/// One byte of extra demand at either reserve floor must reject the path. See
+/// [`reserves`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests.rs).
+///
 /// # Errors
 /// Reject an overflowing sum or a path consuming either reserved margin.
 fn budgets(
@@ -264,6 +303,9 @@ fn budgets(
 
 /// Charge one address per publication boundary and all outlined descendants from `scope`.
 /// Return the combined stack cost in bytes.
+///
+/// Distinct publication helpers count even if the poll delegates its work. See
+/// [`outlined_publication_and_tasks`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests.rs).
 ///
 /// # Errors
 /// Reject missing or ambiguous publisher and snapshot boundaries, missing metadata or overflow.
@@ -302,6 +344,9 @@ fn publication(scope: &Scope<'_>) -> Result<u32, String> {
 
 /// Sum every emitted constructor, policy and storage helper from `scope`, once per address.
 /// Return the combined constructor stack bytes.
+///
+/// Every emitted policy or storage constructor adds its measured frame once. See
+/// [`constructor_children`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests.rs).
 ///
 /// # Errors
 /// Reject a missing frame or an overflowing sum.
@@ -354,6 +399,9 @@ fn constructors(scope: &Scope<'_>) -> Result<u32, String> {
 
 /// Evaluate `elf` against its paired `context` and available core 0 `headroom` in bytes.
 /// Return conservative named path totals and reserves, separate from instruction research.
+///
+/// Changing the ELF after capture must stop the admission check before any stack charge. See
+/// [`captured_recipe_matches_owners`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/dashboard_stack/tests/config.rs).
 ///
 /// # Errors
 /// Reject stale source context, unreviewed shapes, missing metadata, overflow and insufficient reserves.

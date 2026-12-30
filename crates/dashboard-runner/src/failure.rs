@@ -99,7 +99,11 @@ pub enum FailureKind {
 ///         result,
 ///         Err(Failure {
 ///             kind: FailureKind::Spawn,
-///             ..
+///             stdout: _,
+///             stderr: _,
+///             known_discarded: _,
+///             cause: _,
+///             cleanup: _,
 ///         })
 ///     ),
 ///     "an absent executable fails before output"
@@ -142,14 +146,25 @@ impl Failure {
     /// # Examples
     ///
     /// ```
-    /// use std::process::Command;
+    /// use dashboard_runner::{Failure, FailureKind, Stream};
     ///
-    /// use dashboard_runner::{Options, Stream, run_bounded};
-    ///
-    /// let result = run_bounded(&mut Command::new(""), Options::default());
-    /// assert!(
-    ///     result.is_err_and(|failure| failure.observed(Stream::Stdout) == 0),
-    ///     "launch failure has no machine payload"
+    /// let failure = Failure {
+    ///     kind: FailureKind::OutputLimit(Stream::Stdout),
+    ///     stdout: vec![1, 2],
+    ///     stderr: vec![3],
+    ///     known_discarded: 4,
+    ///     cause: None,
+    ///     cleanup: None,
+    /// };
+    /// assert_eq!(
+    ///     failure.observed(Stream::Stdout),
+    ///     6,
+    ///     "include known loss on the affected stream"
+    /// );
+    /// assert_eq!(
+    ///     failure.observed(Stream::Stderr),
+    ///     1,
+    ///     "loss belongs to stdout only"
     /// );
     /// ```
     #[inline]

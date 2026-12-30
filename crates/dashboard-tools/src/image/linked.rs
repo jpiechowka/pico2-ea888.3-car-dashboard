@@ -44,6 +44,9 @@ pub(crate) struct StartupRecord {
 /// Match `expected` against one read-only allocated `object` and both linker
 /// boundaries in the section identified by `stem` in `elf`. Return its identity.
 ///
+/// A matching byte sequence must still pass the shared configuration decoder. See
+/// [`configuration_identity_and_shared_validation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests.rs).
+///
 /// # Errors
 /// Reject ambiguous, wrongly mapped, malformed or mismatched content.
 fn linked_bytes(
@@ -92,6 +95,9 @@ fn linked_bytes(
 
 /// Bind the accepted EAV `expected` to `elf` and return its identity.
 ///
+/// A matching byte sequence must still pass the shared configuration decoder. See
+/// [`configuration_identity_and_shared_validation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests.rs).
+///
 /// # Errors
 /// Reject size, symbol, mapping or byte differences.
 pub(crate) fn linked_configuration(
@@ -106,6 +112,9 @@ pub(crate) fn linked_configuration(
 
 /// Bind the accepted 16-byte `profile` and up to 512 KiB of `asset` to `elf`.
 /// Return the profile and asset receipts with separate input and storage lengths.
+///
+/// The declared profile and converted storage must agree with the linked startup data. See
+/// [`startup_inputs_and_storage`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests.rs).
 ///
 /// # Errors
 /// Reject size, symbol, mapping or byte differences, including a missing storage sentinel.
@@ -136,6 +145,9 @@ pub(crate) fn linked_startup(
 
 /// Return the device orientation from a current-schema `eav`.
 ///
+/// A matching byte sequence must still pass the shared configuration decoder. See
+/// [`configuration_identity_and_shared_validation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests.rs).
+///
 /// # Errors
 /// Reject legacy, malformed,
 /// noncanonical or otherwise invalid bytes using the firmware's shared decoder.
@@ -149,6 +161,9 @@ pub(crate) fn orientation(eav: &[u8]) -> Result<Orientation, String> {
 
 /// Validate CLI `profile` and `asset` against the effective splash shape for `default`.
 /// Return success for inputs admitted by the shared project validator.
+///
+/// A matching byte sequence must still pass the shared configuration decoder. See
+/// [`configuration_identity_and_shared_validation`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests.rs).
 ///
 /// # Errors
 /// Fail on malformed inputs, missing or surplus custom data, or mismatched geometry.

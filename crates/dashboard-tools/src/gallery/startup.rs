@@ -73,6 +73,9 @@ struct Manifest {
 
 /// Return the normalized SHA-256 for each renderer source.
 ///
+/// Both orientations retain their PNG and GIF hashes alongside normalized source identities. See
+/// [`complete_startup_export`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/gallery/tests.rs).
+///
 /// # Errors
 /// Reject missing, non-UTF8 or over-4-MiB sources before publishing any images.
 fn source_hashes() -> Result<BTreeMap<&'static str, String>, String> {
@@ -90,6 +93,9 @@ fn source_hashes() -> Result<BTreeMap<&'static str, String>, String> {
 
 /// Return the two pinned dependency declarations compiled into this tool.
 ///
+/// Both orientations retain their PNG and GIF hashes alongside normalized source identities. See
+/// [`complete_startup_export`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/gallery/tests.rs).
+///
 /// # Errors
 /// Fail if a pin is missing or changes to a multi-line form requiring a new identity format.
 fn dependencies() -> Result<BTreeMap<&'static str, &'static str>, String> {
@@ -105,6 +111,9 @@ fn dependencies() -> Result<BTreeMap<&'static str, &'static str>, String> {
 }
 
 /// Stage the `theme` still and timeline from `source` for `geometry`, returning their verified hashes in `batch` order.
+///
+/// Both orientations retain their PNG and GIF hashes alongside normalized source identities. See
+/// [`complete_startup_export`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/gallery/tests.rs).
 ///
 /// # Errors
 /// Reject missing or inconsistent samples, codec failures and staging failures before publication.
@@ -153,6 +162,9 @@ fn capture(
 
 /// Stage all matched startup pairs under `source` followed by their capture record in `batch`.
 /// Return success after staging the manifest last.
+///
+/// Both orientations retain their PNG and GIF hashes alongside normalized source identities. See
+/// [`complete_startup_export`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/gallery/tests.rs).
 ///
 /// # Errors
 /// Reject missing orientations, bad captures or manifest failures without publishing a partial gallery.

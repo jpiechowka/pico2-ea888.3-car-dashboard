@@ -22,6 +22,9 @@ struct Detail {
 
 impl fmt::Write for Detail {
     /// Append the fitting prefix of `s` and return success unless a scalar boundary cannot be read.
+    ///
+    /// A split Unicode scalar at the limit cannot let subsequent text rejoin the retained prefix. See
+    /// [`bounded_detail_keeps_only_the_prefix`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/log.rs).
     fn write_str(
         &mut self,
         s: &str,
@@ -61,6 +64,9 @@ struct Record<'msg> {
 
 /// Write one escaped `record` to `output`, styling trusted prefixes only in `colour` mode.
 ///
+/// An embedded escape stays inert, and a failed sink reports its error. See
+/// [`escape_and_write_failure`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/log.rs).
+///
 /// # Errors
 /// Returns any formatting, write or flush error. A broken pipe can leave a partial record.
 fn emit<Writer>(
@@ -92,6 +98,10 @@ where
 }
 
 /// Bind the static `tool` and `stage` to bounded `message` text at `level`.
+///
+/// A child process emits one informational event and one error with matching process identity and separate
+/// stages. See
+/// [`correlated_record_delivery`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/log.rs).
 ///
 /// # Errors
 /// Returns an error when the command cannot publish the event to stderr.
@@ -125,6 +135,10 @@ fn record(
 
 /// Send informational `message` for `tool` and `stage`.
 ///
+/// A child process emits one informational event and one error with matching process identity and separate
+/// stages. See
+/// [`correlated_record_delivery`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/log.rs).
+///
 /// # Errors
 /// Return any diagnostic stream failure.
 pub(super) fn event(
@@ -136,6 +150,10 @@ pub(super) fn event(
 }
 
 /// Report the final diagnostic for `tool` and `error`.
+///
+/// A child process emits one informational event and one error with matching process identity and separate
+/// stages. See
+/// [`correlated_record_delivery`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/log.rs).
 ///
 /// # Errors
 /// Return any logging error. Failure remains observable
@@ -207,6 +225,58 @@ mod tests {
         check!(
             emit(&mut full, &record, false).is_err(),
             "broken log stream must propagate"
+        );
+        Ok(())
+    }
+
+    /// Confirm two real stderr events preserve severity, stage, monotonic timing and one process identity.
+    ///
+    /// # Errors
+    /// Return missing child execution, framing problems or an inconsistent diagnostic field.
+    #[test]
+    fn correlated_record_delivery() -> Result<(), String> {
+        use std::env;
+        use std::process::Command;
+
+        use dashboard_runner::{Options, run_stream};
+        use serde_json::Value;
+
+        use super::{event, failure};
+
+        /// Internal marker seen only by the single supervised test child.
+        const CHILD: &str = "DASHBOARD_LOG_TEST_CHILD";
+        if env::var_os(CHILD).is_some() {
+            event("fixture", "prepare", format_args!("plain\nsecond line"))?;
+            return failure("fixture", "reported failure");
+        }
+        let mut command = Command::new(env::current_exe().checked()?);
+        let configured = command
+            .args(["--exact", "log::tests::correlated_record_delivery", "--nocapture"])
+            .env(CHILD, "1")
+            .env("NO_COLOR", "1");
+        let captured = run_stream(configured, Options::default(), &mut |_, _| Ok(())).checked()?;
+        check!(captured.status.success());
+        let messages = str::from_utf8(&captured.stderr)
+            .checked()?
+            .lines()
+            .map(serde_json::from_str::<Value>)
+            .collect::<Result<Vec<_>, _>>()
+            .checked()?;
+        let [first, last] = <&[_; 2]>::try_from(messages.as_slice()).checked()?.each_ref();
+        for (row, level, stage, message) in [
+            (first, "INFO", "prepare", "plain\nsecond line"),
+            (last, "ERROR", "failed", "reported failure"),
+        ] {
+            check_eq!(row.get("tool").checked()?, "fixture");
+            check_eq!(row.get("level").checked()?, level);
+            check_eq!(row.get("stage").checked()?, stage);
+            check_eq!(row.get("message").checked()?, message);
+            check_eq!(row.get("truncated").checked()?, &false);
+        }
+        check_eq!(first.get("pid").checked()?, last.get("pid").checked()?);
+        check!(
+            first.get("elapsed_ms").and_then(Value::as_u64).checked()?
+                <= last.get("elapsed_ms").and_then(Value::as_u64).checked()?
         );
         Ok(())
     }

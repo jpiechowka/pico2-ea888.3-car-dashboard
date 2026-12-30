@@ -48,6 +48,9 @@ struct Graph {
 ///
 /// Return success for the reviewed graph.
 ///
+/// A change in dependency features can introduce blocking RTT behavior. See
+/// [`contracts::tests::logging_graph`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/tests.rs).
+///
 /// # Errors
 /// Reject malformed graphs, missing or ambiguous RTT implementations and unsafe feature combinations.
 pub(super) fn metadata(bytes: &[u8]) -> Result<(), String> {
@@ -99,6 +102,9 @@ pub(super) struct Rules {
 impl Rules {
     /// Prepare all source guards for one scan.
     ///
+    /// The same compiled rules cover qualified calls and disguised imports. See
+    /// [`contracts::tests::logging_scan`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/tests.rs).
+    ///
     /// # Errors
     /// Return a parser error for an invalid internal expression.
     pub(super) fn new() -> Result<Self, String> {
@@ -112,6 +118,9 @@ impl Rules {
 
     /// Check one complete UTF-8 Rust `source`.
     /// Return success if no forbidden logging pattern matches.
+    ///
+    /// Importing the logging crate by alias must fail even without a direct call. See
+    /// [`contracts::tests::logging_scan`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/tests.rs).
     ///
     /// # Errors
     /// Reject explicit blocking calls and imports that could obscure later calls.
@@ -135,6 +144,9 @@ impl Rules {
 /// Inspect the dashboard, standalone probe and every shared crate under `root`.
 ///
 /// Return the number of Rust source files visited, including tests in source trees.
+///
+/// A checked source tree spans the firmware and its shared crates. See
+/// [`contracts::tests::logging_scan`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/tests.rs).
 ///
 /// # Errors
 /// Reject missing sources, read errors, linked entries, invalid UTF-8 and policy failures.
@@ -180,6 +192,9 @@ pub(super) fn sources(root: &Path) -> Result<usize, String> {
 /// Verify the firmware graph and source tree at the current repository `root`.
 ///
 /// Return success if both source and resolution checks pass.
+///
+/// Missing firmware metadata must stop the source and graph check. See
+/// [`contracts::tests::unavailable_contract_inputs`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/tests.rs).
 ///
 /// # Errors
 /// Propagate compiler, metadata, source and logging failures.

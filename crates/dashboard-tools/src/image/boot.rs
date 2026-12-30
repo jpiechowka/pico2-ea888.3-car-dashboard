@@ -25,6 +25,9 @@ pub(crate) struct BootRecord {
 
 /// Read word `index` relative to aligned byte `base` from the physical pages in `map`.
 /// Return no word for absent pages, overflow or a partially covered word.
+///
+/// Only one fully backed boot root in the permitted window may identify the image. See
+/// [`boot_window_discovery`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests.rs).
 fn read(
     map: &ProgramMap,
     base: u32,
@@ -38,6 +41,9 @@ fn read(
 
 /// Recognize a complete second block beginning at `address` in `map`. A start marker
 /// alone can be literal data. The last legal start can have a tail beyond the first sector.
+///
+/// Only one fully backed boot root in the permitted window may identify the image. See
+/// [`boot_window_discovery`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests.rs).
 ///
 /// Return `Some(())` only for a complete block, including its link and trailer.
 ///
@@ -72,6 +78,9 @@ fn complete_envelope(
 
 /// Verify `elf` has exactly one file-backed start section with a unique mapping in
 /// `map`. Return the validated root identity.
+///
+/// Only one fully backed boot root in the permitted window may identify the image. See
+/// [`boot_window_discovery`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/image/tests.rs).
 ///
 /// # Errors
 /// Reject unsupported roots, incomplete discovery prefixes and additional blocks.

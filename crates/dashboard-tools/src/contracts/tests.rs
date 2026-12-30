@@ -1,6 +1,6 @@
 //! Independent compiler diagnostics and source-policy controls. No target execution.
 use alloc::collections::BTreeMap;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::Path;
 
@@ -296,5 +296,30 @@ fn provenance_tree() -> Result<(), String> {
         check!(verify_tree(empty.path(), &serde_json::to_vec(&invalid).checked()?, true).is_err());
     }
     empty.close().checked()?;
+    dir.close().checked()
+}
+
+/// A tool that cannot start must not count as a successful negative control.
+/// Invalid security feature targets and trailing arguments must stop before launch.
+///
+/// # Errors
+/// Return acceptance of a broken CLI, missing checkout or child setup failure.
+#[test]
+fn unavailable_contract_inputs() -> Result<(), String> {
+    let dir = tempdir().checked()?;
+    let absent = dir.path().join("unavailable");
+    check!(cargo::probe(&absent, super::ARM).is_err());
+    check!(clocks::check(&absent, true).is_err());
+    check!(logging::check(&absent).is_err());
+    check!(!absent.exists());
+    for parts in [
+        &["probe-security", "--target", "../other"][..],
+        &["clock-aliases", "extra"],
+        &["probe-security", "--target"],
+        &["unrecognized"],
+    ] {
+        let args = parts.iter().map(OsString::from).collect::<Vec<_>>();
+        check_eq!(super::run(&args).err().checked()?, super::USAGE);
+    }
     dir.close().checked()
 }

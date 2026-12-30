@@ -358,3 +358,79 @@ fn missing_coverage_or_bad_destination_preserves_prior_results() -> Result<(), S
     check_eq!(fs::read(&sentinel).checked()?, b"prior");
     Ok(())
 }
+
+/// Stage a complete fixture set and require exact output pairs. A duplicate stem blocks the whole batch.
+///
+/// # Errors
+/// Return fixture, coverage rejection, publication or pixel verification failures.
+#[test]
+fn widget_pairs_publish_together() -> Result<(), String> {
+    use dashboard_config::{
+        Channel,
+        MAX_FILE_BYTES,
+        Placement,
+        Span,
+        default_config,
+        default_widget,
+        encode,
+        validate,
+    };
+
+    let folder = tempdir().checked()?;
+    let source = folder.path().join("frames");
+    let output = folder.path().join("output");
+    let full = source.join("full");
+    let configs = source.join("configs");
+    fs::create_dir_all(&configs).checked()?;
+    fs::create_dir_all(&full).checked()?;
+    let mut raw = default_config();
+    raw.widgets.clear();
+    let placement = Placement {
+        column: 0,
+        row: 0,
+        span: Span::TwoByOne,
+    };
+    raw.widgets
+        .push(default_widget(Channel::Boost, 1, 1, placement))
+        .checked()?;
+    let accepted = validate(raw).checked()?;
+    let mut bytes = vec![0; MAX_FILE_BYTES];
+    let encoded = encode(&accepted, &mut bytes).checked()?;
+    let mut lines = vec!["stem\tchannel\tstyle\tspan\tx\ty\twidth\theight\tcanonical_value".to_owned()];
+    let colour = [4, 80, 155];
+    let frame = ppm(320, 240, colour);
+    let crop = ppm(160, 107, colour);
+    for (id, prefix) in (0..48_u8).zip(["widget", "gauge", "ignition"].into_iter().cycle()) {
+        let stem = format!("{prefix}-{id}");
+        fs::write(configs.join(format!("{stem}.eav")), encoded).checked()?;
+        fs::write(full.join(format!("{stem}.ppm")), &frame).checked()?;
+        fs::write(source.join(format!("{stem}.ppm")), &crop).checked()?;
+        lines.push(format!("{stem}\tBoost\tValue\tTwoByOne\t0\t26\t160\t107\t1"));
+    }
+    let table = source.join("coverage.tsv");
+    let args = [
+        "widgets".into(),
+        source.as_os_str().to_owned(),
+        output.as_os_str().to_owned(),
+    ];
+    let valid = lines.join("\n");
+    fs::write(&table, valid.replacen("gauge-1\t", "widget-0\t", 1)).checked()?;
+    check!(run(&args).is_err_and(|error| error.contains("duplicate")));
+    check!(fs::read_dir(&output).checked()?.next().is_none());
+    fs::write(&table, valid).checked()?;
+    run(&args)?;
+    for (group, stem) in [
+        ("widgets", "widget-0"),
+        ("widgets", "gauge-1"),
+        ("ignition", "ignition-47"),
+    ] {
+        check_png(&output.join(group).join(format!("{stem}.png")), 160, 107, colour)?;
+        check_png(
+            &output.join(group).join("full").join(format!("{stem}.png")),
+            320,
+            240,
+            colour,
+        )?;
+    }
+    Ok(())
+}

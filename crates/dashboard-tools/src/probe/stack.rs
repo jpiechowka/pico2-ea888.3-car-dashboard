@@ -42,6 +42,9 @@ struct Bounds {
 
 /// Return a checked total for `bytes` plus fixed `children` allowance in bytes.
 ///
+/// A complete synthetic LLVM table charges every utility task and rejects duplicate polls. See
+/// [`actual_frame_table`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/stack.rs).
+///
 /// # Errors
 /// Return an error if the sum cannot be represented.
 fn add(
@@ -55,6 +58,9 @@ fn add(
 
 /// Validate `bounds` against core-zero `headroom` bytes, fixed core-one capacity and aggregate `sizes`.
 /// Exclude only the addresses in `radio` from the non-radio subtotal. Return the checked account.
+///
+/// The exact reserve floor is accepted, and one byte less is rejected. See
+/// [`exact_limits`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/stack.rs).
 ///
 /// # Errors
 /// Missing metadata, arithmetic overflow or any budget violation rejects the entire image.
@@ -98,6 +104,9 @@ fn limits(
 }
 
 /// Return true for a direct `name` of the published render entry, excluding closures and executor shims.
+///
+/// A closure or a near-match cannot stand in for the direct core 1 entry. See
+/// [`direct_entries`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/stack.rs).
 fn entry(name: &str) -> bool {
     name == "probe_core1"
         || name
@@ -114,6 +123,9 @@ fn entry(name: &str) -> bool {
 }
 
 /// Charge all utility paths in `elf` and return validated bounds against `headroom` in bytes.
+///
+/// A complete synthetic LLVM table charges every utility task and rejects duplicate polls. See
+/// [`actual_frame_table`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/stack.rs).
 ///
 /// # Errors
 /// Missing or ambiguous shims, invalid metadata and unreviewed sizes reject the image.
@@ -245,6 +257,94 @@ mod tests {
         }
         check!(entry("probe_core1"));
         check!(!entry("_RNvCs_9ble_probe11probe_core1"));
+        Ok(())
+    }
+
+    /// Charge every named executor poll and the separate render entry, rejecting overlapping table storage.
+    ///
+    /// # Errors
+    /// Return missing poll evidence, incorrect accounting or acceptance of untrusted metadata.
+    #[test]
+    fn actual_frame_table() -> Result<(), String> {
+        use super::check;
+        use crate::checks::{Checked as _, check_eq};
+        use crate::image::Elf;
+        use crate::image::elf::{Section, Segment, Symbol};
+
+        let mut bytes = Vec::new();
+        let mut symbols = Vec::new();
+        for (address, token) in (0x1000_0101_u32..).step_by(4).zip([
+            "probe_display_task",
+            "probe_inputs_task",
+            "probe_encoder_task",
+            "probe_supervisor_task",
+            "probe_storage_task",
+            "probe_usb_device_task",
+            "probe_usb_capture_task",
+            "embassy_main_task",
+            "probe_radio_task",
+            "probe_ui_task",
+            "probe_core1",
+            "5radio",
+        ]) {
+            let name = if token.ends_with("_task") {
+                format!("TaskStorage_4poll_{token}")
+            } else {
+                token.into()
+            };
+            bytes.extend_from_slice(&address.to_le_bytes());
+            bytes.push(16);
+            symbols.push(Symbol {
+                name,
+                value: address,
+                size: 4,
+                info: 2,
+                index: 0,
+            });
+        }
+        let section = Section {
+            name: ".stack_sizes".into(),
+            kind: 1,
+            index: 0,
+            flags: 0,
+            address: 0,
+            offset: 0,
+            size: u32::try_from(bytes.len()).checked()?,
+            link: 0,
+            entry_size: 0,
+        };
+        let elf = Elf {
+            data: bytes,
+            sections: vec![section],
+            symbols,
+            segments: Vec::new(),
+        };
+        let charges = check(&elf, 0x0001_0000)?;
+        check_eq!(charges.emitted_frame_total, 192_u32);
+        check_eq!(charges.nonradio_frame_total, 176_u32);
+        check_eq!(charges.bounds.render, 16416_u32);
+        check_eq!(charges.bounds.radio, 24592_u32);
+        let mut bad = elf.clone();
+        bad.sections.first_mut().checked()?.flags = 2;
+        check!(check(&bad, 0x0001_0000).is_err_and(|error| error.contains("non-allocated")));
+        let mut overlap = elf.clone();
+        overlap.segments.push(Segment {
+            kind: 1,
+            offset: 32,
+            virtual_address: 0x2000_0000,
+            physical: 0x1000_1000,
+            file_size: 4,
+            memory_size: 4,
+            flags: 7,
+            alignment: 4,
+        });
+        check!(check(&overlap, 0x0001_0000).is_err_and(|error| error.contains("overlaps LOAD")));
+        let mut duplicate = elf.clone();
+        duplicate.symbols.push(elf.symbols.first().checked()?.clone());
+        check!(check(&duplicate, 0x0001_0000).is_err_and(|error| error.contains("ambiguous task poll")));
+        let mut missing = elf;
+        missing.symbols.retain(|entry| entry.name != "probe_core1");
+        check!(check(&missing, 0x0001_0000).is_err_and(|error| error.contains("core1 render entry")));
         Ok(())
     }
 }

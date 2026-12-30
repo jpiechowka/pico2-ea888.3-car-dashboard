@@ -45,6 +45,9 @@ struct Member {
 
 /// Return a non-null `deserializer` string. Omission and explicit null have distinct meanings.
 ///
+/// Changed member identities and mistyped fields fail before analysis. See
+/// [`source_context::tests::rejects_forgery`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/source_context/tests.rs).
+///
 /// # Errors
 /// Return the format error if a non-string value was supplied.
 fn path_if_present<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
@@ -56,6 +59,9 @@ where
 
 impl Member {
     /// Return the unmodified UTF-8 snapshot of bounded `data`, qualified by its optional `path`.
+    ///
+    /// Replay binds the original bytes and shape to a single executable. See
+    /// [`source_context::tests::paired`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/source_context/tests.rs).
     ///
     /// # Errors
     /// Reject undecodable bytes without replacing malformed characters.
@@ -72,6 +78,9 @@ impl Member {
     }
 
     /// Verify the expected `path` and return success only for a nonempty member within `limit` bytes.
+    ///
+    /// Changed member identities and mistyped fields fail before analysis. See
+    /// [`source_context::tests::rejects_forgery`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/source_context/tests.rs).
     ///
     /// # Errors
     /// Return a failure on reordered, empty, changed or oversized members.
@@ -113,6 +122,9 @@ impl SourceContext {
     /// Bind `elf`, the exact `attempt` identity, raw `options` and immutable pre-build `sources`.
     /// Return a complete source pair for independent validation.
     ///
+    /// Replay binds the original bytes and shape to a single executable. See
+    /// [`source_context::tests::paired`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/source_context/tests.rs).
+    ///
     /// # Errors
     /// Return missing, non-UTF8, malformed or oversized input failures.
     pub(crate) fn capture(
@@ -144,6 +156,9 @@ impl SourceContext {
     }
 
     /// Return the source identity summary, omitting raw contents from the manifest.
+    ///
+    /// Replay binds the original bytes and shape to a single executable. See
+    /// [`source_context::tests::paired`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/source_context/tests.rs).
     pub(crate) fn binding(&self) -> Value {
         let sources: BTreeMap<_, _> = PATHS
             .into_iter()
@@ -155,6 +170,9 @@ impl SourceContext {
 
     /// Decode bounded `raw` against `elf`. Return a context paired to `identity`
     /// (attempt name and exact option bytes) when supplied by a capture consumer.
+    ///
+    /// Changed member identities and mistyped fields fail before analysis. See
+    /// [`source_context::tests::rejects_forgery`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/source_context/tests.rs).
     ///
     /// # Errors
     /// Reject ambiguous JSON, non-object containers, altered members and stale identities.
@@ -188,6 +206,9 @@ impl SourceContext {
 
     /// Return success when the entire record is bound to the expected `digest`.
     ///
+    /// Changed member identities and mistyped fields fail before analysis. See
+    /// [`source_context::tests::rejects_forgery`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/source_context/tests.rs).
+    ///
     /// # Errors
     /// Reject malformed attempts, members, option documents and changed identities.
     fn check(
@@ -217,6 +238,9 @@ impl SourceContext {
 
     /// Return the canonical bounded compact record with a single trailing LF.
     ///
+    /// Replay binds the original bytes and shape to a single executable. See
+    /// [`source_context::tests::paired`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/source_context/tests.rs).
+    ///
     /// # Errors
     /// Reject oversize records after escaping as well as encoding failures.
     pub(crate) fn bytes(&self) -> Result<Vec<u8>, String> {
@@ -230,6 +254,9 @@ impl SourceContext {
 
     /// Return success after rechecking the captured boot source against `elf`.
     ///
+    /// Replay binds the original bytes and shape to a single executable. See
+    /// [`source_context::tests::paired`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/source_context/tests.rs).
+    ///
     /// # Errors
     /// Reject changed executable bytes or unreviewed boot declarations.
     pub(crate) fn validate(
@@ -242,6 +269,9 @@ impl SourceContext {
     }
 
     /// Return original entrypoint bytes for the split ownership marker.
+    ///
+    /// Replay binds the original bytes and shape to a single executable. See
+    /// [`source_context::tests::paired`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/source_context/tests.rs).
     pub(crate) const fn main_rs(&self) -> &[u8] {
         let [main, _] = self.sources.each_ref();
         main.utf8.as_bytes()
@@ -249,6 +279,9 @@ impl SourceContext {
 
     /// Return backend, benchmark and frame telemetry from effective options.
     /// `require_benchmark_flag` excludes ambiguous legacy recipes for shared layouts.
+    ///
+    /// Replay binds the original bytes and shape to a single executable. See
+    /// [`source_context::tests::paired`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/source_context/tests.rs).
     ///
     /// # Errors
     /// Reject unknown job layouts, conflicting backends, unsorted or duplicate names,
@@ -264,6 +297,9 @@ impl SourceContext {
 
 /// Match `options` to `attempt` and return effective transport and profiling selections.
 /// `require_flag` requires an explicit benchmark choice for non-matrix records.
+///
+/// Tracing selections must agree with the effective backend. See
+/// [`source_context::tests::capture_recipe`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/source_context/tests.rs).
 ///
 /// # Errors
 /// Return a contract error when any linked recipe assertion is inconsistent.

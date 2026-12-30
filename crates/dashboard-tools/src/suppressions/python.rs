@@ -22,6 +22,9 @@ struct Nodes<'ast> {
 
 impl<'ast> Visitor<'ast> for Nodes<'ast> {
     /// Retain `stmt` for assignment checks and visit nested statements.
+    ///
+    /// Assignment mutations are inspected without running the script.
+    /// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
     fn visit_stmt(
         &mut self,
         stmt: &'ast Stmt,
@@ -31,6 +34,9 @@ impl<'ast> Visitor<'ast> for Nodes<'ast> {
     }
 
     /// Retain `expr` for collection and subprocess checks, then traverse children.
+    ///
+    /// Nested argument containers retain forbidden options.
+    /// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
     fn visit_expr(
         &mut self,
         expr: &'ast Expr,
@@ -40,6 +46,9 @@ impl<'ast> Visitor<'ast> for Nodes<'ast> {
     }
 
     /// Retain `keyword` for environment bindings and inspect its value.
+    ///
+    /// Keyword arguments can supply an active process environment.
+    /// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
     fn visit_keyword(
         &mut self,
         keyword: &'ast Keyword,
@@ -50,6 +59,9 @@ impl<'ast> Visitor<'ast> for Nodes<'ast> {
 }
 
 /// Return static string fragments of `node`, combining adjacent strings, bytes, additions and f-string literals.
+///
+/// The script controls include statically joined compiler options.
+/// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 fn literal(node: &Expr) -> String {
     let mut value = String::new();
     let mut pending = vec![node];
@@ -83,6 +95,9 @@ fn literal(node: &Expr) -> String {
 }
 
 /// Return expression positions bound to process environments in `nodes`. Unused fixture dictionaries are inert.
+///
+/// An environment mapping used by a subprocess is distinct from inert fixture data.
+/// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 fn environments(nodes: &Nodes<'_>) -> BTreeSet<TextSize> {
     let mut values = Vec::new();
     for call in nodes.expressions.iter().filter_map(|expr| expr.as_call_expr()) {
@@ -130,6 +145,9 @@ struct Audit {
 
 impl Audit {
     /// Return the one-based source line containing `offset`.
+    ///
+    /// Script mutations must point back to the original source line.
+    /// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
     fn line(
         &self,
         offset: TextSize,
@@ -140,6 +158,9 @@ impl Audit {
     }
 
     /// Check the static `value` at `offset`, also scanning Rust when `generated` is set.
+    ///
+    /// Generated Rust and shell flags are inspected without running the generator.
+    /// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
     ///
     /// # Errors
     /// Return a flag matcher or malformed template error.
@@ -159,6 +180,9 @@ impl Audit {
 
     /// Detect a nonempty static assignment to `key` at `offset`, including the special putenv case.
     ///
+    /// A static tool override must fail regardless of its process API.
+    /// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
+    ///
     /// # Errors
     /// Return the environment matcher failure.
     fn assignment(
@@ -174,6 +198,9 @@ impl Audit {
     }
 
     /// Check literal values assigned by `stmt`, including subscript mutations.
+    ///
+    /// Direct assignments can inject generated attributes or environment settings.
+    /// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
     ///
     /// # Errors
     /// Return a matcher or malformed template error.
@@ -203,6 +230,9 @@ impl Audit {
     }
 
     /// Check the explicit arguments of `call` and detect writes of computed Rust templates.
+    ///
+    /// The corpus checks command arguments and generated source passed to writers.
+    /// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
     ///
     /// # Errors
     /// Return matcher and generated source errors.
@@ -239,6 +269,9 @@ impl Audit {
     }
 
     /// Inspect `node` with the environment dictionary positions in `active`. A standalone warning-help pair is benign.
+    ///
+    /// The argument controls distinguish legitimate compiler help from weakening flags.
+    /// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
     ///
     /// # Errors
     /// Return a nested matcher or template failure.
@@ -282,6 +315,9 @@ impl Audit {
 }
 
 /// Parse `text` without importing the script and return findings with original one-based source positions.
+///
+/// The retained script cases exercise syntax, flag and emitted source checks.
+/// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
 ///
 /// # Errors
 /// Return syntax, pattern, or invalid generated Rust errors. No script is executed.

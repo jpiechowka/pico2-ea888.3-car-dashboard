@@ -4,6 +4,9 @@ use super::{Frame, FrameHeader, Group, Histogram};
 /// Return software completions per second for `frames` over positive `elapsed_us` microseconds.
 /// Scale the rational number in u128 before rounding once to binary64, even for durations above 2^53.
 ///
+/// A duration beyond exact binary64 integer precision still needs one correctly rounded completion rate. See
+/// [`largest_frame_bins_and_exact_rate_rounding`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/telemetry/tests.rs).
+///
 /// # Errors
 /// Reject zero duration or an unrepresentable scale. Admitted nonempty windows range from one event over
 /// `u64::MAX` microseconds to `u32::MAX` events over 30 seconds and always have a normal finite result.
@@ -51,6 +54,10 @@ fn rate(
 
 /// Check sample counts for the nine ordered `metrics` of a `frames`-completion window.
 ///
+/// A first completion after idle windows has different predecessor evidence from a completion after a lost
+/// report. See
+/// [`first_completion_after_idle_or_lost_windows`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/telemetry/tests.rs).
+///
 /// `prior_frame` proves a predecessor, while `continuous` excludes lost earlier windows.
 /// Return success for consistent sample populations.
 ///
@@ -97,6 +104,10 @@ fn samples(
 
 /// Validate a closed frame `group` with `header` against accepted `history`, returning a correlated report.
 /// `prior_frame` tracks any earlier accepted nonempty window, even across intervening gaps.
+///
+/// A first completion after idle windows has different predecessor evidence from a completion after a lost
+/// report. See
+/// [`first_completion_after_idle_or_lost_windows`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/telemetry/tests.rs).
 ///
 /// # Errors
 /// Reject invalid metrics, duration, payload, cycles, sequence continuity or input counter regressions.

@@ -35,6 +35,9 @@ const FILES: [&str; 13] = [
 
 /// Collect `path` under `repo` into `out`. Return success for a bounded, ordinary tree.
 ///
+/// An ancestor named target cannot hide changes within the watched source tree. See
+/// [`ancestor`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/source.rs).
+///
 /// # Errors
 /// Return traversal, encoding, symlink, entry count, size or duplicate errors.
 fn collect(
@@ -73,6 +76,9 @@ fn collect(
 
 /// Return a complete source map for `repo`. Hash raw working bytes, including line endings.
 ///
+/// Changing one watched file invalidates an otherwise complete source manifest. See
+/// [`stale_manifest_before_image_io`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/source.rs).
+///
 /// # Errors
 /// Return any inaccessible required file or ambiguous snapshot member.
 pub(super) fn snapshot(repo: &Path) -> Result<BTreeMap<String, String>, String> {
@@ -85,6 +91,9 @@ pub(super) fn snapshot(repo: &Path) -> Result<BTreeMap<String, String>, String> 
 
 /// Return the SHA-256 of sorted ASCII-escaped compact JSON for `sources`. Schema 2 hashes
 /// supplementary characters as pairs of escaped UTF-16 code units.
+///
+/// A supplementary character in a path uses the same escaped spelling as the archived manifest. See
+/// [`escaped_paths`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/probe/source.rs).
 ///
 /// # Errors
 /// Return a serialization or formatting failure.
@@ -142,5 +151,49 @@ mod tests {
         check_eq!(before.len(), 1_usize);
         check!(before != after);
         dir.close().checked()
+    }
+
+    /// Recompute a complete utility manifest and reject one changed source before opening either image.
+    ///
+    /// # Errors
+    /// Return missing evidence, unexpected gate status or admission of a stale source identity.
+    #[test]
+    fn stale_manifest_before_image_io() -> Result<(), String> {
+        use serde_json::json;
+
+        use super::{FILES, ROOTS, snapshot};
+        use crate::probe::{GATE, TARGET, full, manifest_digest};
+
+        let folder = tempfile::tempdir().checked()?;
+        let root = folder.path();
+        for directory in ROOTS {
+            fs::create_dir_all(root.join(directory)).checked()?;
+        }
+        for name in FILES {
+            let path = root.join(name);
+            fs::create_dir_all(path.parent().checked()?).checked()?;
+            fs::write(&path, name.as_bytes()).checked()?;
+        }
+        let source = root.join("firmware/ble-probe/main.rs");
+        fs::write(&source, b"first").checked()?;
+        let entries = snapshot(root)?;
+        check_eq!(entries.get("firmware/ble-probe/main.rs"), Some(&sha(b"first")));
+        let identity = digest(&entries)?;
+        let manifest = json!({"gate":GATE,"target":TARGET,"tool":"ble-probe","target_cpu":"cortex-m33","schema":2_u8,
+            "sources":entries,"source_digest":identity,"elf_sha256":sha(b"ELF"),"uf2_sha256":sha(b"UF2")});
+        check_eq!(manifest_digest(root, &manifest)?, identity);
+        let path = root.join("capture.json");
+        fs::write(&path, serde_json::to_vec(&manifest).checked()?).checked()?;
+        fs::write(&source, b"second").checked()?;
+        check!(
+            full(root, &root.join("missing.elf"), &root.join("missing.uf2"), &path)
+                .is_err_and(|message| message.contains("source changed"))
+        );
+        fs::write(&path, br#"{"schema":1,"schema":2}"#).checked()?;
+        check!(
+            full(root, &root.join("missing.elf"), &root.join("missing.uf2"), &path)
+                .is_err_and(|message| message.contains("duplicate"))
+        );
+        Ok(())
     }
 }
