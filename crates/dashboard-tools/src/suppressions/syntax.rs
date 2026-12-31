@@ -232,6 +232,7 @@ fn concat(tokens: &[Token]) -> Option<(usize, Token)> {
                 index.saturating_add(1),
                 Token {
                     kind: "literal",
+                    raw_ident: false,
                     text,
                     line: head.line,
                 },
@@ -265,6 +266,7 @@ fn doc(tokens: &[Token]) -> Option<(usize, Token)> {
             start.saturating_add(5),
             Token {
                 kind: "doc",
+                raw_ident: false,
                 text: value.text.clone(),
                 line: value.line,
             },

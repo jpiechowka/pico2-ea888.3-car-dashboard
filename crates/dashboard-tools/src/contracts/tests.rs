@@ -226,13 +226,36 @@ fn logging_graph() -> Result<(), String> {
 /// Return missed policy violations and any fixture I/O failure.
 #[test]
 fn logging_scan() -> Result<(), String> {
-    let rules = logging::Rules::new()?;
     let invalid = include_str!("blocked-logs.txt");
     for line in invalid.lines() {
-        check!(rules.inspect(line).is_err());
+        check!(logging::inspect(line).is_err());
     }
     let legal = r#"defmt::warn!("fault"); display.flush(); uart.flush();"#;
-    rules.inspect(legal)?;
+    logging::inspect(legal)?;
+    for valid in [
+        "/// Only a verified owner may use the records.\n/// [defmt macro](https://example.org)\nfn layout() { f(); }",
+        r#"let s = "use defmt as logger; defmt::flush()";"#,
+        "/* outer /* use defmt::*; */ defmt::flush(); */ defmt::info!(\"ready\");",
+        "use core::fmt; defmt::warn!(\"use\");",
+        "fn r#use() { defmt::info!(\"ready\"); }",
+        "fn work() -> impl Trait + use<T> { defmt::info!(\"ready\"); f() }",
+    ] {
+        logging::inspect(valid)?;
+    }
+    for (invalid_source, expected) in [
+        ("r#defmt /* x */ :: r#flush();", "blocking RTT flush"),
+        ("defmt::// cross-line\nflush();", "blocking RTT flush"),
+        ("macro_rules! x { () => { defmt::flush() } }", "blocking RTT flush"),
+        (
+            "#[cfg(any())] use /* ; */ {foo, ::defmt as hidden};",
+            "expected explicit defmt macro paths",
+        ),
+        ("extern /* x */ crate r#defmt as logger;", "defmt crate alias"),
+        ("use r#defmt as r#use;", "expected explicit defmt macro paths"),
+    ] {
+        check_eq!(logging::inspect(invalid_source).err().checked()?, expected);
+    }
+    check!(logging::inspect("/* unterminated").is_err());
     let dir = tempdir().checked()?;
     let root = dir.path();
     let subtrees = [

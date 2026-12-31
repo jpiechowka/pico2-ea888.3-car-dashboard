@@ -1,15 +1,14 @@
 //! Offline RTT policy at Cargo resolution and application source boundaries.
-//! Comments and grouped aliases are checked conservatively, without parsing Rust macros.
+//! Inspect Rust tokens including inactive code and macro bodies. No expansion or device access.
 use alloc::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 use std::{fs, io};
 
-use regex::Regex;
 use serde::Deserialize;
 
 use super::{ARM, CHANNEL_LIMIT, execute, success, text};
-use crate::{event, evidence};
+use crate::{event, evidence, suppressions};
 
 /// A manifest identity resolved by Cargo.
 #[derive(Deserialize)]
@@ -90,55 +89,46 @@ pub(super) fn metadata(bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// Conservative Rust source patterns, compiled once for all checked paths.
-pub(super) struct Rules {
-    /// Explicit potentially blocking call.
-    flush: Regex,
-    /// Direct or grouped aliases and re-exports.
-    import: Regex,
-    /// Crate aliases that obscure later operations.
-    external: Regex,
-}
-impl Rules {
-    /// Prepare all source guards for one scan.
-    ///
-    /// The same compiled rules cover qualified calls and disguised imports. See
-    /// [`contracts::tests::logging_scan`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/tests.rs).
-    ///
-    /// # Errors
-    /// Return a parser error for an invalid internal expression.
-    pub(super) fn new() -> Result<Self, String> {
-        let compile = |expression: &str| Regex::new(expression).map_err(|error| error.to_string());
-        Ok(Self {
-            flush: compile(r"\bdefmt\s*::\s*flush\b")?,
-            import: compile(r"\buse\b[^;]*\bdefmt\b[^;]*;")?,
-            external: compile(r"\bextern\s+crate\s+defmt\b")?,
+/// Return success when Rust `source` uses explicit, non-flushing logging paths.
+///
+/// Tokenize before matching. A word in prose cannot start an import and a nested
+/// comment cannot hide a qualified call. Keep inactive branches and macro bodies.
+/// See [`contracts::tests::logging_scan`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/tests.rs).
+///
+/// # Errors
+/// Reject lexer errors, direct flush paths and imports or aliases that can obscure calls.
+pub(super) fn inspect(source: &str) -> Result<(), String> {
+    let tokens = suppressions::lex(source)?;
+    let words = tokens
+        .iter()
+        .filter(|token| token.kind != "doc")
+        .map(|token| {
+            // Raw identifiers can name the crate and function, but cannot introduce declarations.
+            if token.raw_ident && matches!(token.word(), "use" | "extern") {
+                "<identifier>"
+            } else {
+                token.word()
+            }
         })
-    }
-
-    /// Check one complete UTF-8 Rust `source`.
-    /// Return success if no forbidden logging pattern matches.
-    ///
-    /// Importing the logging crate by alias must fail even without a direct call. See
-    /// [`contracts::tests::logging_scan`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/contracts/tests.rs).
-    ///
-    /// # Errors
-    /// Reject explicit blocking calls and imports that could obscure later calls.
-    pub(super) fn inspect(
-        &self,
-        source: &str,
-    ) -> Result<(), String> {
-        if self.flush.is_match(source) {
+        .collect::<Vec<_>>();
+    let mut importing = false;
+    for (index, &word) in words.iter().enumerate() {
+        let tail = words.get(index..).ok_or("missing logging token")?;
+        if tail.starts_with(&["defmt", ":", ":", "flush"]) {
             return Err("blocking RTT flush".into());
         }
-        if self.import.is_match(source) {
-            return Err("expected explicit defmt macro paths".into());
-        }
-        if self.external.is_match(source) {
+        if tail.starts_with(&["extern", "crate", "defmt"]) {
             return Err("defmt crate alias".into());
         }
-        Ok(())
+        match word {
+            // Precise generic capture in an opaque return type is not an import.
+            "use" if !tail.starts_with(&["use", "<"]) => importing = true,
+            ";" => importing = false,
+            "defmt" if importing => return Err("expected explicit defmt macro paths".into()),
+            _ => {}
+        }
     }
+    Ok(())
 }
 
 /// Inspect the dashboard, standalone probe and every shared crate under `root`.
@@ -151,7 +141,6 @@ impl Rules {
 /// # Errors
 /// Reject missing sources, read errors, linked entries, invalid UTF-8 and policy failures.
 pub(super) fn sources(root: &Path) -> Result<usize, String> {
-    let rules = Rules::new()?;
     let mut directories = vec![root.join("firmware/pico2/src"), root.join("firmware/ble-probe/src")];
     let failure = |error: io::Error| format!("inspect firmware sources: {error}");
     for entry in fs::read_dir(root.join("crates")).map_err(failure)? {
@@ -179,9 +168,7 @@ pub(super) fn sources(root: &Path) -> Result<usize, String> {
             }
             if file.extension().is_some_and(|suffix| suffix == "rs") {
                 let label = file.strip_prefix(root).map_err(|error| error.to_string())?;
-                rules
-                    .inspect(&text(&file)?)
-                    .map_err(|error| format!("{error} in {}", label.display()))?;
+                inspect(&text(&file)?).map_err(|error| format!("{error} in {}", label.display()))?;
                 count = count.checked_add(1).ok_or("source count overflow")?;
             }
         }

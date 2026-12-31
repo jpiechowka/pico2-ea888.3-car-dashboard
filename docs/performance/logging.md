@@ -78,10 +78,17 @@ which can alias ownership after a failed CAS. Keep that optional feature off.
 Default encoding uses Embassy RP's core-aware global critical section.
 
 The all-feature Cargo graph and conservative source guard in
-[`dashboard-tools contracts logging`](../../crates/dashboard-tools/src/contracts/logging.rs) enforce the selected policy. The guard
-rejects aliases/imports as well as direct flush calls; it is not a complete Rust
-parser or a proof about future dependencies. Legal grouped and root-qualified
-import bypasses have explicit regression fixtures.
+[`dashboard-tools contracts logging`](../../crates/dashboard-tools/src/contracts/logging.rs)
+enforce the selected policy. The shared lexer checks both firmware source trees
+and crate sources, including inactive branches and unexpanded macro bodies.
+It rejects qualified flush paths, crate aliases and grouped or root-qualified
+[imports](https://doc.rust-lang.org/reference/items/use-declarations.html).
+[Comments](https://doc.rust-lang.org/reference/comments.html) between tokens
+cannot hide a call. Prose and string data cannot start an import.
+The [regressions](../../crates/dashboard-tools/src/contracts/tests.rs)
+cover raw identifiers, nested comments and the radio table documentation
+that previously looked like an import. This scan does not expand macros,
+inspect arbitrary generated programs or prove runtime behavior.
 
 The original audit checked published archives and all 199 original files of defmt-rtt 1.3.0, defmt and
 macros 1.1.1, panic-probe 1.0.0, critical-section 1.2.0 and cortex-m 0.7.9 were checked

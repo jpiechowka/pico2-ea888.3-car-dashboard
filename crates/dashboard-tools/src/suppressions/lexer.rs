@@ -7,6 +7,8 @@ use regex::Regex;
 pub(crate) struct Token {
     /// Identifier, punctuation, character, decoded string literal or documentation.
     pub kind: &'static str,
+    /// True for a source identifier spelled with `r#`. Only unprefixed keywords introduce imports.
+    pub raw_ident: bool,
     /// Text including character delimiters, excluding string delimiters and raw identifier prefixes.
     pub text: String,
     /// One-based source line before any multiline content.
@@ -18,7 +20,7 @@ impl Token {
     ///
     /// An apparent attribute inside inert string data must stay masked.
     /// See [`suppressions::tests::corpus`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/suppressions/tests.rs).
-    pub(super) fn word(&self) -> &str { if self.kind == "literal" { "\"\"" } else { &self.text } }
+    pub(crate) fn word(&self) -> &str { if self.kind == "literal" { "\"\"" } else { &self.text } }
 }
 
 /// Return a UTF-8 suffix of `source` starting at `offset` bytes.
@@ -99,6 +101,7 @@ fn block(
                     .ok_or("invalid block documentation")?;
                 Some(Token {
                     kind: "doc",
+                    raw_ident: false,
                     text: regex!(r"(?m)^[ \t]*\* ?")?.replace_all(body, "").into_owned(),
                     line,
                 })
@@ -168,6 +171,7 @@ fn next(
             body.map(|text| {
                 Token {
                     kind: "doc",
+                    raw_ident: false,
                     text: text.to_owned(),
                     line,
                 }
@@ -186,6 +190,7 @@ fn next(
                 count,
                 Some(Token {
                     kind: "literal",
+                    raw_ident: false,
                     text,
                     line,
                 }),
@@ -193,12 +198,22 @@ fn next(
         }
         let kind = if value.ends_with('\'') { "char" } else { "ident" };
         let text = value.strip_prefix("r#").unwrap_or(value).to_owned();
-        return Ok((value.len(), Some(Token { kind, text, line })));
+        let raw_ident = kind == "ident" && value.starts_with("r#");
+        return Ok((
+            value.len(),
+            Some(Token {
+                kind,
+                raw_ident,
+                text,
+                line,
+            }),
+        ));
     }
     Ok((
         first.len_utf8(),
         Some(Token {
             kind: "punct",
+            raw_ident: false,
             text: first.to_string(),
             line,
         }),
