@@ -24,10 +24,11 @@ attribute and row as soon as the trigger goes away.
   checks and shared Clippy. [CI](.github/workflows/ci.yml) runs the other
   native, browser, firmware, driver, Python and image checks in parallel.
 - CI builds the [verifier](crates/dashboard-tools/src/policy/verify.rs) in a
-  separate checkout of the preceding trusted revision. A change to a protected
-  input requires independent review. The command records a failure if the
-  approval inputs differ. See [verification](docs/validation/host-tools.md#verification)
-  for local scope, evidence and prerequisites.
+  separate checkout of the preceding trusted revision. Its [control list](crates/dashboard-tools/src/policy.rs)
+  protects the gates, their fixtures and execution. CI also checks its own
+  workflow before running the verifier. Changes to those controls require
+  independent review. [Examples and failure handling](docs/validation/host-tools.md#what-requires-independent-review)
+  distinguish them from ordinary tools, prose and owner hash updates.
 - A published release or manual dispatch runs the same independent jobs and
   the full verification plan. `--preflight` checks the shared prerequisites
   first. Then 128 Windows jobs partition the plan, preserving native execution
@@ -37,6 +38,21 @@ attribute and row as soon as the trigger goes away.
 - Publication triggers verification after the release exists. Dispatch manually
   on the intended commit to verify before publishing. Partial modes cannot
   certify a release. Local full verification uses the command below.
+
+### Reviewed source changes
+
+An edit to a file with a registered expectation still invalidates its old
+SHA-256. Review the change and replace **every** affected digest with the
+hash of the full UTF-8 owner after removing a leading BOM and normalizing CRLF
+to LF. The verifier never writes these hashes. It [checks both versions](crates/dashboard-tools/src/suppressions/registry/continuity.rs)
+against their respective registrations when the digest changes.
+
+Keep IDs, paths, lints, reasons, configuration gates, rationale and attached
+scope intact. A move, a new exception or removal requires independent review.
+Remove obsolete attributes and rows together. The separate [source audit](docs/validation/host-tools.md#source-audit)
+still requires an exact match for every registered finding. Run the affected
+Clippy configurations too. Token comparison cannot verify macro expansion or
+the continued need for an exception.
 
 ## Frozen scope
 
@@ -68,7 +84,11 @@ The five graphs use Edition 2024. The retained upstream graphs also use
 
 - `clippy::all` is an [alias of default](https://github.com/rust-lang/rust/blob/087137af9877bea8fb2762d1d50d3930e220acb5/src/tools/clippy/declare_clippy_lint/src/lib.rs#L46-L72).
   Both names select the same 499 rules. Use the complete default,
-  pedantic and nursery groups. The 115 explicit keys include
+  pedantic and nursery groups. Each of the five workspace Clippy tables
+  also names 210 individual checks. Of these, 117 are restriction checks,
+  89 are explicit members of the three full groups, and four are Cargo
+  checks. The inventory's `clippy_explicit` list is a 115-name subset.
+  The four Cargo checks are
   `cargo_common_metadata`, `negative_feature_names`, `redundant_feature_names`
   and `wildcard_dependencies`. The owner removed the duplicate-version rule.
   Retain its inventory entry solely for toolchain drift detection. Selecting
@@ -121,9 +141,9 @@ retained RP2040 ABI object is an additional compile/link-only fixture.
 browser, performance smoke and physical-image admission checks. Never run
 a device runner as a documentation test.
 
-The first-party suppression audit found 42 attributes outside vendor trees
-and three in locally changed driver code. All were removed. The compiler
-and Clippy must now report any unresolved diagnostics. The vendor comparison
+The initial migration removed 42 first-party suppression attributes outside
+vendor trees and three in locally changed driver code. Later reviews introduced
+the individual expectations in the register below. The vendor comparison
 checks origin and owner, since moving an attribute to a different function
 can leave a count unchanged. A source scan cannot establish what arbitrary
 generators emit. Check build outputs and expanded APIs too.

@@ -713,12 +713,16 @@ or manual [CI dispatch](.github/workflows/ci.yml) adds the full 49,550-step
 plan. Run it manually on the intended revision for a pre-publication decision.
 The automatic release event fires after publication.
 
-**Release verification is still blocked.** The
-[Windows checks and outstanding work](docs/validation/strict-nightly-2026-12-27.md#parallel-ci-and-dependency-recheck)
-cover all 14 dashboard selections, six utility profiles and the mixed-feature
-probe. The standard probe has 212 bytes of margin under the non-radio frame
-sum limit and the mixed build has 92 bytes. Review the [Rust API migration](docs/validation/strict-nightly-2026-12-27.md#windows-root-and-image-recheck)
-before changing external callers. Keep flashing on hold.
+**Full release verification remains open.** The
+[earlier Windows checks](docs/validation/strict-nightly-2026-12-27.md#parallel-ci-and-dependency-recheck)
+covered 14 dashboard selections, six utility profiles and a mixed-feature probe.
+The [NGM follow-up](docs/validation/ngm-open-2026-12-30.md#linked-images-and-shared-driver-checks)
+measured 12,184 of 12,288 bytes for the non-radio frame sum in both standard
+and mixed probe builds, leaving 104 bytes. The collector leaves 72 bytes.
+These are static admission margins. Physical stack use still needs measurement.
+Review the [Rust API migration](docs/validation/strict-nightly-2026-12-27.md#windows-root-and-image-recheck)
+before changing external callers. Flashing requires a separate checked image
+and explicit authorization.
 
 Studio reports a startup error if it cannot create an editor safely. Saved drafts
 remain available. Building the updated PNG converter with an empty Cargo cache
@@ -770,6 +774,12 @@ targets Windows x64 with MSVC. Install the additional targets with
 `rustup target add thumbv8m.main-none-eabihf thumbv6m-none-eabi wasm32-unknown-unknown`
 and `rustup component add llvm-tools-preview` on the repository pin. ARMv6-M
 is a separate ABI fixture. Only the Pico 2 W is a supported board.
+
+**What needs review?** The preceding verifier checks the rules that decide
+whether code and images pass. Editing the gallery, telemetry reports or
+guide prose no longer triggers a policy change by itself. A reviewed source
+hash update must preserve the registered lint and its scope. All source
+and image checks still apply. See [the review rules](docs/validation/host-tools.md#what-requires-independent-review).
 
 The [lint policy](LINT_POLICY.md) covers all five workspaces, including build scripts,
 examples, tests and benchmarks. For reuse, copy all four `[workspace.lints.*]`

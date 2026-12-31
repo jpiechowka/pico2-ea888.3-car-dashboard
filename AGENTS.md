@@ -133,6 +133,11 @@ Keep the existing `pico2` package, path and command identifiers compatible. Use 
 
 ## Toolchains, dependencies and entry points
 
+- Keep the [trusted comparison](docs/validation/host-tools.md#what-requires-independent-review)
+  in the preceding Rust verifier. Classify new enforcement modules and their
+  supporting fixtures there. Test both a permitted edit and a rejected mutation.
+  Keep the independent workflow bootstrap, owner review and suppression audit.
+  Do not point the comparison at the candidate to approve a policy change.
 - Use the repository's dated nightly pin. For toolchain maintenance, run
   `rustup update`, verify the latest nightly and update all workspace pins, CI and
   tool prerequisites together. Keep a matched benchmark pair on the same compiler.

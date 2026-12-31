@@ -268,8 +268,10 @@ records `selected_passed=true` and `complete=false`.
 Local policy comparison uses `origin/master` where available, falling back
 to `HEAD` in a checkout without that reference. CI names the preceding
 revision explicitly and builds its verifier in an isolated worktree.
-A changed guard requires independent review. A passing test run alone cannot
-authorize changed policy inputs.
+For a push, the [event's before SHA](https://docs.github.com/en/webhooks/webhook-events-and-payloads#push)
+identifies the previous tip. A pull request uses its base SHA. The workflow
+handles a new branch, dispatch or release separately. See [what requires
+independent review](#what-requires-independent-review) before changing controls.
 
 | Command after `cargo run --locked -p dashboard-tools --` | Scope |
 | --- | --- |
@@ -295,8 +297,40 @@ cargo clippy --locked -p dashboard-runner -p dashboard-tools --all-targets -- -D
 cargo test --locked --release -p dashboard-tools gallery
 ```
 
-The two new targets inherit the root [workspace lints](../../Cargo.toml).
+The runner and tools inherit the root [workspace lints](../../Cargo.toml).
 Compared with `cc5ffeb6`, the plan retains every previous invocation and adds
 34 host checks. Sixty existing workspace invocations gain expected outputs.
 The current plan has 49,550 commands. Only release verification executes the
 entire plan. See [policy](../../LINT_POLICY.md) and [the CI workflow](../../.github/workflows/ci.yml).
+
+### What requires independent review
+
+The workflow first checks its own file and builds the preceding verifier in
+a separate worktree. Its [Rust comparison](../../crates/dashboard-tools/src/policy.rs)
+is shared by quick checks and release verification. It compares the base tree
+with [tracked and visible untracked paths](https://git-scm.com/docs/git-ls-files).
+A change to the verifier cannot authorize itself. Repository settings must
+separately protect against disabling or removing the workflow.
+
+| Change | Result |
+| --- | --- |
+| Gallery or telemetry client, unrelated documentation, or guide text outside the standing section | Ordinary checks apply. The containing crate alone no longer triggers review. |
+| Workflow, verifier, scanner, compiler controls, release checks, runner, build and image checks, stack evidence, relevant fixtures or memory maps | A changed, added or removed control stops approval. The path summary lists up to 20 affected paths. Review the complete diff. |
+| Cargo settings, toolchain, mandatory lint tables, compiler gates, harnesses and features | Frozen inputs and semantic checks still apply independently of path selection. |
+| Prose in the lint guide | The unique registry marker and exact registered decisions must remain valid. |
+| Reviewed owner edit | Review the full source and [refresh all its digests](../../LINT_POLICY.md#reviewed-source-changes). Both hashes and the existing exception scopes must match their evidence. |
+
+The [attachment check](../../crates/dashboard-tools/src/suppressions/registry/continuity.rs)
+uses [UTF-8 byte ranges](https://docs.rs/proc-macro2/1.0.113/proc_macro2/struct.Span.html#method.byte_range)
+to associate each marker with its Rust attribute. It compares ordered decisions,
+enclosing token headers and the annotated declaration, ignoring outer docs.
+Function and module bodies can change under the same header. Anonymous blocks
+and statements retain their tokens, including conditional branches. A changed
+target, reason, rationale or filter requires review even with a fresh digest.
+The [full audit](#source-audit) and compiler diagnostics remain mandatory.
+
+For a control change, record the old and new behavior, run the affected
+checks independently and keep the transition result. Never override the
+base or skip a failure. Verify the next candidate with its actual predecessor
+and report both outcomes. A changed source snapshot can also invalidate an
+existing firmware receipt even when the policy comparison succeeds.

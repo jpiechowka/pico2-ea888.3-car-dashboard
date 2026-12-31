@@ -1,10 +1,12 @@
 # Strict Rust migration and verification record
 
-**Acceptance is blocked.** This offline migration started from
+**Historical migration evidence.** The original full release run was blocked.
+Use the [current push and release checks](host-tools.md#verification) for the
+present tree. This offline migration started from
 `c1a546d5de90587d35e45785bd261b241568a4eb`. Do not use its build output
 for a flash. No hardware runs, adapter operations, ECU commands or slot writes
-formed part of the migration. See the [latest Windows results](#parallel-ci-and-dependency-recheck)
-for the current scope and remaining failures.
+formed part of the migration. See the [recorded Windows results](#parallel-ci-and-dependency-recheck)
+for that revision's scope and remaining failures.
 
 ## Reproduce the checks
 
@@ -36,9 +38,9 @@ for the current scope and remaining failures.
    failure can hide errors in consumers. Any failed prerequisite leaves
    49,514 other jobs unverified. Shards and individual commands help diagnose
    failures but cannot establish full acceptance.
-5. The CI job compares the critical guard sources with the preceding revision
-   and compiles the verifier in a separate trusted worktree. The original
-   migration parent predates these checks.
+5. CI first checks the workflow, then compiles the preceding verifier in a
+   separate trusted worktree. It applies the [targeted comparison](host-tools.md#what-requires-independent-review).
+   The original migration parent predates these checks.
    The guard checks inheritance, compiler gates, formatting, Cargo profiles,
    harness settings, target and feature metadata, policy digests and generated
    Rust. Windows root test counts are bound to executable paths in launch order.
@@ -48,6 +50,10 @@ for the current scope and remaining failures.
    An external required check is needed to protect against workflow removal.
 
 ## Evidence and changes
+
+The counts below refer to the recorded revisions. In particular, the initial
+zero-exception count predates the [reviewed register](../../LINT_POLICY.md#registered-sites).
+The earlier 49,516-job plan predates the Rust host commands.
 
 | Area | Observed result and scope |
 | --- | --- |
@@ -1222,3 +1228,26 @@ owners. No expectation was added. The [transition run](https://github.com/jpiech
 passed 40 jobs and flagged the changed policy hashes against the previous base.
 The structural check at that revision covered 26,402 items across 792 files
 with no uncovered items. It checks structure, leaving semantic review to readers.
+
+### Targeted policy comparison, 31 December 2026
+
+The [first transition](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/actions/runs/52876642669)
+recorded 41 passes, two skipped release jobs and two failures. The previous
+workflow check rejected the workflow edit. The separate logging check
+mistook two words in adjacent radio documentation lines for a Rust import.
+The [logging correction](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/commit/f51777f6985a6bdbe86164301d3eb4e0e0dc9bc1)
+uses the shared lexer and preserves the RTT graph and source checks.
+The [second transition](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/actions/runs/52877767168)
+passed 42 jobs, including the logging contract, and skipped the two release
+jobs. The preceding verifier rejected the four changed control files as
+designed. The independent Windows push check against that revision then
+accepted the documentation changes and ran all six selected checks.
+
+The [comparison tests](../../crates/dashboard-tools/src/policy/tests/continuity.rs)
+exercise control additions, deletions and edits alongside ordinary tool changes.
+The [owner tests](../../crates/dashboard-tools/src/suppressions/registry/continuity/tests.rs)
+replay all 475 sites and reject changed scopes, moved declarations, altered
+reasons and stale hashes. In the NGM change, ten refreshed hashes covered
+one file. The ten existing annotations retained their scopes. Keep the
+[transition checks](host-tools.md#what-requires-independent-review) separate
+from hardware qualification and complete release verification.

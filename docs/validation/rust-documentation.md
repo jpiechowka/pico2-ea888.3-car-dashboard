@@ -7,8 +7,10 @@ units, ownership, errors, partial effects and state transitions.
 
 Use `cargo run --locked -p dashboard-tools -- verify --quick` for the local push checks.
 Run `cargo run --locked -p dashboard-tools -- verify` at the repository root for the full release
-[strict policy](../../LINT_POLICY.md). See the [migration report](strict-nightly-2026-12-27.md)
-for outstanding checks. Individual commands below help diagnose a failure.
+[strict policy](../../LINT_POLICY.md). The [documentation inventory](../../host/examples/rustdoc_inventory.rs)
+and its visitor are [protected controls](host-tools.md#what-requires-independent-review).
+The [migration report](strict-nightly-2026-12-27.md) preserves earlier results.
+Individual commands below help diagnose a failure.
 
 ## Writing contracts
 
