@@ -328,6 +328,7 @@ dependencies = [
  "httparse",
  "humantime",
  "png",
+ "proc-macro2",
  "regex",
  "ruff_python_ast",
  "ruff_python_parser",

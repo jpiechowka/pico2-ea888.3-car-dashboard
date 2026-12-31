@@ -195,21 +195,59 @@ fn standing(text: &str) -> Result<&str, String> {
         .ok_or_else(|| "missing standing section".into())
 }
 
-/// Return whether `name` is a protected implementation or approval input.
-/// Include the runner, checker tests, fixtures, new modules, build definition and tool locks.
+/// Return whether the first module component of `relative` implements a gate.
 ///
-/// Rewriting approval inputs must not authorize the changed verifier. See
-/// [`policy::tests::prior_controls`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/policy/tests.rs).
+/// Compare whole components, including new child modules and embedded fixtures.
+/// Gallery and telemetry reports are ordinary tool clients. The browser runner decides CI status.
+fn enforcement(relative: &str) -> bool {
+    let first = relative.split('/').next().unwrap_or_default();
+    matches!(
+        first.strip_suffix(".rs").unwrap_or(first),
+        "main"
+            | "bench"
+            | "browser"
+            | "build_tools"
+            | "check_python"
+            | "contracts"
+            | "dashboard"
+            | "dashboard_stack"
+            | "evidence"
+            | "files"
+            | "frames"
+            | "image"
+            | "log"
+            | "matrix"
+            | "policy"
+            | "practical"
+            | "probe"
+            | "quality_fixtures"
+            | "release"
+            | "source_context"
+            | "suppressions"
+    )
+}
+
+/// Return whether Git path `name` supplies an enforcement rule, its execution or critical evidence.
+///
+/// Manifest lint tables, root headers, targets and profiles also receive independent semantic checks.
+/// Retired Python entry points remain protected against reintroduction.
+///
+/// See [`policy::tests::prior_controls`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/policy/tests.rs).
 fn protected(name: &str) -> bool {
-    name.starts_with("crates/dashboard-tools/")
-        || name.starts_with("crates/dashboard-runner/")
+    name.strip_prefix("crates/dashboard-tools/src/")
+        .is_some_and(enforcement)
+        || name.starts_with("crates/dashboard-runner/src/")
+        || name.starts_with("crates/dashboard-provenance/src/")
         || name.starts_with("crates/dashboard-config/tests/support/")
+        || name.starts_with("host/examples/rustdoc_inventory/")
+        || name.starts_with("firmware/scripts/fixtures/")
         || name.starts_with("host/scripts/test_rust_")
         || name.starts_with("host/scripts/rust_")
         || matches!(
             name,
             WORKFLOW
                 | INVENTORY
+                | FIXTURE
                 | "AGENTS.md"
                 | "LINT_POLICY.md"
                 | "clippy.toml"
@@ -219,6 +257,15 @@ fn protected(name: &str) -> bool {
                 | "firmware/.cargo/config"
                 | "firmware/.cargo/config.toml"
                 | "Cargo.lock"
+                | "crates/dashboard-tools/Cargo.toml"
+                | "crates/dashboard-tools/build.rs"
+                | "crates/dashboard-runner/Cargo.toml"
+                | "crates/dashboard-runner/build.rs"
+                | "crates/dashboard-provenance/Cargo.toml"
+                | "crates/dashboard-provenance/build.rs"
+                | "firmware/ble-probe/memory.x"
+                | "firmware/pico2/memory.x"
+                | "host/examples/rustdoc_inventory.rs"
                 | "host/scripts/owned_process.py"
                 | "host/scripts/verify_rust.py"
                 | "host/scripts/benchmark_environment.py"
@@ -229,8 +276,8 @@ fn protected(name: &str) -> bool {
         || PINS.contains(&name)
 }
 
-/// Return success for an exact match between the `base` revision and the candidate `root`.
-/// Untracked additions to protected paths are checked too.
+/// Return success if the candidate `root` preserves the enforcement rules of `base`.
+/// Include untracked controls and independently verify refreshed suppression evidence.
 ///
 /// Rewriting approval inputs must not authorize the changed verifier. See
 /// [`policy::tests::prior_controls`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-tools/src/policy/tests.rs).
@@ -267,8 +314,12 @@ where
         return Err("expected full trusted base commit ID".into());
     }
     let raw = query(&["ls-tree", "-r", "--name-only", "-z", base])?;
-    let tree = str::from_utf8(&raw).map_err(|error| error.to_string())?;
-    let prior: BTreeSet<_> = tree.split_terminator('\0').filter(|name| protected(name)).collect();
+    let tree = listing(&raw)?;
+    let prior = tree
+        .iter()
+        .map(String::as_str)
+        .filter(|name| protected(name))
+        .collect::<BTreeSet<_>>();
     if !prior.contains(INVENTORY) {
         if base != MIGRATION_BASE || prior.contains("LINT_POLICY.md") || prior.contains("host/scripts/verify_rust.py") {
             return Err("only original migration parent may bootstrap".into());
@@ -287,26 +338,41 @@ where
         .map(String::as_str)
         .filter(|name| protected(name))
         .collect::<BTreeSet<_>>();
-    if let Some(name) = prior.symmetric_difference(&current).next() {
-        return Err(format!(
-            "{name}: trusted Rust controls changed, independent review required"
-        ));
-    }
-    for name in prior {
-        let original = String::from_utf8(query(&["show", &format!("{base}:{name}")])?)
-            .map_err(|error| error.to_string())?
-            .replace("\r\n", "\n");
+    // Report related edits together. A new fixture must not obscure a changed
+    // lint rule or prevent an independent review of a refreshed owner digest.
+    let mut changes = prior.symmetric_difference(&current).copied().collect::<BTreeSet<_>>();
+    let previous = |name: &str| {
+        String::from_utf8(query(&["show", &format!("{base}:{name}")])?)
+            .map(|text| text.replace("\r\n", "\n"))
+            .map_err(|error| error.to_string())
+    };
+    for &name in prior.intersection(&current) {
+        let original = previous(name)?;
         let candidate = read(root, name)?;
-        let same = if name == "AGENTS.md" {
-            standing(&original)? == standing(&candidate)?
-        } else {
-            original == candidate
+        let same = match name {
+            "AGENTS.md" => standing(&original)? == standing(&candidate)?,
+            "LINT_POLICY.md" => {
+                suppressions::continuity(&original, &candidate, |owner| {
+                    if !tree.contains(owner) || !all.contains(owner) {
+                        return Err(format!("{owner}: missing reviewed owner"));
+                    }
+                    Ok((previous(owner)?, read(root, owner)?))
+                })
+                .map_err(|error| format!("{name}: trusted Rust controls changed, {error}"))?;
+                true
+            }
+            _ => original == candidate,
         };
         if !same {
-            return Err(format!(
-                "{name}: trusted Rust controls changed, independent review required"
-            ));
+            let _added = changes.insert(name);
         }
+    }
+    if !changes.is_empty() {
+        let count = changes.len();
+        let paths = changes.into_iter().take(20).collect::<Vec<_>>().join(", ");
+        return Err(format!(
+            "{count} trusted Rust controls changed, independent review required (up to 20 shown): {paths}"
+        ));
     }
     Ok(())
 }

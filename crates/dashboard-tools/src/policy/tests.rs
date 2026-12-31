@@ -7,6 +7,8 @@ use super::{INVENTORY, MIGRATION_BASE, PINS, WORKFLOW, compare, inventory, names
 use crate::checks::{Checked as _, check_eq};
 use crate::quality_fixtures;
 
+mod continuity;
+
 /// Return the exact policy inputs needed to check `root`, including every compiled root.
 ///
 /// # Errors

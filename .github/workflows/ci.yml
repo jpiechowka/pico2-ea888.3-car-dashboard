@@ -52,17 +52,12 @@ jobs:
               export RUST_POLICY_BASE="$(git rev-parse "${GITHUB_SHA}^")"
             fi
           fi
-          # Check control continuity, then build the verifier from the trusted
-          # tree in its own Cargo context before inspecting the candidate.
+          # Protect the bootstrap before running any repository tools. The
+          # preceding verifier owns the single path and approval comparison.
           # The original migration parent is the only pre-policy bootstrap.
           if [[ "$RUST_POLICY_BASE" != c1a546d5de90587d35e45785bd261b241568a4eb ]]; then
             git cat-file -e "$RUST_POLICY_BASE:crates/dashboard-tools/src/policy/verify.rs"
-            git diff --exit-code "$RUST_POLICY_BASE" HEAD -- \
-              .github/workflows/ci.yml crates/dashboard-tools crates/dashboard-runner crates/dashboard-config/tests/support \
-              'host/scripts/*rust*.py' host/scripts/benchmark_environment.py \
-              host/scripts/owned_process.py firmware/scripts/script_values.py \
-              firmware/research/owned_process.py firmware/research/script_values.py \
-              .cargo/config .cargo/config.toml firmware/.cargo/config firmware/.cargo/config.toml Cargo.lock docs/validation/rust-lint-inventory.json
+            git diff --exit-code "$RUST_POLICY_BASE" HEAD -- .github/workflows/ci.yml
           fi
 
           verifier_root="$(mktemp -d "$(cygpath -u "$RUNNER_TEMP")/policy.XXXXXXXX")"

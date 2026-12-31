@@ -26,13 +26,14 @@ pub mod inventory;
 pub mod lexer;
 pub mod markdown;
 mod python;
-mod registry;
+pub mod registry;
 mod syntax;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use self::inventory::audit;
 pub(crate) use self::lexer::lex;
+pub(crate) use self::registry::continuity::compare as continuity;
 
 /// Return source, language and starting line for each block of `text`, counted from `first_line`.
 ///

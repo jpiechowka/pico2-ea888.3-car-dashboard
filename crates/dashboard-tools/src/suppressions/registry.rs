@@ -4,8 +4,10 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::{EXPECT_ERROR, Issue, read};
+use super::{EXPECT_ERROR, Issue, REGISTRY, read};
 use crate::{evidence, sha};
+
+pub mod continuity;
 
 /// Return the unique approved rows from `root`. Only individual denied nursery or restriction members qualify.
 ///
@@ -21,15 +23,10 @@ pub(super) fn approvals(root: &Path) -> Result<BTreeMap<String, String>, String>
         .pointer("/tools/clippy")
         .and_then(Value::as_object)
         .ok_or("missing Clippy inventory")?;
+    let text = read(&root.join("LINT_POLICY.md"))?;
     let mut entries = BTreeMap::new();
-    let prefix = regex!(r"^\| [A-Z][0-9]{3} \|")?;
-    let grammar = regex!(r"^\| ([A-Z][0-9]{3}) \| \x60([\w./-]+\.rs)\x60 \| \x60(\w+)\x60 \| ([0-9a-f]{64}) \|$")?;
-    for row in read(&root.join("LINT_POLICY.md"))?
-        .lines()
-        .filter(|row| prefix.is_match(row))
-    {
-        let captures = grammar.captures(row).ok_or("malformed Clippy review row")?;
-        let (_, [ident, path, lint, _hash]) = captures.extract();
+    for (ident, record) in records(&text)? {
+        let lint = record.lint;
         let rule = rules.get(lint).ok_or_else(|| format!("{ident}: missing Clippy rule"))?;
         let groups = rule
             .get("groups")
@@ -38,11 +35,45 @@ pub(super) fn approvals(root: &Path) -> Result<BTreeMap<String, String>, String>
         if rule.get("level").and_then(Value::as_str) != Some("deny")
             || groups.len() != 1
             || !matches!(groups.first().and_then(Value::as_str), Some("restriction" | "nursery"))
-            || !["firmware/ble-probe/src/", "firmware/pico2/src/", "configurator/src/"]
-                .iter()
-                .any(|root_path| path.starts_with(root_path))
-            || path.split('/').any(|component| component == "..")
-            || entries.insert(ident.to_owned(), row.to_owned()).is_some()
+        {
+            return Err(format!("{ident}: unexpected Clippy review scope"));
+        }
+        let _unique = entries.insert(ident.to_owned(), record.row.to_owned());
+    }
+    Ok(entries)
+}
+
+/// A unique decision. The exact row includes the normalized source digest.
+struct Record<'text> {
+    /// Repository-relative source path restricted to reviewed application trees.
+    owner: &'text str,
+    /// Single unqualified Clippy lint name.
+    lint: &'text str,
+    /// Strict canonical Markdown row consumed by the independent source audit.
+    row: &'text str,
+}
+
+/// Return one nonempty registry parsed from `text`, indexed by stable site ID.
+///
+/// # Errors
+/// Reject malformed rows, duplicated IDs, unsafe owner paths and missing or repeated registry markers.
+fn records(text: &str) -> Result<BTreeMap<&str, Record<'_>>, String> {
+    if text.lines().filter(|&line| line == REGISTRY).count() != 1 {
+        return Err("expected exactly one reviewed exception registry".into());
+    }
+    let mut entries = BTreeMap::new();
+    // Detect a damaged ID or column separator too. Family ranges in the
+    // explanatory table use an en dash immediately after the first ID.
+    let prefix = regex!(r"^\s*\|\s*[A-Za-z][0-9]+(?:\s|\||$)")?;
+    let grammar = regex!(r"^\| ([A-Z][0-9]{3}) \| \x60([\w./-]+\.rs)\x60 \| \x60(\w+)\x60 \| ([0-9a-f]{64}) \|$")?;
+    for row in text.lines().filter(|row| prefix.is_match(row)) {
+        let captures = grammar.captures(row).ok_or("malformed Clippy review row")?;
+        let (_, [ident, owner, lint, _hash]) = captures.extract();
+        if !["firmware/ble-probe/src/", "firmware/pico2/src/", "configurator/src/"]
+            .iter()
+            .any(|root_path| owner.starts_with(root_path))
+            || owner.split('/').any(|component| matches!(component, "" | "." | ".."))
+            || entries.insert(ident, Record { owner, lint, row }).is_some()
         {
             return Err(format!("{ident}: unexpected Clippy review scope"));
         }
@@ -53,6 +84,20 @@ pub(super) fn approvals(root: &Path) -> Result<BTreeMap<String, String>, String>
     Ok(entries)
 }
 
+/// One source occurrence, shared by continuity and the independent finding audit.
+struct Site<'text> {
+    /// One-based line of the expectation keyword.
+    line: usize,
+    /// Exact registry identifier.
+    ident: &'text str,
+    /// Required canonical row with a freshly computed full-file SHA-256.
+    row: String,
+    /// Exact marker, rationale, configuration gate, attribute and reason.
+    decision: &'text str,
+    /// UTF-8 byte offset of the attribute's leading hash in normalized source.
+    offset: usize,
+}
+
 /// Return the rows and expectation lines for `name` and LF-normalized source `text`.
 ///
 /// A missing rationale, malformed attribute or orphaned identifier breaks the review.
@@ -60,10 +105,10 @@ pub(super) fn approvals(root: &Path) -> Result<BTreeMap<String, String>, String>
 ///
 /// # Errors
 /// Reject orphaned markers, invalid rationale, conditional scope mismatches and unparseable sites.
-fn sites(
+fn sites<'text>(
     name: &str,
-    text: &str,
-) -> Result<Vec<(usize, String, String)>, String> {
+    text: &'text str,
+) -> Result<Vec<Site<'text>>, String> {
     let count = text.matches(concat!("CLIPPY-", "LOCAL")).count();
     if count == 0 {
         return Ok(Vec::new());
@@ -95,11 +140,15 @@ fn sites(
             .matches('\n')
             .count()
             .saturating_add(1);
-        rows.push((
-            location,
-            ident.to_owned(),
-            format!("| {ident} | `{name}` | `{lint}` | {checksum} |"),
-        ));
+        rows.push(Site {
+            line: location,
+            ident,
+            row: format!("| {ident} | `{name}` | `{lint}` | {checksum} |"),
+            decision: field(0)?.as_str(),
+            offset: start
+                .checked_add(attribute.find('#').ok_or("missing attribute")?)
+                .ok_or("bad attribute offset")?,
+        });
     }
     if rows.len() != count {
         return Err(format!("{name}: malformed or orphaned Clippy review marker"));
@@ -120,14 +169,15 @@ pub(super) fn review(
     issues: &mut Vec<Issue>,
     remaining: &mut BTreeMap<String, String>,
 ) -> Result<(), String> {
-    for (line, ident, expected) in sites(name, &text.replace("\r\n", "\n"))? {
-        if remaining.get(&ident) != Some(&expected) {
+    for site in sites(name, &text.replace("\r\n", "\n"))? {
+        let ident = site.ident;
+        if remaining.get(ident) != Some(&site.row) {
             return Err(format!("{ident}: unreviewed expectation or changed owner"));
         }
         let mut positions = issues
             .iter()
             .enumerate()
-            .filter(|&(_, issue)| issue.line == line && issue.message == EXPECT_ERROR);
+            .filter(|&(_, issue)| issue.line == site.line && issue.message == EXPECT_ERROR);
         let (position, _) = positions
             .next()
             .ok_or_else(|| format!("{ident}: missing or ambiguous expectation"))?;
@@ -135,7 +185,7 @@ pub(super) fn review(
             return Err(format!("{ident}: missing or ambiguous expectation"));
         }
         let _consumed = issues.remove(position);
-        let _registered = remaining.remove(&ident).ok_or("missing expected registration")?;
+        let _registered = remaining.remove(ident).ok_or("missing expected registration")?;
     }
     Ok(())
 }
