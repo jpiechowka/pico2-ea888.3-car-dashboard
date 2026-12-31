@@ -29,6 +29,7 @@ mod tests {
     use dashboard_core::ble::canyonero::CleanupOutcome;
     use dashboard_core::ble::canyonero::collection::{Command, Error, EvidenceKind, ReadStatus, SendState, Submission};
     use dashboard_core::ble::canyonero::reads::ReadId;
+    use dashboard_core::ble::canyonero::trace::{Step, Trace};
     use dashboard_core::discovery::capture::{self, BuildIdentity, BuildProfile};
     use dashboard_core::discovery::collection::Update;
     use dashboard_core::discovery::*;
@@ -125,6 +126,7 @@ mod tests {
                 bytes: Payload::new(&[0x1F, 0xB2, 0]),
             },
         )?;
+        update(&mut probe, Update::Trace(Trace::new()))?;
         let resident = from_ref(probe.state().inspection.collection.as_ref().checked()?);
         check!(!probe.state_mut().inspection.collection.start(90));
         check_eq!(
@@ -179,6 +181,7 @@ mod tests {
         check_eq!(fresh.summary().updated_at_ms, 100);
         check!(fresh.summary().adapter_mv.is_none() && fresh.summary().handle.is_none());
         check!(fresh.summary().terminal_kind.is_none() && fresh.terminal().is_empty());
+        check_eq!(fresh.summary().trace, None);
         check!(!fresh.summary().configured && !fresh.summary().completed && !fresh.successful());
         for id in ReadId::ALL {
             let empty = fresh.row(id);
@@ -203,6 +206,7 @@ mod tests {
         check_eq!(decoded.metadata().schema_version, 6);
         check_eq!(decoded.counts(), [0; 4]);
         let summary = decoded.metadata().collection.checked()?;
+        check_eq!(summary.trace, None);
         check_eq!(summary.adapter_mv, Some(0));
         check_eq!(summary.fault, Some(Error::Cancelled));
         check_eq!(decoded.metadata().collection_row_count, 28);
@@ -318,6 +322,197 @@ mod tests {
         check_eq!(capture::encoded_size(probe, build(), 200).checked()?, len);
         bytes.truncate(len);
         Ok(bytes)
+    }
+
+    /// Returns the first record offset from the bounded metadata length of encoded `bytes`.
+    ///
+    /// # Errors
+    /// A truncated header is missing the little-endian metadata length.
+    fn record_offset(bytes: &[u8]) -> Result<usize, String> {
+        let length = u16::from_le_bytes(bytes.get(14..16).checked()?.try_into().checked()?);
+        Ok(24 + usize::from(length))
+    }
+
+    /// Returns synthetic setup diagnostics with a valid OPEN, immediate credit
+    /// preparation and a one-millisecond reply followed by arbitration.
+    const fn setup_trace() -> Trace {
+        Trace {
+            step: Step::Publish,
+            retries: 1,
+            packets: 1,
+            prepared: 3,
+            ready_ms: Some(0),
+            sent_ms: Some(0),
+            first_ms: Some(1),
+            opened_ms: Some(1),
+            stopped_ms: None,
+            last_ms: Some(1),
+        }
+    }
+
+    /// Returns success when decoding accepts simultaneous and maximum observations
+    /// but rejects gapped, conflicting, inverted or unsupported wire milestones.
+    ///
+    /// # Errors
+    /// Reports any accepted impossible trace or lost zero/maximum offset.
+    #[test]
+    fn trace_requires_ordered_prefix_and_disjoint_exits() -> Result<(), String> {
+        let baseline = setup_trace();
+        for bad in [
+            Trace {
+                ready_ms: None,
+                ..baseline
+            },
+            Trace {
+                sent_ms: None,
+                ..baseline
+            },
+            Trace {
+                first_ms: None,
+                packets: 0,
+                ..baseline
+            },
+            Trace { packets: 0, ..baseline },
+            Trace {
+                ready_ms: Some(1),
+                ..baseline
+            },
+            Trace {
+                sent_ms: Some(2),
+                ..baseline
+            },
+            Trace {
+                opened_ms: Some(0),
+                ..baseline
+            },
+            Trace {
+                stopped_ms: Some(2),
+                ..baseline
+            },
+            Trace {
+                opened_ms: None,
+                stopped_ms: Some(0),
+                ..baseline
+            },
+        ] {
+            check_eq!(Trace::from_bytes(bad.bytes()), None);
+        }
+        let limit = Some(u16::MAX - 1);
+        let maximum = Trace {
+            ready_ms: limit,
+            sent_ms: limit,
+            first_ms: limit,
+            opened_ms: None,
+            stopped_ms: limit,
+            last_ms: limit,
+            ..baseline
+        };
+        check_eq!(Trace::from_bytes(maximum.bytes()), Some(maximum));
+        Ok(())
+    }
+
+    /// Returns success when a v7 trace extends only metadata, never a row or a
+    /// subsequent untraced capture, even after a malformed v7 reuses the decoder.
+    ///
+    /// # Errors
+    /// Reports an incorrect version, changed record, stale trace or invalid archive admission.
+    #[test]
+    fn trace_extends_v6_metadata_once_and_cannot_leak_across_decodes() -> Result<(), String> {
+        let mut probe = ready()?;
+        let end = Update::End {
+            at_ms: 20,
+            completed: false,
+            fault: Some(Error::Cancelled),
+            cleanup: CleanupOutcome::Clean,
+            last_submission: None,
+        };
+        update(&mut probe, end)?;
+        let legacy = encoded(&probe)?;
+        let mut traced = ready()?;
+        let trace = setup_trace();
+        update(&mut traced, Update::Trace(trace))?;
+        update(&mut traced, end)?;
+        let bytes = encoded(&traced)?;
+        let offset = record_offset(&legacy)?;
+        let records = record_offset(&bytes)?;
+        check_eq!(records, offset.strict_add(16));
+        check_eq!(bytes.len(), legacy.len().strict_add(16));
+        check_eq!(bytes.get(24..offset).checked()?, legacy.get(24..offset).checked()?);
+        check_eq!(
+            bytes.get(offset..records).checked()?,
+            &[1, 1, 1, 3, 0, 0, 0, 0, 1, 0, 1, 0, 0xFF, 0xFF, 1, 0]
+        );
+        check_eq!(bytes.get(records..).checked()?, legacy.get(offset..).checked()?);
+        let mut decoder = capture::Decoder::new();
+        let view = decoder.decode(&bytes).checked()?;
+        check_eq!(view.metadata().schema_version, 7);
+        check_eq!(view.metadata().collection.checked()?.trace, Some(trace));
+        check_eq!(view.records().count(), 28);
+        let mut malformed = bytes.clone();
+        malformed.get_mut(offset..records).checked()?.fill(0xFF);
+        fix_crc(&mut malformed)?;
+        check!(matches!(
+            decoder.decode(&malformed),
+            Err(capture::CaptureError::InvalidData)
+        ));
+        let prior = decoder.decode(&legacy).checked()?;
+        check_eq!(prior.metadata().schema_version, 6);
+        check_eq!(prior.metadata().collection.checked()?.trace, None);
+        let mut missing = legacy;
+        missing.get_mut(8..10).checked()?.copy_from_slice(&7_u16.to_le_bytes());
+        fix_crc(&mut missing)?;
+        check!(matches!(
+            decoder.decode(&missing),
+            Err(capture::CaptureError::Truncated)
+        ));
+        let mut trailing = bytes;
+        trailing.get_mut(8..10).checked()?.copy_from_slice(&6_u16.to_le_bytes());
+        fix_crc(&mut trailing)?;
+        check!(matches!(
+            decoder.decode(&trailing),
+            Err(capture::CaptureError::Trailing)
+        ));
+        Ok(())
+    }
+
+    /// Returns success if a new transport fault round-trips only with a v7 trace.
+    ///
+    /// # Errors
+    /// Reports lost diagnostics or admission of a checksum-correct legacy payload
+    /// carrying a new fault tag without its trace.
+    #[test]
+    fn transport_fault_is_bound_to_the_traced_schema() -> Result<(), String> {
+        let mut probe = ready()?;
+        let trace = setup_trace();
+        update(&mut probe, Update::Trace(trace))?;
+        update(
+            &mut probe,
+            Update::End {
+                at_ms: 20,
+                completed: false,
+                fault: Some(Error::Transport),
+                cleanup: CleanupOutcome::Clean,
+                last_submission: None,
+            },
+        )?;
+        let bytes = encoded(&probe)?;
+        let decoded = capture::decode(&bytes).checked()?;
+        check_eq!(decoded.metadata().schema_version, 7);
+        check_eq!(decoded.metadata().collection.checked()?.fault, Some(Error::Transport));
+        check_eq!(decoded.metadata().collection.checked()?.trace, Some(trace));
+
+        let mut legacy = encoded(&fixture()?)?;
+        // This fixture ends with the two fault bytes, cleanup, no submission
+        // and the three-byte empty terminal declaration.
+        let offset = record_offset(&legacy)?.checked_sub(7).checked()?;
+        check_eq!(legacy.get(offset..offset.strict_add(2)).checked()?, &[5, 0]);
+        *legacy.get_mut(offset).checked()? = 10;
+        fix_crc(&mut legacy)?;
+        check!(matches!(
+            capture::decode(&legacy),
+            Err(capture::CaptureError::InvalidData)
+        ));
+        Ok(())
     }
 
     /// Returns success if all 28 rows and the maximum terminal envelope fit while unknown or mismatched
@@ -656,7 +851,7 @@ mod tests {
         let original = encoded(&probe)?;
         probe.state_mut().inspection.collection.clear();
         let legacy = encoded(&probe)?;
-        let summary = 24 + usize::from(u16::from_le_bytes(legacy.get(14..16).checked()?.try_into().checked()?));
+        let summary = record_offset(&legacy)?;
         check_eq!(
             original.get(summary..summary.strict_add(6)).checked()?,
             &[1, 0xE0, 7, 0xE8, 7, 28]
@@ -718,10 +913,7 @@ mod tests {
     #[test]
     fn malformed_manifest_order_and_unknown_versions_are_rejected() -> Result<(), String> {
         let original = encoded(&fixture()?)?;
-        let offset = 24
-            + usize::from(u16::from_le_bytes(
-                original.get(14..16).checked()?.try_into().checked()?,
-            ));
+        let offset = record_offset(&original)?;
         check_eq!(*original.get(offset).checked()?, 5);
         let mut reordered = original.clone();
         *reordered.get_mut(offset.strict_add(3)).checked()? = 1;
@@ -732,7 +924,7 @@ mod tests {
         fix_crc(&mut reordered)?;
         check!(capture::decode(&reordered).is_err());
         let mut unknown = original;
-        unknown.get_mut(8..10).checked()?.copy_from_slice(&7_u16.to_le_bytes());
+        unknown.get_mut(8..10).checked()?.copy_from_slice(&8_u16.to_le_bytes());
         fix_crc(&mut unknown)?;
         check!(matches!(capture::decode(&unknown), Err(capture::CaptureError::Version)));
         check!(matches!(

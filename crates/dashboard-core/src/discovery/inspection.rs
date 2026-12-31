@@ -843,15 +843,26 @@ impl Inspection {
         &mut self,
         item: &InspectionItem,
     ) {
+        self.accept_live::<true, true>(item);
+    }
+
+    /// Admit `item` under the linked live producer's `IDENTITY` and `COLLECTION` limits.
+    /// A forbidden update increments malformed without opening or changing a record.
+    /// Stored data uses the versioned decoder independently of these live paths.
+    #[inline]
+    pub(super) fn accept_live<const IDENTITY: bool, const COLLECTION: bool>(
+        &mut self,
+        item: &InspectionItem,
+    ) {
         let accepted = match *item {
             InspectionItem::Collection(update) => {
-                if !self.accept_collection(&update) {
+                if !IDENTITY || !COLLECTION || !self.accept_collection(&update) {
                     self.malformed = self.malformed.saturating_add(1);
                 }
                 return;
             }
             InspectionItem::Identity(update) => {
-                if !self.accept_identity(&update) {
+                if !IDENTITY || !self.accept_identity(&update) {
                     self.malformed = self.malformed.saturating_add(1);
                 }
                 return;
@@ -939,7 +950,9 @@ impl Inspection {
         if let collection::Update::Start { at_ms } = *update {
             return self.started_at_ms.is_some_and(|start| at_ms >= start) && self.collection.start(at_ms);
         }
-        self.collection.as_mut().is_some_and(|evidence| evidence.apply(*update))
+        self.collection
+            .as_mut()
+            .is_some_and(|evidence| evidence.apply_ref(update))
     }
 
     /// Return whether `update` has a current attempt and, for vendor reads,

@@ -9,6 +9,11 @@ and stack-pointer observations. The [earlier Windows source-bound checks](../val
 include the four dashboard configurations and the six stock and 280/70
 utility images. All figures below remain specific to the indicated images.
 
+The [NGM OPEN follow-up](../validation/ngm-open-2026-12-30.md#linked-images-and-shared-driver-checks)
+records new linked utility and dashboard measurements after the shared
+receive-credit change. The smallest utility margin was 72 bytes under the
+non-radio frame sum. This is separate from runtime stack reserve.
+
 ## Split dashboard formatter evidence
 
 The [December checks](../validation/strict-nightly-2026-12-27.md#parallel-ci-and-dependency-recheck)

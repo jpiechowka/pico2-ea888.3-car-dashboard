@@ -157,6 +157,11 @@ impl<P> PacketReassembly<P> {
         self.state.is_some()
     }
 
+    /// Returns whether this link currently holds partial bytes for the local `channel` CID.
+    pub(crate) fn in_progress_for(&self, channel: u16) -> bool {
+        self.state.as_ref().is_some_and(|state| state.state.channel == channel)
+    }
+
     /// Appends `data`; returns Some(metadata, PDU) exactly at the target, None while still incomplete.
     /// NotFound means idle; InvalidValue means declared-length overrun; InsufficientSpace means storage exhaustion.
     /// Every update error drops active storage and returns to idle; the caller owns disconnect/recovery policy.

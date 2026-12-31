@@ -599,7 +599,8 @@ mod tests {
             check!(view.metadata().identity.is_none());
         }
         let mut unknown = bytes.clone();
-        unknown.get_mut(8..10).checked()?.copy_from_slice(&7_u16.to_le_bytes());
+        // V7 carries a collection trace. The next unsupported version must remain protected.
+        unknown.get_mut(8..10).checked()?.copy_from_slice(&8_u16.to_le_bytes());
         let crc = capture_store::crc32(unknown.get(..20).checked()?);
         unknown.get_mut(20..24).checked()?.copy_from_slice(&crc.to_le_bytes());
         check_eq!(

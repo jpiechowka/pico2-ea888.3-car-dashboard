@@ -1,35 +1,81 @@
 //! Bounded raw ECU evidence rows shared by live and saved views; no decoding or I/O.
+use core::fmt;
+
 use super::{EvidenceLines, hex};
 use crate::ble::canyonero::CleanupOutcome;
 use crate::ble::canyonero::collection::{Command, Error, EvidenceKind, ReadStatus, SendState};
+use crate::ble::canyonero::reads::ReadId;
+use crate::ble::canyonero::trace::{Step, Trace};
 use crate::discovery::archive::TerminalRef;
+use crate::discovery::collection::counts::Counts;
 use crate::discovery::collection::{RowRef, Summary};
 
-/// Appends collection `metadata` to `emit`. All times are boot-relative milliseconds.
-///
-/// Completion describes the finite exchange, never qualified vehicle measurements.
-/// Explicit labels retain the prior Debug spelling without derived formatter builders.
-/// Remote payloads remain decimal and every row still uses the shared 50-byte lane.
-pub(super) fn summary(
+/// Short optional millisecond reading for the fixed 50-byte display lane.
+struct Offset(
+    /// Elapsed milliseconds or no observation. A zero reading is meaningful.
+    Option<u16>,
+);
+
+impl fmt::Display for Offset {
+    /// Write decimal milliseconds or a missing marker to `f`. Return the formatter result.
+    fn fmt(
+        &self,
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        match self.0.as_ref() {
+            Some(ms) => fmt::Display::fmt(ms, f),
+            None => f.write_str("--"),
+        }
+    }
+}
+
+/// Writes the final `trace` stage and OPEN timing to `emit`. Only the last command
+/// duration has a different origin from the OPEN permit.
+fn timings(
+    trace: &Trace,
+    emit: &mut EvidenceLines<'_>,
+) {
+    let stage = match trace.step {
+        Step::Admission => "admission",
+        Step::Publish => "publish evidence",
+        Step::Queue => "check queue",
+        Step::Credit => "wait for credits",
+        Step::Backoff => "wait for packet",
+        Step::Submit => "local send",
+        Step::Receive => "wait for SDU",
+        Step::Decode => "decode SDU",
+        Step::Closed => "CLOSE confirmed",
+    };
+    emit.formatted(format_args!("Stage: {stage} / last cmd {} ms", Offset(trace.last_ms)));
+    emit.text("OPEN ms from permit / -- = unavailable");
+    emit.formatted(format_args!(
+        "Credit ready {} / local send {}",
+        Offset(trace.ready_ms),
+        Offset(trace.sent_ms)
+    ));
+    if let Some(opened) = trace.opened_ms {
+        emit.formatted(format_args!(
+            "First SDU {} / handle at {opened}",
+            Offset(trace.first_ms)
+        ));
+    } else {
+        emit.formatted(format_args!(
+            "First SDU {} / stopped at {}",
+            Offset(trace.first_ms),
+            Offset(trace.stopped_ms)
+        ));
+    }
+    emit.formatted(format_args!(
+        "OPEN SDUs {} / prepared {} / pool retries {}",
+        trace.packets, trace.prepared, trace.retries
+    ));
+}
+
+/// Writes the exchange status from `metadata` to `emit`, preserving legacy fault codes.
+fn status(
     metadata: &Summary,
     emit: &mut EvidenceLines<'_>,
 ) {
-    emit.text("ECU READ COLLECTION / raw evidence");
-    emit.text("Engine 7E0 -> 7E8 / 500000 bit/s / raw CAN");
-    emit.text("28 fixed UDS22 reads; no writes or unlock");
-    emit.text("Reads are active CAN traffic, not passive");
-    emit.formatted(format_args!("Started at: {} ms", metadata.started_at_ms));
-    emit.formatted(format_args!("Updated at: {} ms", metadata.updated_at_ms));
-    if let Some(at) = metadata.ended_at_ms {
-        emit.formatted(format_args!("Ended at: {at} ms"));
-    }
-    let cleanup = match metadata.cleanup {
-        CleanupOutcome::Pending => "Pending",
-        CleanupOutcome::Clean => "Clean",
-        CleanupOutcome::Failed => "Failed",
-        CleanupOutcome::TimedOut => "TimedOut",
-    };
-    emit.formatted(format_args!("Closed: {} / cleanup: {cleanup}", metadata.completed));
     if let Some(fault) = metadata.fault {
         match fault {
             Error::Stale => emit.text("Failure: Stale"),
@@ -38,17 +84,30 @@ pub(super) fn summary(
             Error::Clock => emit.text("Failure: Clock"),
             Error::Timeout => emit.text("Failure: Timeout"),
             Error::Cancelled => emit.text("Failure: Cancelled"),
+            Error::Transport => emit.text("Failure: Transport"),
             Error::Frame => emit.text("Failure: Frame"),
             Error::Remote(code) => emit.formatted(format_args!("Failure: Remote({code})")),
             Error::Diagnostic => emit.text("Failure: Diagnostic"),
             Error::PendingLimit => emit.text("Failure: PendingLimit"),
         }
-    }
-    if let Some(mv) = metadata.adapter_mv {
-        emit.formatted(format_args!("Adapter supply: {mv} mV / not ECU voltage"));
+    } else if metadata.completed {
+        emit.text("Status: adapter CLOSE acknowledged");
+    } else if metadata.ended_at_ms.is_some() {
+        emit.text("Status: ended without CLOSE acknowledgment");
     } else {
-        emit.text("Adapter supply: unavailable");
+        emit.text("Status: no final result yet");
     }
+}
+
+/// Appends the same first page for live and saved `metadata` to `emit`. The observed
+/// DID `counts` exclude adapter setup, CTS and unattempted manifest entries.
+pub(super) fn summary(
+    metadata: &Summary,
+    counts: Counts,
+    emit: &mut EvidenceLines<'_>,
+) {
+    emit.text("ECU READ COLLECTION / raw evidence");
+    status(metadata, emit);
     if let Some(last) = metadata.last_submission {
         match last.command {
             Command::Read(id) => emit.formatted(format_args!("Last command: UDS22 {:04X}", id.did())),
@@ -58,6 +117,35 @@ pub(super) fn summary(
             Command::Arbitration => emit.text("Last command: Arbitration"),
             Command::Close => emit.text("Last command: Close"),
         }
+    } else {
+        emit.text("Last command: unavailable");
+    }
+    emit.formatted(format_args!(
+        "DIDs attempted {}/{} / replies {} / positive {}",
+        counts.attempted,
+        ReadId::ALL.len(),
+        counts.replies,
+        counts.positive
+    ));
+    if let Some(mv) = metadata.adapter_mv {
+        emit.formatted(format_args!("Adapter supply: {mv} mV / not ECU voltage"));
+    } else {
+        emit.text("Adapter supply: unavailable");
+    }
+    if let Some(trace) = metadata.trace.as_ref() {
+        timings(trace, emit);
+    } else {
+        emit.text("Stage and OPEN timing unavailable");
+        if metadata.fault == Some(Error::Cancelled) {
+            emit.text("Legacy code: cancel or transport failure");
+        }
+    }
+    if let Some(handle) = metadata.handle {
+        emit.formatted(format_args!("OPEN handle observed: 0x{handle:02X}"));
+    } else {
+        emit.text("No OPEN handle recorded");
+    }
+    if let Some(last) = metadata.last_submission {
         emit.text(match last.state {
             SendState::NotAttempted => "Local write: NotAttempted",
             SendState::InFlightUnknown => "Local write: InFlightUnknown",
@@ -65,6 +153,21 @@ pub(super) fn summary(
         });
         emit.text("Local completion is not CAN acknowledgment");
     }
+    let cleanup = match metadata.cleanup {
+        CleanupOutcome::Pending => "Pending",
+        CleanupOutcome::Clean => "Clean",
+        CleanupOutcome::Failed => "Failed",
+        CleanupOutcome::TimedOut => "TimedOut",
+    };
+    emit.formatted(format_args!("Closed: {} / cleanup: {cleanup}", metadata.completed));
+    emit.formatted(format_args!("Started at: {} ms", metadata.started_at_ms));
+    emit.formatted(format_args!("Updated at: {} ms", metadata.updated_at_ms));
+    if let Some(at) = metadata.ended_at_ms {
+        emit.formatted(format_args!("Ended at: {at} ms"));
+    }
+    emit.text("Engine 7E0 -> 7E8 / 500000 bit/s / raw CAN");
+    emit.text("Plan: 28 fixed UDS22 reads / no writes or unlock");
+    emit.text("Reads are active CAN traffic, not passive");
     emit.text("Raw results only; not dashboard measurements");
 }
 
@@ -136,7 +239,6 @@ pub(super) fn terminal(
 mod tests {
     use super::*;
     use crate::ble::canyonero::collection::Submission;
-    use crate::ble::canyonero::reads::ReadId;
     use crate::discovery::collection::Evidence;
     extern crate alloc;
     use self::alloc::format;
@@ -149,9 +251,72 @@ mod tests {
         let mut output = Vec::new();
         summary(
             value,
+            Counts::default(),
             &mut EvidenceLines::new(Some(&mut |row| output.push(Message::from(row)))),
         );
         output
+    }
+
+    /// Full-width counters and timings fit without truncating the last value on either OPEN exit.
+    ///
+    /// # Errors
+    /// Returns the first display mismatch, including any legacy cancellation attributed to the operator.
+    #[test]
+    fn trace_rows_keep_maximum_offsets_and_legacy_uncertainty() -> Result<(), Message> {
+        let mut value = *Evidence::new(0).summary();
+        value.fault = Some(Error::Cancelled);
+        let legacy = "Legacy code: cancel or transport failure";
+        check!(rows(&value).iter().any(|line| line == legacy));
+        let mut trace = Trace::new();
+        trace.prepared = u8::MAX;
+        trace.retries = u8::MAX;
+        trace.packets = u8::MAX;
+        trace.ready_ms = Some(0xFFFE);
+        trace.sent_ms = trace.ready_ms;
+        trace.first_ms = trace.ready_ms;
+        trace.opened_ms = trace.ready_ms;
+        trace.last_ms = trace.ready_ms;
+        for stage in [
+            Step::Admission,
+            Step::Publish,
+            Step::Queue,
+            Step::Credit,
+            Step::Backoff,
+            Step::Submit,
+            Step::Receive,
+            Step::Decode,
+            Step::Closed,
+        ] {
+            trace.step = stage;
+            value.trace = Some(trace);
+            let output = rows(&value);
+            check!(
+                output
+                    .iter()
+                    .all(|line| line.is_ascii() && line.len() <= 50 && line != legacy)
+            );
+            check!(output.iter().any(|line| line.ends_with("/ last cmd 65534 ms")));
+            check!(
+                output
+                    .iter()
+                    .any(|line| line == "Credit ready 65534 / local send 65534")
+            );
+            check!(output.iter().any(|line| line == "First SDU 65534 / handle at 65534"));
+            check!(
+                output
+                    .iter()
+                    .any(|line| line == "OPEN SDUs 255 / prepared 255 / pool retries 255")
+            );
+        }
+        trace.step = Step::Decode;
+        trace.stopped_ms = trace.opened_ms.take();
+        value.trace = Some(trace);
+        check!(
+            rows(&value)
+                .iter()
+                .any(|line| line == "First SDU 65534 / stopped at 65534")
+        );
+        Ok(())
     }
 
     /// Every error, including all decimal Remote values, retains the previous derived-Debug row bytes.
@@ -169,6 +334,7 @@ mod tests {
             Error::Clock,
             Error::Timeout,
             Error::Cancelled,
+            Error::Transport,
             Error::Frame,
             Error::Diagnostic,
             Error::PendingLimit,
@@ -232,7 +398,7 @@ mod tests {
                 value.completed = completed;
                 value.cleanup = cleanup;
                 let mut count = EvidenceLines::new(None);
-                summary(&value, &mut count);
+                summary(&value, Counts::default(), &mut count);
                 let output = rows(&value);
                 check_eq!(count.count, output.len());
                 check!(output.contains(&format!("Closed: {completed} / cleanup: {cleanup:?}")));

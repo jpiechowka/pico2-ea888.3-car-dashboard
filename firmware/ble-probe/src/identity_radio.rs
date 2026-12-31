@@ -82,6 +82,18 @@ struct CollectorAttempt {
     publication: collection_flow::Publication,
 }
 
+#[cfg(feature = "ngm-collector")]
+impl CollectorAttempt {
+    /// Return private protocol and publication state from the same authorized
+    /// boot-relative `start_ms`. No command can start before live INFO succeeds.
+    const fn new(start_ms: u64) -> Self {
+        Self {
+            session: protocol::Session::new(),
+            publication: collection_flow::Publication::new(start_ms),
+        }
+    }
+}
+
 impl Clock for Monotonic {
     /// Returns boot-relative hardware monotonic milliseconds.
     fn now_ms(&self) -> u64 { Instant::now().as_millis() }
@@ -280,16 +292,33 @@ impl collection_flow::Transport for IdentityChannel<'_, '_, '_> {
     /// Returns the next complete packet or no packet. The caller drops it before publication.
     ///
     /// # Errors
-    /// Returns invalid state for a missing owner. A queue failure permanently
-    /// cancels this attempt because the collection protocol carries no bus error.
+    /// Returns invalid state for a missing owner or a terminal transport failure.
     fn try_receive(&mut self) -> Result<Option<Self::Sdu>, protocol::Error> {
         let owner = self.channel.as_mut().ok_or(protocol::Error::State)?;
-        let Ok(packet) = owner.try_receive_sdu(self.stack) else {
-            // The closed collection error vocabulary carries only cancellation
-            // for a lost transport. Do not invent a peer rejection or retry.
-            return Err(protocol::Error::Cancelled);
-        };
-        Ok(packet)
+        owner
+            .try_receive_sdu(self.stack)
+            .map_err(|_link| protocol::Error::Transport)
+    }
+
+    /// Return a future borrowing the live channel for both credit directions. Reject
+    /// a stale or absent channel synchronously. Only pre-grant pool exhaustion is retryable.
+    ///
+    /// # Errors
+    /// Changed generation, cancellation, lost owner, early ingress or transport failure.
+    fn prepare(
+        &mut self
+    ) -> Result<impl Future<Output = Result<collection_flow::Window, protocol::Error>>, protocol::Error> {
+        self.check_collection()?;
+        let channel = self.channel.as_mut().ok_or(protocol::Error::State)?;
+        let prepare = channel.prepare_response(self.stack);
+        Ok(async move {
+            match prepare.await {
+                Ok(()) => Ok(collection_flow::Window::Ready),
+                Err(BleHostError::BleHost(Error::Busy)) => Ok(collection_flow::Window::PoolBusy),
+                Err(BleHostError::BleHost(Error::InvalidState)) => Err(protocol::Error::Frame),
+                Err(BleHostError::Controller(_) | BleHostError::BleHost(_)) => Err(protocol::Error::Transport),
+            }
+        })
     }
 
     // CLIPPY-LOCAL P026 — The selected link belongs to the radio task.
@@ -310,18 +339,20 @@ impl collection_flow::Transport for IdentityChannel<'_, '_, '_> {
         session: &mut protocol::Session,
         clock: &impl Clock,
     ) -> Result<(), protocol::Error> {
-        if bridge::request().revision != self.revision {
-            return Err(protocol::Error::Stale);
-        }
-        if bridge::request_state::collection_cancelled(self.revision) {
-            return Err(protocol::Error::Cancelled);
-        }
+        self.check_collection()?;
         session.validate(request.token(), clock.now_ms())?;
         let channel = self.channel.as_mut().ok_or(protocol::Error::State)?;
-        session.mark_attempt(request.token(), clock.now_ms())?;
-        if channel.send(self.stack, request.bytes()).await.is_err() {
-            return Err(protocol::Error::Cancelled);
+        if !channel
+            .response_ready(self.stack)
+            .map_err(|_link| protocol::Error::Transport)?
+        {
+            return Err(protocol::Error::Frame);
         }
+        session.mark_attempt(request.token(), clock.now_ms())?;
+        channel
+            .send_prepared(self.stack, request.bytes())
+            .await
+            .map_err(|_link| protocol::Error::Transport)?;
         session.sent(request.token(), clock.now_ms())
     }
 
@@ -334,14 +365,28 @@ impl collection_flow::Transport for IdentityChannel<'_, '_, '_> {
     /// Returns the owned SDU.
     ///
     /// # Errors
-    /// Reports channel or transport failure as cancellation without claiming its cause.
+    /// Channel failures remain distinct from operator cancellation.
     async fn receive(&mut self) -> Result<Self::Sdu, protocol::Error> {
-        let Ok(packet) = Transport::receive(self).await else {
-            // The closed collection error vocabulary carries only cancellation
-            // for a lost transport. Do not invent a peer rejection or retry.
+        Transport::receive(self)
+            .await
+            .map_err(|_link| protocol::Error::Transport)
+    }
+}
+
+#[cfg(feature = "ngm-collector")]
+impl IdentityChannel<'_, '_, '_> {
+    /// Return success only for the originating live revision before credit work and submission.
+    ///
+    /// # Errors
+    /// Reject replacement generations and explicit cancellation without starting I/O.
+    fn check_collection(&self) -> Result<(), protocol::Error> {
+        if bridge::request().revision != self.revision {
+            return Err(protocol::Error::Stale);
+        }
+        if bridge::request_state::collection_cancelled(self.revision) {
             return Err(protocol::Error::Cancelled);
-        };
-        Ok(packet)
+        }
+        Ok(())
     }
 }
 
@@ -414,12 +459,7 @@ pub(crate) async fn inspect_peer(
     let start_ms = clock.now_ms();
     let mut publication = Publication::new(start_ms);
     #[cfg(feature = "ngm-collector")]
-    let mut collection = collect.then(|| {
-        CollectorAttempt {
-            session: protocol::Session::new(),
-            publication: collection_flow::Publication::new(start_ms),
-        }
-    });
+    let mut collection = collect.then(|| CollectorAttempt::new(start_ms));
     if session.start(epoch, start_ms).is_err() {
         radio::failed(
             request.revision,
@@ -470,6 +510,19 @@ pub(crate) async fn inspect_peer(
     } else {
         false
     };
+    // A connect failure, peer mismatch or failed Connected transition can
+    // precede supervision. Preserve that first observation through teardown.
+    #[cfg(feature = "ngm-collector")]
+    if let Some(current) = collection.as_mut()
+        && let Some(fault) = session.fault()
+    {
+        current.publication.interrupt(
+            &mut current.session,
+            epoch,
+            fault.at_ms,
+            collection_flow::prelude_error(fault.reason),
+        );
+    }
     // One cleanup continuation retains the connection owner through terminal publication.
     finish(
         stack,
@@ -578,7 +631,18 @@ async fn connected_work(
                 .map_err(|reason| InspectionFailure::new(FailureStage::Inspection, reason))?;
                 #[cfg(feature = "ngm-collector")]
                 if let Some(collector) = collection.as_deref_mut() {
-                    collect_confirmed(collector, session, epoch, &clock, &mut channel, revision, limited).await?;
+                    // Lend a single in-place future through cancellation. Moving a
+                    // prepared response wait here can put the whole owner on MSP.
+                    let collecting = pin!(collect_confirmed(
+                        collector,
+                        session,
+                        &epoch,
+                        &clock,
+                        &mut channel,
+                        revision,
+                        limited
+                    ));
+                    collecting.await?;
                 }
                 Ok(limited)
             });
@@ -672,15 +736,6 @@ async fn finish(
     flow::publish_progress(publication, session, &clock, &|update| emit(revision, update)).await;
     #[cfg(feature = "ngm-collector")]
     if let Some(current) = collection {
-        if !current.session.finished() {
-            let cancellation = current.session.cancel(epoch, clock.now_ms());
-            // Capacity rejection may have prevented this epoch from ever starting.
-            debug_assert!(
-                matches!(cancellation, Err(protocol::Error::Stale))
-                    || (cancellation.is_err() && current.session.finished()),
-                "collection cancellation must revoke the permit"
-            );
-        }
         collection_flow::finish(
             &mut current.publication,
             &current.session,
@@ -790,7 +845,7 @@ async fn supervise_link(
         epoch,
         publication,
         #[cfg(feature = "ngm-collector")]
-        collection,
+        mut collection,
     } = attempt;
     let clock = Monotonic;
     let connected_at_ms = clock.now_ms();
@@ -825,13 +880,33 @@ async fn supervise_link(
                 epoch,
                 publication,
                 #[cfg(feature = "ngm-collector")]
-                collection,
+                collection: collection.as_deref_mut(),
             }
         ));
         // Select borrows the pinned work; cancellation drops it before cleanup.
         // The outer inspector retains the radio stack-admission boundary.
         select(interrupted(revision), work).await
     };
+    // Drop the borrowed work first and freeze the original interruption before
+    // link cleanup or queue backpressure can overtake the permit's deadline.
+    #[cfg(feature = "ngm-collector")]
+    if let Some(current) = collection {
+        let cause = match result {
+            Either::First(()) => Some(protocol::Error::Cancelled),
+            Either::Second(Err(failure)) => {
+                Some(collection_flow::inspection_error(
+                    failure.reason,
+                    session.fault().map(|fault| fault.reason),
+                ))
+            }
+            Either::Second(Ok(_)) => None,
+        };
+        if let Some(reason) = cause {
+            current
+                .publication
+                .interrupt(&mut current.session, epoch, clock.now_ms(), reason);
+        }
+    }
     // Stop the live link before any error/evidence publication can wait for capacity.
     connection.disconnect();
     begin_cleanup(session, epoch, &clock);
@@ -960,7 +1035,7 @@ fn admit_endpoints(
 async fn collect_confirmed(
     collector: &mut CollectorAttempt,
     session: &Session,
-    epoch: Epoch,
+    epoch: &Epoch,
     clock: &Monotonic,
     channel: &mut impl collection_flow::Transport,
     revision: u32,
@@ -986,23 +1061,27 @@ async fn collect_confirmed(
             }
         }
     };
-    collection_flow::run(
-        &mut collector.session,
-        epoch,
-        clock,
-        channel,
-        &mut collector.publication,
-        &admission,
-        &|update| emit_collection(revision, update),
-    )
-    .await
-    .map_err(|error| {
+    let result = {
+        let publish = |update| emit_collection(revision, update);
+        let active = pin!(collection_flow::run(
+            &mut collector.session,
+            *epoch,
+            clock,
+            channel,
+            &mut collector.publication,
+            &admission,
+            &publish,
+        ));
+        active.await
+    };
+    result.map_err(|error| {
         InspectionFailure::new(
             FailureStage::Inspection,
             match error {
                 protocol::Error::Capacity => FailureReason::Capacity,
                 protocol::Error::Timeout => FailureReason::Timeout,
-                protocol::Error::Stale
+                protocol::Error::Transport
+                | protocol::Error::Stale
                 | protocol::Error::State
                 | protocol::Error::Clock
                 | protocol::Error::Cancelled

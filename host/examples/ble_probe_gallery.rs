@@ -551,8 +551,9 @@ fn save_collection_scenes(
     diagnostics: ProbeDiagnostics,
 ) -> Result<(), String> {
     use collection::Update;
-    use dashboard_core::ble::canyonero::collection::ReadStatus;
+    use dashboard_core::ble::canyonero::collection::{Command, ReadStatus, SendState, Submission};
     use dashboard_core::ble::canyonero::reads::ReadId;
+    use dashboard_core::ble::canyonero::trace::{Step, Trace};
 
     let mut prompt = identity_probe(diagnostics)?;
     prompt.state_mut().collection_enabled = true;
@@ -616,6 +617,16 @@ fn save_collection_scenes(
             },
         )?;
     }
+    let mut trace = Trace::new();
+    trace.step = Step::Closed;
+    trace.ready_ms = Some(0);
+    trace.sent_ms = Some(0);
+    trace.first_ms = Some(1);
+    trace.opened_ms = Some(1);
+    trace.packets = 1;
+    trace.prepared = 32;
+    trace.last_ms = Some(10);
+    collection_update(&mut result, Update::Trace(trace))?;
     collection_update(
         &mut result,
         Update::End {
@@ -623,7 +634,12 @@ fn save_collection_scenes(
             completed: true,
             fault: None,
             cleanup: CleanupOutcome::Clean,
-            last_submission: None,
+            last_submission: Some(Submission {
+                command: Command::Close,
+                state: SendState::LocallyComplete,
+                attempted_at_ms: Some(12_080),
+                completed_at_ms: Some(12_080),
+            }),
         },
     )?;
     identity_end(&mut result)?;

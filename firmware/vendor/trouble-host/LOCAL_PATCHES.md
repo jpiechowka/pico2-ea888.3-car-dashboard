@@ -41,13 +41,39 @@ above 16. AuthReq::new sets the SC bit. Bond records are bounded RAM state and n
 flash persistence is added here. Secure Connections Just Works is encryption,
 not authenticated MITM protection; physical peer behavior remains unverified.
 
+## Opt-in request and response ordering
+
+The collector can call `L2capChannel::prepare_response` before writing a
+single-K-frame request. It checks stack, channel, link, queued complete SDUs,
+partial HCI and SDU assembly, and the unused receive packet reservation. An
+empty window gets one backed credit on the local CID. An armed window gets no
+additional credit. The call then waits for one peer transmit credit without
+reserving it, rechecking input on each poll. A host `Busy` from preparation
+means only that the packet pool was full before any grant or signaling.
+Ambiguous signaling failures and cancellation during submission close the
+channel. Canceling a pure peer-credit wait leaves the local grant intact.
+
+`response_ready` observes only the receive side without mutation.
+`send_prepared` checks that window on every poll of the regular sender, so
+even a first HCI fragment wakes and stops a backpressured request. The normal
+sender's cancellation guard quarantines ambiguous submission. No timer is
+added here. Callers must bound the entire operation and must not retry a
+possibly submitted request. No host observation proves radio ordering,
+peer receipt or causation of a previous timeout. See [Bluetooth Core 6.2,
+Vol 3 Part A, §§3.4, 4.24 and 10.1](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-62/out/en/host/logical-link-control-and-adaptation-protocol-specification.html).
+
+Removed the published 0.8.0 unused-mutation suppression in
+`ChannelManager::dispatch`. Both regular and optimized reassembly now use the
+mutable channel borrow to wake the receiver. The original source digest remains
+in the provenance manifest.
+
 ## Nonblocking complete-SDU inspection (3 November 2026)
 
 `L2capChannel::try_receive_sdu` validates the originating stack and synchronously
 dequeues at most one already complete owned SDU. An empty queue returns `None`;
 closed channels/markers return `ChannelClosed`. It submits no credits or signaling,
 registers no waiter and preserves partial reassembly. The normal awaited receive
-remains the credit-replenishment path. This permits the explicit NGM collector to
+replenishes credits during assembly. This permits the explicit NGM collector to
 reject queued duplicate or premature input before granting another command.
 
 Polling `receive_sdu` once and dropping its future is not equivalent: an empty

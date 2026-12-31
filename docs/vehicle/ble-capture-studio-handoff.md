@@ -1,6 +1,6 @@
 # BLE capture to Studio connection handoff
 
-Updated 2026-11-03. The exporter adds connection evidence to device-labelled
+Updated 2026-12-30. The exporter adds connection evidence to device-labelled
 `.json` and `.txt` files, derived from the validated `.blecap`. **Studio does not yet
 import captures or create arbitrary adapter profiles.** This is the data
 contract and planned admission path for that later feature.
@@ -10,11 +10,12 @@ primary services, characteristics, descriptor identities, allowlisted standard
 reads, link parameters, completion and failures. The separate
 [NGM identity tool](ngm-identity.md) adds bounded raw vendor/CoC/INFO evidence in
 payload v5. The separately confirmed [NGM collector](ngm-collector.md) adds
-fixed engine-read evidence in payload v6; tool discriminator 2 remains distinct
+fixed engine-read evidence in payload v6 and a frozen transport trace in v7.
+Tool discriminator 2 remains distinct
 from the INFO-only image's 1 and standard probe's 0. The connection-hint projection
 runs on the PC and adds no Pico storage or BLE traffic; captured identity and
 collection evidence have their own bounded storage.
-The exporter reads v1–v6 binaries without inventing missing fields; collection
+The exporter reads v1–v7 binaries without inventing missing fields. Collection
 absence preserves existing v5 projection behavior.
 
 ## What the exporter adds now
@@ -31,10 +32,14 @@ without it remains an old report; regenerate it from its binary with offline
 | `identity.device_key`, `file_stem` | Observed address label (`p-`/`r-` plus 12 display-order hex digits) and safe common artifact stem. Never a permanent physical ID, connection selector or trusted input path. |
 | `identity.device_name` | Selected label or null. Raw hex, valid UTF-8 or null, source (`scan_response`, `advertisement`, `gap_device_name`), complete/truncated flags, cached status, boot-relative observation time and GAP read record index or null. See [name selection and filename rules](ble-probe-captures.md#recover-captures-on-a-pc); original packets and read records remain authoritative. |
 | `cached_name`, `boot` | Optional v4 raw naming/reset observations, unavailable for legacy payloads. Cached labels do not establish stable identity; previous watchdog stage/time does not establish cause. These fields do not enable connection or authentication. |
-| `identity_tool_mode` | Explicit v5/v6 producer mode: true for INFO and collector images, false for ordinary probe; null for v1–v4. True alone does not imply an INFO request or successful connection. |
+| `identity_tool_mode` | Explicit v5–v7 producer mode. True for INFO and collector images, false for ordinary probe, null for v1–v4. True alone does not imply an INFO request or successful connection. |
 | `ngm_identity` | Optional v5 trial evidence, null for legacy/no attempt. Policy/source pin, configured SPSM129 versus discovered null, four raw vendor read slots, offered/observed directional channel fields, request submission, raw reply/length counters, derived five fields and lifecycle/fault/cleanup. It never changes naming `identity` or enables a profile. |
-| `tool_mode`, top-level `policy` for v6 collection | `ngm-collector` and the explicit fixed-engine raw-collection policy. The scoped `ngm_identity` subsection still describes adapter INFO only. A collector image's adapter-only v5 capture does not invent this field. |
-| `collection` | Separate v6 summary, fixed route/manifest, 28 rows, raw bytes, attempt/submission/response times, pending NRC count and latest terminal prefix. Adapter supply and ECU module voltage remain distinct. Unknown/mismatched/incomplete schemas never produce a numeric candidate. |
+| `tool_mode`, top-level `policy` for v6/v7 collection | `ngm-collector` and the explicit fixed-engine raw-collection policy. The scoped `ngm_identity` subsection still describes adapter INFO only. A collector image's adapter-only v5 capture does not invent this field. |
+| `collection` | Separate summary, fixed route/manifest, 28 rows, raw bytes, attempt/submission/response times, pending NRC count and latest terminal prefix. Adapter supply and ECU module voltage remain distinct. Unknown/mismatched/incomplete schemas never produce a numeric candidate. |
+| `collection.plan_scope`, `collection.rows[].attempted`, `collection.did_counts` | The route and `request_hex` fields describe the compiled plan. An attempt timestamp sets `attempted` even if submission is uncertain. Counts distinguish `attempted`, fully retained `complete_replies` including negatives, and `positive`. Setup and CTS are excluded. |
+| `collection.trace` | Null on v6. V7 exports `step`, `last_ms`, `prepared` command count and local allocation `retries`. These retries do not replay requests. |
+| `collection.trace.open` | `ready_ms`, `sent_ms`, `first_ms`, `opened_ms` and `stopped_ms` are offsets from one OPEN permit. Null means missing and zero means same millisecond. `packets` counts delivered SDUs including malformed input. See [field interpretation](../validation/ngm-open-2026-12-30.md#interpret-the-next-capture). |
+| `collection.fault_scope`, `collection.terminal_prefix.prefix_complete` | Legacy `Cancelled` can also mean transport failure. V7 has a separate `Transport` fault. Only a nonempty prefix retained in full counts as complete here. This flag cannot establish that the reply was complete. |
 | `record_counts.collection_rows` | Exactly 28 when collection exists. These rows are in `collection.rows`, not mixed into the original GATT `records` array or endpoint indexes. |
 | `collection.rows[].candidate` | Optional explicitly unqualified family conversion from a complete exact-width reply, with units and `live_measurement: false`; null for unknown schemas, negatives, mismatch or incomplete bytes. Never a dashboard sample or alarm input. |
 | `export.artifacts` | Exact `binary`, `json` and `text` basenames written to the new output directory. Derived from the safe stem, not raw BLE names. A future importer must not treat supplied JSON filenames as trusted paths. |
@@ -135,7 +140,7 @@ profile table or guess an ELM-compatible transport.
 | Physical model/revision, app version, ignition/power state, connected phone, exact action | Record operator notes alongside the export, keyed by `binary.sha256`. A future import form should collect these with a manual-source label. Pico cannot infer them. |
 | Vendor framing and notification bytes | Compare public implementation evidence first; collect a separately scoped app-side trace or explicit safe protocol experiment for a concrete gap. |
 | Security requirements or proprietary authentication | Standard protected-read errors are clues, not a complete handshake. Do not store passwords, keys or PINs in portable projects. |
-| NGM/ECUconnect transport and dynamic SPSM | Ordinary probe remains standard-only. The separate INFO tool can try one source-configured candidate129 and retain acceptance/refusal; it does not discover a dynamic SPSM. No physical identity-tool result is claimed yet. |
+| NGM/ECUconnect transport and dynamic SPSM | Ordinary probe remains standard-only. [Collector observations](../validation/ngm-open-2026-12-30.md) show INFO on configured SPSM 129 for one adapter. Dynamic SPSM discovery, raw OPEN and exact ECU support remain unverified. |
 | Secondary/included services and descriptor values | Current inventory covers primary services and descriptor identities. Extend bounded discovery/read policy only if a qualified protocol needs these fields. |
 | Exact fixed-read response schemas and DNUC support | A separately authorized collector attempt can retain the closed manifest's raw replies. Owner-confirmed OBDeleven labels and family-source formulas remain distinct from independently verified widths/scaling and live qualification. |
 | Reconnect, cold-start and adapter/ECU compatibility | Repeated device observations and profile-specific tests; a clean inventory is insufficient. |

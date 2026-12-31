@@ -16,6 +16,10 @@ pub(super) enum Radio {
     OwnerDebug,
     /// Split owner with filtered logging and frame telemetry.
     OwnerFiltered,
+    /// Split owner with backed credit notifications and the matching debug runner.
+    CreditDebug,
+    /// Split owner with backed credit notifications and the matching traced filtered runner.
+    CreditFiltered,
 }
 impl Radio {
     /// Return the Join and RX pairs of code length and stack bytes.
@@ -26,8 +30,8 @@ impl Radio {
         match self {
             Self::Filtered => [(15_428, 3488), (14_452, 880)],
             Self::Debug => [(15_812, 3480), (14_796, 928)],
-            Self::OwnerDebug => [(16_464, 3496), (14_796, 928)],
-            Self::OwnerFiltered => [(16_364, 3496), (14_452, 880)],
+            Self::OwnerDebug | Self::CreditDebug => [(16_464, 3496), (14_796, 928)],
+            Self::OwnerFiltered | Self::CreditFiltered => [(16_364, 3496), (14_452, 880)],
         }
     }
 }
@@ -304,6 +308,10 @@ fn telemetry(
 
 /// Match the `bench` selection, section byte `length` and complete slot `digest`
 /// to a reviewed logging family and ordered telemetry positions.
+///
+/// Only a verified `split` owner may use the new records. The locked
+/// [defmt macro](https://github.com/knurling-rs/defmt/blob/719491ca3529abd07205165b9b10e4d988552bc2/macros/src/construct.rs#L14-L20)
+/// derives identifiers from call-site spans. Keep every historical layout distinct.
 /// Return the matching family and expected offsets.
 ///
 /// A modified record or a trace pair from different layouts must invalidate radio evidence. See
@@ -312,6 +320,7 @@ fn telemetry(
 /// # Errors
 /// Reject unknown combinations, even with a known record count.
 fn layout(
+    split: bool,
     bench: bool,
     length: u32,
     digest: &str,
@@ -327,6 +336,26 @@ fn layout(
         (true, 269, "14dee2614807381a2d96ee5ef502b11332560e1584f033e63bbf32ef7d35fbb1") => (Radio::Filtered, &[21, 92]),
         (false, 349, "11bb98f2ea7cf3adfb0c3a54f3fd331a37842b7748de6d33e838a9a9b031ab1e") => (Radio::Debug, &[72, 156]),
         (true, 355, "99709713a950dd03bb0cb6031839f578c3dbf4465162be7c84ea869a84985565") => (Radio::Debug, &[78, 162]),
+        // The channel manager edit moved Trouble call sites. Bind each complete new
+        // table to its measured owner, mode and trace positions. No per-ID mixing.
+        (false, 347, "d9c3cfd9662c07f443e651dcfea370ecd19f6b296cf5abb7090177f0532247ba")
+        | (true, 353, "e2785536c387f1279ed8ffb8a07fa77760a3fde567cf27fdb90d142ce94ab3e4")
+            if split =>
+        {
+            (Radio::CreditDebug, &[])
+        }
+        (false, 349, "0a556528c2ed21f85fdec3d14d10bf92251e2bf01c99c364768f0dac8380e33f") if split => {
+            (Radio::CreditDebug, &[72, 156])
+        }
+        (true, 355, "198fe8166e3d682b3531320a0c648c9f58825e86b9e224723dd28243fdda7354") if split => {
+            (Radio::CreditDebug, &[78, 162])
+        }
+        (false, 262, "d28322ed69296acca0b6d167b2bac1fe82f9e8323915228964345795065a778b") if split => {
+            (Radio::CreditFiltered, &[14, 85])
+        }
+        (true, 269, "580d4cc183b565f1bf42ff1013e459ec5f88de04aff288ca56b0e62560672b62") if split => {
+            (Radio::CreditFiltered, &[21, 92])
+        }
         _ => return Err("unreviewed radio logging identity".into()),
     };
     Ok(selected)
@@ -377,16 +406,17 @@ pub(super) fn radio(
         .collect::<Vec<_>>()
         .join("\n");
     let bench = owner::batch(scope)?.is_some();
-    let (family, positions) = layout(bench, table.size, &sha(encoded.as_bytes()))?;
+    let split = owner::ble(scope)? == Some(owner::BLE_OWNER);
+    let (family, positions) = layout(split, bench, table.size, &sha(encoded.as_bytes()))?;
     if positions.is_empty() == traced {
         return Err("frame trace does not match linked radio logs".into());
     }
-    let split = owner::ble(scope)? == Some(owner::BLE_OWNER);
     telemetry(scope, table, bench, split, positions)?;
     if split {
         return match family {
             Radio::Filtered if traced => Ok(Radio::OwnerFiltered),
             Radio::Debug => Ok(Radio::OwnerDebug),
+            Radio::CreditDebug | Radio::CreditFiltered => Ok(family),
             Radio::Filtered | Radio::OwnerDebug | Radio::OwnerFiltered => {
                 Err("unreviewed split radio logging layout".into())
             }

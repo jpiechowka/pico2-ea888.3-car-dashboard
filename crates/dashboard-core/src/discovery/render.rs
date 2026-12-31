@@ -42,6 +42,7 @@ use super::{
 use crate::ble::canyonero::reads::ReadId;
 use crate::ble::termination;
 use crate::diagnostic_values;
+use crate::discovery::collection::counts::Counts;
 use crate::health::restarts::BootEvidence;
 /// Shared raw ECU collection rows; rendering never creates command authority.
 mod collection_view;
@@ -1111,7 +1112,7 @@ fn details(
     if gatt_requested(probe)
         && let Some(collection) = probe.state().inspection.collection.as_ref()
     {
-        collection_view::summary(collection.summary(), emit);
+        collection_view::summary(collection.summary(), Counts::from(collection), emit);
         for id in ReadId::ALL {
             collection_view::row(collection.row(id), emit);
         }
@@ -1306,6 +1307,9 @@ fn saved_details(
     emit: &mut EvidenceLines<'_>,
 ) {
     let metadata = view.metadata();
+    if let Some(summary) = metadata.collection.as_ref() {
+        collection_view::summary(summary, Counts::from(view), emit);
+    }
     emit.text("SAVED EVIDENCE / frozen boot-relative timestamps");
     name_details(names::capture_name(view), emit);
     emit.formatted(format_args!(
@@ -1316,9 +1320,6 @@ fn saved_details(
     emit.formatted(format_args!("Captured at: {} ms", metadata.captured_at_ms));
     emit.formatted(format_args!("Request revision: {}", metadata.revision));
     emit.formatted(format_args!("Radio {:?} / {:?}", metadata.phase, metadata.error));
-    if let Some(summary) = metadata.collection.as_ref() {
-        collection_view::summary(summary, emit);
-    }
     if metadata.identity_mode == Some(true) {
         identity_view::details(metadata.identity.as_ref(), emit);
     }
@@ -2397,6 +2398,7 @@ mod tests {
         });
         collection_view::summary(
             &metadata,
+            Counts::default(),
             &mut EvidenceLines::new(Some(&mut |entry| rows.push(entry.into()))),
         );
         for id in ReadId::ALL {
@@ -2429,6 +2431,92 @@ mod tests {
         );
         Ok(())
     }
+    /// An OPEN timeout shows zero actual attempts and no SDU on the first live and saved pages.
+    ///
+    /// # Errors
+    /// Returns an admission, export or rendering mismatch for the synthetic exchange.
+    #[test]
+    fn collection_timeout_first_page_survives_saving() -> Result<(), Message> {
+        use crate::ble::canyonero::collection::{Command, Error, SendState, Submission};
+        use crate::ble::canyonero::trace::{Step, Trace};
+        use crate::discovery::collection::Update;
+        let mut state = probe();
+        begin_inspection(&mut state)?;
+        state.state_mut().request.action = Action::Collect(state.selected_device().checked()?.peer);
+        state.state_mut().identity_mode = true;
+        state.state_mut().collection_enabled = true;
+        state.state_mut().phase = RadioPhase::Discovering;
+        let evidence = &mut state.state_mut().inspection.collection;
+        check!(evidence.start(1));
+        let active = evidence.as_mut().checked()?;
+        check!(active.apply(Update::Voltage {
+            millivolts: 13_712,
+            at_ms: 2
+        }));
+        let mut trace = Trace::new();
+        trace.step = Step::Receive;
+        trace.ready_ms = Some(0);
+        trace.sent_ms = Some(1);
+        trace.stopped_ms = Some(5000);
+        trace.last_ms = Some(5000);
+        trace.prepared = 2;
+        check!(active.apply(Update::Trace(trace)));
+        check!(active.apply(Update::End {
+            at_ms: 5010,
+            completed: false,
+            fault: Some(Error::Timeout),
+            cleanup: canyonero::CleanupOutcome::Clean,
+            last_submission: Some(Submission {
+                command: Command::Open,
+                state: SendState::LocallyComplete,
+                attempted_at_ms: Some(2),
+                completed_at_ms: Some(3),
+            }),
+        }));
+        let mut bytes = [0; 8192];
+        let build = capture::BuildIdentity {
+            source_digest: [0; 32],
+            cpu_hz: 150_000_000,
+            spi_hz: 37_500_000,
+            profile: capture::BuildProfile::Stock,
+            source_identity_available: false,
+        };
+        let len = capture::encode(&state, build, 5100, &mut bytes).checked()?;
+        let mut decoder = capture::Decoder::new();
+        let view = decoder.decode(bytes.get(..len).checked()?).checked()?;
+        let mut live = Vec::<Message>::new();
+        let mut saved = Vec::<Message>::new();
+        details(
+            &state,
+            5100,
+            &mut EvidenceLines::new(Some(&mut |line| live.push(line.into()))),
+        );
+        saved_details(
+            &view,
+            &mut EvidenceLines::new(Some(&mut |line| saved.push(line.into()))),
+        );
+        let first = live.get(..LINES).checked()?;
+        check_eq!(saved.get(..LINES).checked()?, first);
+        check_eq!(
+            first,
+            [
+                "ECU READ COLLECTION / raw evidence",
+                "Failure: Timeout",
+                "Last command: Open",
+                "DIDs attempted 0/28 / replies 0 / positive 0",
+                "Adapter supply: 13712 mV / not ECU voltage",
+                "Stage: wait for SDU / last cmd 5000 ms",
+                "OPEN ms from permit / -- = unavailable",
+                "Credit ready 0 / local send 1",
+                "First SDU -- / stopped at 5000",
+                "OPEN SDUs 0 / prepared 2 / pool retries 0",
+            ]
+        );
+        check_eq!(page_count(&state), live.len().div_ceil(LINES));
+        check_eq!(saved_page_count(&view), saved.len().div_ceil(LINES));
+        Ok(())
+    }
+
     /// INFO image exposes candidate provenance and partial raw evidence without
     /// rendering standard-only success or changing its manual request.
     ///

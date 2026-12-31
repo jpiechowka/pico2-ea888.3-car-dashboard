@@ -7,6 +7,8 @@ import unittest
 from typing import TypeAlias
 from unittest.mock import patch
 from config_build_source import SOURCE_PATHS, SourceContext, make_source_context
+from elf_image import Symbol
+from image_test_support import ImageFixture
 from script_values import array_items, integer_value, object_fields, string_value
 from check_stack_budget import (
     frames,
@@ -561,6 +563,7 @@ class StackBudget(unittest.TestCase):
         recipe: SourceContext,
     ) -> None:
         """Neither poll, RX, nor log evidence can independently change the selected layout."""
+        from check_stack_budget import _RadioEvidence
         from image_test_support import ImageFixture
 
         # Substitute only the log decoder. The owner, frame, profile, workload
@@ -584,8 +587,8 @@ class StackBudget(unittest.TestCase):
             with (
                 self.subTest(layout=mask),
                 patch(
-                    "check_stack_budget._radio_log_identity",
-                    return_value=debug if mask & 16 else filtered,
+                    "check_stack_budget._radio_log_evidence",
+                    return_value=_RadioEvidence(debug if mask & 16 else filtered, None),
                 ) as labels,
             ):
                 if mask in (0, 31):
@@ -1092,6 +1095,15 @@ class StackBudget(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "mixed BLE task ownership"):
             _configuration_backend({old: (1, 2, 1), new: (3, 2, 1)})
 
+    @staticmethod
+    def radio_reports(names: list[object], debug: bool, info: int, traced: bool) -> list[Symbol]:
+        """Insert benchmark and frame slots into the ordered ordinary radio symbols."""
+        reports: list[Symbol] = []
+        for n, value in enumerate(names):
+            slot = 15 + n if debug and n < 57 else info + int(traced) + n - (57 if debug else 0)
+            reports.append((string_value(value, "symbol"), slot, 1, 17, 1))
+        return reports
+
     def test_radio_trace_recipe_matches_both_report_slots(self) -> None:
         """Replay the eight measured combinations and reject contradictory trace evidence."""
         from check_stack_budget import _radio_log_identity
@@ -1114,10 +1126,7 @@ class StackBudget(unittest.TestCase):
             names = array_items(records[family], "radio record array")
             debug = family == "debug"
             self.assertEqual(len(names), 140 if debug else 70)
-            reports = []
-            for n, value in enumerate(names):
-                slot = 15 + n if debug and n < 57 else info + int(traced) + n - (57 if debug else 0)
-                reports.append((string_value(value, "symbol"), slot, 1, 17, 1))
+            reports = self.radio_reports(names, debug, info, traced)
             batch = "_RNvNtNtCsTest_5pico29profiling12target_bench5batch"
             line = '{"package":"dashboard-pico2","tag":"defmt_info","data":"{}",'
             failure = '{"package":"dashboard-pico2","tag":"defmt_error","data":"Frame telemetry encoding failed",'
@@ -1210,6 +1219,120 @@ class StackBudget(unittest.TestCase):
                 image.functions = {} if bench else {batch: (257, 220, 1)}
                 with self.assertRaises(AssertionError):
                     _radio_log_identity(image, frame_trace=traced)
+
+    def check_split_sync_pair(
+        self, image: ImageFixture, historical: list[Symbol], debug: bool, traced: bool
+    ) -> None:
+        """Check both measured generations and reject crossed runner and watch inventories."""
+        from check_stack_budget import _radio_log_evidence
+
+        current = _radio_log_evidence(image, frame_trace=traced)
+        saved = image.symbol_entries
+        image.symbol_entries = historical
+        try:
+            previous = _radio_log_evidence(image, frame_trace=traced)
+        finally:
+            image.symbol_entries = saved
+        self.assertEqual(current.frames, previous.frames)
+        runners = (
+            "647627b99ecdf6f25bd870d9350f36f96d885f7266f624061648b6c4b1d4771a",
+            "18973872db650c14a2d8356ffffb69cbb960dc48fb6bc0ddd11c9872f987b93c",
+            "43c4cb39f9929369f4736fcc49df263403e492636e37c8417f3c4c67730acd87",
+            "e9b8dd37994744e57bae642e2b51f6ea74d018c0f8bda18397cfaee51bffe314",
+        )
+        watches = (
+            "51ce6acca142a435e9e846f8dd5dd893f4c4a26fb13e720be60573282fe89a1b",
+            "e03a94212cff5ea731d9591c340b8310e5292a661e412b4dcc0ab95c1933b3f7",
+        )
+        for generation, evidence in enumerate((previous, current)):
+            expected = (runners[2 * generation + int(not debug)], watches[int(traced)])
+            for runner in runners:
+                for watch in watches:
+                    if (runner, watch) == expected:
+                        evidence.check_sync((runner, watch))
+                    else:
+                        with self.assertRaisesRegex(AssertionError, "unreviewed radio sync"):
+                            evidence.check_sync((runner, watch))
+
+    def test_ngm_radio_log_sets_require_the_exact_split_owner(self) -> None:
+        """Keep measured radio sets indivisible across owner, filter and benchmark variants."""
+        from check_stack_budget import _radio_log_identity
+
+        current = object_fields(
+            json.loads((STACK_FIXTURES / "dashboard-radio-ngm.json").read_text()),
+            "NGM symbols",
+        )
+        prior = object_fields(
+            json.loads((STACK_FIXTURES / "dashboard-radio-december.json").read_text()),
+            "old symbols",
+        )
+        unknown = "unreviewed radio logging identity"
+        owner = "5pico25tasks3ble5owner17___radio_task_task"
+        legacy = "5pico25tasks3ble17___radio_task_task"
+        batch = "_RNvNtNtCsTest_5pico29profiling12target_bench5batch"
+        line = '{"package":"dashboard-pico2","tag":"defmt_info","data":"{}",'
+        failure = '{"package":"dashboard-pico2","tag":"defmt_error","data":"Frame telemetry encoding failed",'
+        suffix = '","crate_name":"pico2"}'
+        for family, bench, traced, length, info, error in (
+            ("debug", False, False, 347, 72, 156),
+            ("debug", False, True, 349, 72, 156),
+            ("debug", True, False, 353, 78, 162),
+            ("debug", True, True, 355, 78, 162),
+            ("filtered", False, False, 260, 14, 85),
+            ("filtered", False, True, 262, 14, 85),
+            ("filtered", True, False, 267, 21, 92),
+            ("filtered", True, True, 269, 21, 92),
+        ):
+            with self.subTest(family=family, bench=bench, traced=traced):
+                debug = family == "debug"
+                names = array_items(current[family], "current radio reports")
+                archived = array_items(prior[family], "archived radio reports")
+                self.assertEqual(len(names), 140 if debug else 70)
+                self.assertEqual(len(names), len(archived))
+                reports = self.radio_reports(names, debug, info, traced)
+                historical = self.radio_reports(archived, debug, info, traced)
+                info_id, error_id = (
+                    ("18250425644482095743", "16890353987558132625")
+                    if bench
+                    else ("10386803724127510863", "10012134528989247119")
+                )
+                extras: list[Symbol] = []
+                if traced:
+                    extras = [
+                        (line + '"disambiguator":"' + info_id + suffix, info, 1, 17, 1),
+                        (failure + '"disambiguator":"' + error_id + suffix, error, 1, 17, 1),
+                    ]
+                image = ImageFixture(
+                    data=bytes(length),
+                    functions={batch: (257, 220, 1)} if bench else {},
+                    section_entries=[(1, ".defmt", (0, 1, 0x200000, 0, 0, length, 0, 0, 1, 0))],
+                    symbol_entries=reports + extras,
+                )
+                with self.assertRaisesRegex(AssertionError, unknown):
+                    _radio_log_identity(image, frame_trace=traced)
+                image.functions[legacy] = (513, 2, 1)
+                with self.assertRaisesRegex(AssertionError, unknown):
+                    _radio_log_identity(image, frame_trace=traced)
+                del image.functions[legacy]
+                image.functions[owner] = (513, 2, 1)
+                if not debug and not traced:
+                    with self.assertRaises(AssertionError):
+                        _radio_log_identity(image, frame_trace=False)
+                    continue
+                self.assertEqual(
+                    _radio_log_identity(image, frame_trace=traced),
+                    ((16464, 3496), (14796, 928)) if debug else ((16364, 3496), (14452, 880)),
+                )
+                self.check_split_sync_pair(image, historical + extras, debug, traced)
+                with self.assertRaises(AssertionError):
+                    _radio_log_identity(image, frame_trace=not traced)
+                changed = [i for i, row in enumerate(reports) if row != historical[i]]
+                self.assertEqual(len(changed), 79 if debug else 45)
+                for position in changed:
+                    image.symbol_entries[position] = historical[position]
+                    with self.assertRaisesRegex(AssertionError, unknown):
+                        _radio_log_identity(image, frame_trace=traced)
+                    image.symbol_entries[position] = reports[position]
 
     def test_radio_reports_are_independent_bounded_symbols(self) -> None:
         """Bad tag sets, coincident addresses and foreign symbols cannot supply radio evidence."""

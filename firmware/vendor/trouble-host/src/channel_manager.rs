@@ -36,6 +36,16 @@ use crate::{config, BleHostError, Error, PacketPool};
 /// First dynamic local CID; slot index is CID minus 0x40.
 const BASE_ID: u16 = 0x40;
 
+/// Read-only state of one request/reply channel's local K-frame window.
+enum ResponseWindow {
+    /// No outstanding credit or incoming bytes. A new reservation may be made.
+    Empty,
+    /// One advertised credit is still backed by its unused packet lease.
+    Armed,
+    /// Queued or partial ingress, or inconsistent accounting. Do not send a request.
+    Busy,
+}
+
 #[cfg(all(test, feature = "default-packet-pool"))]
 #[path = "channel_regression_tests.rs"]
 /// Actual manager/stack regressions for handshake lifetime, credits, malformed frames and identity.
@@ -636,7 +646,6 @@ impl<'d, P: PacketPool> ChannelManager<'d, P> {
         }
 
         let index = ChannelIndex((channel - BASE_ID) as u8);
-        #[allow(unused_mut)]
         let mut storage = self.channel_mut(index);
 
         let mut sdu = None;
@@ -730,7 +739,10 @@ impl<'d, P: PacketPool> ChannelManager<'d, P> {
         if channel.state != ChannelState::Connected || channel.conn != Some(conn) {
             return Err(Error::ChannelClosed);
         }
-        channel.receive_packet.take().ok_or(Error::OutOfMemory)
+        let packet = channel.receive_packet.take().ok_or(Error::OutOfMemory)?;
+        // A request waiting for peer credit must notice even the first HCI fragment.
+        channel.receive_waker.wake();
+        Ok(packet)
     }
 
     /// Processes concatenated signaling `data` from `conn` using `manager` link state/outbound queue. Returns framing/rejection-queue errors; most per-command errors are logged and processing continues. Header extents are checked before mutation; malformed payloads can follow earlier successful commands. Identifier zero is skipped.
@@ -1077,7 +1089,7 @@ impl<'d, P: PacketPool> ChannelManager<'d, P> {
     /// Dequeues at most one complete SDU from local `chan` without polling or granting credits.
     /// Returns None when empty or ChannelClosed for a closed slot/marker. No controller work,
     /// waiter registration, assembly mutation or signaling occurs; the returned packet owns
-    /// its original pool allocation until dropped. Normal receive remains the credit-grant path.
+    /// its original pool allocation until dropped. Only awaited operations can replenish credit.
     pub(crate) fn try_receive_sdu(&self, chan: ChannelIndex) -> Result<Option<Sdu<P::Packet>>, Error> {
         let storage = self.channel(chan);
         if storage.state != ChannelState::Connected {
@@ -1088,6 +1100,75 @@ impl<'d, P: PacketPool> ChannelManager<'d, P> {
             Ok(None) => Err(Error::ChannelClosed),
             Err(_) => Ok(None),
         }
+    }
+
+    /// Inspects the inbound window for `index` and the corresponding link in `connections`.
+    /// Checks both reassembly layers without consuming bytes. Returns ChannelClosed or Disconnected on lost ownership.
+    fn response_window(
+        &self,
+        index: ChannelIndex,
+        connections: &ConnectionManager<'_, P>,
+    ) -> Result<ResponseWindow, Error> {
+        let channel = self.channel(index);
+        if channel.state != ChannelState::Connected {
+            return Err(Error::ChannelClosed);
+        }
+        let link = channel.conn.ok_or(Error::ChannelClosed)?;
+        let assembling = connections.reassembly(link, |packet| Ok(packet.in_progress_for(channel.cid)))?;
+        if assembling || !channel.inbound.chan.is_empty() {
+            return Ok(ResponseWindow::Busy);
+        }
+        #[cfg(not(feature = "l2cap-sdu-reassembly-optimization"))]
+        if channel.reassembly.in_progress() {
+            return Ok(ResponseWindow::Busy);
+        }
+        Ok(match channel.flow_control.available() {
+            0 => ResponseWindow::Empty,
+            1 if channel.receive_packet.is_some() => ResponseWindow::Armed,
+            _ => ResponseWindow::Busy,
+        })
+    }
+
+    /// Returns true only for an idle, backed one-credit `index` on live `connections`. Propagates link/channel closure.
+    pub(crate) fn response_ready(
+        &self,
+        index: ChannelIndex,
+        connections: &ConnectionManager<'_, P>,
+    ) -> Result<bool, Error> {
+        Ok(matches!(
+            self.response_window(index, connections)?,
+            ResponseWindow::Armed
+        ))
+    }
+
+    /// Arms one idle inbound credit on `index` via `ble`, then waits for a peer grant without spending it.
+    /// Unsolicited ingress returns InvalidState with all bytes retained. Signal cancellation is terminal.
+    /// Busy means pre-grant pool exhaustion only. Waiting for peer credit alone is cancel-safe.
+    pub(crate) async fn prepare_response<T: Controller>(
+        &self,
+        index: ChannelIndex,
+        ble: BleHost<'_, T, P>,
+    ) -> Result<(), BleHostError<T::Error>> {
+        match self.response_window(index, ble.connections())? {
+            ResponseWindow::Empty => {
+                self.flow_control(index, ble, &mut [0; 16], true).await?;
+            }
+            ResponseWindow::Armed => {}
+            ResponseWindow::Busy => return Err(Error::InvalidState.into()),
+        }
+        poll_fn(|cx| {
+            if !self.response_ready(index, ble.connections())? {
+                return Poll::Ready(Err(Error::InvalidState.into()));
+            }
+            let mut channel = self.channel_mut(index);
+            if channel.peer_credits == 0 {
+                channel.credit_waker.register(cx.waker());
+                channel.receive_waker.register(cx.waker());
+                return Poll::Pending;
+            }
+            Poll::Ready(Ok(()))
+        })
+        .await
     }
 
     /// Returns one complete owned SDU from local `chan` through originating `ble`. Replenishment occurs only while waiting; there is no await after dequeue. A canceled credit submission closes the channel; idle receive cancellation consumes no SDU.
@@ -1141,8 +1222,34 @@ impl<'d, P: PacketPool> ChannelManager<'d, P> {
                 return Ok(pdu);
             }
             let mut signal = [0; 16];
-            self.flow_control(chan, ble, &mut signal).await?;
+            self.flow_control(chan, ble, &mut signal, false).await?;
         }
+    }
+
+    /// Return success after submitting `buf` as one K-frame for local `index` through `ble` using packet scratch `p_buf`.
+    /// Checks the response window before each poll of the normal sender, including after backpressure.
+    /// InvalidState stops a premature transfer. Dropping an already started sender quarantines the channel.
+    /// Other sizing, credit, link and transport failures propagate from the normal sender.
+    pub(crate) async fn send_prepared<T: Controller>(
+        &self,
+        index: ChannelIndex,
+        buf: &[u8],
+        p_buf: &mut [u8],
+        ble: BleHost<'_, T, P>,
+    ) -> Result<(), BleHostError<T::Error>> {
+        let (_, mps, _, _) = self.connected_channel_params(index)?;
+        if buf.len() > usize::from(transmit_mps(mps, p_buf.len())?) - 2 {
+            return Err(Error::InsufficientSpace.into());
+        }
+        let mut send = core::pin::pin!(self.send(index, buf, p_buf, ble));
+        poll_fn(|cx| {
+            if !self.response_ready(index, ble.connections())? {
+                return Poll::Ready(Err(Error::InvalidState.into()));
+            }
+            self.channel_mut(index).receive_waker.register(cx.waker());
+            send.as_mut().poll(cx)
+        })
+        .await
     }
 
     /// Segments `buf` into K-frames for local `index` through originating `ble`, bounded by peer MPS and `p_buf` capacity (minimum 27 bytes).
@@ -1315,13 +1422,15 @@ impl<'d, P: PacketPool> ChannelManager<'d, P> {
     }
 
     /// Reserves one pool packet and advertises one credit for empty local `index` through `ble`, encoding into `p_buf`.
-    /// Only receive_pdu calls this after finding no queued SDU. The one-credit capacity window overrides batching thresholds to ensure partial-SDU progress.
-    /// Exhaustion returns OutOfMemory and closes; error/cancellation during submission closes because peer credit knowledge may already differ.
+    /// Called only on an empty queue. When `preparing`, pre-grant pool exhaustion returns Busy without
+    /// mutation. During regular receive exhaustion closes with OutOfMemory. Any submission error or
+    /// cancellation closes because peer credit knowledge may already differ.
     async fn flow_control<T: Controller>(
         &self,
         index: ChannelIndex,
         ble: BleHost<'_, T, P>,
         p_buf: &mut [u8],
+        preparing: bool,
     ) -> Result<(), BleHostError<T::Error>> {
         let (conn, cid) = {
             let mut chan = self.channel_mut(index);
@@ -1331,6 +1440,9 @@ impl<'d, P: PacketPool> ChannelManager<'d, P> {
                 }
                 if chan.receive_packet.is_none() {
                     let Some(packet) = P::allocate() else {
+                        if preparing {
+                            return Err(Error::Busy.into());
+                        }
                         chan.disconnect();
                         self.state.borrow_mut().disconnect_waker.wake();
                         return Err(Error::OutOfMemory.into());
@@ -1350,8 +1462,13 @@ impl<'d, P: PacketPool> ChannelManager<'d, P> {
         let ondrop = OnDrop::new(|| self.disconnect(index));
         let identifier = self.next_request_id();
         let signal = LeCreditFlowInd { cid, credits: 1 };
-        self.while_connected(index, true, ble.l2cap_signal(conn, identifier, &signal, p_buf))
-            .await?;
+        let result = self
+            .while_connected(index, true, ble.l2cap_signal(conn, identifier, &signal, p_buf))
+            .await;
+        if preparing && matches!(result, Err(BleHostError::BleHost(Error::Busy))) {
+            return Err(Error::ChannelClosed.into());
+        }
+        result?;
         if self.channel(index).state != ChannelState::Connected {
             return Err(Error::NotFound.into());
         }

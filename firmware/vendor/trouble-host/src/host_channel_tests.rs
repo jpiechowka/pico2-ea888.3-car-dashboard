@@ -673,6 +673,265 @@ fn coc_partial_receive_pool_exhaustion_closes_without_overgrant() {
     });
 }
 
+/// Feeds one synthetic inbound ACL fragment `bytes` with `boundary` to link 1 of `stack`.
+/// Panics on unexpected host rejection. No hardware transport is used.
+fn response_fragment(stack: &Stack<'_, ParamController, DefaultPacketPool>, boundary: AclPacketBoundary, bytes: &[u8]) {
+    stack
+        .host()
+        .handle_acl(
+            AclPacket::new(ConnHandle::new(1), boundary, AclBroadcastFlag::PointToPoint, bytes),
+            &DummyHandler,
+        )
+        .unwrap();
+}
+
+/// A request following each consumed response must follow exactly one backed grant for the local CID.
+/// The initial credit needs no grant. A second preparation never adds a second credit.
+#[test]
+fn coc_prepared_replies_keep_one_credit_ahead_of_requests() {
+    with_credit_channel(248, 3, |stack, mut channel| {
+        let open = [0x1f, 0x30, 0, 6, 0, 0, 7, 0xa1, 0x20, 0];
+        for request in [&[0x1f, 0x11, 0, 0][..], &[0x1f, 0x12, 0, 0], &open] {
+            block_on(channel.prepare_response(stack)).unwrap();
+            block_on(channel.prepare_response(stack)).unwrap();
+            assert!(channel.response_ready(stack).unwrap());
+            block_on(channel.send_prepared(stack, request)).unwrap();
+            response_fragment(stack, AclPacketBoundary::FirstFlushable, &[3, 0, 0x40, 0, 1, 0, 0x55]);
+            assert!(!channel.response_ready(stack).unwrap());
+            assert_eq!(block_on(channel.receive_sdu(stack)).unwrap().as_ref(), &[0x55]);
+            assert!(!channel.response_ready(stack).unwrap());
+        }
+        let frames = stack.controller.acl.borrow();
+        assert_eq!(frames.len(), 5);
+        assert_eq!(frames[0], [6, 0, 0x41, 0, 4, 0, 0x1f, 0x11, 0, 0]);
+        assert_eq!(frames[1], [8, 0, 5, 0, 0x16, 2, 4, 0, 0x40, 0, 1, 0]);
+        assert_eq!(frames[2], [6, 0, 0x41, 0, 4, 0, 0x1f, 0x12, 0, 0]);
+        assert_eq!(frames[3], [8, 0, 5, 0, 0x16, 3, 4, 0, 0x40, 0, 1, 0]);
+        assert_eq!(frames[4][..6], [12, 0, 0x41, 0, 10, 0]);
+        assert_eq!(frames[4][6..], open);
+    });
+}
+
+/// Exhaustion before a grant is unambiguous. Releasing one packet permits one grant without losing a peer credit.
+#[test]
+fn coc_response_pool_exhaustion_precedes_mutation() {
+    with_credit_channel_config(23, 1, 0, |stack, mut channel| {
+        let mut held = std::vec::Vec::new();
+        while let Some(packet) = DefaultPacketPool::allocate() {
+            held.push(packet);
+        }
+        assert!(matches!(
+            block_on(channel.prepare_response(stack)),
+            Err(BleHostError::BleHost(Error::Busy))
+        ));
+        assert!(!channel.response_ready(stack).unwrap());
+        assert!(stack.controller.acl.borrow().is_empty());
+        drop(held.pop().unwrap());
+        block_on(channel.prepare_response(stack)).unwrap();
+        assert!(channel.response_ready(stack).unwrap());
+        assert_eq!(
+            stack.controller.acl.borrow()[0],
+            [8, 0, 5, 0, 0x16, 2, 4, 0, 0x40, 0, 1, 0]
+        );
+        drop(held);
+        assert!(matches!(
+            block_on(channel.send_prepared(stack, &[0; 22])),
+            Err(BleHostError::BleHost(Error::InsufficientSpace))
+        ));
+        block_on(channel.send_prepared(stack, &[0; 21])).unwrap();
+        assert_eq!(stack.controller.acl.borrow().len(), 2);
+    });
+}
+
+/// A foreign stack must not let an identically numbered local channel submit a signal or a request.
+#[test]
+fn coc_response_checks_stack_and_link_before_submission() {
+    with_credit_channel_config(247, 1, 0, |stack, mut channel| {
+        let mut resources = HostResources::<DefaultPacketPool, 1, 1>::new();
+        let foreign = crate::new(ParamController::default(), &mut resources).build();
+        assert!(matches!(
+            channel.response_ready(&foreign),
+            Err(BleHostError::BleHost(Error::InvalidValue))
+        ));
+        for result in [
+            block_on(channel.prepare_response(&foreign)),
+            block_on(channel.send_prepared(&foreign, &[1])),
+        ] {
+            assert!(matches!(result, Err(BleHostError::BleHost(Error::InvalidValue))));
+        }
+        stack
+            .host()
+            .connections()
+            .request_handle_disconnect(ConnHandle::new(1), DisconnectReason::RemoteUserTerminatedConn);
+        assert!(matches!(
+            channel.response_ready(stack),
+            Err(BleHostError::BleHost(Error::Disconnected))
+        ));
+        assert!(matches!(
+            block_on(channel.prepare_response(stack)),
+            Err(BleHostError::BleHost(Error::Disconnected))
+        ));
+        assert!(foreign.controller.acl.borrow().is_empty());
+        assert!(stack.controller.acl.borrow().is_empty());
+    });
+}
+
+/// A queued complete SDU, partial HCI packet or partial SDU prevents preparation and submission.
+/// Completion and dequeue remain possible without data loss or speculative grants.
+#[test]
+fn coc_response_preserves_unexpected_input_at_both_reassembly_layers() {
+    for (first, continuation) in [
+        (&[4, 0, 0x40, 0, 2, 0, 0x55, 0x66][..], &[][..]),
+        (&[4, 0, 0x40, 0, 2, 0, 0x55], &[0x66]),
+        (&[3, 0, 0x40, 0, 2, 0, 0x55], &[1, 0, 0x40, 0, 0x66]),
+    ] {
+        with_credit_channel(247, 1, |stack, mut channel| {
+            response_fragment(stack, AclPacketBoundary::FirstFlushable, first);
+            assert!(!channel.response_ready(stack).unwrap());
+            for result in [
+                block_on(channel.prepare_response(stack)),
+                block_on(channel.send_prepared(stack, &[1])),
+            ] {
+                assert!(matches!(result, Err(BleHostError::BleHost(Error::InvalidState))));
+            }
+            assert!(stack.controller.acl.borrow().is_empty());
+            if continuation.len() == 1 {
+                response_fragment(stack, AclPacketBoundary::Continuing, continuation);
+            } else if !continuation.is_empty() {
+                let mut receive = pin!(channel.receive_sdu(stack));
+                assert!(receive
+                    .as_mut()
+                    .poll(&mut Context::from_waker(Waker::noop()))
+                    .is_pending());
+                assert_eq!(stack.controller.acl.borrow().len(), 1);
+                response_fragment(stack, AclPacketBoundary::FirstFlushable, continuation);
+            }
+            assert_eq!(channel.try_receive_sdu(stack).unwrap().unwrap().as_ref(), &[0x55, 0x66]);
+        });
+    }
+}
+
+/// Canceling an ambiguous grant is terminal. A controller failure cannot look like pre-grant pool exhaustion.
+#[test]
+fn coc_response_grant_wait_cancellation_and_failure_close() {
+    for cancel in [true, false] {
+        with_credit_channel_config(247, 1, 0, |stack, mut channel| {
+            if cancel {
+                stack.controller.acl_limit.set(Some(0));
+                let mut prepare = pin!(channel.prepare_response(stack));
+                assert!(prepare
+                    .as_mut()
+                    .poll(&mut Context::from_waker(Waker::noop()))
+                    .is_pending());
+            } else {
+                stack.controller.fail_acl.replace(true);
+                assert!(matches!(
+                    block_on(channel.prepare_response(stack)),
+                    Err(BleHostError::Controller(embedded_io::ErrorKind::Other))
+                ));
+            }
+            assert!(matches!(
+                channel.response_ready(stack),
+                Err(BleHostError::BleHost(Error::ChannelClosed))
+            ));
+            assert!(stack.controller.acl.borrow().is_empty());
+        });
+    }
+}
+
+/// A pending submission can already have reached the peer. Revalidate ingress after local acceptance.
+#[test]
+fn coc_response_rechecks_after_grant_submission() {
+    with_credit_channel_config(247, 1, 0, |stack, mut channel| {
+        stack.controller.acl_limit.set(Some(0));
+        {
+            let mut prepare = pin!(channel.prepare_response(stack));
+            let mut cx = Context::from_waker(Waker::noop());
+            assert!(prepare.as_mut().poll(&mut cx).is_pending());
+            response_fragment(stack, AclPacketBoundary::FirstFlushable, &[3, 0, 0x40, 0, 1, 0, 0x55]);
+            stack.controller.acl_limit.set(None);
+            assert!(matches!(
+                prepare.as_mut().poll(&mut cx),
+                Poll::Ready(Err(BleHostError::BleHost(Error::InvalidState)))
+            ));
+        }
+        assert_eq!(channel.try_receive_sdu(stack).unwrap().unwrap().as_ref(), &[0x55]);
+        assert_eq!(stack.controller.acl.borrow().len(), 1);
+    });
+}
+
+/// Canceling a peer-credit wait retains the local grant. Peer credit wakes preparation without spending it.
+#[test]
+fn coc_response_waits_for_peer_credit_without_reserving_it() {
+    with_credit_channel_config(247, 0, 0, |stack, mut channel| {
+        let wakes = std::sync::Arc::new(AclWakeCount::default());
+        let waker = Waker::from(wakes.clone());
+        let mut cx = Context::from_waker(&waker);
+        {
+            let mut prepare = pin!(channel.prepare_response(stack));
+            assert!(prepare.as_mut().poll(&mut cx).is_pending());
+        }
+        assert!(channel.response_ready(stack).unwrap());
+        {
+            let mut prepare = pin!(channel.prepare_response(stack));
+            assert!(prepare.as_mut().poll(&mut cx).is_pending());
+            let before = wakes.0.load(std::sync::atomic::Ordering::SeqCst);
+            response_fragment(
+                stack,
+                AclPacketBoundary::FirstFlushable,
+                &[8, 0, 5, 0, 0x16, 2, 4, 0, 0x41, 0, 1, 0],
+            );
+            assert!(wakes.0.load(std::sync::atomic::Ordering::SeqCst) > before);
+            assert!(matches!(prepare.as_mut().poll(&mut cx), Poll::Ready(Ok(()))));
+        }
+        assert_eq!(stack.controller.acl.borrow().len(), 1);
+        block_on(channel.send_prepared(stack, &[1])).unwrap();
+        assert_eq!(stack.controller.acl.borrow().len(), 2);
+    });
+}
+
+/// Incoming HCI fragments wake a peer-credit waiter and a blocked sender. An attempted
+/// controller write is quarantined on cancellation. A pure credit wait leaves assembly intact.
+#[test]
+fn coc_response_first_fragment_stops_backpressured_request() {
+    for transmitting in [false, true] {
+        with_credit_channel(247, u16::from(transmitting), |stack, mut channel| {
+            let wakes = std::sync::Arc::new(AclWakeCount::default());
+            let waker = Waker::from(wakes.clone());
+            let mut cx = Context::from_waker(&waker);
+            stack.controller.acl_limit.set(Some(0));
+            {
+                let mut work = pin!(async {
+                    if transmitting {
+                        channel.send_prepared(stack, &[1]).await
+                    } else {
+                        channel.prepare_response(stack).await
+                    }
+                });
+                assert!(work.as_mut().poll(&mut cx).is_pending());
+                let before = wakes.0.load(std::sync::atomic::Ordering::SeqCst);
+                response_fragment(stack, AclPacketBoundary::FirstFlushable, &[4, 0, 0x40, 0, 2, 0, 0x55]);
+                assert!(wakes.0.load(std::sync::atomic::Ordering::SeqCst) > before);
+                stack.controller.acl_limit.set(None);
+                assert!(matches!(
+                    work.as_mut().poll(&mut cx),
+                    Poll::Ready(Err(BleHostError::BleHost(Error::InvalidState)))
+                ));
+            }
+            assert!(stack.controller.acl.borrow().is_empty());
+            if transmitting {
+                assert!(matches!(
+                    channel.response_ready(stack),
+                    Err(BleHostError::BleHost(Error::ChannelClosed))
+                ));
+            } else {
+                response_fragment(stack, AclPacketBoundary::Continuing, &[0x66]);
+                assert_eq!(channel.try_receive_sdu(stack).unwrap().unwrap().as_ref(), &[0x55, 0x66]);
+            }
+        });
+    }
+}
+
 /// Initial zero is advertised unchanged; canceling its first blocked credit grant closes and releases reserved storage.
 #[test]
 fn coc_receive_credit_submission_cancellation_is_terminal() {

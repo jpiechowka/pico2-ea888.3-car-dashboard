@@ -785,6 +785,34 @@ _RADIO_LAYOUTS: dict[tuple[bool, int, str], tuple[RadioFrames, tuple[int, ...]]]
         (78, 162),
     ),
 }
+# The revised Trouble call sites were measured only with the split radio owner.
+# Each digest covers the entire ordered table. Filtered builds still require tracing.
+_NGM_OWNER_LAYOUTS: dict[tuple[bool, int, str], tuple[RadioFrames, tuple[int, ...]]] = {
+    (False, 347, "d9c3cfd9662c07f443e651dcfea370ecd19f6b296cf5abb7090177f0532247ba"): (
+        _DEBUG_RADIO,
+        (),
+    ),
+    (True, 353, "e2785536c387f1279ed8ffb8a07fa77760a3fde567cf27fdb90d142ce94ab3e4"): (
+        _DEBUG_RADIO,
+        (),
+    ),
+    (False, 349, "0a556528c2ed21f85fdec3d14d10bf92251e2bf01c99c364768f0dac8380e33f"): (
+        _DEBUG_RADIO,
+        (72, 156),
+    ),
+    (True, 355, "198fe8166e3d682b3531320a0c648c9f58825e86b9e224723dd28243fdda7354"): (
+        _DEBUG_RADIO,
+        (78, 162),
+    ),
+    (False, 262, "d28322ed69296acca0b6d167b2bac1fe82f9e8323915228964345795065a778b"): (
+        _FILTERED_RADIO,
+        (14, 85),
+    ),
+    (True, 269, "580d4cc183b565f1bf42ff1013e459ec5f88de04aff288ca56b0e62560672b62"): (
+        _FILTERED_RADIO,
+        (21, 92),
+    ),
+}
 _RADIO_LOG = re.compile(r'^\{"package":"(?:cyw43|trouble-host)","tag":"defmt_(?:debug|info|warn)",')
 
 
@@ -921,8 +949,25 @@ def _check_frame_reports(
             )
 
 
+@dataclass(frozen=True)
+class _RadioEvidence:
+    """Keep the frame pair and exact split runner/watch inventories tied to one log table."""
+
+    frames: RadioFrames
+    sync: tuple[str, str] | None
+
+    def check_sync(self, measured: tuple[str, str]) -> None:
+        """Reject mixed runner and watch families, including a missing split log identity."""
+        require(self.sync == measured, "unreviewed radio sync identities")
+
+
 def _radio_log_identity(elf: InspectableImage, *, frame_trace: bool) -> RadioFrames:
-    """Bind the matching poll and RX pair to independently emitted one-byte records."""
+    """Return only the poll and RX frames for callers replaying the log table in isolation."""
+    return _radio_log_evidence(elf, frame_trace=frame_trace).frames
+
+
+def _radio_log_evidence(elf: InspectableImage, *, frame_trace: bool) -> _RadioEvidence:
+    """Bind the matching poll, RX and sync identities to independently emitted one-byte records."""
     index, base, length = _report_section(elf)
     require(base == 0, "relocated radio report section")
     slots: dict[int, str] = {}
@@ -956,18 +1001,26 @@ def _radio_log_identity(elf: InspectableImage, *, frame_trace: bool) -> RadioFra
     encoded = "\n".join(f"{slot}:{name}" for slot, name in sorted(slots.items()))
     digest = hashlib.sha256(encoded.encode("ascii")).hexdigest()
     benchmark = _benchmark_linked(elf.functions) is not None
-    result = _RADIO_LAYOUTS.get((benchmark, length, digest))
+    split = _ble_owner(elf.functions) == _BLE_OWNER_TASK
+    key = (benchmark, length, digest)
+    result = _RADIO_LAYOUTS.get(key)
+    runners = _SYNC_RADIO
+    if result is None and split:
+        result = _NGM_OWNER_LAYOUTS.get(key)
+        runners = _NGM_SYNC_RADIO
     if result is None:
         raise AssertionError("unreviewed radio logging identity")
     layout, positions = result
     require(bool(positions) == frame_trace, "frame trace does not match linked radio logs")
     _check_frame_reports(elf, index, benchmark, positions)
-    if _ble_owner(elf.functions) == _BLE_OWNER_TASK:
+    if split:
         if layout == _FILTERED_RADIO and frame_trace:
-            return _OWNER_FILTERED_RADIO
-        require(layout == _DEBUG_RADIO, "unreviewed split radio logging layout")
-        return _OWNER_DEBUG_RADIO
-    return layout
+            frames_pair = _OWNER_FILTERED_RADIO
+        else:
+            require(layout == _DEBUG_RADIO, "unreviewed split radio logging layout")
+            frames_pair = _OWNER_DEBUG_RADIO
+        return _RadioEvidence(frames_pair, (runners[frames_pair], _SYNC_DASHBOARD[frame_trace]))
+    return _RadioEvidence(layout, None)
 
 
 _RADIO_MARKERS = {
@@ -1021,6 +1074,12 @@ _SYNC_CRATE = re.compile(r"Cs[A-Za-z0-9]{1,11}_12embassy_sync")
 _SYNC_RADIO: dict[RadioFrames, str] = {
     _OWNER_DEBUG_RADIO: "647627b99ecdf6f25bd870d9350f36f96d885f7266f624061648b6c4b1d4771a",
     _OWNER_FILTERED_RADIO: "18973872db650c14a2d8356ffffb69cbb960dc48fb6bc0ddd11c9872f987b93c",
+}
+# The revised receive-credit owner changed allocate_l2cap_packet from 200:32
+# to 236:48 (code bytes:frame bytes). No other runner or watch row changed.
+_NGM_SYNC_RADIO: dict[RadioFrames, str] = {
+    _OWNER_DEBUG_RADIO: "43c4cb39f9929369f4736fcc49df263403e492636e37c8417f3c4c67730acd87",
+    _OWNER_FILTERED_RADIO: "e9b8dd37994744e57bae642e2b51f6ea74d018c0f8bda18397cfaee51bffe314",
 }
 _SYNC_DASHBOARD = {
     False: "51ce6acca142a435e9e846f8dd5dd893f4c4a26fb13e720be60573282fe89a1b",
@@ -1116,11 +1175,10 @@ def _check_paired_emitters(
     backend: str,
     owners: str,
     batch: str | None,
-    radio_frames_pair: RadioFrames | None,
-    *,
-    frame_trace: bool = False,
+    radio_evidence: _RadioEvidence | None,
 ) -> None:
     """Bind b/h/t/u copies to the linked publisher, backend and library crates."""
+    radio_frames_pair = radio_evidence.frames if radio_evidence is not None else None
     snapshots = [m for name in functions if (m := _snapshot_owner(name))]
     if len(snapshots) != 1 or snapshots[0]["pico"] is None:
         raise AssertionError(f"unreviewed or missing {backend} formatter snapshot publisher")
@@ -1175,14 +1233,10 @@ def _check_paired_emitters(
         )
         _check_owner_transport(functions, sizes, backend, radio_frames_pair)
         if radio:
-            if radio_frames_pair is None:
+            if radio_evidence is None:
                 raise AssertionError("missing split radio logging evidence")
-            rx = radio_frames_pair[1]
-            require(
-                _sync_families(functions, sizes)
-                == (_SYNC_RADIO[radio_frames_pair], _SYNC_DASHBOARD[frame_trace]),
-                "unreviewed radio sync identities",
-            )
+            rx = radio_evidence.frames[1]
+            radio_evidence.check_sync(_sync_families(functions, sizes))
     elif backend != "local":
         marker = _ble_owner(functions) if radio else _LONGAN_PORT
         if marker is None:
@@ -1632,7 +1686,7 @@ def _december_configuration_frames(
             if split and image is not None and backend != "ble-obd":
                 _owner_reports(image, backend, frame_trace)
             if backend == "ble-obd" and image is not None:
-                radio_evidence = _radio_log_identity(image, frame_trace=frame_trace)
+                radio_evidence = _radio_log_evidence(image, frame_trace=frame_trace)
             if batch is not None:
                 entry, length, _ = functions[batch]
                 require(
@@ -1665,9 +1719,7 @@ def _december_configuration_frames(
     # placement, too. Legacy acquisition builds include a different Join body.
     if context is not None and (paired or (captured_ordinary and measurements_owner)):
         try:
-            _check_paired_emitters(
-                functions, sizes, backend, owners, batch, radio_evidence, frame_trace=frame_trace
-            )
+            _check_paired_emitters(functions, sizes, backend, owners, batch, radio_evidence)
         except AssertionError as issue:
             if placement_error:
                 raise AssertionError(placement_error + " paired=failed") from issue

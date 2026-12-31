@@ -249,6 +249,18 @@ impl IsoTpRx {
     #[inline]
     pub const fn active(&self) -> bool { !matches!(self.phase, Phase::Idle) }
 
+    /// Returns the first boot-relative millisecond at which [`Self::poll_timeout`]
+    /// expires the current initial response, flow control or consecutive frame.
+    /// The frame limit already includes the transaction cap. An idle receiver
+    /// or an inclusive limit of `u64::MAX` has no representable expiry.
+    pub(crate) const fn expires_at_ms(&self) -> Option<u64> {
+        if self.active() {
+            self.frame_deadline_ms.checked_add(1)
+        } else {
+            None
+        }
+    }
+
     /// Discards buffered payload and enters idle; does not transmit cancellation traffic.
     ///
     /// # Examples
@@ -813,6 +825,34 @@ mod tests {
     ) -> Result<RxEventRef<'receiver>, IsoError> {
         let fixture = CanFrame::new(id, bytes).map_err(|_frame| IsoError::Length)?;
         rx.on_frame_ref(&fixture, epoch, now)
+    }
+
+    /// Timer wakes preserve inclusive frame boundaries and never wrap at the clock limit.
+    ///
+    /// # Panics
+    ///
+    /// Fails if the advertised wake and actual expiry disagree or if idle state leaks a deadline.
+    #[test]
+    fn expiry_tracks_frame_progress_without_wrapping() {
+        let mut rx = IsoTpRx::new();
+        assert_eq!(rx.expires_at_ms(), None);
+        assert_eq!(rx.begin(0x7E8, 1, 0, u64::MAX), Ok(()));
+        assert_eq!(rx.expires_at_ms(), None);
+        assert_eq!(
+            observe(&mut rx, 0x7E8, &[0x10, 20, 1, 2, 3, 4, 5, 6], 1, 10),
+            Ok(RxEventRef::FlowControl(CTS))
+        );
+        assert_eq!(rx.expires_at_ms(), Some(1_011));
+        assert_eq!(rx.flow_control_sent(1_010), Ok(()));
+        assert_eq!(rx.expires_at_ms(), Some(2_011));
+        assert_eq!(
+            observe(&mut rx, 0x7E8, &[0x21, 7, 8, 9, 10, 11, 12, 13], 1, 2_010),
+            Ok(RxEventRef::Pending)
+        );
+        assert_eq!(rx.expires_at_ms(), Some(3_011));
+        assert_eq!(rx.poll_timeout(3_010), Ok(()));
+        assert_eq!(rx.poll_timeout(3_011), Err(IsoError::Timeout));
+        assert_eq!(rx.expires_at_ms(), None);
     }
 
     /// Foreign data, overflow and timeout never expose retained completion; restart clears old bytes.

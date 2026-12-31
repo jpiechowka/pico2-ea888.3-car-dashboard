@@ -32,7 +32,7 @@ pub(crate) const VENDOR_DIGESTS: [(&str, &str); 4] = [
     ),
     (
         "trouble-host",
-        "c19594f6465cc6237932ab0a4b80aee8922ba3d78a764c1ab6e7745d885a5a1f",
+        "b66215f0a239fe24a201d6710bd3e3590c1e732b7979ce6c70dcd88ec525a865",
     ),
 ];
 

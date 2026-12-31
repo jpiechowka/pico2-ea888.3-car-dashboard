@@ -113,6 +113,77 @@ fn benchmark_reports() -> Result<(), String> {
     Ok(())
 }
 
+/// Replay `current` symbols in the `prior` slot order. Bind a new entire table to
+/// the split owner and its exact `positions` and telemetry `ids` if `traced`.
+///
+/// `legacy_ids` isolates the owner check with valid prior telemetry. Only
+/// `debug` permits a split build without tracing. Return success for
+/// matched layouts and rejection of substituted single-record identifiers.
+///
+/// # Errors
+/// Return a fixture mismatch, invalid symbol or unexpected gate decision.
+fn current_radio_layout(
+    prior: &Capture,
+    current: &[String],
+    debug: bool,
+    traced: bool,
+    positions: [u32; 2],
+    ids: [&str; 2],
+    legacy_ids: [&str; 2],
+) -> Result<(), String> {
+    let mut image = prior.clone();
+    let mut moved = Vec::new();
+    let slots = image.elf.symbols.get_mut(..current.len()).checked()?;
+    for (index, (symbol, name)) in slots.iter_mut().zip(current).enumerate() {
+        if symbol.name != *name {
+            // Call-site hashes may move. No package, severity, template or crate change.
+            let mut original: serde_json::Value = serde_json::from_str(&symbol.name).checked()?;
+            let next: serde_json::Value = serde_json::from_str(name).checked()?;
+            check_eq!(next.get("package").checked()?, "trouble-host");
+            *original.get_mut("disambiguator").checked()? = next.get("disambiguator").checked()?.clone();
+            check_eq!(original, next);
+            moved.push(index);
+            symbol.name.clone_from(name);
+        }
+    }
+    check_eq!(moved.len(), if debug { 79 } else { 45 });
+    // A legacy task with its own correct telemetry must fail on the table
+    // itself. Using split IDs alone would also fail the independent pair gate.
+    let mut legacy = image.clone();
+    legacy.add("5pico25tasks3ble17___radio_task_task", 512, 2, 8);
+    if traced {
+        trace(&mut legacy, positions, legacy_ids);
+        trace(&mut image, positions, ids);
+    }
+    for rejected in [&legacy, &image] {
+        check!(
+            reports::radio(&rejected.scope()?, traced)
+                .is_err_and(|reason| reason == "unreviewed radio logging identity")
+        );
+    }
+    image.add("5pico25tasks3ble5owner17___radio_task_task", 512, 2, 8);
+    if !debug && !traced {
+        check!(reports::radio(&image.scope()?, false).is_err());
+        return Ok(());
+    }
+    check_eq!(
+        reports::radio(&image.scope()?, traced)?,
+        if debug {
+            Radio::CreditDebug
+        } else {
+            Radio::CreditFiltered
+        }
+    );
+    check!(reports::radio(&image.scope()?, !traced).is_err());
+    for index in moved {
+        let mut mixed = image.clone();
+        let historical = &prior.elf.symbols.get(index).checked()?.name;
+        mixed.elf.symbols.get_mut(index).checked()?.name.clone_from(historical);
+        check!(reports::radio(&mixed.scope()?, traced).is_err());
+    }
+    Ok(())
+}
+
 /// Replay all eight captured `debug` and filtered radio sets, with and without
 /// benchmark and frame telemetry. Check the precise slot IDs for both module families.
 ///
@@ -123,6 +194,7 @@ fn benchmark_reports() -> Result<(), String> {
 #[test]
 fn radio_layouts() -> Result<(), String> {
     let records: BTreeMap<String, Vec<String>> = read("dashboard-radio-december.json")?;
+    let patched: BTreeMap<String, Vec<String>> = read("dashboard-radio-ngm.json")?;
     for (debug, bench, traced, length, info, error) in [
         (true, false, false, 347, 72_u32, 156),
         (true, false, true, 349, 72, 156),
@@ -161,6 +233,9 @@ fn radio_layouts() -> Result<(), String> {
         } else {
             ["10386803724127510863", "10012134528989247119"]
         };
+        let current = patched.get(if debug { "debug" } else { "filtered" }).checked()?;
+        check_eq!(current.len(), names.len());
+        current_radio_layout(&original, current, debug, traced, [info, error], split, ids)?;
         if traced {
             trace(&mut fixture, [info, error], ids);
         }

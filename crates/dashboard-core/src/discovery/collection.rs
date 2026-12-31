@@ -25,6 +25,10 @@ use super::Payload;
 use crate::ble::canyonero::CleanupOutcome;
 use crate::ble::canyonero::collection::{Error, EvidenceKind, ReadStatus, Submission};
 use crate::ble::canyonero::reads::{ReadId, Reply};
+use crate::ble::canyonero::trace::Trace;
+
+/// Counts of actual DID attempts and fully retained replies for live and saved evidence.
+pub mod counts;
 
 /// Maximum retained complete UDS response including its three-byte service/DID prefix.
 pub const RAW_MAX: usize = 67;
@@ -55,7 +59,8 @@ pub struct Summary {
     pub configured: bool,
     /// Matching final CLOSE received; physical cleanup is recorded separately.
     pub completed: bool,
-    /// First terminal protocol failure, without erasing submission uncertainty.
+    /// First terminal failure, without erasing submission uncertainty.
+    /// Transport failures require a frozen v7 trace.
     pub fault: Option<Error>,
     /// Actual final connection-cleanup outcome; Pending while unfinished.
     pub cleanup: CleanupOutcome,
@@ -65,6 +70,8 @@ pub struct Summary {
     pub terminal_kind: Option<EvidenceKind>,
     /// Announced terminal prefix length in bytes, at most 245; not a full wire transcript.
     pub terminal_len: u16,
+    /// Frozen transport diagnostics, absent until published and in all pre-v7 captures.
+    pub trace: Option<Trace>,
 }
 
 /// Borrowed row, independent of standard GATT read records; bytes never become live measurements.
@@ -269,6 +276,11 @@ pub enum Update {
         /// One through 64 untruncated bytes.
         bytes: Payload<64>,
     },
+    /// Freezes diagnostics once after the last evidence bytes. Only End may follow.
+    Trace(
+        /// Entire bounded observation for this operation. It grants no command authority.
+        Trace,
+    ),
     /// Terminal collection/cleanup observation; never grants live measurement validity.
     End {
         /// Boot-relative final observation time.
@@ -682,9 +694,10 @@ impl Evidence {
             && self.row(ReadId::ActiveSession).raw == [0x62, 0xF1, 0x86, 1]
     }
 
-    /// Applies ordered bounded `update`; false rejects before mutation and never emits traffic.
+    /// Applies ordered bounded `update` without emitting traffic. A lossless trace freezes all
+    /// observations except the final End. Legacy producers may finish without a trace.
     /// Returns true only after accepting the observation; false leaves evidence unchanged.
-    // Permit scalar reducer state to share the caller's bounded scratch frame.
+    // Keep the live row candidate in the caller's existing scratch frame.
     /// # Examples
     ///
     /// ```
@@ -708,64 +721,24 @@ impl Evidence {
         &mut self,
         update: Update,
     ) -> bool {
+        self.apply_ref(&update)
+    }
+
+    /// Validate one borrowed cross-core `update`. Returns false without changing the resident
+    /// prefix or timestamps. Borrowing avoids copying the largest event on the render stack.
+    #[inline]
+    pub(super) fn apply_ref(
+        &mut self,
+        update: &Update,
+    ) -> bool {
         if self.summary.ended_at_ms.is_some() {
             return false;
         }
+        if self.summary.trace.is_some() && !update.is_end() {
+            return false;
+        }
         let previous = self.summary.updated_at_ms;
-        let at = match update {
-            Update::Start { at_ms: _ } => return false,
-            Update::TerminalHeader { kind, length } => {
-                if self.summary.terminal_kind.is_some()
-                    || length > 245
-                    || (kind == EvidenceKind::DiagnosticPayload && length > 67)
-                {
-                    return false;
-                }
-                self.summary.terminal_kind = Some(kind);
-                self.summary.terminal_len = length;
-                return true;
-            }
-            Update::TerminalChunk { offset, bytes } => {
-                let Some(end) = offset.checked_add(u16::from(bytes.len)) else {
-                    return false;
-                };
-                if self.summary.terminal_kind.is_none()
-                    || offset != self.terminal_len
-                    || bytes.len == 0
-                    || bytes.len > 64
-                    || bytes.truncated
-                    || end > self.summary.terminal_len
-                {
-                    return false;
-                }
-                let Some(range) = self.terminal.get_mut(usize::from(offset)..usize::from(end)) else {
-                    return false;
-                };
-                range.copy_from_slice(bytes.as_slice());
-                self.terminal_len = end;
-                return true;
-            }
-            Update::Voltage { millivolts, at_ms } => {
-                if at_ms < previous || self.summary.adapter_mv.is_some() || self.summary.handle.is_some() {
-                    return false;
-                }
-                self.summary.adapter_mv = Some(millivolts);
-                at_ms
-            }
-            Update::Opened { handle, at_ms } => {
-                if at_ms < previous || self.summary.adapter_mv.is_none() || self.summary.handle.is_some() {
-                    return false;
-                }
-                self.summary.handle = Some(handle);
-                at_ms
-            }
-            Update::Configured { at_ms } => {
-                if at_ms < previous || self.summary.handle.is_none() || self.summary.configured {
-                    return false;
-                }
-                self.summary.configured = true;
-                at_ms
-            }
+        let id = match *update {
             Update::End {
                 at_ms,
                 completed,
@@ -790,20 +763,96 @@ impl Evidence {
                 self.summary.fault = fault;
                 self.summary.cleanup = cleanup;
                 self.summary.last_submission = last_submission;
-                at_ms
+                self.summary.updated_at_ms = at_ms;
+                return true;
             }
-            Update::Attempt { id, at_ms } => return self.publish(id, at_ms, None, false),
-            Update::Submitted { id, at_ms } => return self.publish(id, at_ms, None, true),
-            Update::RowHeader {
+            Update::Start { at_ms: _ } => return false,
+            Update::Trace(trace) => {
+                if !trace.valid() {
+                    return false;
+                }
+                self.summary.trace = Some(trace);
+                return true;
+            }
+            Update::TerminalHeader { kind, length } => {
+                if self.summary.terminal_kind.is_some()
+                    || length > 245
+                    || (kind == EvidenceKind::DiagnosticPayload && length > 67)
+                {
+                    return false;
+                }
+                self.summary.terminal_kind = Some(kind);
+                self.summary.terminal_len = length;
+                return true;
+            }
+            Update::TerminalChunk { offset, bytes } => return self.append_terminal(offset, &bytes),
+            Update::Voltage { millivolts, at_ms } => {
+                if at_ms < previous || self.summary.adapter_mv.is_some() || self.summary.handle.is_some() {
+                    return false;
+                }
+                self.summary.adapter_mv = Some(millivolts);
+                self.summary.updated_at_ms = at_ms;
+                return true;
+            }
+            Update::Opened { handle, at_ms } => {
+                if at_ms < previous || self.summary.adapter_mv.is_none() || self.summary.handle.is_some() {
+                    return false;
+                }
+                self.summary.handle = Some(handle);
+                self.summary.updated_at_ms = at_ms;
+                return true;
+            }
+            Update::Configured { at_ms } => {
+                if at_ms < previous || self.summary.handle.is_none() || self.summary.configured {
+                    return false;
+                }
+                self.summary.configured = true;
+                self.summary.updated_at_ms = at_ms;
+                return true;
+            }
+            Update::Attempt { id, at_ms: _ }
+            | Update::Submitted { id, at_ms: _ }
+            | Update::RowHeader {
                 id,
-                at_ms,
-                status,
-                length,
-                pending,
-            } => return self.publish(id, at_ms, Some((status, length, pending)), true),
-            Update::Chunk { id, offset, bytes } => return self.append(id, offset, &bytes),
+                at_ms: _,
+                status: _,
+                length: _,
+                pending: _,
+            }
+            | Update::Chunk {
+                id,
+                offset: _,
+                bytes: _,
+            } => id,
         };
-        self.summary.updated_at_ms = at;
+        self.update_row(id, update)
+    }
+
+    /// Appends contiguous terminal `bytes` at byte `offset` in the announced prefix.
+    /// Returns true after copying 1–64 bytes or false without changing the prior prefix.
+    #[inline]
+    fn append_terminal(
+        &mut self,
+        offset: u16,
+        bytes: &Payload<64>,
+    ) -> bool {
+        let Some(end) = offset.checked_add(u16::from(bytes.len)) else {
+            return false;
+        };
+        if self.summary.terminal_kind.is_none()
+            || offset != self.terminal_len
+            || bytes.len == 0
+            || bytes.len > 64
+            || bytes.truncated
+            || end > self.summary.terminal_len
+        {
+            return false;
+        }
+        let Some(range) = self.terminal.get_mut(usize::from(offset)..usize::from(end)) else {
+            return false;
+        };
+        range.copy_from_slice(bytes.as_slice());
+        self.terminal_len = end;
         true
     }
 
@@ -821,92 +870,32 @@ impl Evidence {
         if !self.summary.configured {
             return false;
         }
+        // Borrow metadata directly instead of materializing two complete RowRef
+        // timestamp snapshots for every fragment.
         if let Some(previous) = index.checked_sub(1)
-            && (self.row(ReadId::ActiveSession).raw != [0x62, 0xF1, 0x86, 1]
-                || ReadId::ALL
+            && (self
+                .rows
+                .first()
+                .is_none_or(|row| row.raw_len != 4 || !row.raw.starts_with(&[0x62, 0xF1, 0x86, 1]))
+                || self
+                    .rows
                     .get(previous)
-                    .is_none_or(|&prior| !self.row(prior).complete()))
+                    .is_none_or(|prior| prior.status.is_none() || prior.declared_len != prior.raw_len))
         {
             return false;
         }
         !self.rows.iter().skip(index.strict_add(1)).any(|entry| entry.flags != 0)
     }
 
-    /// Publishes an attempt or local submission (`submitted`) for `id` at boot time `at_ms`.
-    /// An optional reply `header` follows submission and contains status, length and pending count.
-    /// Returns false without mutation on ordering, bounds or timestamp errors.
-    ///
-    /// A second submission leaves a partially retained row unchanged. See
-    /// [`invalid_row_metadata_keeps_the_complete_resident_row`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/collection.rs).
+    /// Stage a single manifest row for `id` and commit its boot timestamp only if `change`
+    /// preserves chronology, contiguous prefixes and the final reply classification.
+    /// Return true only after committing one validated row. Failure leaves even the
+    /// unused tail unchanged. Stage only one row on the render stack.
     #[inline]
-    fn publish(
+    fn update_row(
         &mut self,
         id: ReadId,
-        at_ms: u64,
-        header: Option<(ReadStatus, u8, u8)>,
-        submitted: bool,
-    ) -> bool {
-        if at_ms < self.summary.updated_at_ms || !self.current(id) {
-            return false;
-        }
-        let Some(row) = self.rows.get_mut(id.index()) else {
-            return false;
-        };
-        let mut view = row.view(id);
-        if let Some((status, length, pending)) = header {
-            if row.flags != 3 || row.status.is_some() || !(1..=67).contains(&length) || pending > 3 {
-                return false;
-            }
-            view.status = Some(status);
-            view.time_flags = 7;
-            view.times[2] = at_ms;
-            view.declared_len = length;
-            view.pending = pending;
-        } else if submitted {
-            if row.flags != 1 || row.status.is_some() {
-                return false;
-            }
-            view.time_flags = 3;
-            view.times[1] = at_ms;
-        } else {
-            if row.flags != 0 {
-                return false;
-            }
-            view.time_flags = 1 | (u8::from(view.status.is_some()) << 2_u32);
-            view.times[0] = at_ms;
-        }
-        if !view.valid_at(&self.summary, at_ms) {
-            return false;
-        }
-        let RowRef {
-            times,
-            time_flags,
-            status,
-            pending,
-            declared_len,
-            id: _,
-            raw: _,
-        } = view;
-        row.times = times;
-        row.flags = time_flags & 3;
-        row.status = status;
-        row.pending = pending;
-        row.declared_len = declared_len;
-        self.summary.updated_at_ms = at_ms;
-        true
-    }
-
-    /// Appends contiguous `bytes` to the response for `id` at byte `offset`.
-    /// Returns false without publishing any bytes if bounds or classification fail.
-    ///
-    /// A wrong DID suffix cannot replace the two-byte prefix. See
-    /// [`invalid_completing_chunk_keeps_full_prior_row_and_summary`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/collection.rs).
-    #[inline]
-    fn append(
-        &mut self,
-        id: ReadId,
-        offset: u8,
-        bytes: &Payload<64>,
+        change: &Update,
     ) -> bool {
         if !self.current(id) {
             return false;
@@ -914,43 +903,101 @@ impl Evidence {
         let Some(row) = self.rows.get_mut(id.index()) else {
             return false;
         };
-        let Some(end) = offset.checked_add(bytes.len) else {
-            return false;
+        let mut candidate = *row;
+        let at_ms = match *change {
+            Update::Attempt { id: _, at_ms } => {
+                if row.flags != 0 {
+                    return false;
+                }
+                candidate.flags = 1;
+                candidate.times[0] = at_ms;
+                at_ms
+            }
+            Update::Submitted { id: _, at_ms } => {
+                if row.flags != 1 || row.status.is_some() {
+                    return false;
+                }
+                candidate.flags = 3;
+                candidate.times[1] = at_ms;
+                at_ms
+            }
+            Update::RowHeader {
+                id: _,
+                at_ms,
+                status,
+                length,
+                pending,
+            } => {
+                if row.flags != 3 || row.status.is_some() {
+                    return false;
+                }
+                candidate.status = Some(status);
+                candidate.times[2] = at_ms;
+                candidate.declared_len = length;
+                candidate.pending = pending;
+                at_ms
+            }
+            Update::Chunk { id: _, offset, bytes } => {
+                let Some(end) = offset.checked_add(bytes.len) else {
+                    return false;
+                };
+                if row.status.is_none()
+                    || offset != row.raw_len
+                    || bytes.len == 0
+                    || bytes.len > 64
+                    || bytes.truncated
+                    || end > row.declared_len
+                {
+                    return false;
+                }
+                let Some(target) = candidate.raw.get_mut(usize::from(offset)..usize::from(end)) else {
+                    return false;
+                };
+                target.copy_from_slice(bytes.as_slice());
+                candidate.raw_len = end;
+                self.summary.updated_at_ms
+            }
+            Update::Start { at_ms: _ }
+            | Update::Trace(_)
+            | Update::Voltage {
+                at_ms: _,
+                millivolts: _,
+            }
+            | Update::Opened { at_ms: _, handle: _ }
+            | Update::Configured { at_ms: _ }
+            | Update::TerminalHeader { kind: _, length: _ }
+            | Update::TerminalChunk { offset: _, bytes: _ }
+            | Update::End {
+                at_ms: _,
+                completed: _,
+                fault: _,
+                cleanup: _,
+                last_submission: _,
+            } => return false,
         };
-        if row.status.is_none()
-            || offset != row.raw_len
-            || bytes.len == 0
-            || bytes.len > 64
-            || bytes.truncated
-            || end > row.declared_len
-        {
+        if at_ms < self.summary.updated_at_ms || !candidate.view(id).valid_at(&self.summary, at_ms) {
             return false;
         }
-        // Validate the assembled prefix before publishing any part of the fragment.
-        let mut raw = [0; RAW_MAX];
-        let mut view = row.view(id);
-        let range = usize::from(offset)..usize::from(end);
-        let Some(prefix) = raw.get_mut(..usize::from(offset)) else {
-            return false;
-        };
-        prefix.copy_from_slice(view.raw);
-        let Some(fragment) = raw.get_mut(range.clone()) else {
-            return false;
-        };
-        fragment.copy_from_slice(bytes.as_slice());
-        let Some(candidate) = raw.get(..usize::from(end)) else {
-            return false;
-        };
-        view.raw = candidate;
-        if !view.valid(&self.summary) {
-            return false;
-        }
-        let Some(target) = row.raw.get_mut(range) else {
-            return false;
-        };
-        target.copy_from_slice(bytes.as_slice());
-        row.raw_len = end;
+        *row = candidate;
+        self.summary.updated_at_ms = at_ms;
         true
+    }
+}
+
+impl Update {
+    /// Return true for the sole record allowed after a frozen transport trace.
+    #[inline]
+    const fn is_end(&self) -> bool {
+        matches!(
+            *self,
+            Self::End {
+                at_ms: _,
+                completed: _,
+                fault: _,
+                cleanup: _,
+                last_submission: _
+            }
+        )
     }
 }
 
@@ -986,6 +1033,7 @@ impl Summary {
             last_submission: None,
             terminal_kind: None,
             terminal_len: 0,
+            trace: None,
         }
     }
 
@@ -1041,6 +1089,7 @@ impl Summary {
                     || end.fault.is_some()
                     || end.last_submission.is_some()))
             || (ended_at_ms.is_some() && end.cleanup == CleanupOutcome::Pending)
+            || (end.fault == Some(Error::Transport) && self.trace.is_none())
             || (end.completed && !self.configured)
             || self.terminal_len > 245
             || (self.terminal_kind.is_none() && self.terminal_len != 0)
@@ -1449,6 +1498,56 @@ mod tests {
             check_eq!((view.pending, view.declared_len), (0, 0));
             check!(view.raw.is_empty() && !view.complete());
         }
+        Ok(())
+    }
+
+    /// Return success when a transport failure requires its frozen trace and only End may follow it.
+    ///
+    /// # Errors
+    /// Reports lost observations, out-of-order acceptance or an untraced transport fault.
+    #[test]
+    fn trace_freezes_observations_until_end() -> Result<(), Message> {
+        let mut evidence = Evidence::new(1);
+        let end = Update::End {
+            at_ms: 10,
+            completed: false,
+            fault: Some(Error::Transport),
+            cleanup: CleanupOutcome::Clean,
+            last_submission: None,
+        };
+        check!(!evidence.apply(end));
+        let trace = Trace::new();
+        for invalid in [
+            Trace {
+                ready_ms: Some(u16::MAX),
+                ..trace
+            },
+            Trace {
+                sent_ms: Some(1),
+                ..trace
+            },
+        ] {
+            check!(!evidence.apply(Update::Trace(invalid)));
+            check!(evidence.summary().trace.is_none());
+        }
+        check!(evidence.apply(Update::Trace(trace)));
+        let before = evidence.summary;
+        check!(!evidence.apply(Update::Trace(trace)));
+        check!(!evidence.apply(Update::Voltage {
+            millivolts: 0,
+            at_ms: 4
+        }));
+        check!(!evidence.apply(Update::TerminalHeader {
+            kind: EvidenceKind::Envelope,
+            length: 1
+        }));
+        check_eq!(before, evidence.summary);
+        check!(evidence.apply(end));
+        check!(!evidence.apply(Update::Trace(trace)));
+        check_eq!(evidence.summary().trace, Some(trace));
+        check_eq!(evidence.summary().fault, Some(Error::Transport));
+        check_eq!(evidence.summary().ended_at_ms, Some(10));
+        check!(!evidence.successful());
         Ok(())
     }
 

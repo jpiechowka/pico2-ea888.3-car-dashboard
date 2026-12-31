@@ -52,7 +52,7 @@ use super::{
 use crate::ble::canyonero::validate_frame;
 use crate::health::restarts::{BootEvidence, ResetRecord, ResetStage};
 
-/// Borrowed capture-v6 collection rows and compact summary, separate from GATT counts.
+/// Borrowed v6/v7 collection rows and compact summary, separate from GATT counts.
 mod collection_codec;
 /// Stable bounded identity metadata extension; legacy schemas omit it.
 mod identity_codec;
@@ -134,7 +134,7 @@ pub enum CaptureError {
     Truncated,
     /// Capture discriminator does not match the supported format family.
     Magic,
-    /// Capture schema is outside supported versions 1..=6.
+    /// Capture schema is outside supported versions 1..=7.
     Version,
     /// Header or body CRC disagrees with the input bytes.
     Integrity,
@@ -536,11 +536,11 @@ pub enum Record<'capture> {
 /// ```
 #[derive(Clone, Copy, Debug)]
 pub struct CaptureMetadata {
-    /// Small v6 collection context; raw rows are borrowed separately, absent in v1-v5.
+    /// Small v6/v7 collection context with optional v7 trace. Rows are borrowed separately.
     pub collection: Option<collection::Summary>,
     /// Collection row count, exactly28 when present, otherwise zero; excludes GATT counts.
     pub collection_row_count: u8,
-    /// Actual admitted payload schema version in 1..=6, independent of journal/USB versions.
+    /// Actual admitted payload schema version in 1..=7, independent of journal/USB versions.
     pub schema_version: u16,
     /// Producer image selected identity mode; absent in legacy v1-v4, never inferred.
     pub identity_mode: Option<bool>,
@@ -920,7 +920,7 @@ impl Decoder {
     }
 
     /// Returns an admitted view borrowing `self` and immutable `bytes` after envelope,
-    /// CRC, field, count, metadata and record-relationship checks. Supports schema 1..=6;
+    /// CRC, field, count, metadata and record-relationship checks. Supports schema 1..=7;
     /// legacy absent fields are cleared on every reuse. Errors leave unpublished partial
     /// metadata in `self`, so no previous view survives this mutable call.
     ///
@@ -948,7 +948,7 @@ impl Decoder {
 
     /// Encodes selected-peer `probe` with producer `build` at boot-relative `captured_at_ms`
     /// milliseconds into `output`, then validates by decoding with `self`'s reusable storage.
-    /// Returns the admitted v5/v6 byte count, at most 8192; output tail is unchanged.
+    /// Returns the admitted v5/v6/v7 byte count, at most 8192. The output tail is unchanged.
     /// Errors leave a partial or fully encoded but untrusted prefix. Performs no allocation,
     /// radio or storage I/O and never turns incomplete evidence into complete evidence.
     ///
@@ -1311,6 +1311,8 @@ impl<'capture> Iterator for Records<'capture> {
 
 /// Capture-family discriminator shared by supported schema versions.
 const MAGIC: &[u8; 8] = b"BLECAP01";
+/// Payload version that requires a frozen 16-byte trace after the collection summary.
+const TRACE_SCHEMA: u16 = 7;
 /// Fixed envelope bytes preceding variable metadata and records.
 const HEADER: usize = 24;
 /// Prefix size needed to identify the format and validate its current envelope.
@@ -2193,7 +2195,7 @@ fn write_observations(
 }
 /// Decodes schema `version` metadata from `reader` into unpublished reusable `metadata`, returning unit.
 ///
-/// Caller first bounds version to 1..=6. Validates primitive codes, RSSI, UUID-independent
+/// Caller first bounds version to 1..=7. Validates primitive codes, RSSI, UUID-independent
 /// lengths, ATT MTU 23..=517, positive build clocks and radio clock at most 50 MHz/CPU half.
 /// Explicitly clears fields absent in legacy schemas. Errors leave partial `metadata` and reader
 /// progress; complete temporal/relationship validation occurs before any view is returned.
@@ -2407,7 +2409,8 @@ fn read_extensions(
         identity_codec::read(reader, &mut metadata.identity)?;
     }
     if version >= 6 {
-        metadata.collection_row_count = collection_codec::read_summary(reader, &mut metadata.collection)?;
+        metadata.collection_row_count =
+            collection_codec::read_summary(reader, &mut metadata.collection, version == TRACE_SCHEMA)?;
     }
     Ok(())
 }
@@ -2505,10 +2508,17 @@ fn read_record<'capture>(reader: &mut Reader<'capture>) -> Result<Record<'captur
     Ok(record)
 }
 
+/// Returns the collection payload version required by `summary`. Legacy evidence
+/// keeps its v6 layout without fabricating any diagnostic observations.
+const fn collection_version(summary: &collection::Summary) -> u16 {
+    if summary.trace.is_some() { TRACE_SCHEMA } else { 6 }
+}
+
 /// Serializes a capture without allocation or a complete-model clone.
 ///
 /// Writes `probe`, producer `build` and boot-relative `captured_at_ms` into `output`,
-/// returning v5 (ordinary/identity) or v6 (collection) byte count with CRCs and grouped records.
+/// returning the v5 (ordinary/identity), v6 (collection) or v7 (collection with trace)
+/// byte count with CRCs and grouped records.
 ///
 /// Returns bounds/field errors with possible partial writes. The caller must run full decode
 /// before accepting this prefix; raw encoding alone does not establish metadata consistency.
@@ -2549,7 +2559,10 @@ fn encode_bytes(
     .into_iter()
     .try_fold(0_usize, usize::checked_add)
     .ok_or(CaptureError::TooLarge)?;
-    let version = if inspection.collection.is_some() { 6 } else { 5 };
+    let version = inspection
+        .collection
+        .as_ref()
+        .map_or(5, |evidence| collection_version(evidence.summary()));
     let (header, body) = writer
         .bytes
         .get_mut(..total)
@@ -2702,6 +2715,7 @@ pub fn encoded_size(
 }
 
 /// Returns whether frozen GATT/INFO plus maximal collection and final metadata fit 8192 bytes.
+/// The 3276-byte collection allowance includes all 16 bytes of the v7 trace.
 ///
 /// Requires explicit Collect, full GATT stages, complete submitted INFO and a selected peer.
 /// Caller must freeze GATT/vendor/raw INFO after admission and reserve before the voltage command.
@@ -3238,7 +3252,7 @@ fn metadata_valid(metadata: &CaptureMetadata) -> Result<(), CaptureError> {
     };
     if metadata.revision == 0
         || metadata.collection.as_ref().is_some_and(|summary| {
-            metadata.schema_version != 6
+            metadata.schema_version != collection_version(summary)
                 || metadata.identity_mode != Some(true)
                 || !metadata.gatt_requested
                 || metadata.started_at_ms.is_none_or(|start| summary.started_at_ms < start)
@@ -3349,7 +3363,7 @@ pub fn check_header(
     if reader.take(8)? != MAGIC {
         return Err(CaptureError::Magic);
     }
-    if !matches!(reader.u16()?, 1..=6) {
+    if !matches!(reader.u16()?, 1..=TRACE_SCHEMA) {
         return Err(CaptureError::Version);
     }
     let total = usize::from(reader.u16()?);
@@ -3489,7 +3503,7 @@ pub fn decode(bytes: &[u8]) -> Result<DecodedCapture<'_>, CaptureError> {
 }
 /// Convenience encoder; firmware should reuse `Decoder::encode`.
 ///
-/// Returns admitted v5/v6 prefix length written to `output` from selected-peer `probe`,
+/// Returns admitted v5/v6/v7 prefix length written to `output` from selected-peer `probe`,
 /// producer `build` and boot-relative `captured_at_ms` milliseconds. Uses temporary decoder
 /// storage to revalidate all encoded state; errors leave output untrusted. No I/O occurs.
 ///

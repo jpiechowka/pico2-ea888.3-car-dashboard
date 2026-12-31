@@ -4,6 +4,10 @@ This page covers dashboard logs and firmware tracing. For Studio, see
 [browser events and native job logs](../configurator/studio.md#find-the-right-log)
 and the [Windows server console](../configurator/setup-tools.md#studio-console).
 
+The [NGM driver review](../validation/ngm-open-2026-12-30.md#linked-images-and-shared-driver-checks)
+records the changed Trouble call-site IDs and their exact paired radio task
+inventories. Keep the legacy and current frame layouts separate when checking ELFs.
+
 The production `logging` module is shared with the host crate. Accepted history
 records receive checked, increasing u64 sequences. A scroll anchor identifies an
 entry, so new records do not move a historical window until its entries are

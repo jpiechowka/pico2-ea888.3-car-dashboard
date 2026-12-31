@@ -5,14 +5,14 @@ collection to the Pico 2 W/PIM715/5880 probe platform. Ordinary **Inspect remain
 adapter-only**. Collection retains raw results for offline analysis; it does not
 feed dashboard widgets, warnings or live measurements.
 
-**Status, 2026-11-03:** offline implementation, paired review, native/ARM checks,
-Python typing, documentation and source-bound stock/280-70 ELF/UF2 admission pass.
-The [validation record](../validation/ngm-collector-2026-11-03.md) identifies the
-checked artifacts, resource margins and remaining physical work. No collector
-connection, CAN observation, exact-ECU qualification or physical stack/power-loss
-test is claimed. The earlier
-[INFO-only audit](../validation/ngm-identity-audit-2026-11-01.md) remains historical
-evidence for that narrower image, not admission of this extension.
+**Status, 2026-12-30.** The [garage captures and OPEN review](../validation/ngm-open-2026-12-30.md)
+showed successful INFO in two Inspect operations and one confirmed collection.
+The adapter reported 13,712 mV before the collector timed out waiting for OPEN.
+No handle was recorded and no ECU reads were attempted. The revised ordering,
+deadlines and diagnostics still require a separately authorized physical test.
+The [November validation](../validation/ngm-collector-2026-11-03.md) and
+[INFO-only audit](../validation/ngm-identity-audit-2026-11-01.md) document earlier
+artifacts. They do not admit a new image or establish exact ECU support.
 
 ## Three separate policies
 
@@ -26,7 +26,10 @@ The collector requires Cargo feature `ngm-collector`, which includes
 `ngm-identity`; each binary still fixes its own tool kind and inspector alias.
 Feature unification cannot turn the standard or INFO binary into a collector.
 Radio dispatch and the collector path independently check the linked kind and
-explicit selected peer. Boot scans only. USB, stored captures, names and saved
+explicit selected peer. The UI also gates the collection gesture, storage
+reservation and live evidence by linked image. Only the current Collect action
+can receive collection rows. Reading a saved slot bypasses no live checks.
+Boot scans only. USB, stored captures, names and saved
 handles cannot authorize a collection. No utility pairs or bonds.
 
 The collector is not a general adapter-information console. It adds the verified
@@ -101,10 +104,15 @@ uses normal 11-bit physical addressing: request `7E0`, response `7E8`, mask `7FF
 zero extensions. Incoming `B2` requires the same handle, full numeric CAN ID
 `000007E8`, zero extension and classical CAN payload bounds. Compressed `B3`,
 coalesced envelopes/suffixes, unsolicited setup ACKs and unmatched replies fail
-closed. Fragmented envelopes are retained within 245 bytes. Already queued
-complete SDUs are checked before a subsequent request/CTS permit. This queue
-check cannot observe incomplete assembly, lower-layer buffering or the instant
-of physical arrival, and is not a guarantee that no other traffic exists.
+closed. Fragmented envelopes are retained within 245 bytes. The collector
+checks for queued complete SDUs before issuing the next request or CTS permit.
+On the existing INFO channel, it then prepares one receive credit backed by
+a packet and waits for peer credit to transmit. An unused backed credit is
+kept without adding another. Queued or partially assembled input for that
+channel blocks preparation. The collector checks again after waiting and the
+sender checks the receive window on every poll. These checks cover host HCI
+and L2CAP reassembly. They cannot see bytes still in the radio or prove
+physical arrival order.
 
 There is no SEND acknowledgment accepted as a substitute for an ECU response.
 Local SDU completion proves only local submission. ISO-TP CTS is transmitted only
@@ -130,7 +138,7 @@ In particular, it does not request:
   identifier-range searches, alternate protocols or background polling.
 - Adapter ISO-TP mode `01`, automatic-FC raw mode `05`, periodic start/stop,
   abort-transfer `39`, firmware update `40`–`42`, reset `43`, RPC `50`, binary-file
-  retrieval `51`, compressed sending, alternate SPSMs or retries.
+  retrieval `51`, compressed sending, alternate SPSMs or command retries.
 
 Tester-present is a diagnostic keepalive service and is prohibited. ISO-TP CTS
 is a separately correlated transport response and is intentionally allowed.
@@ -215,13 +223,23 @@ The unchanged prelude uses connect 8 s, discovery 30 s, vendor/parameter phase
 explicit collector gives the post-INFO owner a 90 s ceiling including admission,
 collection and cleanup. Final INFO publication must still finish strictly before
 the original INFO reply deadline; it cannot consume the longer collector allowance.
-Admission has a 2 s deadline. Collection has an immutable
-80 s total deadline and 2 s per command/read, including local submission. CTS
-and NRC78 do not renew that deadline; ISO-TP inter-frame/CTS completion is capped
-at 1 s and by the read deadline. Actual teardown shortens the remaining allowance
-to at most 5 s; failure before valid INFO retains the original short cleanup policy.
-Reliable terminal evidence publication can then wait for queue capacity; these
-wire/cleanup deadlines are not a promise that the UI reaches Paused within 90 s.
+Admission has a 2 s deadline. The collector starts its immutable **80 s total
+budget** after admission. The earliest applicable deadline wins.
+
+| Phase | Limit |
+| --- | --- |
+| Post-INFO command preparation and local submission | Strictly before 2,000 ms from the command permit, including any allocation waits. CTS keeps the original read limits. |
+| Raw CAN OPEN | Accept the full matching handle reply strictly before 5,000 ms from the **same permit**. Submission does not restart this clock. |
+| Voltage, arbitration, each read and CLOSE | Strictly before 2,000 ms from the respective permit, including submission. NRC78 and CTS cannot extend the read. |
+| ISO-TP CTS completion and consecutive frames | The 1,000 ms frame limit is inclusive. Wake at 1,001 ms after the relevant progress if the original exclusive read deadline has not expired sooner. |
+| BLE cleanup | At most 5 s of remaining time. Before valid INFO the original short cleanup policy applies. Reliable publication may still wait for queue space afterward. |
+
+Only a failed **local receive-packet allocation before a credit grant** can
+retry. After the initial attempt, wait 10 ms before the second and 30 ms before
+the third. All attempts use the same permit and deadline. Check cancellation,
+ownership and unexpected input again before sending. Exhaustion stops with
+`Capacity`. No command, ambiguous grant or connection is repeated automatically.
+The 90 s ceiling covers operations and cleanup, not final UI publication.
 
 Partial send is recorded as attempted with unknown effects until full local
 completion is observed. It cannot authorize retry, a guessed CLOSE or another
@@ -230,11 +248,15 @@ The latest envelope/payload prefix is not a full wire transcript. Watchdog/reset
 or unconfirmed cleanup can lose unsaved RAM evidence; software cannot guarantee
 a save after every failure.
 
-[Capture v6](ble-probe-captures.md#collection-evidence-v6) keeps exactly 28 rows,
+[Collection evidence](ble-probe-captures.md#collection-evidence-v6) keeps exactly 28 rows,
 including unattempted entries, plus an optional terminal prefix up to 245 bytes.
 Each row retains up to 67 raw UDS bytes and attempt/submission/result times. The
-four GATT record counts remain separate. Metadata contains only a small summary;
-raw rows are borrowed during decode/export.
+four GATT record counts remain separate. The first page in live and saved
+details shows the last command and fault, attempted DIDs, fully retained replies,
+positive results and adapter supply. With a [v7 trace](ble-probe-captures.md#collection-transport-trace-v7)
+it adds the last stage, OPEN offsets, SDU count, prepared commands and local
+allocation retries. A dash pair means unavailable. Zero is a real observation.
+Raw rows are borrowed during decode/export.
 The pending NRC count is published with the completed reply's row header. A
 timeout or incomplete exchange may retain zero despite earlier pending replies;
 this field does not preserve intermediate pending history.
@@ -249,7 +271,7 @@ only when activated and hides inactive capacity. These ownership choices avoid
 whole-evidence moves in the source, but do not themselves establish linked stack
 or RAM admission. Current image/resource gates remain required.
 
-Before collection Voltage, the same production serializers reserve 3,260 bytes
+Before collection Voltage, the same production serializers reserve 3,276 bytes
 for maximal collection summary/rows/terminal data plus 512 bytes for later
 metadata growth. The bounded remaining growth is conservatively at most 430
 bytes; frozen GATT/vendor/raw INFO bytes cannot expand afterward. Admission
@@ -278,7 +300,8 @@ unique 1–64 character ASCII attempt name, stock default, explicit Expert for
 `280-70`, no automatic device opening or flashing. Artifacts are
 `firmware/target/ble-probe-captures/<name>/ngm-collector.elf` and `.uf2` with the
 source/build/check receipts. Utility manifest schema 2 binds tool `ngm-collector`
-to linked discriminator 2; this is separate from capture payload v6. Preserve
+to linked discriminator 2. Capture payload versions are separate. Inspect uses
+v5, untraced collection uses v6 and traced collection uses v7. Preserve
 Cortex-M33 target, two fixed framebuffers, stack reserves and every image gate.
 A prior INFO image receipt cannot admit this new image.
 
@@ -299,9 +322,10 @@ For a later separately authorized visit:
    before navigating away or retrying. Use hold X for slots and explicit overwrite
    confirmation when needed. A healthy full slot can be replaced without Reset.
 5. Reopen the saved slot, then export using the [read-only PC workflow](ble-probe-captures.md#recover-captures-on-a-pc).
-   Keep `.blecap`, JSON, text and notes together. Inspect raw widths/results offline
-   before proposing any decoder change. A repeat requires a concrete evidence
-   question and another explicit confirmation; there is no automatic retry.
+   Keep `.blecap`, JSON, text and notes together. Compare the
+   [OPEN observations](../validation/ngm-open-2026-12-30.md#interpret-the-next-capture)
+   before considering another run. A repeat requires a concrete evidence
+   question and another explicit confirmation. No application request is replayed.
 
 USB power removal does not power off an OBD-powered dongle. No one-visit guarantee,
 physical adapter compatibility or exact ECU support follows from these preparations.

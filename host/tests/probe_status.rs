@@ -152,13 +152,69 @@ mod tests {
         ] {
             queue.try_send(Event::State { revision, phase, error }).checked()?;
         }
-        status.drain(&mut model, &queue);
+        status.drain::<false, false, _>(&mut model, &queue);
         check!(queue.is_empty());
         check_eq!(model.state().phase, RadioPhase::Scanning);
         check_eq!(status.fault_latch(), FaultLatch::EMPTY);
         check_eq!(levels(&status, &model), [true, true, false]);
         Ok(())
     }
+    /// Return success when stale updates have no effects, and only the declared image and
+    /// active live action can accept identity or collection events from the reliable queue.
+    ///
+    /// # Errors
+    /// Report incorrect admission, accidental generation advance or failure to latch a rejection.
+    #[test]
+    fn live_capabilities_and_active_action_fence_extension_events() -> Result<(), String> {
+        use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+        use embassy_sync::channel::Channel;
+        for (identity, collector, collect_action, expect_identity, expect_collection) in [
+            (false, false, false, false, false),
+            (false, true, true, false, false),
+            (true, false, true, true, false),
+            (true, true, false, true, false),
+            (true, true, true, true, true),
+        ] {
+            let status = Status::new();
+            let mut probe = start(&status)?;
+            let original = probe.state().request;
+            probe.state_mut().identity_mode = true;
+            probe.state_mut().collection_enabled = true;
+            if collect_action {
+                probe.state_mut().request.action = Action::Collect(original.action.peer().checked()?);
+            }
+            let queue: Channel<CriticalSectionRawMutex, Event, 3> = Channel::new();
+            let start = InspectionItem::Identity(identity::Update::Start { at_ms: 20 });
+            for (revision, item) in [
+                (original.revision.saturating_sub(1), start),
+                (original.revision, start),
+                (
+                    original.revision,
+                    InspectionItem::Collection(collection::Update::Start { at_ms: 21 }),
+                ),
+            ] {
+                queue.try_send(Event::Item { revision, item }).checked()?;
+            }
+            match (identity, collector) {
+                (false, false) => status.drain::<false, false, _>(&mut probe, &queue),
+                (false, true) => status.drain::<false, true, _>(&mut probe, &queue),
+                (true, false) => status.drain::<true, false, _>(&mut probe, &queue),
+                (true, true) => status.drain::<true, true, _>(&mut probe, &queue),
+            }
+            let inspection = &probe.state().inspection;
+            check_eq!(probe.state().request.revision, original.revision);
+            check_eq!(inspection.identity.is_some(), expect_identity);
+            check_eq!(inspection.collection.is_some(), expect_collection);
+            check_eq!(
+                inspection.malformed,
+                u32::from(!expect_identity) + u32::from(!expect_collection)
+            );
+            check_eq!(status.fault_latch() == FaultLatch::EMPTY, expect_collection);
+            check!(queue.is_empty());
+        }
+        Ok(())
+    }
+
     /// Borrowed delivery rejects stale payloads, retains copied evidence and never changes request authority.
     ///
     /// # Errors

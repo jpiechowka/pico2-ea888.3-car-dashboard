@@ -1095,6 +1095,44 @@ fn channel_receive_rejects_foreign_stack_before_dequeue() {
     });
 }
 
+/// An outstanding credit with its backing packet transferred to ingress cannot be re-granted.
+/// A separate channel on the same link remains independently ready.
+#[test]
+fn coc_response_missing_lease_prevents_regrant_only_on_original_channel() {
+    with_link(|stack, host, conn| {
+        let manager = host.channels();
+        let allocate = |peer| {
+            manager
+                .alloc(conn, Some(peer), |slot| {
+                    slot.state = ChannelState::Connected;
+                    slot.inc_ref();
+                    slot.flow_control = CreditFlowControl::new(CreditFlowPolicy::Every(1), 1);
+                    slot.receive_packet = Some(DefaultPacketPool::allocate().unwrap());
+                    slot.peer_credits = 1;
+                })
+                .unwrap()
+        };
+        let first = allocate(0x41);
+        let second = allocate(0x42);
+        let mut channel = L2capChannel::new(first, manager);
+        let other = L2capChannel::new(second, manager);
+        assert!(channel.response_ready(stack).unwrap());
+        let packet = manager.take_receive_packet(conn, BASE_ID).unwrap();
+        assert!(!channel.response_ready(stack).unwrap());
+        assert!(matches!(
+            embassy_futures::block_on(channel.prepare_response(stack)),
+            Err(BleHostError::BleHost(Error::InvalidState))
+        ));
+        assert_eq!(manager.channel(first).flow_control.available(), 1);
+        assert!(manager.channel(first).receive_packet.is_none());
+        host.connections()
+            .reassembly(conn, |partial| partial.init(BASE_ID, 4, packet))
+            .unwrap();
+        assert!(other.response_ready(stack).unwrap());
+        assert!(!channel.response_ready(stack).unwrap());
+    });
+}
+
 /// A synchronous empty check cannot start a credit signal or close an exhausted-credit channel.
 #[test]
 fn try_receive_sdu_is_read_only_when_empty_and_transfers_queued_owner_once() {

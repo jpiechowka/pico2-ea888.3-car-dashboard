@@ -1,5 +1,8 @@
 # NGM collector offline validation, 3 November 2026
 
+This is the historical v6 baseline. See the [subsequent OPEN investigation](ngm-open-2026-12-30.md)
+for the field observation, revised timing, receive credits and v7 diagnostics.
+
 The separate `ngm-collector` image implements a locally confirmed, finite ECU
 read collection. Paired implementation/review, regression checks and final
 source-bound stock/280-70 ELF/UF2 admission pass with the original resource limits.

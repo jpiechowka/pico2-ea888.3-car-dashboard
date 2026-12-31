@@ -8,7 +8,8 @@ Saving, viewing and exporting do not inspect the adapter again.
 
 This is a bounded evidence snapshot, not a Bluetooth sniffer, pairing transcript,
 complete application log or complete ECU/CAN trace. Collector v6 adds bounded
-fixed-read replies, not a full bus transcript. The [adapter research note](adapter-research.md)
+fixed-read replies. V7 adds a 16-byte transport trace to that summary.
+The [adapter research note](adapter-research.md)
 explains what can be started offline and what remains unproved.
 
 ## Save, open, replace and reset
@@ -140,8 +141,8 @@ In Rust, `Probe::state()` borrows the live model. Identity evidence exposes
 `metadata()` and collection evidence exposes `summary()`. Keep the capture
 decoder's bounds and lifecycle checks when reading the associated raw bytes.
 Editing offline observations cannot authorize an inspection, confirm a
-collection or change the journal. The Rust accessor changes leave the v5/v6
-wire formats, legacy decoding and slot layout intact.
+collection or change the journal. The v7 extension preserves the v5/v6 wire
+formats, legacy decoding and slot layout.
 
 Use the [Rust journal reader](../../crates/dashboard-core/src/discovery/capture_store.rs)
 for an existing **98,304-byte backup** covering physical flash offsets
@@ -315,7 +316,7 @@ scan diagnostics remain labelled global and cannot be blamed on that peer.
 | Primary services, characteristics and descriptors | Up to 24 / 64 / 128; exact UUIDs, handles, properties and parent relationships |
 | Standard reads | Up to 16 outcomes of 64 bytes; service/handle, result, raw error code when available, duration and bytes |
 | Link, ATT MTU, timings and cleanup | Observed connection parameters and negotiated ATT limit when available; ATT MTU is separate from identity-tool CoC limits |
-| Collection evidence (v6) | Exactly 28 compiled read rows, raw response prefixes up to 67 bytes each, attempt/local-submission/result times, pending NRC count, adapter supply/setup/cleanup and optional terminal prefix up to 245 bytes; no qualified live measurements |
+| Collection evidence (v6 and v7) | Exactly 28 compiled read rows, raw response prefixes up to 67 bytes each, attempt/local-submission/result times, pending NRC count, adapter supply/setup/cleanup and optional terminal prefix up to 245 bytes. V7 also stores transport timing and counters. No qualified live measurements. |
 | Identity tool mode and evidence (v5) | Explicit producer mode plus optional selected-peer INFO trial; candidate/source policy, four bounded vendor reads, directional CoC limits, raw INFO, first fault and cleanup; see below |
 | Four stage flags and omissions/rejections | Partial, unrequested or limited work stays explicit; no invented missing records |
 | First failure and local/terminal context | Exact available reason, range and elapsed time; absent raw status remains absent |
@@ -411,16 +412,46 @@ full-raw/result consistency and terminal provenance/length. Frozen v1–v5 fixtu
 ensure reusable decoding clears collection fields. Unknown future versions still
 protect both journal copies. There is no migration or implicit rewrite on load.
 
-The encoder uses v6 only when collection evidence exists; older-format bytes and
-v5 exports do not gain invented collection observations. JSON adds a separate
+An untraced collection uses v6. V5 exports do not gain invented collection
+observations. JSON adds a separate
 `collection` object and `record_counts.collection_rows`; its top-level policy and
 `tool_mode` explicitly identify collection. Raw GATT `records` and naming indexes
 remain separate. Optional numeric `candidate` objects are marked unqualified;
 unknown schemas, negatives, incomplete replies and width mismatches produce no
 number. Adapter supply is labelled separately from ECU/module voltage.
 
+### Collection transport trace (v7)
+
+The collector writes v7 when the summary includes a frozen
+[trace](../../crates/dashboard-core/src/ble/canyonero/trace.rs). It adds
+16 bytes after the terminal length in the summary. Tags 5 and 6 keep their
+v6 layout. The application version, journal version, USB framing and linked tool
+byte are independent of this payload version.
+
+| Byte offsets | Meaning |
+| --- | --- |
+| 0 | Last step before cleanup. Codes 0–8 in order are Admission, Publish, Queue, Credit, Backoff, Submit, Receive, Decode and Closed. |
+| 1–3 | Local pre-grant resource retries, inbound OPEN SDUs and prepared commands, respectively. Each unsigned counter saturates at 255. |
+| 4–13 | Five little-endian `u16` offsets from the OPEN permit, in milliseconds. In order they record credit readiness, local submission, first delivered SDU, accepted handle and stop without a handle. |
+| 14–15 | Elapsed milliseconds from the last command permit to its final observation before cleanup. This need not be OPEN. |
+
+Each timing uses `0xFFFF` for unavailable or unrepresentable offsets. A measured
+zero is valid. Unknown stage codes, out-of-order milestones and conflicting
+OPEN exits are rejected. The decoder clears the trace when returning to v6.
+The trace describes local observations. A complete inbound SDU can still contain
+an incomplete or invalid protocol reply. `Closed` records a matching adapter
+CLOSE, independent of physical link cleanup.
+
+The first live and saved result page separates DID attempts and complete replies
+from the manifest. The [JSON and text fields](ble-capture-studio-handoff.md#what-the-exporter-adds-now)
+preserve the same counts, transport stage and timing. For v6,
+`collection.trace` is null and `Cancelled` can include a transport failure.
+V7 distinguishes `Transport` from explicit cancellation. A zero-byte terminal
+prefix now reports `prefix_complete: false`, even when the declared size is zero.
+An intact nonempty prefix still does not establish a complete protocol reply.
+
 Before the first collection command, the actual serializer measures existing
-frozen GATT/INFO and reserves 3,260 maximal collection bytes plus 512 bytes for
+frozen GATT/INFO and reserves 3,276 maximal collection bytes plus 512 bytes for
 bounded final metadata growth. If the result exceeds 8,192 bytes, collection is
 refused before Voltage/OPEN/ECU traffic. No inventory or raw row is silently
 removed. See the [collector contract](ngm-collector.md#deadlines-failure-and-evidence-capacity)
@@ -429,9 +460,11 @@ software admission, not physical adapter or vehicle qualification.
 
 ## Storage, source identity and verification
 
-Captures without collection evidence use **payload schema v5**; a collection
-attempt uses **v6**. Current utilities and the exporter read v1–v6. A collector
-image's adapter-only or advertisement save can therefore remain v5. V1 has no
+Captures without collection evidence use **payload schema v5**, including
+adapter-only Inspect on the collector. Collection uses **v6** without a trace
+and **v7** with one. Current utilities and the exporter read v1–v7.
+Export before downgrading. Older binaries may protect a v7 slot as unknown,
+even when its other copy is readable. V1 has no
 rejected-declaration field; v1/v2 have no LED
 fault mask/first source or radio GSPI rate. Those fields remain explicitly
 unavailable instead of being reconstructed from current firmware. JSON reports
@@ -499,7 +532,7 @@ complete compiler-input closure, and firmware never asserts that it passed a
 post-link check. Keep the build receipt for later correlation.
 
 Utility manifest schema 2 also binds `tool` to the ELF `.probe_tool` discriminator:
-0 `ble-probe`, 1 `ngm-identity`, 2 `ngm-collector`. Capture schemas 5/6, utility
+0 `ble-probe`, 1 `ngm-identity`, 2 `ngm-collector`. Capture schemas 5/6/7, utility
 manifest schema 2 and unchanged journal/USB framing versions are separate contracts. Fresh integrated
 image receipts and source-provenance checks remain required; previous probe
 receipts do not admit newly changed shared-source binaries or the collector image.

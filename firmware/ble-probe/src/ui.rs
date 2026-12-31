@@ -15,6 +15,11 @@ use static_cell::StaticCell;
 use crate::status::Fault;
 use crate::{bridge, maintenance, metrics, storage};
 
+/// Compile-time live event capabilities follow the linked binary even in mixed-feature builds.
+const IDENTITY: bool = !matches!(crate::tool_kind(), crate::ToolKind::StandardProbe);
+/// Only the collector can publish live ECU results. Saved slots remain readable in every image.
+const COLLECTION: bool = matches!(crate::tool_kind(), crate::ToolKind::NgmCollector);
+
 // Preserve the task identity in the concrete future for named stack admission.
 /// Runs the core1 catalogue/capture UI indefinitely with one model, decoder and
 /// affine byte lease.
@@ -38,9 +43,8 @@ pub(crate) async fn probe_ui_task_run() -> ! {
     static DECODER: StaticCell<capture::Decoder> = StaticCell::new();
     let model = MODEL.init_with(Probe::new);
     model.state_mut().boot = Some(bridge::BOOT.receive().await);
-    model.state_mut().identity_mode =
-        crate::tool_kind() == crate::ToolKind::NgmIdentity || crate::tool_kind() == crate::ToolKind::NgmCollector;
-    model.state_mut().collection_enabled = crate::tool_kind() == crate::ToolKind::NgmCollector;
+    model.state_mut().identity_mode = IDENTITY;
+    model.state_mut().collection_enabled = COLLECTION;
     model.state_mut().radio_bus_hz = radio_bus_hz(clk_sys_freq());
     let captures = CAPTURES.init_with(cap::CaptureUi::new);
     let decoder = DECODER.init_with(capture::Decoder::new);
@@ -163,7 +167,7 @@ fn update(
         *collection_admission = Some(revision);
     }
     // Drain reliable evidence before input can authorize a save.
-    bridge::STATUS.drain(model, &bridge::EVENTS);
+    bridge::STATUS.drain::<IDENTITY, COLLECTION, _>(model, &bridge::EVENTS);
     if let Some((id, at)) = bridge::presented_prompt() {
         model.collection_presented(id, at);
     }
@@ -183,7 +187,7 @@ fn update(
             model.dismiss_collection();
         }
         let (capture_input, live_input) = match control {
-            bridge::Control::Collect if live => (None, Some(Input::Collect)),
+            bridge::Control::Collect if live && COLLECTION => (None, Some(Input::Collect)),
             bridge::Control::Collect => (None, None),
             bridge::Control::XShort => (Some(cap::Input::XShort), None),
             bridge::Control::XHold => (Some(cap::Input::XHold), None),
@@ -222,7 +226,10 @@ fn update(
     if bridge::EVENTS.is_empty()
         && let Some(revision) = collection_admission.take()
     {
-        let accepted = revision == model.state().request.revision
+        // A feature-unified standard binary must never authorize a reservation,
+        // even with a matching stale signal and an inconsistent model.
+        let accepted = COLLECTION
+            && revision == model.state().request.revision
             && model.state().inspection.collection.is_some()
             && !model.cancel_collection()
             && capture::collection_fits(model, build_identity(), Instant::now().as_millis());
@@ -232,7 +239,7 @@ fn update(
         action_apply(action, captures, model, bytes, decoder, now);
     }
     // The controls above can revoke scan admission for an older generation.
-    bridge::STATUS.drain(model, &bridge::REPORTS);
+    bridge::STATUS.drain::<IDENTITY, COLLECTION, _>(model, &bridge::REPORTS);
     model.state_mut().dropped_reports = bridge::DROPPED_REPORTS.load(Ordering::Relaxed);
     model.state_mut().scan_diagnostics = bridge::SCAN_DIAGNOSTICS.lock(|cell| cell.get());
     model.state_mut().malformed_reports = model.state().scan_diagnostics.total;

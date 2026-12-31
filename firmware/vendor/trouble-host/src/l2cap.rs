@@ -255,6 +255,51 @@ impl<'d, P: PacketPool> L2capChannel<'d, P> {
         self.manager.peer_mps(self.index)
     }
 
+    /// Arms an idle request/reply channel through the originating `stack`. Keeps an existing backed
+    /// receive credit or submits one, then waits for an unreserved peer credit. Success neither
+    /// reserves a transmit credit nor proves peer receipt. The caller must bound the wait.
+    ///
+    /// Busy means only pre-grant packet exhaustion, with no mutation. Returns InvalidValue for a
+    /// foreign stack, InvalidState for queued or partial ingress without dequeueing it, or a link,
+    /// channel or signaling failure. Cancellation during signaling closes the channel. Cancellation
+    /// while waiting for peer credit retains the local grant.
+    pub async fn prepare_response<T: Controller>(
+        &mut self,
+        stack: &Stack<'_, T, P>,
+    ) -> Result<(), BleHostError<T::Error>> {
+        check_stack(self.manager, stack)?;
+        self.manager.prepare_response(self.index, stack.host()).await
+    }
+
+    /// Returns whether this channel on its originating `stack` has exactly one unused backed receive
+    /// credit and no partial or queued ingress. The snapshot grants no credit and checks no transmit
+    /// capacity. Returns InvalidValue for a foreign stack or an error for channel/link closure.
+    pub fn response_ready<T: Controller>(&self, stack: &Stack<'_, T, P>) -> Result<bool, BleHostError<T::Error>> {
+        check_stack(self.manager, stack)?;
+        self.manager
+            .response_ready(self.index, stack.host().connections())
+            .map_err(Into::into)
+    }
+
+    /// Submits one request SDU `buf` through the originating `stack` after [Self::prepare_response].
+    /// Requires a single K-frame and rechecks the inbound window before every sender poll. Returns
+    /// local acceptance only. Transport or radio bytes outside the host cannot be checked here.
+    ///
+    /// Returns InvalidValue for a foreign stack, InvalidState for an unarmed window or premature
+    /// ingress, or a size, capacity, link or transport error. Bound the wait externally. Cancellation
+    /// or failure after controller submission starts closes the channel and cannot retract sent bytes.
+    pub async fn send_prepared<T: Controller>(
+        &mut self,
+        stack: &Stack<'_, T, P>,
+        buf: &[u8],
+    ) -> Result<(), BleHostError<T::Error>> {
+        check_stack(self.manager, stack)?;
+        let mut packet = P::allocate().ok_or(Error::OutOfMemory)?;
+        self.manager
+            .send_prepared(self.index, buf, packet.as_mut(), stack.host())
+            .await
+    }
+
     /// Sends SDU bytes `buf` through originating `stack`; returns Ok after controller writes, not peer delivery.
     /// Allocates one scratch packet; returns OutOfMemory, size/channel errors or controller errors as applicable.
     /// Waits for one channel credit per K-frame and ACL capacity without a deadline; segmentation also respects local scratch capacity.

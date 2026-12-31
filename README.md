@@ -451,9 +451,12 @@ from the [earlier implementation receipts](docs/validation/ngm-identity-2026-10-
 The [2 November full audit](docs/validation/full-firmware-audit-2026-11-02.md)
 extends the review to all firmware, retained drivers and tools, including command
 ownership, cryptography, buffer views and the current linked-image checks.
-Physical NGM interoperability has not been validated.
-SPSM 129 remains a configured
-research candidate, not a value discovered from the adapter.
+The [garage captures and offline OPEN review](docs/validation/ngm-open-2026-12-30.md)
+show three complete INFO replies on the owner's adapter using the collector
+image. SPSM 129 came from configuration. The Pico did not discover it via GATT.
+The confirmed attempt reached adapter voltage and timed out at raw OPEN.
+**Zero of 28 ECU reads were attempted.** The Pico recorded no channel handle.
+ECU access remains unverified.
 
 The separate [`ngm-collector` image](docs/vehicle/ngm-collector.md) retains
 adapter-only Inspect and adds **hold B → confirm ECU reads**. It collects a fixed
@@ -462,7 +465,7 @@ research channels and the twelve owner-observed OBDeleven channels. A fresh, val
 before opening the diagnostic route. The first ECU read requests `F186`.
 Only an exact `62 F1 86 01` reply allows the remaining 27 reads.
 No unlock, session-change, ECU write, flashing, fault clearing,
-arbitrary command or automatic retry is available. Reads and their required
+arbitrary command or command replay is available. Reads and their required
 flow-control replies are active CAN traffic; private adapter behavior and exact
 ECU support remain unverified. Raw results and explicitly unqualified candidate
 values export for offline work; they never feed dashboard measurements or alarms.
@@ -475,6 +478,12 @@ These use the production renderer with synthetic evidence. A confirmation lasts
 15 seconds and accepts only a new gesture after that prompt's completed display
 transfer. Y cancels an active collection while retaining its evidence until cleanup;
 save useful partial or negative results before recovery or another inspection.
+The first results page separates attempted reads and complete replies from the
+28 planned entries. It shows the last command, fault and available OPEN timings.
+The revised collector prepares BLE receive credit before each post-INFO send.
+Only local packet allocation before a grant can retry, after 10 and 30 ms.
+OPEN must submit within 2 s and reply within 5 s of the same original permit.
+These changes await a new physical observation.
 See the [fixed manifest, exact transmitted bytes, limits and visit plan](docs/vehicle/ngm-collector.md).
 The [3 November offline validation](docs/validation/ngm-collector-2026-11-03.md)
 records the checked stock/280-70 collector artifacts, sibling-image regressions
@@ -650,11 +659,14 @@ Interrupted writes, endurance and broader USB qualification remain separate.
 
 Characteristic rejection now retains the first rejected declaration handle,
 original length and up to 19 raw bytes in live pages and saved exports. Capture
-payload v5 keeps explicit identity mode and optional bounded NGM identity evidence;
-v6 is used only when collection evidence exists and adds 28 ordered raw rows plus
-a bounded terminal prefix. Ordinary/INFO captures remain byte-compatible v5.
+payload v5 keeps explicit identity mode and optional bounded NGM identity evidence.
+Ordinary saves and adapter-only Inspect still use v5. Collection adds 28 ordered
+raw rows and an optional bounded terminal prefix in v6. With a frozen
+[transport trace](docs/vehicle/ble-probe-captures.md#collection-transport-trace-v7),
+the collector writes v7. Older firmware may treat v7 as an unknown format.
+Export before downgrading and keep the original binaries.
 V4's cached-name provenance and boot reset evidence, and v3's global LED fault
-snapshot and configured radio GSPI speed, remain. V1–v5 are readable with absent
+snapshot and configured radio GSPI speed, remain. V1–v6 are readable with absent
 fields explicitly unavailable; existing slots are not rewritten. Identity
 attempts retain partial/failure bytes, directional channel limits and cleanup;
 parsed identity strings do not enable the future Studio connection handoff.

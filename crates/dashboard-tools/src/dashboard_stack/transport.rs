@@ -87,9 +87,28 @@ fn sync(
             .join("\n");
         Ok(sha(data.as_bytes()))
     };
+    verify_sync(radio, traced, &digest(runner)?, &digest(watch)?)
+}
+
+/// Match the `runner` and dashboard `watch` fingerprints to `radio` and `traced`.
+/// Return success only for a complete measured pair.
+///
+/// Of 110 runner entries, only the allocation helper changed, from 200/32 to
+/// 236/48 code/frame bytes when it began waking a waiting credit owner.
+///
+/// # Errors
+/// Reject legacy tasks, mixed generations or a changed `runner` or watch inventory.
+fn verify_sync(
+    radio: Radio,
+    traced: bool,
+    runner: &str,
+    watch: &str,
+) -> Result<(), String> {
     let expected = match radio {
         Radio::OwnerDebug => "647627b99ecdf6f25bd870d9350f36f96d885f7266f624061648b6c4b1d4771a",
         Radio::OwnerFiltered => "18973872db650c14a2d8356ffffb69cbb960dc48fb6bc0ddd11c9872f987b93c",
+        Radio::CreditDebug => "43c4cb39f9929369f4736fcc49df263403e492636e37c8417f3c4c67730acd87",
+        Radio::CreditFiltered => "e9b8dd37994744e57bae642e2b51f6ea74d018c0f8bda18397cfaee51bffe314",
         Radio::Filtered | Radio::Debug => return Err("unreviewed split radio logging layout".into()),
     };
     let dashboard = if traced {
@@ -97,7 +116,7 @@ fn sync(
     } else {
         "51ce6acca142a435e9e846f8dd5dd893f4c4a26fb13e720be60573282fe89a1b"
     };
-    if digest(runner)? != expected || digest(watch)? != dashboard {
+    if runner != expected || watch != dashboard {
         return Err("unreviewed radio sync identities".into());
     }
     Ok(())
@@ -348,10 +367,45 @@ pub(super) fn paired<'image>(
 #[cfg(test)]
 mod tests {
     //! Distinguish missing, incomplete and foreign transport evidence.
-    use super::{BTreeMap, Radio, Scope, archived, owner, paired, radio_emitters, split, sync};
-    use crate::checks::{Checked as _, check};
+    use super::{BTreeMap, Radio, Scope, archived, owner, paired, radio_emitters, split, sync, verify_sync};
+    use crate::checks::{Checked as _, check, check_eq};
     use crate::image::Elf;
     use crate::image::elf::Symbol;
+
+    /// Reject each mixed prior/current or filtered/debug radio inventory, even with
+    /// a correct dashboard fingerprint. Return success for exactly four matching pairs.
+    ///
+    /// # Errors
+    /// Report acceptance of a mismatched runner or rejection of an intact reviewed pair.
+    #[test]
+    fn sync_families_require_the_matching_report_table() -> Result<(), String> {
+        let watch = "e03a94212cff5ea731d9591c340b8310e5292a661e412b4dcc0ab95c1933b3f7";
+        let rows = [
+            (
+                Radio::OwnerDebug,
+                "647627b99ecdf6f25bd870d9350f36f96d885f7266f624061648b6c4b1d4771a",
+            ),
+            (
+                Radio::CreditDebug,
+                "43c4cb39f9929369f4736fcc49df263403e492636e37c8417f3c4c67730acd87",
+            ),
+            (
+                Radio::OwnerFiltered,
+                "18973872db650c14a2d8356ffffb69cbb960dc48fb6bc0ddd11c9872f987b93c",
+            ),
+            (
+                Radio::CreditFiltered,
+                "e9b8dd37994744e57bae642e2b51f6ea74d018c0f8bda18397cfaee51bffe314",
+            ),
+        ];
+        for (family, _) in rows {
+            for (other, runner) in rows {
+                check_eq!(verify_sync(family, true, runner, watch).is_ok(), family == other);
+                check!(verify_sync(family, false, runner, watch).is_err());
+            }
+        }
+        Ok(())
+    }
 
     /// Add a local `name` at `address` with exact `code` and `frame` byte lengths to `elf` and `sizes`.
     /// Return success after both records are present.

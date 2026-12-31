@@ -292,11 +292,16 @@ use `cargo build` for compilation without device operations.
   Collection first requires fresh complete INFO and worst-case capture reservation,
   then raw CAN00/500k/7E0-to-7E8, one fixed 28-DID UDS22 manifest and only correlated
   bounded CTS. Continue after F186 only for exact 62F18601; never force a session,
-  unlock, write/flash/control/reset/clear faults, scan identifiers, or retry.
-  Preserve private affine command permits, queued-complete-SDU checks, deadlines,
-  unknown partial-send effects and actual cleanup. Active cancellation retains its
-  evidence generation without auto-reconnecting. Conditional capturev6 retains raw
-  bounded evidence and v1-v5 decoding; no collection value qualifies live widgets.
+  unlock, write/flash/control/reset/clear faults, scan identifiers, or replay.
+  Prepare one backed receive credit before post-INFO submissions. Retry only
+  local receive-packet allocation before a grant, at most twice (10 then 30 ms)
+  under the same permit and deadline. Check both partial and queued ingress.
+  OPEN has 2 s for submission and 5 s total from issue, capped by the 80 s run.
+  Preserve private affine permits, earlier ISO-TP deadlines, unknown send
+  effects and actual cleanup. Keep canceled evidence without reconnecting.
+  [Capture v7](docs/vehicle/ble-probe-captures.md#collection-transport-trace-v7)
+  adds 16 bytes of transport evidence. Preserve v1–v6 decoding. No capture
+  qualifies live widgets or authorizes another command.
   Public client semantics do not prove private adapter-autonomous traffic or exact
   ECU behavior. Active reads can affect power/timers; never claim zero state change.
   A deliberate RP2350 NORMAL ROM reboot also uses the watchdog timer and can

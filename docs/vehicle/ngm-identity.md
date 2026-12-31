@@ -2,10 +2,16 @@
 
 The separate `ngm-identity` firmware reuses the Pico 2 W/PIM715/5880 probe's
 display, controls, diagnostics, four capture slots and USB exporter. It performs
-one explicitly selected adapter identity trial and preserves enough raw evidence
-for later offline analysis. It does not provide dashboard vehicle measurements.
+one explicitly selected adapter identity trial and preserves raw evidence for
+later offline analysis. It rejects live collector rows. It does not provide dashboard vehicle measurements.
 
-**Status, 2026-11-02:** the [full firmware/tooling audit](../validation/full-firmware-audit-2026-11-02.md)
+**Field evidence, 2026-12-30.** The [collector garage captures](../validation/ngm-open-2026-12-30.md)
+contain two adapter-only Inspect operations and one confirmed collection.
+All three captures received complete INFO on configured SPSM 129. These observations
+come from the collector image. They do not independently validate the
+standalone identity binary, dynamic SPSM discovery or ECU access.
+
+**Historical checks, 2026-11-02.** The [full firmware/tooling audit](../validation/full-firmware-audit-2026-11-02.md)
 rechecks both utilities, dashboard siblings, vendor drivers and host tools. Its
 verification record separates software checks from future device validation.
 The [1 November pre-flash audit](../validation/ngm-identity-audit-2026-11-01.md)
@@ -14,9 +20,9 @@ an explaining engineer and an independent driver/security reviewer. It corrects
 database-invalidation handling and four shared L2CAP signaling defects. The
 record separates current verification from the older
 [implementation receipts](../validation/ngm-identity-2026-10-24.md).
-There has been no live NGM identity-tool connection, flash, CoC acceptance test or
-physical power-cut validation in this implementation wave. The runbook below is
-for a future separately authorized device session; it is not a record of one.
+That audit included no live NGM identity-tool connection, flash, CoC acceptance test
+or physical power-cut validation. The runbook below is for a future separately
+authorized device session.
 
 ## Separate confirmed collection
 
@@ -25,7 +31,9 @@ The [NGM collector](ngm-collector.md) is a third, separately identified image
 finite ECU read action. Nothing on this page upgrades `ngm-identity` or the
 ordinary probe: their outbound application policies remain unchanged. The dated
 receipts above predate the collector and do not admit its image or qualify ECU
-support. Collector integration/image gates are tracked separately.
+support. Only confirmed collection prepares the response window for post-INFO
+commands and can retry a local packet allocation before signaling. Inspect
+keeps its existing INFO transaction and cleanup deadlines.
 
 ## Separate images and policy
 
@@ -188,7 +196,8 @@ concrete evidence question; this tool does not enable them automatically.
 ## Capture and interpretation
 
 The standard and INFO-only utilities write **capture payload v5**. Current shared
-decoders also read collector v6 and legacy v1–v4, while retaining
+decoders also read collector v6, [traced v7](ble-probe-captures.md#collection-transport-trace-v7)
+and legacy v1–v4, while retaining
 the four-slot journal, USB framing and 8192-byte payload limit unchanged. The
 identity extension retains explicit producer mode, candidate/source policy, four
 vendor read outcomes, offered/actual directional limits, request submission,
@@ -232,7 +241,7 @@ Loading and exporting never rewrite old slots. Unknown formats in either physica
 copy still block replacement until explicit Reset; a supported sibling may
 remain readable. Save/Reset and connections share an exclusive operation gate,
 held through actual cleanup/page restoration. Older firmware/exporters may reject
-v5/v6: export first and keep the original binary before downgrading.
+v5, v6 or v7. Export first and keep the original binary before downgrading.
 
 The [future Studio handoff](ble-capture-studio-handoff.md) remains disabled with
 no profile and no reusable handles. Neither parsed INFO nor a successful CoC

@@ -35,6 +35,9 @@ pub mod reads;
 /// Explicit finite raw-CAN collection policy; separate from the INFO-only session.
 pub mod collection;
 
+/// Portable collection timing evidence for the device and offline consumers.
+pub mod trace;
+
 /// Maximum retained received bytes, including the four-byte header.
 pub const MAX_FRAME_BYTES: usize = 245;
 /// Maximum admitted INFO body bytes, including separators and optional final LF.

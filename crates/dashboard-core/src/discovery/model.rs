@@ -258,6 +258,43 @@ pub enum Event {
         disconnect_reason: Option<u8>,
     },
 }
+
+impl Event {
+    /// Return the originating request generation without copying its evidence payload.
+    /// The radio-to-UI queue and live model both reject stale generations.
+    ///
+    /// ```
+    /// use dashboard_core::discovery::Event;
+    /// let message = Event::Complete {
+    ///     revision: 42,
+    ///     limited: false,
+    /// };
+    /// assert_eq!(message.revision(), 42, "original revision");
+    /// ```
+    #[inline]
+    #[must_use = "Check the generation before admitting evidence"]
+    pub const fn revision(&self) -> u32 {
+        match *self {
+            Self::Report { revision, report: _ }
+            | Self::State {
+                revision,
+                phase: _,
+                error: _,
+            }
+            | Self::Item { revision, item: _ }
+            | Self::Failure { revision, failure: _ }
+            | Self::FailureContext { revision, context: _ }
+            | Self::InspectionEnd {
+                revision,
+                at_ms: _,
+                cleanup_complete: _,
+                disconnect_reason: _,
+            }
+            | Self::Complete { revision, limited: _ } => revision,
+        }
+    }
+}
+
 /// Normalized UI input; physical hold/debounce recognition occurs outside this model.
 ///
 /// # Examples
@@ -1163,25 +1200,35 @@ impl Probe {
         &mut self,
         event: &Event,
     ) {
-        let revision = match *event {
-            Event::Report { revision, report: _ }
-            | Event::State {
-                revision,
-                phase: _,
-                error: _,
-            }
-            | Event::Item { revision, item: _ }
-            | Event::Failure { revision, failure: _ }
-            | Event::FailureContext { revision, context: _ }
-            | Event::InspectionEnd {
-                revision,
-                at_ms: _,
-                cleanup_complete: _,
-                disconnect_reason: _,
-            }
-            | Event::Complete { revision, limited: _ } => revision,
-        };
-        if revision != self.state.request.revision {
+        self.event_from::<true, true>(event);
+    }
+
+    /// Process borrowed `event` only within this image's live radio capabilities.
+    /// `IDENTITY` admits adapter evidence. `COLLECTION` additionally requires
+    /// identity, matching live configuration and a current Collect request. These
+    /// bounds never authorize I/O. Old generations remain inert. Saved records
+    /// are decoded separately even on a standard-only image.
+    ///
+    /// ```
+    /// use dashboard_core::discovery::{Event, Probe, ProbeError, RadioPhase};
+    /// let mut probe = Probe::new();
+    /// probe.event_from::<false, false>(&Event::State {
+    ///     revision: 1,
+    ///     phase: RadioPhase::Scanning,
+    ///     error: ProbeError::None,
+    /// });
+    /// assert_eq!(
+    ///     probe.state().phase,
+    ///     RadioPhase::Scanning,
+    ///     "standard producer"
+    /// );
+    /// ```
+    #[inline]
+    pub fn event_from<const IDENTITY: bool, const COLLECTION: bool>(
+        &mut self,
+        event: &Event,
+    ) {
+        if event.revision() != self.state.request.revision {
             return;
         }
         match *event {
@@ -1207,7 +1254,16 @@ impl Probe {
                 self.record_failure(failure);
             }
             Event::Item { item, revision: _ } if self.state.request.action.peer().is_some() => {
-                self.state.inspection.accept_ref(&item);
+                if matches!(item, InspectionItem::Collection(_))
+                    && (!self.state.identity_mode
+                        || !self.state.collection_enabled
+                        || !matches!(self.state.request.action, Action::Collect(_)))
+                    || matches!(item, InspectionItem::Identity(_)) && !self.state.identity_mode
+                {
+                    self.state.inspection.malformed = self.state.inspection.malformed.saturating_add(1);
+                } else {
+                    self.state.inspection.accept_live::<IDENTITY, COLLECTION>(&item);
+                }
             }
             Event::FailureContext { context, revision: _ } if self.state.request.action.peer().is_some() => {
                 let first = &mut self.state.failure_context;

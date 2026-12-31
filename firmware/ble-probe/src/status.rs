@@ -1,5 +1,6 @@
 //! Probe-only RGB policy. One atomic word prevents activity publication from
 //! overwriting a concurrent fault. Only core1's Y recovery clears the latch.
+#[cfg(not(target_os = "none"))]
 use core::borrow::Borrow;
 use core::sync::atomic::{AtomicU32, Ordering};
 
@@ -145,9 +146,10 @@ impl Status {
         request
     }
 
-    /// Consumes at most one queue capacity from `channel` into `model` in FIFO order.
+    /// Consume at most one capacity of `channel` in FIFO order. Only live producer
+    /// capabilities `IDENTITY` and `COLLECTION` may contribute their respective evidence to `model`.
     /// Each receive releases the channel lock before the model or fault latch is touched.
-    pub(crate) fn drain<const N: usize>(
+    pub(crate) fn drain<const IDENTITY: bool, const COLLECTION: bool, const N: usize>(
         &self,
         model: &mut Probe,
         channel: &Channel<CriticalSectionRawMutex, Event, N>,
@@ -157,7 +159,7 @@ impl Status {
             let Ok(event) = received.as_ref() else {
                 break;
             };
-            self.event(model, event);
+            self.observe_event::<IDENTITY, COLLECTION>(model, event);
         }
     }
 
@@ -165,6 +167,7 @@ impl Status {
     ///
     /// The caller can lend a queued event or hand off an owned row. Only admitted
     /// evidence is copied. No lock spans processing and no radio request is issued.
+    #[cfg(not(target_os = "none"))]
     pub(crate) fn event<Message>(
         &self,
         model: &mut Probe,
@@ -172,26 +175,17 @@ impl Status {
     ) where
         Message: Borrow<Event>,
     {
-        let event = message.borrow();
-        let revision = match *event {
-            Event::Report { revision, report: _ }
-            | Event::State {
-                revision,
-                phase: _,
-                error: _,
-            }
-            | Event::Item { revision, item: _ }
-            | Event::Failure { revision, failure: _ }
-            | Event::FailureContext { revision, context: _ }
-            | Event::InspectionEnd {
-                revision,
-                at_ms: _,
-                cleanup_complete: _,
-                disconnect_reason: _,
-            }
-            | Event::Complete { revision, limited: _ } => revision,
-        };
-        if revision != model.state().request.revision {
+        self.observe_event::<true, true>(model, message.borrow());
+    }
+
+    /// Enforce current revision and linked `IDENTITY` and `COLLECTION` capabilities
+    /// before admitting `event` to `model`. Faults latch without changing radio intent.
+    fn observe_event<const IDENTITY: bool, const COLLECTION: bool>(
+        &self,
+        model: &mut Probe,
+        event: &Event,
+    ) {
+        if event.revision() != model.state().request.revision {
             return;
         }
         if matches!(event, Event::Report { report, revision: _ }
@@ -219,7 +213,7 @@ impl Status {
                 limited: _
             }
         );
-        model.event_ref(event);
+        model.event_from::<IDENTITY, COLLECTION>(event);
         self.observe_probe(model);
         if cleanup_failed && model.state().request.action.peer().is_some() {
             self.record(Fault::Probe);

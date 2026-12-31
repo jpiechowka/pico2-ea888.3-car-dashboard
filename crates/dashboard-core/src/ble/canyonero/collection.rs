@@ -52,8 +52,10 @@ use crate::diagnostics::isotp::{IsoTpRx, RxEventRef};
 
 /// Whole collection allowance in milliseconds, never extended by responses.
 const RUN_MS: u64 = 80_000;
-/// Per-command/diagnostic allowance in milliseconds, including submission.
+/// Local submission and ordinary command allowance in milliseconds from permit issue.
 const STEP_MS: u64 = 2_000;
+/// Raw CAN OPEN reply allowance in milliseconds from the same permit, including submission.
+const OPEN_MS: u64 = 5_000;
 /// Maximum common envelope bytes, including its four-byte header.
 const WIRE_MAX: usize = 245;
 
@@ -139,8 +141,10 @@ pub enum Error {
     Clock,
     /// An immutable stage, ISO-TP or total deadline expired.
     Timeout,
-    /// Caller explicitly stopped or observed transport failure; disconnect is required.
+    /// Explicit cancellation. Older captures also used this for transport failure.
     Cancelled,
+    /// Connection, controller or credit failure. No application replay is permitted.
+    Transport,
     /// Malformed envelope, suffix, unsupported type or unmatched response.
     Frame,
     /// Original adapter negative type, with bounded raw envelope retained.
@@ -615,8 +619,10 @@ pub struct Session {
     last_ms: u64,
     /// Immutable whole-run deadline in milliseconds.
     run_deadline: u64,
-    /// Current command/read deadline in milliseconds; FC does not extend it.
+    /// Exclusive command/reply deadline in boot milliseconds, capped by the run and unchanged by CTS.
     step_deadline: u64,
+    /// Exclusive boot millisecond limit while sending, never later than the reply deadline.
+    send_deadline: u64,
     /// Sole automotive handle from this run's exact B0 response.
     handle: Option<u8>,
     /// Last nonwrapping permit serial.
@@ -671,6 +677,7 @@ impl Session {
             last_ms: 0,
             run_deadline: 0,
             step_deadline: 0,
+            send_deadline: 0,
             handle: None,
             serial: 0,
             submission: None,
@@ -757,10 +764,10 @@ impl Session {
     #[inline]
     pub const fn ready_for_request(&self) -> bool { matches!(self.phase, Phase::Ready(_)) }
 
-    /// Rejects already queued `bytes` observed while Ready for current `epoch` at `now_ms`.
-    /// Retains at most 245 incoming bytes as an envelope prefix, then faults without issuing
-    /// any permit, including CLOSE. Wrong epochs preserve state; clock/fault checks precede
-    /// copying. Calling outside Ready faults State. Empty or oversized SDUs also fault Frame.
+    /// Rejects unsolicited `bytes` before local submission for current `epoch` at `now_ms`.
+    /// Retains at most 245 incoming bytes as an envelope prefix, then revokes even a
+    /// prepared but unattempted permit. Wrong epochs preserve state. After an attempt,
+    /// misuse faults State. Empty or oversized SDUs also fault Frame.
     /// Returns Frame after retaining the prefix, or the earlier epoch/time/state rejection;
     /// this rejection path never returns success.
     ///
@@ -795,7 +802,11 @@ impl Session {
         bytes: &[u8],
     ) -> Result<(), Error> {
         self.check(epoch, now_ms)?;
-        if !self.ready_for_request() {
+        let preparing = matches!(self.phase, Phase::Sending(_))
+            && self
+                .submission
+                .is_some_and(|last| last.state == SendState::NotAttempted);
+        if !self.ready_for_request() && !preparing {
             return self.fail(Error::State);
         }
         let Some(count) = append_prefix(&mut self.wire, 0, bytes) else {
@@ -810,6 +821,9 @@ impl Session {
 
     /// Issues at most one exact permit for `epoch` at `now_ms`, only if `can_store`
     /// reserves evidence for this command and its bounded reply. None means waiting/finished.
+    /// OPEN has two seconds for local submission and five seconds total from issue.
+    /// Other commands share two seconds for submission and response. CTS inherits
+    /// the outstanding read deadline and ISO-TP limit. The run cap always applies.
     /// Issuing a non-CTS permit invalidates borrowed previous-result bytes. CTS retains the
     /// latest received envelope for interrupted-reassembly evidence, not a full transcript. Failure stops all
     /// subsequent commands, including CLOSE; the owner must disconnect the transport.
@@ -855,10 +869,14 @@ impl Session {
             return self.fail(Error::State);
         };
         if !matches!(command, Command::FlowControl(_)) {
-            let Some(deadline) = now_ms.checked_add(STEP_MS) else {
+            let budget = if command == Command::Open { OPEN_MS } else { STEP_MS };
+            let Some(deadline) = now_ms.checked_add(budget) else {
                 return self.fail(Error::Clock);
             };
             self.step_deadline = deadline.min(self.run_deadline);
+            // Every budget covers the submission allowance. CTS keeps the
+            // read's limits, further bounded by the current ISO-TP frame.
+            self.send_deadline = now_ms.strict_add(STEP_MS).min(self.step_deadline);
         }
         self.serial = serial;
         self.phase = Phase::Sending(command);
@@ -1517,7 +1535,9 @@ impl Session {
         }
     }
 
-    /// Returns current absolute stage/total deadline milliseconds while active, otherwise None.
+    /// Returns the earliest exclusive expiry in boot-relative milliseconds while
+    /// active, otherwise None. Arm this wake even when I/O stalls. The submission,
+    /// reply and run limits apply alongside ISO-TP's inclusive frame limit.
     ///
     /// # Examples
     ///
@@ -1546,10 +1566,14 @@ impl Session {
     #[must_use = "apply the active deadline without extending it"]
     #[inline]
     pub const fn deadline_ms(&self) -> Option<u64> {
-        if matches!(self.phase, Phase::Idle | Phase::Finished | Phase::Failed) {
-            None
-        } else {
-            Some(self.step_deadline)
+        let deadline = match self.phase {
+            Phase::Idle | Phase::Finished | Phase::Failed => return None,
+            Phase::Sending(_) => self.send_deadline,
+            Phase::Ready(_) | Phase::Awaiting(_) => self.step_deadline,
+        };
+        match self.rx.expires_at_ms() {
+            Some(expiry) if expiry < deadline => Some(expiry),
+            _ => Some(deadline),
         }
     }
 
@@ -1767,7 +1791,7 @@ impl Session {
             return self.fail(Error::Clock);
         }
         self.last_ms = now_ms;
-        if now_ms >= self.run_deadline || now_ms >= self.step_deadline {
+        if self.deadline_ms().is_some_and(|deadline| now_ms >= deadline) {
             return self.fail(Error::Timeout);
         }
         if self.rx.poll_timeout(now_ms).is_err() {
@@ -1902,6 +1926,40 @@ mod tests {
         Ok(())
     }
 
+    /// Returns unit when the timer wakes on the first invalid millisecond of a
+    /// stalled CTS write or missing consecutive frame, capped by the original read.
+    ///
+    /// # Errors
+    ///
+    /// Reports lost frame deadlines, submission evidence or authority after expiry.
+    #[test]
+    fn stalled_iso_tp_work_wakes_before_the_read_deadline() -> Result<(), String> {
+        for completion_ms in [None, Some(20), Some(1_010)] {
+            let mut session = identity_read()?;
+            check_eq!(session.deadline_ms(), Some(2_010));
+            check_eq!(
+                receive_can(&mut session, &[0x10, 10, 0x62, 0xF1, 0x9E, 1, 2, 3]),
+                Ok(Event::FlowControlNeeded)
+            );
+            check_eq!(session.deadline_ms(), Some(1_011));
+            let cts = session.next_request(EPOCH, 11, true).checked()?.checked()?;
+            session.mark_attempt(cts.token(), 12).checked()?;
+            check_eq!(session.deadline_ms(), Some(1_011));
+            let (expiry, state) = if let Some(sent_ms) = completion_ms {
+                session.sent(cts.token(), sent_ms).checked()?;
+                (if sent_ms == 20 { 1_021 } else { 2_010 }, SendState::LocallyComplete)
+            } else {
+                (1_011, SendState::InFlightUnknown)
+            };
+            check_eq!(session.deadline_ms(), Some(expiry));
+            session.tick(EPOCH, expiry.strict_sub(1)).checked()?;
+            check_eq!(session.tick(EPOCH, expiry), Err(Error::Timeout));
+            check_eq!(session.submission().checked()?.state, state);
+            check_eq!(session.next_request(EPOCH, expiry, true).err(), Some(Error::Timeout));
+        }
+        Ok(())
+    }
+
     /// Returns unit if a CTS permit preserves the final received envelope through timeout.
     ///
     /// # Errors
@@ -1985,6 +2043,97 @@ mod tests {
         Ok(())
     }
 
+    /// Returns the owner after a complete voltage exchange at boot time `at_ms` in
+    /// the operation that started at 10 ms. OPEN still needs its sole permit.
+    ///
+    /// # Errors
+    ///
+    /// Reports a rejected setup or mismatched voltage request or response.
+    fn ready_to_open(at_ms: u64) -> Result<Session, String> {
+        let mut session = Session::new();
+        session.start(EPOCH, 10, true).checked()?;
+        let voltage = session.next_request(EPOCH, at_ms, true).checked()?.checked()?;
+        check_eq!(voltage.bytes(), &[0x1F, 0x12, 0, 0]);
+        session.mark_attempt(voltage.token(), at_ms).checked()?;
+        session.validate(voltage.token(), at_ms).checked()?;
+        session.sent(voltage.token(), at_ms).checked()?;
+        check_eq!(
+            session.receive(EPOCH, at_ms, &[0x1F, 0x92, 0, 2, 0x35, 0xE8]),
+            Ok(Event::Voltage(13800))
+        );
+        Ok(session)
+    }
+
+    /// Returns unit when OPEN waits from issuance, preserving the original send
+    /// bound, the whole-run limit and a single permit even across fragmented replies.
+    ///
+    /// # Errors
+    ///
+    /// Reports an incorrect deadline, local effect, response or follow-up permit.
+    #[test]
+    fn open_reply_window_is_anchored_to_the_only_permit() -> Result<(), String> {
+        for reply_ms in [5_009, 5_010, 5_011] {
+            let mut session = ready_to_open(10)?;
+            let request = session.next_request(EPOCH, 10, true).checked()?.checked()?;
+            check_eq!(request.bytes(), &[0x1F, 0x30, 0, 6, 0, 0, 7, 0xA1, 0x20, 0]);
+            check_eq!(session.deadline_ms(), Some(2_010));
+            session.mark_attempt(request.token(), 11).checked()?;
+            session.sent(request.token(), 2_009).checked()?;
+            check_eq!(session.deadline_ms(), Some(5_010));
+            check!(session.next_request(EPOCH, 2_010, true).checked()?.is_none());
+            check_eq!(session.receive(EPOCH, 4_999, &[0x1F, 0xB0]), Ok(Event::Pending));
+            check_eq!(session.deadline_ms(), Some(5_010));
+            let result = session.receive(EPOCH, reply_ms, &[0, 1, 7]);
+            let next = session.next_request(EPOCH, reply_ms, true);
+            if reply_ms < 5_010 {
+                check_eq!(result, Ok(Event::Opened(7)));
+                check_eq!(
+                    next.checked()?.checked()?.bytes().get(..5),
+                    Some(&[0x1F, 0x34, 0, 15, 7][..])
+                );
+                check_eq!(session.deadline_ms(), Some(7_009));
+            } else {
+                check_eq!(result, Err(Error::Timeout));
+                check_eq!(session.evidence().1, &[0x1F, 0xB0]);
+                check_eq!(next.err(), Some(Error::Timeout));
+                check_eq!(session.deadline_ms(), None);
+            }
+        }
+        let mut capped = ready_to_open(77_000)?;
+        let open = capped.next_request(EPOCH, 77_000, true).checked()?.checked()?;
+        capped.mark_attempt(open.token(), 77_000).checked()?;
+        check_eq!(capped.deadline_ms(), Some(79_000));
+        capped.sent(open.token(), 77_001).checked()?;
+        check_eq!(capped.deadline_ms(), Some(80_010));
+        check_eq!(capped.tick(EPOCH, 80_010), Err(Error::Timeout));
+        Ok(())
+    }
+
+    /// Returns unit if a stalled or late OPEN write never authorizes a response or resend.
+    ///
+    /// # Errors
+    ///
+    /// Reports an incorrect submission state or a renewed deadline.
+    #[test]
+    fn open_send_still_expires_at_two_seconds() -> Result<(), String> {
+        for late_completion in [false, true] {
+            let mut session = ready_to_open(10)?;
+            let open = session.next_request(EPOCH, 10, true).checked()?.checked()?;
+            session.mark_attempt(open.token(), 20).checked()?;
+            check_eq!(session.deadline_ms(), Some(2_010));
+            let expected = if late_completion {
+                check_eq!(session.sent(open.token(), 2_010), Err(Error::Timeout));
+                SendState::LocallyComplete
+            } else {
+                check_eq!(session.tick(EPOCH, 2_010), Err(Error::Timeout));
+                SendState::InFlightUnknown
+            };
+            check_eq!(session.submission().checked()?.state, expected);
+            check_eq!(session.next_request(EPOCH, 2_011, true).err(), Some(Error::Timeout));
+        }
+        Ok(())
+    }
+
     /// Admits the real setup sequence, detecting protocol05, broad arbitration or handle substitution.
     /// Returns a session awaiting the first F186 reply.
     ///
@@ -1992,13 +2141,7 @@ mod tests {
     ///
     /// Reports an unexpected voltage, handle, arbitration or first read.
     fn configured() -> Result<Session, String> {
-        let mut session = Session::new();
-        session.start(EPOCH, 10, true).checked()?;
-        send(&mut session, &[0x1F, 0x12, 0, 0])?;
-        check_eq!(
-            session.receive(EPOCH, 10, &[0x1F, 0x92, 0, 2, 0x35, 0xE8]),
-            Ok(Event::Voltage(13800))
-        );
+        let mut session = ready_to_open(10)?;
         send(&mut session, &[0x1F, 0x30, 0, 6, 0, 0, 7, 0xA1, 0x20, 0])?;
         check_eq!(
             session.receive(EPOCH, 10, &[0x1F, 0xB0, 0, 1, 0x2A]),

@@ -35,17 +35,19 @@ mod tests {
     use core::task::{Context, Poll, Waker};
 
     use dashboard_core::ble::canyonero::reads::ReadId;
+    use dashboard_core::ble::canyonero::trace::Step;
     use dashboard_core::ble::canyonero::{
         CleanupOutcome,
         DecodeStatus,
         Epoch,
         Event,
+        Reason,
         Session,
         Stage,
         collection as protocol,
     };
     use dashboard_core::discovery::collection::{Evidence, Update};
-    use dashboard_core::discovery::{Probe, Request};
+    use dashboard_core::discovery::{FailureReason, Probe, Request};
 
     use self::alloc::collections::VecDeque;
     use self::alloc::sync::Arc;
@@ -190,9 +192,42 @@ mod tests {
         /// First frame with a different DID, forbidden to trigger CTS.
         Foreign,
     }
+    /// Simulated OPEN permit time in boot milliseconds. No real peer information is used.
+    const OPEN_START: u64 = 299_155;
+    /// Scripted boundary for one OPEN, independent of the voltage and ECU replies.
+    #[derive(Clone, Copy, Default, PartialEq, Eq)]
+    enum OpenScript {
+        /// Supply a valid reply synchronously.
+        #[default]
+        Immediate,
+        /// No complete OPEN reply arrives.
+        Silent,
+        /// Deliver the valid handle only when the simulated clock reaches this offset.
+        Delayed(
+            /// Milliseconds after the original OPEN permit.
+            u64,
+        ),
+        /// Fail the credit signal, with uncertain effects.
+        SignalFailure,
+        /// Lose the link after local OPEN completion.
+        ReceiveFailure,
+    }
+
     /// Bounded scripted adapter below the production flow; records every attempted command.
     #[derive(Default)]
     struct Link {
+        /// Shared clock for scheduling OPEN and recording each credit preparation.
+        time: Arc<Time>,
+        /// OPEN response or failure path selected by the fixture.
+        open: OpenScript,
+        /// Absolute boot millisecond of every attempted OPEN preparation, including failures.
+        open_preparations: Vec<u64>,
+        /// Local pool shortages before OPEN can be backed. Never consumes an SDU.
+        busy: u8,
+        /// Successful preparations before each application send.
+        prepared: usize,
+        /// Inject a complete unsolicited response while preparing OPEN.
+        early_open: Option<Vec<u8>>,
         /// Ordered exact SDUs handed to the synthetic writer.
         sent: Vec<Vec<u8>>,
         /// Scripted complete or intentionally partial response fragments.
@@ -229,6 +264,38 @@ mod tests {
             }))
         }
 
+        /// Return a scripted credit future after validating the local owner.
+        ///
+        /// # Errors
+        /// Reject a stale owner, duplicate unspent window or failed credit signal.
+        fn prepare(
+            &mut self
+        ) -> Result<impl Future<Output = Result<collection_flow::Window, protocol::Error>>, protocol::Error> {
+            if self.stale {
+                return Err(protocol::Error::Stale);
+            }
+            if self.prepared != self.sent.len() {
+                return Err(protocol::Error::State);
+            }
+            Ok(async {
+                if self.sent.len() == 1 {
+                    self.open_preparations.push(self.time.now_ms());
+                    if self.busy != 0 {
+                        self.busy = self.busy.strict_sub(1);
+                        return Ok(collection_flow::Window::PoolBusy);
+                    }
+                    if self.open == OpenScript::SignalFailure {
+                        return Err(protocol::Error::Transport);
+                    }
+                    if let Some(raw) = self.early_open.take() {
+                        self.replies.push_back(raw);
+                    }
+                }
+                self.prepared = self.prepared.strict_add(1);
+                Ok(collection_flow::Window::Ready)
+            })
+        }
+
         /// Validates and records `request` against `session` at `clock` time, then scripts its
         /// exact correlated reply. Optional suspension retains unknown effects without completion.
         /// Returns unit after recording local completion, or the current epoch/state/timing rejection;
@@ -243,13 +310,19 @@ mod tests {
                 return Err(protocol::Error::Stale);
             }
             session.validate(request.token(), clock.now_ms())?;
+            if self.prepared != self.sent.len().strict_add(1) {
+                return Err(protocol::Error::State);
+            }
             session.mark_attempt(request.token(), clock.now_ms())?;
             self.sent.push(request.bytes().to_vec());
             if self.blocked || self.block_at == Some(self.sent.len()) {
                 pending::<()>().await;
             }
+            if self.sent.len() == 2 && matches!(self.open, OpenScript::Silent | OpenScript::ReceiveFailure) {
+                return session.sent(request.token(), clock.now_ms());
+            }
             let reply = match session.submission().ok_or(protocol::Error::State)?.command {
-                protocol::Command::Voltage => vec![0x1F, 0x92, 0, 2, 0x30, 0x39],
+                protocol::Command::Voltage => vec![0x1F, 0x92, 0, 2, 0x35, 0x90],
                 protocol::Command::Open => vec![0x1F, 0xB0, 0, 1, 7],
                 protocol::Command::Arbitration => vec![0x1F, 0x80, 0, 0],
                 protocol::Command::Read(id) => {
@@ -325,7 +398,22 @@ mod tests {
         }
 
         /// Returns the next scripted packet, or waits until the outer deadline/cancellation.
+        ///
+        /// # Errors
+        /// Reports a scripted disconnect, clock overflow or missing packet.
         async fn receive(&mut self) -> Result<Self::Sdu, protocol::Error> {
+            if self.sent.len() == 2 {
+                match self.open {
+                    OpenScript::Silent => pending::<()>().await,
+                    OpenScript::ReceiveFailure => return Err(protocol::Error::Transport),
+                    OpenScript::Delayed(delay) => {
+                        self.time
+                            .until(OPEN_START.checked_add(delay).ok_or(protocol::Error::Clock)?)
+                            .await;
+                    }
+                    OpenScript::Immediate | OpenScript::SignalFailure => {}
+                }
+            }
             if self.replies.is_empty() {
                 pending::<()>().await;
             }
@@ -346,6 +434,435 @@ mod tests {
             Poll::Ready(value) => Ok(value),
             Poll::Pending => Err("unexpected wait".into()),
         }
+    }
+
+    /// Final simulated poll result or an external interruption of a pending owner.
+    #[derive(Clone, Copy)]
+    enum Exit {
+        /// The flow returns without intervention.
+        Returned(
+            /// Expected completion or first failure.
+            Result<(), protocol::Error>,
+        ),
+        /// The outer supervisor drops the pending flow and revokes its permit.
+        Interrupted(
+            /// First failure observed before cleanup.
+            protocol::Error,
+        ),
+    }
+
+    /// Poll the real flow on `link` at each pending `waits` offset and once more
+    /// at `end`, in milliseconds from OPEN. Check `exit` and return published evidence.
+    ///
+    /// # Errors
+    /// Reports timing drift, unexpected completion or missing terminal evidence.
+    fn drive_open(
+        link: &mut Link,
+        waits: &[u64],
+        end: u64,
+        exit: Exit,
+    ) -> Result<Evidence, String> {
+        let time = Arc::clone(&link.time);
+        let clock = time.as_ref();
+        let mut session = protocol::Session::new();
+        let mut publication = collection_flow::Publication::new(OPEN_START);
+        let events = RefCell::new(Vec::new());
+        let record = async |update| events.borrow_mut().push(update);
+        {
+            let mut work = pin!(collection_flow::run(
+                &mut session,
+                EPOCH,
+                clock,
+                link,
+                &mut publication,
+                &async || true,
+                &record
+            ));
+            let mut cx = Context::from_waker(Waker::noop());
+            for &offset in waits {
+                clock
+                    .0
+                    .store(OPEN_START.checked_add(offset).checked()?, Ordering::Relaxed);
+                check!(
+                    work.as_mut().poll(&mut cx).is_pending(),
+                    "completed early at {offset} ms"
+                );
+            }
+            clock.0.store(OPEN_START.checked_add(end).checked()?, Ordering::Relaxed);
+            let expected = match exit {
+                Exit::Returned(result) => Poll::Ready(result),
+                Exit::Interrupted(_) => Poll::Pending,
+            };
+            check_eq!(work.as_mut().poll(&mut cx), expected);
+        }
+        if let Exit::Interrupted(reason) = exit {
+            publication.interrupt(&mut session, EPOCH, clock.now_ms(), reason);
+        }
+        // Even a later interruption past OPEN expiry cannot rewrite the original cause.
+        clock.0.store(OPEN_START + 5_010, Ordering::Relaxed);
+        publication.interrupt(&mut session, EPOCH, clock.now_ms(), protocol::Error::Cancelled);
+        finish_resumed(&mut publication, &session, clock, &events)?;
+        let mut evidence = Evidence::new(OPEN_START);
+        let published = events.borrow();
+        check!(matches!(published.first(), Some(Update::Start { at_ms: OPEN_START })));
+        for &update in published.iter().skip(1) {
+            check!(evidence.apply(update), "duplicate or invalid publication {update:?}");
+        }
+        let expected = match exit {
+            Exit::Returned(result) => result.err(),
+            Exit::Interrupted(reason) => Some(reason),
+        };
+        check_eq!(evidence.summary().fault, expected);
+        check_eq!(evidence.summary().ended_at_ms, Some(OPEN_START + 5_010));
+        check_eq!(evidence.summary().cleanup, CleanupOutcome::Clean);
+        check_eq!(evidence.summary().adapter_mv, Some(13_712));
+        check_eq!(link.sent.first().checked()?, &[0x1F, 0x12, 0, 0]);
+        Ok(evidence)
+    }
+
+    /// Suspend terminal `publication` before trace acceptance, then again before
+    /// End. Resume against the same `session`, `clock` and accepted `events`.
+    ///
+    /// # Errors
+    /// Returns an early completion, a missing suspension or repeated trace.
+    fn finish_resumed(
+        publication: &mut collection_flow::Publication,
+        session: &protocol::Session,
+        clock: &Time,
+        events: &RefCell<Vec<Update>>,
+    ) -> Result<(), String> {
+        for block_trace in [true, false] {
+            let blocked = async |update| {
+                if matches!(update, Update::Trace(_)) && block_trace
+                    || matches!(
+                        update,
+                        Update::End {
+                            at_ms: _,
+                            completed: _,
+                            fault: _,
+                            cleanup: _,
+                            last_submission: _
+                        }
+                    )
+                {
+                    pending::<()>().await;
+                }
+                events.borrow_mut().push(update);
+            };
+            let mut finish = pin!(collection_flow::finish(
+                publication,
+                session,
+                clock,
+                CleanupOutcome::Clean,
+                &blocked,
+            ));
+            check!(
+                finish
+                    .as_mut()
+                    .poll(&mut Context::from_waker(Waker::noop()))
+                    .is_pending()
+            );
+            check_eq!(
+                events
+                    .borrow()
+                    .iter()
+                    .filter(|item| matches!(item, Update::Trace(_)))
+                    .count(),
+                usize::from(!block_trace)
+            );
+        }
+        let emit = async |update| events.borrow_mut().push(update);
+        ready(collection_flow::finish(
+            publication,
+            session,
+            clock,
+            CleanupOutcome::Clean,
+            &emit,
+        ))?;
+        ready(collection_flow::finish(
+            publication,
+            session,
+            clock,
+            CleanupOutcome::Clean,
+            &emit,
+        ))?;
+        Ok(())
+    }
+
+    /// Returns unit when silent OPEN and a simultaneous deadline reply each leave
+    /// one locally completed OPEN with no handle, CLOSE, arbitration or ECU reads.
+    ///
+    /// # Errors
+    /// Reports a retry, an advanced command or incorrect timeout evidence.
+    #[test]
+    fn silent_open_and_deadline_tie_freeze_before_cleanup_without_replay() -> Result<(), String> {
+        for open in [OpenScript::Silent, OpenScript::Delayed(5_000)] {
+            let mut link = Link {
+                open,
+                ..Default::default()
+            };
+            let evidence = drive_open(
+                &mut link,
+                &[0, 2_000, 4_999],
+                5_000,
+                Exit::Returned(Err(protocol::Error::Timeout)),
+            )?;
+            check_eq!(link.sent.len(), 2);
+            check_eq!(link.sent.get(1).checked()?, &[0x1F, 0x30, 0, 6, 0, 0, 7, 0xA1, 0x20, 0]);
+            check_eq!(link.open_preparations, [OPEN_START]);
+            let summary = evidence.summary();
+            check_eq!(summary.handle, None);
+            check!(!summary.configured && !summary.completed && !evidence.successful());
+            check!(evidence.terminal().is_empty());
+            check_eq!(
+                summary.last_submission,
+                Some(protocol::Submission {
+                    command: protocol::Command::Open,
+                    state: protocol::SendState::LocallyComplete,
+                    attempted_at_ms: Some(OPEN_START),
+                    completed_at_ms: Some(OPEN_START),
+                })
+            );
+            let trace = summary.trace.checked()?;
+            check_eq!(trace.step, Step::Receive);
+            check_eq!((trace.ready_ms, trace.sent_ms), (Some(0), Some(0)));
+            check_eq!((trace.first_ms, trace.opened_ms, trace.packets), (None, None, 0));
+            check_eq!((trace.stopped_ms, trace.last_ms), (Some(5_000), Some(5_000)));
+            for id in ReadId::ALL {
+                check_eq!(evidence.row(id).attempted_at_ms(), None);
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns unit when the shorter submission deadline stops an in-flight
+    /// OPEN without a reply wait or replay, even after both local pool retries.
+    ///
+    /// # Errors
+    /// Reports an incorrect attempt time, lost uncertainty or renewed deadline.
+    #[test]
+    fn pending_open_send_expires_from_permit_even_after_retry_waits() -> Result<(), String> {
+        let mut link = Link {
+            busy: 2,
+            block_at: Some(2),
+            ..Default::default()
+        };
+        let evidence = drive_open(
+            &mut link,
+            &[0, 10, 40, 1_999],
+            2_000,
+            Exit::Returned(Err(protocol::Error::Timeout)),
+        )?;
+        check_eq!(link.sent.len(), 2);
+        let last = evidence.summary().last_submission.checked()?;
+        check_eq!(last.command, protocol::Command::Open);
+        check_eq!(last.attempted_at_ms, Some(OPEN_START + 40));
+        check_eq!(last.completed_at_ms, None);
+        check_eq!(last.state, protocol::SendState::InFlightUnknown);
+        let trace = evidence.summary().trace.checked()?;
+        check_eq!(trace.step, Step::Submit);
+        check_eq!(
+            (trace.ready_ms, trace.sent_ms, trace.stopped_ms),
+            (Some(40), None, Some(2_000))
+        );
+        Ok(())
+    }
+
+    /// Returns unit when local pool waits preserve the original deadline and a
+    /// delayed handle advances the manifest exactly once.
+    ///
+    /// # Errors
+    /// Reports an incorrect retry schedule, delayed response or repeated command.
+    #[test]
+    fn pool_recovery_and_delayed_open_share_one_permit() -> Result<(), String> {
+        let mut link = Link {
+            busy: 2,
+            open: OpenScript::Delayed(4_999),
+            ..Default::default()
+        };
+        let evidence = drive_open(
+            &mut link,
+            &[0, 9, 10, 39, 40, 2_000, 4_998],
+            4_999,
+            Exit::Returned(Ok(())),
+        )?;
+        check_eq!(link.open_preparations, [OPEN_START, OPEN_START + 10, OPEN_START + 40]);
+        check_eq!(link.sent.len(), 32);
+        check_eq!(link.sent.get(1).checked()?, &[0x1F, 0x30, 0, 6, 0, 0, 7, 0xA1, 0x20, 0]);
+        check_eq!(link.sent.get(2).checked()?.get(..5).checked()?, &[0x1F, 0x34, 0, 15, 7]);
+        check!(evidence.successful());
+        let trace = evidence.summary().trace.checked()?;
+        check_eq!((trace.retries, trace.prepared), (2, 32));
+        check_eq!((trace.ready_ms, trace.sent_ms), (Some(40), Some(40)));
+        check_eq!(
+            (trace.first_ms, trace.opened_ms, trace.packets),
+            (Some(4_999), Some(4_999), 1)
+        );
+        check_eq!(trace.stopped_ms, None);
+        check_eq!(trace.step, Step::Closed);
+        Ok(())
+    }
+
+    /// Returns unit when exhaustion or cancellation during local waits prevents
+    /// the first OPEN submission. The original observation survives delayed cleanup.
+    ///
+    /// # Errors
+    /// Reports granted authority, excess retries or changed terminal evidence.
+    #[test]
+    fn pool_exhaustion_and_backoff_cancellation_never_submit_open() -> Result<(), String> {
+        let mut link = Link {
+            busy: 3,
+            ..Default::default()
+        };
+        let exhausted = drive_open(
+            &mut link,
+            &[0, 9, 10, 39],
+            40,
+            Exit::Returned(Err(protocol::Error::Capacity)),
+        )?;
+        check_eq!(link.open_preparations, [OPEN_START, OPEN_START + 10, OPEN_START + 40]);
+        check_eq!(link.sent.len(), 1);
+        let trace = exhausted.summary().trace.checked()?;
+        check_eq!(
+            (trace.step, trace.retries, trace.stopped_ms),
+            (Step::Credit, 2, Some(40))
+        );
+        check_eq!(
+            exhausted.summary().last_submission.checked()?.state,
+            protocol::SendState::NotAttempted
+        );
+
+        let mut blocked = Link {
+            busy: 2,
+            ..Default::default()
+        };
+        let cancelled = drive_open(
+            &mut blocked,
+            &[0, 10],
+            39,
+            Exit::Interrupted(protocol::Error::Cancelled),
+        )?;
+        check_eq!(blocked.open_preparations, [OPEN_START, OPEN_START + 10]);
+        check_eq!(blocked.sent.len(), 1);
+        let stopped = cancelled.summary().trace.checked()?;
+        check_eq!(
+            (stopped.step, stopped.retries, stopped.stopped_ms),
+            (Step::Backoff, 1, Some(39))
+        );
+        check_eq!(stopped.sent_ms, None);
+        Ok(())
+    }
+
+    /// Returns unit when a complete unsolicited handle during preparation
+    /// revokes the outstanding permit and remains available as raw evidence.
+    ///
+    /// # Errors
+    /// Reports missing evidence or a command issued after premature ingress.
+    #[test]
+    fn early_handle_after_credit_cannot_authorize_open_or_arbitration() -> Result<(), String> {
+        let mut link = Link {
+            early_open: Some(vec![0x1F, 0xB0, 0, 1, 7]),
+            ..Default::default()
+        };
+        let evidence = drive_open(&mut link, &[], 0, Exit::Returned(Err(protocol::Error::Frame)))?;
+        check_eq!(link.sent.len(), 1);
+        check_eq!(link.drops.load(Ordering::Relaxed), 2);
+        check_eq!(evidence.terminal(), &[0x1F, 0xB0, 0, 1, 7]);
+        check_eq!(evidence.summary().handle, None);
+        check_eq!(
+            evidence.summary().last_submission.checked()?.state,
+            protocol::SendState::NotAttempted
+        );
+        let trace = evidence.summary().trace.checked()?;
+        check_eq!((trace.step, trace.sent_ms, trace.packets), (Step::Queue, None, 0));
+        Ok(())
+    }
+
+    /// Returns unit when signaling and receive errors retain transport failure
+    /// while an externally interrupted receive keeps its original stop cause.
+    ///
+    /// # Errors
+    /// Reports a retry after signaling, changed failure attribution or lost timing.
+    #[test]
+    fn transport_loss_and_user_interruption_keep_the_first_observation() -> Result<(), String> {
+        for (open, expected, sends) in [
+            (OpenScript::SignalFailure, Step::Credit, 1),
+            (OpenScript::ReceiveFailure, Step::Receive, 2),
+        ] {
+            let mut link = Link {
+                open,
+                ..Default::default()
+            };
+            let evidence = drive_open(&mut link, &[], 0, Exit::Returned(Err(protocol::Error::Transport)))?;
+            check_eq!(link.open_preparations, [OPEN_START]);
+            check_eq!(link.sent.len(), sends);
+            let trace = evidence.summary().trace.checked()?;
+            check_eq!((trace.step, trace.retries), (expected, 0));
+            check_eq!(trace.sent_ms, (sends == 2).then_some(0));
+        }
+        for reason in [protocol::Error::Cancelled, protocol::Error::Transport] {
+            let mut link = Link {
+                open: OpenScript::Silent,
+                ..Default::default()
+            };
+            let evidence = drive_open(&mut link, &[0], 4_998, Exit::Interrupted(reason))?;
+            check_eq!(link.sent.len(), 2);
+            let trace = evidence.summary().trace.checked()?;
+            check_eq!((trace.step, trace.stopped_ms), (Step::Receive, Some(4_998)));
+        }
+        Ok(())
+    }
+
+    /// Returns unit when an interrupted prelude retains the observed stage's
+    /// cause without ever creating a command permit or inferring user action.
+    ///
+    /// # Errors
+    /// Reports an unexpected fault classification or fabricated submission.
+    #[test]
+    fn prelude_and_inspection_faults_survive_without_submission() -> Result<(), String> {
+        for (reason, expected) in [
+            (Reason::TimedOut, protocol::Error::Timeout),
+            (Reason::Cancelled, protocol::Error::Cancelled),
+            (Reason::TimeReversed, protocol::Error::Clock),
+            (Reason::Eof, protocol::Error::Frame),
+            (Reason::UnexpectedEmptySdu, protocol::Error::Frame),
+            (Reason::CleanupFailed, protocol::Error::Transport),
+            (Reason::UnexpectedEvent, protocol::Error::State),
+        ] {
+            let mut session = protocol::Session::new();
+            let mut publication = collection_flow::Publication::new(0);
+            publication.interrupt(&mut session, EPOCH, 0, collection_flow::prelude_error(reason));
+            let events = RefCell::new(Vec::new());
+            finish_resumed(&mut publication, &session, &Time::default(), &events)?;
+            let mut evidence = Evidence::new(0);
+            for &update in events.borrow().iter().skip(1) {
+                check!(evidence.apply(update));
+            }
+            check_eq!(evidence.summary().fault, Some(expected));
+            check_eq!(evidence.summary().last_submission, None);
+            check_eq!(evidence.summary().trace.checked()?.step, Step::Admission);
+        }
+        for (reason, expected) in [
+            (FailureReason::Capacity, protocol::Error::Capacity),
+            (FailureReason::Timeout, protocol::Error::Timeout),
+            (FailureReason::Disconnected, protocol::Error::Transport),
+            (FailureReason::Hci(0x16), protocol::Error::Transport),
+        ] {
+            check_eq!(collection_flow::inspection_error(reason, None), expected);
+            check_eq!(
+                collection_flow::inspection_error(reason, Some(Reason::CleanupFailed)),
+                expected
+            );
+            check_eq!(
+                collection_flow::inspection_error(reason, Some(Reason::TimeReversed)),
+                protocol::Error::Clock
+            );
+            check_eq!(
+                collection_flow::inspection_error(reason, Some(Reason::UnexpectedEmptySdu)),
+                protocol::Error::Frame
+            );
+        }
+        Ok(())
     }
 
     /// The complete finite trace uses one voltage/open/config,28 reads and one close; cleanup remains separate.

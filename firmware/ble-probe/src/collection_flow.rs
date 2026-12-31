@@ -3,11 +3,56 @@ use core::pin::pin;
 
 use dashboard_core::ble::canyonero::collection::{Command, Error, Event, ReadStatus, Request, Session};
 use dashboard_core::ble::canyonero::reads::ReadId;
-use dashboard_core::ble::canyonero::{CleanupOutcome, Epoch};
+use dashboard_core::ble::canyonero::trace::{Step, Trace};
+use dashboard_core::ble::canyonero::{CleanupOutcome, Epoch, Reason};
 use dashboard_core::discovery::collection::Update;
 use dashboard_core::discovery::{FailureReason, Payload};
 
 use crate::identity_flow::{Clock, before};
+
+/// Return the portable cause of an identity prelude failure `reason`.
+/// Full identity details remain in their original evidence record.
+pub(super) const fn prelude_error(reason: Reason) -> Error {
+    match reason {
+        Reason::TimedOut | Reason::CleanupTimedOut => Error::Timeout,
+        Reason::TimeReversed | Reason::ClockOverflow => Error::Clock,
+        Reason::Cancelled | Reason::Parked => Error::Cancelled,
+        Reason::UnexpectedEvent => Error::State,
+        Reason::Protocol(_) | Reason::UnexpectedEmptySdu | Reason::Eof => Error::Frame,
+        Reason::Transport(_) | Reason::CleanupFailed => Error::Transport,
+    }
+}
+
+/// Return the earlier identity `fault` in preference to a wrapper's inspection `reason`.
+/// A generic transport fault still permits more precise capacity or timeout evidence.
+pub(super) const fn inspection_error(
+    reason: FailureReason,
+    fault: Option<Reason>,
+) -> Error {
+    if let Some(first) = fault {
+        let cause = prelude_error(first);
+        if !matches!(cause, Error::Transport) {
+            return cause;
+        }
+    }
+    if matches!(reason, FailureReason::Timeout) {
+        Error::Timeout
+    } else if matches!(reason, FailureReason::Capacity) {
+        Error::Capacity
+    } else {
+        Error::Transport
+    }
+}
+
+/// One receive-window preparation outcome. Only allocation failure before any
+/// grant or controller submission can be retried under the original permit.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Window {
+    /// One backed inbound credit, peer transmit allowance and idle receive path.
+    Ready,
+    /// The receive pool was empty before any signaling or state mutation.
+    PoolBusy,
+}
 
 /// Narrow writer for nonforgeable collection permits on the already admitted INFO channel.
 pub(super) trait Transport {
@@ -15,11 +60,18 @@ pub(super) trait Transport {
     type Sdu: AsRef<[u8]>;
     /// Synchronously dequeues at most one already complete SDU, returning None if empty.
     /// Must not poll a receive future, grant credits, register waiters or submit signaling.
-    /// The normal awaited receive remains responsible for credit replenishment.
+    /// Check before issuing a permit and again after asynchronous preparation.
     ///
     /// # Errors
     /// Returns the transport failure before any new permit can be acquired.
     fn try_receive(&mut self) -> Result<Option<Self::Sdu>, Error>;
+    /// Validate ownership synchronously, then lend the channel to one credit operation.
+    /// A returned pool shortage guarantees no credit or I/O was attempted.
+    ///
+    /// # Errors
+    /// Reject a stale owner before creating the future. All asynchronous link,
+    /// signaling and stale-ingress errors are terminal.
+    fn prepare(&mut self) -> Result<impl Future<Output = Result<Window, Error>>, Error>;
     /// Consumes `request` once on the current owner, validating its token against `session`
     /// and current external generation immediately before I/O at `clock` time. The writer
     /// must call `mark_attempt` before polling hardware and call `sent` immediately on local completion.
@@ -44,6 +96,10 @@ pub(super) trait Transport {
 
 /// Small resumable publication state; raw bytes remain in the externally owned protocol session.
 pub(super) struct Publication {
+    /// Timing and phase observations retained if the operation future is dropped.
+    trace: Trace,
+    /// Original permit issue time in boot milliseconds, absent before the first command.
+    issued_ms: Option<u64>,
     /// Original explicit authorization time, pending until the event queue accepts Start.
     start: Option<u64>,
     /// One accepted protocol observation awaiting queue acceptance.
@@ -77,6 +133,8 @@ struct RowProgress {
 
 /// Resumable queue acceptance for terminal evidence and link cleanup.
 struct TerminalProgress {
+    /// The queue accepted the frozen transport snapshot, prior to End.
+    traced: bool,
     /// Terminal raw header accepted by the queue; cancellation cannot duplicate it.
     terminal_header: bool,
     /// Terminal prefix accepted by the queue, in bytes.
@@ -89,6 +147,8 @@ impl Publication {
     /// Returns fresh resumable publication state with Start pending and no observed results.
     pub(super) const fn new(at_ms: u64) -> Self {
         Self {
+            trace: Trace::new(),
+            issued_ms: None,
             start: Some(at_ms),
             event: None,
             progress: RowProgress {
@@ -103,6 +163,7 @@ impl Publication {
             completed: false,
             failure: None,
             terminal: TerminalProgress {
+                traced: false,
                 terminal_header: false,
                 terminal_offset: 0,
                 ended: false,
@@ -114,6 +175,74 @@ impl Publication {
     /// Actual link cleanup remains an independent prerequisite for UI success.
     pub(super) fn successful(&self) -> bool {
         self.completed && self.all_positive && usize::from(self.rows) == ReadId::ALL.len() && self.failure.is_none()
+    }
+
+    /// Record the host's first complete SDU and count subsequent fragments of
+    /// the OPEN reply at `received` boot milliseconds, even on a decoder error.
+    fn observe_open(
+        &mut self,
+        received: u64,
+    ) {
+        if let Some(elapsed) = self.elapsed(received)
+            && self.trace.sent_ms.is_some_and(|sent| sent <= elapsed)
+        {
+            self.trace.first_ms = self.trace.first_ms.or(Some(elapsed));
+            self.trace.packets = self.trace.packets.saturating_add(1);
+        }
+    }
+
+    /// Returns elapsed command milliseconds at boot time `now`. Reserve 65535
+    /// for missing, reversed or unrepresentable offsets.
+    fn elapsed(
+        &self,
+        now: u64,
+    ) -> Option<u16> {
+        let offset = now.checked_sub(self.issued_ms?)?;
+        u16::try_from(offset).ok().filter(|&ms| ms != u16::MAX)
+    }
+
+    /// Freeze elapsed times from `session` at boot millisecond `now`, before cleanup.
+    /// Backward clock faults must not make previously valid evidence unsaveable.
+    fn freeze(
+        &mut self,
+        session: &Session,
+        now: u64,
+    ) {
+        let elapsed = self.elapsed(now);
+        self.trace.last_ms = elapsed;
+        if let Some(last) = session.submission()
+            && last.command == Command::Open
+            && self.trace.opened_ms.is_none()
+        {
+            self.trace.stopped_ms = elapsed.filter(|&ms| {
+                self.trace
+                    .first_ms
+                    .or(self.trace.sent_ms)
+                    .or(self.trace.ready_ms)
+                    .is_none_or(|prior| ms >= prior)
+            });
+        }
+    }
+
+    /// Revoke `session` for `epoch` at the first observed interruption `now` in boot ms.
+    /// Freeze `cause` before teardown waits. An earlier session error remains authoritative.
+    pub(super) fn interrupt(
+        &mut self,
+        session: &mut Session,
+        epoch: Epoch,
+        now: u64,
+        cause: Error,
+    ) {
+        if self.failure.is_some() || self.completed {
+            return;
+        }
+        let stopped = session.cancel(epoch, now);
+        let first = match stopped {
+            Err(Error::Cancelled | Error::Stale) | Ok(()) => cause,
+            Err(error) => error,
+        };
+        self.failure = Some(first);
+        self.freeze(session, now);
     }
 }
 
@@ -204,23 +333,84 @@ pub(super) async fn run(
         work.await
     };
     if let Err(error) = result {
-        // Preserve the first failure if cancellation or publication also fails.
-        publication.failure = publication.failure.or(Some(error));
-        // Keep the timeout observation before cancellation. A stale call must
-        // leave its successor alone. Every active rejection retires the permit.
-        if error == Error::Timeout
-            && let Err(expiry) = session.tick(epoch, clock.now_ms())
-        {
-            debug_assert!(
-                expiry == Error::Stale || session.fault() == Some(expiry),
-                "unlatched timer fault"
-            );
+        publication.interrupt(session, epoch, clock.now_ms(), error);
+        return Err(publication.failure.unwrap_or(error));
+    }
+    result
+}
+
+/// Return success if `transport` has no complete unsolicited SDU before the next write.
+/// `session` keeps a bounded prefix for the current `epoch` at boot millisecond `now`.
+///
+/// # Errors
+/// A lost transport or any queued bytes terminate this attempt, including before CLOSE.
+fn require_empty(
+    transport: &mut impl Transport,
+    session: &mut Session,
+    epoch: Epoch,
+    now: u64,
+) -> Result<(), Error> {
+    if let Some(packet) = transport.try_receive()? {
+        return session.reject_queued(epoch, now, packet.as_ref());
+    }
+    Ok(())
+}
+
+/// Prepare the one-use `request` on `transport` under the original `session` deadline.
+///
+/// `clock` supplies milliseconds. `epoch` guards unexpected input. `publication`
+/// tracks delays even if cancellation drops this future. Return success for local
+/// submission only. Never replay a send.
+///
+/// # Errors
+/// Exhausted local retries, early input, stale authority, signal or send failure.
+async fn submit(
+    request: Request,
+    transport: &mut impl Transport,
+    session: &mut Session,
+    epoch: Epoch,
+    clock: &impl Clock,
+    publication: &mut Publication,
+) -> Result<(), Error> {
+    // Both waits are local scheduling choices, never adapter or ECU timeouts.
+    let mut backoffs = [10_u64, 30].into_iter();
+    loop {
+        publication.trace.step = Step::Credit;
+        session.validate(request.token(), clock.now_ms())?;
+        let window = {
+            let preparation = pin!(transport.prepare()?);
+            preparation.await
+        };
+        session.validate(request.token(), clock.now_ms())?;
+        // A peer may have sent data while signaling or waiting for credit.
+        // Recover an unexpected complete SDU even when preparation rejected it.
+        if window.is_err() {
+            require_empty(transport, session, epoch, clock.now_ms())?;
         }
-        let stopped = session.cancel(epoch, clock.now_ms());
-        debug_assert!(
-            matches!(stopped, Err(Error::Stale)) || (stopped.is_err() && session.finished()),
-            "cancellation must retire the active command"
-        );
+        if window? == Window::Ready {
+            break;
+        }
+        let delay = backoffs.next().ok_or(Error::Capacity)?;
+        publication.trace.step = Step::Backoff;
+        let wake = clock.now_ms().checked_add(delay).ok_or(Error::Clock)?;
+        clock.until(wake).await;
+        session.validate(request.token(), clock.now_ms())?;
+        require_empty(transport, session, epoch, clock.now_ms())?;
+        publication.trace.retries = publication.trace.retries.saturating_add(1);
+    }
+    publication.trace.prepared = publication.trace.prepared.saturating_add(1);
+    let opening = session.submission().is_some_and(|last| last.command == Command::Open);
+    if opening {
+        publication.trace.ready_ms = publication.elapsed(clock.now_ms());
+    }
+    publication.trace.step = Step::Queue;
+    require_empty(transport, session, epoch, clock.now_ms())?;
+    publication.trace.step = Step::Submit;
+    let result = transport.send(request, session, clock).await;
+    if opening && let Some(sent) = session.submission().and_then(|last| last.completed_at_ms) {
+        publication.trace.sent_ms = publication
+            .elapsed(sent)
+            .filter(|&ms| publication.trace.ready_ms.is_some_and(|ready| ready <= ms));
     }
     result
 }
@@ -268,17 +458,17 @@ async fn run_inner(
     session.start(epoch, admitted_at, admitted)?;
     loop {
         let deadline = session.deadline_ms().ok_or(Error::State)?;
+        publication.trace.step = Step::Publish;
         before(clock, deadline, pin!(publish_pending(publication, session, emit)))
             .await
             .map_err(race_error)??;
-        if session.ready_for_request()
-            && let Some(packet) = transport.try_receive()?
-        {
-            let rejected = session.reject_queued(epoch, clock.now_ms(), packet.as_ref());
-            drop(packet);
-            return Err(rejected.err().unwrap_or(Error::State));
+        if session.ready_for_request() {
+            publication.trace.step = Step::Queue;
+            require_empty(transport, session, epoch, clock.now_ms())?;
         }
-        if let Some(request) = session.next_request(epoch, clock.now_ms(), true)? {
+        let issued = clock.now_ms();
+        if let Some(request) = session.next_request(epoch, issued, true)? {
+            publication.issued_ms = Some(issued);
             if let Some(submission) = session.submission()
                 && let Command::Read(id) = submission.command
             {
@@ -289,21 +479,34 @@ async fn run_inner(
                 publication.progress.row_offset = 0;
             }
             let send_deadline = session.deadline_ms().ok_or(Error::State)?;
-            before(clock, send_deadline, pin!(transport.send(request, session, clock)))
-                .await
-                .map_err(race_error)??;
+            before(
+                clock,
+                send_deadline,
+                pin!(submit(request, transport, session, epoch, clock, publication)),
+            )
+            .await
+            .map_err(race_error)??;
             continue;
         }
+        publication.trace.step = Step::Receive;
         let packet = before(clock, deadline, pin!(transport.receive()))
             .await
             .map_err(race_error)??;
-        let observed = session.receive(epoch, clock.now_ms(), packet.as_ref());
+        publication.trace.step = Step::Decode;
+        let received = clock.now_ms();
+        if session.submission().is_some_and(|last| last.command == Command::Open) {
+            publication.observe_open(received);
+        }
+        let observed = session.receive(epoch, received, packet.as_ref());
         drop(packet);
         let at_ms = clock.now_ms();
         publication.event = match observed? {
             Event::Pending | Event::FlowControlNeeded => None,
             Event::Voltage(millivolts) => Some(Update::Voltage { millivolts, at_ms }),
-            Event::Opened(handle) => Some(Update::Opened { handle, at_ms }),
+            Event::Opened(handle) => {
+                publication.trace.opened_ms = publication.elapsed(received);
+                Some(Update::Opened { handle, at_ms })
+            }
             Event::Configured => Some(Update::Configured { at_ms }),
             Event::ReadComplete { id, status } => {
                 publication.rows = publication.rows.checked_add(1).ok_or(Error::State)?;
@@ -323,6 +526,8 @@ async fn run_inner(
             }
             Event::Finished => {
                 publication.completed = true;
+                publication.trace.step = Step::Closed;
+                publication.freeze(session, at_ms);
                 return Ok(());
             }
         };
@@ -373,6 +578,10 @@ pub(super) async fn finish(
         publication.failure = publication.failure.or(Some(Error::Capacity));
     }
     let incomplete = (!publication.completed).then_some(Error::Cancelled);
+    if !publication.terminal.traced {
+        emit(Update::Trace(publication.trace)).await;
+        publication.terminal.traced = true;
+    }
     emit(Update::End {
         at_ms: clock.now_ms(),
         completed: publication.completed,

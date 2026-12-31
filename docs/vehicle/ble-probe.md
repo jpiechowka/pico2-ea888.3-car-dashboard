@@ -15,7 +15,17 @@ share controls, capture storage/export and diagnostics. A third
 [NGM collector image](ngm-collector.md) retains adapter-only Inspect and separately
 confirms a fixed ECU read manifest; its active CAN policy does not apply to this
 standard image. Feature unification cannot change the linked tool policy.
+Core 1 checks live evidence against the same linked image and revision before
+accepting updates. Even if the collector feature is enabled, this image rejects
+live identity and ECU evidence and cannot confirm the collector reservation.
 Default firmware builds still select the dashboard.
+
+All three tools can read [saved v1–v7 captures](ble-probe-captures.md#collection-transport-trace-v7).
+The standard probe and adapter-only Inspect still write v5. A saved collector
+result starts with attempted DIDs, complete replies, adapter supply and the
+last command or failure. V7 also shows OPEN timing and local resource retries.
+Those are historical observations only. Viewing them never sends an adapter
+command. See the [offline OPEN investigation](../validation/ngm-open-2026-12-30.md).
 
 The [2 November full audit](../validation/full-firmware-audit-2026-11-02.md)
 records the shared scan/connection/HCI fixes, memory checks and offline validation.
@@ -498,7 +508,7 @@ the one-byte `BLE_PROBE_TOOL_KIND` symbol in `.probe_tool` (0 for standard probe
 1 for the separate identity tool, 2 for the confirmed ECU collector). Filenames
 alone do not select policy. The 32-byte source marker remains separately checked. Older schema-1 receipts require
 their historical checker and do not establish admission of newly built images.
-Current v5 identity and v6 collection captures and shared binary changes
+Current v5 identity and v6/v7 collection support and shared binary changes
 require fresh linked receipts. See the [December linked images](../validation/strict-nightly-2026-12-27.md#linked-image-checks)
 for the current checks. The historical figures below apply to earlier binaries.
 

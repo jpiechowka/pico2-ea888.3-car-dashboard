@@ -1,11 +1,12 @@
 # NGM and OBDeleven evidence boundaries
 
-Updated 2026-10-24 against captured evidence and the pinned source below.
+Updated 2026-12-30 against captured evidence and the pinned sources below.
 This is a research guide for [saved probe evidence](ble-probe-captures.md), not an
 enabled adapter profile or a claim of working autonomous access. The standard probe sends
 no proprietary commands, pairing/authentication sequence or ECU request.
 The separate [NGM identity utility](ngm-identity.md) implements an explicit
-INFO-only trial; its implementation does not establish physical interoperability.
+INFO-only trial. The [collector OPEN review](../validation/ngm-open-2026-12-30.md)
+records what one physical adapter returned and where the confirmed attempt stopped.
 
 ## What a capture lets us start offline
 
@@ -34,17 +35,23 @@ controller as a Core 6.1 implementation.
 
 ## NGM / ECUconnect family
 
-The owner identifies slot 2 from the garage capture as their NGM adapter. The
+The owner identified slot 2 of the earlier standard-probe session as their NGM adapter. The
 standard capture independently contains Device Information strings `Vanille-Media`,
 `ECUconnect`, `S3/V2` and `0.8.0.422`, a `nimble` GAP name and FFF1 with readable
 0081/0082/FFF2/FFF3 characteristics. This matches the owner's prior app observation
 and public family layout. The capture has no vendor-value reads or CoC exchange;
 its ATT MTU 247 is not an observed CoC MTU. Raw addresses and captures stay private.
 
-NGM advertises BLE/Wi-Fi and an ESP32 platform, and explicitly does not market the
-adapter as a universal third-party diagnostic interface. This is a product
-support boundary, not a description of the wire enforcement mechanism.
-[NGM product documentation](https://ngmapp.com/products/ngm-obd2-bluetooth-adapter).
+The later collector session reached INFO in all three captures. The two
+Inspect captures used v5. Slot 3 was a v6 collection with an adapter supply of
+13,712 mV and a locally completed OPEN. The Pico recorded no handle before
+timeout and attempted zero of the 28 planned reads. These observations apply
+to the reported S3/V2 0.8.0.422 device and the retained build only.
+
+[NGM's product documentation](https://ngmapp.com/products/ngm-obd2-adapter)
+describes the adapter as intended for its own app and excludes general
+third-party diagnostics from the advertised use. It does not document how
+this boundary is enforced on the wire.
 
 The public ECUconnect family implementation was reviewed at immutable
 Swift-CANyonero revision `78091bb5599c4f5e3002fbd5700b826a625e8b04`:
@@ -55,12 +62,13 @@ Swift-CANyonero revision `78091bb5599c4f5e3002fbd5700b826a625e8b04`:
   uses a supplied PSM and low Bluetooth security. That path does not derive its
   PSM from this probe's descriptor table.
 - [Protocol header](https://github.com/Automotive-Swift/Swift-CANyonero/blob/78091bb5599c4f5e3002fbd5700b826a625e8b04/Sources/libCANyonero/include/Protocol.hpp)
-  provides a framing/command-family lead. It was read, not executed against the
-  owned adapter; acceptance by NGM firmware is unproved.
+  provides the framing and command definitions. The collector's own Rust
+  implementation observed INFO and voltage. OPEN acceptance remains unknown.
 
 Decimal 129 is `0x0081`, in the dynamic SPSM range. The SIG specifies discovery of
 dynamic SPSM through GATT on reconnection. The public default is a family-specific
-lead, not a universally assigned ECUconnect port or a measured NGM value.
+lead. Configured 129 carried INFO in the collector captures. It was neither
+discovered from GATT nor established as a universal ECUconnect port.
 [L2CAP specification, Table 4.15](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-61/out/en/host/logical-link-control-and-adaptation-protocol-specification.html).
 Finding `FFF1` does not establish that PSM 129 works. The standard probe does not
 open CoC channels. The explicit identity utility tries this one source-configured
@@ -68,17 +76,19 @@ candidate after fresh discovery, retaining the offered/observed limits and exact
 refusal separately. It never labels the candidate as discovered. The characteristic
 UUID 0081 is not evidence that its value encodes the same numeric SPSM.
 
-The shared Rust codec/session implements only INFO `1F 11 00 00`, a bounded
-response and terminal cleanup. The vendored CoC fixes cover per-frame progress,
+The INFO-only session implements one INFO request, a bounded response and
+terminal cleanup. The vendored CoC fixes cover per-frame progress,
 backed receive credits, segmentation and canceled/closed ownership. See the
 [implementation and verification record](../validation/ngm-identity-2026-10-24.md).
 No upstream CLI command was run against the adapter: upstream `info` workflows
 can include additional voltage/configuration work beyond this utility's scope.
 
-Future qualification would need accepted transport establishment, actual channel
-limits, identity response, framing/reassembly, reconnect behavior and any access
-control. Exact DNUC request definitions and scaling remain separate from adapter
-transport. See the [ECU reference](ecu-reference/README.md).
+The [separate collector](ngm-collector.md) adds a confirmed finite command
+sequence. The next open question is whether raw OPEN returns a matching
+handle under the revised receive-credit and timing policy. A timeout alone
+cannot establish a firmware restriction or ECU refusal. Reconnect behavior,
+access controls and any autonomous traffic remain unqualified. Exact DNUC
+request definitions and scaling require [separate evidence](ecu-reference/README.md).
 
 ## OBDeleven 3
 

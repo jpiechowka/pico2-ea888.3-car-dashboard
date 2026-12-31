@@ -1,8 +1,9 @@
-//! Capture-v6 raw collection records; stable tags and borrowed bytes avoid a full evidence copy.
+//! Capture v6 and v7 share raw collection records. Only v7 appends frozen diagnostics to metadata.
 use super::{CaptureError, Reader, Writer};
 use crate::ble::canyonero::CleanupOutcome;
 use crate::ble::canyonero::collection::{Command, Error, EvidenceKind, ReadStatus, SendState, Submission};
 use crate::ble::canyonero::reads::ReadId;
+use crate::ble::canyonero::trace::Trace;
 use crate::discovery::collection::{Evidence, RowRef, Summary};
 
 /// Borrowed latest terminal prefix, not a complete command transcript or successful response.
@@ -61,6 +62,7 @@ const fn fault_code(error: Error) -> (u8, u8) {
         Error::Remote(code) => (7, code),
         Error::Diagnostic => (8, 0),
         Error::PendingLimit => (9, 0),
+        Error::Transport => (10, 0),
     }
 }
 /// Decodes stable fault `tag`/`value`, rejecting noncanonical auxiliary fields.
@@ -89,6 +91,7 @@ const fn fault(
         7 => Error::Remote(value),
         8 => Error::Diagnostic,
         9 => Error::PendingLimit,
+        10 => Error::Transport,
         _ => return Err(CaptureError::InvalidData),
     })
 }
@@ -137,20 +140,24 @@ fn read_command(reader: &mut Reader<'_>) -> Result<Command, CaptureError> {
         _ => return Err(CaptureError::InvalidData),
     })
 }
-/// Writes small `summary` metadata and fixed manifest count; errors leave untrusted partial output.
-/// `writer` receives or measures the summary. Returns unit on completion or its capacity error.
+/// Writes or measures `summary` in `writer`, including its manifest count and optional v7 trace.
+/// Returns unit on completion. Errors leave untrusted partial output.
 ///
 /// A 7 ms start populates both initial timestamps. See
 /// [`summary_decode_retains_only_partial_destination_on_error`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive/collection_codec.rs).
 ///
 /// # Errors
-/// An invalid command index or exhausted writer can leave a partial summary.
+/// Rejects invalid traces or transport errors without a trace. An invalid command index or
+/// exhausted writer can leave a partial summary.
 // Real encoding and worst-case admission share this body under utility LTO.
 #[inline(never)]
 pub(super) fn write_summary(
     writer: &mut Writer<'_>,
     summary: &Summary,
 ) -> Result<(), CaptureError> {
+    if summary.fault == Some(Error::Transport) && summary.trace.is_none() {
+        return Err(CaptureError::InvalidData);
+    }
     writer.u8(1)?;
     writer.u16(0x7E0)?;
     writer.u16(0x7E8)?;
@@ -193,9 +200,17 @@ pub(super) fn write_summary(
         Some(EvidenceKind::Envelope) => 1,
         Some(EvidenceKind::DiagnosticPayload) => 2,
     })?;
-    writer.u16(summary.terminal_len)
+    writer.u16(summary.terminal_len)?;
+    if let Some(trace) = summary.trace.as_ref() {
+        if !trace.valid() {
+            return Err(CaptureError::InvalidData);
+        }
+        writer.bytes(&trace.bytes())?;
+    }
+    Ok(())
 }
 /// Reads `reader` into reusable unpublished `destination`, returning the fixed manifest count 28.
+/// `with_trace` requires exactly one additional 16-byte diagnostic snapshot in the v7 summary.
 ///
 /// After the version/address/count prefix passes, fields replace the slot in wire order;
 /// truncation/invalid-data errors may leave partial metadata, which must never be published.
@@ -209,6 +224,7 @@ pub(super) fn write_summary(
 pub(super) fn read_summary(
     reader: &mut Reader<'_>,
     destination: &mut Option<Summary>,
+    with_trace: bool,
 ) -> Result<u8, CaptureError> {
     if reader.u8()? != 1 || reader.u16()? != 0x7E0 || reader.u16()? != 0x7E8 {
         return Err(CaptureError::InvalidData);
@@ -259,6 +275,13 @@ pub(super) fn read_summary(
         _ => return Err(CaptureError::InvalidData),
     };
     summary.terminal_len = reader.u16()?;
+    if with_trace {
+        let bytes = reader.take(16)?.try_into().map_err(|_size| CaptureError::Truncated)?;
+        summary.trace = Some(Trace::from_bytes(bytes).ok_or(CaptureError::InvalidData)?);
+    }
+    if summary.fault == Some(Error::Transport) && summary.trace.is_none() {
+        return Err(CaptureError::InvalidData);
+    }
     Ok(count)
 }
 /// Writes borrowed `row` as tag 5, preserving incomplete prefix state; errors leave partial bytes.
@@ -419,10 +442,10 @@ pub(super) fn write_records(
 }
 /// Runs the same serializers over maximal small metadata/rows to reserve bytes without large arrays.
 ///
-/// `writer` receives or measures the worst-case 3260-byte collection extension, not valid vehicle evidence.
+/// `writer` receives or measures the worst-case 3276-byte collection extension using sizing data.
 /// Returns unit if the extension fits or a capacity error after advancing through the admitted prefix.
 ///
-/// A 3260-byte extension fits exactly at offset 4932. See
+/// A 3276-byte extension fits exactly at offset 4916. See
 /// [`maximum_reservation_uses_real_serializers_and_honors_8192_boundary`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/archive/collection_codec.rs).
 ///
 /// # Errors
@@ -448,6 +471,7 @@ pub(super) fn reserve(writer: &mut Writer<'_>) -> Result<(), CaptureError> {
         }),
         terminal_kind: Some(EvidenceKind::Envelope),
         terminal_len: 245,
+        trace: Some(Trace::new()),
     };
     write_summary(writer, &SUMMARY)?;
     for id in ReadId::ALL {
@@ -557,7 +581,8 @@ mod tests {
                 &mut Reader {
                     bytes: bytes.get(..length.checked_sub(1).checked()?).checked()?
                 },
-                &mut destination
+                &mut destination,
+                false
             ),
             Err(CaptureError::Truncated)
         );
@@ -568,7 +593,8 @@ mod tests {
                 &mut Reader {
                     bytes: bytes.get(..length).checked()?
                 },
-                &mut destination
+                &mut destination,
+                false
             ),
             Ok(28)
         );
@@ -577,7 +603,43 @@ mod tests {
         Ok(())
     }
 
-    /// Maximal summary 67 +28 rows 105 each +terminal 253 reserves exactly 3260 bytes.
+    /// Returns unit when every truncated trace clears the previous observation
+    /// before failing and an untraced transport fault cannot enter a legacy write.
+    ///
+    /// # Errors
+    /// Reports a retained trace, incomplete admission or invalid transport serialization.
+    #[test]
+    fn trace_requires_all_sixteen_bytes_even_on_decoder_reuse() -> Result<(), Message> {
+        let mut summary = *Evidence::new(1).summary();
+        summary.fault = Some(Error::Transport);
+        summary.ended_at_ms = Some(1);
+        summary.cleanup = CleanupOutcome::Clean;
+        let mut bytes = [0; 128];
+        let mut writer = Writer {
+            bytes: &mut bytes,
+            pos: 0,
+            measuring: false,
+        };
+        check_eq!(write_summary(&mut writer, &summary), Err(CaptureError::InvalidData));
+        check_eq!(writer.pos, 0);
+        summary.trace = Some(Trace::new());
+        write_summary(&mut writer, &summary).checked()?;
+        let length = writer.pos;
+        for end in length.checked_sub(16).checked()?..length {
+            let mut destination = Some(summary);
+            let mut reader = Reader {
+                bytes: bytes.get(..end).checked()?,
+            };
+            check_eq!(
+                read_summary(&mut reader, &mut destination, true),
+                Err(CaptureError::Truncated)
+            );
+            check_eq!(destination.checked()?.trace, None);
+        }
+        Ok(())
+    }
+
+    /// Maximal v7 summary 83 + 28 rows of 105 each + terminal 253 reserves exactly 3276 bytes.
     ///
     /// # Errors
     /// Returns an error for a wrong extension size or acceptance beyond 8192 bytes.
@@ -590,15 +652,15 @@ mod tests {
             measuring: false,
         };
         reserve(&mut actual).checked()?;
-        check_eq!(actual.pos, 67 + 28 * 105 + 253);
+        check_eq!(actual.pos, 67 + 16 + 28 * 105 + 253);
         let mut measured = Writer {
             bytes: &mut [],
-            pos: 8192 - 3260,
+            pos: 8192 - 3276,
             measuring: true,
         };
         reserve(&mut measured).checked()?;
         check_eq!(measured.pos, 8192);
-        measured.pos = 8192 - 3260 + 1;
+        measured.pos = 8192 - 3276 + 1;
         check_eq!(reserve(&mut measured), Err(CaptureError::TooLarge));
 
         Ok(())
@@ -630,6 +692,10 @@ mod tests {
         check_eq!(fault_code(Error::Remote(0xE0)), (7, 0xE0));
         check_eq!(fault(7, 0xE0), Ok(Error::Remote(0xE0)));
         check_eq!(fault(6, 0xE0), Err(CaptureError::InvalidData));
+        check_eq!(fault_code(Error::Transport), (10, 0));
+        check_eq!(fault(10, 0), Ok(Error::Transport));
+        check_eq!(fault(10, 1), Err(CaptureError::InvalidData));
+        check_eq!(fault(11, 0), Err(CaptureError::InvalidData));
         Ok(())
     }
 
