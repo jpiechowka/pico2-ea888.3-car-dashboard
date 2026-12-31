@@ -145,6 +145,10 @@ Keep the existing `pico2` package, path and command identifiers compatible. Use 
   compatible releases after checking official releases, migration notes and
   relevant upstream source/issues. Record constraints and local HAL changes in
   `docs/dependencies/`; update lockfiles and provenance checks coherently.
+- Before changing `firmware/vendor/`, read the [vendoring guide](docs/dependencies/vendoring.md).
+  Check each local fix against the candidate release and its callers. Record
+  upstream version changes, local patches and radio binary updates separately.
+  Even README edits there affect image identity. Keep general guidance in `docs/`.
 - Every firmware route must retain `thumbv8m.main-none-eabihf` and
   **`-C target-cpu=cortex-m33`**. Check Cargo config, wrappers, helper builds and CI;
   do not replace the target with generic ARM settings.

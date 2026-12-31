@@ -25,6 +25,7 @@ FPS remain unverified.
 
 [Hardware and wiring](#hardware-protection-and-wiring-for-the-dnuc-cupra) ·
 [Architecture](#architecture) · [Developer checks](#firmware-build-and-validation) ·
+[Why we vendor drivers](docs/dependencies/vendoring.md) ·
 [Rust documentation](docs/validation/rust-documentation.md) · [Repository layout](#layout)
 
 ## Requirements and first run
@@ -704,6 +705,12 @@ maps fixes to both firmware routes, records tests and linked memory, and separat
 remaining hardware checks from software results.
 
 ## Firmware build and validation
+
+> **Firmware dependencies.** This repository includes patched copies of four
+> Rust crates and pins the CYW43439 Bluetooth firmware to patch `0065`.
+> Normal builds select them automatically. Replacing them with stock downloads
+> can remove flash and BLE fixes even when version numbers match.
+> [What we changed and how to review an upgrade](docs/dependencies/vendoring.md).
 
 **Push checks and release verification are separate.** Pushes, merges to
 `master` and pull requests run the quick policy checks alongside native,

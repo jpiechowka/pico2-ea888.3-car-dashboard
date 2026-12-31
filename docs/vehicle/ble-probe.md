@@ -705,6 +705,10 @@ can leave a partial update, so rerun the command after resolving the error.
 
 ## Implementation and verification
 
+The probe, NGM tools and dashboard share [patched drivers and radio firmware](../dependencies/vendoring.md).
+The [Bluetooth patch history](../dependencies/vendoring.md#the-bluetooth-fix-that-reached-develop)
+explains why this build embeds patch `0065`.
+
 Core 0 owns CYW43439/PIO0 SM0/DMA1, SPI0/DMA0, I2C0, four buttons, backlight,
 RGB and watchdog. Core 1 owns the bounded catalogue, inspection state and renderer.
 Core 0 also owns USB CDC and the capture journal. Only owned messages and exclusive

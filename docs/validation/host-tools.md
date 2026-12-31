@@ -182,6 +182,10 @@ cannot establish RF behavior, physical stack usage or device identity.
 
 ## Processes and diagnostics
 
+See [why we vendor the drivers](../dependencies/vendoring.md) for the patch
+history, binary comparison and criteria for retiring an override. The two
+provenance commands below check the local inputs against the reviewed records.
+
 ```text
 cargo run --locked -p dashboard-tools -- provenance radio firmware/vendor
 cargo run --locked -p dashboard-tools -- provenance hal firmware/vendor

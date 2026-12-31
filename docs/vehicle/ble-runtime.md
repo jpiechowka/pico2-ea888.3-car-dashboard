@@ -83,8 +83,10 @@ deadlines remain unchanged and require physical qualification at the new speed.
 No ADC task samples shared GP29 during radio use. The onboard W LED and SMPS/VBUS
 WL_GPIO functions remain separate from PIM715's GP26/27/28 RGB LED.
 
-Pinned integration uses vendored CYW43 0.7.0 with the reviewed HCI compatibility
-changes and Trouble 0.8.0. The firmware lockfile, vendor provenance manifests and
+The [vendored BLE stack](../dependencies/vendoring.md) includes local changes
+to CYW43 0.7.0, bt-hci 0.10.1 and Trouble 0.8.0. The controller's
+[Bluetooth patch 0065](../dependencies/vendoring.md#the-bluetooth-fix-that-reached-develop)
+has a separate history. The firmware lockfile, vendor provenance manifests and
 radio-binary manifest identify exact inputs. Helper and target-capture source
 identity include the complete `firmware/vendor/` subtree, including radio binaries
 and nested files. This does not rely on an untracked local firmware download.
@@ -261,7 +263,9 @@ without response, while CX explicitly documents both write types.
 
 ## Source record
 
-Sources reopened 2026-10-18, plus the exact repository/locked sources:
+External references reviewed on 18 October 2026 and the corresponding
+repository sources follow. See the [December review](../dependencies/vendoring.md)
+for subsequent changes to the drivers and radio files.
 
 - [Pico 2 W datasheet](https://datasheets.raspberrypi.com/picow/pico-2-w-datasheet.pdf)
   and [board audit](../hardware/pico2w-board-audit.md): W pins and power boundaries.
@@ -275,7 +279,8 @@ Sources reopened 2026-10-18, plus the exact repository/locked sources:
   [recovery supervisor](../../firmware/pico2/src/tasks/recovery.rs),
   [shared session](../../crates/dashboard-core/src/ble/session.rs) and
   [configuration bounds](../../crates/dashboard-config/src/ble.rs): executable contracts.
-- [CYW source provenance](../../firmware/vendor/cyw43-provenance.json) and
+- [CYW source provenance](../../firmware/vendor/cyw43-provenance.json),
+  [HCI source provenance](../../firmware/vendor/bt-hci-provenance.json) and
   [Trouble source provenance](../../firmware/vendor/trouble-host-provenance.json):
   upstream archive identity and reviewed local changes.
 

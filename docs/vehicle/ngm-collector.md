@@ -14,6 +14,10 @@ The [November validation](../validation/ngm-collector-2026-11-03.md) and
 [INFO-only audit](../validation/ngm-identity-audit-2026-11-01.md) document earlier
 artifacts. They do not admit a new image or establish exact ECU support.
 
+The collector uses [local Trouble host changes](../dependencies/vendoring.md#when-can-we-remove-a-patch)
+to prepare the reply channel before sending a request. The controller's
+Bluetooth patch `0065` is a separate update.
+
 ## Three separate policies
 
 | Image | Linked tool byte | Explicit operation | USB product |
